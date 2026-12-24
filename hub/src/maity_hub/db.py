@@ -495,6 +495,22 @@ def snapshot(engine: Engine) -> Iterator[Connection]:
         yield conn
 
 
+@contextmanager
+def read_snapshot(engine: Engine) -> Iterator[Connection]:
+    """One transaction that only reads and reads one moment, for a read route whose parts must
+    agree with each other (the approved head of a pull request, §11.7).
+
+    On SQLite it is `read_transaction`: a plain `BEGIN` under `query_only` reads one WAL
+    snapshot from its first read to its end and takes no write lock, so it holds up no writer
+    (hub/context/persistence.md). On the server engines it is `snapshot`: REPEATABLE READ,
+    since a `read_transaction` there is READ COMMITTED and each statement sees its own moment.
+    `snapshot` alone would begin SQLite's transaction as every writing one begins, with the
+    database's one write lock held for as long as the route reads."""
+    opened = read_transaction if engine.dialect.name == "sqlite" else snapshot
+    with opened(engine) as conn:
+        yield conn
+
+
 def _sqlite_begin_immediate(conn: Any) -> None:
     """Every SQLite transaction takes the write lock at its start, except one
     `read_transaction` opened.

@@ -122,6 +122,8 @@ class PolicyIn(Strict):
     # `{"owners_of": [handle, …]}`, checked in `_apply_policy` so each refusal is named.
     own_approvals: Any = None
     own_agents: Any = None
+    # §6.1: an integer from 0 (off) up, never null, checked in `_apply_policy` as the count above.
+    head_approvals: Any = None
     # §6.1, an outsider's claim: two choices, and `null` or an integer ≥ 1, checked in
     # `_apply_policy` so that a bool or a string is named `out_of_range` as for `own_approvals`.
     # The two choices take anything here, so that `null` and a value that is no string are
@@ -765,6 +767,13 @@ def _apply_policy(
             errors["own_agents"] = checked
         else:
             proposed["own_agents"] = checked
+    if "head_approvals" in change.model_fields_set:
+        approvals = change.head_approvals
+        # An integer from 0, which is off, to the column's width; null is none (§6.1).
+        if not _int_in(approvals, 0, policy.HEAD_APPROVALS_MAX):
+            errors["head_approvals"] = "out_of_range"  # named plain, as own_approvals
+        else:
+            proposed["head_approvals"] = approvals
     if "outside_claims_max" in change.model_fields_set:
         cap = change.outside_claims_max
         # `null` (no cap) or an integer from 1 to the column's width (§6.1).
@@ -1880,6 +1889,7 @@ HUMANS_ONLY_POLICY = {
     "outside_roles",
     "own_approvals",  # set by a human with project:admin (§6.1)
     "own_agents",  # set by a human with trust owner (§6.1, checked in `_authorise_patch`)
+    "head_approvals",  # set by a human with project:admin (§6.1)
     # An outsider's claim (§6.1): a human with project:admin; `outside_claims` `agent` and
     # `direct` a human with trust owner (checked in `_authorise_patch`).
     "looking_for_coders",

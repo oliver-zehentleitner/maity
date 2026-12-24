@@ -472,6 +472,7 @@
      "coordinator": "string",
      "coordinator_substitute": "null",
      "done_authority": "string",
+     "head_approvals": "number",
      "keep_the_why": "string",
      "keep_the_why_defaults": "string",
      "lease_seconds": "number",

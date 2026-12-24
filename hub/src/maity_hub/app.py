@@ -144,6 +144,7 @@ from maity_hub.routes import (
     tasks,
     ticker,
 )
+from maity_hub.routes import approved_head as approved_head_routes
 from maity_hub.routes import (
     attachments as attachment_routes,
 )
@@ -718,6 +719,7 @@ def create_app(
     app.include_router(attachment_routes.router, prefix=prefix)
     app.include_router(project_messages.router, prefix=prefix)
     app.include_router(probe_routes.router, prefix=prefix)
+    app.include_router(approved_head_routes.router, prefix=prefix)
     app.include_router(runners.router, prefix=prefix)
     app.include_router(runner.router, prefix=prefix)
     app.include_router(placements.router, prefix=prefix)
