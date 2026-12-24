@@ -1883,7 +1883,7 @@ def rename_under_the_look(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     look at the name. What came by, in its order."""
     seen: list[str] = []
     written, read, renamed = threading.Event(), threading.Event(), threading.Event()
-    replace, there, entries, lstat = state._replace, AsUser.there, AsUser.entries, Path.lstat
+    replace, there, entries, stat_ = state._replace, AsUser.there, AsUser.entries, os.stat
 
     def below(path: Path) -> int:  # how deep under `agents`, 0 when not there
         return len(path.parts) - path.parts.index("agents") - 1 if "agents" in path.parts else 0
@@ -1909,17 +1909,21 @@ def rename_under_the_look(monkeypatch: pytest.MonkeyPatch) -> list[str]:
             assert written.wait(20), "the start never wrote"
         return entries(self, path, depth)
 
-    def late_lstat(self: Path) -> os.stat_result:
-        if self.name.endswith(".tmp") and below(self) and not read.is_set():
+    def late_stat(path: Any, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> Any:
+        # The listing's look at a name it read: relative to its directory's handle, or by its
+        # path where the listing walks by path names. While the start stands at its rename.
+        temporary = isinstance(path, (str, Path)) and str(path).endswith(".tmp")
+        if (temporary and written.is_set() and not read.is_set() and not follow_symlinks
+                and (dir_fd is not None or below(Path(path)) > 0)):  # fmt: skip
             seen.append("the listing read the temporary name")
             read.set()
             assert renamed.wait(20), "the rename never came"
-        return lstat(self)
+        return stat_(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
 
     monkeypatch.setattr(state, "_replace", held_rename)
     monkeypatch.setattr(AsUser, "there", late_there)
     monkeypatch.setattr(AsUser, "entries", late_entries)
-    monkeypatch.setattr(Path, "lstat", late_lstat)
+    monkeypatch.setattr(os, "stat", late_stat)
     return seen
 
 
@@ -2325,6 +2329,38 @@ def test_a_target_whose_agents_files_give_no_answer_is_not_taken_for_read(
     assert again.push_read == {"local"} and again.push_held == {HELD: 0}
     tick_end(again)
     assert procs(tools) == {} and again.push_held == {}
+
+
+@pytest.mark.parametrize("side", ["single", "agent_user"])
+def test_only_a_name_of_a_placements_shape_is_read_as_a_former_runs(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, side: str
+) -> None:
+    """The one look for a former run's agents takes a directory under `agents` for a
+    placement's only when its name has a placement id's shape (tsk-1n85bfjsd5bs): the tick
+    acts under `agents/<name>` for what it holds. Another name there, with a `push`
+    directory or a record file in it, is not held, and nothing of it is asked or touched."""
+    cfg = configured(files, tmp_path)
+    sup, target, _ = stand_in(cfg, tools["under"])
+    started(sup, target, tools)
+    agents = tools["under"] / "agents"
+    for name in ("notes", "PLC-0003", "plc-", "plc-0003.old"):
+        (agents / name / "push").mkdir(parents=True)
+        (agents / name / "push" / "pid").write_text("4242\n")
+        (agents / name / "git").mkdir()
+        (agents / name / "git" / "push_ssh").write_text("v1\nkept\n")
+    again, target, logged = stand_in(cfg, tools["under"])  # the runner restarted
+    if side == "agent_user":
+        target.as_user = Agents("agents")
+    before = len(calls(tools))
+    tick_end(again, session())
+    assert again.push_read == {"local"} and again.push_held == {HELD: 0} and logged == []
+    target.as_user = AsUser()
+    tick_end(again)  # the former run's own agent is ended; the other names are not looked at
+    assert again.push_held == {} and procs(tools) == {}
+    assert [c["name"] for c in calls(tools)[before:]].count("kill") == 1
+    for name in ("notes", "PLC-0003", "plc-", "plc-0003.old"):
+        assert (agents / name / "push" / "pid").read_text() == "4242\n"
+        assert (agents / name / "git" / "push_ssh").read_text() == "v1\nkept\n"
 
 
 def test_a_listing_through_sudo_that_fails_once_still_reads_the_target(
