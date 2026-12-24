@@ -762,9 +762,10 @@ def test_a_human_admin_who_is_no_owner_sets_the_field(
 def test_the_whole_read_runs_in_one_snapshot_on_one_connection(
     team: Team, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Everything the answer is computed from is read in the one transaction `db.snapshot`
-    gives (REPEATABLE READ on a server engine): every statement the route sends to the
-    serving engine runs on that connection, both reads of the review results among them."""
+    """Everything the answer is computed from is read in the one transaction
+    `db.read_snapshot` gives (REPEATABLE READ on a server engine, a read-only transaction on
+    SQLite): every statement the route sends to the serving engine runs on that connection,
+    both reads of the review results among them."""
     from contextlib import contextmanager
 
     from sqlalchemy import event
@@ -777,7 +778,7 @@ def test_the_whole_read_runs_in_one_snapshot_on_one_connection(
     app: Any = team.owner.client.app  # the hub's FastAPI app behind the test client
     engine: Engine = app.state.engine
     used: list[Any] = []
-    real = db.snapshot
+    real = db.read_snapshot
 
     @contextmanager
     def watched(of: Engine) -> Any:
@@ -790,7 +791,7 @@ def test_the_whole_read_runs_in_one_snapshot_on_one_connection(
     def note(conn: Any, _cursor: Any, statement: str, *_more: Any) -> None:
         sent.append((conn, statement))
 
-    monkeypatch.setattr(db, "snapshot", watched)
+    monkeypatch.setattr(db, "read_snapshot", watched)
     event.listen(engine, "before_cursor_execute", note)
     try:
         body = _read(team.owner)
@@ -804,6 +805,81 @@ def test_the_whole_read_runs_in_one_snapshot_on_one_connection(
     assert len([s for _, s in sent if "review_signer" in s]) == 2  # both reads of the results
 
 
+def test_on_sqlite_the_read_is_a_read_only_transaction_that_takes_no_write_lock(
+    team: Team, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both properties of `db.read_transaction` hold for the route on SQLite
+    (hub/context/persistence.md): its transaction begins with a plain `BEGIN`, never
+    `BEGIN IMMEDIATE`, which would hold the database's one write lock while it reads, and it
+    runs under `query_only`."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import event
+
+    from maity_hub import db
+
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("SQLite only: the server engines take no lock for a read")
+    _observe(migrated)
+    app: Any = team.owner.client.app  # the hub's FastAPI app behind the test client
+    engine: Engine = app.state.engine
+    query_only: list[Any] = []
+    real = db.read_snapshot
+
+    @contextmanager
+    def watched(of: Engine) -> Any:
+        with real(of) as conn:
+            query_only.append(conn.exec_driver_sql("PRAGMA query_only").scalar())
+            yield conn
+
+    sent: list[str] = []
+
+    def note(_conn: Any, _cursor: Any, statement: str, *_more: Any) -> None:
+        sent.append(statement)
+
+    monkeypatch.setattr(db, "read_snapshot", watched)
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        assert _read(team.owner)["reason"] == "not_approved"
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+    assert [s for s in sent if s.startswith("BEGIN")] == ["BEGIN"]
+    assert query_only == [1]
+
+
+@pytest.mark.parametrize(
+    ("dialect", "helper"),
+    [("sqlite", "read_transaction"), ("postgresql", "snapshot"), ("mariadb", "snapshot")],
+)
+def test_a_read_snapshot_is_read_only_on_sqlite_and_repeatable_read_on_a_server_engine(
+    monkeypatch: pytest.MonkeyPatch, dialect: str, helper: str
+) -> None:
+    """`db.read_snapshot` opens `db.read_transaction` on SQLite and `db.snapshot`, which is
+    REPEATABLE READ there (`tests/test_export.py`), on every other engine: held here without a
+    server, by the engine's dialect name alone."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from maity_hub import db
+
+    opened: list[str] = []
+
+    def stand_in(name: str) -> Any:
+        @contextmanager
+        def helper_of(_engine: Any) -> Any:
+            opened.append(name)
+            yield name
+
+        return helper_of
+
+    monkeypatch.setattr(db, "read_transaction", stand_in("read_transaction"))
+    monkeypatch.setattr(db, "snapshot", stand_in("snapshot"))
+    engine: Any = SimpleNamespace(dialect=SimpleNamespace(name=dialect))
+    with db.read_snapshot(engine):
+        assert opened == [helper]
+    assert opened == [helper]
+
+
 def test_two_approvals_that_never_stood_together_approve_nothing(
     team: Team, migrated: Engine
 ) -> None:
@@ -811,12 +887,12 @@ def test_two_approvals_that_never_stood_together_approve_nothing(
     in two statements. Between the two, on another connection and committed, the first
     reviewer's `approve` is withdrawn by its later `changes` and the second reviewer's
     `approve`, named by the pull request alone, appears: one approval before, one after, never
-    two. With two asked for, the read answers no approved head. Server engines only: at their
-    READ COMMITTED each statement would see its own moment."""
+    two. With two asked for, the read answers no approved head. On a server engine a read at
+    READ COMMITTED would see two moments here. On SQLite the other connection commits while
+    the read is open, which a read holding the write lock would not let it do, and the read
+    still answers from its one snapshot."""
     from sqlalchemy import event
 
-    if migrated.dialect.name == "sqlite":
-        pytest.skip("a SQLite transaction is serializable: no other writer commits inside it")
     _observe(migrated, names=(team.card,))
     stands = _review(team.first, team.card)
     withdraws = _review(team.first, team.card, verdict="changes")

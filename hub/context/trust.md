@@ -663,7 +663,7 @@ disagreeing.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-mnkb8rrg6a6a, part 1 (2026-12-24), which builds the field, the count and the read of f99367c3; docs/api.md §2.3 "Approved head", §6.1 `head_approvals` and `own_agents`, §11.7; `approved_head.py`, `own_approvals.latest_approves`, `routes/approved_head.py`, `tests/test_approved_head.py`. The reading of §6.1 against §2.3 and of `observed: null` are the implementer's, put to the lead in the card's note, endorsed by both reviews of the pull request (seq 326945, seq 326965), not yet ruled on by the lead; the one snapshot is the second review's finding (seq 326965)
+**Source:** card tsk-mnkb8rrg6a6a, part 1 (2026-12-24), which builds the field, the count and the read of f99367c3; docs/api.md §2.3 "Approved head", §6.1 `head_approvals` and `own_agents`, §11.7; `approved_head.py`, `own_approvals.latest_approves`, `routes/approved_head.py`, `tests/test_approved_head.py`. The reading of §6.1 against §2.3 and of `observed: null` are the implementer's, put to the lead in the card's note, endorsed by both reviews of the pull request (seq 326945, seq 326965), not yet ruled on by the lead; the one snapshot is the second review's finding (seq 326965), SQLite's read-only transaction its closure review's (seq 327000)
 **See:** trust.md#an-approved-head-is-a-hub-concept-for-every-card-the-merge-command-and-the-move-to-done-hold-to-it-off-until-a-project-sets-head_approvals — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
 **Revisit when:** the refusal of `done` under `head_approvals` is built (tsk-pr6nnta8jaf5: it counts a human's own move and signature, which the read leaves out, and must use `approved_head.approvals` rather than count again); the lead rules on one of the two readings below; review results get a table of their own
 
@@ -708,8 +708,21 @@ Choices the contract leaves open, and two readings of it:
   both closed lists (`access.OUTSIDE_READS`, `OUTSIDE_AGENT_READS`)
   already do before it runs: a later entry in one of those lists must
   not open this answer.
-- **The read is one snapshot (`db.snapshot`), not a
-  `read_transaction`.** The serving engines run at READ COMMITTED, where
+- **The read is one snapshot that only reads (`db.read_snapshot`):
+  REPEATABLE READ on the server engines, the read-only transaction on
+  SQLite.** Round 1 used `db.snapshot` on every engine. On SQLite that
+  helper begins as a writing transaction does (`BEGIN IMMEDIATE`,
+  `query_only` off), so the read held the database's one write lock
+  while it read, against persistence.md 465ebcb0; the closure review
+  found it (seq 327000). A SQLite `read_transaction` already reads one
+  WAL snapshot from its first read to its end, so there the route keeps
+  it, and only the server engines, where a `read_transaction` is READ
+  COMMITTED, get `db.snapshot`. `db.snapshot` itself is unchanged for
+  the notifications and the export, which use it on SQLite as before.
+  A transaction that only reads cannot fail to serialize at REPEATABLE
+  READ: PostgreSQL raises that for writes alone, InnoDB reads
+  consistently without locks. Why one moment at all: the server engines
+  run at READ COMMITTED, where
   each statement sees its own moment, and the count reads the results
   tied by `task_id` and those named by the pull request alone in two
   statements: the first could keep an `approve` that was withdrawn

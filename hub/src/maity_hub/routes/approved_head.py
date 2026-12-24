@@ -28,12 +28,13 @@ def read_approved_head(slug: str, number: str, request: Request, caller: AnyCall
     observed. The number is taken as text, so that it is judged after the caller: nobody from
     outside learns from an `invalid` that the route is there.
 
-    The whole read is one snapshot (`db.snapshot`): the membership, the policy, the cards, the
-    review results, which the count reads in two statements, their authors' standing and the
-    stored read of the pull request are of one moment. At the engines' READ COMMITTED each
-    statement would see its own, and the answer could count an approval withdrawn before
-    another was given: two that never stood together."""
-    with db.snapshot(engine_of(request)) as conn:
+    The whole read is one snapshot that only reads (`db.read_snapshot`): the membership, the
+    policy, the cards, the review results, which the count reads in two statements, their
+    authors' standing and the stored read of the pull request are of one moment. At the server
+    engines' READ COMMITTED each statement would see its own, and the answer could count an
+    approval withdrawn before another was given: two that never stood together. On SQLite
+    it stays a read-only transaction, which holds up no writer."""
+    with db.read_snapshot(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         if access.reads_from_outside(mine):
             raise not_found()
