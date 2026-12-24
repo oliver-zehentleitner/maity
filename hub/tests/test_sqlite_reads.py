@@ -308,3 +308,113 @@ def test_the_marks_choose_and_count_without_the_write_lock(
     assert took < QUICK, f"the write waited {took:.2f} s for the marks"
     # The counts' fresh snapshot, after the write, sees it.
     assert response.json()["counts"]["security"] == before["security"] + 1
+
+
+# A held bell's checks between its answers: `unchanged` (the look every pass) and
+# `still_live` (before a superseded wait answers) only read, in read transactions too.
+
+
+class Inside:
+    """What a check's read transaction was when one of its reads began: the connection, its
+    `query_only`, the seconds a write on another connection took right then, and every
+    statement of the engine, by connection."""
+
+    def __init__(self) -> None:
+        self.conn: Any = None
+        self.query_only: Any = None
+        self.took: float | None = None
+        self.sent: list[tuple[Any, str]] = []
+
+    def begins(self) -> list[str]:
+        return [
+            s for c, s in self.sent if c is self.conn and s.lstrip().upper().startswith("BEGIN")
+        ]
+
+
+@contextmanager
+def inside(
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    module: Any,
+    name: str,
+    write: Callable[[], None],
+    *,
+    skip: int = 0,
+) -> Iterator[Inside]:
+    """`module.name`, a read that takes the connection first, observed at its call after
+    `skip` others: before it reads, the write runs on another connection and is timed."""
+    seen = Inside()
+    real = getattr(module, name)
+    calls = [0]
+
+    def gate(conn: Any, *args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        if calls[0] == skip + 1:
+            seen.conn = conn
+            seen.query_only = conn.exec_driver_sql("PRAGMA query_only").scalar()
+            started = time.monotonic()
+            write()
+            seen.took = time.monotonic() - started
+        return real(conn, *args, **kwargs)
+
+    def note(conn: Any, _cursor: Any, statement: str, *_more: Any) -> None:
+        seen.sent.append((conn, statement))
+
+    monkeypatch.setattr(module, name, gate)
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+        monkeypatch.setattr(module, name, real)
+
+
+def test_a_held_bells_look_takes_no_write_lock(
+    owner: flow.Human, sqlite: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`unchanged`, the held loop's look between answers, reads in a read transaction: a plain
+    `BEGIN` under `query_only`, and a write commits while it is open."""
+    from maity_hub.notifications import listing
+
+    start = owner.get("/me/notifications", params={"limit": 0}).json()["next_after"]
+    # The opening answer's look is the first call; the loop's first pass looks at once.
+    with inside(
+        _serving(owner),
+        monkeypatch,
+        listing,
+        "look",
+        lambda: _security_record(sqlite, owner.id),
+        skip=1,
+    ) as seen:
+        response = owner.get("/me/notifications", params={"after": start, "wait": 1})
+    assert response.status_code == 200, response.text
+    assert seen.conn is not None, "the held loop never looked"
+    assert seen.begins() == ["BEGIN"]
+    assert seen.query_only == 1
+    assert seen.took is not None and seen.took < QUICK, f"the write waited {seen.took:.2f} s"
+
+
+def test_a_superseded_bells_session_check_takes_no_write_lock(
+    owner: flow.Human, sqlite: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`still_live`, the session's check before a superseded wait answers, reads in a read
+    transaction: a plain `BEGIN` under `query_only`, and a write commits while it is open."""
+    from tests.test_notifications import _slow_registration
+
+    start = owner.get("/me/notifications", params={"limit": 0}).json()["next_after"]
+    _slow_registration(monkeypatch, lambda superseded: superseded())
+    # A held call reads the session with its look; `_require_live` is the check's alone.
+    with inside(
+        _serving(owner),
+        monkeypatch,
+        notification_routes,
+        "_require_live",
+        lambda: _security_record(sqlite, owner.id),
+    ) as seen:
+        response = owner.get("/me/notifications", params={"after": start, "wait": 1})
+    assert response.status_code == 200, response.text
+    assert response.json()["superseded"] is True
+    assert seen.conn is not None, "the superseded wait never checked its session"
+    assert seen.begins() == ["BEGIN"]
+    assert seen.query_only == 1
+    assert seen.took is not None and seen.took < QUICK, f"the write waited {seen.took:.2f} s"

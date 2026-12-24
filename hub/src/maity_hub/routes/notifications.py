@@ -207,8 +207,9 @@ async def list_notifications(
         with next: one statement of aggregates (`listing.look`), not the derivation of every
         item. Heads moved only by rows that make no item of the human
         (`listing.quietly_moved`) count as unchanged, and the new stamp is the one seen from
-        then on."""
-        with engine_of(request).begin() as conn:
+        then on. It only reads: on SQLite it holds up no writer (`db.read_transaction`), which
+        a held loop's look would otherwise do every pass."""
+        with db.read_transaction(engine_of(request)) as conn:
             now = _look(conn).stamp
             if now == seen:
                 return True, seen
@@ -222,7 +223,8 @@ async def list_notifications(
             return False, seen
 
     def still_live() -> None:
-        with engine_of(request).begin() as conn:
+        """The session's check before a superseded wait answers; it only reads."""
+        with db.read_transaction(engine_of(request)) as conn:
             _require_live(conn, session)
 
     def a_session_record_past_after(

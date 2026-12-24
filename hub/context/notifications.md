@@ -220,6 +220,13 @@ of #2840). Then the call answers the position that does not open (`invalid`, `{a
 `up_to` marks nothing. A retry on a fresh snapshot would find no handle either, so it would
 reach the same answer.
 
+**Updated 2026-12-24 (tsk-v24ckjtyg35t):** the held loop's checks between its answers,
+`unchanged` (the look on every pass) and `still_live` (before a superseded wait answers), only
+read, so they open `db.read_transaction`: on SQLite no writer is held for a held bell's look,
+and on the server engines it is `engine.begin()` at READ COMMITTED as before. Their reads need
+no one moment beyond what SQLite's transaction already gives: the look is one statement, and
+`quietly_moved` reads only past the positions that look returned.
+
 **Reason:** the bell is the hub's hot path, opened by every dashboard and held by its
 long-poll, and with `BEGIN IMMEDIATE` each answer held SQLite's one writer for as long as it
 derived, as the read routes did before 465ebcb0. Retention keeps a stored position 30 days
