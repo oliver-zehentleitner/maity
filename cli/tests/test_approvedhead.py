@@ -414,7 +414,9 @@ NO_HEADS = [*NOT_TEXT, "", "x", APPROVED[:12], APPROVED[:39], APPROVED.upper(), 
 BAD: dict[str, list[Any]] = {
     "pr": [GONE, *NOT_WHOLE, 0, "2045", 2045.0, 2046, 1],
     "card": [GONE, *NOT_TEXT, "", "x", "tsk-", "TSK-8Q92", "agt-8q92j44e5chw", "tsk-x\n",
-             "tsk-x y", "tsk-" + "x" * 65],
+             "tsk-x y", "tsk-" + "x" * 65, "rel-", "ctr-", "REL-3F9K", "prj-3f9k2m7q1x8z",
+             "req-3f9k2m7q1x8z", "hum-3f9k2m7q1x8z", "task-3f9k2m7q1x8z", "tsk-3f9k-2m7q",
+             "tsk3f9k2m7q1x8z", " rel-3f9k2m7q1x8z"],
     "report_head": [GONE, *NOT_TEXT, "", "abcdef", "ABCDEF1", "g" * 40, "ab" * 33, APPROVED + "\n"],
     "observed": [GONE, *NOT_TEXT, "", "open", {"state": "open"}, {"head_sha": APPROVED}],
     "observed.state": [GONE, None, *NOT_TEXT, "", "draft", "OPEN", "open ", "opened", "locked"],
@@ -441,7 +443,10 @@ BAD: dict[str, list[Any]] = {
 EVERY = ("approved", "off", "no_card", "several_cards", "not_observed", "not_approved")
 WITH_CARD = ("approved", "off", "not_observed", "not_approved")
 FREE: dict[str, list[tuple[Any, tuple[str, ...]]]] = {
-    "card": [("tsk-another0card", WITH_CARD), ("tsk-a", WITH_CARD)],
+    # a task's, a release's and a contract's card, as the hub makes them, and the bounds
+    "card": [("tsk-another0card", WITH_CARD), ("tsk-a", WITH_CARD),
+             ("rel-3f9k2m7q1x8z", WITH_CARD), ("ctr-3f9k2m7q1x8z", WITH_CARD),
+             ("rel-" + "z" * 64, WITH_CARD), ("ctr-0", WITH_CARD)],
     "report_head": [(None, EVERY), (OTHER, WITH_CARD), ("abcdef1", WITH_CARD),
                     ("ab" * 32, WITH_CARD)],
     "observed": [(None, ("off", "no_card", "several_cards")),
@@ -774,6 +779,128 @@ def test_every_answer_the_hub_gives_is_taken(
     decision = approvedhead.decide(Hub(ON, body), body["pr"], given)
     assert (decision.case, decision.head, decision.reason) == (case, head, reason)
     assert set(body) == set(approvedhead.ANSWER_KEYS)
+
+
+# --- ids and listed values are the hub's definitions, not examples ---
+#
+# The first review's finding on #2839 (seq 327308): the card's pattern was written from one
+# example (`tsk-…`), and every answer for a release's or a contract's card was refused.
+# What the hub can put at each place, from its own definitions; the tests below take one
+# accepted answer per alternative, and read the definitions from the hub's source.
+
+HUB_SOURCE = Path(approvedhead.__file__).resolve().parents[3] / "hub" / "src" / "maity_hub"
+# hub/src/maity_hub/ids.py: `PREFIXES` by entity, `CROCKFORD`, `RANDOM_LENGTH`. Kept in step
+# with that file by `test_the_ids_and_values_are_the_hubs_definitions`, which reads it.
+HUB_PREFIXES = {"task": "tsk", "release": "rel", "contract": "ctr", "agent": "agt",
+                "human": "hum"}  # fmt: skip
+HUB_CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+HUB_RANDOM_LENGTH = 12
+
+
+def hub_id(entity: str, fill: str = "") -> str:
+    """An id as the hub's `ids.new_id(entity)` makes one: the prefix and 12 characters of
+    its alphabet (`fill` repeated, else a spread over the whole alphabet)."""
+    tail = (fill * HUB_RANDOM_LENGTH or HUB_CROCKFORD[::3] + HUB_CROCKFORD)[:HUB_RANDOM_LENGTH]
+    return f"{HUB_PREFIXES[entity]}-{tail}"
+
+
+def test_the_ids_and_values_are_the_hubs_definitions() -> None:
+    """Read from the hub's source as text, as tests/test_names.py reads the name rules (the
+    hub is another package and is not imported): the card prefixes, the two member prefixes,
+    the alphabet and length of an id, the hub's one pattern for a card id, the kinds, the
+    states, a head, a number's bound. A prefix, a kind or a state the hub gains fails here,
+    before an answer that carries it is refused. Keep HUB_PREFIXES in step with `ids.py`."""
+
+    def source(name: str) -> str:
+        return (HUB_SOURCE / name).read_text(encoding="utf-8")
+
+    ids, forge, tasks = source("ids.py"), source("forge.py"), source("routes/tasks.py")
+    for entity, prefix in HUB_PREFIXES.items():
+        assert f'    "{entity}": "{prefix}",\n' in ids, entity
+    assert f'CROCKFORD = "{HUB_CROCKFORD}"\n' in ids
+    assert f"RANDOM_LENGTH = {HUB_RANDOM_LENGTH}\n" in ids
+    # The kinds of a card, each with its own prefix: the hub makes no other card id.
+    assert 'new_id({"release": "release", "contract": "contract"}.get(body.kind, "task"))' in tasks
+    cards = tuple(HUB_PREFIXES[entity] for entity in ("task", "release", "contract"))
+    assert approvedhead.CARD_PREFIXES == cards
+    # The hub's one pattern for a card id, apart from what stands around it in a text.
+    assert f"(?:{'|'.join(cards)})-[0-9a-z]{{1,64}}" in forge
+    assert approvedhead.CARD.pattern == f"(?:{'|'.join(cards)})-[0-9a-z]{{1,64}}"
+    assert set(approvedhead.KINDS) == {"agent", "human"}
+    own = source("own_approvals.py")
+    assert 'kind = "agent" if member.agent_id is not None else "human"' in own
+    assert f"STATES = {approvedhead.STATES!r}".replace("'", '"') in source("approved_head.py")
+    assert f'HEAD = re.compile(r"{approvedhead.HEAD.pattern}")' in source("reviews.py")
+    assert "REVIEW_PR_MAX = 2_147_483_647" in own
+    assert f'FULL_SHA = re.compile(r"{approvedhead.HEAD.pattern}")' in tasks  # a report's head
+    # Every id the hub can make is one here: each prefix with each character of the alphabet.
+    for letter in HUB_CROCKFORD:
+        for entity in ("task", "release", "contract"):
+            assert approvedhead.CARD.fullmatch(hub_id(entity, letter))
+        for kind in approvedhead.KINDS:
+            assert approvedhead.KINDS[kind].fullmatch(hub_id(kind, letter))
+
+
+CARD_KINDS = ["task", "release", "contract"]
+
+
+@pytest.mark.parametrize("entity", CARD_KINDS)
+@pytest.mark.parametrize("which", WITH_CARD)
+def test_a_release_s_and_a_contract_s_card_are_cards(entity: str, which: str) -> None:
+    """Every answer that carries a card, for a card of each kind the hub has: taken for what
+    it says, as for a task's card, and the card is the one named."""
+    card = hub_id(entity)
+    was = approvedhead.decide(Hub(ON, WHOLE[which]), 2045, APPROVED)
+    now = approvedhead.decide(Hub(ON, {**WHOLE[which], "card": card}), 2045, APPROVED)
+    assert (now.case, now.head, now.reason) == (was.case, was.head, was.reason)
+    assert now.reason != "read_refused"
+    if which in ("approved", "not_observed", "not_approved"):
+        assert now.card == card
+    if now.message is not None and which != "off":
+        assert f"({card})" in now.message
+
+
+@pytest.mark.parametrize("kind", ["agent", "human"])
+@pytest.mark.parametrize("state", ["open", "merged", "closed"])
+@pytest.mark.parametrize("entity", CARD_KINDS)
+def test_one_answer_for_each_value_the_hub_can_put_there(
+    entity: str, state: str, kind: str
+) -> None:
+    """Each card prefix, each state and each kind of member at least once in an answer that
+    names a head, with ids in the hub's own form over its whole alphabet, the largest
+    number, count and seq, and a reported head of 40 hex: taken, and the head is the one."""
+    entries = [
+        {"by": hub_id(kind, "0"), "kind": kind, "head": APPROVED, "seq": 1},
+        {"by": hub_id(kind), "kind": kind, "head": APPROVED, "seq": 2**63 - 1},
+    ]
+    body = answer(pr=INT_MAX, card=hub_id(entity), observed={"state": state, "head_sha": APPROVED},
+                  approvals=entries)  # fmt: skip
+    decision = approvedhead.decide(Hub(project(INT_MAX), body), INT_MAX, None)
+    assert (decision.case, decision.head, decision.card) == (3, APPROVED, hub_id(entity))
+    for reason in ("off", *approvedhead.REASONS):  # and each reason, on a card of this kind
+        card = None if reason in ("no_card", "several_cards") else hub_id(entity)
+        said = none(reason, card=card)
+        if reason == "not_approved":
+            said["observed"] = {"state": state, "head_sha": APPROVED}
+        got = approvedhead.decide(Hub(ON, said), 2045, APPROVED)
+        assert (got.case, got.reason) == ((2, None) if reason == "off" else (4, reason))
+
+
+@runs_gh
+@pytest.mark.parametrize("entity", CARD_KINDS)
+@pytest.mark.parametrize("which", ["approved", "off"])
+def test_a_merge_for_a_card_of_each_kind_goes_through_the_command(
+    lead: dict[str, Any], which: str, entity: str,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    """The two answers a merge follows, for a task's, a release's and a contract's card: gh
+    merges the approved head, and with `off` the head named."""
+    hub_says(monkeypatch, ON, {**WHOLE[which], "card": hub_id(entity)})
+    head = APPROVED if which == "approved" else SHA
+    forge_head(lead, head)
+    assert cli.main([*NAMED, head]) == 0
+    call = ran(lead)
+    assert call is not None and call["argv"] == merged_with(head)
 
 
 def test_the_project_read_keeps_its_one_path_without_the_key() -> None:

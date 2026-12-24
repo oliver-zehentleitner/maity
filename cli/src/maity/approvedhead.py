@@ -32,17 +32,24 @@ from typing import Any
 from maity import hub
 
 HEAD = re.compile(r"[0-9a-f]{40}")  # a head is a full commit id, compared whole (§2.3)
-# A card's id as the hub names it (`tsk-…`). The CLI prints it and reads nothing out of it
-# (§1.1), so behind the prefix the shape is a bounded token; a `card` of any other shape is
-# no answer of §11.7.
-CARD = re.compile(r"tsk-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
+# A card's id as the hub names it: a task's, a release's or a contract's (`tsk-…`, `rel-…`,
+# `ctr-…`; the hub's `ids.PREFIXES`, by the card's kind), each a card whose report may name a
+# pull request. The pattern is the hub's own for a card id (`forge._CARD_ID`), which is wider
+# than what `ids.new_id` makes today (12 characters of its alphabet), so an id of another
+# length the hub ever gave is still one. Every id and every listed value here is taken from
+# the hub's definition of it, never from an example: tests/test_approvedhead.py reads those
+# definitions from the hub's source and fails when they move.
+CARD_PREFIXES = ("tsk", "rel", "ctr")
+CARD = re.compile(rf"(?:{'|'.join(CARD_PREFIXES)})-[0-9a-z]{{1,64}}", re.ASCII)
 # `report_head` is the card's `report.head` as the hub stored it: hex, which a report may
 # give in 7 to 64 characters. It is checked and never used: no head is merged from it.
 REPORT_HEAD = re.compile(r"[0-9a-f]{7,64}")
 # `observed.state`, the three the hub's read gives (§11.7).
 STATES = ("open", "merged", "closed")
 # An entry of `approvals` (§11.7): `by` is the member, an agent's id for `kind: agent` and a
-# human's for `kind: human`.
+# human's for `kind: human`; the hub gives no other kind (`own_approvals.latest_approves`:
+# the membership's agent or, without one, its human). Behind the prefix a bounded token,
+# wider than `ids.new_id`'s 12 characters.
 APPROVAL_KEYS = ("by", "kind", "head", "seq")
 KINDS = {
     "agent": re.compile(r"agt-[0-9a-z][0-9a-z-]{0,63}", re.ASCII),

@@ -2647,7 +2647,7 @@ replace a hung one.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. The second review of the pull request #2839 (seq 327217) for the rule that a key left out is never read as a value, and the first review's notes on the same pull request for the checks of `number` and of the session's hub URL; the lead's ruling of seq 327253 accepted requiring all nine keys, the three refused shapes and the ValueError for a caller's number. The closure review of #2839 (seq 327265) and the lead's order on it for validating the answer whole; the lead's note that `off` with a card or an observation, an approved head other than the observed one and added keys stay accepted. The invariants the contract does not state are read from `hub/src/maity_hub/approved_head.py` on main at 89836923 and are the implementer's reading of that code. Still the implementer's own, not ruled on: those invariants from the hub's code, taking the answer's own `needed` when it differs from the project read's, the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
+**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. The second review of the pull request #2839 (seq 327217) for the rule that a key left out is never read as a value, and the first review's notes on the same pull request for the checks of `number` and of the session's hub URL; the lead's ruling of seq 327253 accepted requiring all nine keys, the three refused shapes and the ValueError for a caller's number. The closure review of #2839 (seq 327265) and the lead's order on it for validating the answer whole; the lead's note that `off` with a card or an observation, an approved head other than the observed one and added keys stay accepted. The invariants the contract does not state are read from `hub/src/maity_hub/approved_head.py` on main at 89836923; the lead's ruling of seq 327298: those rules stay as built and part 3 of the card writes them into the contract, the answer's own `needed` is taken also when it is lower than the project read's, and the project read gets no identity check. The first review's carry review of #2839 (seq 327308) for the card ids of a release and a contract, and with it the rule that an id or a listed value is taken from the hub's definition. Still the implementer's own, not ruled on: the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
 **See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
 **See:** https://github.com/oliver-zehentleitner/maity — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-24
 **See:** commands.md#before-launch-the-cli-keeps-no-fallback-for-an-older-hub-or-an-older-state — aba45d60-24bd-453d-905b-3be6f66e633a — as of 2026-12-24
@@ -2729,6 +2729,20 @@ contract is silent and only the hub's code shows the rule (the three
 states, the choice among several approved heads, `counted` as the
 number of listed approvals on the head, `report_head` in 7 to 64 hex,
 the id prefixes), the rule is the hub's code on main at 89836923.
+
+Ids and listed values are taken from the hub's definitions, never from
+an example. The whole-answer validation first took a card's id as
+`tsk-…`, from the contract's example; the hub has three kinds of card,
+each with its prefix (`ids.PREFIXES`: `tsk`, `rel`, `ctr`), and a
+release's or a contract's card reports a pull request as a task's
+does, so every answer for such a card was refused (the first review's
+carry review, seq 327308). A card's id is now the hub's one pattern
+for it (`forge._CARD_ID`), which is wider than what `ids.new_id` makes,
+and every other id and value was checked against its definition in
+the hub: none of the others was narrower. A test reads those
+definitions from the hub's source as text, as `tests/test_names.py`
+does for names, so a prefix, a kind or a state the hub gains fails in
+the cli's tests before an answer that carries it is refused.
 
 This is the one place where the CLI keeps a path for an older hub,
 against aba45d60, because the contract names it: a hub without the key
