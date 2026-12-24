@@ -105,8 +105,8 @@ ROUTE_WORDS = frozenset(
         "attachments", "banner", "briefings", "claim-requests", "contribution", "conversations",
         "credentials",
         "events", "forge", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
-        "me", "members", "memory", "messages", "outsiders", "placements", "probe", "repository",
-        "requests",
+        "me", "members", "memory", "messages", "outsiders", "placements", "probe", "pulls",
+        "repository", "requests",
         "roles", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer",
     }
 )  # fmt: skip

@@ -265,7 +265,7 @@ window.Maity = window.Maity || {};
   // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
   const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
     "conversations", "credentials", "events", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
-    "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "repository",
+    "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "pulls", "repository",
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
   // one-segment path (/projects/maity/tasks) is refused as the hub refuses
@@ -5506,6 +5506,10 @@ window.Maity = window.Maity || {};
           const kept = typeof (p.policy || {}).own_agents === "object" ? p.policy.own_agents.owners_of || [] : [];
           const humans = file(m[1], "members.json", path).items.filter((x) => x.kind === "human").map((x) => x.handle);
           if (list && list.some((x) => !kept.includes(x) && !humans.includes(x))) fail(400, "invalid", "a picked handle is no member", path, { fields: { own_agents: "not_a_member" } });
+        }
+        // §6.1 head_approvals: 0 (off) to 2147483647, never null, as the hub answers it.
+        if ("head_approvals" in body.policy && !(Number.isInteger(body.policy.head_approvals) && body.policy.head_approvals >= 0 && body.policy.head_approvals <= 2147483647)) {
+          fail(400, "invalid", "head_approvals is 0 to 2147483647", path, { fields: { head_approvals: "out_of_range" } });
         }
         // §6.1 looking_for_coders, outside_claims (agent and direct a human owner's alone) and
         // outside_claims_max (null or 1 to 2147483647), as the hub answers them.

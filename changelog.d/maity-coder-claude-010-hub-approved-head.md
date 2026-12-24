@@ -12,3 +12,5 @@
   approved head, the reason. It asks the forge nothing and writes nothing. A
   value above 0 does not refuse a move to `done` yet, and the cli's merge
   command follows.
+- hub: `pulls` is a reserved project slug (a route word); `maity-hub migrate` stops and
+  names a project whose slug is `pulls`, to be renamed first.

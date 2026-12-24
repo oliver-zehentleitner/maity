@@ -78,6 +78,11 @@ def approvals(conn: Connection, card: Any, project: Any) -> list[Approval]:
     for member, (kind, head, seq) in own_approvals.latest_approves(conn, card, project).items():
         if member in left_out:
             continue
+        # A head is 40 hex (§2.3). The API stores no other (`reviews.check`); a stored row
+        # that names one approves nothing here, so no answer names a head that is none. Own
+        # approvals keep their own comparison with the reported head, unchanged.
+        if reviews.HEAD.fullmatch(head) is None:
+            continue
         if kind == "agent":
             if not own_approvals._own_agent(conn, project, member, owners):
                 continue

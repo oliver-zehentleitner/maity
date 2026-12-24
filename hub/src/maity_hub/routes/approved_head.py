@@ -7,9 +7,8 @@ import re
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from maity_hub import access, approved_head, own_approvals
+from maity_hub import access, approved_head, db, own_approvals
 from maity_hub.access import membership
-from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import invalid, not_found
 from maity_hub.namespace import ProjectRoute
@@ -27,8 +26,14 @@ def read_approved_head(slug: str, number: str, request: Request, caller: AnyCall
     `not_found` before this runs (`access.OUTSIDE_AGENT_READS`, `access.OUTSIDE_READS`, both
     closed lists), and here again, since the answer names who approved and what the hub
     observed. The number is taken as text, so that it is judged after the caller: nobody from
-    outside learns from an `invalid` that the route is there."""
-    with read_transaction(engine_of(request)) as conn:
+    outside learns from an `invalid` that the route is there.
+
+    The whole read is one snapshot (`db.snapshot`): the membership, the policy, the cards, the
+    review results, which the count reads in two statements, their authors' standing and the
+    stored read of the pull request are of one moment. At the engines' READ COMMITTED each
+    statement would see its own, and the answer could count an approval withdrawn before
+    another was given: two that never stood together."""
+    with db.snapshot(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         if access.reads_from_outside(mine):
             raise not_found()

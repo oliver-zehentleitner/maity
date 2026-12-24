@@ -663,7 +663,7 @@ disagreeing.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-mnkb8rrg6a6a, part 1 (2026-12-24), which builds the field, the count and the read of f99367c3; docs/api.md §2.3 "Approved head", §6.1 `head_approvals` and `own_agents`, §11.7; `approved_head.py`, `own_approvals.latest_approves`, `routes/approved_head.py`, `tests/test_approved_head.py`. The reading of §6.1 against §2.3 and of `observed: null` are the implementer's, put to the lead in the card's note and not ruled on when this was written
+**Source:** card tsk-mnkb8rrg6a6a, part 1 (2026-12-24), which builds the field, the count and the read of f99367c3; docs/api.md §2.3 "Approved head", §6.1 `head_approvals` and `own_agents`, §11.7; `approved_head.py`, `own_approvals.latest_approves`, `routes/approved_head.py`, `tests/test_approved_head.py`. The reading of §6.1 against §2.3 and of `observed: null` are the implementer's, put to the lead in the card's note, endorsed by both reviews of the pull request (seq 326945, seq 326965), not yet ruled on by the lead; the one snapshot is the second review's finding (seq 326965)
 **See:** trust.md#an-approved-head-is-a-hub-concept-for-every-card-the-merge-command-and-the-move-to-done-hold-to-it-off-until-a-project-sets-head_approvals — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
 **Revisit when:** the refusal of `done` under `head_approvals` is built (tsk-pr6nnta8jaf5: it counts a human's own move and signature, which the read leaves out, and must use `approved_head.approvals` rather than count again); the lead rules on one of the two readings below; review results get a table of their own
 
@@ -708,6 +708,38 @@ Choices the contract leaves open, and two readings of it:
   both closed lists (`access.OUTSIDE_READS`, `OUTSIDE_AGENT_READS`)
   already do before it runs: a later entry in one of those lists must
   not open this answer.
+- **The read is one snapshot (`db.snapshot`), not a
+  `read_transaction`.** The serving engines run at READ COMMITTED, where
+  each statement sees its own moment, and the count reads the results
+  tied by `task_id` and those named by the pull request alone in two
+  statements: the first could keep an `approve` that was withdrawn
+  before the second saw another member's new one, and the answer would
+  name a head on two approvals that never stood together. So the
+  membership, the policy, the cards, both reads of the results, the
+  authors' standing and the stored read of the pull request are read in
+  one REPEATABLE READ transaction, the rule `db.snapshot` states for a
+  read whose parts must agree (as the export's, export.md 49432eed).
+  The gate on `done` needs no snapshot: it counts under the project
+  lock (`routes/tasks.locked_membership`), which a post of a review
+  result takes too (every `events.emit` does), so at READ COMMITTED its
+  two reads of the results see one state. Not checked here: whether
+  every write that redacts a result or changes a reviewer's standing
+  takes that lock. The refusal of `done` under `head_approvals` must
+  count the same way, under that lock, when it is built.
+- **A head that is not 40 hex approves nothing, checked in
+  `approved_head.approvals` and not in `own_approvals.latest_approves`**
+  (the first review's finding). The API stores no other head, so this
+  is about a row made by hand. In the shared reading the check would
+  also bind own approvals, which compare a result's head with the
+  reported head and nothing else; whether an old stored report and
+  result could share a shorter head was not established, so that gate
+  is left as it was.
+- **`pulls` joins the slug floor** (`namespace.ROUTE_WORDS`, its mirror
+  in `web/js/api.js`): the route makes it a literal segment after
+  `{slug}`, which §6.25 reserves "now and later". `maity-hub migrate`
+  stops over a project whose slug is `pulls` until it is renamed, as
+  for `briefings`; an alias that holds it is a third segment only and
+  stays (namespace.md, de128cf9).
 - **The column is not null with a server default**, as
   `outside_claim_requests_open_max`, not a null that reads as the
   default, as `own_approvals`: the field is never null in the contract,

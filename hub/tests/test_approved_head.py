@@ -5,6 +5,7 @@ of a move to `done` under the field is not built here and not tested here."""
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -648,6 +649,205 @@ def test_the_reasons_come_in_the_contracts_order() -> None:
     assert approved_head.answer(7, 2, one, None, [])["reason"] == "not_observed"
     assert approved_head.answer(7, 2, one, SEEN, [])["reason"] == "not_approved"
     assert approved_head.answer(7, 2, one, SEEN, TWO)["reason"] is None
+
+
+def test_a_stored_result_whose_head_is_no_full_commit_id_approves_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The API stores only 40 hex as a review's head; a row made by hand that names a prefix
+    is listed nowhere, and no answer names it as the approved head."""
+    team = Team(owner, make_client, needed=1)
+    seq = _review(team.first, team.card)
+    _observe(migrated)
+    assert _read(owner)["approved_head"] == SHA
+    with migrated.begin() as conn:
+        payload = conn.execute(select(t.event.c.payload).where(t.event.c.seq == seq)).scalar_one()
+        short = {**payload, "review": {**payload["review"], "head": SHA[:8]}}
+        conn.execute(update(t.event).where(t.event.c.seq == seq).values(payload=short))
+    body = _read(owner)
+    assert (body["approved_head"], body["approvals"], body["reason"]) == (None, [], "not_approved")
+
+
+def test_a_human_who_holds_the_card_or_filed_its_report_approves_nothing_on_it(
+    team: Team, migrated: Engine
+) -> None:
+    """The owner signs as a human of the project. As the card's holder, and as the filer of
+    its report without holding it, the owner's `approve` is not listed; as neither, it is."""
+    human = _review(team.owner, team.card)
+    _observe(migrated)
+    listed = {"by": team.owner.id, "kind": "human", "head": SHA, "seq": human}
+    assert _read(team.owner)["approvals"] == [listed]
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.card).where(t.card.c.id == team.card)).one()
+        mine = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == team.owner.id)
+        ).scalar_one()
+    _set(migrated, team.card, claim_holder=mine)  # the human holds it
+    assert _read(team.owner)["approvals"] == []
+    _set(  # the human filed its report and holds it no more
+        migrated,
+        team.card,
+        claim_holder=None,
+        report={**row.report, "reported_by": team.owner.id},
+    )
+    assert _read(team.owner)["approvals"] == []
+    _set(migrated, team.card, claim_holder=row.claim_holder, report=row.report)
+    assert _read(team.owner)["approvals"] == [listed]
+
+
+def test_a_redacted_a_bridged_and_a_rejoined_reviewers_approve_is_not_listed(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Own approvals' reading, through the route: a redacted result, one sent through a
+    bridge and one from a membership its author has since left and rejoined count nothing."""
+    from tests.test_own_approvals_gate import _redact, _rejoined, _set_event
+
+    third = flow.agent(make_client, team.owner, role="reviewer")
+    redacted = _review(team.first, team.card)
+    bridged = _review(team.second, team.card)
+    _review(third, team.card)
+    _observe(migrated)
+    assert _read(team.owner)["counted"] == 3
+    _redact(team.owner, redacted)
+    assert [a["by"] for a in _read(team.owner)["approvals"]] == [team.second.id, third.id]
+    bridge = {"member_id": "agt-bridge", "instance": "br01", "bridge_id": "brg-x"}
+    _set_event(migrated, bridged, actor_bridge=bridge)
+    assert [a["by"] for a in _read(team.owner)["approvals"]] == [third.id]
+    _rejoined(migrated, third.id)
+    body = _read(team.owner)
+    assert (body["approvals"], body["approved_head"], body["reason"]) == ([], None, "not_approved")
+
+
+def test_the_same_number_in_another_project_reads_nothing_of_this_one(
+    team: Team, migrated: Engine
+) -> None:
+    """Pull request 7 with its card, approvals and stored read in one project; another project
+    of the same owner, asking for two approvals too, answers 7 from its own rows: none."""
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated)
+    flow.project(team.owner, "other")
+    other = "/projects/maintainer/other"
+    done = team.owner.patch(other, {"policy": {"head_approvals": 2}, "reason": "the same rule"})
+    assert done.status_code == 200, done.text
+    answer = team.owner.get(f"{other}/pulls/7/approved-head")
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == {
+        "pr": 7,
+        "card": None,
+        "report_head": None,
+        "observed": None,
+        "needed": 2,
+        "counted": 0,
+        "approved_head": None,
+        "approvals": [],
+        "reason": "no_card",
+    }
+    assert _read(team.owner)["approved_head"] == SHA
+
+
+def test_a_human_admin_who_is_no_owner_sets_the_field(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`project:admin` is what the field asks of a human (§6.1), not trust `owner`."""
+    admin = flow.human(make_client, migrated, "admin")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "coder", trust="admin", human_id=admin.id)
+    done = admin.patch(PROJECT, {"policy": {"head_approvals": 2}, "reason": "two reviewers"})
+    assert done.status_code == 200, done.text
+    assert owner.get(PROJECT).json()["policy"]["head_approvals"] == 2
+
+
+def test_the_whole_read_runs_in_one_snapshot_on_one_connection(
+    team: Team, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Everything the answer is computed from is read in the one transaction `db.snapshot`
+    gives (REPEATABLE READ on a server engine): every statement the route sends to the
+    serving engine runs on that connection, both reads of the review results among them."""
+    from contextlib import contextmanager
+
+    from sqlalchemy import event
+
+    from maity_hub import db
+
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated)
+    app: Any = team.owner.client.app  # the hub's FastAPI app behind the test client
+    engine: Engine = app.state.engine
+    used: list[Any] = []
+    real = db.snapshot
+
+    @contextmanager
+    def watched(of: Engine) -> Any:
+        with real(of) as conn:
+            used.append(conn)
+            yield conn
+
+    sent: list[tuple[Any, str]] = []
+
+    def note(conn: Any, _cursor: Any, statement: str, *_more: Any) -> None:
+        sent.append((conn, statement))
+
+    monkeypatch.setattr(db, "snapshot", watched)
+    event.listen(engine, "before_cursor_execute", note)
+    try:
+        body = _read(team.owner)
+    finally:
+        event.remove(engine, "before_cursor_execute", note)
+    assert body["approved_head"] == SHA
+    assert len(used) == 1
+    assert sent and all(conn is used[0] for conn, _ in sent)
+    for read in ("review_signer", "forge_observation", "FROM membership", "FROM card"):
+        assert any(read in statement for _, statement in sent), read
+    assert len([s for _, s in sent if "review_signer" in s]) == 2  # both reads of the results
+
+
+def test_two_approvals_that_never_stood_together_approve_nothing(
+    team: Team, migrated: Engine
+) -> None:
+    """The count reads the results tied by `task_id` and those named by the pull request alone
+    in two statements. Between the two, on another connection and committed, the first
+    reviewer's `approve` is withdrawn by its later `changes` and the second reviewer's
+    `approve`, named by the pull request alone, appears: one approval before, one after, never
+    two. With two asked for, the read answers no approved head. Server engines only: at their
+    READ COMMITTED each statement would see its own moment."""
+    from sqlalchemy import event
+
+    if migrated.dialect.name == "sqlite":
+        pytest.skip("a SQLite transaction is serializable: no other writer commits inside it")
+    _observe(migrated, names=(team.card,))
+    stands = _review(team.first, team.card)
+    withdraws = _review(team.first, team.card, verdict="changes")
+    arrives = _review(team.second, None)  # subject `#7`, no `task_id`
+    later = t.event.c.seq.in_([withdraws, arrives])
+    with migrated.begin() as conn:  # the two later results are not there yet
+        conn.execute(update(t.event).where(later).values(review_signer=None))
+    before = _read(team.owner)
+    assert [a["seq"] for a in before["approvals"]] == [stands]
+    app: Any = team.owner.client.app  # the hub's FastAPI app behind the test client
+    engine: Engine = app.state.engine
+    fired: list[str] = []
+
+    def between(_conn: Any, _cursor: Any, statement: str, *_more: Any) -> None:
+        # Right before the second read, the one that filters by the pull request's number.
+        if fired or re.search(r"review_pr\W{0,2}\s*=", statement) is None:
+            return
+        fired.append(statement)
+        with migrated.begin() as other:
+            other.execute(update(t.event).where(later).values(review_signer=True))
+
+    event.listen(engine, "before_cursor_execute", between)
+    try:
+        body = _read(team.owner)
+    finally:
+        event.remove(engine, "before_cursor_execute", between)
+    assert len(fired) == 1
+    assert (body["approved_head"], body["reason"]) == (None, "not_approved")
+    assert [a["seq"] for a in body["approvals"]] == [stands]  # the moment the read began
+    after = _read(team.owner)
+    assert (after["approved_head"], [a["seq"] for a in after["approvals"]]) == (None, [arrives])
 
 
 def test_a_head_is_compared_whole() -> None:
