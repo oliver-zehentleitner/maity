@@ -154,7 +154,12 @@ async def list_notifications(
         later = positions.Later()
         with _snapshot(request) as conn:
             found = read(conn, opening, later)
-        later.apply(engine_of(request))
+        try:
+            later.apply(engine_of(request))
+        except positions.Gone:
+            # The sweep deleted the `after` handle between the snapshot and its touch: the
+            # position that no longer opens, as `_open` answers it (§18.2).
+            raise invalid({"after": "position"}) from None
         return found
 
     def read(
@@ -449,7 +454,8 @@ async def read_notifications(
         snapshot: a mark racing another of the same items waits for it and skips what
         it wrote, where a snapshot's insert would fail on the key (§18.3). All of it in
         the worker; the key's first use in a transaction of its own, before them. The two
-        snapshots only read: the last use of an `up_to` handle is written after the first
+        snapshots only read: the last use of an `up_to` handle is written in the marks'
+        transaction, first, so a handle the sweep deleted since the choice marks nothing
         (`positions.Later`)."""
         positions.prepare(engine_of(request), settings_of(request).secret_key)
         later = positions.Later()
@@ -460,11 +466,21 @@ async def read_notifications(
             where = items.scope(conn, human_id, settings_of(request).public_url)
             found = items.derive(conn, where)
             chosen = _chosen(conn, request, human_id, where, found, body, later)
-        later.apply(engine_of(request))
-        with engine_of(request).begin() as conn:
-            skipped = listing.mark(
-                conn, where, found, chosen, session, account_status=account_status_of(conn, caller)
-            )
+        try:
+            with engine_of(request).begin() as conn:
+                # The touch is this transaction's first write, so `write_guard`'s account lock
+                # comes before it, as before any mark.
+                later.write(conn)
+                skipped = listing.mark(
+                    conn,
+                    where,
+                    found,
+                    chosen,
+                    session,
+                    account_status=account_status_of(conn, caller),
+                )
+        except positions.Gone:
+            raise invalid({"up_to": "position"}) from None  # rolled back: nothing marked
         with _snapshot(request) as conn:
             where = items.scope(conn, human_id, settings_of(request).public_url)
             counts = listing.counts(conn, where, items.count_items(conn, where))

@@ -205,11 +205,20 @@ counts of `POST /me/notifications/read`) open `db.read_snapshot`: REPEATABLE REA
 server engines as before, and on SQLite a read transaction under `query_only` that holds up no
 writer. Two position writes were inside them: `positions.issue` stores a vector past the cap as
 a handle, and `positions.read` writes the last use of a handle it opens. Both now go to a
-`positions.Later` and run in a short write transaction right after the snapshot, and only when
-there is one to write. The handle's id is chosen in the snapshot, so the position the answer
-gives is the same. Every use of a handle still moves its last use: each `after` and `up_to`,
-in every answer, a held long-poll's re-derivations included. A failed answer writes nothing, as
-its rolled-back snapshot did before.
+`positions.Later` and run after the snapshot, and only when there is one to write: for the list
+in a short write transaction of their own, for a mark first in the marks' own transaction. The
+handle's id is chosen in the snapshot, so the position the answer gives is the same. Every use
+of a handle still moves its last use: each `after` and `up_to`, in every answer, a held
+long-poll's re-derivations included, each handle once per answer. A failed answer writes
+nothing, as its rolled-back snapshot did before.
+
+The touch must match its row before the position counts as opened: the hourly sweep can
+delete a handle unused for 30 days between the snapshot's read and the touch, and a touch of
+no row would let the answer succeed while the position no longer opens on its next use (review
+of #2840). Then the call answers the position that does not open (`invalid`, `{after|up_to:
+"position"}`), as if the snapshot had not found it, and its transaction rolls back, so an
+`up_to` marks nothing. A retry on a fresh snapshot would find no handle either, so it would
+reach the same answer.
 
 **Reason:** the bell is the hub's hot path, opened by every dashboard and held by its
 long-poll, and with `BEGIN IMMEDIATE` each answer held SQLite's one writer for as long as it
