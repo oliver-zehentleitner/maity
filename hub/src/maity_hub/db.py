@@ -487,9 +487,9 @@ def read_transaction(engine: Engine) -> Iterator[Connection]:
 def snapshot(engine: Engine) -> Iterator[Connection]:
     """One transaction that reads one moment: REPEATABLE READ on the server engines, whose
     default is READ COMMITTED (`_engine_options`); a SQLite transaction is serializable
-    already. For a read whose parts must agree with each other: the notifications' items,
-    counts and positions (§18.2), an export's authorization and the records it decides on
-    (§2.9). The level goes back to the engine's when the connection returns to the pool."""
+    already. On SQLite it begins as a writing transaction does, with the write lock; a read
+    takes `read_snapshot`, which opens this on the server engines. The level goes back to the
+    engine's when the connection returns to the pool."""
     options = {} if engine.dialect.name == "sqlite" else {"isolation_level": "REPEATABLE READ"}
     with engine.connect().execution_options(**options) as conn, conn.begin():
         yield conn
@@ -498,7 +498,9 @@ def snapshot(engine: Engine) -> Iterator[Connection]:
 @contextmanager
 def read_snapshot(engine: Engine) -> Iterator[Connection]:
     """One transaction that only reads and reads one moment, for a read route whose parts must
-    agree with each other (the approved head of a pull request, §11.7).
+    agree with each other: the approved head of a pull request (§11.7), the notifications'
+    items, counts and positions (§18.2), an export's authorization and the records it decides
+    on (§2.9).
 
     On SQLite it is `read_transaction`: a plain `BEGIN` under `query_only` reads one WAL
     snapshot from its first read to its end and takes no write lock, so it holds up no writer

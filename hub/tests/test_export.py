@@ -777,13 +777,15 @@ def test_a_record_shows_only_the_fields_its_type_names(owner: flow.Human, migrat
 
 def test_the_export_reads_one_snapshot(owner: flow.Human, monkeypatch: pytest.MonkeyPatch) -> None:
     """§2.9: the memberships the export decides by and the records it decides on come from
-    one transaction at REPEATABLE READ (`db.snapshot`), not from two moments."""
+    one transaction that only reads one moment (`db.read_snapshot`: REPEATABLE READ on a
+    server engine, a read transaction on SQLite, `tests/test_sqlite_reads.py`), not from two
+    moments."""
     from contextlib import contextmanager
 
     from maity_hub import db
 
     used: list[Any] = []
-    real = db.snapshot
+    real = db.read_snapshot
 
     @contextmanager
     def watched(engine: Engine) -> Any:
@@ -791,7 +793,7 @@ def test_the_export_reads_one_snapshot(owner: flow.Human, monkeypatch: pytest.Mo
             used.append(conn)
             yield conn
 
-    monkeypatch.setattr(db, "snapshot", watched)
+    monkeypatch.setattr(db, "read_snapshot", watched)
     export(owner)
     assert len(used) == 1
 

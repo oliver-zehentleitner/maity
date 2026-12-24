@@ -7,6 +7,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -249,6 +250,46 @@ def test_a_big_vector_becomes_a_handle(
     handle = bell(owner, limit=0)["next_after"]
     monkeypatch.setattr(positions, "MAX_LENGTH", 4096)
     assert bell(owner, after=handle)["items"] == []
+
+
+def _stored(engine: Engine, human_id: str) -> list[Any]:
+    p = t.notification_position.c
+    with engine.connect() as conn:
+        return list(conn.execute(select(p.id, p.last_used_at).where(p.human_id == human_id)))
+
+
+def _age(engine: Engine, handle: str, days: int = 10) -> Any:
+    """Move the handle's last use back, and say to when, as stored."""
+    p = t.notification_position.c
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.notification_position)
+            .where(p.id == handle)
+            .values(last_used_at=clock.now() - timedelta(days=days))
+        )
+        return conn.execute(select(p.last_used_at).where(p.id == handle)).scalar_one()
+
+
+def test_a_stored_position_is_written_and_each_use_moves_its_last_use(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bell reads in a transaction that only reads; the vector it stores and the last use
+    of a handle it opens are written after it (`positions.Later`). The row is there once the
+    answer is, and every use, `after` and `up_to` alike, moves its last use, from which
+    retention keeps it 30 days."""
+    monkeypatch.setattr(positions, "MAX_LENGTH", 40)
+    token = bell(owner, limit=0)["next_after"]
+    monkeypatch.setattr(positions, "MAX_LENGTH", 4096)
+    [row] = _stored(migrated, owner.id)
+    aged = _age(migrated, row.id)
+    assert bell(owner, after=token, limit=0)["items"] == []
+    [used] = _stored(migrated, owner.id)  # an inline position this time: no second row
+    assert used.last_used_at > aged
+    aged = _age(migrated, row.id)
+    marked = owner.post(f"{N}/read", {"up_to": token})
+    assert marked.status_code == 200, marked.text
+    [used] = _stored(migrated, owner.id)
+    assert used.last_used_at > aged
 
 
 def test_mark_all_read_skips_security_items(
