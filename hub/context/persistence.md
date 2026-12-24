@@ -740,6 +740,15 @@ takes the write lock briefly before its route runs. Only the route's own
 read is freed. A route moved to `read_transaction` must not write in it,
 and `query_only` turns a mistake there into an error in the tests.
 
+**Updated 2026-12-24 (tsk-y28bbchxntt7):** a read whose parts must agree opens
+`db.read_snapshot` (#2838): `read_transaction` on SQLite, `db.snapshot` (REPEATABLE READ) on
+the server engines. `db.snapshot` alone begins SQLite's transaction as a writing one, with
+`BEGIN IMMEDIATE`. Besides the approved head of a pull request, the export (`GET /me/export`)
+and the bell's three snapshots read this way now. The export wrote nothing inside its
+snapshot. The bell wrote two position rows there, which now run after it
+(notifications.md 40b6f020). `tests/test_sqlite_reads.py` holds each of them to a plain
+`BEGIN`, `query_only` and a writer that commits while it reads.
+
 **Rejected alternatives:**
 - A plain `BEGIN` for every transaction, with the write lock taken by
   `lock_project`. Several write paths read before they lock or never call
@@ -1120,9 +1129,11 @@ path only when a project is made mostly of such requests.
   row the page left out.
 - REPEATABLE READ for the listing's transaction on PostgreSQL, one snapshot for every
   statement: `read_transaction` takes the engine's isolation, READ COMMITTED, which `db.py`
-  `_engine_options` sets on every server engine. Only the notifications read
-  (`routes/notifications.py` `_snapshot`) asks for REPEATABLE READ, and a second such read for
-  one route is a second kind of read transaction to keep apart.
+  `_engine_options` sets on every server engine. When this was decided only the notifications
+  read (`routes/notifications.py` `_snapshot`) asked for REPEATABLE READ, and a second such
+  read for one route was a second kind of read transaction to keep apart. Since 2026-12-24 such
+  reads share one helper, `db.read_snapshot`, used by the notifications, the export and the
+  approved head (465ebcb0); the listing stays on `read_transaction`.
 
 
 ## Admin-set instance settings in one table with a registry in code, admin-set secrets sealed in a table of their own

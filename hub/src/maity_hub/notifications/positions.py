@@ -9,6 +9,10 @@ comes from `MAITY_SECRET_KEY` (HKDF) when it is set, else from a random key the 
 at first use; changing the instance key invalidates every position. A vector whose inline
 form would pass the cap is stored, and the position is a sealed handle to it, kept 30 days
 after its last use (`retention`).
+
+The bell reads in a transaction that only reads (`db.read_snapshot`), so there `issue` and
+`read` leave their two writes, a stored vector and the last use of a handle read, to `Later`,
+which runs them in a short write transaction after it (hub/context/notifications.md).
 """
 
 from __future__ import annotations
@@ -49,6 +53,50 @@ class Position:
         return n <= self.account
 
 
+class Gone(Exception):
+    """A handle the snapshot read was deleted by `retention` before its last use was written:
+    the position does not open any more, as if the snapshot had not found it (§18.2)."""
+
+
+@dataclass
+class Later:
+    """The position writes of a transaction that only reads: the vectors `issue` stored as
+    handles and the handles `read` opened, written by `apply` or `write` once that transaction
+    ended. The handle's id is in the position already, so the position issued is the same."""
+
+    stored: list[dict[str, Any]] = field(default_factory=list)
+    used: list[str] = field(default_factory=list)
+
+    def apply(self, engine: Engine) -> None:
+        """`write` in a transaction of its own; nothing to write, no transaction."""
+        if not self.stored and not self.used:
+            return
+        with engine.begin() as conn:
+            self.write(conn)
+
+    def write(self, conn: Connection) -> None:
+        """Write them on `conn`, the last uses first: `Gone` when a handle opened in the snapshot
+        is no longer stored, which the hourly sweep may delete in between, so the caller's
+        transaction rolls back with nothing written. Each handle is touched once, however often
+        the snapshot opened it."""
+        for handle in dict.fromkeys(self.used):
+            if _touch(conn, handle) == 0:
+                raise Gone(handle)
+        for row in self.stored:
+            conn.execute(insert(t.notification_position).values(**row))
+
+
+def _touch(conn: Connection, handle: str) -> int:
+    """The handle's last use, from which `retention` keeps it 30 days: how many rows it
+    matched, 1 or 0 (MySQL and MariaDB count matched rows too: SQLAlchemy connects with
+    `FOUND_ROWS`)."""
+    return conn.execute(
+        update(t.notification_position)
+        .where(t.notification_position.c.id == handle)
+        .values(last_used_at=clock.now())
+    ).rowcount
+
+
 def prepare(engine: Engine, secret_key: bytes | None) -> None:
     """Make the stored position key at first use, in a transaction of its own; once an
     instance key is set it is no longer used and is removed."""
@@ -81,7 +129,15 @@ def _open(key: bytes, human_id: str, token: str) -> dict[str, Any] | None:
     return body if isinstance(body, dict) and body.get("v") == VERSION else None
 
 
-def issue(conn: Connection, secret_key: bytes | None, human_id: str, position: Position) -> str:
+def issue(
+    conn: Connection,
+    secret_key: bytes | None,
+    human_id: str,
+    position: Position,
+    later: Later | None = None,
+) -> str:
+    """The sealed position. A vector past the cap is stored and the position names its
+    handle: the row is written on `conn`, or by `later` when it is given."""
     key = _key(conn, secret_key)
     vector = {"p": position.projects, "a": position.account}
     inline = _seal(key, human_id, {"v": VERSION, **vector})
@@ -89,18 +145,31 @@ def issue(conn: Connection, secret_key: bytes | None, human_id: str, position: P
         return inline
     handle = ids.new_id("notification_position")
     now = clock.now()
-    conn.execute(
-        insert(t.notification_position).values(
-            id=handle, human_id=human_id, vector=vector, created_at=now, last_used_at=now
-        )
-    )
+    row = {
+        "id": handle,
+        "human_id": human_id,
+        "vector": vector,
+        "created_at": now,
+        "last_used_at": now,
+    }
+    if later is None:
+        conn.execute(insert(t.notification_position).values(**row))
+    else:
+        later.stored.append(row)
     return _seal(key, human_id, {"v": VERSION, "h": handle})
 
 
-def read(conn: Connection, secret_key: bytes | None, human_id: str, token: str) -> Position | None:
+def read(
+    conn: Connection,
+    secret_key: bytes | None,
+    human_id: str,
+    token: str,
+    later: Later | None = None,
+) -> Position | None:
     """The position, or None for one that does not open for this human: forged,
     altered, another human's, an old key, an old version, an expired handle, or the
-    two-part form issued before (§18.2)."""
+    two-part form issued before (§18.2). A handle opened is used: its last use is written on
+    `conn`, or by `later` when it is given."""
     if not token or len(token) > MAX_LENGTH:
         return None
     body = _open(_key(conn, secret_key), human_id, token)
@@ -121,11 +190,10 @@ def read(conn: Connection, secret_key: bytes | None, human_id: str, token: str) 
         ).first()
         if row is None:
             return None
-        conn.execute(
-            update(t.notification_position)
-            .where(t.notification_position.c.id == row.id)
-            .values(last_used_at=clock.now())
-        )
+        if later is None:
+            _touch(conn, row.id)
+        else:
+            later.used.append(row.id)
         body = {"v": VERSION, **row.vector}
     projects, account = body.get("p"), body.get("a")
     if not isinstance(projects, dict) or not isinstance(account, int):

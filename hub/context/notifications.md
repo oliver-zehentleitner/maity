@@ -173,7 +173,8 @@ an instance key is set (then it is removed, `secretbox.prepare_fallback`). That
 value is not sealed, since there is nothing to seal it with. Past 4096
 characters the vector is stored in `notification_position` and the
 position is a sealed `{v, h: handle}`, which looks like any other
-position. During a key rotation a position opens under either key
+position. The row is written just after the bell's snapshot, not inside it
+(notifications.md 40b6f020). During a key rotation a position opens under either key
 (secrets.md bdbdb2e1).
 
 **Reason:** the contract makes positions independent of whether an
@@ -187,6 +188,47 @@ form invisible to the client.
   project ids and numbers, which the contract keeps from the holder.
 - The random key in a new table of its own: `instance_secret` already
   is the place for values no setting may serve.
+
+## The bell reads in a snapshot that only reads; its position writes run after it
+
+**Id:** 40b6f020-ac39-46ed-b401-2ec745bda458
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the go request of card tsk-y28bbchxntt7 (seq 327017), from a finding in the review of #2838; `routes/notifications.py` `_snapshot`, `notifications/positions.py` `Later`
+**See:** notifications.md#positions-are-sealed-under-a-key-derived-from-the-instance-key-else-a-random-key-the-hub-stores — bb74a85e-1bd2-40ee-8c13-5a9ab7eaa74f — as of 2026-12-24
+**See:** persistence.md#a-transaction-that-only-reads-takes-no-write-lock-on-sqlite — 465ebcb0-2264-41e3-9370-ac9ff49fc9c6 — as of 2026-12-24
+**Revisit when:** the bell's snapshot has to write something other than a position, or retention stops keeping a stored position by its last use
+
+The bell's three snapshots (the list answer of `GET /me/notifications`, the choice and the
+counts of `POST /me/notifications/read`) open `db.read_snapshot`: REPEATABLE READ on the
+server engines as before, and on SQLite a read transaction under `query_only` that holds up no
+writer. Two position writes were inside them: `positions.issue` stores a vector past the cap as
+a handle, and `positions.read` writes the last use of a handle it opens. Both now go to a
+`positions.Later` and run after the snapshot, and only when there is one to write: for the list
+in a short write transaction of their own, for a mark first in the marks' own transaction. The
+handle's id is chosen in the snapshot, so the position the answer gives is the same. Every use
+of a handle still moves its last use: each `after` and `up_to`, in every answer, a held
+long-poll's re-derivations included, each handle once per answer. A failed answer writes
+nothing, as its rolled-back snapshot did before.
+
+The touch must match its row before the position counts as opened: the hourly sweep can
+delete a handle unused for 30 days between the snapshot's read and the touch, and a touch of
+no row would let the answer succeed while the position no longer opens on its next use (review
+of #2840). Then the call answers the position that does not open (`invalid`, `{after|up_to:
+"position"}`), as if the snapshot had not found it, and its transaction rolls back, so an
+`up_to` marks nothing. A retry on a fresh snapshot would find no handle either, so it would
+reach the same answer.
+
+**Reason:** the bell is the hub's hot path, opened by every dashboard and held by its
+long-poll, and with `BEGIN IMMEDIATE` each answer held SQLite's one writer for as long as it
+derived, as the read routes did before 465ebcb0. Retention keeps a stored position 30 days
+after its last use, so the touch cannot be dropped. Moved after the snapshot it takes the
+writer for one short statement, and only for a human whose position is stored.
+
+**Rejected alternative:** keeping the list answer and the choice on `db.snapshot`, the counts
+alone on `db.read_snapshot`, and recording why: the smallest change, but the bell would go on
+holding SQLite's writer for every answer, for the sake of two writes most answers do not make.
 
 ## A held long-poll compares a stamp before it derives again, and full answers run a few at a time
 
