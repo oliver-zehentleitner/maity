@@ -157,7 +157,7 @@ ROWS: list[tuple[str, Any, Any, str | None, int, str | None, str | None, str | N
      f"{GAVE_NONE} (not_found)"),
     ("read forbidden", ON, refusal("forbidden"), SHA, 5, None, "read_refused",
      f"{GAVE_NONE} (forbidden)"),
-    ("read invalid", ON, refusal("invalid", 422), SHA, 5, None, "read_refused",
+    ("read invalid", ON, refusal("invalid", 400), SHA, 5, None, "read_refused",
      f"{GAVE_NONE} (invalid)"),
     ("read 500 without a code", ON, refusal("HTTP 500", 500), SHA, 5, None, "read_refused",
      f"{GAVE_NONE} (HTTP 500)"),
