@@ -777,6 +777,68 @@ without a database.
 - An integer path parameter: FastAPI would answer its own validation
   error before the membership is known.
 
+## The approved-head read shapes `report_head`: 7 to 64 lowercase hex or `null`
+
+**Id:** 46991742-6b35-4aca-bed9-b4e86831b0d4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's rulings on card tsk-mnkb8rrg6a6a of 2026-12-24: seq 327298 and seq 327388 (the CLI's check of the read stays enforced, and the hub shapes `report_head` at the read rather than the CLI loosening), seq 327410 (7 to 64 stays the form; the range of `needed` and the id forms stay as the hub writes them, with no check added at the read), seq 327568 (the shaping goes in as a pull request of its own, before the contract text). The contract text for what the CLI holds every answer of the read to is asked in the contract request req-eqtzb8wmk23v and not yet ruled at the time of writing; nothing of it is in docs/api.md. `approved_head._report_head`, `tests/test_approved_head.py` (`_holds`), `cli/src/maity/approvedhead.py` (`_valid`)
+**See:** trust.md#the-approved-head-is-counted-in-a-module-of-its-own-on-own-approvals-one-reading-of-the-review-results-and-the-read-answers-from-a-function-of-what-was-read — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-24
+**Revisit when:** the arbiter answers req-eqtzb8wmk23v (the check in `tests/test_approved_head.py` then follows the contract's wording, not the CLI's check); a report's head is to be written in another form; the refusal of `done` under `head_approvals` is built
+
+Since #2839 `maity gh pr merge` takes a `200` of
+`GET …/pulls/{number}/approved-head` whole or not at all
+(`cli/src/maity/approvedhead.py`, `_valid`): it checks every key's type
+and range and works `reason`, `approved_head` and `counted` out again
+from the answer's own values. One of its checks is that `report_head`
+is `null` or 7 to 64 lowercase hex.
+
+The hub's read gave everything else that check asks for already. The
+form of `report_head` it did not: a report's head is checked where the
+report is written (`routes/tasks._check_report`), and the read served
+the stored value as it was. A row from before that check, or one
+written by hand, would have been served in another form, and the CLI
+would have refused the whole answer over a value nobody merges on. The
+read now answers a stored `report.head` that is not 7 to 64 lowercase
+hex, a value that is no string included, as `null`
+(`approved_head._report_head`, called in `answer`, so that every body
+the function builds has the form). The pattern is the hub's existing
+one of that form, `routes/tasks.SHA`, not a second copy. Whether any
+stored row holds such a head was not determined.
+
+7 to 64 is wider than what a report that names a pull request may carry
+at the write (exactly 40 hex). It is what the CLI checks, and the lead
+ruled to keep it.
+
+Two things the CLI also checks hold by what the hub writes, not by a
+check at the read, and stay so by the lead's ruling: the range of
+`needed` (`policy.head_approvals` reads the column and does not clamp;
+the range is checked where the policy is written, and the column has no
+check constraint) and the form of the ids in `card` and `by` (the
+stored ids, which `ids.new_id` makes). No route can store another
+value.
+
+`tests/test_approved_head.py` holds every answer the route gives in
+that file, and answers generated over the cases, to what the CLI's
+merge command holds an answer to (`_holds`). It is written from the
+corrected wording of the contract request and imports neither the
+function it judges nor the CLI. Until the arbiter has answered, that
+wording is a draft and the test says so.
+
+**Reason:** the CLI's check is what keeps an incomplete or
+contradictory answer from naming a head to merge, so it stays as strict
+as it is. A value the CLI never uses is cheaper to shape at the one
+read than to loosen in every installed client.
+
+**Rejected alternatives:**
+- The CLI loosens its check of `report_head`: the lead ruled that the
+  check stays enforced. A looser check would also have to reach every
+  installed CLI, while the hub's read is one function.
+- Shaping in `of_pull_request`, where the stored row is read: `answer`
+  would then build a body of another form for an input its signature
+  allows, and the generated test of `answer` could not show the form.
+
 ## A new head takes outsiders' work from done to review with its claim, and an outside agent's role gives no done authority
 
 **Id:** b02a8fef-a30e-4f59-803c-724666683e27
