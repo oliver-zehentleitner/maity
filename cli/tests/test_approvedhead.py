@@ -105,7 +105,7 @@ class Hub:
 
     def __call__(self, *parts: str) -> Answer:
         self.asked.append(parts)
-        assert parts in ((), READ), parts
+        assert not parts or (parts[0], parts[2:]) == ("pulls", ("approved-head",)), parts
         given = self.second if parts else self.first
         assert given is not None, "no approved-head read is made here"
         return given if isinstance(given, Answer) else ok(given)
@@ -135,8 +135,13 @@ ROWS: list[tuple[str, Any, Any, str | None, int, str | None, str | None, str | N
      f"#2045 ({CARD}): the head named, {SHA}, is not the approved head {APPROVED}"),
     ("approved, not the observed head", ON,
      answer(observed={"state": "open", "head_sha": OTHER}), None, 3, APPROVED, None, None),
-    ("approved, more than needed", ON, answer(counted=3), None, 3, APPROVED, None, None),
-    ("one approval needed", project(1), answer(needed=1, counted=1), None, 3, APPROVED, None,
+    ("approved, more than needed", ON,
+     answer(counted=3, approvals=[*answer()["approvals"],
+                                  {"by": "hum-r3", "kind": "human", "head": APPROVED,
+                                   "seq": 231950}]),
+     None, 3, APPROVED, None, None),
+    ("one approval needed", project(1),
+     answer(needed=1, counted=1, approvals=answer()["approvals"][:1]), None, 3, APPROVED, None,
      None),
     # (4) the rule on, no approved head: the hub's reason in the contract's words
     ("no_card", ON, none("no_card"), SHA, 4, None, "no_card",
@@ -170,9 +175,9 @@ ROWS: list[tuple[str, Any, Any, str | None, int, str | None, str | None, str | N
     ("read for another number", ON, answer(pr=2046), APPROVED, 5, None, "read_refused",
      f"{GAVE_NONE} (an answer for another pull request)"),
     ("read with the number as text", ON, answer(pr="2045"), APPROVED, 5, None, "read_refused",
-     f"{GAVE_NONE} (an answer for another pull request)"),
-    ("read with the number true", project(1), answer(pr=True, needed=1, counted=1), None, 5,
-     None, "read_refused", f"{GAVE_NONE} (an answer for another pull request)"),
+     f"{GAVE_NONE} (an answer of another shape)"),
+    ("read with the number true", ON, answer(pr=True), None, 5,
+     None, "read_refused", f"{GAVE_NONE} (an answer of another shape)"),
     *(
         (f"read of another shape: {what}", ON, body, None, 5, None, "read_refused",
          f"{GAVE_NONE} (an answer of another shape)")
@@ -376,13 +381,399 @@ def test_an_observation_with_a_key_left_out_is_no_answer(which: str, key: str) -
 
 @pytest.mark.parametrize("which", list(WHOLE))
 def test_a_key_the_hub_adds_later_does_not_refuse_the_answer(which: str) -> None:
-    """More keys than the nine are let through, in the answer and in `observed`."""
+    """More keys than the nine are let through, in the answer, in `observed` and in an
+    entry of `approvals`."""
     body = {**WHOLE[which], "merge_queue": None, "version": 2}
     if body["observed"] is not None:
         body["observed"] = {**body["observed"], "read_at": "2026-12-24T10:00:00Z"}
+    body["approvals"] = [{**entry, "at": "2026-12-24T09:00:00Z"} for entry in body["approvals"]]
     assert approvedhead.decide(Hub(ON, body), 2045, APPROVED) == approvedhead.decide(
         Hub(ON, WHOLE[which]), 2045, APPROVED
     )
+
+
+# --- the answer is taken whole: the invariants of §11.7, and every way to break one ---
+#
+# The closure review of #2839 (seq 327265): an answer is validated whole, not key by key.
+# The tables below say, per place in the answer, what is never a value there (BAD), what may
+# stand there without changing what the answer says (FREE), and per outcome the changes that
+# leave every value well-formed and the answer at odds with itself (AT_ODDS). The tests are
+# generated from them, so a place or an outcome added later cannot go untested silently.
+
+GONE = "<the key left out>"  # a mutation's value: the key is removed, not set to null
+INT_MAX = 2147483647
+THIRD = "7" * 40
+LATER = {"by": "hum-r3", "kind": "human", "head": APPROVED, "seq": 232000}
+NOT_TEXT = [True, False, 0, 1, -1, 1.5, [], {}, ["x"], {"a": 1}]
+NOT_WHOLE: list[Any] = [None, True, False, 1.5, "", "2", [], {}, [1], -1, 2**31]
+NO_HEADS = [*NOT_TEXT, "", "x", APPROVED[:12], APPROVED[:39], APPROVED.upper(), "ab" * 32,
+            APPROVED + "\n", " " + APPROVED, "g" * 40]  # fmt: skip
+
+# What is never a value at a place, whatever the outcome. A place is a key of the answer,
+# `observed.<key>` or `approvals.<n>.<key>`.
+BAD: dict[str, list[Any]] = {
+    "pr": [GONE, *NOT_WHOLE, 0, "2045", 2045.0, 2046, 1],
+    "card": [GONE, *NOT_TEXT, "", "x", "tsk-", "TSK-8Q92", "agt-8q92j44e5chw", "tsk-x\n",
+             "tsk-x y", "tsk-" + "x" * 65],
+    "report_head": [GONE, *NOT_TEXT, "", "abcdef", "ABCDEF1", "g" * 40, "ab" * 33, APPROVED + "\n"],
+    "observed": [GONE, *NOT_TEXT, "", "open", {"state": "open"}, {"head_sha": APPROVED}],
+    "observed.state": [GONE, None, *NOT_TEXT, "", "draft", "OPEN", "open ", "opened", "locked"],
+    "observed.head_sha": [GONE, None, *NO_HEADS],
+    "needed": [GONE, *NOT_WHOLE],
+    "counted": [GONE, *NOT_WHOLE],
+    "approved_head": [GONE, *NO_HEADS],
+    "approvals": [GONE, None, True, False, 0, 1, 1.5, "", "x", {}, {"a": 1}, [1], [None],
+                  ["x"], [[]], [{}]],
+    "reason": [GONE, *NOT_TEXT, "", "later", "OFF", "approved", "none", "null", "off "],
+    "approvals.0.by": [GONE, None, *NOT_TEXT, "", "r1", "agt-", "tsk-r1", "hum-r1", "AGT-R1",
+                       "agt-r1\n"],
+    "approvals.0.kind": [GONE, None, *NOT_TEXT, "", "bot", "Agent", "human"],
+    "approvals.0.head": [GONE, None, *NO_HEADS],
+    "approvals.0.seq": [GONE, None, True, False, 1.5, "", "231870", [], {}, 0, -1, 2**63],
+    "approvals.1.by": [GONE, None, *NOT_TEXT, "", "hum-r2", "agt-r1"],
+    "approvals.1.kind": [GONE, None, *NOT_TEXT, "", "human"],
+    "approvals.1.head": [GONE, None, *NO_HEADS],
+    "approvals.1.seq": [GONE, None, True, 1.5, "231902", 0, 231870, 231869],
+}  # fmt: skip
+
+# What may stand at a place and leave the answer saying what it said: the decision is the
+# same. The outcomes it holds for are named; elsewhere the value sets the answer at odds.
+EVERY = ("approved", "off", "no_card", "several_cards", "not_observed", "not_approved")
+WITH_CARD = ("approved", "off", "not_observed", "not_approved")
+FREE: dict[str, list[tuple[Any, tuple[str, ...]]]] = {
+    "card": [("tsk-another0card", WITH_CARD), ("tsk-a", WITH_CARD)],
+    "report_head": [(None, EVERY), (OTHER, WITH_CARD), ("abcdef1", WITH_CARD),
+                    ("ab" * 32, WITH_CARD)],
+    "observed": [(None, ("off", "no_card", "several_cards")),
+                 ({"state": "closed", "head_sha": OTHER}, ("off", "no_card", "several_cards"))],
+    "observed.state": [("open", EVERY), ("merged", EVERY), ("closed", EVERY)],
+    # an approved head need not be the observed one; with the rule off nothing is counted
+    "observed.head_sha": [(OTHER, ("approved", "off", "no_card", "several_cards"))],
+    "needed": [(1, ("approved",)), (INT_MAX, ("not_observed", "not_approved")),
+               (3, ("not_observed", "not_approved")), (7, ("no_card", "several_cards"))],
+    "approvals": [([], ("not_observed",)), ([LATER], ("not_observed",))],
+    "approvals.0.by": [("agt-another", ("approved", "not_observed", "not_approved"))],
+    "approvals.0.seq": [(1, ("approved", "not_observed", "not_approved")),
+                        (231871, ("approved", "not_observed", "not_approved"))],
+    "approvals.1.seq": [(2**63 - 1, ("approved", "not_observed"))],
+    "approvals.1.head": [(OTHER, ("not_observed",))],
+}  # fmt: skip
+
+# Per outcome, changes that keep every value well-formed and set the answer at odds with
+# itself: a count the list does not carry, a head the approvals do not make, a reason that
+# is not the first that holds. Each is no answer of §11.7.
+ENTRIES = WHOLE["approved"]["approvals"]
+ON_OTHER = [{**entry, "head": OTHER} for entry in ENTRIES]
+LATER_ON_OTHER = [
+    {"by": "hum-r3", "kind": "human", "head": OTHER, "seq": 232000},
+    {"by": "hum-r4", "kind": "human", "head": OTHER, "seq": 232001},
+]
+OTHER_REASONS = {
+    which: [{"reason": r} for r in (None, "off", *approvedhead.REASONS) if r != expected]
+    for which, expected in [
+        ("approved", None), ("off", "off"), ("not_observed", "not_observed"),
+        ("not_approved", "not_approved"),
+    ]
+}  # fmt: skip
+AT_ODDS: dict[str, list[dict[str, Any]]] = {
+    "approved": [
+        *OTHER_REASONS["approved"],
+        {"counted": 0}, {"counted": 1}, {"counted": 3}, {"needed": 0}, {"needed": 3},
+        {"needed": 0, "counted": 0}, {"needed": 0, "reason": "off"},
+        {"approved_head": None}, {"approved_head": OTHER}, {"approved_head": THIRD},
+        {"observed": None}, {"card": None}, {"card": None, "report_head": None},
+        {"approvals": []}, {"approvals": ENTRIES[:1]}, {"approvals": ENTRIES[1:]},
+        {"approvals": [ENTRIES[1], ENTRIES[0]]},  # the newest first
+        {"approvals": [ENTRIES[0], ENTRIES[0]]},  # one member twice
+        {"approvals": [ENTRIES[0], {**ENTRIES[1], "by": ENTRIES[0]["by"]}]},  # and again
+        {"approvals": [{**ENTRIES[0], "seq": ENTRIES[1]["seq"]}, ENTRIES[1]]},  # one seq twice
+        {"approvals": [{**ENTRIES[0], "seq": ENTRIES[1]["seq"] + 1}, ENTRIES[1]]},
+        {"approvals": [ENTRIES[0], {**ENTRIES[1], "head": OTHER}]},  # one approval each
+        {"approvals": ON_OTHER},  # the approvals are on another head than the one named
+        {"approvals": ON_OTHER, "approved_head": OTHER, "counted": 1},
+        {"approvals": [*ENTRIES, LATER]},  # three on the head, two counted
+        # two heads have their approvals: the observed one is the approved head, and with
+        # neither observed, the one approved last
+        {"approvals": [*ENTRIES, *LATER_ON_OTHER],
+         "observed": {"state": "open", "head_sha": OTHER}},
+        {"approvals": [*ENTRIES, *LATER_ON_OTHER],
+         "observed": {"state": "open", "head_sha": THIRD}},
+    ],
+    "off": [
+        *OTHER_REASONS["off"],
+        {"counted": 1}, {"counted": 2}, {"needed": 1}, {"needed": 2},
+        {"approvals": ENTRIES}, {"approvals": ENTRIES[:1]}, {"approvals": [LATER]},
+        {"approvals": ENTRIES, "counted": 2},
+        {"approved_head": APPROVED}, {"approved_head": APPROVED, "reason": None},
+        {"approved_head": APPROVED, "approvals": ENTRIES, "counted": 2},
+        {"card": None},  # a reported head without a card
+    ],
+    "no_card": [
+        {"reason": None}, {"reason": "off"}, {"reason": "not_observed"},
+        {"reason": "not_approved"}, {"counted": 1}, {"needed": 0}, {"approvals": ENTRIES},
+        {"approved_head": APPROVED}, {"card": CARD}, {"report_head": APPROVED},
+        {"card": CARD, "report_head": APPROVED},
+    ],
+    "several_cards": [
+        {"reason": None}, {"reason": "off"}, {"reason": "not_approved"}, {"counted": 2},
+        {"needed": 0}, {"approvals": ENTRIES[:1]}, {"approved_head": APPROVED}, {"card": CARD},
+    ],
+    "not_observed": [
+        *OTHER_REASONS["not_observed"],
+        {"counted": 1}, {"counted": 2}, {"needed": 0}, {"approved_head": APPROVED},
+        {"approved_head": APPROVED, "reason": None, "counted": 2},
+        {"observed": {"state": "open", "head_sha": APPROVED}},
+        {"observed": {"state": "open", "head_sha": OTHER}}, {"card": None},
+    ],
+    "not_approved": [
+        *OTHER_REASONS["not_approved"],
+        {"counted": 0}, {"counted": 2}, {"needed": 0}, {"needed": 1},
+        {"approved_head": APPROVED}, {"approved_head": APPROVED, "reason": None},
+        {"observed": None}, {"observed": {"state": "open", "head_sha": OTHER}},
+        {"approvals": []}, {"approvals": ENTRIES}, {"approvals": ENTRIES, "counted": 2},
+        {"approvals": ON_OTHER[:1]}, {"card": None},
+    ],
+}  # fmt: skip
+
+# The few changes of one value that make another answer of §11.7, on purpose: which one.
+BECOMES: list[tuple[str, dict[str, Any], str]] = [
+    ("no_card", {"reason": "several_cards"}, "several_cards"),
+    ("several_cards", {"reason": "no_card"}, "no_card"),
+]
+
+
+def changed(body: dict[str, Any], place: str, value: Any) -> dict[str, Any] | None:
+    """`body` with `value` at `place` (GONE: the key left out), or None when the body has
+    no such place (no observation, fewer approvals) or already holds that value there."""
+    out: dict[str, Any] = json.loads(json.dumps(body))
+    parts = place.split(".")
+    holder: Any = out
+    for part in parts[:-1]:
+        holder = holder[part] if isinstance(holder, dict) else None
+        if part == "approvals" and isinstance(holder, list):
+            index = int(parts[1])
+            if index >= len(holder):
+                return None
+            holder = holder[index]
+            break
+        if holder is None:
+            return None
+    key = parts[-1]
+    if value is GONE:
+        del holder[key]
+    elif type(holder[key]) is type(value) and holder[key] == value:
+        return None
+    else:
+        holder[key] = value
+    return out
+
+
+def broken() -> list[tuple[str, str, dict[str, Any]]]:
+    """Every answer that is no answer of §11.7: (the outcome it was made from, what was
+    changed, the body). From BAD at every place of every outcome, and from AT_ODDS."""
+    found = []
+    for which, whole in WHOLE.items():
+        for place, values in BAD.items():
+            for n, value in enumerate(values):
+                body = changed(whole, place, value)
+                if body is not None:
+                    shown = value if value is GONE else json.dumps(value)
+                    found.append((which, f"{place} = {shown} ({n})", body))
+        for n, change in enumerate(AT_ODDS[which]):
+            assert {**whole, **change} != whole, (which, change)
+            found.append((which, f"at odds: {', '.join(change)} ({n})", {**whole, **change}))
+    return found
+
+
+BROKEN = broken()
+MERGING = [row for row in BROKEN if row[0] in ("approved", "off")]
+
+
+def test_every_place_of_the_answer_has_its_values_that_are_none() -> None:
+    """BAD names every key of the answer, of `observed` and of an approval's entry, from the
+    module's own lists, and AT_ODDS every outcome: a place or an outcome added to the module
+    and not to the tables fails here."""
+    entry_keys = {f"approvals.{n}.{key}" for n in (0, 1) for key in approvedhead.APPROVAL_KEYS}
+    observed_keys = {f"observed.{key}" for key in approvedhead.OBSERVED_KEYS}
+    assert set(BAD) == {*approvedhead.ANSWER_KEYS, *observed_keys, *entry_keys}
+    assert set(AT_ODDS) == set(WHOLE) == set(EVERY)
+    assert approvedhead.STATES == ("open", "merged", "closed")
+    assert approvedhead.INT_MAX == INT_MAX
+    # every outcome is broken at every place it has
+    for which, whole in WHOLE.items():
+        places = {row[1].split(" = ")[0] for row in BROKEN if row[0] == which and " = " in row[1]}
+        expected = set(approvedhead.ANSWER_KEYS)
+        if whole["observed"] is not None:
+            expected |= {"observed.state", "observed.head_sha"}
+        for n in range(min(2, len(whole["approvals"]))):
+            expected |= {f"approvals.{n}.{key}" for key in approvedhead.APPROVAL_KEYS}
+        assert places == expected, which
+
+
+@pytest.mark.parametrize(
+    "body", [row[2] for row in BROKEN], ids=[f"{row[0]}: {row[1]}" for row in BROKEN]
+)
+@pytest.mark.parametrize("given", [None, APPROVED], ids=["none named", "a head named"])
+def test_an_answer_that_is_not_whole_names_no_head_and_is_never_off(
+    body: dict[str, Any], given: str | None
+) -> None:
+    """Every key left out, every value of another type or out of its range, and every
+    answer at odds with itself: case 5, with no head and no `off`, whichever head was named
+    or none. The approved-head read's `needed` above 0 does not matter for it."""
+    for first in (ON, project(1), project(2147483647)):
+        decision = approvedhead.decide(Hub(first, body), 2045, given)
+        assert (decision.case, decision.head, decision.reason) == (5, None, "read_refused")
+        assert not decision.approved
+
+
+FREED = [
+    (which, place, value)
+    for place, values in FREE.items()
+    for value, outcomes in values
+    for which in outcomes
+    if changed(WHOLE[which], place, value) is not None
+]
+
+
+@pytest.mark.parametrize(
+    ("which", "place", "value"), FREED, ids=[f"{w}: {p} = {json.dumps(v)}" for w, p, v in FREED]
+)
+def test_what_an_answer_may_also_say_changes_nothing(which: str, place: str, value: Any) -> None:
+    """The other side of the table: values the hub's read gives that the decision does not
+    turn on. The answer is taken, and says what it said: an approved head that is not the
+    observed one, `off` with a card and an observation or with neither, another state,
+    another card, a reported head in any form the hub stores."""
+    body = changed(WHOLE[which], place, value)
+    assert body is not None
+    was = approvedhead.decide(Hub(ON, WHOLE[which]), 2045, APPROVED)
+    now = approvedhead.decide(Hub(ON, body), 2045, APPROVED)
+    assert (now.case, now.head, now.reason, now.approved) == (
+        was.case, was.head, was.reason, was.approved,
+    )  # fmt: skip
+    assert now.reason != "read_refused"
+
+
+def test_the_free_values_cover_every_valid_place_or_say_why_not() -> None:
+    """Every place has free values here, or is named as having none: `pr` is the number
+    asked, `counted`, `approved_head` and `reason` follow from the rest, an entry's `kind`
+    goes with its `by` and its `head` with the count; the second entry's `by` is free as
+    the first's is."""
+    fixed = {"pr", "counted", "approved_head", "reason", "approvals.0.kind", "approvals.0.head",
+             "approvals.1.by", "approvals.1.kind"}  # fmt: skip
+    assert set(FREE) | fixed == set(BAD)
+
+
+@pytest.mark.parametrize(("which", "change", "becomes"), BECOMES)
+def test_the_changes_that_make_another_answer_of_the_read(
+    which: str, change: dict[str, Any], becomes: str
+) -> None:
+    """Enumerated on purpose: without a card the hub's two reasons differ in nothing the
+    answer carries, so one read as the other is that other answer. Both merge nothing."""
+    decision = approvedhead.decide(Hub(ON, {**WHOLE[which], **change}), 2045, APPROVED)
+    assert (decision.case, decision.head, decision.reason) == (4, None, becomes)
+
+
+# The hub's own expected answers, copied from hub/tests/test_approved_head.py on main at
+# 89836923 (`test_off_answers_off_with_the_other_fields_as_they_stand`,
+# `test_a_number_no_card_names_answers_200_with_no_card`,
+# `test_two_members_approving_the_observed_head_make_it_the_approved_head`,
+# `test_without_a_stored_read_no_head_is_approved_whatever_the_approvals`), with that file's
+# SHA and ids of the hub's form in place of the ones its fixtures make; and the shapes its
+# `approved_head.answer` gives besides (hub/src/maity_hub/approved_head.py, l.128 to 164).
+HUB_SHA = "4a59187965ed2fca8c6ecb874d053823ba14ce91"
+HUB_CARD = "tsk-3f9k2m7q1x8z"
+HUB_APPROVALS = [
+    {"by": "agt-5h2k9d3m7q1x", "kind": "agent", "head": HUB_SHA, "seq": 41},
+    {"by": "agt-8c4n6p2r5t9w", "kind": "agent", "head": HUB_SHA, "seq": 43},
+]
+HUB_SEEN = {"state": "open", "head_sha": HUB_SHA}
+
+
+def hub_body(pr: int = 7, **fields: Any) -> dict[str, Any]:
+    return {"pr": pr, "card": HUB_CARD, "report_head": HUB_SHA, "observed": HUB_SEEN,
+            "needed": 2, "counted": 0, "approved_head": None, "approvals": [], "reason": None,
+            **fields}  # fmt: skip
+
+
+HUB_BODIES: list[tuple[str, dict[str, Any], int, str | None, str | None]] = [
+    # (what, the body, the case, the head, the reason)
+    ("off, the card and the read filled (the hub's test)",
+     hub_body(needed=0, reason="off"), 2, HUB_SHA, None),
+    ("off, a card and nothing observed", hub_body(needed=0, reason="off", observed=None),
+     2, HUB_SHA, None),
+    ("off, no card and an observation",
+     hub_body(needed=0, reason="off", card=None, report_head=None), 2, HUB_SHA, None),
+    ("off, neither",
+     hub_body(needed=0, reason="off", card=None, report_head=None, observed=None),
+     2, HUB_SHA, None),
+    ("off, a card whose report has no head", hub_body(needed=0, reason="off", report_head=None),
+     2, HUB_SHA, None),
+    ("off, a merged pull request",
+     hub_body(needed=0, reason="off", observed={"state": "merged", "head_sha": HUB_SHA}),
+     2, HUB_SHA, None),
+    ("no_card (the hub's test, number 8)",
+     hub_body(8, card=None, report_head=None, reason="no_card"), 4, None, "no_card"),
+    ("no_card, nothing observed",
+     hub_body(card=None, report_head=None, observed=None, reason="no_card"), 4, None, "no_card"),
+    ("several_cards", hub_body(card=None, report_head=None, reason="several_cards"),
+     4, None, "several_cards"),
+    ("not_observed, the approvals listed (the hub's test)",
+     hub_body(observed=None, approvals=HUB_APPROVALS, reason="not_observed"),
+     4, None, "not_observed"),
+    ("not_approved, no reviews", hub_body(reason="not_approved"), 4, None, "not_approved"),
+    ("not_approved, one short",
+     hub_body(counted=1, approvals=HUB_APPROVALS[:1], reason="not_approved"),
+     4, None, "not_approved"),
+    ("not_approved, one on the old head and one on the new",
+     hub_body(counted=1, approvals=[{**HUB_APPROVALS[0], "head": OTHER}, HUB_APPROVALS[1]],
+              reason="not_approved"), 4, None, "not_approved"),
+    ("a head, two members on the observed head (the hub's test)",
+     hub_body(counted=2, approved_head=HUB_SHA, approvals=HUB_APPROVALS), 3, HUB_SHA, None),
+    ("a head, the older one, the pull request moved on",
+     hub_body(counted=2, approved_head=HUB_SHA, approvals=HUB_APPROVALS,
+              observed={"state": "open", "head_sha": OTHER}), 3, HUB_SHA, None),
+    ("a head, a human and an agent",
+     hub_body(counted=2, approved_head=HUB_SHA,
+              approvals=[HUB_APPROVALS[0], {"by": "hum-7d1f4g8j2k6m", "kind": "human",
+                                            "head": HUB_SHA, "seq": 50}]), 3, HUB_SHA, None),
+    ("a head, of two approved the observed one",
+     hub_body(counted=2, approved_head=OTHER, observed={"state": "open", "head_sha": OTHER},
+              approvals=[{"by": "agt-a1", "kind": "agent", "head": OTHER, "seq": 1},
+                         {"by": "agt-a2", "kind": "agent", "head": OTHER, "seq": 2},
+                         {"by": "agt-a3", "kind": "agent", "head": HUB_SHA, "seq": 3},
+                         {"by": "agt-a4", "kind": "agent", "head": HUB_SHA, "seq": 4}]),
+     3, OTHER, None),
+    ("a head, of two approved and neither observed the one approved last",
+     hub_body(counted=2, approved_head=HUB_SHA, observed={"state": "open", "head_sha": THIRD},
+              approvals=[{"by": "agt-a1", "kind": "agent", "head": OTHER, "seq": 1},
+                         {"by": "agt-a2", "kind": "agent", "head": HUB_SHA, "seq": 2},
+                         {"by": "agt-a3", "kind": "agent", "head": OTHER, "seq": 3},
+                         {"by": "agt-a4", "kind": "agent", "head": HUB_SHA, "seq": 4}]),
+     3, HUB_SHA, None),
+    ("a head on a merged pull request",
+     hub_body(counted=2, approved_head=HUB_SHA, approvals=HUB_APPROVALS,
+              observed={"state": "merged", "head_sha": HUB_SHA}), 3, HUB_SHA, None),
+    ("a head, the largest number and count",
+     hub_body(2147483647, needed=1, counted=1, approved_head=HUB_SHA,
+              approvals=HUB_APPROVALS[:1]), 3, HUB_SHA, None),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("body", "case", "head", "reason"),
+    [row[1:] for row in HUB_BODIES],
+    ids=[row[0] for row in HUB_BODIES],
+)
+def test_every_answer_the_hub_gives_is_taken(
+    body: dict[str, Any], case: int, head: str | None, reason: str | None
+) -> None:
+    """The lead's note on the round: the validation refuses nothing the hub's read can
+    give. Each is taken for what it says; none is case 5. With `off`, the head merged is the
+    one named, and a card or an observation in the answer changes nothing."""
+    given = HUB_SHA if case == 2 else None
+    decision = approvedhead.decide(Hub(ON, body), body["pr"], given)
+    assert (decision.case, decision.head, decision.reason) == (case, head, reason)
+    assert set(body) == set(approvedhead.ANSWER_KEYS)
 
 
 def test_the_project_read_keeps_its_one_path_without_the_key() -> None:
@@ -718,6 +1109,40 @@ def test_an_answer_with_a_key_left_out_merges_nothing_through_the_command(
         f"maity: not merged: {GAVE_NONE} (an answer of another shape)\n"
     )
     assert ran(lead) is None and merge_reads(lead) == [] and HUB_READS == [(), READ]
+
+
+@pytest.mark.parametrize(
+    "body", [row[2] for row in MERGING], ids=[f"{row[0]}: {row[1]}" for row in MERGING]
+)
+def test_an_answer_that_is_not_whole_merges_nothing_through_the_command(
+    lead: dict[str, Any], body: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The closure review of #2839, through the command: every broken form of the two
+    answers a merge can follow, an approved head and `off`. Exit 4, and gh is started for
+    nothing, though the head named is GitHub's and the one the answer was made around."""
+    hub_says(monkeypatch, ON, body)
+    forge_head(lead, APPROVED)
+    assert cli.main([*NAMED, APPROVED]) == session_module.EXIT_REFUSED
+    seen = capsys.readouterr()
+    assert seen.out == "" and seen.err.startswith(f"maity: not merged: {GAVE_NONE} (an answer")
+    assert ran(lead) is None and merge_reads(lead) == [] and HUB_READS == [(), READ]
+
+
+@runs_gh
+@pytest.mark.parametrize("which", ["with a card and an observation", "with neither"])
+def test_off_from_the_hub_merges_the_head_named_with_or_without_a_card(
+    lead: dict[str, Any], which: str, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+) -> None:
+    """The lead's note: the hub says `off` with the card and the observation as they stand,
+    or with none; both are the crossing, and the head named is merged."""
+    body = none("off")
+    if which == "with neither":
+        body = {**body, "card": None, "report_head": None, "observed": None}
+    hub_says(monkeypatch, ON, body)
+    assert cli.main([*NAMED, SHA]) == 0
+    call = ran(lead)
+    assert call is not None and call["argv"] == merged_with(SHA)
 
 
 REFUSALS = [(row[0], row[1], row[2], row[7]) for row in ROWS if row[4] in (4, 5, 6, 7)]

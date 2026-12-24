@@ -2647,12 +2647,12 @@ replace a hung one.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. The second review of the pull request #2839 (seq 327217) for the rule that a key left out is never read as a value, and the first review's notes on the same pull request for the checks of `number` and of the session's hub URL; requiring all nine keys, and `observed`'s two, is the implementer's reading of §11.7 ("the hub always sends them"). Still the implementer's own, not ruled on: the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
+**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. The second review of the pull request #2839 (seq 327217) for the rule that a key left out is never read as a value, and the first review's notes on the same pull request for the checks of `number` and of the session's hub URL; the lead's ruling of seq 327253 accepted requiring all nine keys, the three refused shapes and the ValueError for a caller's number. The closure review of #2839 (seq 327265) and the lead's order on it for validating the answer whole; the lead's note that `off` with a card or an observation, an approved head other than the observed one and added keys stay accepted. The invariants the contract does not state are read from `hub/src/maity_hub/approved_head.py` on main at 89836923 and are the implementer's reading of that code. Still the implementer's own, not ruled on: those invariants from the hub's code, taking the answer's own `needed` when it differs from the project read's, the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
 **See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
 **See:** https://github.com/oliver-zehentleitner/maity — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-24
 **See:** commands.md#before-launch-the-cli-keeps-no-fallback-for-an-older-hub-or-an-older-state — aba45d60-24bd-453d-905b-3be6f66e633a — as of 2026-12-24
 **See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-24
-**Revisit when:** `maity glab mr merge` is built (it calls `approvedhead.decide` with its own `shown`, and the entry next to that code takes over what differs); the lead rules on one of the readings that are still the build's own; the hub adds a reason to §11.7 (until then a sixth reason is refused as case 5); `--match-head-commit` gets its end
+**Revisit when:** `maity glab mr merge` is built (it calls `approvedhead.decide` with its own `shown`, and the entry next to that code takes over what differs); the lead rules on one of the readings that are still the build's own; the hub adds a reason to §11.7 (until then a sixth reason is refused as case 5), a state to `observed`, or changes how it picks among several approved heads or what `counted` counts (`_valid` works the answer out as the hub does, so a change there refuses every merge until the module follows); `--match-head-commit` gets its end
 
 `maity gh pr merge` took the head from the lead's own argument and asked
 the hub for the role only. Under f99367c3 the hub knows which head of a
@@ -2700,6 +2700,35 @@ project's `policy`, by the contract (case 1). The decision also checks
 what it is called with: a number that is no integer from 1 up is the
 caller's mistake (a ValueError before any read), and a head named that
 is no full commit id refuses before any read (the first review's note).
+
+The approved-head answer is validated whole, in one function
+(`approvedhead._valid`), and nothing else reads it. The two rounds
+before had each closed one way a part of the answer was read on its
+own (a key left out; then, in the closure review, seq 327265, an `off`
+whose `counted` and `approvals` were not looked at, and an observation
+whose `state` was not). Checking field by field left the next field
+open each time. Now every key and sub-key has its type and range
+(`pr` the number asked, `needed` and `counted` integers and never
+booleans, `card` a card's id, `observed` null or `{state, head_sha}`
+with one of the hub's three states and a full commit id, each entry
+of `approvals` with `by`, `kind`, `head`, `seq`, a member once, the
+oldest first), and then the answer is worked out again from its own
+`needed`, `card`, `observed` and `approvals`, as the hub's
+`approved_head.answer` works it out; `reason`, `approved_head` and
+`counted` must be exactly that. A head is therefore taken only when
+the listed approvals carry it (at least `needed` on it, `counted` of
+them, the observed head first among several, else the one approved
+last), and `off` only with `needed` 0, `counted` 0 and an empty list.
+What the hub may also say stays accepted: `off` with a card and an
+observation or with neither, an approved head that is not the
+observed one, any of the three states, added keys at each level. The
+tests hold a table of what is never a value at each place and of the
+answers at odds with themselves, generate every broken answer from
+it, and take the hub's own expected answers as they are. Where the
+contract is silent and only the hub's code shows the rule (the three
+states, the choice among several approved heads, `counted` as the
+number of listed approvals on the head, `report_head` in 7 to 64 hex,
+the id prefixes), the rule is the hub's code on main at 89836923.
 
 This is the one place where the CLI keeps a path for an older hub,
 against aba45d60, because the contract names it: a hub without the key
