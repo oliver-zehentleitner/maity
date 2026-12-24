@@ -6,12 +6,12 @@ of a move to `done` under the field is not built here and not tested here."""
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, cast
 
 import pytest
-from sqlalchemy import Engine, delete, func, insert, select, update
+from sqlalchemy import Connection, Engine, delete, func, insert, select, update
 
-from maity_hub import approved_head, clock
+from maity_hub import approved_head, cards, clock
 from maity_hub import tables as t
 from maity_hub.approved_head import Approval
 from tests import factory, flow
@@ -100,10 +100,106 @@ def _observe(
         )
 
 
+# What the cli's merge command holds every `200` of the read to (cli/src/maity/approvedhead.py,
+# `_valid`; to become §11.7 text, req-eqtzb8wmk23v: not contract text yet). Written from the
+# words of that request's paragraph, quoted below, and from nothing else: not from
+# `approved_head.py`, whose answers it judges, and not from the cli (another package, not
+# imported here). A hub change that leaves it fails here, in every test that reads the route
+# and in the generated answers below, before a published cli refuses the answer.
+NINE = (
+    "pr", "card", "report_head", "observed", "needed", "counted", "approved_head", "approvals",
+    "reason",
+)  # fmt: skip
+FOUR = ("by", "kind", "head", "seq")  # "each entry of `approvals` has `by`, `kind`, `head`, `seq`"
+THREE = ("open", "merged", "closed")  # "one of exactly three states"
+A_HEAD = re.compile(r"[0-9a-f]{40}")  # "a head (40 lowercase hex)"
+A_REPORT_HEAD = re.compile(r"[0-9a-f]{7,64}")  # "7 to 64 lowercase hex characters"
+# "`tsk-`, `rel-` or `ctr-` followed by lowercase letters and digits"
+A_CARD = re.compile(r"(?:tsk|rel|ctr)-[0-9a-z]+")
+# "`agt-` followed by lowercase letters and digits ... `hum-` likewise; there is no other kind"
+A_MEMBER = {"agent": re.compile(r"agt-[0-9a-z]+"), "human": re.compile(r"hum-[0-9a-z]+")}
+
+
+def _follows(body: dict[str, Any]) -> tuple[tuple[str | None, ...], str | None, int, bool]:
+    """How `reason`, `approved_head` and `counted` follow from the answer's own `needed`,
+    `card`, `observed` and `approvals`, "in this order": the reasons allowed, the
+    `approved_head`, `counted`, and whether `approvals` is `[]`."""
+    needed, card, observed, listed = (
+        body[key] for key in ("needed", "card", "observed", "approvals")
+    )
+    if needed == 0:
+        return ("off",), None, 0, True
+    if card is None:
+        return ("no_card", "several_cards"), None, 0, True
+    if observed is None:
+        return ("not_observed",), None, 0, False
+    entries: dict[str, list[int]] = {}
+    for entry in listed:
+        entries.setdefault(entry["head"], []).append(entry["seq"])
+    enough = [head for head, seqs in entries.items() if len(seqs) >= needed]
+    current = observed["head_sha"]
+    if not enough:
+        return ("not_approved",), None, len(entries.get(current, [])), False
+    # "`observed.head_sha` when that head has at least `needed` entries and otherwise the head
+    # with at least `needed` entries whose last entry has the highest `seq`".
+    head = current if current in enough else max(enough, key=lambda one: entries[one][-1])
+    return (None,), head, len(entries[head]), False
+
+
+def _holds(body: dict[str, Any], number: int) -> None:
+    """Every line of what the cli holds an answer to, one assertion each, on one answer for
+    `number`."""
+    # All nine keys, and `observed`, where it is an object, has `state` and `head_sha`.
+    assert all(key in body for key in NINE), sorted(body)
+    observed = body["observed"]
+    assert observed is None or (
+        isinstance(observed, dict) and {"state", "head_sha"} <= set(observed)
+    )
+    # `pr` is the number asked for, an integer from 1 to 2147483647; `needed` and `counted`
+    # are integers from 0 to 2147483647.
+    assert type(body["pr"]) is int and body["pr"] == number and 1 <= number <= 2147483647
+    for count in ("needed", "counted"):
+        assert type(body[count]) is int and 0 <= body[count] <= 2147483647, (count, body[count])
+    # `card` is `null` or a card's id; `report_head` is `null` or 7 to 64 lowercase hex
+    # characters, and `null` whenever `card` is.
+    card, report_head = body["card"], body["report_head"]
+    assert card is None or (isinstance(card, str) and A_CARD.fullmatch(card)), card
+    assert report_head is None or (
+        card is not None and isinstance(report_head, str) and A_REPORT_HEAD.fullmatch(report_head)
+    ), (card, report_head)
+    # `observed` is `null` or names one of exactly three states with a head.
+    assert observed is None or (
+        observed["state"] in THREE
+        and isinstance(observed["head_sha"], str)
+        and A_HEAD.fullmatch(observed["head_sha"])
+    ), observed
+    # Each entry of `approvals` has the four keys; the list names each member at most once,
+    # oldest first: `seq` is an integer from 1 up, each above the one before it; `kind` goes
+    # with the id in `by`; each `head` is a head.
+    listed = body["approvals"]
+    assert isinstance(listed, list)
+    assert all(isinstance(entry, dict) and all(key in entry for key in FOUR) for entry in listed)
+    members = [entry["by"] for entry in listed]
+    assert len(set(members)) == len(members), members
+    seqs = [entry["seq"] for entry in listed]
+    assert all(type(seq) is int and seq >= 1 for seq in seqs), seqs
+    assert all(before < after for before, after in zip(seqs, seqs[1:], strict=False)), seqs
+    for entry in listed:
+        assert entry["kind"] in A_MEMBER and isinstance(entry["by"], str), entry
+        assert A_MEMBER[entry["kind"]].fullmatch(entry["by"]), entry
+        assert isinstance(entry["head"], str) and A_HEAD.fullmatch(entry["head"]), entry
+    # `reason`, `approved_head` and `counted` follow from the answer's own values.
+    reasons, head, counted, none_listed = _follows(body)
+    assert body["reason"] in reasons, (body["reason"], reasons)
+    assert (body["approved_head"], body["counted"]) == (head, counted), body
+    assert not (none_listed and listed), body
+
+
 def _read(who: Any, number: Any = 7) -> dict[str, Any]:
     answer = who.get(f"{PROJECT}/pulls/{number}/approved-head")
     assert answer.status_code == 200, answer.text
     body: dict[str, Any] = answer.json()
+    _holds(body, int(number))
     return body
 
 
@@ -932,3 +1028,138 @@ def test_a_head_is_compared_whole() -> None:
     split = [Approval("agt-a", "agent", SHA, 5), Approval("agt-b", "agent", near, 9)]
     body = approved_head.answer(7, 2, [("tsk-1", SHA)], SEEN, split)
     assert (body["approved_head"], body["counted"], body["reason"]) == (None, 1, "not_approved")
+
+
+# --- what the cli's merge command holds every answer to (`_holds`) ----------------------------
+
+# A stored `report.head` that is not 7 to 64 lowercase hex: too short, too long, upper case,
+# no hex, hex with a line end, and three values that are no string (the column is JSON).
+ODD_HEADS = ["d91e29", "a" * 65, SHA.upper(), "g" * 40, SHA + "\n", "", 7, ["d91e294c"], {"a": 1}]
+
+
+def _stored_head(engine: Engine, card_id: str, head: Any) -> None:
+    """The card's stored report with another `head`, written past the API as a row from
+    before a check or one made by hand would be."""
+    with engine.connect() as conn:
+        report = conn.execute(select(t.card.c.report).where(t.card.c.id == card_id)).scalar_one()
+    _set(engine, card_id, report={**report, "head": head})
+
+
+@pytest.mark.parametrize("odd", ODD_HEADS, ids=repr)
+def test_a_stored_report_head_of_another_form_is_answered_as_null(
+    team: Team, migrated: Engine, odd: Any
+) -> None:
+    """`report_head` is `null` or 7 to 64 lowercase hex: the read answers a stored head of
+    another form as `null` and everything else as it did, the approved head included."""
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated)
+    before = _read(team.owner)
+    assert (before["report_head"], before["approved_head"]) == (SHA, SHA)
+    _stored_head(migrated, team.card, odd)
+    assert _read(team.owner) == {**before, "report_head": None}
+
+
+@pytest.mark.parametrize("head", [SHA, SHA[:7], "0123456789abcdef" * 4])
+def test_a_stored_report_head_of_7_to_64_hex_is_served_as_it_is(
+    team: Team, migrated: Engine, head: str
+) -> None:
+    """A full commit id, the shortest and the longest form a stored head may have."""
+    _observe(migrated)
+    before = _read(team.owner)
+    _stored_head(migrated, team.card, head)
+    assert _read(team.owner) == {**before, "report_head": head}
+
+
+def test_without_a_card_no_report_head_is_answered_whatever_the_cards_hold() -> None:
+    """`report_head` is `null` whenever `card` is: with no card and with several, and with a
+    card it is that card's head or, for another form, `null`."""
+    two = [("tsk-1", SHA), ("rel-2", OLD)]
+    for needed in (0, 2):
+        assert approved_head.answer(7, needed, [], SEEN, TWO)["report_head"] is None
+        assert approved_head.answer(7, needed, two, SEEN, TWO)["report_head"] is None
+        assert approved_head.answer(7, needed, two[1:], SEEN, TWO)["report_head"] == OLD
+        for odd in ODD_HEADS:
+            body = approved_head.answer(7, needed, [("ctr-3", odd)], SEEN, TWO)
+            assert (body["card"], body["report_head"]) == ("ctr-3", None)
+
+
+def test_needed_is_the_policy_as_it_stands_at_the_read(team: Team) -> None:
+    for count in (3, 1, 0):
+        _needs(team.owner, count)
+        assert team.owner.get(PROJECT).json()["policy"]["head_approvals"] == count
+        assert _read(team.owner)["needed"] == count
+
+
+def test_every_answer_holds_what_the_clis_merge_command_holds_it_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the cli's merge command holds every answer to (cli/src/maity/approvedhead.py; to
+    become §11.7 text, req-eqtzb8wmk23v), line by line (`_holds`), on every answer the hub
+    builds from: `needed` 0 to 3; no card, one (with each prefix, its stored head good, short
+    or of another form) and two; no stored read, one the forge does not have, each of
+    the three states, a state that is none of them and a head that is no full commit id; and
+    approvals on no head, on the observed head, on another, on two, enough on a head that is
+    not the observed one, and two ties. The stored read goes through `approved_head.observed`
+    and the rest through `approved_head.answer`, as the route builds its body."""
+    cards_named: list[list[tuple[str, Any]]] = [
+        [],
+        [("tsk-1", SHA)],
+        [("rel-1", SHA[:7])],
+        [("ctr-1", SHA.upper())],
+        [("tsk-1", 7)],
+        [("tsk-1", SHA), ("tsk-2", OLD)],
+    ]
+    stored_reads: list[dict[str, Any]] = [
+        {},
+        {"number": 7, "found": False},
+        *({"number": 7, "found": True, "state": state, "head_sha": SHA} for state in THREE),
+        {"number": 7, "found": True, "state": "draft", "head_sha": SHA},
+        {"number": 7, "found": True, "state": "open", "head_sha": SHA[:8]},
+    ]
+    a, b, c, d = "agt-a", "agt-b", "hum-c", "hum-d"
+    histories = [
+        [],
+        [Approval(a, "agent", SHA, 3), Approval(b, "agent", SHA, 5), Approval(c, "human", SHA, 7)],
+        [Approval(a, "agent", OLD, 3), Approval(c, "human", OLD, 5)],
+        [Approval(a, "agent", SHA, 3), Approval(c, "human", OLD, 5)],
+        [
+            Approval(a, "agent", OLD, 3),
+            Approval(b, "agent", OLD, 5),
+            Approval(d, "human", SHA, 7),
+            Approval(c, "human", OLD, 9),
+        ],
+        [  # a tie of two heads, neither observed: the later last entry is NEW's
+            Approval(a, "agent", OLD, 3),
+            Approval(c, "human", NEW, 5),
+            Approval(b, "agent", OLD, 7),
+            Approval(d, "human", NEW, 9),
+        ],
+        [  # a tie the other way: OLD has fewer entries and the later last one
+            Approval(c, "human", NEW, 3),
+            Approval(d, "human", NEW, 5),
+            Approval(a, "agent", OLD, 9),
+        ],
+    ]
+    reasons: set[str | None] = set()
+    picked: set[str] = set()
+    answers = 0
+    for stored in stored_reads:
+        monkeypatch.setattr(cards, "pr_observation", lambda *_, stored=stored: stored)
+        seen = approved_head.observed(cast(Connection, None), "prj-1", 7)
+        assert (seen is None) == (stored.get("state") not in THREE or stored["head_sha"] != SHA)
+        for needed in (0, 1, 2, 3):
+            for named in cards_named:
+                for counting in histories:
+                    body = approved_head.answer(7, needed, named, seen, counting)
+                    _holds(body, 7)
+                    assert set(body) == set(NINE)
+                    if body["card"] is not None and seen is not None and needed:
+                        assert body["approvals"] == [one.shown() for one in counting]
+                    reasons.add(body["reason"])
+                    if body["approved_head"] is not None:
+                        picked.add(body["approved_head"])
+                    answers += 1
+    assert answers == 7 * 4 * 6 * 7
+    assert reasons == {"off", "no_card", "several_cards", "not_observed", "not_approved", None}
+    assert picked == {SHA, OLD, NEW}  # the observed head and, of the others, each tie's winner

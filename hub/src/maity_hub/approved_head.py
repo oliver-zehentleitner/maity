@@ -115,6 +115,19 @@ def naming(conn: Connection, project_id: str, number: int) -> list[Any]:
     ]
 
 
+def _report_head(stored: Any) -> str | None:
+    """`report_head` as the read answers it: the stored `report.head` when it is 7 to 64
+    lowercase hex, else None. A report is checked where it is written and its row is served
+    as stored; a row from before a check, or one made by hand, may hold another form, and the
+    cli's merge command takes the answer whole or not at all (`maity.approvedhead`), so one
+    odd stored head would cost it the approved head. Nobody merges on this value."""
+    # The hub's one pattern of that form, the checkpoint's. Imported here, as the other
+    # modules below the routes import a route's names: the routes import those modules.
+    from maity_hub.routes.tasks import SHA
+
+    return stored if isinstance(stored, str) and SHA.fullmatch(stored) else None
+
+
 def answer(
     number: int,
     needed: int,
@@ -123,13 +136,13 @@ def answer(
     counting: list[Approval],
 ) -> dict[str, Any]:
     """The body of §11.7 from what was read: the pull request's number, `policy.
-    head_approvals`, the cards naming it as `(id, report.head)`, the stored read and the one
-    card's approvals. Nothing is read here."""
-    card, report_head = named[0] if len(named) == 1 else (None, None)
+    head_approvals`, the cards naming it as `(id, report.head)` with the head as stored, the
+    stored read and the one card's approvals. Nothing is read here."""
+    card, stored = named[0] if len(named) == 1 else (None, None)
     body: dict[str, Any] = {
         "pr": number,
         "card": card,
-        "report_head": report_head,
+        "report_head": _report_head(stored),
         "observed": seen,
         "needed": needed,
         "counted": 0,
