@@ -100,6 +100,9 @@ NOT_LISTS = {
     "/projects/{}/{}/members/{}/preferences": "one member's settings",
     "/projects/{}/{}/placements/{}": "one placement",
     "/projects/{}/{}/probe": "the forge's state",
+    "/projects/{}/{}/pulls/{}/approved-head": (
+        "one pull request's approved head; `approvals` is one card's few, one per member"
+    ),
     "/projects/{}/{}/requests/{}": "one request",
     "/projects/{}/{}/roles": (
         "`builtin`: the catalog; `custom`: the project's own few; `trusts`: the hub's own grants"

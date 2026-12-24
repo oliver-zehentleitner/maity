@@ -3712,6 +3712,41 @@ def test_public_note_shows_every_existing_profile_s_note_and_its_downgrade_drops
     migrate(engine)
 
 
+def test_head_approvals_reads_0_for_a_project_from_before_it_and_its_downgrade_drops_it(
+    engine: Engine,
+) -> None:
+    """20261224120000 (§6.1 `head_approvals`): a project made before the revision reads 0,
+    which is off, in its row and in the policy the hub serves; the downgrade drops the column,
+    a set value included, and the upgrade adds it again at 0."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import policy
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261224120000_head_approvals"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("project")}
+
+    assert "head_approvals" not in columns()
+    project_id = factory.project(engine, "alpha")
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        assert project.head_approvals == 0
+        assert policy.of(project)["head_approvals"] == 0
+        with engine.begin() as conn:
+            conn.execute(update(t.project).values(head_approvals=2))
+        downgrade(engine, _before(engine, rev))
+        assert "head_approvals" not in columns()
+    migrate(engine)
+
+
 def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
     migrated: Engine,
 ) -> None:
@@ -3738,7 +3773,9 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
 
     revision = "20261215095643_nl_request_id"
     before = _before(migrated, revision)
-    downgrade(migrated, before)
+    # The rows are made at the head and the downgrade follows them: the hub's code that files
+    # them reads the project's whole row (`events.lock_project`), so it runs only on a schema
+    # that has every column of `project`, one added after this revision included.
     owner = factory.human(migrated, "owner")
     project_id = factory.project(migrated, "alpha")
     factory.membership(migrated, project_id, "owner", human_id=owner)
@@ -3819,6 +3856,7 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
             )
         )
         reported = file_hub_report(conn, admin, "rpt-nl-control", "A profile was reported")
+    downgrade(migrated, before)
     position = _reflected(migrated, "agent_session_project")["agent_session_project"]
     with migrated.begin() as conn:
         conn.execute(

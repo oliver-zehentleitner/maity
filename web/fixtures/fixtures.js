@@ -4378,6 +4378,7 @@ window.MAITY_FIXTURES = {
       "claim_policy": "self-claim",
       "contract_arbiter": "agt-a",
       "done_authority": "reviewer",
+      "head_approvals": 0,
       "keep_the_why": "required",
       "keep_the_why_defaults": "adopt",
       "lease_seconds": 7200,

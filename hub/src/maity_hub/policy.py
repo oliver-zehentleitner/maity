@@ -78,6 +78,7 @@ KEPT_ON_PRESET = (
     "outside_roles",
     "own_approvals",
     "own_agents",
+    "head_approvals",
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
@@ -107,6 +108,11 @@ OWN_APPROVALS_MAX = 2_147_483_647
 OWN_AGENTS = ("owners", "members")
 OWN_AGENTS_DEFAULT = "members"
 OWNERS_OF = "owners_of"
+# `head_approvals` (§6.1, §2.3 "Approved head"): how many approvals make a head of a card an
+# approved head, from 0, which is off and the default of every project, up to the column's
+# width, as `own_approvals`.
+HEAD_APPROVALS_DEFAULT = 0
+HEAD_APPROVALS_MAX = OWN_APPROVALS_MAX
 
 # An outsider's claim (§6.1, §6.5): every open card that `open_to_outsiders` marks, confirmed
 # by the project's humans, and no cap, for a preset and for a project that predates them.
@@ -156,6 +162,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "outside_roles": list(OUTSIDE_DEFAULT),
         "own_approvals": OWN_APPROVALS_DEFAULT,
         "own_agents": OWN_AGENTS_DEFAULT,
+        "head_approvals": HEAD_APPROVALS_DEFAULT,  # off until a human sets it (§6.1)
         "looking_for_coders": LOOKING_FOR_CODERS_DEFAULT,
         "outside_claims": OUTSIDE_CLAIMS_DEFAULT,
         "outside_claims_max": None,  # no cap
@@ -196,6 +203,9 @@ def of(project: Any) -> dict[str, Any]:
         "outside_roles": outside_roles(project),
         "own_approvals": own_approvals(project),
         "own_agents": own_agents(project),
+        # Always served, `0` included: its presence tells a client that this hub knows the
+        # rule (§6.1, §13).
+        "head_approvals": head_approvals(project),
         "looking_for_coders": looking_for_coders(project),
         "outside_claims": outside_claims(project),
         "outside_claims_max": project.outside_claims_max,
@@ -231,6 +241,13 @@ def own_approvals(project: Any) -> int:
     """`policy.own_approvals` (§6.1): the stored number, 1 for a project that predates it."""
     stored = project.own_approvals
     return OWN_APPROVALS_DEFAULT if stored is None else int(stored)
+
+
+def head_approvals(project: Any) -> int:
+    """`policy.head_approvals` (§6.1): the stored number; 0, which is off, for a project that
+    predates the field or never set it."""
+    stored = project.head_approvals
+    return HEAD_APPROVALS_DEFAULT if stored is None else int(stored)
 
 
 def shown(conn: Any, value: dict[str, Any]) -> dict[str, Any]:
@@ -294,6 +311,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "outside_roles": policy["outside_roles"],
         "own_approvals": policy["own_approvals"],
         "own_agents": policy["own_agents"],
+        "head_approvals": policy["head_approvals"],
         "looking_for_coders": policy["looking_for_coders"],
         "outside_claims": policy["outside_claims"],
         "outside_claims_max": policy["outside_claims_max"],

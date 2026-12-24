@@ -241,6 +241,7 @@ def _fields(response: Any) -> dict[str, Any]:
 INTEGER_FIELDS = (
     # field, lowest, highest, whether null is taken (no cap)
     ("own_approvals", 1, policy.OWN_APPROVALS_MAX, False),
+    ("head_approvals", 0, policy.HEAD_APPROVALS_MAX, False),  # 0 is off, taken (§6.1)
     ("outside_claims_max", 1, policy.OUTSIDE_CLAIMS_MAX_MAX, True),
     (
         "outside_claim_requests_open_max",

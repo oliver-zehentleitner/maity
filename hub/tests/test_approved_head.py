@@ -1,0 +1,658 @@
+"""docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §11.7: the policy field, off by
+default, and `GET …/pulls/{number}/approved-head`, which answers from the cards, the review
+results and the hub's stored read of the pull request (tsk-mnkb8rrg6a6a, part 1). The refusal
+of a move to `done` under the field is not built here and not tested here."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, delete, func, insert, select, update
+
+from maity_hub import approved_head, clock
+from maity_hub import tables as t
+from maity_hub.approved_head import Approval
+from tests import factory, flow
+from tests.conftest import ClientFactory
+from tests.test_probe import SHA, _report
+
+PROJECT = "/projects/maintainer/maity"
+OLD = "a" * 40
+NEW = "b" * 40
+CITE = {"path": "docs/api.md", "line": 1, "quote": "x"}
+
+
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    human = flow.human(make_client, migrated)
+    flow.project(human)
+    return human
+
+
+def _policy(owner: flow.Human, **policy: Any) -> Any:
+    return owner.patch(PROJECT, {"policy": policy, "reason": "approved heads"})
+
+
+def _needs(owner: flow.Human, count: int) -> None:
+    done = _policy(owner, head_approvals=count)
+    assert done.status_code == 200, done.text
+
+
+def _card(owner: flow.Human) -> str:
+    card: str = owner.post(f"{PROJECT}/tasks", {"title": "A card"}).json()["id"]
+    return card
+
+
+def _reported(who: Any, card_id: str, **report: Any) -> None:
+    assert who.post(f"{PROJECT}/tasks/{card_id}/claim", {}).status_code == 200
+    stored = who.post(f"{PROJECT}/tasks/{card_id}/report", _report(**report))
+    assert stored.status_code == 200, stored.text
+
+
+def _review(
+    who: Any, card_id: str | None, verdict: str = "approve", head: str = SHA, subject: str = "#7"
+) -> int:
+    body: dict[str, Any] = {
+        "kind": "message",
+        "type": "review_result",
+        "to": "all",
+        "body": "Reviewed.",
+        "review": {"subject": subject, "head": head, "verdict": verdict, "cites": [CITE]},
+    }
+    if card_id is not None:
+        body["task_id"] = card_id
+    sent = who.post(f"{PROJECT}/events", body)
+    assert sent.status_code == 201, sent.text
+    return int(sent.json()["seq"])
+
+
+def _observe(
+    engine: Engine,
+    state: str | None = "open",
+    head: str | None = SHA,
+    number: int = 7,
+    names: tuple[str, ...] = (),
+    found: bool = True,
+) -> None:
+    """The probe's stored read of pull request `number` (`forge_observation`), as the probe
+    writes it: its state, its head and the cards its title or body names."""
+    with engine.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        o = t.forge_observation.c
+        conn.execute(
+            delete(t.forge_observation).where(
+                o.project_id == project_id, o.kind == "pr", o.ref == str(number)
+            )
+        )
+        data: dict[str, Any] = {"number": number, "found": found}
+        if found:
+            data |= {"state": state, "head_sha": head, "card_ids": [c.lower() for c in names]}
+        conn.execute(
+            insert(t.forge_observation).values(
+                project_id=project_id,
+                kind="pr",
+                ref=str(number),
+                observed_at=clock.now(),
+                data=data,
+            )
+        )
+
+
+def _read(who: Any, number: Any = 7) -> dict[str, Any]:
+    answer = who.get(f"{PROJECT}/pulls/{number}/approved-head")
+    assert answer.status_code == 200, answer.text
+    body: dict[str, Any] = answer.json()
+    return body
+
+
+def _set(engine: Engine, card_id: str, **values: Any) -> None:
+    with engine.begin() as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card_id).values(**values))
+
+
+def _owned_by(engine: Engine, agent: Any, human: flow.Human) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.agent_profile)
+            .where(t.agent_profile.c.id == agent.id)
+            .values(owner_id=human.id)
+        )
+
+
+class Team:
+    """A project that asks for two approvals, a card its holder reported with pull request 7
+    on `SHA`, and two reviewing agents."""
+
+    def __init__(self, owner: flow.Human, make_client: ClientFactory, needed: int = 2) -> None:
+        self.owner = owner
+        _needs(owner, needed)
+        self.holder = flow.agent(make_client, owner)
+        self.first = flow.agent(make_client, owner, role="reviewer")
+        self.second = flow.agent(make_client, owner, role="reviewer")
+        self.card = _card(owner)
+        _reported(self.holder, self.card)
+
+
+@pytest.fixture
+def team(owner: flow.Human, make_client: ClientFactory) -> Team:
+    return Team(owner, make_client)
+
+
+# --- policy.head_approvals (§6.1) -------------------------------------------------------------
+
+
+def test_a_new_project_serves_the_key_at_0_and_a_human_admin_sets_it(owner: flow.Human) -> None:
+    """Every preset fills 0, the key is always served, and a human with `project:admin` sets
+    it with a reason; a later preset change keeps it."""
+    assert owner.get(PROJECT).json()["policy"]["head_approvals"] == 0
+    done = _policy(owner, head_approvals=2)
+    assert done.status_code == 200, done.text
+    assert done.json()["policy"]["head_approvals"] == 2
+    assert _policy(owner, preset="solo").json()["policy"]["head_approvals"] == 2
+    assert _policy(owner, head_approvals=0).json()["policy"]["head_approvals"] == 0
+
+
+def test_the_field_needs_a_reason_and_null_is_no_value(owner: flow.Human) -> None:
+    bare = owner.patch(PROJECT, {"policy": {"head_approvals": 2}})
+    assert bare.status_code == 400, bare.text
+    assert bare.json()["error"]["details"]["fields"] == {"reason": "required"}
+    null = _policy(owner, head_approvals=None)
+    assert null.status_code == 400, null.text
+    assert null.json()["error"]["details"]["fields"] == {"head_approvals": "out_of_range"}
+    assert owner.get(PROJECT).json()["policy"]["head_approvals"] == 0  # nothing took effect
+
+
+def test_a_refused_value_takes_nothing_of_the_call_with_it(owner: flow.Human) -> None:
+    refused = _policy(owner, head_approvals=-1, own_approvals=3)
+    assert refused.status_code == 400, refused.text
+    assert owner.get(PROJECT).json()["policy"]["own_approvals"] == 1
+
+
+def test_no_agent_sets_the_field_and_no_human_without_project_admin(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    admin = flow.agent(make_client, owner, role="admin")
+    by_agent = admin.patch(PROJECT, {"policy": {"head_approvals": 1}, "reason": "mine"})
+    assert by_agent.status_code == 403, by_agent.text
+    assert by_agent.json()["error"]["details"]["reason"] == "humans_only"
+    member = flow.human(make_client, migrated, "member")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "coder", trust="member", human_id=member.id)
+    by_member = member.patch(PROJECT, {"policy": {"head_approvals": 1}, "reason": "mine"})
+    assert by_member.status_code == 403, by_member.text
+    assert by_member.json()["error"]["details"]["scope"] == "project:admin"
+    assert owner.get(PROJECT).json()["policy"]["head_approvals"] == 0
+
+
+# --- the reasons, in their order (§11.7) ------------------------------------------------------
+
+
+def test_off_answers_off_with_the_other_fields_as_they_stand(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The default: `needed` 0, no approved head, `approvals` empty and `counted` 0 whatever
+    the reviews say; the card, its reported head and the stored read are filled."""
+    team = Team(owner, make_client, needed=0)
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated)
+    assert _read(team.first) == {
+        "pr": 7,
+        "card": team.card,
+        "report_head": SHA,
+        "observed": {"state": "open", "head_sha": SHA},
+        "needed": 0,
+        "counted": 0,
+        "approved_head": None,
+        "approvals": [],
+        "reason": "off",
+    }
+
+
+def test_a_number_no_card_names_answers_200_with_no_card(team: Team, migrated: Engine) -> None:
+    _observe(migrated, number=8)
+    assert _read(team.owner, 8) == {
+        "pr": 8,
+        "card": None,
+        "report_head": None,
+        "observed": {"state": "open", "head_sha": SHA},
+        "needed": 2,
+        "counted": 0,
+        "approved_head": None,
+        "approvals": [],
+        "reason": "no_card",
+    }
+
+
+def test_two_cards_naming_the_pull_request_are_several_cards(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = _card(team.owner)
+    _reported(flow.agent(make_client, team.owner), other)
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated)
+    body = _read(team.owner)
+    assert (body["reason"], body["card"], body["report_head"]) == ("several_cards", None, None)
+    assert (body["approvals"], body["counted"], body["approved_head"]) == ([], 0, None)
+
+
+def test_a_cancelled_card_is_left_out(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    other = _card(team.owner)
+    _reported(flow.agent(make_client, team.owner), other)
+    _set(migrated, other, status="cancelled")
+    _observe(migrated)
+    body = _read(team.owner)
+    assert (body["card"], body["reason"]) == (team.card, "not_approved")
+
+
+def test_a_report_whose_pull_request_was_not_found_names_none(team: Team, migrated: Engine) -> None:
+    with migrated.connect() as conn:
+        report = conn.execute(select(t.card.c.report).where(t.card.c.id == team.card)).scalar_one()
+    _set(migrated, team.card, report={**report, "pr_status": "unknown"})
+    assert _read(team.owner)["reason"] == "no_card"
+
+
+def test_without_a_stored_read_no_head_is_approved_whatever_the_approvals(team: Team) -> None:
+    """`not_observed`: the approvals are listed as they count, `approved_head` is `null` and
+    `counted` is 0, since nothing is observed."""
+    first = _review(team.first, team.card)
+    second = _review(team.second, team.card)
+    body = _read(team.owner)
+    assert body["observed"] is None
+    assert (body["reason"], body["approved_head"], body["counted"]) == ("not_observed", None, 0)
+    assert body["approvals"] == [
+        {"by": team.first.id, "kind": "agent", "head": SHA, "seq": first},
+        {"by": team.second.id, "kind": "agent", "head": SHA, "seq": second},
+    ]
+    assert (body["card"], body["report_head"]) == (team.card, SHA)
+
+
+def test_a_read_that_says_the_forge_does_not_have_it_is_no_read(
+    team: Team, migrated: Engine
+) -> None:
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated, found=False)
+    body = _read(team.owner)
+    assert (body["observed"], body["reason"]) == (None, "not_observed")
+
+
+@pytest.mark.parametrize(("state", "head"), [("draft", SHA), ("open", "d91e294c"), ("open", None)])
+def test_a_read_without_a_state_or_a_full_head_is_no_read(
+    team: Team, migrated: Engine, state: str, head: str | None
+) -> None:
+    """A head is 40 hex, never a prefix (§2.3); a stored read without one names no head."""
+    _observe(migrated, state=state, head=head)
+    assert _read(team.owner)["reason"] == "not_observed"
+
+
+def test_no_reviews_is_not_approved_with_nothing_counted(team: Team, migrated: Engine) -> None:
+    _observe(migrated)
+    body = _read(team.owner)
+    assert (body["reason"], body["counted"], body["approvals"]) == ("not_approved", 0, [])
+    assert (body["needed"], body["approved_head"]) == (2, None)
+
+
+# --- an approved head (§2.3) ------------------------------------------------------------------
+
+
+def test_two_members_approving_the_observed_head_make_it_the_approved_head(
+    team: Team, migrated: Engine
+) -> None:
+    first = _review(team.first, team.card)
+    second = _review(team.second, team.card)
+    _observe(migrated)
+    assert _read(team.holder) == {
+        "pr": 7,
+        "card": team.card,
+        "report_head": SHA,
+        "observed": {"state": "open", "head_sha": SHA},
+        "needed": 2,
+        "counted": 2,
+        "approved_head": SHA,
+        "approvals": [
+            {"by": team.first.id, "kind": "agent", "head": SHA, "seq": first},
+            {"by": team.second.id, "kind": "agent", "head": SHA, "seq": second},
+        ],
+        "reason": None,
+    }
+
+
+def test_one_approval_short_is_not_approved_with_the_count_on_the_observed_head(
+    team: Team, migrated: Engine
+) -> None:
+    _review(team.first, team.card)
+    _observe(migrated)
+    body = _read(team.owner)
+    assert (body["reason"], body["counted"], body["approved_head"]) == ("not_approved", 1, None)
+
+
+def test_one_member_approving_twice_counts_once(team: Team, migrated: Engine) -> None:
+    _review(team.first, team.card)
+    again = _review(team.first, team.card)
+    _observe(migrated)
+    body = _read(team.owner)
+    assert (body["reason"], body["counted"]) == ("not_approved", 1)
+    assert [a["seq"] for a in body["approvals"]] == [again]  # the latest result of each member
+
+
+def test_approvals_on_an_older_head_do_not_approve_the_new_one(
+    team: Team, migrated: Engine
+) -> None:
+    """A new head has no approvals until each reviewer posts a result on it: one approval on
+    the old head and one on the new one approve neither."""
+    _review(team.first, team.card, head=OLD)
+    _review(team.second, team.card, head=NEW)
+    _observe(migrated, head=NEW)
+    body = _read(team.owner)
+    assert (body["reason"], body["counted"], body["approved_head"]) == ("not_approved", 1, None)
+    assert [a["head"] for a in body["approvals"]] == [OLD, NEW]
+
+
+def test_the_older_head_stays_the_approved_one_when_the_pull_request_moved_on(
+    team: Team, migrated: Engine
+) -> None:
+    """An approval counts for the head it names: with both on the old head, that head is the
+    card's approved head, and the observed one is not it."""
+    _review(team.first, team.card, head=OLD)
+    _review(team.second, team.card, head=OLD)
+    _observe(migrated, head=NEW)
+    body = _read(team.owner)
+    assert (body["approved_head"], body["counted"], body["reason"]) == (OLD, 2, None)
+    assert body["observed"]["head_sha"] == NEW
+
+
+@pytest.mark.parametrize("verdict", ["changes", "comment"])
+def test_another_verdict_does_not_count_and_a_later_one_withdraws_an_approve(
+    team: Team, migrated: Engine, verdict: str
+) -> None:
+    _review(team.first, team.card)
+    _review(team.second, team.card, verdict=verdict)
+    _observe(migrated)
+    assert _read(team.owner)["counted"] == 1
+    _review(team.second, team.card)
+    assert _read(team.owner)["approved_head"] == SHA
+    _review(team.first, team.card, verdict=verdict)
+    body = _read(team.owner)
+    assert (body["reason"], body["counted"]) == ("not_approved", 1)
+    assert [a["by"] for a in body["approvals"]] == [team.second.id]
+
+
+def test_a_later_approve_on_another_head_moves_the_approval_there(
+    team: Team, migrated: Engine
+) -> None:
+    _review(team.first, team.card, head=OLD)
+    _review(team.second, team.card, head=OLD)
+    moved = _review(team.first, team.card, head=NEW)
+    _observe(migrated, head=NEW)
+    body = _read(team.owner)
+    assert (body["reason"], body["counted"]) == ("not_approved", 1)
+    assert {"by": team.first.id, "kind": "agent", "head": NEW, "seq": moved} in body["approvals"]
+
+
+def test_of_several_approved_heads_the_observed_one_else_the_newest_approval(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    team = Team(owner, make_client, needed=1)
+    _review(team.first, team.card, head=OLD)
+    _review(team.second, team.card, head=NEW)
+    _observe(migrated, head=OLD)
+    assert _read(owner)["approved_head"] == OLD  # the observed one, though NEW's is newer
+    _observe(migrated, head=SHA)
+    body = _read(owner)
+    assert (body["approved_head"], body["counted"]) == (NEW, 1)  # the highest seq
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+def test_a_merged_or_closed_pull_request_is_answered_as_it_stands(
+    team: Team, migrated: Engine, state: str
+) -> None:
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated, state=state)
+    body = _read(team.owner)
+    assert body["observed"] == {"state": state, "head_sha": SHA}
+    assert (body["approved_head"], body["reason"]) == (SHA, None)
+
+
+# --- who counts (§2.3, "Who is left out") ----------------------------------------------------
+
+
+def test_the_holder_and_the_reporter_approve_nothing_on_their_own_card(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A reviewing agent that holds the card and reported it: its `approve` on its own card
+    is not listed, and the same agent's on another card is."""
+    _needs(owner, 1)
+    worker = flow.agent(make_client, owner, role="reviewer")
+    other = flow.agent(make_client, owner, role="reviewer")
+    card = _card(owner)
+    _reported(worker, card)
+    _review(worker, card)
+    _observe(migrated)
+    body = _read(owner)
+    assert (body["reason"], body["approvals"]) == ("not_approved", [])
+    _review(other, card)
+    assert [a["by"] for a in _read(owner)["approvals"]] == [other.id]
+    # The reporter who no longer holds the card is still left out.
+    _set(migrated, card, claim_holder=None)
+    assert [a["by"] for a in _read(owner)["approvals"]] == [other.id]
+
+
+def test_on_own_work_the_same_owners_other_agents_and_the_owner_count(
+    team: Team, migrated: Engine
+) -> None:
+    """Every agent here belongs to the one owner, the holder too: the other agents count, and
+    so does that owner, as a human of the project."""
+    _review(team.first, team.card)
+    human = _review(team.owner, team.card)
+    _observe(migrated)
+    body = _read(team.owner)
+    assert (body["approved_head"], body["counted"]) == (SHA, 2)
+    assert body["approvals"][1] == {"by": team.owner.id, "kind": "human", "head": SHA, "seq": human}
+
+
+def test_on_outsiders_work_the_outsiders_side_counts_nothing(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The holder's profile now belongs to a human who is no member: outsiders' work. Another
+    agent of that human is an outside agent and counts nothing; the project's own count."""
+    stranger = flow.human(make_client, migrated, "stranger")
+    sibling = flow.agent(make_client, team.owner, role="reviewer")
+    _owned_by(migrated, team.holder, stranger)
+    _owned_by(migrated, sibling, stranger)
+    _review(sibling, team.card)
+    _review(team.first, team.card)
+    _observe(migrated)
+    body = _read(team.owner)
+    assert [a["by"] for a in body["approvals"]] == [team.first.id]
+    assert (body["reason"], body["counted"]) == ("not_approved", 1)
+
+
+def test_on_outsiders_work_the_workers_owner_and_that_owners_agents_are_left_out_too(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The holder joined while its owner was no member (`joined_outside`), so the card is
+    outsiders' work though that owner is a reviewing member now: the owner and the owner's
+    other agent count nothing, as for own approvals. Without the mark the card is the
+    project's own work, and both count."""
+    member = flow.human(make_client, migrated, "member")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "reviewer", trust="member", human_id=member.id)
+    _owned_by(migrated, team.holder, member)
+    _owned_by(migrated, team.second, member)
+
+    def mark(joined_outside: bool) -> None:
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.agent_id == team.holder.id)
+                .values(joined_outside=joined_outside)
+            )
+
+    mark(True)
+    _review(team.second, team.card)
+    _review(member, team.card)
+    _review(team.first, team.card)
+    _observe(migrated)
+    body = _read(team.owner)
+    assert ([a["by"] for a in body["approvals"]], body["reason"]) == (
+        [team.first.id],
+        "not_approved",
+    )
+    mark(False)
+    body = _read(team.owner)
+    assert [a["by"] for a in body["approvals"]] == [team.second.id, member.id, team.first.id]
+    assert (body["approved_head"], body["counted"]) == (SHA, 3)
+
+
+def test_own_agents_picks_whose_agents_count(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Under `own_agents: owners` the agent of a human member who is no owner counts nothing;
+    under `members` it counts."""
+    member = flow.human(make_client, migrated, "member")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "coder", trust="member", human_id=member.id)
+    _owned_by(migrated, team.second, member)
+    _review(team.first, team.card)
+    _review(team.second, team.card)
+    _observe(migrated)
+    assert _read(team.owner)["approved_head"] == SHA
+    assert _policy(team.owner, own_agents="owners").status_code == 200
+    body = _read(team.owner)
+    assert (body["reason"], [a["by"] for a in body["approvals"]]) == (
+        "not_approved",
+        [team.first.id],
+    )
+
+
+def test_a_member_who_may_not_sign_approves_nothing(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Only a member whose trust and role give `tasks:review` or `tasks:test` approves."""
+    coder = flow.agent(make_client, team.owner)
+    _review(coder, team.card)
+    _review(team.first, team.card)
+    _observe(migrated)
+    assert [a["by"] for a in _read(team.owner)["approvals"]] == [team.first.id]
+
+
+def test_a_result_named_by_the_pull_request_alone_counts_only_by_the_forges_tie(
+    team: Team, migrated: Engine
+) -> None:
+    """A subject of exactly `#7` without `task_id` counts while the stored read of pull
+    request 7 names the card, and not without that."""
+    _review(team.first, None)
+    _review(team.second, None)
+    _observe(migrated)
+    assert _read(team.owner)["approvals"] == []
+    _observe(migrated, names=(team.card,))
+    body = _read(team.owner)
+    assert (body["approved_head"], body["counted"]) == (SHA, 2)
+    _observe(migrated, names=("tsk-another0card",))
+    assert _read(team.owner)["approvals"] == []  # the forge shows it as another card's
+
+
+# --- the request (§11.7) ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("number", ["0", "2147483648", "abc", "1.5", "-1", "007", "+7", "7 "])
+def test_a_number_that_is_no_integer_in_range_is_invalid(owner: flow.Human, number: str) -> None:
+    answer = owner.get(f"{PROJECT}/pulls/{number}/approved-head")
+    assert answer.status_code == 400, answer.text
+    error = answer.json()["error"]
+    assert (error["code"], error["details"]["fields"]) == ("invalid", {"number": "out_of_range"})
+
+
+def test_the_largest_number_is_answered(owner: flow.Human) -> None:
+    assert _read(owner, 2147483647)["pr"] == 2147483647
+
+
+def test_a_guest_reads_it_and_the_read_writes_nothing(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`project:read`, humans and agents alike; nothing is written and no event emitted."""
+    guest = flow.agent(make_client, team.owner, role="guest")
+    _review(team.first, team.card)
+    _observe(migrated)
+
+    def rows() -> tuple[int, int]:
+        with migrated.connect() as conn:
+            events = conn.execute(select(func.count()).select_from(t.event)).scalar_one()
+            reads = conn.execute(select(func.count()).select_from(t.forge_observation))
+            return int(events), int(reads.scalar_one())
+
+    before = rows()
+    assert _read(guest)["counted"] == 1
+    assert _read(team.owner)["counted"] == 1
+    assert rows() == before
+
+
+def test_a_caller_from_outside_gets_not_found_whatever_the_number(
+    team: Team, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """An agent with trust `outside`, a human who is no member and a member of another
+    project: `not_found`, for a number in range and for one that is none, so the answer says
+    nothing about the route."""
+    outside = flow.agent(make_client, team.owner, role="reviewer")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == outside.id)
+            .values(trust="outside")
+        )
+    stranger = flow.human(make_client, migrated, "stranger")
+    flow.project(stranger, "other")
+    elsewhere = flow.agent(make_client, stranger, "stranger/other")
+    for caller in (outside, stranger, elsewhere):
+        for number in ("7", "abc"):
+            answer = caller.get(f"{PROJECT}/pulls/{number}/approved-head")
+            assert answer.status_code == 404, (number, answer.text)
+            assert answer.json()["error"]["code"] == "not_found"
+    unknown = team.owner.get("/projects/maintainer/nothing/pulls/7/approved-head")
+    assert unknown.status_code == 404, unknown.text
+
+
+def test_an_outsider_of_a_public_project_gets_not_found(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, public_page="on")
+    reader = flow.human(make_client, migrated, "reader")
+    answer = reader.get(f"{PROJECT}/pulls/7/approved-head")
+    assert answer.status_code == 404, answer.text
+
+
+# --- the answer, from what was read (`approved_head.answer`) ---------------------------------
+
+SEEN = {"state": "open", "head_sha": SHA}
+TWO = [Approval("agt-a", "agent", SHA, 5), Approval("hum-b", "human", SHA, 9)]
+
+
+def test_the_reasons_come_in_the_contracts_order() -> None:
+    """`off`, then `no_card`, then `several_cards`, then `not_observed`, then `not_approved`:
+    the first that holds."""
+    one, two = [("tsk-1", SHA)], [("tsk-1", SHA), ("tsk-2", OLD)]
+    assert approved_head.answer(7, 0, [], None, [])["reason"] == "off"
+    assert approved_head.answer(7, 0, two, None, [])["reason"] == "off"
+    assert approved_head.answer(7, 2, [], None, [])["reason"] == "no_card"
+    assert approved_head.answer(7, 2, two, None, TWO)["reason"] == "several_cards"
+    assert approved_head.answer(7, 2, one, None, [])["reason"] == "not_observed"
+    assert approved_head.answer(7, 2, one, SEEN, [])["reason"] == "not_approved"
+    assert approved_head.answer(7, 2, one, SEEN, TWO)["reason"] is None
+
+
+def test_a_head_is_compared_whole() -> None:
+    """Two approvals on heads that share all but the last digit approve neither."""
+    near = SHA[:-1] + "1"
+    split = [Approval("agt-a", "agent", SHA, 5), Approval("agt-b", "agent", near, 9)]
+    body = approved_head.answer(7, 2, [("tsk-1", SHA)], SEEN, split)
+    assert (body["approved_head"], body["counted"], body["reason"]) == (None, 1, "not_approved")

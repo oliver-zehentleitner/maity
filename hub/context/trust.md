@@ -475,7 +475,7 @@ rule.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; for what a reader from outside gets, the redaction of the override's reason, the project read that fails closed and the override's route, the full review of the contract pull request and the decisions taken on it, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Contract only: nothing of it is built
+**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; for what a reader from outside gets, the redaction of the override's reason, the project read that fails closed and the override's route, the full review of the contract pull request and the decisions taken on it, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Built since tsk-mnkb8rrg6a6a: the field, the count and the read (the entry below); the refusal of `done`, the override, `merged_closes` and the merge command's part are still contract only
 **See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-12-22
 **Revisit when:** the hub or the CLI part is built (the entries next to that code take over the details); the done-before-merge case gets its card; review results get a table of their own
 
@@ -656,6 +656,81 @@ holds every review result with its head and the pull request's observed
 head, so it can answer which head is approved, and one definition
 shared by the merge command and the gate on `done` keeps the two from
 disagreeing.
+
+## The approved head is counted in a module of its own on own approvals' one reading of the review results, and the read answers from a function of what was read
+
+**Id:** aaecce73-468c-41e6-99d1-ddbdb03706d5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mnkb8rrg6a6a, part 1 (2026-12-24), which builds the field, the count and the read of f99367c3; docs/api.md §2.3 "Approved head", §6.1 `head_approvals` and `own_agents`, §11.7; `approved_head.py`, `own_approvals.latest_approves`, `routes/approved_head.py`, `tests/test_approved_head.py`. The reading of §6.1 against §2.3 and of `observed: null` are the implementer's, put to the lead in the card's note and not ruled on when this was written
+**See:** trust.md#an-approved-head-is-a-hub-concept-for-every-card-the-merge-command-and-the-move-to-done-hold-to-it-off-until-a-project-sets-head_approvals — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
+**Revisit when:** the refusal of `done` under `head_approvals` is built (tsk-pr6nnta8jaf5: it counts a human's own move and signature, which the read leaves out, and must use `approved_head.approvals` rather than count again); the lead rules on one of the two readings below; review results get a table of their own
+
+What was built of f99367c3 is `policy.head_approvals` (a column, not
+null, 0 for every project), the count and
+`GET …/pulls/{number}/approved-head`. The count lives in
+`approved_head.py`. It does not read the events itself:
+`own_approvals.latest_approves` returns each member's latest counting
+`approve` with its head and seq, own approvals filter it to the reported
+head, and the approved head groups it by head. So the rules both gates
+share (the latest result per member, a redacted one included; never a
+bridged one; the signer record; the current membership; the `#<n>` tie
+through the forge's stored read) are written once. What differs is who
+is left out, and that is all `approved_head.approvals` adds. The read's
+body is `approved_head.answer`, which takes the number, the setting, the
+cards naming the pull request, the stored read and the approvals, and
+reads nothing.
+
+Choices the contract leaves open, and two readings of it:
+
+- **On a card of the project's own members the owner-wide exclusion
+  does not apply; `own_agents`' value still picks whose agents count.**
+  §6.1 says under `own_agents` that an agent of the owner of a holding
+  or reporting agent never counts as the project's own, whatever the
+  value; §2.3 "Who is left out" says that on such a card the other
+  agents of the same owner count, and so does that owner. The code
+  follows §2.3, which is the later and the specific rule and names its
+  reason, and keeps §6.1's sentence for outsiders' work, where §2.3
+  repeats it.
+- **`observed: null` always answers `not_observed`**, also when the
+  stored read says the forge does not have the pull request, which
+  §11.7's table does not name beside "holds no read". A stored read
+  whose state is none of `open`, `merged`, `closed`, or whose head is
+  not 40 hex, is read as no read as well: it names no head a merge
+  could be held to.
+- **The number is text until the caller is known.** The route takes
+  `{number}` as a string and judges it after the membership, so a
+  caller from outside gets `not_found` for every number and learns
+  nothing from an `invalid`. Only plain decimal digits without a sign
+  or a leading zero are a number; `007` is `out_of_range`.
+- **The route refuses a reader from outside itself as well**, though
+  both closed lists (`access.OUTSIDE_READS`, `OUTSIDE_AGENT_READS`)
+  already do before it runs: a later entry in one of those lists must
+  not open this answer.
+- **The column is not null with a server default**, as
+  `outside_claim_requests_open_max`, not a null that reads as the
+  default, as `own_approvals`: the field is never null in the contract,
+  and a row inserted by code from before the column still gets 0.
+
+A consequence the lead knows: the field can be set above 0 before the
+refusal of `done` exists. Until tsk-pr6nnta8jaf5 lands, a value above 0
+changes the read's answer and nothing else, and the contract's status
+markers say so.
+
+**Reason:** two counts of the same review results would drift, and the
+contract defines an approval of a head as "counted as an own approval
+is counted". A pure function for the answer lets the
+reasons' order and the choice among several approved heads be tested
+without a database.
+
+**Rejected alternatives:**
+- A second query over the events in `approved_head.py`: the same rules
+  written twice.
+- Putting the count into `own_approvals.py`: that module is the gate
+  for outsiders' work, and the approved head applies to every card.
+- An integer path parameter: FastAPI would answer its own validation
+  error before the membership is known.
 
 ## A new head takes outsiders' work from done to review with its claim, and an outside agent's role gives no done authority
 
