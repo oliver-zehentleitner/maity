@@ -1071,7 +1071,7 @@ attribute in the very test that left it, on every run.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's ruling on card tsk-mnkb8rrg6a6a, seq 327607, 2026-12-24 (the hub-side option, as its own pull request, the CLI's tests kept as they are); the `changes` job of `.github/workflows/ci.yml` (`cli:cli/*|cli:docs/runners.md`); `hub/tests/test_cli_copies.py`, `cli/tests/test_approvedhead.py`, `cli/tests/test_names.py`
+**Source:** the lead's ruling on card tsk-mnkb8rrg6a6a, seq 327607, 2026-12-24 (the hub-side option, as its own pull request, the CLI's tests kept as they are); the `changes` job of `.github/workflows/ci.yml` (`cli:cli/*|cli:docs/runners.md`); `hub/tests/test_cli_copies.py`, `cli/tests/test_approvedhead.py`, `cli/tests/test_names.py`; the second review of #2845, seq 327676, 2026-12-24 (two changes of the hub's that the first version let pass: rows compare flags and pairings, not only texts and sets)
 **Revisit when:** the CLI's jobs run for a change under `hub/`, the CLI gets a third module that copies a definition of the hub's, or the hub and the CLI share these definitions in one package
 
 `cli/src/maity/approvedhead.py` and `cli/src/maity/names.py` write down what the hub defines
@@ -1081,6 +1081,13 @@ the CLI's tests compare them with the hub's source. `hub/tests/test_cli_copies.p
 same comparison from the hub's side: the hub's definitions are imported, the CLI's constants
 are read from its two source files, and one table names for each pair whether the two are
 equal or the CLI's pattern is the wider one and takes everything the hub makes.
+
+A comparison there is of what the CLI depends on, not only of a text or a set: a pattern
+with its flags and with what the hub's own check takes of texts a looser check would let
+through, a reason with the situation that gives it, an id with the kind it comes with, the
+last two also on one answer of the read itself. Two changes of the hub's that left texts and
+sets as they were, a case-insensitive head pattern and `off` swapped with `no_card`, passed
+the first version of the file.
 
 **Reason:** CI runs the CLI's jobs only for a pull request that changes `cli/` or
 `docs/runners.md`. A change under `hub/` alone to one of these definitions therefore ran
