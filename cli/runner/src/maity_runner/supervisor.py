@@ -2615,6 +2615,10 @@ class Supervisor:
             for inside, _ in records
             if inside.split("/")[1:] == [pushkey.RECORDS, pushkey.RECORD]
         }
+        # Only a name of a placement id's shape is taken for a placement's: what the tick then
+        # does for it, it does under `agents/<that name>`. Any other name there is nobody's
+        # the runner acts for, and is left as it is (tsk-1n85bfjsd5bs).
+        left = {one for one in left if clonecheck.PLACEMENT_ID.fullmatch(one[0])}
         with self.lock:
             for one in left:  # a former run's: any reading of this run may judge it
                 self.push_held.setdefault(one, 0)

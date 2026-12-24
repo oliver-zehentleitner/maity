@@ -777,6 +777,9 @@ project = Table(
     # §2.3 "Own approvals"). `own_agents` keeps `owners_of` as human ids, shown as handles.
     Column("own_approvals", Integer),
     Column("own_agents", JSON_VALUE),
+    # How many approvals make a head of a card an approved head (§6.1, §2.3 "Approved head"):
+    # 0 is off, the default of every project, the ones that predate it included.
+    Column("head_approvals", Integer, nullable=False, server_default="0"),
     # An outsider's claim (§6.1, §6.5): which open cards an outsider's agent may claim, null
     # for `per_card`; who confirms it, null for `human`; and how many claims one outsider's
     # agents may have together, null for no cap.

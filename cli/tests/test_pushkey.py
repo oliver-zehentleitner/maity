@@ -33,10 +33,10 @@ import test_supervisor as stubbed
 from maity_runner import adapters, capabilities, commands, config, pushkey, supervisor, tmux
 from maity_runner.asuser import AsUser, Ssh
 from test_adapters import PLACEMENT, context
+from test_supervisor import key_after_look, recorded, settle
 from test_supervisor import placement as stub_placement
-from test_supervisor import recorded, settle
 
-from maity import clonecheck, ghpr, gitpush
+from maity import clonecheck, ghpr, gitpush, state
 
 HOST = "gitlab.example.org"
 REPOSITORY = f"{HOST}/g/sub/name"
@@ -1876,6 +1876,75 @@ def test_a_start_is_starting_from_the_moment_it_is_decided_until_its_thread_ends
     assert sup.push_held == {HELD: sup.push_reading} and list(procs(living)) == ["4242"]
 
 
+def rename_under_the_look(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The order of tsk-p5d5nza8vkt3, step by step and without a pause: the tick's first look
+    at the agents' files waits until the start's thread stands at the rename of a temporary
+    file there; the listing reads that name; the rename happens; only then does the listing
+    look at the name. What came by, in its order."""
+    seen: list[str] = []
+    written, read, renamed = threading.Event(), threading.Event(), threading.Event()
+    replace, there, entries, stat_ = state._replace, AsUser.there, AsUser.entries, os.stat
+
+    def below(path: Path) -> int:  # how deep under `agents`, 0 when not there
+        return len(path.parts) - path.parts.index("agents") - 1 if "agents" in path.parts else 0
+
+    def held_rename(tmp: Path, path: Path) -> None:
+        if below(tmp) in (2, 3) and not written.is_set():
+            seen.append(f"the start stands at the rename of {tmp.parent.name}/{path.name}")
+            written.set()
+            assert read.wait(20), "the listing never read the temporary name"
+            replace(tmp, path)
+            seen.append("renamed")
+            renamed.set()
+            return
+        replace(tmp, path)
+
+    def late_there(self: AsUser, path: Path, name_only: bool = False) -> bool | None:
+        if path.name == "agents" and not read.is_set():
+            assert written.wait(20), "the start never wrote"
+        return there(self, path, name_only)
+
+    def late_entries(self: AsUser, path: Path, depth: int) -> list[tuple[str, str]]:
+        if path.name == "agents" and not read.is_set():
+            assert written.wait(20), "the start never wrote"
+        return entries(self, path, depth)
+
+    def late_stat(path: Any, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> Any:
+        # The listing's look at a name it read: relative to its directory's handle, or by its
+        # path where the listing walks by path names. While the start stands at its rename.
+        temporary = isinstance(path, (str, Path)) and str(path).endswith(".tmp")
+        if (temporary and written.is_set() and not read.is_set() and not follow_symlinks
+                and (dir_fd is not None or below(Path(path)) > 0)):  # fmt: skip
+            seen.append("the listing read the temporary name")
+            read.set()
+            assert renamed.wait(20), "the rename never came"
+        return stat_(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(state, "_replace", held_rename)
+    monkeypatch.setattr(AsUser, "there", late_there)
+    monkeypatch.setattr(AsUser, "entries", late_entries)
+    monkeypatch.setattr(os, "stat", late_stat)
+    return seen
+
+
+def test_the_first_look_at_the_agents_files_beside_a_starts_rename_reads_the_target(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-p5d5nza8vkt3, the root of both failures of tsk-h4fjmkhd0ghs: the run's one listing
+    of the agents' files met a temporary file of the start beside it as the start renamed it
+    over its path, failed whole, and the target stayed unread for PUSH_RETRY: every close
+    there waited that long, and the look for a former run's agents with it. The name that
+    went is not there, and the listing goes on: the target is read."""
+    sup, logs = living["sup"], living["logs"]
+    seen = rename_under_the_look(monkeypatch)
+    begun(living)
+    assert seen[0].startswith("the start stands at the rename of ")
+    assert seen[1:] == ["the listing read the temporary name", "renamed"]
+    assert sup.push_read == {"local"} and sup.push_retry == {}
+    assert not any("could not be listed" in line for line in logs)
+    assert sup.push_held == {HELD: 1}  # the start's own entry, not one read from the disk
+
+
 @pytest.mark.parametrize("at", ["before the key", "at the key"])
 @pytest.mark.parametrize("fails", [False, True])
 def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
@@ -1922,14 +1991,25 @@ def test_a_close_while_a_start_is_in_flight_waits_and_no_agent_is_left(
     assert signals(living) == ["-TERM"] and agents_begun(living) == 1
 
 
+@pytest.mark.parametrize("target", ["read", "unread"])
 def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_former_agent(
-    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
     """Review round 3 of #2819, 1B: a placement with a settled entry (its session read dead)
     gets a new generation, and the same tick decides its start. That tick's look at the agents
     comes before the start's thread reaches the key. It must not end the former agent then,
-    nor drop the entry: the start does both, in its own thread, and begins its own."""
+    nor drop the entry: the start does both, in its own thread, and begins its own.
+
+    Both states the run's one look for a former run's agents can leave: the target read, and
+    the target unread with a time to try again (no answer here, as a call on the agents' side
+    that failed; until tsk-p5d5nza8vkt3 also a listing beside a start's writes). The second
+    failed this test once when it asked for an empty `push_retry` and left the two threads'
+    order open (tsk-h4fjmkhd0ghs)."""
     sup, backend = living["sup"], living["backend"]
+    unread = ("", "local")
+    if target == "unread":  # the look at `agents` itself is the one that gets no answer
+        unanswered(monkeypatch, {"record": where_of(living).parents[1]})
+    key_after_look(sup)
     where = begun(living)
     sup.tick()
     backend.exit(SESSION, 1)
@@ -1938,7 +2018,12 @@ def test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_fo
     sup.update([stub_placement(generation=2)])
     sup.tick()  # reads the session dead, decides the start, looks at the agents
     assert reached.wait(20)
-    assert sup.push_held == {HELD: None} and sup.push_retry == {}
+    assert sup.push_held == {HELD: None}  # and the claim took the failed end's time with it
+    if target == "read":
+        assert sup.push_retry == {} and sup.push_read == {"local"}
+    else:
+        assert sup.push_retry == {unread: living["clock"].now + supervisor.PUSH_RETRY}
+        assert sup.push_read == set()
     assert signals(living) == [] and list(procs(living)) == ["4242"] and where.is_dir()
     assert record_of(living).read_text() == RECORDED  # nor emptied by that tick
     go.set()
@@ -2125,6 +2210,54 @@ def test_a_placement_whose_thread_could_not_be_started_starts_at_a_later_tick(
     assert set(sup.push_held) == {HELD}
 
 
+# --- a close beside a start in flight (tsk-h4fjmkhd0ghs) ---------------------------------------
+
+
+def passes(sup: Any) -> list[str]:
+    """One entry per pass of a close over everything but its push part (the step before it)."""
+    seen: list[str] = []
+    step = sup._remove_tmpdir
+
+    def counted(p: dict[str, Any], target: Any) -> bool:
+        seen.append(p["id"])
+        return bool(step(p, target))
+
+    sup._remove_tmpdir = counted
+    return seen
+
+
+def test_a_close_beside_a_start_in_flight_comes_again_whole_until_the_start_is_over(
+    living: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the push part of a close waits, the whole close comes again at each tick. That
+    repetition is what removes what a start in flight makes late: here the start is held just
+    before it makes its scratch, two passes of the close find nothing, the start makes the
+    scratch and stops, and the pass after it removes the scratch. A close that remembered
+    its first pass as done would leave it (tried on #2833 and taken back: its review found
+    ways to complete a close beside a running start). How the close should wait for a start
+    is tsk-g5rthx7se29f."""
+    sup = living["sup"]
+    seen = passes(sup)
+    reached, go = held_back(monkeypatch, supervisor.Supervisor, "_scratch")
+    sup.update([stub_placement()])
+    sup.tick()
+    assert reached.wait(20) and sup.push_held == {HELD: None}
+    sup.update([])
+    sup.closed([stubbed.CLOSED])
+    sup.tick()
+    sup.tick()
+    assert seen == ["plc-0003"] * 2 and sup.scratch_cleared == set()
+    room = stubbed.scratch_of(sup)
+    assert not room.exists()
+    go.set()
+    joined(living)
+    assert room.is_dir() and living["backend"].started == []  # made after two passes
+    sup.tick()
+    sup.tick()
+    assert not room.exists() and sup.scratch_cleared == {"plc-0003"} and sup.push_held == {}
+    assert len(seen) <= 4 and calls(living) == []
+
+
 # --- the probe: yes, no, or no answer ----------------------------------------------------------
 
 
@@ -2196,6 +2329,68 @@ def test_a_target_whose_agents_files_give_no_answer_is_not_taken_for_read(
     assert again.push_read == {"local"} and again.push_held == {HELD: 0}
     tick_end(again)
     assert procs(tools) == {} and again.push_held == {}
+
+
+@pytest.mark.parametrize("side", ["single", "agent_user"])
+def test_only_a_name_of_a_placements_shape_is_read_as_a_former_runs(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path, side: str
+) -> None:
+    """The one look for a former run's agents takes a directory under `agents` for a
+    placement's only when its name has a placement id's shape (tsk-1n85bfjsd5bs): the tick
+    acts under `agents/<name>` for what it holds. Another name there, with a `push`
+    directory or a record file in it, is not held, and nothing of it is asked or touched."""
+    cfg = configured(files, tmp_path)
+    sup, target, _ = stand_in(cfg, tools["under"])
+    started(sup, target, tools)
+    agents = tools["under"] / "agents"
+    for name in ("notes", "PLC-0003", "plc-", "plc-0003.old"):
+        (agents / name / "push").mkdir(parents=True)
+        (agents / name / "push" / "pid").write_text("4242\n")
+        (agents / name / "git").mkdir()
+        (agents / name / "git" / "push_ssh").write_text("v1\nkept\n")
+    again, target, logged = stand_in(cfg, tools["under"])  # the runner restarted
+    if side == "agent_user":
+        target.as_user = Agents("agents")
+    before = len(calls(tools))
+    tick_end(again, session())
+    assert again.push_read == {"local"} and again.push_held == {HELD: 0} and logged == []
+    target.as_user = AsUser()
+    tick_end(again)  # the former run's own agent is ended; the other names are not looked at
+    assert again.push_held == {} and procs(tools) == {}
+    assert [c["name"] for c in calls(tools)[before:]].count("kill") == 1
+    for name in ("notes", "PLC-0003", "plc-", "plc-0003.old"):
+        assert (agents / name / "push" / "pid").read_text() == "4242\n"
+        assert (agents / name / "git" / "push_ssh").read_text() == "v1\nkept\n"
+
+
+def test_a_listing_through_sudo_that_fails_once_still_reads_the_target(
+    tools: dict[str, Any], files: dict[str, Path], tmp_path: Path
+) -> None:
+    """tsk-p5d5nza8vkt3, the agents' user's side: `find` exits non-zero when a name goes while
+    it reads (a start beside it renaming a file), and that listing is made once more. The one
+    look for a former run's agents then reads the target: no time to wait, no line, and what
+    the former run left is found."""
+    cfg = configured(files, tmp_path)
+    sup, target, _ = stand_in(cfg, tools["under"])
+    started(sup, target, tools)
+    again, target, logged = stand_in(cfg, tools["under"])  # the runner restarted
+    finds: list[int] = []
+
+    class Once(Agents):
+        def run(self, argv: Any, env: Any = None, input: Any = None, cwd: Any = None,
+                timeout: float = 60) -> subprocess.CompletedProcess[str]:  # fmt: skip
+            done = super().run(argv, env, input, cwd, timeout)
+            if argv[0] == "find":
+                finds.append(done.returncode)
+                if len(finds) == 1:  # as if a name had gone under this one
+                    return subprocess.CompletedProcess(list(argv), 1, done.stdout, "gone\n")
+            return done
+
+    target.as_user = Once("agents")
+    tick_end(again, session())
+    assert finds == [0, 0, 0]  # the first answered as failed, made again; then the records
+    assert again.push_read == {"local"} and again.push_retry == {} and logged == []
+    assert again.push_held == {HELD: 0}
 
 
 def test_a_call_that_does_not_end_while_the_agent_is_set_up_ends_the_agent_again(

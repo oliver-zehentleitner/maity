@@ -82,6 +82,86 @@ _FIND_KINDS = (
 )  # fmt: skip
 
 
+# Whether the runner's own listing (`AsUser.entries`) can go down by directory handle: a
+# directory listed from its descriptor, and a name looked at and opened relative to the
+# descriptor of the directory that holds it. POSIX has all of it; where it is missing (Windows,
+# where the runner does not run) the listing walks by path names as it always did.
+_BY_HANDLE = (
+    sys.platform != "win32"
+    and os.scandir in os.supports_fd
+    and os.open in os.supports_dir_fd
+    and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks
+    and hasattr(os, "O_DIRECTORY")
+    and hasattr(os, "O_NOFOLLOW")
+)
+_GONE = (FileNotFoundError, NotADirectoryError)  # a name that is not there (any more)
+# What opening a name as a directory, never through a link, says of a name that is a link:
+# ELOOP by POSIX, ENOTDIR on Linux (the directory test comes first there), EMLINK on FreeBSD.
+_A_LINK = (errno.ELOOP, errno.EMLINK)
+
+
+def _kind(mode: int) -> str:
+    return ("l" if stat.S_ISLNK(mode) else "d" if stat.S_ISDIR(mode)
+            else "f" if stat.S_ISREG(mode) else "?")  # fmt: skip
+
+
+def _entries_by_handle(path: Path, depth: int) -> list[tuple[str, str]]:
+    """`AsUser.entries` on the runner's own side, by directory handle. `path` is opened as a
+    directory and may be a link to one, as the listing through sudo takes it with its
+    trailing `/`. One caller relies on that: `gc` lists the workspaces root
+    (`operate._scratch_holders`), which an operator may configure as a link (A2056). The
+    others hand a directory the runner made or has just asked about. Anything at `path`
+    that is no directory (a file, a fifo, a device) is refused by the open itself as no
+    directory, before it could wait on it; O_NONBLOCK means nothing for a directory and
+    is there so that no system waits. Below `path` nothing is reached by a path name: a
+    directory is listed from its descriptor; a name in it is looked at relative to that
+    descriptor, never followed; and it is gone into only by opening it relative to that
+    descriptor as a directory and not through a link, which is one call that tests and opens
+    at once. So what is listed lies below the directory that was opened, whatever takes a
+    name's place while the listing reads.
+
+    A name that cannot be gone into is no failure: gone (ENOENT), no directory (ENOTDIR: a
+    file, or a link on Linux), a link (ELOOP, EMLINK). Nothing below it is listed, as before.
+    Any other error fails the whole listing. Every descriptor is closed again on every way
+    out, and none is inherited by a child process."""
+    if sys.platform == "win32":
+        raise OSError("no listing by handle on this platform")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NONBLOCK
+    found: list[tuple[str, str]] = []
+
+    def below(fd: int, rel: str, levels: int) -> None:
+        with os.scandir(fd) as listing:  # of the descriptor: its own copy, closed here
+            names = [item.name for item in listing]
+        for name in names:
+            if levels == 1:
+                try:
+                    mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+                except _GONE:
+                    continue  # went while this read (tsk-p5d5nza8vkt3)
+                found.append((rel + name, _kind(mode)))
+                continue
+            try:
+                child = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
+            except _GONE:
+                continue  # gone, or no directory
+            except OSError as exc:
+                if exc.errno in _A_LINK:
+                    continue  # a link: never gone into
+                raise
+            try:
+                below(child, f"{rel}{name}/", levels - 1)
+            finally:
+                os.close(child)
+
+    root = os.open(path, flags)  # FileNotFoundError, NotADirectoryError: as scandir said it
+    try:
+        below(root, "", depth)
+    finally:
+        os.close(root)
+    return found
+
+
 def shell_quote(word: str) -> str:
     """`shlex.quote`, and a word that starts with `=` quoted too: `shlex.quote` leaves it bare
     (`=` is safe in POSIX sh), but zsh expands a bare `=name` to the path of the command `name`
@@ -359,23 +439,56 @@ class AsUser:
         be closed to the runner (the scratch holder is the agents' user's, 0700): (path inside
         it, `d`/`l`/`f`/`?`). Links are listed, never followed, and nothing deeper is read.
         OSError when a directory on the way cannot be listed: an unlisted one would look empty
-        (gc's scratch listing, the review of #2112)."""
+        (gc's scratch listing, the review of #2112).
+
+        On the runner's own side a name below `path` that is gone when it is looked at, after
+        the listing of its directory named it, is not there and is left out: a file renamed
+        over its path meanwhile (every write there goes through a temporary name), a
+        directory removed or replaced by a file before it was gone into. The listing is of
+        things that come and go, and one name that went does not fail it
+        (tsk-p5d5nza8vkt3). Every other error fails the whole listing as before, and so does
+        `path` itself when it is not there.
+
+        Through sudo or ssh the listing is `find`'s, which exits non-zero for a name that
+        went as for any directory it could not read; its exit status does not tell the two
+        apart and its words are not read. So a listing that exits non-zero is made once
+        more, at once, and only the second one's answer counts: what the first printed is
+        never used. A second that fails too is the failure it always was, so a listing that
+        truly fails costs two calls. One that does not end in time is not made again. Any
+        non-zero exit is asked again, an ssh host that cannot be reached (255) included: the
+        exit status is not read for what failed.
+
+        On the runner's own side the listing goes down by directory handle
+        (`_entries_by_handle`, tsk-1n85bfjsd5bs): what it lists lies below the directory it
+        opened. Where a platform has no such calls it walks by path names, as before.
+        `depth` is 1 or more: ValueError otherwise, on every side."""
+        if depth < 1:
+            raise ValueError(f"a listing's depth is 1 or more, not {depth}")
+        if self.direct and _BY_HANDLE:
+            return _entries_by_handle(path, depth)
         if self.direct:
+            # No listing by handle on this platform: by path names, as before. A directory is
+            # looked at and then opened by its name, two steps with nothing held between.
             level = [(path, "")]
             for step in range(depth):
-                if step:  # only a real directory is gone into, never through a link
-                    level = [(p, r) for p, r in level if stat.S_ISDIR(p.lstat().st_mode)]
                 below: list[tuple[Path, str]] = []
                 for at, rel in level:
-                    with os.scandir(at) as listing:
-                        below += [(Path(item.path), rel + item.name) for item in listing]
+                    try:  # only a real directory is gone into, never through a link
+                        if step and not stat.S_ISDIR(at.lstat().st_mode):
+                            continue
+                        with os.scandir(at) as listing:
+                            below += [(Path(item.path), rel + item.name) for item in listing]
+                    except _GONE:
+                        if not step:
+                            raise  # `path` itself: not listed, as before
                 level = [(p, r + "/") if step < depth - 1 else (p, r) for p, r in below]
             found = []
             for full, rel in level:
-                mode = full.lstat().st_mode
-                kind = ("l" if stat.S_ISLNK(mode) else "d" if stat.S_ISDIR(mode)
-                        else "f" if stat.S_ISREG(mode) else "?")  # fmt: skip
-                found.append((rel, kind))
+                try:
+                    mode = full.lstat().st_mode
+                except _GONE:
+                    continue
+                found.append((rel, _kind(mode)))
             return found
         # A trailing `/`, so a start path that is itself a link (a linked workspaces root) is
         # gone into, as os.scandir does on the direct side; below it no link is (A2056).
@@ -383,12 +496,15 @@ class AsUser:
         # have them; `-printf` only GNU has (_FIND_KINDS).
         start = str(path) if str(path).endswith("/") else f"{path}/"
         argv = ["find", start, "-mindepth", str(depth), "-maxdepth", str(depth), *_FIND_KINDS]
-        try:
-            done = self.run(argv)
-        except subprocess.TimeoutExpired:
-            raise OSError(f"listing {path} on the agents' side did not end in time") from None
-        if done.returncode != 0:
-            raise OSError(f"cannot list {path} on the agents' side")
+        for last in (False, True):  # once more after a non-zero exit, and only after that
+            try:
+                done = self.run(argv)
+            except subprocess.TimeoutExpired:
+                raise OSError(f"listing {path} on the agents' side did not end in time") from None
+            if done.returncode == 0:
+                break
+            if last:
+                raise OSError(f"cannot list {path} on the agents' side")
         listed = []
         for item in filter(None, done.stdout.split("\0")):
             kind, _, where = item.split(" ", 2)
