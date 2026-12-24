@@ -24,7 +24,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, gitfacts, inclone, proc, repourl, textsafe
+from maity import approvedhead, clonecheck, gitfacts, inclone, proc, repourl, textsafe
 
 # What the runner writes for a clone whose repository's grant has `pull_requests = true`:
 # the repository (`host/<path>`, `repourl.recorded`) and the runner's PATH, where `maity gh` looks
@@ -71,8 +71,9 @@ ALLOWED = (
     "maity gh run view <run id> [--job <job id>] [--log-failed] (the run's jobs with their"
     " ids; with --log-failed the last lines of the failed steps' log, of one job with --job);"
     " for a placed lead (a manager, with lead = true in the grant): "
-    "maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> |"
-    " --body-file <file>); "
+    "maity gh pr merge <number> [--match-head-commit <sha>] --subject <text> (--body <text> |"
+    " --body-file <file>) (--match-head-commit is required unless the project asks for an"
+    " approved head, policy.head_approvals above 0: then the hub's approved head is merged); "
     "maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file"
     " <file>); "
     "maity gh pr ready [<number> | <branch>]"
@@ -201,8 +202,9 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     merge.add_argument(
         "--match-head-commit",
         dest="head_commit",
-        required=True,
-        help="the full sha of the head you read; gh refuses if it moved",
+        help="the full sha of the head you read; gh refuses if it moved. Required unless the "
+        "project asks for an approved head (policy.head_approvals above 0): then the hub's "
+        "approved head is merged, and a sha given here must be that one",
     )
     merge.add_argument("--subject", required=True, help="the squash commit's subject, one line")
     _body_options(merge)
@@ -585,19 +587,6 @@ def command(
     argv = [gh, args.gh_group, args.gh_command, f"--repo={repository}"]
     if args.gh_group == "run":
         return _run_command(args, argv), None, None
-    if args.gh_command == "merge":
-        if not NUMBER.fullmatch(args.selector):
-            raise Refused(f"{args.selector!r}: a merge names the pull request by its number")
-        if not SHA.fullmatch(args.head_commit):
-            raise Refused(
-                f"--match-head-commit {args.head_commit!r}: the head's full sha, "
-                "40 lowercase hex characters"
-            )
-        if not args.subject.strip() or not args.subject.isprintable():
-            raise Refused("--subject: one line of text")
-        argv += ["--squash", f"--match-head-commit={args.head_commit}",
-                 f"--subject={args.subject}", "--body-file=-", "--", args.selector]  # fmt: skip
-        return argv, _lead_body(args, root, opened).encode("utf-8"), None
     if args.gh_command == "edit":
         if not_lead is not None:
             return _own_edit_command(args, root, repository, gh, opened, not_lead)
@@ -631,6 +620,47 @@ def command(
         argv.append(f"--json={','.join(fields)}")
     argv += ["--", _selector(args, root)]
     return argv, None, None
+
+
+def merge_command(
+    args: argparse.Namespace,
+    root: Path,
+    repository: str,
+    gh: str,
+    opened: clonecheck.Opened | None,
+    reads_of: ReadsOf | None,
+) -> tuple[list[str], bytes, str]:
+    """`pr merge`: gh's argument list, the body for its standard input, and the one head the
+    merge is pinned to, which `run` also holds GitHub's own read to (`direct_merge_only`).
+
+    The command's own checks come first, in the order they always had: the number, the sha
+    when one is given, the subject, the body. Then the hub says which head is merged
+    (`approvedhead.decide`, docs/api.md §13): the sha the lead named when the project asks
+    for no approved head, where it stays required; the hub's approved head when the project
+    asks for one, and then no other. gh gets that head in `--match-head-commit`, so the
+    forge's head guard refuses a pull request that has moved off it. `reads_of` reads the
+    hub with the session's credential at each call; None, or a read that fails, refuses
+    (fail closed). approvedhead.NotMerged when the decision merges nothing."""
+    if not NUMBER.fullmatch(args.selector):
+        raise Refused(f"{args.selector!r}: a merge names the pull request by its number")
+    if args.head_commit is not None and not SHA.fullmatch(args.head_commit):
+        raise Refused(
+            f"--match-head-commit {args.head_commit!r}: the head's full sha, "
+            "40 lowercase hex characters"
+        )
+    if not args.subject.strip() or not args.subject.isprintable():
+        raise Refused("--subject: one line of text")
+    body = _lead_body(args, root, opened).encode("utf-8")
+    if reads_of is None:
+        raise Refused("the merge needs the project's policy from the hub")
+    decision = approvedhead.decide(reads_of(root, opened), int(args.selector), args.head_commit)
+    head = decision.pinned()
+    if not SHA.fullmatch(head):  # never anything but a full commit id on gh's command line
+        raise Refused("the head to merge is no full commit id; nothing merged")
+    argv = [gh, "pr", "merge", f"--repo={repository}", "--squash",
+            f"--match-head-commit={head}", f"--subject={args.subject}", "--body-file=-",
+            "--", args.selector]  # fmt: skip
+    return argv, body, head
 
 
 def _edit_command(
@@ -903,6 +933,8 @@ def _tail(answer: bytes) -> str:
 
 # Reads the caller's role base from the hub for the clone at a root, its `.git` as checked.
 RoleOf = Callable[[Path, "clonecheck.Opened | None"], "str | None"]
+# Gives the hub reads of a merge (`approvedhead.Read`) for the clone at a root, the same way.
+ReadsOf = Callable[[Path, "clonecheck.Opened | None"], approvedhead.Read]
 
 
 def check_role(role_of: RoleOf | None, root: Path, opened: clonecheck.Opened | None = None) -> None:
@@ -958,14 +990,18 @@ def gh_env(environ: Mapping[str, str], gh: str) -> dict[str, str]:
     return env
 
 
-def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
+def run(
+    args: argparse.Namespace, role_of: RoleOf | None = None, reads_of: ReadsOf | None = None
+) -> int:
     """The call, under the runner's placement only (`clonecheck.placement_root`): gh's exit
     code. gh runs in an empty directory of its own, never in the clone, whose .git the
     session can shape: the repository, the branch and the body all come from maity. A lead
     command also needs the LEAD record and the role `manager` from the hub (`role_of`), both
     checked before its body is read or gh starts; `pr edit` without them is the agent's own
-    edit (`_own_edit_command`), never a refusal for the missing grant alone. The reads
-    (`pr view`, `pr list`, `run list`, `run view`) need the pull-request record alone."""
+    edit (`_own_edit_command`), never a refusal for the missing grant alone. A merge then
+    takes its head from the hub's reads (`reads_of`, `merge_command`) before gh is asked
+    anything. The reads (`pr view`, `pr list`, `run list`, `run view`) need the pull-request
+    record alone."""
     try:
         root = clonecheck.placement_root()
     except clonecheck.Refused as exc:
@@ -982,13 +1018,19 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
             elif is_lead(args):
                 lead_granted(root, dot_git)
                 check_role(role_of, root, opened)
-            argv, stdin, edited = command(args, root, repository, gh, opened, not_lead=not_lead)
+            stdin: bytes | None
+            edited: str | None = None
+            merged: str | None = None  # the one head a merge is pinned to
+            if args.gh_group == "pr" and args.gh_command == "merge":
+                argv, stdin, merged = merge_command(args, root, repository, gh, opened, reads_of)
+            else:
+                argv, stdin, edited = command(args, root, repository, gh, opened, not_lead=not_lead)
     except clonecheck.Refused as exc:
         raise Refused(str(exc)) from None
     text, log = as_text(args), as_log(args)
     with tempfile.TemporaryDirectory(prefix="maity-gh-") as empty:
-        if args.gh_group == "pr" and args.gh_command == "merge":
-            direct_merge_only(gh, repository, args.selector, args.head_commit, empty)
+        if merged is not None:
+            direct_merge_only(gh, repository, args.selector, merged, empty)
         done = subprocess.run(  # noqa: S603 - the recorded gh, arguments built above
             argv,
             input=stdin,
