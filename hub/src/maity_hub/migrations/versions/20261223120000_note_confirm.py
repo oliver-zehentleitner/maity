@@ -22,7 +22,7 @@ after, making its own index again, as 20261213011231_verdict_set_seq does. No ro
 rewritten.
 
 Revision ID: 20261223120000_note_confirm
-Revises: 20261223100000_public_note
+Revises: 20261224120000_head_approvals
 Create Date: 2026-12-23
 """
 
@@ -33,7 +33,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261223120000_note_confirm"
-down_revision: str | None = "20261223100000_public_note"
+down_revision: str | None = "20261224120000_head_approvals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
