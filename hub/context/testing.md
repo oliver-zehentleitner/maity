@@ -1064,3 +1064,31 @@ attribute in the very test that left it, on every run.
 - A baseline taken at a module's first sight for a module first imported inside
   a test: a leak that very test left on it would pass as by design; such an
   attribute is reported instead and can be listed in `SHADOWED_BY_DESIGN`.
+
+## The CLI's copies of the hub's ids, values and name rules are also compared in the hub's tests
+
+**Id:** 5bcb7111-646b-4e41-aafd-7d3272bfbf66
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling on card tsk-mnkb8rrg6a6a, seq 327607, 2026-12-24 (the hub-side option, as its own pull request, the CLI's tests kept as they are); the `changes` job of `.github/workflows/ci.yml` (`cli:cli/*|cli:docs/runners.md`); `hub/tests/test_cli_copies.py`, `cli/tests/test_approvedhead.py`, `cli/tests/test_names.py`
+**Revisit when:** the CLI's jobs run for a change under `hub/`, the CLI gets a third module that copies a definition of the hub's, or the hub and the CLI share these definitions in one package
+
+`cli/src/maity/approvedhead.py` and `cli/src/maity/names.py` write down what the hub defines
+(card and member prefixes, the card id's pattern, a head, the states, the kinds, the reasons
+and keys of the approved-head answer, a pull request's largest number, the name rules), and
+the CLI's tests compare them with the hub's source. `hub/tests/test_cli_copies.py` makes the
+same comparison from the hub's side: the hub's definitions are imported, the CLI's constants
+are read from its two source files, and one table names for each pair whether the two are
+equal or the CLI's pattern is the wider one and takes everything the hub makes.
+
+**Reason:** CI runs the CLI's jobs only for a pull request that changes `cli/` or
+`docs/runners.md`. A change under `hub/` alone to one of these definitions therefore ran
+neither comparison and would first fail on the next pull request that touches the CLI,
+which is not the one that caused it. The hub's jobs run for every change under `hub/`.
+
+**Rejected alternatives:**
+- Widening the CI path filter so that the CLI's jobs run for the hub's files the copies are
+  taken from: it changes `.github/`, which needs the owner's review, and the list of files
+  would be a third copy to keep in step.
+
