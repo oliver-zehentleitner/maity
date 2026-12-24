@@ -27,7 +27,7 @@ import pytest
 from maity_runner import supervisor
 from maity_runner.asuser import AsUser
 
-from maity import cli, clonecheck, ghpr, hub, inclone, repourl, state
+from maity import approvedhead, cli, clonecheck, ghpr, hub, inclone, repourl, state
 from maity import session as session_module
 from maity.commands import report
 
@@ -1447,6 +1447,33 @@ def test_maity_gh_walks_the_body_file_against_the_checked_git(
 
 SHA = "4a59187965ed2fca8c6ecb874d053823ba14ce91"
 ROLE_READS: list[str] = []
+# The hub reads a merge made for its head (approvedhead.decide), each as the parts it asked
+# for: `()` the project, `("pulls", "<number>", "approved-head")` the approved head.
+HUB_READS: list[tuple[str, ...]] = []
+
+
+def hub_reads(project: Any, approved: Any = None) -> Any:
+    """A hub for a merge's reads, in place of `report._hub_reads`: `project` answers the
+    project read and `approved` the approved-head read, each an `approvedhead.Answer` or the
+    body of a `200`. Every read is written to HUB_READS; an approved-head read with no answer
+    given fails the test, since that merge must not make it."""
+
+    def of(*_: Any) -> approvedhead.Read:
+        def read(*parts: str) -> approvedhead.Answer:
+            HUB_READS.append(parts)
+            given = approved if parts else project
+            assert not parts or approved is not None, "this merge reads no approved head"
+            if isinstance(given, approvedhead.Answer):
+                return given
+            return approvedhead.Answer(approvedhead.ANSWERED, status=200, body=given)
+
+        return read
+
+    return of
+
+
+# A current hub's project read with the rule off, the default of every project (§6.1).
+RULE_OFF = {"full_name": "oliver-zehentleitner/maity", "policy": {"head_approvals": 0}}
 
 
 def make_runner_layout(agent_files: Path, placement: str) -> Path:
@@ -1476,7 +1503,9 @@ def runner_layout(tmp_path: Path, placed: dict[str, Any], placement: str) -> Pat
 def lead(placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """`placed` with the runner's LEAD record in this placement's own directory of the
     runner's layout (`agents/plc-0003/git`), and a hub that names the member's role base
-    manager; the role read is counted, so a test can see it happened at the call."""
+    manager; the role read is counted, so a test can see it happened at the call. The hub's
+    project has `head_approvals` at 0, as every project has until a human sets it: a merge
+    reads the project (HUB_READS) and no approved head."""
     where = runner_layout(tmp_path, placed, "plc-0003")
     monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(where))
     record = where / ghpr.LEAD
@@ -1490,6 +1519,8 @@ def lead(placed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         return "manager"
 
     monkeypatch.setattr(report, "_hub_role", manager)
+    HUB_READS.clear()
+    monkeypatch.setattr(report, "_hub_reads", hub_reads(RULE_OFF))
     reads = tmp_path / "reads"
     reads.mkdir()
     (reads / "queue.json").write_text(json.dumps(queue_answer()))
@@ -1644,7 +1675,8 @@ def test_merge_squashes_the_named_head_with_the_footer_left_out(
 @pytest.mark.parametrize(
     "argv",
     [
-        # no --match-head-commit: argparse refuses before anything runs
+        # no --match-head-commit, in a project that asks for no approved head: refused once
+        # the hub has said so, before gh is asked anything (test_approvedhead.py)
         ["gh", "pr", "merge", "2045", "--subject", "s", "--body", "b"],
         # a short sha, a branch, a URL
         [

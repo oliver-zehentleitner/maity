@@ -402,11 +402,18 @@ lead = true
 A placed member whose role the hub names `manager`, or a project role
 built on manager, then also runs:
 
-- `maity gh pr merge <number> --match-head-commit <sha> --subject <text>
+- `maity gh pr merge <number> [--match-head-commit <sha>] --subject <text>
   --body-file <file>` (or `--body <text>`): a squash merge, always. The
   pull request goes by number only, and `--match-head-commit` takes the
-  head's full 40-character sha and is required, so a merge without it is
-  refused before anything runs, and gh refuses a head that moved since.
+  head's full 40-character sha. It is required while the project asks
+  for no approved head (`policy.head_approvals` at 0, the default): a
+  merge without it is refused before gh is asked anything, and gh
+  refuses a head that moved since. In a project that asks for an
+  approved head (`head_approvals` above 0) maity merges only the head
+  the hub names as approved, pinned to that commit: the option may then
+  be left out, one that names another head is refused, and without an
+  approved head, or when the hub does not answer, nothing is merged
+  (`maity: not merged: …`, exit 4).
   There is no other merge method, no `--admin`, `--auto` or
   `--delete-branch`. Only a direct merge: maity first reads GitHub's
   merge-queue state for the pull request (`gh api graphql`, one fixed

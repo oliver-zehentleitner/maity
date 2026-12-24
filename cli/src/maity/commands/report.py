@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import (
+    approvedhead,
     clonecheck,
     forgeurl,
     ghpr,
@@ -301,9 +302,18 @@ def _card_pr_mismatch(card: Any, facts: gitfacts.Facts, card_id: str) -> str | N
 
 def cmd_gh(args: argparse.Namespace) -> int:
     """`maity gh` (ghpr): gh's own exit code, a refusal before it runs. A lead command reads
-    this member's role from the hub (`_hub_role`)."""
+    this member's role from the hub (`_hub_role`), and a merge also which head the hub lets
+    it merge (`_hub_reads`, docs/api.md §13). A merge the hub's answers do not allow prints
+    its own line, `maity: not merged: …`, and exits as the command's other refusals do."""
     try:
-        return ghpr.run(args, lambda root, opened: _hub_role(root, opened, args.options))
+        return ghpr.run(
+            args,
+            lambda root, opened: _hub_role(root, opened, args.options),
+            lambda root, opened: _hub_reads(root, opened, args.options),
+        )
+    except approvedhead.NotMerged as exc:
+        _err(str(exc))
+        return EXIT_REFUSED
     except ghpr.Refused as exc:
         raise LocalRefusal(str(exc)) from None
 
@@ -314,6 +324,44 @@ def cmd_git_push(args: argparse.Namespace) -> int:
         return gitpush.run(args)
     except gitpush.Refused as exc:
         raise LocalRefusal(str(exc)) from None
+
+
+def _lead_session(root: Path, opened: clonecheck.Opened | None, options: Options) -> Session:
+    """The placement's own session for a lead command's hub reads: its state and signing
+    credential read through `opened`, the clone ghpr.run checked, before any client exists
+    (Session.through). Refused for an agent served with `--for`, under a placement with
+    MAITY_STATE_DIR set, where there is no such descriptor (Windows), and when the state
+    names no project. A state or credential that cannot be read raises as Session.through
+    raises it, for the caller to word."""
+    if options.for_target is not None:
+        raise ghpr.Refused("the lead commands act as this clone's own member, not with --for")
+    if clonecheck.placed() and state.STATE_DIR_ENV in os.environ:
+        # The runner never sets it: under a placement only the placement's own state counts.
+        raise ghpr.Refused(f"the lead commands refuse {state.STATE_DIR_ENV} under a placement")
+    if opened is None:
+        raise ghpr.Refused(
+            "the lead commands read the placement's state only through its checked .git, "
+            "which this system cannot open that way"
+        )
+    session = Session.through(root, opened.git, options)
+    project = session.data.get("full_name")
+    if not (isinstance(project, str) and FULL_NAME.fullmatch(project)):
+        raise ghpr.Refused("the placement's state names no project; run `maity resume`")
+    return session
+
+
+def _hub_reads(
+    root: Path, opened: clonecheck.Opened | None, options: Options = NO_OPTIONS
+) -> approvedhead.Read:
+    """The hub reads a merge takes its head from (`approvedhead.decide`, docs/api.md §13):
+    the project and the approved head of a pull request, each a `GET` signed with the
+    placement's own session (`_lead_session`), as the role read is. The session is read
+    here, before any read is made; one that cannot be read refuses the merge."""
+    try:
+        session = _lead_session(root, opened, options)
+    except (state.StateError, sign.CredentialFormatError) as exc:
+        raise ghpr.Refused(f"the merge could not read the placement's session: {exc}") from None
+    return approvedhead.reads(session.client.call, session.project_path)
 
 
 def _hub_role(
@@ -330,21 +378,9 @@ def _hub_role(
     own view then gives `role_base`. Never from the resume packet, never for an agent served
     with `--for`, never under a placement with MAITY_STATE_DIR set. A hub that does not
     answer refuses (ghpr.check_role). `options`: the command's, which `cmd_gh` binds."""
-    if options.for_target is not None:
-        raise ghpr.Refused("the lead commands act as this clone's own member, not with --for")
-    if clonecheck.placed() and state.STATE_DIR_ENV in os.environ:
-        # The runner never sets it: under a placement only the placement's own state counts.
-        raise ghpr.Refused(f"the lead commands refuse {state.STATE_DIR_ENV} under a placement")
-    if opened is None:
-        raise ghpr.Refused(
-            "the lead commands read the placement's state only through its checked .git, "
-            "which this system cannot open that way"
-        )
     try:
-        session = Session.through(root, opened.git, options)
-        project = session.data.get("full_name")
-        if not (isinstance(project, str) and FULL_NAME.fullmatch(project)):
-            raise ghpr.Refused("the placement's state names no project; run `maity resume`")
+        session = _lead_session(root, opened, options)
+        project = session.data["full_name"]
         me = session.client.call("GET", "/me")
         if textsafe.get(me, "membership", "isolated") is not None:
             raise ghpr.Refused("an isolated member runs no lead command")

@@ -2640,3 +2640,109 @@ replace a hung one.
   no test here can run; the recorded end bounds the error instead. With
   the marker left in place this is the only way to close the limit
   named above without a write at the end; it was not taken up again.
+
+## Which head a merge command merges is decided in one module that knows no forge; no failed read is ever read as "the rule is off"
+
+**Id:** c6f58b3c-5570-44e7-8543-487e6a5beb85
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The contract and the lead's order are confirmed; the points marked "the build's reading" below are the implementer's, put to the lead in the pull request, not ruled on
+**See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
+**See:** commands.md#before-launch-the-cli-keeps-no-fallback-for-an-older-hub-or-an-older-state — aba45d60-24bd-453d-905b-3be6f66e633a — as of 2026-12-24
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-24
+**Revisit when:** `maity glab mr merge` is built (it calls `approvedhead.decide` with its own `shown`, and the entry next to that code takes over what differs); the lead rules on one of the build's readings; the hub adds a reason to §11.7 (until then a sixth reason is refused as case 5); `--match-head-commit` gets its end
+
+`maity gh pr merge` took the head from the lead's own argument and asked
+the hub for the role only. Under f99367c3 the hub knows which head of a
+pull request is approved, and a project may ask that only that head is
+merged (`policy.head_approvals` above 0). The command now asks the hub
+before it asks the forge anything: `approvedhead.decide` reads the
+project, takes `head_approvals` from its `policy`, and above 0 reads the
+approved head of the pull request (§11.7). It returns one `Decision`:
+the one head to merge, or none with a reason and the line to print.
+`ghpr.merge_command` puts that head into gh's `--match-head-commit` and
+`run` holds GitHub's own read of the pull request to the same head, so
+the forge refuses a pull request that has moved off it.
+
+What comes into the module is the number, the head the caller named (or
+none) and a function that reads the hub; nothing in it names gh, a
+repository or a forge's API. How the pull request is written in a
+message (`#2045`) is a parameter, so GitLab's command passes its own.
+The module holds the two paths, the checks of both answers and every
+message of §13, so the two commands cannot come to differ in them.
+
+A read that fails is never taken for a project that asks for nothing.
+Only two answers lead to a merge of the caller's own head: a `200`
+whose `policy` object has no key `head_approvals` (a hub that predates
+the rule, case 1) and the JSON integer `0` (case 2), or §11.7's own
+`200` with `reason: off` and `needed: 0` after a key above 0 (the
+crossing). Every way a read can fail becomes an `Answer` with a kind
+(`refused`, `unreadable`, `unreached`), not an exception, so that
+`decide` has to rule on each and no `except` around the call can turn
+one into a default. A boolean is no integer here (`type(x) is int`),
+though Python reads `True` as `1`.
+
+This is the one place where the CLI keeps a path for an older hub,
+against aba45d60, because the contract names it: a hub without the key
+serves `policy` as a current one does, and the command then behaves as
+before the rule.
+
+The build's readings, where §13 does not give the words:
+
+- `--match-head-commit` left out where it is required (cases 1 and 2,
+  and the crossing) is refused by the command with exit 4, after the
+  project read, with `maity: not merged: #<n>: the project asks for no
+  approved head, so name the head to merge with --match-head-commit
+  <sha>`. Until now argparse refused it with exit 2 before anything
+  ran; the option cannot stay required in the parser, since case 3
+  takes a merge without it, and whether it is required is known only
+  from the hub's answer.
+- The refusals of §13 print `maity: not merged: …`, without the
+  `refused:` that every other refusal of `maity gh` carries, since the
+  contract gives these lines whole; the exit code is the same 4.
+- An approved-head answer is taken only in the shape §11.7 gives for
+  its case: `pr` the number asked for, a head of 40 lowercase hex with
+  `reason: null`, a card, `needed` from 1 up and `counted` at least
+  `needed`; `not_observed` and `not_approved` with a card,
+  `not_approved` with `observed.head_sha` and both counts. Anything
+  else is case 5, with what was wrong in place of the hub's code (`an
+  answer for another pull request`, `an answer of another shape`,
+  `HTTP <status>`, `no JSON`).
+- The command's own checks (the number, the sha's form, the subject,
+  the body) come before the hub's reads, in the order they had, and the
+  grant and the role before those: a call the command would refuse
+  anyway asks the hub nothing more than before.
+- The session for the two reads is read through the clone's checked
+  `.git` a second time (`report._lead_session`, shared with the role
+  read), not handed over from the role read: the two stay separate
+  functions that `ghpr.run` is given, as the role read was.
+
+**Reason:** the rule is only worth something if no path merges without
+the pinned head, and the two forges' commands would each have had to
+get the seven cases right on their own. One function that returns the
+head or nothing, with the hub call handed in, is tested as a table
+without a forge, a session or a process.
+
+**Rejected alternatives:**
+- The seven cases inside `ghpr.py`: GitLab's command would copy them,
+  and the copies would drift in exactly the answers that must refuse.
+- Taking the setting from the approved-head read alone (its `needed`
+  and `reason: off`), one read instead of two: §13 names the project
+  read as the one sign of what the hub knows, and a `not_found` of the
+  approved-head read would then have to mean an older hub, which §11.7
+  forbids.
+- Falling back to the caller's head when the hub does not answer or
+  answers something else, so that a merge is never blocked by the hub:
+  the project's rule would then hold only while every read succeeds,
+  and §13 lets the command merge without the read only on an answer
+  that says so.
+- Reading the setting from the resume packet or local state: it is
+  read at each call from the hub, as the role is, and never from what
+  the session can write.
+- Keeping `--match-head-commit` required in the parser and adding a
+  second option for "the hub's head": §13 makes the one option
+  optional in case 3 and names no other.
+- Raising exceptions out of the reads and catching them in the
+  command: one broad `except` would have decided several cases at
+  once.

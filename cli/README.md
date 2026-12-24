@@ -1148,7 +1148,7 @@ maity gh pr list [--limit <n, at most 1000>] [--json]
 maity gh pr edit <number> --body-file <file in this clone or the scratch>
 maity gh run list --commit <sha>
 maity gh run view <run id> [--job <job id>] [--log-failed]
-maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>)
+maity gh pr merge <number> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>)
 maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>)
 maity gh pr ready [<number> | <branch>]
 ```
@@ -1171,7 +1171,16 @@ needs `pull_requests = true` in the repository's grant on the runner; `pr
 merge`, `pr ready` and the wider `pr edit` (any pull request of the
 repository, its title too, by number or branch) are the lead commands,
 which also need `lead = true` there and a member whose role the hub names
-`manager` (or a project role built on it).
+`manager` (or a project role built on it). `pr merge` asks the hub which
+head it may merge. While the project asks for no approved head
+(`policy.head_approvals` is 0, the default, or the hub does not know the
+setting yet), it merges the head you name, and `--match-head-commit` is
+required. Once the project asks for one (`head_approvals` above 0), it
+merges only the head the hub names as approved, pinned to exactly that
+commit: `--match-head-commit` may be left out, and one that names another
+head is refused. Without an approved head, or when the hub's answer does
+not say, nothing is merged: the command prints `maity: not merged: …`
+with the reason and exits 4.
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
 has the details. On a repository the runner lists as GitLab (its
 `[forges]`, gitlab.com built in), `maity gh` refuses and says so; maity
