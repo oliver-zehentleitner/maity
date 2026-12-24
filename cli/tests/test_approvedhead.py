@@ -171,7 +171,7 @@ ROWS: list[tuple[str, Any, Any, str | None, int, str | None, str | None, str | N
      f"{GAVE_NONE} (an answer for another pull request)"),
     ("read with the number as text", ON, answer(pr="2045"), APPROVED, 5, None, "read_refused",
      f"{GAVE_NONE} (an answer for another pull request)"),
-    ("read without the number", ON, {k: v for k, v in answer().items() if k != "pr"}, None, 5,
+    ("read with the number true", project(1), answer(pr=True, needed=1, counted=1), None, 5,
      None, "read_refused", f"{GAVE_NONE} (an answer for another pull request)"),
     *(
         (f"read of another shape: {what}", ON, body, None, 5, None, "read_refused",
@@ -180,7 +180,16 @@ ROWS: list[tuple[str, Any, Any, str | None, int, str | None, str | None, str | N
             ("a list", [answer()]),
             ("null", ok(None)),
             ("text", "d91e294c"),
-            ("no approved_head key", {k: v for k, v in answer().items() if k != "approved_head"}),
+            ("an empty object", {}),
+            ("a head with nothing observed", answer(observed=None)),
+            ("a head with an observation that names no head",
+             answer(observed={"state": "open", "head_sha": None})),
+            ("an observation without its head_sha key", answer(observed={"state": "open"})),
+            ("an observation without its state key", answer(observed={"head_sha": APPROVED})),
+            ("an observation that is a list", answer(observed=[APPROVED])),
+            ("approvals that are no list", answer(approvals=None)),
+            ("not_observed with an observation",
+             none("not_observed", observed={"state": "open", "head_sha": APPROVED})),
             ("a short head", answer(approved_head=APPROVED[:12])),
             ("an uppercase head", answer(approved_head=APPROVED.upper())),
             ("a 64 hex head", answer(approved_head="ab" * 32)),
@@ -195,7 +204,6 @@ ROWS: list[tuple[str, Any, Any, str | None, int, str | None, str | None, str | N
             ("needed 0 with a head", answer(needed=0, counted=0)),
             ("needed as text", answer(needed="2")),
             ("needed true", answer(needed=True, counted=True)),
-            ("counted missing", {k: v for k, v in answer().items() if k != "counted"}),
             ("no head and no reason", answer(approved_head=None)),
             ("no head and an unknown reason", answer(approved_head=None, reason="later")),
             ("off while needed is above 0", none("off", needed=2)),
@@ -312,6 +320,99 @@ def test_the_reasons_are_the_hubs_four_in_its_order() -> None:
     assert refused == set(approvedhead.REASONS)
 
 
+# Every answer §11.7 gives, by its case: each is taken whole, and with any one key left out
+# it is no answer of §11.7.
+WHOLE = {
+    "approved": answer(),
+    "off": none("off"),
+    "no_card": none("no_card"),
+    "several_cards": none("several_cards"),
+    "not_observed": none("not_observed"),
+    "not_approved": none("not_approved"),
+}
+
+
+def without(body: dict[str, Any], key: str) -> dict[str, Any]:
+    """`body` with `key` left out: not null, not there."""
+    return {k: v for k, v in body.items() if k != key}
+
+
+def test_the_answers_keys_are_the_nine_the_hub_sends() -> None:
+    """An equality with §11.7's nine and with the stand-in every test here starts from, so
+    that a key the hub adds or drops is a change made here on purpose; `observed`'s two."""
+    assert approvedhead.ANSWER_KEYS == (
+        "pr", "card", "report_head", "observed", "needed", "counted", "approved_head",
+        "approvals", "reason",
+    )  # fmt: skip
+    assert approvedhead.OBSERVED_KEYS == ("state", "head_sha")
+    for body in WHOLE.values():
+        assert set(body) == set(approvedhead.ANSWER_KEYS)
+
+
+@pytest.mark.parametrize("key", approvedhead.ANSWER_KEYS)
+@pytest.mark.parametrize("which", list(WHOLE))
+@pytest.mark.parametrize("given", [None, APPROVED], ids=["none named", "a head named"])
+def test_an_answer_with_a_key_left_out_is_no_answer(
+    which: str, key: str, given: str | None
+) -> None:
+    """The second review's finding on #2839 (seq 327217): a key the answer lacks is never
+    read as `null`, `0` or an empty list. For every case of §11.7 and every one of its keys,
+    the answer without that key merges nothing and is case 5: never a head, never `off`,
+    never one of the hub's reasons. The whole answer, for comparison, is taken."""
+    whole = approvedhead.decide(Hub(ON, WHOLE[which]), 2045, given)
+    assert whole.case in (2, 3, 4) and whole.reason != "read_refused"
+    decision = approvedhead.decide(Hub(ON, without(WHOLE[which], key)), 2045, given)
+    assert (decision.case, decision.head, decision.reason) == (5, None, "read_refused")
+    assert decision.message == f"not merged: {GAVE_NONE} (an answer of another shape)"
+
+
+@pytest.mark.parametrize("key", approvedhead.OBSERVED_KEYS)
+@pytest.mark.parametrize("which", ["approved", "not_approved", "off"])
+def test_an_observation_with_a_key_left_out_is_no_answer(which: str, key: str) -> None:
+    body = {**WHOLE[which], "observed": without(WHOLE[which]["observed"], key)}
+    decision = approvedhead.decide(Hub(ON, body), 2045, APPROVED)
+    assert (decision.case, decision.head, decision.reason) == (5, None, "read_refused")
+
+
+@pytest.mark.parametrize("which", list(WHOLE))
+def test_a_key_the_hub_adds_later_does_not_refuse_the_answer(which: str) -> None:
+    """More keys than the nine are let through, in the answer and in `observed`."""
+    body = {**WHOLE[which], "merge_queue": None, "version": 2}
+    if body["observed"] is not None:
+        body["observed"] = {**body["observed"], "read_at": "2026-12-24T10:00:00Z"}
+    assert approvedhead.decide(Hub(ON, body), 2045, APPROVED) == approvedhead.decide(
+        Hub(ON, WHOLE[which]), 2045, APPROVED
+    )
+
+
+def test_the_project_read_keeps_its_one_path_without_the_key() -> None:
+    """§13, case (1), as ruled: in the project read alone a key left out says something, a
+    hub that predates the rule, and only the key `head_approvals` of a `policy` object that
+    is there. A `policy` left out is case 6, as a `policy` that is null."""
+    assert approvedhead.decide(Hub(OLDER), 2045, SHA).case == 1
+    assert approvedhead.decide(Hub({"full_name": PROJECT}), 2045, SHA).case == 6
+    assert approvedhead.decide(Hub({"policy": None}), 2045, SHA).case == 6
+
+
+@pytest.mark.parametrize("number", [0, -1, True, False, "2045", 2045.0, None])
+def test_a_number_that_is_no_pull_requests_is_the_callers_mistake(number: Any) -> None:
+    """The first review's note on #2839: the decision checks its own arguments. A number
+    that is no integer from 1 up, a boolean among them, raises before any read; it is no
+    case of §13, since a command checks what was typed before it calls."""
+    asked = Hub(ON, answer(pr=number))
+    with pytest.raises(ValueError, match="integer from 1 up"):
+        approvedhead.decide(asked, number, APPROVED)
+    assert asked.asked == []
+
+
+@pytest.mark.parametrize("given", [1, True, b"d" * 40, ["d" * 40], "", APPROVED + "\n"])
+def test_a_head_named_that_is_no_full_commit_id_refuses_before_any_read(given: Any) -> None:
+    asked = Hub(project(0))
+    decision = approvedhead.decide(asked, 2045, given)
+    assert (decision.case, decision.head, decision.reason) == (0, None, "head_format")
+    assert asked.asked == []
+
+
 def test_the_pull_request_is_shown_as_the_forge_writes_it() -> None:
     """The decision knows no forge: a caller names how its forge writes the request."""
     decision = approvedhead.decide(Hub(ON, none("no_card")), 2045, None, shown="!2045")
@@ -368,6 +469,17 @@ def error(code: Any, status: int | None) -> hub.HubError:
 def test_every_way_a_read_fails_becomes_an_answer(raised: hub.HubError, expected: Answer) -> None:
     read = approvedhead.reads(Client({path(): raised}).call, path)
     assert read() == expected
+
+
+@pytest.mark.parametrize(
+    "got", [ON, None, (200,), (200, ON, None), ("200", ON), (True, ON), [200, ON]]
+)
+def test_a_call_that_gives_no_status_and_body_is_no_answer_read(got: Any) -> None:
+    """The client gives `(status, body)` with `with_status`; anything else is never taken
+    for a body, so it can stand for no setting and no head."""
+    read = approvedhead.reads(Client({path(): got}).call, path)
+    assert read() == Answer(UNREADABLE)
+    assert approvedhead.decide(read, 2045, SHA).case == 6
 
 
 def test_a_read_that_met_no_answer_is_unreached_and_never_a_refusal() -> None:
@@ -474,7 +586,10 @@ def test_the_merges_reads_refuse_where_the_role_read_refuses(
     def no_credential(*_: Any) -> Any:
         raise sign.CredentialFormatError("not a credential")
 
-    for through in (no_state, no_credential):
+    def no_hub_url(*_: Any) -> Any:  # what `hub.hub_base` raises for a stored URL it refuses
+        raise hub.HubError("not a hub URL: ftp://hub.example")
+
+    for through in (no_state, no_credential, no_hub_url):
         monkeypatch.setattr(session_module.Session, "through", through)
         with pytest.raises(ghpr.Refused, match="could not read the placement's session"):
             report._hub_reads(ROOT, OPENED)
@@ -583,6 +698,26 @@ def test_a_pull_request_that_moved_off_the_approved_head_is_not_merged(
     err = capsys.readouterr().err
     assert f"pull request 2045's head is not {APPROVED}" in err and "read it again" in err
     assert ran(lead) is None and merge_reads(lead) == [QUEUE_READ]
+
+
+@pytest.mark.parametrize("key", approvedhead.ANSWER_KEYS)
+@pytest.mark.parametrize("which", ["approved", "off"])
+@pytest.mark.parametrize("named", [APPROVED, None], ids=["a head named", "none named"])
+def test_an_answer_with_a_key_left_out_merges_nothing_through_the_command(
+    lead: dict[str, Any], which: str, key: str, named: str | None,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    """The second review's finding on #2839, through the command: the two answers a merge
+    can follow, an approved head and `off`, each without one of its keys (`reason` among
+    them, whose absence once read as `null`). Exit 4 with case 5's line, and gh is started
+    for nothing, though GitHub's head is the one named and every forge check would pass."""
+    hub_says(monkeypatch, ON, without(WHOLE[which], key))
+    forge_head(lead, APPROVED)
+    argv = MERGE if named is None else [*NAMED, named]
+    assert not_merged(argv, capsys) == (
+        f"maity: not merged: {GAVE_NONE} (an answer of another shape)\n"
+    )
+    assert ran(lead) is None and merge_reads(lead) == [] and HUB_READS == [(), READ]
 
 
 REFUSALS = [(row[0], row[1], row[2], row[7]) for row in ROWS if row[4] in (4, 5, 6, 7)]

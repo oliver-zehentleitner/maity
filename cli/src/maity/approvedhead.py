@@ -31,6 +31,14 @@ CARD = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
 # asks for one, in the hub's order. `off` is not among them: it crosses to case 2.
 REASONS = ("no_card", "several_cards", "not_observed", "not_approved")
 OFF = "off"
+# The keys of §11.7's answer, which the hub sends every time, whatever the case. An answer
+# that lacks one is no answer of §11.7 (case 5); one with more keys is taken, so that the hub
+# can add one. The same for `observed` where it is an object.
+ANSWER_KEYS = (
+    "pr", "card", "report_head", "observed", "needed", "counted", "approved_head", "approvals",
+    "reason",
+)  # fmt: skip
+OBSERVED_KEYS = ("state", "head_sha")
 
 # How one read of the hub ended (`Answer.kind`).
 ANSWERED = "answered"  # an HTTP success with a body the client decoded; `status`, `body`
@@ -88,7 +96,7 @@ def reads(call: Callable[..., Any], path: Callable[..., str]) -> Read:
 
     def read(*parts: str) -> Answer:
         try:
-            status, body = call("GET", path(*parts), with_status=True)
+            got = call("GET", path(*parts), with_status=True)
         except hub.HubError as exc:
             if exc.unreached:
                 return Answer(UNREACHED, detail=str(exc))
@@ -97,7 +105,10 @@ def reads(call: Callable[..., Any], path: Callable[..., str]) -> Read:
             coded = isinstance(exc.code, str) and hub.ERROR_CODE.fullmatch(exc.code)
             code = exc.code if coded else f"HTTP {exc.status}"
             return Answer(REFUSED, status=exc.status, code=code)
-        return Answer(ANSWERED, status=status, body=body)
+        # A status and a body, as `with_status` gives them; anything else is no answer read.
+        if not (isinstance(got, tuple) and len(got) == 2 and type(got[0]) is int):
+            return Answer(UNREADABLE)
+        return Answer(ANSWERED, status=got[0], body=got[1])
 
     return read
 
@@ -159,9 +170,15 @@ def decide(read: Read, number: int, given: str | None, shown: str | None = None)
     and the approved-head read is not made. Above `0` the approved-head read is made, and only
     its `approved_head` is merged: a `given` that differs from it refuses, naming both. The
     head in a Decision that merges is always a full commit id; nothing else is ever returned
-    as one."""
+    as one.
+
+    `number` is an integer from 1 up and never a boolean: anything else is the caller's
+    mistake, a ValueError before any read, not a case of §13 (a command checks what its user
+    typed before it calls). A `given` that is not None and no full commit id refuses."""
+    if type(number) is not int or number < 1:
+        raise ValueError(f"a pull request's number is an integer from 1 up, not {number!r}")
     pr = shown or f"#{number}"
-    if given is not None and not HEAD.fullmatch(given):
+    if given is not None and not (isinstance(given, str) and HEAD.fullmatch(given)):
         return _no(0, "head_format", f"{pr}: the head named is no full commit id")
     project = read()
     if project.kind == UNREACHED:
@@ -207,24 +224,37 @@ def _approved(answer: Answer, number: int, pr: str, given: str | None) -> Decisi
     if answer.status != 200:
         return refused(f"HTTP {answer.status}")
     body = answer.body
-    if not isinstance(body, dict) or "approved_head" not in body:
+    # Every key of the answer has to be there before any of them is read: a key left out is
+    # never taken for `null`, `0` or an empty list. Keys the hub adds later are let through.
+    if not isinstance(body, dict) or any(key not in body for key in ANSWER_KEYS):
         return refused("an answer of another shape")
-    if type(body.get("pr")) is not int or body["pr"] != number:
+    observed = body["observed"]
+    if observed is not None and not (
+        isinstance(observed, dict) and all(key in observed for key in OBSERVED_KEYS)
+    ):
+        return refused("an answer of another shape")
+    if not isinstance(body["approvals"], list):
+        return refused("an answer of another shape")
+    if type(body["pr"]) is not int or body["pr"] != number:
         return refused("an answer for another pull request")
-    head, reason, needed, counted = (
+    head, reason, needed, counted, named = (
         body["approved_head"],
-        body.get("reason"),
-        body.get("needed"),
-        body.get("counted"),
+        body["reason"],
+        body["needed"],
+        body["counted"],
+        body["card"],
     )
-    named = body.get("card")
     card = named if isinstance(named, str) and CARD.fullmatch(named) else None
+    seen = observed["head_sha"] if observed is not None else None
+    if not (isinstance(seen, str) and HEAD.fullmatch(seen)):
+        seen = None  # no head the hub has observed
     if head is not None:
         approved = (
             isinstance(head, str)
             and HEAD.fullmatch(head) is not None
             and reason is None
             and card is not None
+            and seen is not None  # no head is approved on what the hub has not seen (§11.7)
             and type(needed) is int  # never a boolean, as `_count`
             and needed >= 1
             and _count(counted, needed)
@@ -253,15 +283,13 @@ def _approved(answer: Answer, number: int, pr: str, given: str | None) -> Decisi
             f"{none} (several_cards: more than one card's report names this pull request)",
         )
     none = f"{pr} ({card}) has no approved head"
-    if reason == "not_observed" and card is not None:
+    if reason == "not_observed" and card is not None and observed is None:
         return _no(
             4, reason, f"{none} (not_observed: the hub holds no read of this pull request)", card
         )
     if reason == "not_approved" and card is not None:
-        observed = body.get("observed")
-        seen = observed.get("head_sha") if isinstance(observed, dict) else None
         counts = _count(needed, 1) and _count(counted, 0)
-        if isinstance(seen, str) and HEAD.fullmatch(seen) and counts:
+        if seen is not None and counts:
             return _no(
                 4,
                 reason,

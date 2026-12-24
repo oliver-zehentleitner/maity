@@ -2647,7 +2647,7 @@ replace a hung one.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. Still the implementer's own, not ruled on: the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
+**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. The second review of the pull request #2839 (seq 327217) for the rule that a key left out is never read as a value, and the first review's notes on the same pull request for the checks of `number` and of the session's hub URL; requiring all nine keys, and `observed`'s two, is the implementer's reading of §11.7 ("the hub always sends them"). Still the implementer's own, not ruled on: the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
 **See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
 **See:** https://github.com/oliver-zehentleitner/maity — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-24
 **See:** commands.md#before-launch-the-cli-keeps-no-fallback-for-an-older-hub-or-an-older-state — aba45d60-24bd-453d-905b-3be6f66e633a — as of 2026-12-24
@@ -2683,6 +2683,23 @@ crossing). Every way a read can fail becomes an `Answer` with a kind
 `decide` has to rule on each and no `except` around the call can turn
 one into a default. A boolean is no integer here (`type(x) is int`),
 though Python reads `True` as `1`.
+
+A key the answer lacks is never read as a value. The approved-head
+answer is taken only with all nine keys §11.7 names (`pr`, `card`,
+`report_head`, `observed`, `needed`, `counted`, `approved_head`,
+`approvals`, `reason`), and `observed`, where it is an object, with
+`state` and `head_sha`; keys beyond those are let through, so the hub
+can add one. An answer without one of them is case 5, whatever the
+others say. The first build read `reason` with a default, so an answer
+that named a head and had no `reason` at all passed for `reason: null`
+and its head was merged (the second review of #2839, seq 327217). The
+module now reads no key with a default, and the tests leave out each
+key of each answer in turn, from the module's own list of keys. The
+one key whose absence says something stays `head_approvals` in the
+project's `policy`, by the contract (case 1). The decision also checks
+what it is called with: a number that is no integer from 1 up is the
+caller's mistake (a ValueError before any read), and a head named that
+is no full commit id refuses before any read (the first review's note).
 
 This is the one place where the CLI keeps a path for an older hub,
 against aba45d60, because the contract names it: a hub without the key

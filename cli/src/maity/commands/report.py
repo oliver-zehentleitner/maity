@@ -356,10 +356,12 @@ def _hub_reads(
     """The hub reads a merge takes its head from (`approvedhead.decide`, docs/api.md §13):
     the project and the approved head of a pull request, each a `GET` signed with the
     placement's own session (`_lead_session`), as the role read is. The session is read
-    here, before any read is made; one that cannot be read refuses the merge."""
+    here, before any read is made; one that cannot be read refuses the merge, for each of
+    the reasons the role read refuses for (a stored hub URL the client does not take is a
+    HubError from Session.through)."""
     try:
         session = _lead_session(root, opened, options)
-    except (state.StateError, sign.CredentialFormatError) as exc:
+    except (state.StateError, hub.HubError, sign.CredentialFormatError) as exc:
         raise ghpr.Refused(f"the merge could not read the placement's session: {exc}") from None
     return approvedhead.reads(session.client.call, session.project_path)
 
