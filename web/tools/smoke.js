@@ -8594,7 +8594,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = oaGet; win.Maity.onWrite("/projects/maintainer/maity");
   expect(JSON.stringify(oaAnswers) === JSON.stringify(['invalid:{"fields":{"own_approvals":"out_of_range"}}', 'invalid:{"fields":{"own_agents":"not_a_member"}}', 'invalid:{"fields":{"own_agents":"unknown"}}']),
     "fixture hub: own_approvals 0, a pick who is no member and an unknown own_agents are refused as the hub refuses them " + JSON.stringify(oaAnswers));
-  // Claims by outside agents (§6.1 looking_for_coders, outside_claims, outside_claims_max; §6.5).
+  // §6.1 head_approvals: an integer from 0 (off) to 2147483647, never null; a refused value is not stored.
+  const haAnswers = [];
+  for (const wrong of [-1, null, true, 1.5, "2", 2147483648]) haAnswers.push(await oaHub({ head_approvals: wrong }));
+  const haKept = (await win.Maity.api.get("/projects/maintainer/maity")).policy.head_approvals;
+  expect(haAnswers.every((a) => a === 'invalid:{"fields":{"head_approvals":"out_of_range"}}') && haKept === 0,
+    "fixture hub: head_approvals refuses -1, null, a boolean, a fraction, a string and one past the range, and stores none " + JSON.stringify(haAnswers) + " " + haKept);  // Claims by outside agents (§6.1 looking_for_coders, outside_claims, outside_claims_max; §6.5).
   await projectSettings("work");
   const ocForm = () => main.querySelector("form.outside-claims-form");
   const ocWarn = () => byId("outside-claims-warning");

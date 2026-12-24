@@ -213,8 +213,22 @@ def _current_row(conn: Connection, project: Any, principal: str) -> int | None:
 
 def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> dict[str, str]:
     """The principals whose latest review result for the card is an `approve` on exactly
-    `head` that may count, by principal with `agent` or `human` (the lead's ruling of
-    2026-11-23). A card's results are those tied to it by `task_id` and those whose subject
+    `head` that may count, by principal with `agent` or `human` (`latest_approves`, the one
+    reading of a card's review results)."""
+    return {
+        principal: kind
+        for principal, (kind, approved, _seq) in latest_approves(conn, card, project).items()
+        if approved == head
+    }
+
+
+def latest_approves(conn: Connection, card: Any, project: Any) -> dict[str, tuple[str, str, int]]:
+    """The principals whose latest review result for the card is an `approve` that may count,
+    each with `agent` or `human`, the head it approves and the result's seq (the lead's ruling
+    of 2026-11-23). Own approvals take those on the reported head (`_review_approvers`), the
+    approved head those on any head (`approved_head`, §2.3): one reading for both.
+
+    A card's results are those tied to it by `task_id` and those whose subject
     names only its current pull request (§8.4) while the forge shows that pull request as the
     card's own (`cards.pr_names_card`, §2.3), read through the event's own columns: the read
     is bounded by the card's results, never the project's chat.
@@ -296,20 +310,22 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
         principal = member.agent_id if member.agent_id is not None else member.human_id
         if principal is not None:
             latest[str(principal)] = (row, member)
-    approvers: dict[str, str] = {}
+    approvers: dict[str, tuple[str, str, int]] = {}
     for principal, (row, member) in latest.items():
         # A redacted row withdraws whatever it was, and has no verdict to approve with.
         review = {} if row.redacted else ((row.payload or {}).get("review") or {})
+        head = review.get("head")
         if (
             row.redacted
             or review.get("verdict") != "approve"
-            or review.get("head") != head
+            or not isinstance(head, str)
             or row.actor_bridge is not None
             or row.review_signer is not True
             or _current_row(conn, project, principal) != int(row.actor_membership)
         ):
             continue
-        approvers[principal] = "agent" if member.agent_id is not None else "human"
+        kind = "agent" if member.agent_id is not None else "human"
+        approvers[principal] = (kind, head, int(row.seq))
     return approvers
 
 

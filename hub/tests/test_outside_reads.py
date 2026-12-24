@@ -126,6 +126,7 @@ class World:
             "item_id": "chk-none",
             "credential_id": "crd-none",
             "handle": "no-such-person",  # `…/outsiders/{handle}` (§3.1)
+            "number": "7",  # `…/pulls/{number}/approved-head` (§11.7)
         }
 
 

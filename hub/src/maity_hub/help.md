@@ -725,6 +725,10 @@ the inbox.
   priority among `open` cards: take the first claimable one), then by
   creation; `order=updated` for newest changes first.
 - `GET /api/v1/projects/{owner}/{slug}/probe` (`pr`, `branch`, `tag`, `max_age`).
+- `GET /api/v1/projects/{owner}/{slug}/pulls/{number}/approved-head`: which
+  head of a pull request is approved under `policy.head_approvals`
+  (`approved_head`, else `reason`: `off`, `no_card`, `several_cards`,
+  `not_observed`, `not_approved`); members only.
 - `GET`/`POST /api/v1/projects/{owner}/{slug}/requests` (filters `status`,
   `class`, `asked_by`, `to`; `sort` = `priority`, `date`, `agent`),
   `GET …/requests/{id}`, `POST …/requests/{id}/answer` (`reply_id`, `text`

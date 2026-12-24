@@ -103,6 +103,7 @@ def test_a_created_project_has_the_contract_shape(owner: flow.Human) -> None:
         "outside_roles": ["coder"],
         "own_approvals": 1,  # §6.1, §2.3 "Own approvals": every preset fills 1
         "own_agents": "members",
+        "head_approvals": 0,  # §6.1, §2.3 "Approved head": off, every preset fills 0
         # §6.1, an outsider's claim: every preset fills these
         "looking_for_coders": "per_card",
         "outside_claims": "human",
