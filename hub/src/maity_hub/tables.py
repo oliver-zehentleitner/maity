@@ -3453,6 +3453,41 @@ forge_credential = Table(
     **MYSQL_TABLE,
 )
 
+# An entry of an agent profile's forge write credential assignments (docs/api.md §11.8): one
+# of its owner's credentials, for one project by its id (a rename or a transfer keeps it) or
+# for every project (`project_id` null). The whole set is written by `PUT
+# /agents/{id}/forge-credentials`; it goes with the profile's deletion and the credential's.
+forge_assignment = Table(
+    "forge_assignment",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("agent_id", "agent_profile.id", nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    _ref("project_id", "project.id"),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_assignment_agent_id", "agent_id"),
+    Index("ix_forge_assignment_credential_id", "credential_id"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an owner's forge write credential defaults (docs/api.md §11.8): for the owner's
+# own agents holding `role` (a membership role of the project, compared exactly) in the
+# project, one of the owner's credentials. Written whole by `PUT
+# /me/forge/credential-defaults`; it goes with the credential's deletion and the account's.
+forge_default = Table(
+    "forge_default",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("human_id", "human.id", nullable=False),
+    _ref("project_id", "project.id", nullable=False),
+    Column("role", String(24), nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_default_human_id", "human_id"),
+    Index("ix_forge_default_credential_id", "credential_id"),
+    **MYSQL_TABLE,
+)
+
 # An abuse report (docs/api.md §16.8): what someone signed in reported, kept with a copy
 # of the target as the reporter could read it then. `account_id` is the reporting account
 # (an agent's owner), the one the limits count; `reporter` the principal that reported.
