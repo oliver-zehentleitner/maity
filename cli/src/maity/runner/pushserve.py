@@ -222,7 +222,10 @@ def run_push(channel: Channel, branch: str) -> tuple[int, str]:
         clonecheck.GIT_INODE_ENV: str(channel.inode),
         clonecheck.GIT_PRIVATE_ENV: channel.records,
     }
-    argv = [sys.executable, "-I", "-m", "maity", "git", "push", gitpush.REMOTE, branch]
+    # maity's own command, by the names its parser takes: maity's git then runs only through
+    # proc.GIT, the one guarded git call site (tests/test_confinement.py).
+    argv = [sys.executable, "-I", "-m", "maity", gitpush.COMMAND, gitpush.COMMAND_PUSH,
+            gitpush.REMOTE, branch]  # fmt: skip
     try:
         child = subprocess.Popen(  # noqa: S603 - a fixed argv; the branch passed check_branch
             argv, cwd=channel.clone, env=env, stdin=subprocess.DEVNULL,
