@@ -923,3 +923,40 @@ dialog first. The split follows what each part belongs to, and the pieces that m
   browser outside a secure context, and the audit asked for a split.
 - Leaving the leave dialog in `notify-settings.js` and moving only the languages: the dialog is the
   larger part of what does not belong there.
+
+## A provider sign-in raises the other sessions' banner as a mail sign-in does; a provider is named by one fixed map, its raw id where the map has none
+
+**Id:** 8cbec8ab-bf32-48ca-81cf-9fb77d070f6d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §2.6.5 ("Every mail sign-in is an alert", the provider sign-in under the same rules) and §2.11.3 ("Good standing"); the review finding of part 1 of the web sign-in that the banner filtered by the mail methods only; the lead's ruling on the label map, card tsk-y6y2m7hb3sgc, relayed 2026-12-25
+**Revisit when:** the hub puts a provider's label on the session or the session record, or a third provider (self-hosted GitLab, §2.11) is added
+**See:** account.md#sessions-say-what-this-session-may-not-do-and-a-sign-in-is-confirmed-by-its-own-call — 0d50b2d4-2841-4510-a204-90d3aa574927 — as of 2026-12-25
+**See:** https://github.com/oliver-zehentleitner/maity — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-25
+
+The sign-in banner of the entry linked above now stands for a session of method `provider` as for
+`email_link` and `email_code`: shown in every other session while it is not in good standing and it,
+or a session it approved, is active, with the same End this session and This was me, reading "New
+sign-in with GitHub: …" in place of "by mail". The region's name became "New sign-ins".
+
+A provider's name, on the login page's buttons and in the sessions (the list, the banner, the
+notifications page's current sessions), comes from one map in `js/sessions.js`
+(`M.sessions.providerLabel`): `github` is GitHub, `gitlab` GitLab, and any other id is shown as the
+hub sent it. The hub's `label` in `GET /auth/methods` is not read.
+
+**Reason:** the contract makes every provider sign-in an alert under the rules of the mail sign-in
+(§2.11.3: a provider session is usually a standing cookie in the same browser, so one click signs in
+whoever sits at it), and the banner is what tells the other sessions; part 1's filter by the mail
+methods would have left a provider sign-in unseen. The label map is the lead's ruling. The session
+list carries only the provider's id, and `GET /auth/methods` lists only the providers that are on, so
+a session made with a provider that is switched off since would have no label to borrow; the map with
+the raw id as fallback keeps it named. The decision is the lead's and the contract's; the reasons
+given for the rejected alternatives below are this change's reading, not stated by them.
+
+**Rejected alternatives:**
+- The banner for the mail methods only, as part 1 had it: contradicts §2.6.5 and §2.11.3.
+- Naming a provider by the hub's `label` from `GET /auth/methods`: absent for a provider switched
+  off, and the sessions view does not read that answer.
+- A catalog key per provider: GitHub and GitLab are product names, the same in every language
+  (`web/i18n/glossary.md`), and an unknown id would still need the fallback.

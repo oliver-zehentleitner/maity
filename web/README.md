@@ -277,7 +277,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/all/whats-new` | What's new, from the header's help menu (`?`): the releases of this hub newest first, each with its date, its highlights and All changes (`js/all-pages.js`, from `js/whats-new.js`, built by `tools/whats_new.py` from `../CHANGELOG.md` and `whats-new.json`); opening it stores the newest as `seen_release` (`PATCH /me`, docs/api.md §5.1), and the `?` carries a dot while a release is newer than that |
 | `/all` | the inbox across every project, each entry with its project's badge (logo or monogram, name, state) before it, as a link to the project; filterable by project and groupable by project (each group a heading with its own list; the filter holds in `/all` only, and answering opens the next entry as it stands on screen); the landing page with more than one project, and with none (then it offers **Create a project**) |
 | `/new` | create a project; also **Project** in the header's **"+"** menu. Where the hub takes `owner` and the human is in an organisation that lets them create projects, **Owner** chooses between them and that organisation (`docs/api.md` §6.26); the address is then `<organisation>/<slug>`. **Private** is unticked for the namespace owner and ticked and fixed for anyone else in an organisation (§16.9); the next page says what the hub made of it |
-| `/login` | the login page, always; signed in, the dashboard's start (the root without a session is the hub's own landing page where one is on, §16.7), with links to the legal pages that are set. `/login?next=<route>` signs in and goes on to that dashboard path (a path on this host, not one of the hub's own, `docs/api.md` §2.6.5), passed to the password, mail-link and device sign-in calls; the page offers **Create an account** where `GET /auth/methods` says the instance registers. Without a session it, like `/register`, stands in the frame of the pages without a session (`js/site-chrome.js`, `docs/api.md` §16.7.5): the landing page's header and footer from `GET /site/chrome`, asked with the address's `?lang=` or, without one, the last one this page saw (`M.i18n.frameAddress`), the page's language then following the answer unless a language was chosen on this page, which comes first (`web/context/rendering.md`), the hub's two stylesheets under `/assets/landing/` on only while the page stands, the app's own bar hidden meanwhile; when that read fails, the page stands without the frame, with the app's bar and the legal links under the form |
+| `/login` | the login page, always; signed in, the dashboard's start (the root without a session is the hub's own landing page where one is on, §16.7), with links to the legal pages that are set. `/login?next=<route>` signs in and goes on to that dashboard path (a path on this host, not one of the hub's own, `docs/api.md` §2.6.5), passed to the password, mail-link and device sign-in calls and to a provider's start (§2.11.2); the page offers **Create an account** where `GET /auth/methods` says the instance registers. Without a session it, like `/register`, stands in the frame of the pages without a session (`js/site-chrome.js`, `docs/api.md` §16.7.5): the landing page's header and footer from `GET /site/chrome`, asked with the address's `?lang=` or, without one, the last one this page saw (`M.i18n.frameAddress`), the page's language then following the answer unless a language was chosen on this page, which comes first (`web/context/rendering.md`), the hub's two stylesheets under `/assets/landing/` on only while the page stands, the app's own bar hidden meanwhile; when that read fails, the page stands without the frame, with the app's bar and the legal links under the form |
 | `/invite/<token>` | an invitation (`js/invite.js`, §3.4), with or without a session, as one centred card like sign-in and register: the project's logo or monogram, who invites to which project as what, the note, until when, whether it is for one address; signed out **Sign in to accept** and, where the hub registers or the invitation admits, **Create one**, both returning here; signed in **Join <project> as <you>** (`POST …/accept`), then the way into the project; a refusal (address mismatch, already a member, void, project closed, account pending) said in the hub's words with its reason; an unknown, used, expired or revoked link one answer. Its token is in the path, so no link or request on it sends a `Referer`: the hub's `Referrer-Policy: no-referrer` on the shell under `/invite/`, and the page's own `<meta name="referrer">`, also while a maintenance window stands instead |
 | `/invite` | **Invite a person** (`js/invitations.js`, §16.11), from the header's **"+"** → **User** and Members' **Invite user**: the projects where the human adds members (a trust that governs); the one chosen (`?project=<owner>/<slug>`, else the first) with the invitation form and its invitations as on the list (§3.4: trust, role, the person's **Handle** first or an **Email address**, validity, note, **Link via <join host>** where the hub names one, the link once with **Copy**; by handle no link and no address, the person answers in their inbox, and a refused handle is said in words; the last 30 days with their state, the handle or address each is for, and **Revoke** on an open one), the other projects' invitations below without a form; choosing again while the page reads draws each project once. Someone who adds members nowhere is told so; an organisation's invitations (§6.26) are not here |
 | `/register?next=<route>` | registration (`js/register.js`, §2.7.1): the address and a password (at least 12 characters, asked twice), `POST /auth/register` with the `next`, then "check your mail" — the same for every address; the address starts filled in when the registration link's page sent the person here with **Register again** after a wrong password (from a dead link's page it starts empty, since that page names no address): the hub hands it over in the `maity_register_again` cookie (`Path=/register`, ten minutes), which the page reads once and removes, so it never stands in the address; where the hub has terms (`terms` in `GET /auth/methods`), the form names them with their version, linked when the address is plain `https`, since they are accepted on the link's page; offered where the instance registers, or where the invitation in `next` admits (§3.4, `registration: sign_in_or_register`), else it says the hub does not create accounts on request. The account is made from the mailed link, which returns to `next`. An account that waits for approval (§2.7.5) sees one page, "Your account waits for the operator's approval", and Sign out |
@@ -1399,8 +1399,19 @@ versions**, read when opened.
 
 **Signing in without a password** (`docs/api.md` §2.6, `js/device-sign-in.js`,
 `js/qr.js`). The login page reads `GET /auth/methods` and, below the password
-form, offers what the hub has on: **Have a code?** and **Email me a sign-in
-link**; when that read fails, the password alone.
+form, offers what the hub has on: **Have a code?**, **Email me a sign-in
+link** and **Sign in with GitHub** or **GitLab** for each provider in its
+`providers` (§2.11; none while every provider is off, the default); when that
+read fails, the password alone.
+- *Sign in with GitHub* (or GitLab) posts `POST /auth/oauth/{provider}/start`
+  with the page's `next` and sends the browser to the `authorize_url` it gets,
+  only when that is a plain https address; the provider sends it back to the
+  hub's callback. A provider switched off meanwhile or not known to the hub
+  says "this hub does not offer it", a rate limit to wait a minute. The
+  provider's name comes from one map (`M.sessions.providerLabel`: `github` is
+  GitHub, `gitlab` GitLab, any other its id), shared with the sessions.
+  In fixture mode `?providers=github,gitlab` lists the providers and their
+  start names the provider's page.
 - *Sign in another device* (Security's **Another device**, `/account/security/device`) makes a
   code (`POST /auth/device-codes`) and shows it in three groups (`K7QM-4XPR-9D2F`), a
   QR of its URL and the time left by the hub's clock, with **Cancel**. Once the
@@ -1447,7 +1458,9 @@ link**; when that read fails, the password alone.
 
 **Sessions** (Security's tab, `/account/security/sessions`, `docs/api.md` §2.6.5, `js/sessions.js`):
 where the human is signed in, newest first, from `GET /auth/sessions?ended=true`.
-- Each says the browser and system it claimed, how it signed in, where
+- Each says the browser and system it claimed, how it signed in (a provider
+  sign-in by the provider's name, from the same map as the login page's
+  buttons, an unknown provider by its id; a completed registration in words), where
   from and when, which session approved a device code, and whether it is
   confirmed (`good_standing`) and passed the second factor (§2.8.7). The
   current one is marked.
@@ -1477,7 +1490,8 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   (`conflict`) is said, not approved, and the change that replaced it is
   shown. Where the settings that carry it cannot be read, a line says the
   page could not check for it, with the hub's reason, in the block's place.
-- **The mail sign-in banner**: while a sign-in by mail is unconfirmed and
+- **The sign-in banner**: while a sign-in by mail or with a provider
+  (§2.11.3: "New sign-in with GitHub: …") is unconfirmed and
   its session, or a session it approved by device code, is active, every
   other session shows it at the top of every page, and says which
   approved session is still active. **End this session** (one click)
@@ -1830,7 +1844,9 @@ the mock take membership changes as coming from that member, to show how
 the hub answers an admin agent (`docs/api.md` §2.3 ᵃ: a reviewer's role or
 pause and any removal answer 202 with a consent request to the owner);
 `?attachments=off` is an instance without an attachment store (every
-attachment call answers 409 `attachments_not_configured`). A project created there
+attachment call answers 409 `attachments_not_configured`); `?providers=github,gitlab`
+switches those sign-in providers on (§2.11: listed by `GET /auth/methods`, their
+start answering the provider's page). A project created there
 gets empty fixtures and the github.com forge rule.
 
 The fixtures are in `fixtures/`: `me.json`, `auth-session.json`,
@@ -2194,6 +2210,10 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     no longer offers the link by mail, a sign-in goes on by the mail's link
     (in another browser it says where to open it) and by its code, and a
     session from before the switch is asked for a mailed code.
+22. on a hub of its own with a made-up GitHub client in its environment, the
+    login page offers **Sign in with GitHub** alone, and its click goes to
+    github.com's authorization page with the hub's client and callback; the
+    test answers that navigation itself, so nothing reaches GitHub.
 
 **Accessibility:** axe-core (`AXE_VERSION` in the script, the npm tarball
 checked against its pinned sha512 and read without npm; `context/stack.md`)
@@ -2338,8 +2358,8 @@ web/
 ├── js/project-mine.js          a project's Settings → Mine: one's own not-listening minutes, the start tab, leaving the project
 ├── js/languages.js             the hub's list of languages, the interface and personal language pickers, a language's own name
 ├── js/qr.js                    QR codes in the dashboard's own code (byte mode, level M, versions 1–40)
-├── js/device-sign-in.js        a code from another device and a link by mail on the login page; Sign in another device
-├── js/sessions.js              the account's sessions, This was me, the mail sign-in banner
+├── js/device-sign-in.js        a code from another device, a link by mail and the providers' buttons on the login page; Sign in another device
+├── js/sessions.js              the account's sessions, This was me, the sign-in banner, the providers' names
 ├── js/memory.js                the project's Memory: entries, and one's own agents' souls
 ├── js/step-up.js               sensitive calls: the password or a code where the hub asks, then the call again (§2.8)
 ├── js/restricted.js            a card's restricted text and the project's restricted-access set
