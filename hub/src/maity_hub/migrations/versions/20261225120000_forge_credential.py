@@ -11,7 +11,7 @@ Empty, no backfill: no credential could be stored before. The downgrade drops th
 with it every credential stored since.
 
 Revision ID: 20261225120000_forge_credential
-Revises: 20261223120000_note_confirm
+Revises: 20261225203000_plc_unsandboxed
 Create Date: 2026-12-25
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql, postgresql
 
 revision: str = "20261225120000_forge_credential"
-down_revision: str | None = "20261223120000_note_confirm"
+down_revision: str | None = "20261225203000_plc_unsandboxed"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
