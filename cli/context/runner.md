@@ -9373,7 +9373,7 @@ placeholders missed, and the hub cannot tell such a value from text.
 **Id:** d9bf8a57-bc98-4204-82bd-7e194b141820
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** inferred
 **Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d, 4b04ca6f3 and f1e5669c6; docs/api.md §15.7 ("The diagnostic")
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
 **Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
@@ -9410,6 +9410,13 @@ no text of the session (docs/api.md §15.7, "Which lines" and "Only text
 the runner wrote"). The diagnostic is the one exception, on the lead's
 ruling for this card, and the owner confirmed it through decision
 request req-q97vg25agedr: keep the session text, scrubbed and bounded.
+
+The grade is inferred because the entry's parts stand differently:
+confirmed is the owner's decision in req-q97vg25agedr to allow the
+bounded, scrubbed session text, with its residual risk accepted; inferred
+is the design reasoning the runner's side derived, such as that matching
+an assignment anywhere on a pane line would empty many ordinary output
+lines, and the other judgements of what tells about a silent session.
 
 Every check runs on whole text before any cut. The first version cut
 each argument word at 60 characters before the scrub saw it, so a URL's
