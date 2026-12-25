@@ -11810,3 +11810,36 @@ runner's records in `.git/maity` for the runner's run (the session can
 write them; the run reads only `agents/<id>/git`). Still open: the live
 probe on a runner host with a real Codex and a GitLab deploy key, before
 a key is offered in production; GitHub (part 3).
+Amended on 2026-12-25 (review round 1 of #2853 by maity-review-codex-012,
+seq 329180, and maity-review-agy-007, seq 329216; confirmed for the
+findings, the shapes inferred along the coordinator's fix):
+- One lifecycle per placement. The live session's channel is on the
+  Record (`push_channel`), set and saved before the session begins
+  (`_push_open`), so a restarted runner serves it. When it is done with
+  (session gone and agent ended, a new start decided, a failed start, a
+  closed placement) it is handed over to `push_pending`, outside the
+  Record (`_push_retire`, `_forget_record`), never dropped. The
+  placement's one worker either serves or clears (`_close_channels`),
+  never on the tick (through sudo an op may take its whole time limit);
+  a clear clears only the entries it was handed and never the Record's
+  channel. A new start is put off (`_push_hold_start`, `_wait`) while the
+  placement has a worker or a pending channel, so it never touches
+  `agents/<id>/git` or `.git/maity` beside them. One lock per placement
+  (`push_locks`) also covers each op and a Codex start's `adapters.launch`.
+- A failed look's exception text goes to the service log only; the note,
+  which a finding takes, says `<error>`.
+- The mark is written and cleared only by `pushserve` through the
+  `.git/maity` descriptor opened from the checked `.git` (op `start`:
+  clear, then the mark by a temporary `.push-mark-<16 hex>` renamed onto
+  it, last), no longer by path through `AsUser.write`. A link or another
+  `.git` fails a keyed start instead of marking. `clear` and `start` get a
+  minute through sudo, `serve` its push's time and a minute.
+Rejected there: checking the directory first and then writing the mark
+by path (the name can be swapped between the two); comparing the
+Record's channel at the clear (the channel was dropped at a new start
+and with a closed placement's Record, so their leftovers stayed); a
+start that only waits on the lock (it would still drop the former
+channel, and begin its key's agent beside a running push); persisting
+`push_pending` (a restart leaves at most the mark, requests and answers
+of a channel being cleared, which the placement's next Codex start
+clears).

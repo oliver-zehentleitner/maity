@@ -804,26 +804,30 @@ def push_requests_records(
     Code: `git`, `push` and `scratch` in `agents/<placement>/git`, beside the `push_ssh` record
     `pushkey.offer` wrote, a directory the sandbox hides. Then the requests and answers a
     former session left go, and the mark `push_requests` (`v1`) is written into the clone's
-    `.git/maity` last. Without a key the mark is empty, so the session's `maity git push`
-    refuses as before, and the push record there is emptied, whatever a former start wrote."""
+    `.git/maity` last, both by `pushserve.start` through the `.git/maity` it opened from the
+    `.git` this start recorded (device and inode), never by a path. Without a key the push
+    record there is emptied, whatever a former start wrote, and on this machine the channel is
+    cleared the same way (`pushserve.clear`), so the session's `maity git push` refuses as
+    before. A clear that cannot be done, or fails, is let be: no runner serves that clone, so
+    a mark the session left itself only makes its own call wait in vain. On an ssh host the
+    runner never writes a mark, and does not look."""
     outside = ctx.agent_dir / "git"
     record = push_record(ctx)  # empty for a repository that is not GitLab's
     if not ctx.push_key or not record:
         if ctx.as_user.exists(outside / gitpush.PUSH, "-f"):
             ctx.as_user.write(outside / gitpush.PUSH, "")
-        ctx.as_user.write(ctx.clone / ".git" / "maity" / gitpush.PUSH_REQUESTS, "")
+        if ctx.as_user.here:
+            with contextlib.suppress(OSError):
+                ctx.as_user.push_requests("clear", push_channel(ctx, device, inode))
         return
     ctx.as_user.mkdir(outside)
     if git is not None:
         ctx.as_user.write(outside / clonecheck.GIT_PATH.name, git + "\n")
     ctx.as_user.write(outside / gitpush.PUSH, record)
     ctx.as_user.write(outside / clonecheck.SCRATCH_RECORD, scratch_record)
-    channel = push_channel(ctx, device, inode)
-    cleared = ctx.as_user.push_requests("clear", channel)
-    if cleared.get("skipped") is not None:
-        raise OSError(f"the clone's push requests could not be cleared ({cleared['skipped']})")
-    ctx.as_user.write(ctx.clone / ".git" / "maity" / gitpush.PUSH_REQUESTS,
-                      f"{gitpush.REQUEST_FORM}\n")  # fmt: skip
+    started = ctx.as_user.push_requests("start", push_channel(ctx, device, inode))
+    if started.get("skipped") is not None:
+        raise OSError(f"the clone's push requests could not be set up ({started['skipped']})")
 
 
 def push_channel(ctx: Context, device: int, inode: int) -> pushserve.Channel:

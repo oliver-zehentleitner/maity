@@ -31,8 +31,10 @@ serves at most one request, the oldest:
 A request not of maity's form under a well-formed name is answered with a refusal, so its call
 does not wait in vain. Every name in `.git/maity` is opened, renamed or removed through the
 directory's descriptor, never followed. `clear` empties the channel: every request, answer and
-name of the runner's there, and the runner's mark (`gitpush.PUSH_REQUESTS`), at a start that
-offers a key before the mark is written again and once the session is gone.
+name of the runner's there, and the runner's mark (`gitpush.PUSH_REQUESTS`), at every Codex
+start that offers no key and once the session is gone. `start`, at a start that offers one,
+empties it the same way and then writes the mark last, through the same checked descriptor
+(a temporary name of the runner's renamed onto the mark), never by a path.
 
 What comes back to the runner is one JSON object with fixed words and numbers only, never a
 branch or a path from the agents' side: `{"served": <exit code> | null, "malformed": bool,
@@ -62,7 +64,9 @@ from maity.session import EXIT_ERROR, EXIT_REFUSED
 # 5): a dot first and a random part, so no name the session's maity writes or reads is one.
 TAKEN = ".push-taken-"
 WRITING = ".push-answer-"
-_OWN = re.compile(r"\.push-(?:taken|answer)-[0-9a-f]{16}-[0-9a-f]{16}")
+# The runner's own name for the mark it is writing (`start`), renamed onto `push_requests`.
+MARKING = ".push-mark-"
+_OWN = re.compile(r"\.push-(?:(?:taken|answer)-[0-9a-f]{16}-[0-9a-f]{16}|mark-[0-9a-f]{16})")
 # How long the push's own run may take: the agent's whole wait (`gitpush.WAIT`), after which
 # nobody waits for the answer any more. The run is then ended, its whole process group.
 RUN_TIMEOUT = gitpush.WAIT
@@ -70,8 +74,10 @@ RUN_TIMEOUT = gitpush.WAIT
 SKIPPED = ("unsupported", "missing", "link_on_the_way", "replaced", "unopenable", "bad_channel")
 # The ops the supervisor runs, and the time it gives one through sudo: the run's own and a
 # minute for the rest (taking the request, writing the answer, the interpreter's start).
-OPS = ("serve", "clear")
+OPS = ("serve", "clear", "start")
 OP_TIMEOUT = RUN_TIMEOUT + 60.0
+# `clear` and `start` run no push: a minute is theirs.
+SHORT_TIMEOUT = 60.0
 
 
 class Skipped(Exception):
@@ -295,6 +301,18 @@ def clear(channel: Channel) -> dict[str, Any]:
     """The channel emptied: every request, answer and name of the runner's in `.git/maity`
     removed, and the runner's mark, each unlinked by its name through the directory's
     descriptor (a directory planted under such a name stays). How many names went."""
+    return _in_maity(channel, mark=False)
+
+
+def start(channel: Channel) -> dict[str, Any]:
+    """A start that offered the placement a key: the channel emptied as `clear` does, then the
+    mark `push_requests` (`v1`) written last, through the same descriptor of the `.git/maity`
+    whose `.git` is the one the start recorded: a temporary name of the runner's, never
+    following a link, renamed onto the mark. `skipped` when either cannot be done."""
+    return _in_maity(channel, mark=True)
+
+
+def _in_maity(channel: Channel, mark: bool) -> dict[str, Any]:
     answer: dict[str, Any] = {"removed": 0, "skipped": None}
     wrong = channel.problem() or (None if supported() else "unsupported")
     if wrong is not None:
@@ -306,38 +324,73 @@ def clear(channel: Channel) -> dict[str, Any]:
         answer["skipped"] = str(exc)
         return answer
     try:
-        try:
-            with os.scandir(folder) as entries:
-                names = [entry.name for entry in entries]
-        except OSError:
-            answer["skipped"] = "unopenable"
-            return answer
-        for name in names:
-            if not (
-                name == gitpush.PUSH_REQUESTS
-                or gitpush.REQUEST_SLOT.fullmatch(name)
-                or gitpush.ANSWER_SLOT.fullmatch(name)
-                or _OWN.fullmatch(name)
-            ):
-                continue
-            try:
-                if stat.S_ISDIR(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
-                    continue
-                os.unlink(name, dir_fd=folder)
-                answer["removed"] += 1
-            except OSError:
-                continue
-        return answer
+        answer["removed"] = _clear_in(folder)
+        if mark:
+            _mark(folder)
+    except OSError:
+        answer["skipped"] = "unopenable"
     finally:
         fdwalk.release(folder)
+    return answer
+
+
+def _clear_in(folder: int) -> int:
+    """`clear`'s removals in the open `.git/maity`; how many names went. OSError when the
+    directory cannot be listed."""
+    removed = 0
+    with os.scandir(folder) as entries:
+        names = [entry.name for entry in entries]
+    for name in names:
+        if not (
+            name == gitpush.PUSH_REQUESTS
+            or gitpush.REQUEST_SLOT.fullmatch(name)
+            or gitpush.ANSWER_SLOT.fullmatch(name)
+            or _OWN.fullmatch(name)
+        ):
+            continue
+        try:
+            if stat.S_ISDIR(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode):
+                continue
+            os.unlink(name, dir_fd=folder)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def _mark(folder: int) -> None:
+    """The mark written beside its name and renamed onto it, in the open `.git/maity`. OSError
+    when it cannot be (a directory planted under the mark's name, a full disk)."""
+    own = f"{MARKING}{secrets.token_hex(8)}"
+    handle = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL | fdwalk.NOFOLLOW, 0o600,
+                     dir_fd=folder)  # fmt: skip
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(f"{gitpush.REQUEST_FORM}\n".encode())
+        os.rename(own, gitpush.PUSH_REQUESTS, src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(own, dir_fd=folder)
+        raise
+
+
+def run_op(op: str, channel: Channel) -> dict[str, Any]:
+    """One of OPS on `channel`, in this process."""
+    if op == "serve":
+        return serve(channel)
+    if op == "start":
+        return start(channel)
+    if op == "clear":
+        return clear(channel)
+    raise ValueError(f"no push request op {op!r}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """`serve|clear --clone C --device D --inode I --placement P --records R [--path PATH]`:
-    one JSON line on stdout. 2 for words it does not take."""
+    """`serve|clear|start --clone C --device D --inode I --placement P --records R
+    [--path PATH]`: one JSON line on stdout. 2 for words it does not take."""
     args = list(sys.argv[1:] if argv is None else argv)
     usage = (
-        "usage: pushserve serve|clear --clone DIR --device N --inode N --placement ID"
+        "usage: pushserve serve|clear|start --clone DIR --device N --inode N --placement ID"
         " --records DIR [--path PATH]"
     )
     if not args or args[0] not in OPS or len(args) % 2 != 1:
@@ -356,7 +409,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ValueError:
         print(usage, file=sys.stderr)
         return 2
-    done = serve(channel) if args[0] == "serve" else clear(channel)
+    done = run_op(args[0], channel)
     print(json.dumps(done))
     return 0
 

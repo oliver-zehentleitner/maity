@@ -257,6 +257,59 @@ def test_clear_removes_requests_answers_the_runners_names_and_the_mark_only(
     assert names(folder) == sorted([*kept, gitpush.request_name(OTHER)])
 
 
+# --- start: the channel cleared, then the mark --------------------------------------------------
+
+
+def test_start_clears_the_channel_then_writes_the_mark_last(tmp_path: Path) -> None:
+    folder, channel = layout(tmp_path)
+    put(folder, ID)
+    (folder / gitpush.answer_name(OTHER)).write_text("old")
+    (folder / f"{pushserve.MARKING}{OTHER}").write_text("")  # a start killed mid-write
+    (folder / gitpush.PUSH_REQUESTS).write_text("")
+    assert pushserve.start(channel) == {"removed": 4, "skipped": None}
+    assert names(folder) == [gitpush.PUSH_REQUESTS]
+    assert (folder / gitpush.PUSH_REQUESTS).read_text() == f"{gitpush.REQUEST_FORM}\n"
+
+
+@pytest.mark.parametrize("where", [".git/maity", ".git", ".", "mark"],
+                         ids=["maity-link", "git-link", "clone-link", "mark-link"])  # fmt: skip
+def test_start_writes_no_mark_through_a_link(tmp_path: Path, where: str) -> None:
+    """A link anywhere on the way, or as the mark itself: the mark lands nowhere but in the
+    `.git/maity` the start opened, and never where a link points."""
+    folder, channel = layout(tmp_path)
+    clone = Path(channel.clone)
+    real = tmp_path / "elsewhere"
+    if where == "mark":
+        real.mkdir()
+        (folder / gitpush.PUSH_REQUESTS).symlink_to(real / "mark")
+        assert pushserve.start(channel)["skipped"] is None  # the link is replaced, not followed
+        assert not (real / "mark").exists() and not (folder / gitpush.PUSH_REQUESTS).is_symlink()
+        return
+    shutil.move(str(clone / where), real)
+    (clone / where).symlink_to(real)
+    assert pushserve.start(channel)["skipped"] in ("link_on_the_way", "replaced")
+    marks = [p for p in tmp_path.rglob(gitpush.PUSH_REQUESTS)]
+    assert marks == []
+
+
+def test_start_writes_no_mark_into_a_swapped_git(tmp_path: Path) -> None:
+    """`.git` renamed and another put in its place after the session's start: no mark in
+    either."""
+    _, channel = layout(tmp_path)
+    clone = Path(channel.clone)
+    (clone / ".git").rename(clone / "old-git")
+    (clone / ".git" / "maity").mkdir(parents=True)
+    assert pushserve.start(channel)["skipped"] == "replaced"
+    assert list(tmp_path.rglob(gitpush.PUSH_REQUESTS)) == []
+
+
+def test_start_says_a_mark_it_cannot_write(tmp_path: Path) -> None:
+    folder, channel = layout(tmp_path)
+    (folder / gitpush.PUSH_REQUESTS).mkdir()  # a directory under the mark's name stays
+    assert pushserve.start(channel)["skipped"] == "unopenable"
+    assert names(folder) == [gitpush.PUSH_REQUESTS]  # and no temporary name of the runner's
+
+
 # --- the op through sudo: its command line -----------------------------------------------------
 
 
@@ -456,6 +509,19 @@ def test_a_codex_start_with_a_key_writes_the_runners_records_outside_and_the_mar
     assert f"waits up to {int(gitpush.WAIT)} s" in prompt and "is denied" not in prompt
 
 
+def test_a_codex_start_with_a_key_fails_rather_than_mark_through_a_link(tmp_path: Path) -> None:
+    """`.git/maity` a link at the start: the mark is written through the checked descriptor
+    only, so it goes nowhere and the start fails (its key is then withdrawn by the caller)."""
+    ctx = codex(tmp_path, push_key=True)
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (ctx.clone / ".git").mkdir(parents=True, exist_ok=True)
+    (ctx.clone / ".git" / "maity").symlink_to(real)
+    with pytest.raises(OSError, match="link_on_the_way"):
+        adapters.launch(ctx)
+    assert not (real / gitpush.PUSH_REQUESTS).exists()
+
+
 @pytest.mark.parametrize(
     "overrides",
     [{}, {"forge": ghpr.GITHUB}, {"forge": ghpr.GITHUB, "push_key": True}],
@@ -470,9 +536,13 @@ def test_a_codex_start_without_a_key_has_no_mark_and_no_repository_outside(
     ctx = codex(tmp_path, **overrides)
     (ctx.agent_dir / "git").mkdir()
     (ctx.agent_dir / "git" / gitpush.PUSH).write_text(f"{ghpr.GITLAB}\n{REPOSITORY}\n/bin\n")
-    launch = adapters.launch(ctx)
     inside = ctx.clone / ".git" / "maity"
-    assert (inside / gitpush.PUSH_REQUESTS).read_text() == ""
+    inside.mkdir(parents=True)
+    (inside / gitpush.PUSH_REQUESTS).write_text("v1\n")  # a former start's mark
+    put(inside, ID)
+    launch = adapters.launch(ctx)
+    assert not (inside / gitpush.PUSH_REQUESTS).exists()
+    assert not (inside / gitpush.request_name(ID)).exists()
     assert (inside / gitpush.PUSH).read_text() == ""
     assert (ctx.agent_dir / "git" / gitpush.PUSH).read_text() == ""
     assert adapters.pushes_through_maity(ctx) is False
@@ -502,10 +572,13 @@ def stand_in(tmp_path: Path) -> tuple[Any, list[str], pushserve.Channel]:
     sup: Any = types.SimpleNamespace(
         lock=threading.RLock(), records={PID: rec}, targets={"local": target},
         push_held={(PID, "local"): 3}, push_ending=set(), push_serving={}, push_said={},
-        tasks={}, log=logged.append,
+        push_locks={}, push_pending={}, tasks={}, log=logged.append, saved=[],
         note=lambda pid, text, log=True: logged.append(f"{pid}: {text}"),
     )  # fmt: skip
-    for name in ("_serve_pushes", "_serve_push", "_push_say", "_close_channel"):
+    sup.save = lambda: sup.saved.append(json.loads(json.dumps(dataclasses.asdict(rec))))
+    for name in ("_serve_pushes", "_serve_push", "_push_say", "_close_channels", "_push_lock",
+                 "_push_retire", "_push_hold_start", "_push_open", "_forget_record",
+                 "_wait"):  # fmt: skip
         setattr(sup, name, functools.partial(getattr(supervisor.Supervisor, name), sup))
     sup._channel = supervisor.Supervisor._channel
     return sup, logged, channel
@@ -589,8 +662,148 @@ def test_a_gone_session_whose_agent_ended_has_its_channel_cleared_and_forgotten(
     (folder / gitpush.PUSH_REQUESTS).write_text("v1\n")
     sup.push_held.clear()  # `_end_push_agents` ended its agent earlier in the tick
     sup._serve_pushes(live(dead=True))
-    assert sup.records[PID].push_channel is None and sup.push_serving == {}
+    sup.push_serving[PID].join(5)
+    assert sup.records[PID].push_channel is None and sup.push_pending == {}
     assert names(folder) == [] and logged == []
+
+
+PID2 = "plc-0008"
+
+
+def test_a_slow_clear_holds_up_neither_the_tick_nor_another_placement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clear of a gone session runs on the placement's worker, off the tick: while it hangs
+    (up to its op's time limit through sudo), the tick goes on, another placement is served,
+    and no second clear of the same placement starts."""
+    sup, _, channel = stand_in(tmp_path)
+    sup.push_held.clear()  # PID: its session gone, its agent ended
+    other = dataclasses.replace(channel, placement=PID2)
+    sup.records[PID2] = supervisor.Record(
+        push_channel={"target": "local", **dataclasses.asdict(other)}
+    )
+    sup.push_held[(PID2, "local")] = 3
+    gone = tmux.Session("maity_maity_agent-c", True, 1, 4000, PID, 1)
+    running = tmux.Session("maity_maity_agent-d", False, None, 4001, PID2, 1)
+    snapshots = {"local": {gone.name: gone, running.name: running}}
+    release, served = threading.Event(), threading.Event()
+    calls: list[tuple[str, str]] = []
+
+    def ops(self: AsUser, op: str, given: pushserve.Channel) -> dict[str, Any]:
+        calls.append((op, given.placement))
+        if op == "clear":
+            release.wait(10)
+        else:
+            served.set()
+        return {"skipped": None}
+
+    monkeypatch.setattr(AsUser, "push_requests", ops)
+    started = time.monotonic()
+    sup._serve_pushes(snapshots)
+    assert served.wait(5)
+    sup._serve_pushes(snapshots)  # the next tick, the clear still hanging
+    assert time.monotonic() - started < 2
+    assert calls.count(("clear", PID)) == 1 and ("serve", PID2) in calls
+    release.set()
+    sup.push_serving[PID].join(5)
+    assert sup.records[PID].push_channel is None and sup.push_pending == {}
+
+
+@pytest.mark.parametrize("what", ["new-channel", "new-pending"])
+def test_a_clear_touches_only_the_channels_it_was_handed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """While a clear runs, the Record may get a newer channel, or another channel may be
+    handed over: the first is never touched, the second waits for the next tick's clear."""
+    sup, _, channel = stand_in(tmp_path)
+    sup.push_held.clear()
+    newer = {"target": "local", **dataclasses.asdict(channel)}
+    calls: list[str] = []
+
+    def ops(self: AsUser, op: str, given: pushserve.Channel) -> dict[str, Any]:
+        calls.append(op)
+        if len(calls) == 1:
+            if what == "new-channel":
+                sup.records[PID].push_channel = newer
+            else:
+                sup.push_pending[PID].append(newer)
+        return {"skipped": None}
+
+    monkeypatch.setattr(AsUser, "push_requests", ops)
+    sup._serve_pushes(live(dead=True))
+    sup.push_serving[PID].join(5)
+    assert calls == ["clear"]
+    if what == "new-channel":
+        assert sup.records[PID].push_channel is newer and sup.push_pending == {}
+    else:
+        assert sup.push_pending == {PID: [newer]}
+        sup._serve_pushes({})
+        sup.push_serving[PID].join(5)
+        assert calls == ["clear", "clear"] and sup.push_pending == {}
+
+
+def test_a_new_start_waits_for_the_former_sessions_worker_and_its_clear(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Codex session ends while its worker still pushes (up to its op's time limit), and a
+    new start is decided at once: its former channel is handed over to be cleared, not
+    dropped, and the start is put off until the worker is done and the clear has run, so it
+    never touches `agents/<pid>/git` or `.git/maity` beside them."""
+    sup, _, channel = stand_in(tmp_path)
+    folder = Path(channel.clone) / ".git" / "maity"
+    (folder / gitpush.PUSH_REQUESTS).write_text("v1\n")
+    put(folder, ID)
+    release = threading.Event()
+    calls: list[str] = []
+
+    def ops(self: AsUser, op: str, given: pushserve.Channel) -> dict[str, Any]:
+        calls.append(op)
+        if op == "serve":
+            release.wait(10)
+            return {"served": 0}
+        return pushserve.run_op(op, given)
+
+    monkeypatch.setattr(AsUser, "push_requests", ops)
+    rec = sup.records[PID]
+    sup._serve_pushes(live())  # the worker serves, and hangs on
+    sup.push_held.clear()  # the session is gone and its agent ended
+    assert sup._push_hold_start(PID, rec, "maity_maity_agent-c") == 0
+    assert rec.push_channel is None and len(sup.push_pending[PID]) == 1
+    sup._serve_pushes(live(dead=True))  # the worker still runs: no clear beside it
+    assert calls == ["serve"] and sup._push_hold_start(PID, rec, "maity_maity_agent-c") == 0
+    release.set()
+    sup.push_serving[PID].join(5)
+    sup._serve_pushes(live(dead=True))  # now the clear
+    sup.push_serving[PID].join(5)
+    assert calls == ["serve", "clear"] and names(folder) == [] and sup.push_pending == {}
+    assert sup._push_hold_start(PID, rec, "maity_maity_agent-c") is None
+
+
+def test_a_closed_placements_channel_is_cleared_all_the_same(tmp_path: Path) -> None:
+    """A placement closed on the hub: its Record goes, its channel is handed over first, and
+    cleared by a worker, whether or not its target's sessions were read."""
+    sup, logged, channel = stand_in(tmp_path)
+    folder = Path(channel.clone) / ".git" / "maity"
+    (folder / gitpush.PUSH_REQUESTS).write_text("v1\n")
+    put(folder, ID)
+    sup.push_said[PID] = "push requests not looked at: replaced"
+    sup._forget_record(PID)
+    assert sup.records == {} and sup.push_said == {} and len(sup.push_pending[PID]) == 1
+    sup._serve_pushes({})
+    sup.push_serving[PID].join(5)
+    assert names(folder) == [] and sup.push_pending == {} and logged == []
+
+
+def test_a_keyed_start_saves_its_channel_before_the_session_begins(tmp_path: Path) -> None:
+    """A runner restarted right after a Codex start goes on serving that session: the channel
+    is on the disk before the session begins (`_push_open`)."""
+    sup, _, channel = stand_in(tmp_path)
+    rec = sup.records[PID]
+    rec.push_channel = None
+    sup._push_open(rec, sup.targets["local"], channel)
+    assert sup.saved and supervisor.Supervisor._channel(sup.saved[-1]["push_channel"]) == (
+        "local", channel,
+    )  # fmt: skip
 
 
 def test_failures_are_said_once_per_change_and_never_with_the_agents_words(
@@ -612,12 +825,22 @@ def test_failures_are_said_once_per_change_and_never_with_the_agents_words(
     for _ in range(6):
         sup._serve_pushes(live())
         sup.push_serving[PID].join(5)
+    notes: list[tuple[str, str, bool]] = []
+    sup.note = lambda pid, text, log=True: notes.append((pid, text, log))
+    answers.extend([OSError("/home/agents/secret path"), OSError("/home/agents/secret path")])
+    for _ in range(2):
+        sup._serve_pushes(live())
+        sup.push_serving[PID].join(5)
     assert logged == [
         f"{PID}: push requests not looked at: replaced",
         f"{PID}: push requests not looked at: unexpected",
-        f"{PID}: push requests not looked at: no answer",
+        f"{PID}: push requests not looked at: <error>",  # the note: fixed words only
+        f"{PID}: push requests not looked at: no answer",  # the service log: the cause
         f"{PID}: a push request not of maity's form was answered with a refusal",
+        f"{PID}: push requests not looked at: /home/agents/secret path",
     ]
+    # A finding takes the notes: an exception's text never reaches one.
+    assert notes == [(PID, "push requests not looked at: <error>", False)]
 
 
 def test_a_channel_not_of_the_starts_form_is_dropped(tmp_path: Path) -> None:
