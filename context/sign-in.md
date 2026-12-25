@@ -772,9 +772,14 @@ since loading the page again is no sign-in attempt.
   draft can no longer be used.
 - A new `start` voids the browser's draft, as it replaces the flow.
 - Turning a provider off voids its drafts at once, as it voids its
-  flows. A pending registration made from that provider stays: its
-  completion makes the account without the link, and the human links
-  the identity later.
+  flows. A pending registration made from that provider stays, but the
+  identity is stripped from it at once: its completion makes the account
+  without the link, and the human links the identity later. Turning the
+  provider on again before the completion does not restore the link;
+  the completion links only an identity the pending registration still
+  carries. This clarifies the owner's decision (a review of the
+  contract pull request asked how a re-enable applies); it is not a
+  separate ruling.
 
 **Reason:** a draft should not outlive the visit that made it; 10
 minutes leave room to fill in four fields, and a human who runs out
@@ -782,7 +787,9 @@ starts again from the login page. Turning a provider off stops new ways
 in and keeps what exists, and a completion that linked would add one.
 The pending registration's address and password are proved by the hub's
 own mail, not by the provider, so nothing about it depends on the
-provider being on.
+provider being on; only the link does, and stripping the identity when
+the provider goes off settles it then, so a later re-enable cannot add
+a way in that the switch-off had removed.
 
 **Rejected alternatives:**
 - A draft of 30 minutes (the earlier contract text): it outlives the
@@ -807,12 +814,15 @@ in only after the address is verified, and it expires at its deadline.
 
 - `handle_suggestion` is the provider's login name in lower case when it
   fits §2.7.4's syntax and fixed reservations, else `null`. It looks at
-  no account, organisation or alias; a taken handle is the `POST`'s
-  field error, and nothing is numbered or appended.
+  no account, organisation or alias; a taken handle is answered later
+  (the `POST` under `open`, the completion otherwise), and nothing is
+  numbered or appended.
 - Under `allowlist` and `closed` the `POST` checks only the handle's
   syntax and fixed reservations; whether it is taken is decided at
-  completion, where it is asked again if taken meanwhile. Under `open`
-  the account is made at once, so the `POST` checks a taken handle.
+  completion, which asks for a new handle whenever the chosen one is
+  taken then, whether it was taken before or after the `POST` (the
+  `POST` did not look). Under `open` the account is made at once, so
+  the `POST` checks a taken handle.
 
 **Reason:** whether a handle is taken is the completion's answer in
 §2.7.4 and §2.7.1, and the sign-up follows it. Lower case only in the
