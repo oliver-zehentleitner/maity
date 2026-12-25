@@ -87,9 +87,11 @@ jobs:
           sha="$(git rev-parse HEAD)"
           base="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow hub-mariadb.yml --branch main --status success --json headSha,event,displayTitle --jq '[.[]|select(.event!="workflow_dispatch" or .displayTitle=="hub-mariadb ci")][0].headSha // ""')"
           if [ "$HAND" = true ]; then
-            # sha is free text, and a commit of a fork's pull request can be checked out by its sha: the
-            # self-hosted runner only runs what is on main, which is what the approval of outside
-            # collaborators protects (context/process.md, the runner entry).
+            # sha is free text, and a commit of a fork's pull request can be checked out by its sha: this
+            # job runs on the self-hosted runner only what is on main, which is what the approval of outside
+            # collaborators protects (context/process.md, the runner entry). Since 2026-12-25 the same machines
+            # may also run ci.yml's hub-postgresql for a pull request from a branch of this repository (through
+            # the pg label, when HUB_RUNNER_TYPES names pg); a fork's code still never reaches them.
             git fetch -q origin main
             if ! git merge-base --is-ancestor "$sha" origin/main; then
               echo "::error::$sha is not on main: only commits of main are tested here"; exit 1
@@ -123,6 +125,10 @@ jobs:
     # off the machines (only what runs on main goes there, context/process.md 2f1a3417). This workflow has no
     # pull_request or push trigger; the clock and ci's start test the head of main, and decide refuses a hand
     # start's commit outside main. The pull request run is hub-mariadb-pr.yml, hosted only.
+    # Since 2026-12-25 code of a pull request from a branch of this repository does reach these machines when they
+    # also carry the pg label: ci.yml sends such a pull request's hub-postgresql there when HUB_RUNNER_TYPES names pg
+    # (context/process.md, the entry on same-repo pull requests). That job leaves state on the machine (caches, Docker
+    # images) this job may use. A fork's code still never reaches them.
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' maria ')) && fromJSON(format('["self-hosted","{0}-maria"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
     # A hang fails after 150 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts). 150, not
     # the 90 before 2026-12-09: the suite in this one job took about 86 minutes at 5271becb and was cancelled at 90 at 94 %

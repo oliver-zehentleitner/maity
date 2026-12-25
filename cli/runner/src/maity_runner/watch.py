@@ -25,7 +25,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from maity import hub, sign
+from maity import hub, redact, sign
 from maity.stamp import WIRE_TIMESTAMP as WIRE_TIMESTAMP
 from maity.stamp import parse_stamp as _parse_utc
 from maity.stamp import stamp as _stamp
@@ -425,15 +425,45 @@ _SECRET = re.compile(
     + r")"
 )  # fmt: skip
 # The userinfo of a URL, `scheme://user:pass@host` or `scheme://token@host`: it becomes
-# `<secret>`, the scheme and the host stay (security review A1942).
-_USERINFO = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@<>\"'?#]+@")
+# `<secret>`, the scheme and the host stay (security review A1942). Up to the last `@` before
+# the path or whitespace, as maity.redact takes it, so a password with an `@` or a `?` in it
+# goes whole (maity-review-agy-007's review of #2847, P2).
+_USERINFO = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://)[^/\s]*@")
+# A URL after its userinfo is out: masked as maity.redact.safe_url masks a link maity names, so
+# a Maity link's token (`/join/…`, `/r/…`, `/i/…`, `/invite/…`, `…/pair/…`, `/mail/…/…`, a join
+# host's lone segment) reads `<token>`, and the query and the fragment go.
+_URL = re.compile(r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]*://)(<secret>@)?([^\s\"'<>`]*)")
 # `Authorization: <scheme> <value>` or `authorization=<value>`: the value, with its scheme.
-# Quoted too: `authorization='…'`, `"Authorization": "Bearer …"` (Gemini review A1941).
+# Quoted too: `authorization='…'`, `"Authorization": "Bearer …"` (Gemini review A1941). Also
+# `Proxy-Authorization` and the token headers `X-Api-Key` and `PRIVATE-TOKEN` (GitLab).
 _AUTHORIZATION = re.compile(
-    r"(?i)(?<![A-Za-z0-9_-])(authorization[\"']?\s*[:=]\s*[\"']?)"
+    r"(?i)(?<![A-Za-z0-9_-])((?:proxy-)?authorization[\"']?\s*[:=]\s*[\"']?)"
     r"(?:[a-z][a-z0-9-]*\s+)?[^\s,;\"'<>]+"
 )
+# The token headers have no scheme: the value alone.
+_TOKEN_HEADER = re.compile(
+    r"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|private-token)[\"']?\s*[:=]\s*[\"']?)[^\s,;\"'<>]+"
+)
 _BEARER = re.compile(r"(?i)(?<![A-Za-z0-9_-])(bearer\s+)[A-Za-z0-9._~+/=\-\u0080-\U0010ffff]+")
+# A secret flag's value in a line the scrub reads: unquoted characters and quoted runs, a quoted
+# run whole across its spaces up to its closing quote, or to the end of the line where there is
+# none. The runner's own lines hold no shell text; a pane line's value is never read this way
+# but withheld with the rest of its line first (`_PANE_VALUE`), since a backslash or another
+# quoting form leaves its end ambiguous (maity-review-codex-001's third review of #2847).
+_SHELL_VALUE = r"""(?:"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|[^\s"'])+"""
+# A flag named for a secret (`--password`, `--db-password`, `--token`, `--api-key`); a dash may
+# be one a word processor made of `-` (`–api-key`, pasted).
+_FLAG_NAME = (
+    r"[-\u2010-\u2015\u2212]{1,2}(?:[a-z0-9]+-)*(?:password|passwd|pass|secret|token|api-?key"
+    r"|auth)"
+)
+# Such a flag and its value (`--password=…`, `--db-password …`, `--token '…'`), and curl's `-u
+# user:pass` / `--user user:pass`: the value, whatever its form, since an opaque one has none to
+# recognize (maity-review-codex-001's review of #2847).
+_SECRET_FLAG = re.compile(r"(?i)(?<![A-Za-z0-9_-])(" + _FLAG_NAME + r"(?:=|\s+))" + _SHELL_VALUE)
+_USER_PASS = re.compile(
+    r"(?<![A-Za-z0-9_-])(-u\s*|--user(?:=|\s+))(?=[\"']?[^\s:\"']+:)" + _SHELL_VALUE
+)
 # A path that holds a user's name: under /home/<user>, /Users/<user>, C:\Users\<user> or
 # C:/Users/<user>, or /root. The whole path becomes `<path>`, the only form a path may take in
 # a log line (§15.7); the path is the run of characters between these stops.
@@ -446,14 +476,194 @@ def _path(found: re.Match[str]) -> str:
     return "<path>" if _USER_DIR.search(found.group(0)) else found.group(0)
 
 
+def _url(found: re.Match[str]) -> str:
+    scheme, userinfo, rest = found.group(1), found.group(2) or "", found.group(3)
+    if not rest:
+        return found.group(0)
+    masked = redact.safe_url(scheme + rest)
+    if masked.lower().startswith(scheme.lower()):
+        return scheme + userinfo + masked[len(scheme) :]
+    return scheme + userinfo + "<token>"  # nothing urlsplit reads: none of it is kept
+
+
 def scrub(line: str) -> str:
-    """`line` with forge tokens, provider keys, authorization values and paths holding a
-    user's name replaced by `<secret>` and `<path>`."""
+    """`line` with forge tokens, provider keys, authorization and token header values, a
+    URL's userinfo, query and link token, a secret flag's value and paths holding a user's
+    name replaced by `<secret>`, `<token>` and `<path>`."""
     line = _USERINFO.sub(r"\1<secret>@", line)
+    line = _URL.sub(_url, line)
     line = _SECRET.sub("<secret>", line)
     line = _AUTHORIZATION.sub(r"\1<secret>", line)
+    line = _TOKEN_HEADER.sub(r"\1<secret>", line)
     line = _BEARER.sub(r"\1<secret>", line)
+    line = _USER_PASS.sub(r"\1<secret>", line)
+    line = _SECRET_FLAG.sub(r"\1<secret>", line)
     return _PATH_TOKEN.sub(_path, line)
+
+
+# A diagnostic (cli/context/runner.md, "The watch reports a diagnostic"): its bounds, so it
+# stays well inside `finding.log`'s 200 lines and 24 KiB (`log_entries` then leaves out the
+# oldest of the runner's notes first, never the diagnostic, which comes last).
+DIAG_TREE_LINES = 30  # the process tree, the harness first
+# Words of a command line after the program's base name: 2, not the first version's 4, so a
+# positional value further on (an opaque password no scrub can recognize) never shows
+# (maity-review-codex-001's review of #2847); the watch line already says `below waiting`
+# where a `maity wait` runs, so its own words need not show.
+DIAG_TREE_WORDS = 2
+DIAG_WORD_WIDTH = 60  # characters of one such word, cut only after the scrub
+DIAG_PANE_LINES = 40  # the pane's last lines
+DIAG_LINE_WIDTH = 200  # characters of one line of the tree or the pane, after the scrub
+WITHHELD = "<withheld>"
+SCRUBBED = "<secret>"  # what the scrub writes in a secret's place
+LINE_WITHHELD = "<line withheld: a credential>"
+LINE_TOO_LONG = "<line withheld: too long>"
+# An environment assignment, `NAME=value`, in a command line's word: its value is withheld
+# whatever its form. An opaque value has no form a scrub could know it by.
+_ASSIGNMENT_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*=).+", re.DOTALL)
+# Where a secret's value begins on a pane line: an assignment at the line's start (`NAME=`, also
+# after a prompt's `$`, `#`, `>` or `%` and after a leading `export`, `env`, `sudo` or `sudo -E`;
+# the first assignment's value, so `env A=1 B=2 cmd` keeps `env A=`), a flag named for a secret
+# with `=` or a space, or curl's `-u`/`--user` before a word with a `:`; each only where a value
+# follows. The rest of the line from there is withheld: where the value ends is never read, since
+# an escaped space or quote, `$'…'` and other quoting forms leave it ambiguous (maity-review-
+# codex-001's third review of #2847); the line's start up to the value stays. An assignment
+# further on (`cmd NAME=…`) is not matched: `name=value` is ordinary output wording.
+_PANE_VALUE = re.compile(
+    r"(?P<assignment>^\s*(?:[$#>%]\s*)?(?:(?:export|env|sudo(?:\s+-E)?)\s+)?"
+    r"[A-Za-z_][A-Za-z0-9_]*=)(?=\S)"
+    r"|(?<![A-Za-z0-9_-])(?i:" + _FLAG_NAME + r")(?:=|\s+)(?=\S)"
+    r"|(?<![A-Za-z0-9_-])(?:-u\s*|--user(?:=|\s+))(?=[\"']?[^\s:\"']+:)"
+)
+# A command line's word that is a flag named for a secret, alone (its value the next word) or
+# with its value (`--token=…`); and curl's `-u`/`--user`, whose value is a secret only with a
+# `:` in it (`git push -u origin` has none).
+_SECRET_FLAG_WORD = re.compile(r"(?i)(" + _FLAG_NAME + r")(=.*)?", re.DOTALL)
+_USER_FLAG_WORD = re.compile(r"(-u|--user)(=.*)?", re.DOTALL)
+# curl's `-u` with its value attached, `-uuser:pass`, as the scrub's `_USER_PASS` reads it.
+_USER_ATTACHED_WORD = re.compile(r"-u[\"']?[^\s:\"']+:.*", re.DOTALL)
+
+
+def _value_word(words: Sequence[str], at: int) -> tuple[int, str]:
+    """How a secret's value begins at `words[at]`, and what of the word is kept: 2 for a flag
+    named for a secret, alone, so its value is the next word (curl's `-u`/`--user` only where
+    that word holds a `:`); 1 for such a flag with its value in the word, after `=` or, for
+    `-u`, attached (`--token=<secret>`, `-u<secret>`); 0 for neither."""
+    word = words[at]
+    flag = _SECRET_FLAG_WORD.fullmatch(word)
+    if flag:
+        return (1, flag.group(1) + "=" + SCRUBBED) if flag.group(2) else (2, word)
+    user = _USER_FLAG_WORD.fullmatch(word)
+    if user and user.group(2):
+        return (1, user.group(1) + "=" + SCRUBBED) if ":" in user.group(2) else (0, word)
+    if user and at + 1 < len(words) and ":" in words[at + 1]:
+        return 2, word
+    if _USER_ATTACHED_WORD.fullmatch(word):
+        return 1, "-u" + SCRUBBED
+    return 0, word
+
+
+def diag_words(words: Sequence[str], width: int) -> list[str]:
+    """The words of one process's command line for the diagnostic (`tmux.tree`), the program's
+    base name first: each whole word checked and scrubbed before any is cut, so a cut never
+    hides a secret's end from the scrub (maity-review-agy-007's review of #2847, P1-1). A word in
+    the hub's credential format, or longer than the scrub reads, is withheld whole; an
+    assignment keeps its name only (`NAME=<withheld>`), a flag named for a secret its name
+    (`--token=<secret>`, `--password <secret>`, curl's `-u<secret>`), and every word after
+    either is withheld, also where that word itself was withheld whole: `ps` prints the
+    command line without its quotes, so where a value with spaces ends is unknown
+    (maity-review-codex-001's second review of #2847, P1). The words are scrubbed
+    together, so `Authorization: Bearer …` across words is caught; then each is cut at
+    `width`."""
+    kept: list[str] = []
+    rest = False  # a secret's value has begun: every later word is withheld
+    at = 0
+    while at < len(words):
+        word = words[at]
+        how, shown = _value_word(words, at) if kept and not rest else (0, word)
+        assigned = _ASSIGNMENT_WORD.fullmatch(word) if kept and not rest else None
+        if rest:
+            kept.append(WITHHELD)
+        elif len(word) > SCRUB_INPUT_MAX or sign.contains_credential(word):
+            kept.append(WITHHELD)
+            # A secret flag's or an assignment's word withheld whole still starts its value
+            # (maity-review-agy-007's notes on f1e5669c6).
+            rest = bool(how or assigned)
+        elif assigned:
+            kept.append(assigned.group(1) + WITHHELD)
+            rest = True
+        elif how == 1:
+            kept.append(shown)
+            rest = True
+        elif how == 2:
+            kept.append(word)
+            if at + 1 < len(words):
+                kept.append(SCRUBBED)
+                at += 1
+            rest = True
+        else:
+            kept.append(word)
+        at += 1
+    scrubbed = scrub(" ".join(kept)).split()
+    return [w if len(w) <= width else w[: width - 3] + "..." for w in scrubbed]
+
+
+def _diag_text(text: str, pane: bool = False) -> str:
+    """One line of the diagnostic from the agents' side, read whole (tmux joins a wrapped line,
+    `Tmux.pane_tail`) and every check run on all of it before anything is cut (maity-review-
+    agy-007's review of #2847, P1-2; maity-review-codex-001's second review, P2): a line longer
+    than the scrub reads is withheld whole, never checked in part; a line in the hub's
+    credential format is withheld whole; on a pane line, the rest of the line from where a
+    secret's value begins (`_PANE_VALUE`) is withheld, an assignment's as `NAME=<withheld>`, a
+    flag's as `--password <secret>` (a tree line has its own rule, `diag_words`); the rest is
+    scrubbed as a log line is, written as printable ASCII, then cut, so a cut never leaves a
+    fragment the scrub or the hub's guard would have caught."""
+    if len(text) > SCRUB_INPUT_MAX:
+        return LINE_TOO_LONG
+    if sign.contains_credential(text):
+        return LINE_WITHHELD
+    value = _PANE_VALUE.search(text) if pane else None
+    if value:
+        text = text[: value.end()] + (WITHHELD if value.group("assignment") else SCRUBBED)
+    text = printable(scrub(text))
+    if sign.contains_credential(text):
+        return LINE_WITHHELD
+    return text if len(text) <= DIAG_LINE_WIDTH else text[: DIAG_LINE_WIDTH - 3] + "..."
+
+
+def diagnostic(
+    placement: str,
+    at: float,
+    *,
+    headline: str,
+    watch_state: str,
+    activity: str,
+    tree: Sequence[str] | None,
+    pane: Sequence[str] | None,
+) -> list[tuple[float, str]]:
+    """The diagnostic's lines, as the runner's notes are kept (`Notes.entries`), each starting
+    with the placement's id: the headline, the watch's counts and the activity (the runner's
+    own words), then the process tree (`tmux.tree`) and the pane's last lines, both from the
+    agents' side, scrubbed and cut (`_diag_text`) and capped (DIAG_*); None for either: the
+    runner could not read it. `log_entries` scrubs them once more on the way out."""
+    head = f"{placement}: diagnostic"
+    lines = [
+        f"{head}: {headline}",
+        f"{head}: watch: {watch_state}",
+        f"{head}: activity: {activity}",
+    ]
+    if tree is None:
+        lines.append(f"{head}: process tree: unreadable")
+    else:
+        shown = list(tree)[:DIAG_TREE_LINES]
+        lines.append(f"{head}: process tree, {len(shown)} lines:")
+        lines.extend(f"{head} tree: {_diag_text(line)}" for line in shown)
+    if pane is None:
+        lines.append(f"{head}: pane: unreadable")
+    else:
+        shown = list(pane)[-DIAG_PANE_LINES:] if DIAG_PANE_LINES else []
+        lines.append(f"{head}: pane, last {len(shown)} lines:")
+        lines.extend(f"{head} pane: {_diag_text(line, pane=True)}" for line in shown)
+    return [(at, line) for line in lines]
 
 
 def log_entries(

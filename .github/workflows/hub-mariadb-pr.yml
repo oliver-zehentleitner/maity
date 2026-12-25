@@ -4,8 +4,11 @@ name: hub-mariadb-pr
 # migrations, the code that takes a row or advisory lock, and the race tests. hub-mariadb.yml itself runs on main
 # only and stays as it is; without this run such a fault shows up after the merge. Advisory: not in ci.yml and not
 # in ci-ok, so it holds no merge; read it before asking for a merge (context/process.md, the entry on this run).
-# Always on a GitHub-hosted runner, never on the machines HUB_RUNNER_LABEL names (they take only what runs on main),
-# with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in four shards.
+# Always on a GitHub-hosted runner, never on the machines HUB_RUNNER_LABEL names (for MariaDB they take only what
+# runs on main), with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in
+# four shards. Since 2026-12-25 code of a pull request from a branch of this repository can reach those machines
+# anyway, through ci.yml's hub-postgresql on the pg label when HUB_RUNNER_TYPES names pg (context/process.md, the
+# entry on same-repo pull requests); a fork's code still never does.
 #
 # The path list is exact and tools/test_mariadb_pr_workflow.py holds it: every file under hub/src/maity_hub/ that
 # calls `.with_for_update(`, `xact_lock(`, `ensure_row(` (not `_ensure_row(`) or `principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(`, every test file that uses tests/concurrency.py or is named for a race,

@@ -3,7 +3,9 @@
 .github/workflows/hub-mariadb-pr.yml runs hub-mariadb.yml's two suites on a pull request that changes
 the migrations, the code that takes locks or the race tests (context/process.md, the entry on this run).
 A pull request's code is not a commit of main, so the run must stay off the machines HUB_RUNNER_LABEL
-names (they take only what runs on main) and must not write to a cache main's runs read; and it must
+names (for MariaDB they take only what runs on main; since 2026-12-25 a same-repo pull request's
+hub-postgresql can reach them through the pg label, a fork's code never) and must not write to a cache
+main's runs read; and it must
 start for exactly the paths the entry names. This test holds:
 
 - the trigger: `pull_request` with `paths` only, no other event;
