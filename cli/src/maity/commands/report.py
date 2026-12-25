@@ -12,7 +12,9 @@ from pathlib import Path
 from typing import Any
 
 from maity import (
+    approvedhead,
     clonecheck,
+    forgeurl,
     ghpr,
     gitfacts,
     gitpush,
@@ -93,7 +95,12 @@ def _why(args: argparse.Namespace) -> dict[str, str] | None:
     return None
 
 
-_PR_URL = re.compile(r"^https://[^/]+/([^/]+/[^/]+)/pull/(\d+)/?$")
+# A pull or merge request as the report compares it: `(forge, host, repository, number)`, host
+# and repository in lower case. Forge and host are part of it: the same name and number on
+# another host (a GitHub Enterprise host gh reads, a GitLab project moved to another host) or
+# on another forge is another pull request, never the card's (8c58cebb). `[:3]` names the
+# repository, `[3]` the number.
+PrKey = tuple[str, str, str, int]
 
 
 def _described(facts: gitfacts.Facts, probed: bool = False) -> str:
@@ -109,15 +116,24 @@ def _described(facts: gitfacts.Facts, probed: bool = False) -> str:
     return f"{where}, no pull request"
 
 
-def _pr_key(url: Any, number: Any = None) -> tuple[str, int] | None:
-    """`(owner/repo, number)` of a pull request URL, lowercased; None for anything else."""
-    match = _PR_URL.match(url) if isinstance(url, str) else None
-    if match is None:
+def _pr_key(url: Any, number: Any = None) -> PrKey | None:
+    """`("github", host, owner/repo, number)` of a GitHub pull request URL, or `("gitlab", host,
+    path, iid)` of a GitLab merge request URL (§17.4.1: the probe names a GitLab project by its
+    full path), host and repository lowercased; None for anything else. `number`, the link's
+    own (a real int, never a bool), wins over the URL's."""
+    if not isinstance(url, str):
         return None
-    return match.group(1).lower(), int(number if isinstance(number, int) else match.group(2))
+    forge, found = "github", forgeurl.github_pull_request(url)
+    if found is None:
+        forge, found = "gitlab", forgeurl.gitlab_merge_request(url)
+    if found is None:
+        return None
+    host, repository, given = found
+    own = isinstance(number, int) and not isinstance(number, bool)
+    return forge, host, repository.lower(), number if own else given
 
 
-def _linked_prs(card: Any) -> set[tuple[str, int]]:
+def _linked_prs(card: Any) -> set[PrKey]:
     """The pull requests a card links (`links` of kind `pr`), each as `_pr_key` reads it; a link
     whose forge URL names no pull request is left out."""
     links = card.get("links") if isinstance(card, dict) else None
@@ -161,7 +177,8 @@ def _probed_pr(
             f"first {PROBED_LINKS_MAX} only"
         )
     others: list[str] = []
-    for repository, number in linked[:PROBED_LINKS_MAX]:
+    for key in linked[:PROBED_LINKS_MAX]:
+        _, _, repository, number = key
         try:
             answer = session.client.call(
                 "GET", session.project_path("probe"), query=[("pr", str(number)), ("max_age", "0")]
@@ -170,6 +187,8 @@ def _probed_pr(
             return None, None
         if not isinstance(answer, dict) or str(answer.get("repository", "")).lower() != repository:
             continue  # a link to another repository of the owner: the probe reads only this one
+        if answer.get("forge") != key[0]:
+            continue  # the same path on another forge is another repository
         pr = answer.get("pr")
         if not isinstance(pr, dict) or pr.get("found") is not True or pr.get("number") != number:
             continue
@@ -177,7 +196,9 @@ def _probed_pr(
         title = str(pr.get("title")) if isinstance(pr.get("title"), str) else ""
         if not (isinstance(sha, str) and _SHA.match(sha)) or not isinstance(state, str):
             continue
-        if not isinstance(url, str) or _pr_key(url) != (repository, number):
+        # The probe's URL names the host it read: a link to the same path and number on
+        # another host (a project moved between hosts) is not this pull request.
+        if not isinstance(url, str) or _pr_key(url) != key:
             continue
         stands = (not merged_only or state.lower() == "merged") and (
             not open_or_merged or state.lower() in ("open", "merged")
@@ -254,17 +275,17 @@ def _card_pr_mismatch(card: Any, facts: gitfacts.Facts, card_id: str) -> str | N
         f"branch deleted, `git switch -c <branch> <merged head>`) and report {card_id} from there"
     )
     linked = _linked_prs(card)
-    if found is not None:  # links to another repository of the owner say nothing about this one
-        linked = {key for key in linked if key[0] == found[0]}
+    if found is not None:  # links to another repository (or host) say nothing about this one
+        linked = {key for key in linked if key[:3] == found[:3]}
     if linked and found not in linked:
-        named = ", ".join(f"#{number}" for _, number in sorted(linked))
+        named = ", ".join(f"#{key[3]}" for key in sorted(linked))
         return f"{card_id} links pull request {named}, this checkout has {shown}; {switch}"
     report = textsafe.get(card, "report")
     before = textsafe.get(report, "pr")
     if isinstance(before, dict):
         state = textsafe.get(report, "observed", "pr_state") or before.get("state")
         key = _pr_key(before.get("url"), before.get("number"))
-        other = found is not None and key is not None and key[0] != found[0]
+        other = found is not None and key is not None and key[:3] != found[:3]
         if state == "open" and key is not None and key != found and not other:
             # A url that names another number than the report's can't answer for that one.
             url = str(before.get("url"))
@@ -273,7 +294,7 @@ def _card_pr_mismatch(card: Any, facts: gitfacts.Facts, card_id: str) -> str | N
             if now == "open" or now is None:
                 unchecked = "" if now else " (the hub's last observation; gh could not check it)"
                 return (
-                    f"the last report on {card_id} names pull request #{key[1]}, still open"
+                    f"the last report on {card_id} names pull request #{key[3]}, still open"
                     f"{unchecked}; this checkout has {shown}; {switch}"
                 )
     return None
@@ -281,9 +302,18 @@ def _card_pr_mismatch(card: Any, facts: gitfacts.Facts, card_id: str) -> str | N
 
 def cmd_gh(args: argparse.Namespace) -> int:
     """`maity gh` (ghpr): gh's own exit code, a refusal before it runs. A lead command reads
-    this member's role from the hub (`_hub_role`)."""
+    this member's role from the hub (`_hub_role`), and a merge also which head the hub lets
+    it merge (`_hub_reads`, docs/api.md §13). A merge the hub's answers do not allow prints
+    its own line, `maity: not merged: …`, and exits as the command's other refusals do."""
     try:
-        return ghpr.run(args, lambda root, opened: _hub_role(root, opened, args.options))
+        return ghpr.run(
+            args,
+            lambda root, opened: _hub_role(root, opened, args.options),
+            lambda root, opened: _hub_reads(root, opened, args.options),
+        )
+    except approvedhead.NotMerged as exc:
+        _err(str(exc))
+        return EXIT_REFUSED
     except ghpr.Refused as exc:
         raise LocalRefusal(str(exc)) from None
 
@@ -294,6 +324,46 @@ def cmd_git_push(args: argparse.Namespace) -> int:
         return gitpush.run(args)
     except gitpush.Refused as exc:
         raise LocalRefusal(str(exc)) from None
+
+
+def _lead_session(root: Path, opened: clonecheck.Opened | None, options: Options) -> Session:
+    """The placement's own session for a lead command's hub reads: its state and signing
+    credential read through `opened`, the clone ghpr.run checked, before any client exists
+    (Session.through). Refused for an agent served with `--for`, under a placement with
+    MAITY_STATE_DIR set, where there is no such descriptor (Windows), and when the state
+    names no project. A state or credential that cannot be read raises as Session.through
+    raises it, for the caller to word."""
+    if options.for_target is not None:
+        raise ghpr.Refused("the lead commands act as this clone's own member, not with --for")
+    if clonecheck.placed() and state.STATE_DIR_ENV in os.environ:
+        # The runner never sets it: under a placement only the placement's own state counts.
+        raise ghpr.Refused(f"the lead commands refuse {state.STATE_DIR_ENV} under a placement")
+    if opened is None:
+        raise ghpr.Refused(
+            "the lead commands read the placement's state only through its checked .git, "
+            "which this system cannot open that way"
+        )
+    session = Session.through(root, opened.git, options)
+    project = session.data.get("full_name")
+    if not (isinstance(project, str) and FULL_NAME.fullmatch(project)):
+        raise ghpr.Refused("the placement's state names no project; run `maity resume`")
+    return session
+
+
+def _hub_reads(
+    root: Path, opened: clonecheck.Opened | None, options: Options = NO_OPTIONS
+) -> approvedhead.Read:
+    """The hub reads a merge takes its head from (`approvedhead.decide`, docs/api.md §13):
+    the project and the approved head of a pull request, each a `GET` signed with the
+    placement's own session (`_lead_session`), as the role read is. The session is read
+    here, before any read is made; one that cannot be read refuses the merge, for each of
+    the reasons the role read refuses for (a stored hub URL the client does not take is a
+    HubError from Session.through)."""
+    try:
+        session = _lead_session(root, opened, options)
+    except (state.StateError, hub.HubError, sign.CredentialFormatError) as exc:
+        raise ghpr.Refused(f"the merge could not read the placement's session: {exc}") from None
+    return approvedhead.reads(session.client.call, session.project_path)
 
 
 def _hub_role(
@@ -310,21 +380,9 @@ def _hub_role(
     own view then gives `role_base`. Never from the resume packet, never for an agent served
     with `--for`, never under a placement with MAITY_STATE_DIR set. A hub that does not
     answer refuses (ghpr.check_role). `options`: the command's, which `cmd_gh` binds."""
-    if options.for_target is not None:
-        raise ghpr.Refused("the lead commands act as this clone's own member, not with --for")
-    if clonecheck.placed() and state.STATE_DIR_ENV in os.environ:
-        # The runner never sets it: under a placement only the placement's own state counts.
-        raise ghpr.Refused(f"the lead commands refuse {state.STATE_DIR_ENV} under a placement")
-    if opened is None:
-        raise ghpr.Refused(
-            "the lead commands read the placement's state only through its checked .git, "
-            "which this system cannot open that way"
-        )
     try:
-        session = Session.through(root, opened.git, options)
-        project = session.data.get("full_name")
-        if not (isinstance(project, str) and FULL_NAME.fullmatch(project)):
-            raise ghpr.Refused("the placement's state names no project; run `maity resume`")
+        session = _lead_session(root, opened, options)
+        project = session.data["full_name"]
         me = session.client.call("GET", "/me")
         if textsafe.get(me, "membership", "isolated") is not None:
             raise ghpr.Refused("an isolated member runs no lead command")

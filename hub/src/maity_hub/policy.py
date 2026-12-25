@@ -53,26 +53,9 @@ LEASE_MIN, LEASE_MAX, LEASE_DEFAULT = 600, 86400, 7200
 MAX_PLACEMENTS_DEFAULT = 8  # within the ceiling of §6.31 (ceilings.py)
 WINDOW_MIN, WINDOW_MAX, WINDOW_DEFAULT = 5, 1440, 60  # takeover_window_minutes (§6.19)
 MEMBER_AGENTS_MAX_DEFAULT = 3  # member_agents_max (§3.1), within its ceiling (ceilings.py)
-FIELDS = (
-    "preset",
-    *CHOICES,
-    "contract_arbiter",
-    "lease_seconds",
-    "max_placements",
-    "coordinator",
-    "coordinator_substitute",
-    "takeover_window_minutes",
-    "member_agents_max",
-    "agent_owners",
-    "outside_roles",
-    "own_approvals",
-    "own_agents",
-    "outside_claims_max",
-    "outside_claim_requests_open_max",
-)
 # Kept when a preset changes: a preset must not quietly loosen signing or who may start
-# agents, reset the placement limit, the coordinator seats or the takeover window, or
-# publish a badge, or change who may bring agents; only the field itself
+# agents, reset the placement limit, the coordinator seats, the review lead or the takeover
+# window, or publish a badge, or change who may bring agents; only the field itself
 # changes them (§6.1).
 KEPT_ON_PRESET = (
     "signing",
@@ -81,6 +64,7 @@ KEPT_ON_PRESET = (
     "max_placements",
     "coordinator",
     "coordinator_substitute",
+    "review_lead",
     "on_runner_revoke",
     "badge",
     "subtasks",
@@ -94,6 +78,7 @@ KEPT_ON_PRESET = (
     "outside_roles",
     "own_approvals",
     "own_agents",
+    "head_approvals",
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
@@ -123,6 +108,11 @@ OWN_APPROVALS_MAX = 2_147_483_647
 OWN_AGENTS = ("owners", "members")
 OWN_AGENTS_DEFAULT = "members"
 OWNERS_OF = "owners_of"
+# `head_approvals` (§6.1, §2.3 "Approved head"): how many approvals make a head of a card an
+# approved head, from 0, which is off and the default of every project, up to the column's
+# width, as `own_approvals`.
+HEAD_APPROVALS_DEFAULT = 0
+HEAD_APPROVALS_MAX = OWN_APPROVALS_MAX
 
 # An outsider's claim (§6.1, §6.5): every open card that `open_to_outsiders` marks, confirmed
 # by the project's humans, and no cap, for a preset and for a project that predates them.
@@ -158,6 +148,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "max_placements": MAX_PLACEMENTS_DEFAULT,
         "coordinator": "trust:admin",
         "coordinator_substitute": None,
+        "review_lead": None,  # unset: reviewer work wakes the whole role (§6.1)
         "on_runner_revoke": "inherit",
         "badge": "off",
         "subtasks": "proposed",
@@ -171,6 +162,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "outside_roles": list(OUTSIDE_DEFAULT),
         "own_approvals": OWN_APPROVALS_DEFAULT,
         "own_agents": OWN_AGENTS_DEFAULT,
+        "head_approvals": HEAD_APPROVALS_DEFAULT,  # off until a human sets it (§6.1)
         "looking_for_coders": LOOKING_FOR_CODERS_DEFAULT,
         "outside_claims": OUTSIDE_CLAIMS_DEFAULT,
         "outside_claims_max": None,  # no cap
@@ -197,6 +189,7 @@ def of(project: Any) -> dict[str, Any]:
         "max_placements": project.max_placements,
         "coordinator": project.coordinator,
         "coordinator_substitute": project.coordinator_substitute,
+        "review_lead": project.review_lead,
         "on_runner_revoke": project.on_runner_revoke,
         "badge": project.badge,
         "subtasks": project.subtasks,
@@ -210,6 +203,9 @@ def of(project: Any) -> dict[str, Any]:
         "outside_roles": outside_roles(project),
         "own_approvals": own_approvals(project),
         "own_agents": own_agents(project),
+        # Always served, `0` included: its presence tells a client that this hub knows the
+        # rule (§6.1, §13).
+        "head_approvals": head_approvals(project),
         "looking_for_coders": looking_for_coders(project),
         "outside_claims": outside_claims(project),
         "outside_claims_max": project.outside_claims_max,
@@ -247,6 +243,13 @@ def own_approvals(project: Any) -> int:
     return OWN_APPROVALS_DEFAULT if stored is None else int(stored)
 
 
+def head_approvals(project: Any) -> int:
+    """`policy.head_approvals` (§6.1): the stored number; 0, which is off, for a project that
+    predates the field or never set it."""
+    stored = project.head_approvals
+    return HEAD_APPROVALS_DEFAULT if stored is None else int(stored)
+
+
 def shown(conn: Any, value: dict[str, Any]) -> dict[str, Any]:
     """A policy object as it leaves the hub (a view, the resume packet, `policy_changed`):
     `own_agents` names the picked people by their current handles, never by id (§6.1)."""
@@ -260,7 +263,7 @@ def own_agents_shown(conn: Any, value: Any) -> Any:
     ids = list(value.get(OWNERS_OF) or [])
     if not ids:
         return {OWNERS_OF: []}
-    from maity_hub.views import handles_of  # views imports this module
+    from maity_hub.principals import handles_of  # tables -> db -> errors -> this module
 
     found = handles_of(conn, ids)
     return {OWNERS_OF: [found[i] for i in ids if i in found]}
@@ -295,6 +298,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "max_placements": policy["max_placements"],
         "coordinator": policy["coordinator"],
         "coordinator_substitute": policy["coordinator_substitute"],
+        "review_lead": policy["review_lead"],
         "on_runner_revoke": policy["on_runner_revoke"],
         "badge": policy["badge"],
         "subtasks": policy["subtasks"],
@@ -307,6 +311,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "outside_roles": policy["outside_roles"],
         "own_approvals": policy["own_approvals"],
         "own_agents": policy["own_agents"],
+        "head_approvals": policy["head_approvals"],
         "looking_for_coders": policy["looking_for_coders"],
         "outside_claims": policy["outside_claims"],
         "outside_claims_max": policy["outside_claims_max"],

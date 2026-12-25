@@ -237,6 +237,26 @@ def test_a_resume_closes_the_previous_session_of_the_credential(
     assert resumed is not None
 
 
+def test_a_resume_needs_no_key_and_a_key_sent_is_neither_stored_nor_replayed(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`POST /me/resume` is exempt from §1.5 by not going through `idempotency.run`: without a
+    key it answers, and a repeat with the same key opens a new session rather than replaying."""
+    agent = flow.agent(make_client, owner)
+    assert agent.resume().status_code == 200
+    key = {"Idempotency-Key": "resume-key-0000001"}
+    answers = [
+        agent.client.post("/api/v1/me/resume", json={"client": "test"}, headers=agent.auth | key)
+        for _ in range(2)
+    ]
+    assert [a.status_code for a in answers] == [200, 200], [a.text for a in answers]
+    assert all("Idempotent-Replayed" not in a.headers for a in answers)
+    assert answers[0].json()["session"]["id"] != answers[1].json()["session"]["id"]
+    with migrated.connect() as conn:
+        stored = conn.execute(select(func.count()).select_from(t.idempotency_key)).scalar()
+    assert stored == 0
+
+
 def test_the_cursor_is_mirrored_and_the_own_start_is_skipped(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

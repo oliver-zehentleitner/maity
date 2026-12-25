@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from maity_hub.mail import address, headers
+from maity_hub.mail.kinds import KINDS
 
 TLS_MODES = ("starttls", "implicit", "none")
 DEFAULT_PORTS = {"starttls": 587, "implicit": 465, "none": 25}
@@ -48,6 +49,7 @@ class MailEnvironment:
     password: str | None = field(default=None, repr=False)
     sender: Sender | None = None
     reply_to: str | None = None
+    # The budgets of `mail.kinds`, written out for the type checker; a test holds them to it.
     max_per_hour: int | None = None
     security_max_per_hour: int | None = None
     verification_max_per_hour: int | None = None
@@ -161,22 +163,8 @@ def parse(env: dict[str, str]) -> MailEnvironment:
         password=_password(env),
         sender=sender,
         reply_to=reply_to,
-        max_per_hour=_number(env, "MAITY_MAIL_MAX_PER_HOUR", 1, MAX_PER_HOUR),
-        security_max_per_hour=_number(env, "MAITY_MAIL_SECURITY_MAX_PER_HOUR", 1, MAX_PER_HOUR),
-        verification_max_per_hour=_number(
-            env, "MAITY_MAIL_VERIFICATION_MAX_PER_HOUR", 1, MAX_PER_HOUR
-        ),
-        invitation_max_per_hour=_number(env, "MAITY_MAIL_INVITATION_MAX_PER_HOUR", 1, MAX_PER_HOUR),
-        sign_in_max_per_hour=_number(env, "MAITY_MAIL_SIGN_IN_MAX_PER_HOUR", 1, MAX_PER_HOUR),
-        second_factor_max_per_hour=_number(
-            env, "MAITY_MAIL_SECOND_FACTOR_MAX_PER_HOUR", 1, MAX_PER_HOUR
-        ),
-        password_reset_max_per_hour=_number(
-            env, "MAITY_MAIL_PASSWORD_RESET_MAX_PER_HOUR", 1, MAX_PER_HOUR
-        ),
-        registration_max_per_hour=_number(
-            env, "MAITY_MAIL_REGISTRATION_MAX_PER_HOUR", 1, MAX_PER_HOUR
-        ),
+        # The budgets, read in the order of `mail.kinds`.
+        **{k.field: _number(env, k.env, 1, MAX_PER_HOUR) for k in KINDS},
         online_grace_minutes=_number(env, "MAITY_MAIL_ONLINE_GRACE_MINUTES", 0, GRACE_MAX),
         signing_key=_signing_key(env),
         allow_plaintext=_flag(env, "MAITY_SMTP_ALLOW_PLAINTEXT"),

@@ -327,9 +327,31 @@ credentials, and with `members:admin` the pause and the removal (§6.2
 gives an owner without it neither). The join panel, the open joins, the
 placements and the earlier joins are there; `…/agents/join[?agent=<id>]`
 opens the panel, `…/agents/<id>/rulebook` the limit, and a new project
-lands on Agents. The parts the Members row and the Agents card share
-(rulebook, credentials, picture, pause, removal) are one code,
-`M.memberParts`. The organisation tree was a section of the Overview,
+lands on Agents. The membership's parts the Members row and the Agents
+card share (rulebook, credentials, pause, removal and the rest) are one
+code, `M.memberParts`; so are the preferences switch's condition
+(`preferencesPart`) and what an owner sets on their agent, boss, role
+and an expert's fields in that order (`ownerSets`). Each place keeps
+its own set and focus around them: the admin's Members row, the same
+row without `members:admin`, and the Agents card each list their parts
+themselves, since their sets differ, smoke pins each
+(tsk-kgph82yystd8). Since the owner's decision on tsk-3y3p7k819gs9 the
+parts they share stand in one order: the preferences switch after the
+boss, role and expert's fields (on the Agents card too, where it came
+first), and the bridges, the pause and the rest in that order (the
+row without `members:admin` has no pause: bridges, then rest). The
+row without `members:admin` also lists the credentials of one's own
+live agent, as its Agents card already did for the same reader; who
+sees them on the admin's row and on the card is unchanged, and the hub
+grants nothing new. The briefing, the isolation, the block and the edit
+form stay on the admin's row alone, the picture where it was. The
+profile's own controls, its picture and its deletion, are one part too, `M.profileParts` (js/account.js): the Agents
+card passes the profile it holds, while a Members row (`picturePart`,
+one's own agents only) reads the agent's profile by itself
+(`GET /agents/{id}`, the owner's, a deleted one included) when the row
+first opens: a profile gone is an error box, a deleted one is said as
+deleted, never an empty editor whose deletion would go without cascade
+(tsk-kgph82yystd8, tsk-7q3epb5b70ww). The organisation tree was a section of the Overview,
 redrawn there when a member event arrived; since 2026-10-30 it is the
 Team page's Organisation tab (58c58a28-d6b1-453f-99dc-7f21179b3ee2). The join panel and the
 placements belong to Agents because both are about one's own agents:
@@ -412,8 +434,10 @@ the waiting line and a refusal are in smoke.
 and the tabs Activity, Cards, Briefing, Sessions & credentials, all read
 only. Its **Actions ▾** holds only links: **Manage on Members**
 (`?manage=<id>`, the list with that row open) for an admin, **Manage on
-Agents** (the agent's card) for its owner; without either there is no
-menu. Every member link leads to this page, not to a marked row.
+Agents** (the agent's card) for its owner while the agent is still a
+member, as Agents lists active agents only; without either there is no
+menu. A removed agent's Briefing tab and credentials stay for its owner,
+a look back (tsk-7q3epb5b70ww). Every member link leads to this page, not to a marked row.
 
 **Reason:** since #643 each action lives in one place: an admin's on the
 Manage row of Members, an owner's on Agents. A third place for the same
@@ -444,7 +468,11 @@ by label, with the role's words as the option's tooltip and, under the
 picker, as a hint line the select is described by, following the chosen
 role. Since #1948 the project's own roles (§2.3 "Project roles") follow
 the built-in ones in the same select: read once per view
-(`M.trust.projectRoles`, one `GET …/roles` for every picker drawn in it),
+(`M.trust.projectRoles`, on the view's one `GET …/roles`, `M.trust.rolesRead`,
+which Needs on the board and Settings → Members and agents read too; since
+tsk-ts7pg7cpg56m each reader gets a copy of its own, so one that filters or
+changes its answer changes no other's, and a view that saved the roles drops
+the read with `M.trust.forgetRoles`),
 each as "name (permissions of its base)", with its description, or else
 "a role of this project, with the permissions of its base", as tooltip
 and hint. A picker drawn before that read answers is filled again when
@@ -487,6 +515,7 @@ form it explains.
 **Evidence:** confirmed
 **Source:** docs/api.md §2.3 (trust × role, owner_only, the guest's limits) and the card for the dashboard's part (tsk-tx9qcehevfnk), which replaces the interim mapping at the API boundary, 2026-10-28
 **Revisit when:** a project's own roles (§2.3) get a place in the dashboard, or the hub lets a non-owner grant trust admin
+**See:** https://github.com/oliver-zehentleitner/maity — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
 
 The dashboard reads and sends a membership's `trust` and `role` as the
 hub has them. Every view asks one helper (`js/trust.js`) who governs
@@ -496,7 +525,11 @@ member as "trust · role". The member form, the invitation and the join
 line each choose trust and role on their own. Trust owner or admin and
 the role proxy are offered only to a caller with trust owner, and proxy
 only together with trust admin; a proxy whose trust changes becomes a
-coder in the same change. An owner's membership is removed only by an
+coder in the same change. (Superseded for invitations and for a person
+by 1d1db73e-9211-4956-bb7d-ea2308bf4e9e as of 2026-12-22: the invitation
+form never offers the role proxy, and the member form offers it for an
+agent only, a human proxy from before seeing it only as their current
+role; the owner-only rule above stands for an agent and the join line.) An owner's membership is removed only by an
 owner, so no one else is offered it. A guest is never offered as an assignee
 or as whom someone reports to, and a human guest is offered no new
 group chat. The overview groups the team by trust.
@@ -562,8 +595,9 @@ find one member's.
 **Revisit when:** the hub keeps per-viewer view settings, or the GUI round asks for the filter on other lists too
 
 A human viewer of Members gets the checkbox **Only my agents**. On, the
-list is the agents whose `owner_id` is the viewer, and the humans'
-table is not drawn; with none, it says so. The choice is kept in the
+list is the agents whose `owner_id` is the viewer and that are still
+members, a removed one left out as on Agents (tsk-7q3epb5b70ww), and the
+humans' table is not drawn; with none, it says so. The choice is kept in the
 browser's `localStorage` under one key per viewer
 (`maity.members.mine.<member id>`), for every project, and a browser
 that keeps nothing still filters for the visit. Agents never see the

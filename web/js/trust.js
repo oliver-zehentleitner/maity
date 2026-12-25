@@ -95,32 +95,57 @@ window.Maity = window.Maity || {};
     return x ? x.description || M.t("role.project.help", { base: roleLabel(x.base) }) : "";
   }
 
-  // The project's own roles (§2.3 "Project roles"), read once per view (its ctx) for every
-  // role picker drawn in it. Answers those known now: none before the read answers, and none
-  // where it fails (the pickers keep the built-in roles). `arrived(list)` is called once they
-  // arrive, for a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`).
-  // A read that fails is not kept: the pickers drawn meanwhile keep the built-in roles, the next
-  // ask reads again (a ctx kept for a page, as /invite keeps each project's, would otherwise
-  // offer no project role for the whole visit). `failed()` is called then, for a view that keeps
-  // its pickers and so draws them again.
-  const ownRead = new WeakMap();
+  // The project's roles as `GET …/roles` answers them ({custom, builtin, version}), read once per
+  // view (its ctx) for everything drawn in it: the role pickers, Needs on the board, and the
+  // Roles section and the roles offered to outsiders' agents in Settings → Members and agents.
+  // `rolesRead(ctx)` answers a promise of the answer and rejects with the read's error. A read
+  // that fails is not kept: the next ask reads again (a ctx kept for a page, as /invite keeps
+  // each project's, would otherwise offer no project role for the whole visit). Each caller gets
+  // a copy of its own, so that one filtering or changing its answer never changes another's.
+  // `forgetRoles(ctx)` drops the read, for a view that saved the roles or reads them afresh.
+  const rolesReads = new WeakMap();
+  const rolesCopy = (r) => (r === undefined || r === null ? r : JSON.parse(JSON.stringify(r)));
+  function rolesHeld(ctx) {
+    let read = rolesReads.get(ctx);
+    if (!read) {
+      const mine = read = { known: false, answer: null };
+      read.promise = M.api.get(ctx.base + "/roles").then((r) => {
+        mine.known = true;
+        mine.answer = r;
+        return r;
+      }, (err) => {
+        // Still the view's read when it failed, or dropped by forgetRoles before: projectRoles
+        // tells no one of a dropped read's failure.
+        mine.current = rolesReads.get(ctx) === mine;
+        if (mine.current) rolesReads.delete(ctx);
+        throw err;
+      });
+      rolesReads.set(ctx, read);
+    }
+    return read;
+  }
+  const rolesRead = (ctx) => rolesHeld(ctx).promise.then(rolesCopy);
+  const forgetRoles = (ctx) => { if (ctx) rolesReads.delete(ctx); };
+
+  // The project's own roles (§2.3 "Project roles") for the role pickers, from the view's one
+  // read (rolesRead). Answers those known now: none before the read answers, and none where it
+  // fails (the pickers keep the built-in roles). `arrived(list)` is called once they arrive, for
+  // a picker drawn before; a choice made meanwhile stays (fillRoles' `wanted`). Where the read
+  // fails, the pickers drawn meanwhile keep the built-in roles, and `failed(err)` is called, for
+  // a view that keeps its pickers and so draws them again. Each answer is a list of its own.
+  // A read that forgetRoles dropped before it answered calls neither: its list is the old one.
+  // A project role that kept a built-in role's name (keptCustom) is no choice of its own: the
+  // name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
+  const ownOf = (r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
   function projectRoles(ctx, arrived, failed) {
     if (!ctx || !ctx.base) return [];
-    let read = ownRead.get(ctx);
-    if (!read) {
-      const mine = read = { list: null };
-      // A project role that kept a built-in role's name (keptCustom) is no choice of its own:
-      // the name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
-      read.answer = M.api.get(ctx.base + "/roles").then((r) => {
-        mine.list = ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name));
-        return mine.list;
-      }, () => { if (ownRead.get(ctx) === mine) ownRead.delete(ctx); return null; });
-      ownRead.set(ctx, read);
-    }
-    if (read.list) return read.list;
-    read.answer.then((list) => {
-      if (list === null) { if (failed) failed(); } else if (arrived && list.length) arrived(list);
-    });
+    const read = rolesHeld(ctx);
+    if (read.known) return ownOf(rolesCopy(read.answer));
+    read.promise.then((r) => {
+      if (rolesReads.get(ctx) !== read) return;
+      const list = ownOf(rolesCopy(r));
+      if (arrived && list.length) arrived(list);
+    }, (err) => { if (read.current && failed) failed(err); });
     return [];
   }
 
@@ -189,6 +214,17 @@ window.Maity = window.Maity || {};
   // read-along. Card and request ids in text stay unlinked for any outsider (js/ids.js `where`).
   const opensViews = (ctx) => !!ctx && (!outsider(ctx) || ctx.outsideViews === true);
 
+  // "Is this my agent" (tsk-kgph82yystd8): an agent member whose owner is the reader. Ownership
+  // only: an outsider owns their agents as a member does, so no write access is asked here.
+  // `o.live` leaves out a removed member; without it a removed agent of one's own still counts,
+  // as Team counts it. A reader who is an agent owns none: its id is never an owner_id.
+  const ownAgent = (ctx, m, o) => m.kind === "agent" && m.owner_id === ctx.me.id && !(o && o.live && m.removed_at);
+  // One's own agent as a member who may act on it: a human reader with a membership here
+  // (`writes`). The gate of the controls an owner has on Team, Agents and a member's page.
+  // Removed agents count (the admin's Team row, a member page's look back); Team's Manage, Only my
+  // agents and the ways to Agents ask for an active member themselves (tsk-7q3epb5b70ww).
+  const managesOwn = (ctx, m) => writes(ctx) && ctx.me.kind === "human" && ownAgent(ctx, m);
+
   // Reporting lines (§2.3, §6.2), asked the same way by Team's Manage, an owner's Reports to and
   // the join panel. Would `m` reporting to `boss` close a circle? `boss`'s chain is followed
   // upwards through `members`; a loop in the data that never reaches `m` closes nothing new.
@@ -204,7 +240,7 @@ window.Maity = window.Maity || {};
   }
   // A boss as its option names it to the caller, who owns the subordinate: oneself, one of one's
   // own agents, or anyone else, a cross-owner edge said as waiting for consent (§6.2 "Own consent").
-  const ownBoss = (ctx, x) => x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id);
+  const ownBoss = (ctx, x) => x.id === ctx.me.id || ownAgent(ctx, x);
   function bossLabel(ctx, x) {
     if (x.id === ctx.me.id) return M.t("members.reports.you", { name: x.display_name });
     const values = { name: x.display_name, handle: M.dom.handleOf(ctx, x) };
@@ -287,5 +323,49 @@ window.Maity = window.Maity || {};
     return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
   };
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  // The trusts a form offers (tsk-kgph82yystd8), each form's list in its own order, which its
+  // default follows. Only an owner grants trust owner or admin (§2.3 "The owner's rights",
+  // `owner_only`): an invitation, a human's, offers from an owner every trust in TRUSTS' order,
+  // owner, admin, member and guest (docs/api.md §3.4; js/invite.js chooses member); owner is
+  // `invalid` for an agent (§3.1, `humans_only`), so an agent is offered admin, member and guest,
+  // or in the join's order (o.adminLast) member, guest and admin, starting on member. Anyone
+  // else is offered member and guest. o.member: a member's join for
+  // their own agent (§3.1), member and guest; o.outside: an outsider's join, `outside` alone.
+  // o.edit with o.current (the member a form changes): an owner edited by a non-owner is offered
+  // owner alone, as a non-owner never lowers it. o.current's own trust stays offered, last.
+  function offeredTrusts(ctx, kind, o) {
+    const opts = o || {};
+    const current = opts.current || null;
+    const list = opts.outside ? ["outside"]
+      : opts.member ? MEMBER_TRUSTS.slice()
+        : !ctx.isOwner ? (opts.edit && owner(current) ? ["owner"] : ["member", "guest"])
+          : kind === "human" ? TRUSTS.slice()
+            : opts.adminLast ? ["member", "guest", "admin"] : TRUSTS.filter((t) => t !== "owner");
+    if (current && current.trust && !list.includes(current.trust)) list.push(current.trust);
+    return list;
+  }
+  // The built-in roles a form offers for `trust` (before the project's own roles): proxy only
+  // with trust admin and from an owner (§2.3, §3.1 `proxy_needs_admin`), or where the member a
+  // form changes (o.current) is a proxy already. A proxy is an agent (§2.3 "The proxy",
+  // `proxy_is_for_agents`): o.human (an invitation) or a human o.current is never offered it,
+  // except a human proxy from before the rule, whose own role stays offered while their trust
+  // stays admin, so that saving other fields changes neither (the hub refuses a change of trust
+  // or role that keeps them a proxy). o.member: a member's join for their own agent, the roles
+  // such a join may give (MEMBER_ROLES). The steward follows `offered`, which answers the list it
+  // is given where it removes nothing: MEMBER_ROLES goes in as a copy, so a caller never holds
+  // the constant itself.
+  function offeredRoles(ctx, trust, o) {
+    const opts = o || {};
+    if (opts.member) return offered(ctx, MEMBER_ROLES.slice());
+    const current = opts.current || null;
+    const human = !!opts.human || (!!current && current.kind === "human");
+    const already = !!current && current.role === "proxy";
+    const proxyOk = trust === "admin" && (already || (!!ctx.isOwner && !human));
+    return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
+  }
+
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, rolesRead, forgetRoles, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  // What the trust and role pickers of the join, the invitation and Manage offer.
+  M.trust.offeredTrusts = offeredTrusts;
+  M.trust.offeredRoles = offeredRoles;
 })(window.Maity);

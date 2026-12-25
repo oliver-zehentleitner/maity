@@ -32,7 +32,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .asuser import SSH_UNREACHABLE, AsUser, Unreachable, shell_join
+from .asuser import SSH_UNREACHABLE, AsUser, Unreachable
 
 PREFIX = "maity_"
 CONF = 'set -g update-environment ""\nset -g remain-on-exit on\nset -g history-limit 5000\n'
@@ -223,11 +223,6 @@ def attach_words(socket: Path, name: str, as_user: AsUser) -> list[str]:
     agents' user's."""
     attach = ["tmux", "-S", str(socket), "attach", "-t", session_target(name)]
     return ["sudo", "-u", as_user.user, *attach] if as_user.user else attach
-
-
-def attach_hint(socket: Path, name: str, as_user: AsUser) -> str:
-    """`attach_words` as one line to paste, every word quoted (the `=` target too, for zsh)."""
-    return shell_join(attach_words(socket, name, as_user))
 
 
 def session_name(project: str, clone: str) -> str:
@@ -456,19 +451,3 @@ class Tmux:
     def submit(self, name: str) -> None:
         """Press Enter in the session's pane."""
         self._check(self._tmux("send-keys", "-t", pane_target(name), "Enter"))
-
-    def type_line(self, name: str, line: str) -> None:
-        """Type one line into the session's pane and press Enter."""
-        self.type_text(name, line)
-        self.submit(name)
-
-    def environment_of(self, name: str) -> dict[str, str]:
-        """The environment a session's processes get (for tests and `check`)."""
-        out = self._check(self._tmux("show-environment", "-t", session_target(name)))
-        server = self._check(self._tmux("show-environment", "-g"))
-        found: dict[str, str] = {}
-        for line in (server + out).splitlines():
-            if "=" in line and not line.startswith("-"):
-                key, _, value = line.partition("=")
-                found[key] = value
-        return found

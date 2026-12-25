@@ -45,6 +45,16 @@ window.Maity = window.Maity || {};
   const mockSouls = {};
   const mockSoulVersions = {};
   const mockSoul = (id) => mockSouls[id] || { agent_id: id, markdown: "", version: 0, by: null, confirmed_by: null, updated_at: null };
+  // §6.3 public notes, checked as hub public_note.text_problem.
+  // Under public_note_changes: confirm a PUT keeps its text in mockNotePending (no request filed here).
+  const mockNotes = {}, noteChanges = {}, mockNotePending = {};
+  const noteProblem = (s) => s == null ? "required" : typeof s !== "string" ? "string_type" : s === "" ? "empty"
+    : /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(s) ? "control_character" : [...s].length > 280 ? "too_long" : null;
+  const noteView = (a) => Object.assign({ text: null, by: null, updated_at: null }, mockNotes[a.id], { confirmed_by: null, visible: a.public_note_visible !== false,
+    changes: a.public_note_changes || "autonomous", pending: mockNotePending[a.id] || null, last_decision: null });
+  const noteOwnerFields = (a) => { const v = noteView(a); return { public_note: v.text, public_note_by: v.by,
+    public_note_confirmed_by: null, public_note_updated_at: v.updated_at, public_note_visible: v.visible,
+    public_note_pending: v.pending, public_note_changes: v.changes }; };
   let mockFactorOn = true; // §2.8.1: enrolled with TOTP until the page turns it off
   // The fixture hub's step-up (§2.8.4), only where a test sets window.MAITY_FIXTURE_STEP_UP: these
   // routes, the ones of tools/step-up-routes.json (tools/check.py keeps the two equal), refuse with
@@ -68,6 +78,7 @@ window.Maity = window.Maity || {};
     "PATCH /projects/{owner}/{slug}",
     "POST /projects/{owner}/{slug}/transfer",
     "POST /projects/{owner}/{slug}/repository/confirm",
+    "PUT /projects/{owner}/{slug}/forge/token",
     "POST /projects/{owner}/{slug}/joins",
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer",
     "POST /requests/{request_id}/answer",
@@ -257,7 +268,7 @@ window.Maity = window.Maity || {};
   // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
   const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
     "conversations", "credentials", "events", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
-    "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "repository",
+    "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "pulls", "repository",
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
   // one-segment path (/projects/maity/tasks) is refused as the hub refuses
@@ -899,8 +910,13 @@ window.Maity = window.Maity || {};
     if (data.member.kind === "human") data.member.timezone = fixtures()["notifications.json"].settings.email.timezone;
     // §5.1, §16.12: the window, upcoming or running, for every caller.
     data.maintenance = maintenanceView(false);
+    // §5.1 "First steps", as hub/first_steps.py `visible`: a project one is no member of now
+    // (left, removed, deleted) reads as null; the stored state keeps it.
+    const steps = data.member.first_steps;
+    const member = steps && steps.project && !data.projects.some((p) => p.id === steps.project)
+      ? Object.assign({}, data.member, { first_steps: Object.assign({}, steps, { project: null }) }) : data.member;
     // A renamed project: its directory stays, its slug is the project's now (§6.25).
-    return Object.assign({}, data, { projects: data.projects.map((p) => Object.assign({}, p, { slug: project(p.slug, "").slug })) });
+    return Object.assign({}, data, { member, projects: data.projects.map((p) => Object.assign({}, p, { slug: project(p.slug, "").slug })) });
   }
 
   function openFor(slug) {
@@ -1049,6 +1065,7 @@ window.Maity = window.Maity || {};
     const mine = me().projects.map((x) => [x, Object.assign({}, x)]);
     const renames = (nameChanges[p.id] || []).length;
     const repos = Object.assign({}, earlierRepos);
+    const token = Object.hasOwn(forgeTokens, slug) ? [forgeTokens[slug]] : null;
     const tasks = fixtures()[slug + "/tasks.json"];
     const cards = tasks ? tasks.items.length : 0;
     const ktw = ktwSet.has(p) ? [ktwSet.get(p)] : null;
@@ -1061,6 +1078,7 @@ window.Maity = window.Maity || {};
       if (nameChanges[p.id]) nameChanges[p.id].length = renames;
       Object.keys(earlierRepos).forEach((k) => { delete earlierRepos[k]; });
       Object.assign(earlierRepos, repos);
+      if (token) forgeTokens[slug] = token[0]; else delete forgeTokens[slug];
       if (tasks) tasks.items.length = cards;
       if (ktw) ktwSet.set(p, ktw[0]); else ktwSet.delete(p);
       throw err;
@@ -1103,6 +1121,11 @@ window.Maity = window.Maity || {};
   const attachmentBlobs = {};  // "<slug>/<attachment id>" -> object URL of the file uploaded in this tab
   const earlierRepos = {};  // "<slug> <url>" -> the repository and export it had, for a repository set again
   const webhooks = {};  // slug -> the forge webhook's secret and times (§17.4), fixture mode only
+  // slug -> a GitLab project's stored token as GET …/forge/token answers it (§17.4.1), the token itself
+  // never kept; a project without an entry starts from fixtures/<slug>/forge-token.json, else unconfigured.
+  const forgeTokens = {};
+  // The operator's read list (MAITY_FORGE_HOSTS, §16.14) as the fixture hub plays it: unset, the default.
+  const FORGE_HOSTS = [["gitlab.com", "gitlab"]];
   // The address a forge would deliver to: this page's origin, or a placeholder on file://.
   const hubOrigin = () => (window.location && window.location.origin && window.location.origin !== "null" ? window.location.origin : "https://<hub>");
   const avatarChanges = {};  // member id -> times of its last PUT or DELETE (§6.10: 10 per hour)
@@ -1142,9 +1165,32 @@ window.Maity = window.Maity || {};
   const GOVERNANCE = ["tasks:review", "tasks:test", "releases:write", "agents:propose", "ticker:post", "project:admin",
     "members:admin", "tasks:admin", "requests:answer", "events:admin", "credentials:admin"];
   const HUMAN_ONLY = ["project:admin", "members:admin", "events:admin", "credentials:admin"];
+  // GET …/roles `trusts` (§2.3), as scopes.trust_adds answers it, in the contract's scope order:
+  // what owner and admin add to a role's own scopes for a human (`adds`), for an agent (`agent`,
+  // null where only a human holds the trust; `limited` what it holds only within ᵃ) and for a
+  // proxy (`proxy_adds`, null where no proxy holds the trust). member and guest add nothing.
+  const TRUST_ADDS = [
+    {
+      name: "owner",
+      adds: ["project:admin", "members:admin", "tasks:review", "tasks:test", "tasks:admin", "releases:write", "requests:answer",
+        "events:admin", "ticker:post", "credentials:admin", "agents:propose"],
+      agent: null,
+      proxy_adds: null,
+    },
+    {
+      name: "admin",
+      adds: ["project:admin", "members:admin", "tasks:review", "tasks:test", "tasks:admin", "releases:write", "requests:answer",
+        "events:admin", "ticker:post", "credentials:admin", "agents:propose"],
+      agent: {
+        adds: ["members:admin", "tasks:review", "tasks:test", "tasks:admin", "releases:write", "requests:answer", "ticker:post", "agents:propose"],
+        limited: ["members:admin"],
+      },
+      proxy_adds: ["requests:answer"],
+    },
+  ];
   // The policy fields no agent changes in a project PATCH (routes/projects.py HUMANS_ONLY_POLICY).
   const PATCH_HUMANS_ONLY_POLICY = ["spawn_consent_by", "signing", "tag_authority", "on_runner_revoke", "spawn_requests", "merged_closes",
-    "max_placements", "member_agents", "member_agents_max", "agent_owners", "outside_roles", "own_approvals", "own_agents",
+    "max_placements", "member_agents", "member_agents_max", "agent_owners", "outside_roles", "own_approvals", "own_agents", "head_approvals",
     "looking_for_coders", "outside_claims", "outside_claims_max", "outside_claim_requests_open_max", "keep_the_why", "keep_the_why_defaults"];
   // A trust and a built-in role's scopes, as scopes._granted gives them (§2.3): a trust the hub does
   // not know, or a role that is no built-in one, gives none; a guest reads; trust outside holds the
@@ -1177,6 +1223,13 @@ window.Maity = window.Maity || {};
     forHumans(path);
     if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
   };
+  // GET …/forge/token (§17.4.1, forge_project_tokens.view): the stored token's facts, never the token;
+  // unconfigured, every field but `configured` null.
+  const TOKEN_NONE = { configured: false, url: null, set_at: null, set_by: null, expires_at: null, scopes: null, last_result: null };
+  function tokenView(slug) {
+    const stored = Object.hasOwn(forgeTokens, slug) ? forgeTokens[slug] : fixtures()[slug + "/forge-token.json"] || null;
+    return stored && stored.configured ? JSON.parse(JSON.stringify(stored)) : Object.assign({}, TOKEN_NONE);
+  }
   // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
   // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
   // (one the member list does not hold is taken as another owner's). The one check behind
@@ -2056,9 +2109,9 @@ window.Maity = window.Maity || {};
     const now = Date.now();
     while (selfRenames.length && now - selfRenames[0] >= 86400000) selfRenames.shift();
     if (selfRenames.length >= 3) fail(429, "rate_limited", "too many renames", path);
-    selfRenames.push(now);
     mm.aliases = aliases.filter((a) => a !== wanted).concat([mm.handle]);
     mm.handle = wanted;
+    return true;  // the caller counts the rename (`selfRenames`) once its request is stored
   }
   // A profile's handle and git identity as §6.3 and §6.24 check them.
   function agentFields(body, agent, list) {
@@ -2600,12 +2653,9 @@ window.Maity = window.Maity || {};
     if (!c) fail(404, "not_found", "Not found", path);
     return c;
   }
-  function crossProfile(id) {
-    return (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === id) || null;
-  }
   function crossPerson(id) {
     if (id === me().member.id) return { member_id: id, kind: "human", handle: me().member.handle, owner_id: null, projects: null };
-    const agent = crossProfile(id);
+    const agent = profileOf(id);
     if (!agent) return null;
     return { member_id: id, kind: "agent", handle: agent.handle, name: agent.name, owner_id: agent.owner_id,
       projects: (agent.memberships || []).map((m) => m.project).slice().sort() };
@@ -2639,12 +2689,12 @@ window.Maity = window.Maity || {};
     (Array.isArray(raw) ? raw : []).forEach((id) => { if (id !== owner && !ids.includes(id)) ids.push(id); });
     if (ids.some((id) => /^hum-/.test(id))) fail(400, "invalid", "agents only", path, { fields: { participants: "agents_only" } });
     ids.forEach((id) => {
-      const agent = crossProfile(id);
+      const agent = profileOf(id);
       if (!agent || agent.owner_id !== owner) fail(404, "not_found", "Not found", path);
     });
-    ids.forEach((id) => { if (crossProfile(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
+    ids.forEach((id) => { if (profileOf(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
     ids.forEach((id) => {
-      if (!(crossProfile(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
+      if (!(profileOf(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
     });
     if (minimum && ids.length < 2) fail(400, "invalid", "too few", path, { fields: { participants: "too_few" } });
     if (ids.length > room) fail(400, "invalid", "too many", path, { fields: { participants: "too_many" } });
@@ -2653,7 +2703,7 @@ window.Maity = window.Maity || {};
   // Some project the owner can create a group chat in already holds every agent.
   function crossShares(agentIds) {
     return me().projects.filter((p) => p.trust !== "guest" && p.state !== "archived").some((p) => agentIds.every((id) => {
-      const agent = crossProfile(id);
+      const agent = profileOf(id);
       return agent && (agent.memberships || []).some((m) => m.project === p.full_name);
     }));
   }
@@ -2708,19 +2758,76 @@ window.Maity = window.Maity || {};
       last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
     };
   }
-  function crossMentions(body, people, author) {
+  // §8.6, every text the fixture hub resolves read by the page's own scanner (js/mentions.js
+  // M.mentionCandidates, the hub's `candidates` and `code_ranges`, group words off), looked up
+  // when called: that file loads after this one. `offset` and `length` count code points, as
+  // the hub stores them.
+  function mentionCandidates(text) {
+    return M.mentionCandidates(text).map((c) => ({ at: c.at, offset: Array.from(text.slice(0, c.at)).length,
+      length: Array.from(text.slice(c.at, c.end)).length, handle: c.handle, owner: c.owner, instance: c.instance }));
+  }
+  // A member's earlier handles (§6.24), by its id and current handle: the caller's from me.json,
+  // an agent's from agents.json (none for an agent the caller does not own: never a human's),
+  // another human's from people.json, whose entries carry no id and are found by their handle
+  // as every other people.json lookup here finds them.
+  function aliasesOf(id, handle) {
+    if (!id) return [];
+    if (id === me().member.id) return me().member.aliases || [];
+    if (/^agt-/.test(id)) { const agent = profileOf(id); return (agent && agent.aliases) || []; }
+    const person = ((fixtures()["people.json"] || { items: [] }).items).find((x) => x.kind === "human" && ((x.id && x.id === id) || (handle && x.handle === handle)));
+    return (person && person.aliases) || [];
+  }
+  // The candidates resolved against `people` ({member_id, kind, handle, name, owner_id}), as the
+  // hub's `mentions.resolve` and `cross_chats._resolve` do: a short handle matches a member's
+  // handle or an earlier one, a global name an agent's handle or an earlier one after its owner's
+  // handle or an earlier one; an entry names the current handle and name. Several matches are
+  // refused (ambiguous_mention, with the names each could mean), unless exactly one is a human
+  // whose current handle it is, who comes first; an instance resolves when `known` (member id,
+  // instance id) says so, else that occurrence stays text; every occurrence is kept; the caps
+  // of 10 members and 50 occurrences.
+  function resolveMentions(text, people, known, path) {
+    const found = mentionCandidates(text);
+    const names = people.map((p) => [p.handle].concat(aliasesOf(p.member_id, p.handle)).filter(Boolean));
+    const owners = people.map((p) => {
+      if (p.kind !== "agent") return [];
+      const owner = String(p.name || "").split("/")[0];
+      return [owner].concat(aliasesOf(p.owner_id, owner));
+    });
+    const matches = (c) => people.filter((p, i) => names[i].includes(c.handle) && (c.owner === null || (p.kind === "agent" && owners[i].includes(c.owner))));
+    const picked = {};
+    const shared = {};
+    found.forEach((c) => {
+      const hits = matches(c);
+      const human = hits.filter((p) => p.kind === "human" && p.handle === c.handle);
+      const pick = hits.length <= 1 ? hits : human.length === 1 ? human : null;
+      const key = c.owner === null ? c.handle : c.owner + "/" + c.handle;
+      if (pick === null) shared[key] = hits.map((p) => (p.kind === "agent" ? p.name : p.handle)).sort();
+      else picked[key] = pick[0] || null;
+    });
+    if (Object.keys(shared).length) fail(400, "invalid", "a short handle names more than one member: use the global name", path, { fields: { body: "ambiguous_mention" }, mentions: shared });
     const out = [];
-    const seen = {};
-    const re = /(?:^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9])/g;
-    let found;
-    while ((found = re.exec(body))) {
-      const handle = found[1];
-      const person = people.find((p) => p.handle === handle && p.member_id !== author);
-      if (!person || seen[person.member_id]) continue;
-      seen[person.member_id] = true;
-      out.push({ member_id: person.member_id, handle, field: "body", offset: found.index + found[0].lastIndexOf("@"), length: handle.length + 1 });
-    }
+    found.forEach((c) => {
+      const p = picked[c.owner === null ? c.handle : c.owner + "/" + c.handle];
+      if (!p || (c.instance !== null && !known(p.member_id, c.instance))) return;
+      out.push({ member_id: p.member_id, handle: p.handle, name: p.kind === "agent" ? p.name || null : null, instance: c.instance, group: null,
+        field: "body", offset: c.offset, length: c.length });
+    });
+    if (new Set(out.map((x) => x.member_id)).size > 10 || out.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
     return out;
+  }
+  // An agent's instance in the given members lists, as the hub reads one for a mention: for a
+  // project text hub/src/maity_hub/mentions.py `_known_instances` over the project's memberships
+  // (instanceIn([members])), for a cross chat cross_chats.py's function of the same name over the
+  // agent's active memberships in every project (instanceIn(allMemberLists())). Live (not
+  // revoked), or replaced by a successor in the same membership (one whose `replaces` names it),
+  // whose mention pings that successor. Revoked and never replaced, or unknown: none.
+  const instanceIn = (lists) => (memberId, id) => lists.some((items) => (items || []).some((x) => {
+    const own = x.id === memberId ? x.instances || [] : [];
+    return own.some((i) => i.id === id && (!i.revoked_at || own.some((s) => s.replaces === id)));
+  }));
+  function allMemberLists() {
+    const all = fixtures();
+    return Object.keys(all).filter((k) => k.endsWith("/members.json")).map((k) => (all[k] || {}).items);
   }
   // §18.2 counts, overall and per project. Items from events carry seq,
   // those from account records record "acr-<n>"; a position is "a.b".
@@ -3004,6 +3111,11 @@ window.Maity = window.Maity || {};
     : mockFactorOn ? "totp" : signInSetting.second_factor.value === "email" ? "email" : null);
   const resetLinks ={ "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
+  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance; the dashboard's part
+  // of them comes later (tsk-0w4vqp95bmfr).
+  const SIGN_IN_PROVIDERS = {
+    github: { value: false, source: "default", label: "GitHub", available: false, missing: ["client", "switched_off"] },
+    gitlab: { value: false, source: "default", label: "GitLab", available: false, missing: ["client", "switched_off"] } };
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
@@ -3019,7 +3131,7 @@ window.Maity = window.Maity || {};
     if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
-      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing }));
+      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: SIGN_IN_PROVIDERS }));
   }
   const limitsSetting = {
     max_agents_per_human: { value: 100, source: "default" }, humans_at_limit: 0,
@@ -3132,16 +3244,16 @@ window.Maity = window.Maity || {};
   // What a running window does not refuse (§16.12, MAINTENANCE_OPEN in the hub's middleware),
   // the sign-in page's two reads included, as the lead decided on tsk-12hwmpykz2ht (hub: #1241);
   // GET /me is read only.
-  const MAINTENANCE_OPEN = /^\/(health|maintenance|admin\/maintenance(\/end|\/changes)?|auth\/(login|logout|session|methods|pages\/sign_in|email-link|email-code|second-factor\/(verify|email)))$/;
+  const MAINTENANCE_OPEN = /^\/(health|maintenance|admin\/maintenance(\/end|\/changes)?|auth\/(login|logout|session|methods|pages\/sign_in|email-link|email-code|second-factor\/(verify|email))|auth\/oauth\/(github|gitlab)\/(start|callback))$/;
 
   const PRESETS = {
     hierarchical: {
       claim_policy: "self-claim", done_authority: "reviewer", contract_arbiter: "trust:admin",
-      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200,
+      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200, max_placements: 8,
     },
     solo: {
       claim_policy: "self-claim", done_authority: "holder", contract_arbiter: null,
-      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200,
+      tag_authority: "human", steward_writes: "cards_only", lease_seconds: 7200, max_placements: 8,
     },
   };
 
@@ -3303,7 +3415,7 @@ window.Maity = window.Maity || {};
     // §2.6.1–2.6.3 in one tab: this tab makes the code, and a simulated
     // phone has entered it by the second read, so the approval can be seen.
     ["GET", /^\/auth\/methods$/, () => ({ password: true, device_code: signInSetting.device_code.value, email_link: signInView().email_link_available,
-      password_reset: signInView().password_reset_available, registration: false, terms: null })],
+      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: [] })],
     // §2.10 a forgotten password. The fixture's links: reset-plain (no second factor), reset-totp
     // (its code 123456, a recovery code ABCD-EFGH-JKMN), reset-email (the mail is the factor);
     // any other token is dead. A link is used once.
@@ -3340,6 +3452,8 @@ window.Maity = window.Maity || {};
       if (!view) fail(404, "not_found", "Not found", path);
       const no = (data.refusals || {})[m[1]];
       if (no) fail(no.status, no.code, no.message, path, no.details || {});
+      // One named before a proxy was an agent's role alone admits nobody, and stays (§2.3, §3.4).
+      if (view.role === "proxy") fail(403, "forbidden", "the role proxy is for agents only", path, { reason: "proxy_is_for_agents" });
       delete data.pages[m[1]];
       return { id: me().member.id, kind: "human", handle: me().member.handle, display_name: me().member.display_name, trust: view.trust, role: view.role };
     }],
@@ -3354,16 +3468,17 @@ window.Maity = window.Maity || {};
       const trust = trustIn(m[1]);
       if (!scopeIn(m[1], "members:admin")) fail(403, "forbidden", "members:admin", path, { scope: "members:admin" });
       const fields = {};
-      // §3.4: trust and role, proxy only with trust admin; owner, admin and proxy only from an owner.
+      // §3.4: trust and role, never the role proxy (an agent's, §2.3); owner and admin only from an owner.
       const wantTrust = body.trust || "member";
       const want = body.role || "coder";
       if (!["owner", "admin", "member", "guest"].includes(wantTrust)) fields.trust = "unknown";
       // A built-in role or one of the project's own (routes/invitations.py, §2.3).
       if (roleBaseIn(m[1], want, path) === null) fields.role = "unknown";
-      else if (want === "proxy" && wantTrust !== "admin") fields.role = "proxy_needs_admin";
+      // A proxy is an agent: refused before the issuer's trust is looked at, as the hub does.
+      else if (want === "proxy") fail(400, "invalid", "the role proxy is for agents only", path, { fields: { role: "proxy_is_for_agents" } });
       // The caller's trust, not a scope: only trust owner grants these (invitations.may_issue).
-      if ((["admin", "owner"].includes(wantTrust) || want === "proxy") && trust !== "owner") {
-        fail(403, "forbidden", "only an owner invites an owner, an admin or a proxy", path, { reason: "owner_only" });
+      if (["admin", "owner"].includes(wantTrust) && trust !== "owner") {
+        fail(403, "forbidden", "only an owner invites an owner or an admin", path, { reason: "owner_only" });
       }
       const ttl = body.ttl_seconds === undefined ? 86400 : body.ttl_seconds;
       if (!(ttl >= 60 && ttl <= 604800)) fields.ttl_seconds = "out_of_range";
@@ -3709,19 +3824,29 @@ window.Maity = window.Maity || {};
     // parts the body names apply; it is on while one part is. The note names
     // the parts set while on, both while off (what switching on would send).
     ["PATCH", /^\/me$/, (m, body, path) => {
-      const mm = me().member;
-      if (mm.kind !== "human") fail(403, "forbidden", "a human's own change", path, { reason: "humans_only" });
+      // A refusal changes nothing (§5.1), as the hub's one transaction: every field is checked
+      // and written on a copy, which `stored` takes only once the whole request has passed.
+      const stored = me().member;
+      if (stored.kind !== "human") fail(403, "forbidden", "a human's own change", path, { reason: "humans_only" });
+      const mm = JSON.parse(JSON.stringify(stored));
+      let starred = null;
       // §6.24: a rename gives the handle up as an alias; a handle alone is a whole request.
-      if ("handle" in body) {
-        renameSelf(mm, body.handle, path);
-        if (Object.keys(body).length === 1) return meView();
-      }
-      // The person's public page (§16.9): at most 280 characters, no control character.
+      const renamed = "handle" in body && renameSelf(mm, body.handle, path);
+      const done = () => {
+        Object.assign(stored, mm);
+        if (renamed) selfRenames.push(Date.now());
+        if ("interface_language" in body) fixtures()["auth-session.json"].member.interface_language = mm.interface_language;
+        if (starred) starredIds = starred;
+        return meView();
+      };
+      if ("handle" in body && Object.keys(body).length === 1) return done();
+      // The person's public page (§16.9): plain text as §1.7.1 has it, nothing kept (Cc, Cf,
+      // Cs, Co, Cn, Zl, Zp; with the u flag a lone surrogate is Cs, a pair is not), named
+      // before the length of at most 280 characters, counted in code points as the hub does.
       if ("public_bio" in body && body.public_bio) {
         const bio = String(body.public_bio);
-        if (bio.length > 280) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "too_long" } });
-        // eslint-disable-next-line no-control-regex
-        if (/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(bio)) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "control_character" } });
+        if (/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(bio)) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "control_character" } });
+        if ([...bio].length > 280) fail(400, "invalid", "the request does not validate", path, { fields: { public_bio: "too_long" } });
       }
       if ("public_profile" in body) mm.public_profile = !!body.public_profile;
       if ("public_presence" in body) mm.public_presence = !!body.public_presence;
@@ -3760,7 +3885,6 @@ window.Maity = window.Maity || {};
           fail(400, "invalid", "the request does not validate", path, { fields: { interface_language: "unknown_language" } });
         }
         mm.interface_language = chosen;
-        fixtures()["auth-session.json"].member.interface_language = chosen;
       }
       // §5.1 "Start tabs": always the whole list, projects of one's own, each once; null resets.
       if ("start_tabs" in body) {
@@ -3773,14 +3897,58 @@ window.Maity = window.Maity || {};
       }
       // §5.1 "Stars", as hub/stars.py `checked`: always the whole list; a hidden entry (a project
       // not public now) keeps its place, a membership is `member`, an unknown id `not_public`.
-      if ("starred" in body) starredIds = starredChecked(body.starred, path);
+      if ("starred" in body) starred = starredChecked(body.starred, path);
       // §5.1 "Experiment notice": only `true`; the first confirmation's time is kept.
       if ("experiment_notice_understood" in body) {
         if (body.experiment_notice_understood !== true) fail(400, "invalid", "the request does not validate", path, { fields: { experiment_notice_understood: "must_be_true" } });
         if (!mm.experiment_notice_understood_at) mm.experiment_notice_understood_at = nowIso();
       }
-      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood"];
-      if (Object.keys(body).length && Object.keys(body).every((k) => profileFields.includes(k))) return meView();
+      // §5.1 "First steps": merged key by key into the state (a fresh one when it is null), `null`
+      // resets it; the hub judges nothing, it checks only the values. A refusal changes nothing.
+      if ("first_steps" in body) {
+        const given = body.first_steps;
+        const STEPS = ["project", "repository", "agent", "card", "review"];
+        const invalid = (fields) => fail(400, "invalid", "the request does not validate", path, { fields });
+        if (given !== null && (typeof given !== "object" || Array.isArray(given))) invalid({ first_steps: "dict_type" });
+        const fields = {};
+        Object.keys(given || {}).forEach((k) => { if (!["project", "step", "skipped", "dismissed", "completed"].includes(k)) fields["first_steps." + k] = "extra_forbidden"; });
+        if (given && "step" in given && !STEPS.includes(given.step)) fields["first_steps.step"] = "unknown";
+        if (given && "skipped" in given) {
+          if (!Array.isArray(given.skipped)) fields["first_steps.skipped"] = "list_type";
+          else if (given.skipped.some((s) => !STEPS.includes(s))) fields["first_steps.skipped"] = "unknown";
+          else if (new Set(given.skipped).size !== given.skipped.length) fields["first_steps.skipped"] = "duplicate";
+        }
+        if (given && "project" in given && given.project !== null) {
+          if (typeof given.project !== "string") fields["first_steps.project"] = "string_type";
+          else if (!me().projects.some((p) => p.id === given.project)) fields["first_steps.project"] = "not_a_member";
+        }
+        ["dismissed", "completed"].forEach((k) => { if (given && k in given && typeof given[k] !== "boolean") fields["first_steps." + k] = "bool_type"; });
+        if (Object.keys(fields).length) invalid(fields);
+        if (given === null) mm.first_steps = null;
+        else {
+          const now = nowIso();
+          const state = Object.assign({ project: null, step: "project", skipped: [], dismissed_at: null, completed_at: null }, mm.first_steps || {});
+          // A stored project this write keeps, checked against the memberships (`written`).
+          if ("project" in given || !me().projects.some((p) => p.id === state.project)) state.project = given.project || null;
+          if ("step" in given) state.step = given.step;
+          if ("skipped" in given) state.skipped = given.skipped.slice();
+          if ("dismissed" in given) state.dismissed_at = given.dismissed ? state.dismissed_at || now : null;
+          if ("completed" in given) state.completed_at = given.completed ? state.completed_at || now : null;
+          mm.first_steps = { project: state.project, step: state.step, skipped: state.skipped, dismissed_at: state.dismissed_at, completed_at: state.completed_at, updated_at: now };
+        }
+      }
+      // §5.1 "Seen release", as hub/seen_release.py `checked`: a release version replaces the
+      // stored one, `null` clears it; the hub orders nothing. A refusal changes nothing.
+      if ("seen_release" in body) {
+        const given = body.seen_release;
+        const refuse = (code) => fail(400, "invalid", "the request does not validate", path, { fields: { seen_release: code } });
+        if (given !== null && typeof given !== "string") refuse("string_type");
+        if (given !== null && [...given].length > 64) refuse("too_long");  // code points, as Python's len
+        if (given !== null && !/^[0-9]+\.[0-9]+\.[0-9]+(?:(?:a|b|rc)[0-9]+|[-+][0-9A-Za-z.+-]+)?$/.test(given)) refuse("format");
+        mm.seen_release = given;
+      }
+      const profileFields = ["public_profile", "public_presence", "public_stats", "public_agents", "public_bio", "website", "social", "links_visible", "handle", "interface_language", "start_tabs", "starred", "experiment_notice_understood", "first_steps", "seen_release"];
+      if (Object.keys(body).length && Object.keys(body).every((k) => profileFields.includes(k))) return done();
       const fields = {};
       const MEAT = ["meat_proxy", "meat_proxy_lead", "meat_proxy_hands"];
       if (!MEAT.some((k) => k in body && body[k] !== null)) fields.meat_proxy = "required";
@@ -3794,7 +3962,7 @@ window.Maity = window.Maity || {};
       mm.meat_proxy_note = ["This person says: I am a meat proxy."]
         .concat(parts[0] ? ["Lead me step by step rather than expecting me to explain."] : [])
         .concat(parts[1] ? ["When you need a human's hands, come to me first."] : []).join(" ");
-      return meView();
+      return done();
     }],
     // §6.26 Organisations: humans only; a caller who is not a member gets not_found,
     // one whose role does not allow the call forbidden (org_role).
@@ -4053,7 +4221,15 @@ window.Maity = window.Maity || {};
       const inProject = query && query.get("allowed_in");
       if (inProject !== null && inProject !== undefined && !/^[^/]+\/[^/]+$/.test(inProject)) fail(400, "invalid", "allowed_in is a project's full name", path, { fields: { allowed_in: "format" } });
       return Object.assign({}, fixtures()["agents.json"], { items: fixtures()["agents.json"].items.filter((a) => !a.deleted_at && a.owner_id === me().member.id
-        && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))) });
+        && (!inProject || !a.allowed_projects || a.allowed_projects.includes(inProject))).map((a) => Object.assign({}, a, noteOwnerFields(a))) });
+    }],
+    // §6.3: one profile, for its owner (a human: an agent's credential is refused, hub deps.py
+    // human_caller); a deleted one answers with deleted_at, anyone else's not_found.
+    ["GET", /^\/agents\/([^/]+)$/, (m, body, path) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "this endpoint is for humans", path);
+      const agent = (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === m[1]);
+      if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
+      return Object.assign({ deleted_at: null }, agent, noteOwnerFields(agent));
     }],
     // §6.3: a human's new profile; its handle unique among the owner's profiles.
     ["POST", /^\/agents$/, (m, body, path) => {
@@ -4066,13 +4242,18 @@ window.Maity = window.Maity || {};
       const agent = { id: localId("agt"), handle: body.handle, name: me().member.handle + "/" + body.handle, display_name: String(body.display_name).trim(),
         owner_id: me().member.id, git_identity: body.git_identity || null, memberships: [], aliases: [], created_at: nowIso() };
       list.push(agent);
-      return agent;
+      return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     // §6.3, §6.24: the owner changes its name, git identity or handle; an old handle stays an alias.
     ["PATCH", /^\/agents\/([^/]+)$/, (m, body, path) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "only the owner of an agent profile changes it, as a human", path, { reason: "humans_only" });
       const list = fixtures()["agents.json"].items;
       const agent = list.find((a) => a.id === m[1] && !a.deleted_at);
       if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
+      const pv = body.public_note_visible, noteBad = "public_note_visible" in body && typeof pv !== "boolean"
+        ? { public_note_visible: pv === null ? "required" : "bool_type" } : "public_note" in body && body.public_note !== null ? { public_note: "agent_writes" }
+        : "public_note_changes" in body && !["autonomous", "confirm"].includes(body.public_note_changes) ? { public_note_changes: "unknown" } : null;
+      if (noteBad) fail(400, "invalid", "the request does not validate", path, { fields: noteBad });
       const fields = agentFields(body, agent, list);
       if ("display_name" in body && !String(body.display_name || "").trim()) fields.display_name = "string_too_short";
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
@@ -4099,15 +4280,39 @@ window.Maity = window.Maity || {};
         if (names !== null && (!Array.isArray(names) || names.some((x) => !/^[a-z0-9][a-z0-9-]{1,30}\/[a-z0-9][a-z0-9-]{1,62}$/.test(x)))) fail(400, "invalid", "a name is <owner>/<slug>", path, { fields: { allowed_projects: "format" } });
         agent.allowed_projects = names;
       }
-      return agent;
+      if ("public_note_visible" in body) agent.public_note_visible = body.public_note_visible;
+      if ("public_note_changes" in body) agent.public_note_changes = body.public_note_changes;
+      if ("public_note" in body) { delete mockNotes[agent.id]; delete mockNotePending[agent.id]; }
+      return Object.assign({}, agent, noteOwnerFields(agent));
     }],
+    ...["GET", "PUT", "DELETE"].map((verb) => [verb, /^\/me\/public-note$/, (m, body, path) => {
+      const { id, handle, kind, instance = null } = me().member, problem = verb === "PUT" && noteProblem(body.text), ps = me().projects || [];
+      if (kind !== "agent") fail(403, "forbidden", "agents only", path, { reason: "agents_only" });
+      if (problem) fail(400, "invalid", "the request does not validate", path, { fields: { text: problem } });
+      if (verb !== "GET") {
+        const now = Date.now(), recent = (noteChanges[id] || []).filter((t) => now - t < 3600000);
+        if (recent.length >= 10) fail(429, "rate_limited", "10 an hour", path);
+        noteChanges[id] = recent.concat(now);
+        const self = fixtures()["agents.json"].items.find((a) => a.id === id) || {}, same = (mockNotes[id] || {}).text === body.text;
+        if (verb === "PUT" && self.public_note_changes === "confirm") {
+          // equal to the live text or to the one that waits: nothing changes, as in the hub
+          if (!same && (mockNotePending[id] || {}).text !== body.text) mockNotePending[id] = { text: body.text, request_id: null, at: nowIso() };
+        } else {
+          delete mockNotePending[id];
+          if (verb === "DELETE") delete mockNotes[id];
+          else if (!same) mockNotes[id] = { text: body.text, updated_at: nowIso(),
+            by: { kind, id, handle, member_id: id, instance, project: ps.length === 1 ? ps[0].full_name : null, session_id: null } };
+        }
+      }
+      return noteView(fixtures()["agents.json"].items.find((a) => a.id === id) || { id });
+    }]),
     // §6.3: the owner deletes a profile. In use (an active membership) only with
     // ?cascade=true, which ends every membership as DELETE …/members/{id} does;
     // then a tombstone with deleted_at, no avatar, no memberships. Again: 200 as it is.
     ["DELETE", /^\/agents\/([^/]+)$/, (m, body, path, query) => {
       const agent = (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === m[1]);
       if (!agent || agent.owner_id !== me().member.id || me().member.kind !== "human") fail(404, "not_found", "Not found", path);
-      if (agent.deleted_at) return agent;
+      if (agent.deleted_at) return Object.assign({}, agent, noteOwnerFields(agent));
       const memberships = (agent.memberships || []).map((x) => {
         const key = fixtureSlugs().find((k) => fullOf(k) === x.project);
         return { key, project: x.project, member_id: agent.id, trust: x.trust, role: x.role };
@@ -4130,7 +4335,9 @@ window.Maity = window.Maity || {};
         list.removed = (list.removed || []).concat(Object.assign({}, target, { removed_at: at }));
       });
       Object.assign(agent, { deleted_at: at, memberships: [], avatar_url: null, avatar_source: null, avatar_motif: null });
-      return agent;
+      delete mockNotes[agent.id]; // a tombstone keeps no note and no text that waits, as hub delete_profile
+      delete mockNotePending[agent.id];
+      return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     // §16.8 A report by whoever is signed in: a target of the four types, one of the six reasons, a
     // text of at most 2 KiB; 3 per target per account for good (`rate_limited`, no Retry-After). Read
@@ -4205,7 +4412,7 @@ window.Maity = window.Maity || {};
         if (["humans_at_limit", "humans_at_instance_limit", "humans_at_org_limit", "owners_at_project_limit", "names_at_alias_limit", "attachment_storage_used"].includes(k)) fields[k] = "read_only";
         else if (!(k in defaults)) fields[k] = "extra_forbidden";
         else if (limitsSetting[k].source === "env") fields[k] = "set_by_environment";
-        else if (!(v === null || (v === "unlimited" && k !== "max_aliases") || (Number.isInteger(v) && v >= low && v <= high))) fields[k] = "invalid";
+        else if (!(v === null || (v === "unlimited" && k !== "max_aliases") || (Number.isInteger(v) && v >= low && v <= high))) fields[k] = "out_of_range";
       });
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
       Object.entries(body).forEach(([k, v]) => {
@@ -5229,6 +5436,8 @@ window.Maity = window.Maity || {};
           p.repository.required_check = check;
         }
         if (!same && "keep_the_why_export" in p) p.keep_the_why_export = back ? back.export : null;
+        // §17.4.1: a GitLab token is bound to the URL it was checked for; another URL, or none, removes it.
+        if (!same) forgeTokens[m[1]] = null;
         // The repository first set: the setup cards chosen at creation (§6.21).
         if (url && p.setup.cards === null && p.state !== "archived") makeSetupCards(m[1], p.setup, me().member.id, url);
       }
@@ -5310,6 +5519,10 @@ window.Maity = window.Maity || {};
           const kept = typeof (p.policy || {}).own_agents === "object" ? p.policy.own_agents.owners_of || [] : [];
           const humans = file(m[1], "members.json", path).items.filter((x) => x.kind === "human").map((x) => x.handle);
           if (list && list.some((x) => !kept.includes(x) && !humans.includes(x))) fail(400, "invalid", "a picked handle is no member", path, { fields: { own_agents: "not_a_member" } });
+        }
+        // §6.1 head_approvals: 0 (off) to 2147483647, never null, as the hub answers it.
+        if ("head_approvals" in body.policy && !(Number.isInteger(body.policy.head_approvals) && body.policy.head_approvals >= 0 && body.policy.head_approvals <= 2147483647)) {
+          fail(400, "invalid", "head_approvals is 0 to 2147483647", path, { fields: { head_approvals: "out_of_range" } });
         }
         // §6.1 looking_for_coders, outside_claims (agent and direct a human owner's alone) and
         // outside_claims_max (null or 1 to 2147483647), as the hub answers them.
@@ -6045,29 +6258,9 @@ window.Maity = window.Maity || {};
       else if (body.review !== undefined && body.review !== null) errors.review = "not_allowed";
       if (Object.keys(errors).length) fail(400, "invalid", "invalid fields", path, { fields: errors });
       const text = String(body.body);
-      const code = M.mentionCode ? M.mentionCode(text) : [];
-      const mentions = [];
-      // §8.6: a short handle or a global name (owner/handle) as one
-      // candidate; a human comes first; a short handle two agents share is
-      // refused with the long forms it could mean.
-      const re = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?)(?![A-Za-z0-9_])/g;
-      const ambiguous = {};
-      for (let x = re.exec(text); x; x = re.exec(text)) {
-        const at = x.index + x[1].length;
-        if (body.type === "chat" || code.some(([a, b]) => at >= a && at < b)) continue;
-        const long = x[2].includes("/");
-        let hits = members.filter((mm) => (long ? mm.name === x[2] : mm.handle === x[2]));
-        if (!long && hits.length > 1) {
-          const human = hits.filter((mm) => mm.kind === "human");
-          if (human.length) hits = human;
-          else { ambiguous[x[2]] = hits.map((mm) => mm.name).sort(); continue; }
-        }
-        if (hits.length !== 1 || ["all", "here", "everyone", "owner"].includes(x[2])) continue;
-        mentions.push({ member_id: hits[0].id, handle: hits[0].handle, name: hits[0].name || null, instance: null, field: "body",
-          offset: Array.from(text.slice(0, at)).length, length: Array.from(x[2]).length + 1 });
-      }
-      if (Object.keys(ambiguous).length) fail(400, "invalid", "a short handle is two agents here", path, { fields: { body: "ambiguous_mention" }, mentions: ambiguous });
-      if (new Set(mentions.map((x) => x.member_id)).size > 10 || mentions.length > 50) fail(400, "invalid", "too many mentions", path, { fields: { body: "too_many_mentions" } });
+      // §8.6 as the hub resolves a project text (resolveMentions); a chat's are not resolved here.
+      const people = members.map((mm) => ({ member_id: mm.id, kind: mm.kind, handle: mm.handle, name: mm.name, owner_id: mm.owner_id }));
+      const mentions = body.type === "chat" ? [] : resolveMentions(text, people, instanceIn([members]), path);
       const log = eventsOf(m[1]);
       const seq = nextLogSeq(log);
       const files = bindAttachments(m[1], body.attachments, seq, path);
@@ -6845,7 +7038,12 @@ window.Maity = window.Maity || {};
       // kept that name (§2.3 "Marketing").
       const newBase = "role" in body ? roleBaseIn(m[1], body.role, path) : null;
       if ("role" in body && newBase === null) errors.role = "unknown";
-      if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy" && newTrust !== "admin") errors.role = "proxy_needs_admin";
+      // A proxy is an agent: a change naming trust or role on a human gives another role, a
+      // human proxy from before the rule included (validate_assignment, §2.3, §6.2).
+      if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy") {
+        if (target.kind !== "agent") errors.role = "proxy_is_for_agents";
+        else if (newTrust !== "admin") errors.role = "proxy_needs_admin";
+      }
       // By trust, not a scope (members._require_owner_for_change).
       if (who.member.kind === "human" && trustIn(m[1]) !== "owner" && ("trust" in body || "role" in body)
         && ((["owner", "admin"].includes(newTrust) && newTrust !== target.trust) || (newRole === "proxy" && target.role !== "proxy") || (target.trust === "owner" && newTrust !== "owner"))) {
@@ -7023,7 +7221,7 @@ window.Maity = window.Maity || {};
     // A fixture join with expires_in_seconds expires that long after the
     // fixtures were first read, so an open one stays open.
     // §2.3 "Project roles": the project's own roles, read by every member.
-    ["GET", /^\/projects\/([^/]+)\/roles$/, (m, body, path) => ({ builtin: BUILTIN_ROLES.map((r) => ({ ...r, scopes: r.scopes.slice() })), custom: (project(m[1], path).roles || []).slice(), version: project(m[1], path).roles_version || 0 })],
+    ["GET", /^\/projects\/([^/]+)\/roles$/, (m, body, path) => ({ builtin: BUILTIN_ROLES.map((r) => ({ ...r, scopes: r.scopes.slice() })), trusts: JSON.parse(JSON.stringify(TRUST_ADDS)), custom:(project(m[1], path).roles || []).slice(), version: project(m[1], path).roles_version || 0 })],
     // PUT …/roles (§2.3): the whole list, by a human with project:admin, checked as
     // project_roles.parse and routes/roles.py check it: the list, each entry's fields, a role in
     // policy.outside_roles on a base an outsider may hold. A removal is refused while a membership
@@ -7333,6 +7531,62 @@ window.Maity = window.Maity || {};
       webhooks[m[1]] = {};
       return null;
     }],
+    // §17.4.1: a GitLab project's token (routes/forge_token.py). GET: HumanCaller, then project:admin.
+    ["GET", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      webhookAdmin(m[1], path);
+      return tokenView(m[1]);
+    }],
+    // PUT: HumanCaller; the token's form (TokenIn, then printable ASCII without spaces); the namespace
+    // owner, an organisation's owner for its project; the step-up (before this handler, STEP_UP_ROUTES);
+    // the URL the owner saw; a GitLab project on the read list; then GitLab's answer. Nothing is kept on
+    // a refusal. The fixture hub has an instance key. GitLab is played by the token's text: one naming
+    // "down" is not answered, "refused" refused, "guest" a Guest's, "broad" one with api beside read_api,
+    // "group" a group token; any other is a project access token of this project, read_api, Reporter.
+    ["PUT", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      forHumans(path);
+      const fields = {};
+      if (typeof body.token !== "string") fields.token = "missing";
+      else if (!body.token.length || body.token.length > 255) fields.token = body.token.length ? "string_too_long" : "string_too_short";
+      if (typeof body.url !== "string") fields.url = "missing";
+      else if (!body.url.length) fields.url = "string_too_short";
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      if (![...body.token].every((c) => c >= "!" && c <= "~")) fail(400, "invalid", "the token is printable ASCII without spaces", path, { fields: { token: "malformed" } });
+      const p = project(m[1], path);
+      const from = p.owner && orgsData().items.find((o) => o.id === p.owner.id);
+      if (from) {
+        if (orgRole(from) !== "owner") fail(403, "forbidden", "the role in the organisation does not allow this", path, { reason: "org_role" });
+      } else if (!p.owner || p.owner.id !== me().member.id) {
+        fail(403, "forbidden", "only the project's namespace owner sets its GitLab token", path);
+      }
+      const repo = p.repository;
+      if (!repo || body.url !== repo.url) fail(409, "conflict", "the project's repository is not the one the token was checked for", path, { reason: "repository_changed", url: repo ? repo.url : null });
+      const host = repo.url.split("://")[1].split("/")[0];
+      if (!FORGE_HOSTS.some(([h, k]) => h === host && k === "gitlab")) {
+        fail(409, "probe_not_configured", "the probe is not configured", path, { reason: repo.forge === "gitlab" ? "host_not_listed" : "forge_not_gitlab" });
+      }
+      const t = body.token;
+      if (t.includes("down")) fail(503, "forge_unavailable", "GitLab did not answer", path);
+      if (t.includes("group")) fail(400, "invalid", "not a project access token of this project", path, { fields: { token: "not_a_project_token" } });
+      if (t.includes("refused")) fail(400, "invalid", "GitLab refused the token", path, { fields: { token: "rejected" } });
+      if (t.includes("broad")) fail(400, "invalid", "the token may have the scope read_api alone", path, { fields: { token: "too_broad" } });
+      if (t.includes("guest")) fail(400, "invalid", "the token's role in the project is below Reporter", path, { fields: { token: "rejected" }, role: "guest" });
+      // GitLab's expiry date of a new project access token, a day: 30 days on from today here.
+      const expires = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      forgeTokens[m[1]] = { configured: true, url: repo.url, set_at: nowIso(), set_by: { id: me().member.id, handle: me().member.handle },
+        expires_at: expires, scopes: ["read_api"], last_result: "ok" };
+      return tokenView(m[1]);
+    }],
+    // DELETE: the namespace owner, or any human with project:admin; no step-up. With none stored,
+    // the unconfigured shape.
+    ["DELETE", /^\/projects\/([^/]+)\/forge\/token$/, (m, body, path) => {
+      forHumans(path);
+      const p = project(m[1], path);
+      const from = p.owner && orgsData().items.find((o) => o.id === p.owner.id);
+      const owner = from ? orgRole(from) === "owner" : !!p.owner && p.owner.id === me().member.id;
+      if (!owner && !scopeIn(m[1], "project:admin")) fail(403, "forbidden", "project:admin needed", path, { scope: "project:admin" });
+      forgeTokens[m[1]] = null;
+      return tokenView(m[1]);
+    }],
     // §9.3: the direct conversations and the group chats, in the four bands,
     // newest activity first inside each; with observed=true also the group
     // chats read along as an agent's owner. The cursor carries the band.
@@ -7455,7 +7709,7 @@ window.Maity = window.Maity || {};
       const seq = chat.items.reduce((n, row) => Math.max(n, row.seq), 0) + 1;
       const people = chat.participants.map((p) => crossPerson(p.member_id)).filter(Boolean);
       const row = { id: localId("xmsg"), seq, from: me().member.id, body: text, sent_at: nowIso(),
-        mentions: crossMentions(text, people, me().member.id), from_instance: null, redacted: false, redaction: null };
+        mentions: resolveMentions(text, people, instanceIn(allMemberLists()), path), from_instance: null, redacted: false, redaction: null };
       chat.items.push(row);
       chat.read[me().member.id] = seq;
       return crossMessage(chat, row);

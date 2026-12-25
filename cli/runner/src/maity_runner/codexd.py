@@ -15,10 +15,6 @@ from maity.runner.codexd import CHECK_TIMEOUT as CHECK_TIMEOUT
 from maity.runner.codexd import DEADLINE as DEADLINE
 from maity.runner.codexd import QUIET as QUIET
 from maity.runner.codexd import STOP as STOP
-from maity.runner.codexd import STOP_TIMEOUT as STOP_TIMEOUT
-from maity.runner.codexd import UPDATER_ARGV as UPDATER_ARGV
-from maity.runner.codexd import UPDATER_DIR as UPDATER_DIR
-from maity.runner.codexd import UPDATER_PID as UPDATER_PID
 from maity.runner.codexd import UPDATER_TOKENS as UPDATER_TOKENS
 from maity.runner.codexd import UPDATER_WAIT as UPDATER_WAIT
 from maity.runner.codexd import _as_given as _as_given

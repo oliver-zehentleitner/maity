@@ -23,6 +23,7 @@ from maity_hub.notifications import listing
 from maity_hub.routes import notifications as routes
 from tests import flow
 from tests.conftest import ClientFactory
+from tests.statements import counts
 from tests.test_notifications import N, bell
 
 
@@ -380,7 +381,9 @@ def test_a_poll_costs_the_same_however_many_messages_are_not_the_human_s(
     few, few_got = poll()
     add(18000)
     many, many_got = poll()
-    assert [s for s, _ in many] == [s for s, _ in few]
+    # Without a `PRAGMA`: SQLite's `query_only` comes and goes with the pooled connection the
+    # bell's read snapshot gets (`tests/statements.py`), not with the messages.
+    assert [s for s, _ in many if counts(s)] == [s for s, _ in few if counts(s)]
     assert many_got["items"] == few_got["items"] and many_got["counts"] == few_got["counts"]
     assert few_got["counts"]["mention"] == 1 and few_got["counts"]["chat"] >= 1
     if migrated.dialect.name != "postgresql":

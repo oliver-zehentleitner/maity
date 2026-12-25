@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge_tokens, forge_webhook, rekey, secretbox
+from maity_hub import clock, forge_project_tokens, forge_tokens, forge_webhook, rekey, secretbox
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, second_factor
@@ -38,6 +38,7 @@ WRONG = bytes(32)
 TOTP = b"totp-secret-twenty-b"
 TOKEN = b"ghp_the-forge-token"
 HOOK = b"the-webhook-secret"
+PROJECT_TOKEN = b"glpat-the-project-token"
 PASSWORD = b"the smtp password"
 SOURCE = "198.51.100.7"
 
@@ -48,6 +49,7 @@ TOUCHED = (
     t.second_factor,
     t.forge_token,
     t.forge_webhook,
+    t.forge_project_token,
     t.instance_secret,
     t.recovery_code,
     t.known_source,
@@ -136,6 +138,21 @@ def _seed(
                 created_at=now,
             )
         )
+        conn.execute(
+            insert(t.forge_project_token).values(
+                project_id=project_id,
+                url="https://gitlab.example/acme/widget",
+                token_sealed=secretbox.seal(
+                    key, forge_project_tokens.field(project_id), PROJECT_TOKEN
+                ),
+                set_by=owner.id,
+                set_at=now,
+                generation="a" * 32,
+                checked_at=now,
+                scopes=["read_api"],
+                last_result="ok",
+            )
+        )
         store.put_sealed(
             conn,
             mail_settings.PASSWORD_SECRET,
@@ -209,6 +226,7 @@ def test_a_rotation_reseals_every_kind_and_deletes_what_it_cannot_rekey(
         "second-factor secrets": 1,
         "pending second-factor secrets": 1,
         "forge tokens": 1,
+        "GitLab project tokens": 1,
         "forge webhook secrets": 1,
         "stored SMTP password": 1,
     }
@@ -279,11 +297,13 @@ def test_a_dry_run_counts_and_writes_nothing(make_client: ClientFactory, migrate
     assert all((c.done, c.old) == (1, 1) for c in report.sealed.values())
     assert report.deleted["address locks"].done == 2
     assert report.deleted["known sources"].done == sources
-    assert report.left == 7 + sources  # the sealed values and the fingerprints
+    sealed = len(rekey.SEALED_KINDS)  # one value of each kind
+    assert report.left == sealed + sources  # the sealed values and the fingerprints
     out = rekey.lines(report, dry_run=True)
     assert "credential verifiers: would reseal 1, already new 0" in out
+    assert "GitLab project tokens: would reseal 1, already new 0" in out
     assert f"known sources: would delete {sources}, kept 0" in out
-    assert out[-2:] == [f"left with old key {7 + sources}", "dry run: nothing written"]
+    assert out[-2:] == [f"left with old key {sealed + sources}", "dry run: nothing written"]
 
 
 @pytest.mark.parametrize("old", [WRONG, None], ids=["wrong old key", "no old key"])
@@ -904,6 +924,38 @@ def test_a_forge_token_from_before_reads_in_the_window_only(
     assert access._by_token(facts, "acme/widget") == (None, None)
     secretbox.configure(OLD)
     assert access._by_token(facts, "acme/widget") == (TOKEN.decode(), None)
+
+
+def test_a_gitlab_project_token_from_before_counts_as_none_unless_a_key_opens_it(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A stored GitLab token the instance key cannot open counts as none (§17.4.1): not
+    configured, and no grant; while the old key is set it opens, and after `rekey` the new key
+    alone does."""
+    seeded = _seed(make_client, migrated)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == seeded.project_id)
+            .values(
+                repository_url="https://gitlab.example/acme/widget",
+                repository_owner_confirmed=True,
+                repository_confirmed_by=seeded.human_id,
+            )
+        )
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project).where(t.project.c.id == seeded.project_id)).one()
+        assert forge_project_tokens.view(conn, project.id, NEW)["configured"] is False
+        with pytest.raises(forge_project_tokens.NoGrant) as refused:
+            forge_project_tokens.grant(conn, NEW, project)
+        assert refused.value.reason == "no_grant"
+        secretbox.configure(OLD)
+        assert forge_project_tokens.view(conn, project.id, NEW)["configured"] is True
+        assert forge_project_tokens.grant(conn, NEW, project).token == PROJECT_TOKEN.decode()
+    assert not rekey.run(migrated, NEW, OLD).refused
+    secretbox.configure(None)
+    with migrated.connect() as conn:
+        assert forge_project_tokens.grant(conn, NEW, project).token == PROJECT_TOKEN.decode()
 
 
 def test_a_notification_position_from_before_opens_in_the_window_only(migrated: Engine) -> None:

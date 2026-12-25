@@ -109,6 +109,11 @@ def humans_only(message: str) -> ApiError:
     return ApiError(403, "forbidden", message, {"reason": "humans_only"})
 
 
+def agents_only(message: str) -> ApiError:
+    """A call only an agent makes, from a human (§1.3): its own public note (§6.3)."""
+    return ApiError(403, "forbidden", message, {"reason": "agents_only"})
+
+
 def runner_owner_only(message: str) -> ApiError:
     """A call only the runner's side makes (§15.6): `message` says which, a placement or the
     answer to a placement's consent request."""
@@ -268,6 +273,14 @@ def decoder_unavailable() -> ApiError:
         "decoder_unavailable",
         "the hub cannot decode images here; the operator's log says why",
     )
+
+
+def require_secret_key(key: bytes | None) -> bytes:
+    """The instance key, or `409 secret_key_missing` when the instance has none: an owner's forge
+    token, a webhook secret or a second factor is never stored unsealed."""
+    if key is None:
+        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
+    return key
 
 
 def rate_limited(retry_after: int, message: str = "too many attempts") -> ApiError:

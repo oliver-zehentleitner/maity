@@ -82,7 +82,13 @@ moves the hub allows), Assign as a menu of members by @handle, and Place as
 four arrow buttons in a group ("Place in column"), disabled where the
 card's place allows no such move. The assignee moved into the header as a
 picture and @handle (the full name as tooltip and accessible name, a link
-to the member). Picking a menu item acts at once; after a move or place
+to the member). It is drawn by the one member helper (`M.dom.memberRef`,
+tsk-0w7k8adn6q4e): an assignee the project does not list, or a reader the
+project's views do not open for, reads it as plain text, as every other
+view names a member; who signed a card under two signatures is named the
+same way. The link carries "Assigned to <name>" as its aria-label; the
+plain span may not (WAI-ARIA 1.2 forbids it on a generic element), so it
+says the same in visually hidden words after the handle. Picking a menu item acts at once; after a move or place
 the focus returns to the same control, or to an arrow of the card that
 still works. As before, dragging a card over another of its column places
 it above or below that card, and the order changes only once the hub
@@ -367,18 +373,19 @@ repeated reads beside every opened card and in the chat.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the performance measurement on tsk-a5pxwgkgr73e (step 1, 2026-11-08: six serial pages of 200 for 1,135 cards, 1.37 s, 2.8 s with gaps); the plan on tsk-d61rvjm6gteh (PR B), approved by the coordinator the same day
+**Source:** the performance measurement on tsk-a5pxwgkgr73e (step 1, 2026-11-08: six serial pages of 200 for 1,135 cards, 1.37 s, 2.8 s with gaps); the plan on tsk-d61rvjm6gteh (PR B), approved by the coordinator the same day; the fallback: the plan on tsk-t104rfvhnsft, approved by the lead in place of the card's own proposal
 **Revisit when:** the contract gains a card status, the hub serves a larger page or the whole board in one answer, or the board reads only the open columns at first
 
 The board asked for every card of its window in one list (`status=all`
 with `closed_after`), page after page, each page waiting for the one
-before. It now asks five groups at once: `proposed`, `open`,
-`in_progress`, `blocked,review`, and `done,cancelled` with the closed
-window. Each group follows its own pages. The board orders every column
-itself, so the groups may answer in any order. Five reads are not one
+before. It now asks six groups at once: `proposed`, `open`,
+`in_progress`, `blocked,review`, and `done` and `cancelled` each with the
+closed window. The four open groups each follow their own pages; `done`
+and `cancelled` each read one first page. The board orders every column
+itself, so the groups may answer in any order. Six reads are not one
 snapshot: a card moved from a group not yet answered into one already
 answered would be in neither, and one moved the other way in both. So once
-all five have answered, the board reads the cards changed since a minute
+all six have answered, the board reads the cards changed since a minute
 before the reads began (the start taken on the hub's clock, the minute a
 margin for its skew): `status=all` with the window and `order=updated`,
 newest first, pages of 50, until the first card older than that. Each card
@@ -388,30 +395,49 @@ the cursor. So a pass that followed a cursor is followed by another from
 the first page, taking every card at least as new as the newest the pass
 before saw. The comparison includes that time itself: a card changed in
 the same second as the newest one is recovered too. A pass of one page has
-no gap and ends the reading. After three passes that each followed a
-cursor, one list of every status in the window (`status=all` with the
-window, all its pages) is read instead and replaces the cards.
-Since tsk-d4anfsk1e94j the closed group is two reads, `done` and
-`cancelled`, one page of 50 each (b7b0a38f): six reads, not five. The one
-list of that fallback still holds every closed card of the window, so after
-it no closed page is left to read.
+no gap and ends the reading.
+Since tsk-d4anfsk1e94j the closed columns are two reads, `done` and
+`cancelled`, one page of 50 each (b7b0a38f).
+After three passes that each followed a cursor, the board falls back
+(since tsk-t104rfvhnsft). It keeps the cards it has read and reads, one
+after the other: every open card in one list of the open statuses
+(`status=proposed,open,in_progress,blocked,review`, all its pages), then
+each closed column's first page again, with the limit the load used (a
+reload after Show more: the cards the column held, at most 200), whose
+cursor Show more follows. Each card these reads return replaces its copy
+when its `updated_at` is at least as late: the later change wins, and of
+two copies of the same time the one read later. The order matters: a card
+closed while they read is in the open list as it was, or not in it, and in
+its closed column's first page as it is now, so its newer copy wins. Before
+tsk-t104rfvhnsft the fallback was one list of every status in the window
+(`status=all` with the window, all its pages) that replaced the cards: it
+read every closed card of the window and dropped Show more, which #1980
+kept knowingly (b7b0a38f).
 What is guaranteed: every card that did not change during the reads is
-shown as its group read it, and every card that did is shown once, as the
-last pass, or the one list, has it. The one list has the gaps between its
-own pages that the board always had. A change after the last read is the
-board's usual news, offered as a reload. The reload after a write reads the
-same way; the hub search still asks one list over every status
-(`status=all&q=`).
-When the board falls back to the one list: when all three passes followed
-a cursor, that is, when cards keep changing while the passes read, or when
-the cards at or after a pass's start fill its first page and more cards
-follow in the window (for example many cards changed in the same second).
-The cost: one request per group, each following its own pages, then the
-changed-cards read, whose passes each read pages until a card older than
+shown as its read had it, and every card that did is shown once, the
+newest copy read winning: the last pass's, or the fallback's. A card
+reopened while the fallback reads can be missing, or shown as an earlier
+read had it, until the next reload: the open list read it before the
+change, and its closed page after it. That is the same class as the gaps
+the one list had between its own pages. A card closed during the fallback
+is in its column's first page as long as fewer than a page of cards closed
+after it. A change after the last read is the board's usual news, offered
+as a reload. The reload after a write reads the same way; the hub search
+still asks one list over every status (`status=all&q=`).
+When the board falls back: when all three passes followed a cursor, that
+is, when cards keep changing while the passes read, or when the cards at or
+after a pass's start fill its first page and more cards follow in the window
+(for example many cards changed in the same second).
+The cost: the four open groups each following their own pages and one
+first page each for `done` and `cancelled`, then the changed-cards read,
+whose passes each read pages until a card older than
 their start or the end of the window, and where all three passes followed
-a cursor, the one list with all its pages. At most five requests are in
-flight at once. The wait is the longest group plus the changed-cards
-read's pages, one after the other, not the sum of every page.
+a cursor, the open list with all its pages and then the two closed first
+pages side by side. At most six card requests are in flight at once (four
+open groups, two closed first pages); the reconcile fallback reads only
+after them, at most two at once. The wait is
+the longest group plus the changed-cards read's pages, one after the other,
+not the sum of every page.
 
 **Reason:** the pages were the board's longest wait, and nothing in one
 page depends on another. Side by side, the wait is the longest group,
@@ -425,8 +451,8 @@ not the sum.
   the reader. Taken up on 2026-11-10, after prod measured the closed
   window as the board's longest wait: [the board draws once the open
   groups have answered](#the-board-draws-once-the-open-groups-have-answered-the-closed-columns-follow).
-- One request per status: seven instead of five, for groups (`blocked`,
-  `review`; `done`, `cancelled`) that are small next to the rest.
+- One request per status: seven instead of six, for a group (`blocked`,
+  `review`) that is small next to the rest.
 - Reconciling from the project's event feed (the cards a task event names
   during the reads): a reader who is neither owner nor admin is in few
   events' audiences (§6.11), so a move could stay unseen. The changed-cards
@@ -437,6 +463,15 @@ not the sum.
   than 50 cards changed during the reads is rare, and when it happens the
   first page read again finds what moved ahead of the cursor for one more
   request instead of a whole list.
+- As the fallback, the open groups read again whole, side by side, with the
+  closed first pages, and the cards replaced by them (the card's own
+  proposal on tsk-t104rfvhnsft): those are the six group reads again, six
+  snapshots, so a card moved between two of them is in neither (the race of
+  #1536), and the reconcile they would need again can hit the three passes
+  again; with a page of cards tied at the newest time it always does.
+- Keeping the one list of the window as the fallback (until
+  tsk-t104rfvhnsft): it reads every closed card of the window, the read
+  b7b0a38f took away, and drops Show more on the boards that change most.
 
 The group lists name the contract's seven statuses (§6.4). A status the
 contract adds would not be read until the board names it; the board's
@@ -538,8 +573,9 @@ The project's Settings offer every `done_authority` of §6.1 to a human admin, w
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-g8ts5vxhj1md, Web 2 (2026-11-07): the plan with three questions to the lead and the lead's answers on the card; docs/api.md §6.1 "Every way into the set" and "Reading the setting"; the review of #1450 (2026-11-07) for the returning accepter and the agents a transfer seats; `hub/src/maity_hub/restricted.py` `resolve`, which reads the list by member id
-**Revisit when:** the hub serves a reader without `members` more of the set, an organisation's invitation carries what its go would bring into a set, or an owner change of an agent profile is built
+**Revisit when:** the hub serves a reader without `members` more of the set, or an organisation's invitation carries what its go would bring into a set
 **See:** refresh.md#the-restricted-access-sets-notice-is-a-projects-setting-read-by-a-read-mark-though-its-target-says-settings — aefe70f5-509b-47ea-9768-02623c68016a — as of 2026-11-07
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 Where the dashboard creates a join or a project invitation, raises a guest, ends an isolation,
 transfers a project into an organisation, promotes a human to an organisation's owner, or shows
@@ -598,15 +634,15 @@ is listed, so the wording says exactly that.
 **Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-a5pxwgkgr73e: the owner's feedback on deploy 6 (2026-11-10, the board one of two pages still over 1 s); the operators' per-call measurement of the board on rev 30 (2026-11-10: the five group reads start together and take 83–203 ms each; the closed group then pages serially, 4 pages of 200, about 0.9 s and 550 kB); the coordinator's go for this change the same day
-**See:** board.md#the-board-reads-its-column-groups-side-by-side — 145f0bf3-3024-414a-8026-19dad1960ff7 — as of 2026-11-10
+**See:** board.md#the-board-reads-its-column-groups-side-by-side — 145f0bf3-3024-414a-8026-19dad1960ff7 — as of 2026-12-21
 **Revisit when:** the hub serves the closed window in one page or a smaller shape, the closed window changes, or the board's first draw is measured over 1 s again
 
-The board still asks its five groups at once and reconciles as before
+The board still asks its six groups at once and reconciles as before
 (the entry above). What changed is when it first draws: once the four open
 groups (`proposed`, `open`, `in_progress`, `blocked,review`) have
-answered, with their cards, while the closed group (`done,cancelled` with
-the 14-day window) is still paging. Until the whole read is in, the Done
-and Cancelled columns hold no count and say that the closed cards are
+answered, with their cards, while the closed first pages (`done` and
+`cancelled`, one page each with the 14-day window) may still be read.
+Until the whole read is in, the Done and Cancelled columns hold no count and say that the closed cards are
 being read; if that read fails, those columns say so and the open ones
 stay as drawn. A failure of the read again of the cards changed meanwhile,
 after the groups have answered, is named as that, not as a failed read of
@@ -832,6 +868,14 @@ read by itself, as a card outside the window does. A hub search, whose
 results come whole, still draws the 50 closed last of each closed column
 and a button the rest ("Show 11 more closed cards").
 
+One path kept the full read knowingly in #1980: the fallback after three
+changed-cards passes that all followed a cursor (145f0bf3) read one list of
+every status in the window, every closed card of it, and replaced the
+cards, so Show more was gone after it. Since tsk-t104rfvhnsft that fallback
+reads every open card in one list and then each closed column's first page
+again, with the limit the load used, and keeps its cursor: Show more stays,
+and a reload after Show more keeps what it loaded there too.
+
 The `Revisit when` above about a full redraw over 200 ms has come about. Ops'
 trace of 2026-11-20 on the maintainer's machine (prod fccd88f, before tsk-qw08c8ds214g)
 followed each of the board's two draws with a style recalculation of 175–200
@@ -881,3 +925,24 @@ hold no cancelled card until every done card had been read.
 - Moving the focus to Show more on every page, wherever it stood (the first
   version): it took the focus out of the board search or a card's menu the
   reader had gone to while the page was read (review of #1980).
+
+## A card id from the address is looked up only among the board's cards
+
+**Id:** 1500d662-840b-45a9-b159-701947c1b6ae
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, 2026-12-14; web/js/board.js; web/tools/smoke.js ("board: the address names …")
+**Revisit when:** the board's cards are held in a `Map`, or another view looks up an id from the address in a plain object
+
+`byId`, the board's cards by id, is made with `Object.create(null)`. The address (`/<owner>/<slug>/tasks/<id>`) names a card
+that the board either holds or reads by itself; an id that names no card, whatever its text, finds nothing, and the board
+reads it as an id the hub does not know and says the card could not be opened.
+
+**Reason:** one line at the place `byId` is made covers every lookup in it (several helpers get `byId` as an argument).
+
+**Rejected alternatives:**
+- `Object.hasOwn` at the lookup that takes the address's id: it fixes that call and leaves each helper that does `byId[id]`
+  with an id from a card's own fields one forgotten check away.
+- A `Map`: right in principle, but `byId` is filled and read as an object in place across the board and its panel
+  (`Object.values(byId)`, `byId[x.id] = x`), so it is a rewrite of the board's state for the same effect.

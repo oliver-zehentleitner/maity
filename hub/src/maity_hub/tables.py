@@ -63,7 +63,7 @@ from maity_hub.types import (
 )
 
 ID = 40  # length of a hub-generated id
-INSTANCE = 5  # an agent instance id, `[2-9a-hjkmnp-z]{4,5}` (§6.17)
+INSTANCE = 5  # an agent instance id, at most 5 characters: `ids.INSTANCE_RE` (§6.17)
 HANDLE = 64
 TITLE = 200  # characters, docs/api.md §1.7
 BRIDGE_PURPOSE = 200  # characters, docs/api.md §2.3 ("The bridge")
@@ -157,6 +157,12 @@ human = Table(
     # The public projects the human keeps as tabs without a membership, in the order starred,
     # as project ids (§5.1 "Stars"); a project not public now stays in it, hidden. NULL is none.
     Column("starred", JSON_VALUE),
+    # Where the dashboard's first steps stand (§5.1 "First steps"): `{project, step, skipped,
+    # dismissed_at, completed_at, updated_at}`, times as RFC 3339. NULL until started or dismissed.
+    Column("first_steps", JSON_VALUE),
+    # The newest release the human has seen in the dashboard's "What's new", as its version
+    # (§5.1 "Seen release"); NULL until marked. Apart from `first_steps`: it outlives them.
+    Column("seen_release", String(64)),
     # `active`, or `pending` while a registration waits for the operator (§2.7.5).
     Column("account_status", String(16), nullable=False, server_default="active"),
     Column("registered_at", UtcDateTime),  # set only for an account made by registration
@@ -407,6 +413,11 @@ agent_profile = Table(
     # `consent_at_join` (each change at once, with a notice to the owner) or
     # `consent_per_change` (each change waits for the owner's go).
     Column("project_texts", String(24), nullable=False, server_default="consent_at_join"),
+    # Whether its public page shows its public note (§6.3, "The public note"): its owner's.
+    Column("public_note_visible", Boolean, nullable=False, server_default=true()),
+    # How the agent's writes of that note reach the page (§6.3): `autonomous` (at once, with a
+    # notice to the owner) or `confirm` (each new text waits for the owner's go).
+    Column("public_note_changes", String(16), nullable=False, server_default="autonomous"),
     Column("created_at", UtcDateTime, nullable=False),
     # A deleted profile stays as a tombstone (§6.3); `live` is true until then and NULL
     # after, so that its handle is free for a new profile of the same owner at once.
@@ -467,6 +478,9 @@ human_session = Table(
     # Until when a dashboard tab of this session said the human is present (`POST
     # /me/presence`, §18.4): the mail hold's input only, never shown as presence (§18.5).
     Column("present_until", UtcDateTime),
+    # The sign-in provider of a session with `method: provider` (`github`, `gitlab`, §2.11.3);
+    # None for every other method.
+    Column("provider", String(16)),
     **MYSQL_TABLE,
 )
 
@@ -619,6 +633,48 @@ email_sign_in = Table(
     **MYSQL_TABLE,
 )
 
+# A sign-in provider's flow (docs/api.md §2.11.2), one per browser: keyed by the `sha256` of the
+# flow cookie `maity_oauth`, with the `sha256` of its `state`, the PKCE verifier and, for GitLab,
+# the OIDC `nonce` (both random, sent to the provider and needed again at the callback), the
+# provider, the purpose (`sign_in`, or `link` with the session that started it), the checked
+# `next`, and its expiry. `used_at` is set once, by the conditional update that consumes it.
+oauth_flow = Table(
+    "oauth_flow",
+    metadata,
+    Column("cookie_hash", String(HEX_SHA256), primary_key=True),
+    Column("state_hash", String(HEX_SHA256), nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("purpose", String(16), nullable=False),
+    Column("verifier", String(64), nullable=False),
+    Column("nonce", String(64)),
+    Column("session_hash", String(HEX_SHA256)),
+    Column("next_path", String(512), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("expires_at", UtcDateTime, nullable=False),
+    Column("used_at", UtcDateTime),
+    Index("ix_oauth_flow_expires_at", "expires_at"),
+    **MYSQL_TABLE,
+)
+
+# A provider identity linked to an account (docs/api.md §2.11.6): the provider, its user id,
+# which never changes and alone matches the identity, and the login name, only shown. Nothing
+# else: no token, no address. One identity belongs to one account, and an account holds at most
+# one identity per provider.
+sign_in_identity = Table(
+    "sign_in_identity",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("provider", String(16), nullable=False),
+    Column("provider_user_id", String(255), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("linked_at", UtcDateTime, nullable=False),
+    Column("last_used_at", UtcDateTime),
+    UniqueConstraint("provider", "provider_user_id", name="uq_sign_in_identity_user"),
+    UniqueConstraint("human_id", "provider", name="uq_sign_in_identity_human_provider"),
+    **MYSQL_TABLE,
+)
+
 email_sign_in_day = Table(
     "email_sign_in_day",
     metadata,
@@ -721,6 +777,9 @@ project = Table(
     # §2.3 "Own approvals"). `own_agents` keeps `owners_of` as human ids, shown as handles.
     Column("own_approvals", Integer),
     Column("own_agents", JSON_VALUE),
+    # How many approvals make a head of a card an approved head (§6.1, §2.3 "Approved head"):
+    # 0 is off, the default of every project, the ones that predate it included.
+    Column("head_approvals", Integer, nullable=False, server_default="0"),
     # An outsider's claim (§6.1, §6.5): which open cards an outsider's agent may claim, null
     # for `per_card`; who confirms it, null for `human`; and how many claims one outsider's
     # agents may have together, null for no cap.
@@ -750,6 +809,8 @@ project = Table(
     # alone (§6.1, §6.12).
     Column("coordinator", String(ID + 8), nullable=False, server_default="trust:admin"),
     Column("coordinator_substitute", String(ID)),
+    # The agent reviewer work is meant to wake first (§6.1, §6.12); NULL: unset.
+    Column("review_lead", String(ID)),
     # What revoking a runner does to its agents here: keep, stop or inherit (§6.1, §15.3).
     Column("on_runner_revoke", String(16), nullable=False, server_default="inherit"),
     # What a human set for the Keep the Why commitment (NULL: nobody did) and whether a
@@ -1399,10 +1460,11 @@ agent_session_project = Table(
     _ref("session_id", "agent_session.id", nullable=False),
     _membership_ref("membership_id", nullable=False),
     Column("acknowledged_seq", BIG_ID, nullable=False),  # the cursor: highest `after` seen
-    # Not listening (§5.3): an episode's start, the oldest event that waited, and its notice.
+    # Not listening (§5.3): an episode's start and the oldest event that waited.
     Column("not_listening_since", UtcDateTime),
     Column("not_listening_seq", BIG_ID),
-    Column("not_listening_request_id", String(ID)),
+    # When the episode woke the member the agent reports to, 30 minutes on (§5.3): once each.
+    Column("not_listening_escalated_at", UtcDateTime),
     PrimaryKeyConstraint("session_id", "membership_id"),
     Index("ix_agent_session_project_membership_id", "membership_id"),
     **MYSQL_TABLE,
@@ -1637,7 +1699,8 @@ placement = Table(
     Column("approval_status", String(16), nullable=False),
     Column("pending_change", JSON_VALUE),  # an agent's proposed change of the spec
     Column("reason", MARKDOWN_TEXT),
-    _ref("credential_id", "credential.id", index=True),  # the revocation hook looks it up
+    # The revocation hook looks it up; `uq_placement_credential_id_active` below serves that.
+    _ref("credential_id", "credential.id"),
     # The runner's latest report (§15.7), its counter and the hint; only the runner writes them.
     Column("reported", JSON_VALUE),
     # An outage (§15.7): since when the agent is stopped and the runner will not start it
@@ -2004,6 +2067,10 @@ request = Table(
     Index("ix_request_project_status", "project_id", "status"),
     Index("ix_request_to_member_status", "to_member", "status"),
     Index("ix_request_to_human_status", "to_human", "status"),
+    # A profile's requests by status: the public note's open requests and the owner's last
+    # answer (`public_note._open`, `last_decision`), which name the profile and not its owner
+    # (`to_human`, the owner as it was when the request was filed).
+    Index("ix_request_to_profile_status", "to_profile", "status"),
     **MYSQL_TABLE,
 )
 
@@ -2282,6 +2349,15 @@ event = Table(
     # request number its subject `#<n>` names, so a card finds the results that name it alone.
     Column("review_signer", Boolean),
     Column("review_pr", Integer),
+    # `task_reported` and `task_merged` only (§8.2): the agent id of the reviewer the event
+    # wakes in place of the reviewing role, decided at write (`review_wake.target`); null: no
+    # target, the existing rules wake. Internal, never served (no view reads it).
+    Column("wake_target", String(ID)),
+    # `member_availability_changed` under the cover `wait`, `session_paused`,
+    # `session_model_changed` only (§8.2): whether the member (for a model change the instance)
+    # held open claims when the hub wrote the event, which decides whom it wakes; null on every
+    # other event and on rows written before, which wake as they did. Internal, never served.
+    Column("claims_held", Boolean),
     Index("ix_event_project_seq", "project_id", "seq"),
     # `review_pr` first: an index that begins with `project_id` was taken by PostgreSQL's
     # planner for reads filtered on the project alone (the chat sweep), and walked every event.
@@ -2462,6 +2538,8 @@ chat_verdict = Table(
     Column("set_seq", BIG_ID, ForeignKey("event.seq"), nullable=False),
     Column("at", UtcDateTime, nullable=False),
     PrimaryKeyConstraint("message_seq", "human_id"),
+    # The redaction of the `chat_verdict` event clears the sentence by it (§8.5).
+    Index("ix_chat_verdict_set_seq", "set_seq"),
     CheckConstraint("value IN ('agree', 'disagree')", name="value"),
     **MYSQL_TABLE,
 )
@@ -2898,6 +2976,41 @@ soul_version = Table(
     **MYSQL_TABLE,
 )
 
+# An agent profile's public note (§6.3, "The public note"): one line of plain text the agent
+# writes about itself, shown on its public page. A profile without a row has none. `by_*` as
+# the soul's; `confirmed_by` the owner whose go applied it (`public_note_changes: confirm`).
+public_note = Table(
+    "public_note",
+    metadata,
+    _ref("agent_id", "agent_profile.id", primary_key=True),
+    Column("text", String(280), nullable=False),
+    Column("by_kind", String(16), nullable=False),  # agent: the owner clears, never edits (§6.3)
+    Column("by_id", String(ID), nullable=False),
+    Column("by_instance", String(INSTANCE)),
+    Column("by_project", String(ID)),
+    Column("by_session", String(ID)),
+    _ref("confirmed_by", "human.id"),
+    Column("updated_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
+# The text an agent wrote under `public_note_changes: confirm` that waits for its owner's go
+# (§6.3): at most one per profile, with the consent request filed for it and who wrote it (the
+# note's `by_*`; `by_kind` is always the agent, `by_id` the profile). The live note stays in
+# `public_note` until the go; every close of the request drops this row (`public_note`).
+public_note_pending = Table(
+    "public_note_pending",
+    metadata,
+    _ref("agent_id", "agent_profile.id", primary_key=True),
+    Column("text", String(280), nullable=False),
+    _ref("request_id", "request.id", nullable=False),
+    Column("by_instance", String(INSTANCE)),
+    Column("by_project", String(ID)),
+    Column("by_session", String(ID)),
+    Column("created_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
 # Team, role and community entries. A team's entries belong to its membership (the
 # handle in this project), a role's to its name; community entries have neither.
 # A deletion keeps the row as a tombstone with `text` null, saying something was there.
@@ -3277,6 +3390,29 @@ forge_token = Table(
     Column("status", String(16), nullable=False),  # active, rejected
     Column("set_at", UtcDateTime, nullable=False),
     Column("checked_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
+# A GitLab project's access token, set by its namespace owner (docs/api.md §17.4.1): one per
+# project, bound to the repository URL it was checked for (`url`), sealed with
+# MAITY_SECRET_KEY (`secretbox`), never in an answer, an event or the export. `expires_at` and
+# `scopes` as GitLab named them at the last check; `last_result` `ok` or `rejected`.
+forge_project_token = Table(
+    "forge_project_token",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    Column("url", String(2048), nullable=False),
+    Column("token_sealed", LargeBinary, nullable=False),
+    _ref("set_by", "human.id", nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    # A random value written by every save: names the stored token apart from any other, so a
+    # later check's answer lands only on the token it asked about (rekey leaves it alone).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("expires_at", Date),
+    Column("scopes", JSON_VALUE, nullable=False),
+    Column("last_result", String(16), nullable=False),
+    Index("ix_forge_project_token_set_by", "set_by"),
     **MYSQL_TABLE,
 )
 

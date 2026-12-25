@@ -810,6 +810,96 @@ entries that exist, and asks each owner whose agent now waits; later starts
 change nothing more. Setting it back to `off` leaves what was stored as it
 is and takes effect at the next start.
 
+## Reading GitLab
+
+The hub reads a GitLab project only on a host the operator lists, and only
+with a token the project's own namespace owner gives it
+([`docs/api.md` §16.14](../api.md#1614-the-instances-settings),
+[§17.4.1](../api.md#1741-gitlab-the-webhook-the-merge-scan-and-the-probe)).
+A host that a project member names never makes the hub call out. With the
+project's token the hub reads its merge requests and their pipelines for the
+cards' reports, and the merge request and commit links on its cards; it
+announces the merges into the default branch in the ticker (a merge request
+as `!<n>`) and a successful deployment the webhook names.
+
+**Listing a host** (`MAITY_FORGE_HOSTS`, comma-separated `host=kind`, kind
+`gitlab` for GitLab):
+
+- **Unset**, the list is `gitlab.com=gitlab`: projects on gitlab.com are
+  GitLab projects with nothing to set.
+- **A self-managed GitLab** is listed by its host:
+  `MAITY_FORGE_HOSTS=gitlab.com=gitlab,git.corp.example=gitlab`. A list you
+  set is the whole list, so name `gitlab.com` too if its projects should
+  still be read.
+- **Set and empty** (`MAITY_FORGE_HOSTS=`) is an empty list: no GitLab is
+  read, `gitlab.com` included.
+- A host is a DNS name in lower case: no scheme, no port, no address, no
+  `localhost`, each host once; `github.com` cannot be listed. A value the hub
+  cannot parse stops its start, naming the variable. The hub reads the
+  variable when it starts.
+- **Private addresses.** A host you list is read on a private, shared or
+  unique local address too (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`,
+  `fc00::/7`): your listing makes it a host the operator configures.
+  `gitlab.com` never is, and loopback, unspecified, link-local and multicast
+  addresses stay refused for every host.
+- A host that is GitLab only by its name (`gitlab.example.org`) or by a
+  project's setting, and is not on the list, gets links only; its reads
+  answer `host_not_listed`.
+
+The hub reaches a listed host at `https://{host}/api/v4` on port 443, and
+follows no redirect. With the Helm chart's egress policy, `networkPolicy.egress.https`
+must stay on.
+
+**In each project**, its namespace owner (for an organisation's project,
+one of its owners), under the project's **Settings → General**:
+
+1. The repository is the project's `https://` address on that host, and the
+   namespace owner confirms it (**Confirm this repository for my grants**).
+   A self-managed host whose name does not start with `gitlab.` shows as
+   another forge until a human admin sets its **Forge kind** to GitLab on
+   the same tab; the token form is offered for a repository of kind GitLab.
+2. **The token.** In GitLab, under the project's **Settings → Access
+   tokens**, create a *project access token* with the role Reporter or
+   higher and the scope `read_api` alone, then paste it under **GitLab
+   project token** (it asks for the second factor). The hub checks it with
+   GitLab before it stores it, encrypted with `MAITY_SECRET_KEY`; without
+   that key it is refused (`secret_key_missing`). Only a project access
+   token is taken: a personal or group token is refused, and a GitLab whose
+   admin turned project access tokens off cannot give one, so the hub does
+   not read it. GitLab tokens expire: the page shows GitLab's date and
+   warns from 14 days before it. A new repository address removes the
+   token, and the owner sets a new one.
+3. **The webhook** (optional). The hub verifies each delivery and records
+   its result, which the page shows; a delivery makes the hub look at once
+   for a merge to announce in the ticker, or read again a merge request a
+   card's report names when it is merged, closed or gets new commits,
+   instead of on its next round. A successful deployment reaches
+   the ticker only through a delivery, which the hub then reads. Under
+   **Forge webhook**, **Create a secret**; it is shown once with the payload
+   URL. In GitLab, under the project's **Settings → Webhooks**, add that URL,
+   the secret as the **Secret token** (GitLab sends it as `X-Gitlab-Token`),
+   the triggers **Merge request events** and **Deployment events**, and keep
+   SSL verification on. The page shows the last delivery; `not read` means
+   the hub does not read that project from that forge (its host is not
+   listed, or the repository is not on GitLab), and GitLab's own delivery log
+   names the reason.
+
+**The GitLab admin's step for a hub on a private address.** A self-managed
+GitLab refuses webhooks to a local or private address by default. A GitLab
+admin first allows them under **Admin → Settings → Network → Outbound
+requests**, preferably by adding only the hub's host to the allowlist rather
+than allowing the whole local network. Without that step, creating the
+webhook fails with "Requests to the local network are not allowed".
+
+**Known limits.**
+
+- A GitLab served under a path prefix (`https://host/gitlab/…`) is not read;
+  its reads answer `probe_unavailable`.
+- The hub verifies GitLab's certificate against the system's certificate
+  store only: a GitLab with a certificate from an internal CA is not read
+  either (`probe_unavailable`).
+- Port 443 only, and no redirect is followed.
+
 ## Backups
 
 The database is the whole hub, except the attachment files: with attachments

@@ -52,13 +52,35 @@ def limit_key(address: str) -> str:
     return str(ip)
 
 
+def header_values(scope: Scope, name: bytes) -> list[str]:
+    """Every line of the request header `name` (lower case), in order, as sent: decoded as
+    latin-1, nothing stripped or split."""
+    return [
+        bytes(value).decode("latin-1")
+        for key, value in scope.get("headers", [])
+        if key.lower() == name
+    ]
+
+
+def content_length(scope: Scope) -> int | None:
+    """The one declared Content-Length, or None when it is missing, repeated (even with the same
+    value), or not ASCII digits alone: no sign, no space, no comma list. The number is as long
+    as the digits say; one too long for `int` is no number either."""
+    found = header_values(scope, b"content-length")
+    if len(found) != 1 or not (found[0].isascii() and found[0].isdigit()):
+        return None
+    try:
+        return int(found[0])
+    except ValueError:  # over Python's limit on the digits of a decimal string
+        return None
+
+
 def _values(scope: Scope, name: bytes) -> list[str]:
     """Every comma-separated value of every line of a header, in order: a proxy
     that appends a second line must not leave the client's first line in charge."""
     values: list[str] = []
-    for key, value in scope.get("headers", []):
-        if key.lower() == name:
-            values += [v.strip() for v in value.decode("latin-1").split(",") if v.strip()]
+    for line in header_values(scope, name):
+        values += [v.strip() for v in line.split(",") if v.strip()]
     return values
 
 

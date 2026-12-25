@@ -16,8 +16,8 @@ from maity_hub.access import membership
 from maity_hub.cards import open_claims
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, engine_of
+from maity_hub.member_views import member_views
 from maity_hub.namespace import ProjectRoute
-from maity_hub.views import member_views
 
 router = APIRouter(route_class=ProjectRoute)
 DAYS = Query(default=30, ge=1, le=90)

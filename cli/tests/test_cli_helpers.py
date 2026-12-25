@@ -70,7 +70,10 @@ def test_linked_prs_keeps_pr_links_with_a_pull_request_url_only() -> None:
             "junk",
         ]
     }
-    assert report_module._linked_prs(card) == {("o/r", 7), ("o/r", 8)}
+    assert report_module._linked_prs(card) == {
+        ("github", "github.com", "o/r", 7),
+        ("github", "github.com", "o/r", 8),
+    }
     assert (
         report_module._linked_prs({"links": None}) == set()
         and report_module._linked_prs(None) == set()

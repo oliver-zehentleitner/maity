@@ -31,7 +31,7 @@ from maity_hub import clock, events, longpoll, wakeups
 from maity_hub import tables as t
 from maity_hub.routes import events as events_route
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_bridge_reads import PROJECT, _bridge_row, _get, _pair, _project, _tell
 
 FAST = 0.05  # the fallback between passes here: many passes in a short wait
@@ -52,15 +52,17 @@ def fast(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class _Steps:
     """`time` for the events route (routes/events.py reads only `time.monotonic`, at the wait's
-    start and after each pass): every reading moves one fallback on, so a wait of `n` seconds
-    makes about `n / FAST` passes whatever the machine's load. On the wall clock a loaded CI
-    runner fitted as few as 1 or 3 passes into the short wait (tsk-7ge2q624pp4c)."""
+    start and after each pass): every reading moves one `step` (a fallback by default) on, so a
+    wait of `n` seconds makes about `n / step` passes whatever the machine's load. On the wall
+    clock a loaded CI runner fitted as few as 1 or 3 passes into the short wait
+    (tsk-7ge2q624pp4c)."""
 
-    def __init__(self) -> None:
+    def __init__(self, step: float = FAST) -> None:
         self.now = 0.0
+        self.step = step
 
     def monotonic(self) -> float:
-        self.now += FAST
+        self.now += self.step
         return self.now
 
 
@@ -276,7 +278,7 @@ def test_an_event_right_after_a_quiet_look_is_delivered(
         _tell(owner, reader.agent_id, "right after the look")
 
     if notice == "lost":
-        monkeypatch.setattr(events.notifier, "notify", lambda *_: None)
+        patch_method_of(monkeypatch, events.notifier, "notify", lambda *_: None)
     unhook, started = _right_after_the_look(migrated, then)
     try:
         got = _get(client, reader, f"{PROJECT}/events?after={after}&wait=20")
@@ -505,15 +507,41 @@ def test_the_shutdown_ends_an_idle_wait(
     assert time.monotonic() - began < 10
 
 
+STEP = 0.125  # a step of the stepped clock below that adds up exactly in binary
+
+
+@pytest.mark.parametrize("runner", ["idle", "loaded"])
 def test_an_idle_wait_ends_at_its_deadline(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine, fast: None
+    runner: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    reads: list[int],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """On a clock that moves `STEP` a reading (`_Steps`), the wait of 1 s reads its deadline
+    at the start (`STEP`) and its clock after each pass: the eighth pass reaches the deadline
+    and answers, one read and seven looks, with no reading after it. On the wall clock a
+    loaded CI runner fitted 1 look into the wait (tsk-jpw52wgbkbkx); "loaded" makes the first
+    read take most of a second, as there, and changes nothing here."""
     reader, client = _agent(migrated, owner), make_client()
     after = _latest(client, reader, f"{PROJECT}/events?")
-    began = time.monotonic()
+    stepped = _Steps(STEP)
+    monkeypatch.setattr(events_route, "time", stepped)
+    if runner == "loaded":
+        real, slow = events.read_waking, [0.97]
+
+        def loaded(*args: Any, **kwargs: Any) -> Any:
+            if slow:
+                time.sleep(slow.pop())
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(events, "read_waking", loaded)
     seen, got = _recorded(
         migrated, lambda: _get(client, reader, f"{PROJECT}/events?after={after}&wait=1")
     )
-    elapsed = time.monotonic() - began
+    assert got.status_code == 200, got.text
     assert (got.json()["items"], got.json()["cursor"]) == ([], after)
-    assert 0.9 <= elapsed < 3 and sum(map(_is_look, seen)) >= 5
+    assert (len(reads), sum(map(_is_look, seen))) == (1, 7)
+    assert stepped.now == STEP + 1  # the deadline, read once at the end of the last pass

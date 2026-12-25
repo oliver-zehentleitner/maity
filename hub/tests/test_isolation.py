@@ -3,16 +3,17 @@ once and lifts that again (tsk-8c6vdjpw82b1)."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, NamedTuple, cast
 
 import pytest
-from sqlalchemy import Engine, Update, func, select
+from sqlalchemy import Engine, Update, func, select, update
 from sqlalchemy.dialects.mysql import pymysql as mysql_pymysql
 
-from maity_hub import availability, clock, events, isolation, longpoll, views
+from maity_hub import availability, clock, events, isolation, longpoll, principals
 from maity_hub import tables as t
-from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests import factory, flow, statements
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_claims import _claim
 from tests.test_tasks import _report, task
 
@@ -328,6 +329,112 @@ def test_on_mariadb_no_release_assignment_reads_a_status_already_set() -> None:
         assert not any("card.status = 'blocked'" in part for part in after), clause
 
 
+def _set_state(engine: Engine, state: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(update(t.project).values(state=state))
+
+
+def _newest_seq(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(select(func.coalesce(func.max(t.event.c.seq), 0))).scalar_one())
+
+
+def _status_told(engine: Engine, after: int, ids: list[str]) -> list[tuple[str, str, str]]:
+    """The status changes of the cards `ids` told after the event `after`, in event order:
+    (card, status, project state) of each `task_updated` naming `status` alone."""
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(t.event)
+            .where(t.event.c.kind == "task_updated", t.event.c.seq > after)
+            .order_by(t.event.c.seq)
+        )
+        return [
+            (e.payload["id"], e.payload["status"], e.payload["project_state"])
+            for e in found
+            if e.payload.get("id") in ids and e.payload.get("fields") == ["status"]
+        ]
+
+
+def _held_cards(owner: flow.Human, agent: Any) -> tuple[dict[str, str], str]:
+    """Cards the agent holds: two `in_progress`, one blocked from `in_progress`, one blocked
+    from `review` (the moved ones, each with the status a release gives it), and one in
+    `review` that keeps its status."""
+    moved = {}
+    for _ in range(2):
+        card = task(owner)
+        assert _claim(agent, card).status_code == 200
+        moved[card["id"]] = "open"
+    for before, after in (("in_progress", "open"), ("review", "review")):
+        moved[_blocked_card(owner, agent, before)[0]] = after
+    kept = task(owner)
+    assert _claim(agent, kept).status_code == 200
+    assert agent.post(f"{PROJECT}/tasks/{kept['id']}/report", _report()).status_code == 200
+    return moved, kept["id"]
+
+
+@pytest.mark.parametrize("way", GOING)
+@pytest.mark.parametrize("state", ["plan", "build", "review", "launch"])
+def test_each_card_a_release_moves_is_told_once_with_the_project_state(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, way: str, state: str
+) -> None:
+    """Every card the release moves gets one `task_updated` with its new status and the
+    project's state as the database holds it; the card that keeps `review` gets none
+    (§6.2, §6.4; tsk-5whysgm79amz item 10)."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    moved, kept = _held_cards(owner, agent)
+    _set_state(migrated, state)
+    before = _newest_seq(migrated)
+    _goes(owner, agent, way)
+    told = _status_told(migrated, before, [*moved, kept])
+    assert sorted(told) == sorted((card_id, after, state) for card_id, after in moved.items())
+
+
+def test_the_release_tells_the_state_the_database_holds_not_the_row_passed_in(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A caller's project row may be older than the database's (read before the lock): the
+    moved cards are told the state the database holds under the lock, not the row's
+    (tsk-5whysgm79amz item 10)."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    moved, _ = _held_cards(owner, agent)
+    _set_state(migrated, "launch")
+    before = _newest_seq(migrated)
+    membership, project_id = _row(migrated, agent.id).id, _project(migrated)
+    with events.transaction(migrated) as conn:
+        project = events.lock_project(conn, project_id)
+        stale = SimpleNamespace(**{**project._mapping, "state": "plan"})
+        released = isolation.release_claims(conn, membership)
+        isolation.tell_released(conn, released, None, stale)
+    told = _status_told(migrated, before, list(moved))
+    assert sorted(told) == sorted((card_id, after, "launch") for card_id, after in moved.items())
+
+
+def test_the_release_reads_the_project_state_once_not_per_card(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`tell_released` reads the project's state once for all the cards it moves, not once
+    per card (tsk-5whysgm79amz item 10)."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    moved, _ = _held_cards(owner, agent)
+    membership, project_id = _row(migrated, agent.id).id, _project(migrated)
+    reads: list[str] = []
+
+    def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if " ".join(statement.split()).startswith("SELECT project.state FROM project"):
+            reads.append(statement)
+
+    with events.transaction(migrated) as conn:
+        project = events.lock_project(conn, project_id)
+        released = isolation.release_claims(conn, membership)
+        assert sorted(released.moved) == sorted(moved)
+        with statements.listening(migrated, heard, async_engines=False):
+            isolation.tell_released(conn, released, None, project)
+    assert len(reads) == 1
+
+
 def test_the_agent_leaves_its_group_chats_and_is_not_put_back(
     owner: flow.Human, make_client: ClientFactory
 ) -> None:
@@ -453,7 +560,7 @@ def test_a_seat_that_names_an_isolated_agent_is_routed_past_and_stays(
         member = conn.execute(
             select(t.membership).where(t.membership.c.agent_id == report.id)
         ).one()
-        assert views.routing_boss(conn, member.reports_to) == boss.id
+        assert principals.routing_boss(conn, member.reports_to) == boss.id
     isolate(owner, coordinator.id)
     isolate(owner, boss.id)
     with migrated.connect() as conn:
@@ -464,7 +571,7 @@ def test_a_seat_that_names_an_isolated_agent_is_routed_past_and_stays(
             select(t.membership).where(t.membership.c.agent_id == report.id)
         ).one()
         assert member.reports_to is not None  # so does the edge
-        assert views.routing_boss(conn, member.reports_to) is None
+        assert principals.routing_boss(conn, member.reports_to) is None
     lift(owner, coordinator.id)
     with migrated.connect() as conn:
         project = conn.execute(select(t.project)).one()
@@ -591,7 +698,7 @@ def test_a_wait_that_started_before_the_isolation_reads_nothing_after_it(
             )
         real(waiter)
 
-    monkeypatch.setattr(longpoll.registry, "enter", isolated_meanwhile)
+    patch_method_of(monkeypatch, longpoll.registry, "enter", isolated_meanwhile)
     response = agent.get(f"{PROJECT}/events?after=0&wait=1")
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []

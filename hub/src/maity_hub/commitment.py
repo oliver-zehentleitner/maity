@@ -103,9 +103,10 @@ def unconfirmed(project: Any, instances: list[dict[str, Any]]) -> bool | None:
 def audience(conn: Connection, project_id: str, agent_id: str) -> list[str]:
     """`keep_the_why_acknowledged` (§8.2): the agent's owner when a member of the project,
     and the admins (`trust:admin`, §2.3)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    # member_views -> commitment -> agent_owners -> member_views
+    from maity_hub import agent_owners
+
+    owner = agent_owners.owner_of(conn, agent_id)
     is_member = (
         owner is not None
         and conn.execute(
@@ -139,7 +140,6 @@ def _outstanding(conn: Connection, project_id: str, credential_id: str | None) -
             t.membership.c.id.label("member_row"),
             t.membership.c.active.label("membership_active"),
             t.membership.c.paused_since.label("member_paused"),
-            t.agent_profile.c.owner_id.label("owner_id"),
             t.agent_profile.c.handle.label("handle"),
             t.agent_profile.c.deleted_at.label("profile_deleted"),
         )
@@ -154,13 +154,6 @@ def _outstanding(conn: Connection, project_id: str, credential_id: str | None) -
     if credential_id is not None:
         query = query.where(t.credential.c.id == credential_id)
     return list(conn.execute(query))
-
-
-def _request_owner(conn: Connection, request_id: str) -> tuple[str | None, str | None]:
-    row = conn.execute(
-        select(t.request.c.status, t.request.c.to_human).where(t.request.c.id == request_id)
-    ).first()
-    return (None, None) if row is None else (row.status, row.to_human)
 
 
 def reconcile(
@@ -225,14 +218,7 @@ def reconcile(
                 .where(instances.attachment_of(row.id, row.membership_id))
                 .values(ktw_reminded_at=now)
             )
-        request_id = row.ktw_request_id
-        if request_id is not None:
-            status, addressed = _request_owner(conn, request_id)
-            if status == "open" and addressed != row.owner_id:
-                # The profile changed hands: the new owner is asked, the old one is not.
-                withdraw_hub_notice(conn, request_id, "the agent has a new owner")
-                request_id = None
-        if request_id is None and now >= due + OWNER_AFTER:
+        if row.ktw_request_id is None and now >= due + OWNER_AFTER:
             request_id = file_hub_notice(
                 conn,
                 project.id,

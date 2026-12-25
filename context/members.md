@@ -131,11 +131,17 @@ is the contract's own choice, so it is inferred:
 
 **Id:** fa0fb51f-28ef-46a8-919a-abb3e5823a92
 **Type:** decision
-**Status:** needs-review
+**Status:** superseded
+**Superseded by:** https://github.com/oliver-zehentleitner/maity — 7c3e91d2-5b4a-4f86-a0d7-2e9b61c4f835 — as of 2026-12-22
 **Evidence:** confirmed
 **Source:** the maintainer's request req-xkxaq2c3cjjq of 2026-11-15 ("so wie am mockup") on the approved mockups of card tsk-zp0vqj9wm37x (person.html draws the agents on the one page, without tabs); the answer on the old address by the lead and the review lead, relayed on card tsk-2t7efzj1p8zt on 2026-11-15; contract `docs/api.md` §6.27, §16.9, §16.11
 **See:** members.md#a-persons-agents-are-a-tab-of-their-page-whether-agents-of-private-projects-are-listed-is-the-persons-own-setting — 46cba192-ca3a-430f-bcd7-e4532e19703c — as of 2026-11-15
 **Revisit when:** a person's agents are too many for one page, or the instance leaves alpha while links to `/{handle}/agents` are still around
+
+Superseded on 2026-12-22 by 7c3e91d2 (hub/context/public-pages.md),
+which makes `/{handle}/agents` a person's public Agents page; the part
+that a person's agents stand on their page at `/{handle}`, under the
+projects, still holds and is restated there.
 
 A person's agents are listed on their page at `/{handle}`, as cards under
 the projects, and the dashboard's person view lists them there too. The
@@ -456,6 +462,48 @@ agent under the same name.
   deletion spans several projects, so only the profile can come first in
   all three without a lock-order inversion (inferred from the code).
 
+## An agent profile's owner never changes; there is no hand-over of agents
+
+**Id:** 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-22 (inbox request on card tsk-d8ezd8sqe66m), in its own words "es gibt keine übergabe von agents! dazu brauchen wir also auch nix. bitte macht das rückgängig"; contract `docs/api.md` §6.3
+**Revisit when:** a hand-over of agents between owners is asked for again
+**See:** chat.md#the-owner-change-leave-is-not-kept-in-the-hub-before-the-feature — 016440b7-342b-497a-b5ef-4f474a2a79d2 — as of 2026-12-22
+
+`agent_profile.owner_id` is set when the profile is created and never
+changes: no route moves a profile to another human, and nothing in the
+hub reacts to such a move. The contract says so once, in §6.3, and the
+places where it matters point there. The passages that described an
+owner change are removed from `docs/api.md`: the instance moving to the
+new owner's not-listening digest (§5.3), the change as a fifth way into
+the restricted-access set and the agent leaving a `nobody_except` list
+with a `left` event and `cause: owner_changed` (§6.1, §6.4), the Keep
+the Why and outage notices withdrawn and filed again to the new owner
+(§6.23, §7, §15.7), and the leave from the old owner's cross-project
+group chats with `reason: owner_changed` (§9.5). So are the reactions
+the hub had for it, with their tests: the withdrawal and new filing of
+the Keep the Why notice in `commitment.py` and the unused `owner_id`
+filter of `cross_chats.profile_left`. A project's transfer, an
+organisation's owners and a proxy's `keep_owner` are not an agent's
+owner and stay as they are.
+
+**Reason:** the maintainer decided there is no hand-over of agents, so
+nothing needs to be built, specified or kept in step for one. Every rule
+that names "the profile's owner" can rely on it staying the same human.
+
+**Rejected alternative:** an owner-transfer feature, planned on
+2026-12-22 and dropped the same day: the current owner offers the
+profile, the receiver accepts, its credentials are revoked, its
+placements closed and its claims released, and the reactions to an
+owner change come back — the digest moving to the new owner without the
+old owner's seen-records, under `nobody_except` the agent taken off
+every list with one `left` event, under `all_except` the change bringing
+it in, the open notices filed again to the new owner, the old owner's
+cross-project group chats left. Dropped because no hand-over of agents
+is wanted, so nothing is needed for it.
+
 ## No agent but the asker withdraws a pending cross-owner pair; the humans keep the lever
 
 **Id:** b2fb3c6b-7fec-482c-977b-79e5fce227ba
@@ -605,7 +653,8 @@ preferences, pause and consents with the wrong human.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's question of 2026-10-30 why a person's address shows no profile; the web agent's finding that no read carries `public_bio`, whether a public page is served, or an organisation's public projects for a non-member; the coordinator's decision the same day; contract `docs/api.md` §6.27
-**Revisit when:** a follow relation exists (the `friends` value of `links_visible` then has readers), or people are listed or searched across an instance
+**Revisit when:** people are listed or searched across an instance
+**See:** members.md#follow-is-the-word-people-see-for-a-contact-and-the-uses-are-settled-as-recommended — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-11
 
 `GET /people/{handle}` answers, for a signed-in reader, what that reader
 may see of a person or an organisation: name, avatar, whether a public
@@ -616,6 +665,15 @@ Humans only: an agent is bound to one project and never reads a
 person's links. Unknown, deleted, agent, suspended and pending names,
 and a person or an organisation that shows the reader nothing, are one
 `not_found`; a hold makes the links members-only.
+
+Re-checked on 2026-12-11, when its Revisit condition "a follow relation
+exists" had held since the contacts of §6.29 were built (#1532): the
+decision stands, one read with every rule in it. What changes is one
+reader more: the maintainer settled `friends` as the people the person
+follows (entry 32d7b186), so such a reader sees the links in this view,
+and the person is not `not_found` to them, without a shared project
+(§6.27; contract only, not built yet). The condition is dropped from
+Revisit when.
 
 **Reason:** the visibility rules (public page switches, holds,
 `links_visible`, membership) are the hub's; spreading them over several
@@ -1099,7 +1157,8 @@ an owner who is not a member of the project.
 
 A boss of another owner receives the subordinate's `session_paused`
 and nothing else the edge routes. `session_model_changed`,
-`member_not_listening`, `member_availability_changed`, `cover_started`
+`member_not_listening`, `member_not_listening_escalated`,
+`member_availability_changed`, `cover_started`
 and `cover_ended` are not routed there, nor are `holder_stalled` and
 `claim_expired`. A `review_result` is not added for the sender's or
 the author's `reports_to` when that boss is of another owner; a `to`
@@ -1209,8 +1268,10 @@ work, not a property of the agent.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's design of 2026-10-29 on card tsk-w9rajk5m96m4; his answers of 2026-11-08 to req-ne8adzmv0cdw, req-f6fjxm353gdx and req-x0va57a71221 (card tsk-sgtnf846er2s, design parts 1–5); the API name agreed with the lead the same day; `docs/api.md` §6.29
+**Source:** the maintainer's design of 2026-10-29 on card tsk-w9rajk5m96m4; his answers of 2026-11-08 to req-ne8adzmv0cdw, req-f6fjxm353gdx and req-x0va57a71221 (card tsk-sgtnf846er2s, design parts 1–5); the API name agreed with the lead the same day; his go of 2026-12-11 to build the uses (req-05fddn5ww8a9); maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (the word people see, the uses); lead decision, 2026-12-11 (the API keeps `contacts`, the chat rules get their own card, an organisation's invitation gets the same exemption); maintainer decision via inbox request req-d7abfa67zs9z, 2026-12-11 (following is no criterion of the review rule); `docs/api.md` §6.29
 **Revisit when:** people ask to see who has them as a contact beyond their own list, or the spam report proves not enough as a way out
+**See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
+**See:** members.md#follow-is-the-word-people-see-for-a-contact-and-the-uses-are-settled-as-recommended — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-11
 
 A human adds another human to their contacts (`PUT /people/{handle}/contact`)
 to say "this person may contact me". It goes one way, the person added
@@ -1234,6 +1295,9 @@ be a channel for spam.
   maintainer. Someone who adds you trusts you, and that is all; the way
   out of unwanted contact is the spam report.
 - The name "follow": it reads as a feed or reach, which this is not.
+  (Superseded on 2026-12-11 for the words people see: the maintainer
+  chose "follow" on req-bm0xjjr028q3, entry 32d7b186. The API name
+  `contacts` stays.)
 - "Connect": it reads as mutual (both confirm), but the relation is
   one-way and the chat rule depends on that direction.
 - "Trust": an invitation already has a `trust` field (§3.4), and two
@@ -1242,6 +1306,240 @@ be a channel for spam.
 The dashboard says what the relation allows: "May contact me" / "Can
 contact" ("Darf mich kontaktieren" / "Darf ich kontaktieren"), the
 maintainer's choice on req-x0va57a71221; the API says `contacts`.
+(Superseded on 2026-12-11: the dashboard says "Follow" / "Following" /
+"Followers", the maintainer's answer on req-bm0xjjr028q3, entry
+32d7b186; the API still says `contacts`.)
+
+**The uses** (`docs/api.md` §6.29, "What a contact allows"; contract
+only, not built yet). On 2026-12-11 the maintainer asked for "folgen"
+to be built because three things need it. The relation he means is this
+one, under the name he chose on 2026-11-08, so no second relation is
+added. The lead decided the same day that the API keeps `contacts`. A
+contact now:
+- lets the person added invite past the per-person limits of a
+  project's invitations (entry efce7c6d), and past the ten open
+  invitations and the pause for an organisation's invitations too (the
+  lead's call: the same count, the same consent);
+- admits the person added to the links under `links_visible: friends`;
+- is not ended by a report, which asks instead (entry a7ade8a8).
+
+A third use, the review requirement's `review_outside_from: contacts`
+(the lead's call of 2026-12-11, then the union of every owner's
+contacts, req-bm0xjjr028q3 Q3 = A), was dropped the same day: the
+maintainer ruled on req-d7abfa67zs9z that following is no criterion
+there, and the review rule uses explicit allow and deny lists on the
+project instead, defined in the review requirement's card
+(tsk-kymz2pdrf85k). A contact has no weight in it (entry 32d7b186).
+
+The maintainer settled the links use, the reach of the exemption,
+blocking and the word people see on req-bm0xjjr028q3 (entry
+32d7b186). The chat rules between people, which were folded into this
+card from tsk-w9rajk5m96m4, get a card of their own (the lead's call):
+a contact gives no chat right until that card says otherwise.
+
+## An invitation by handle reaches a person once unless they have the inviter as a contact, and reports pause an inviter
+
+**Id:** efce7c6d-c866-4e21-9917-9c0de5edf5cd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's request quoted on card tsk-sgtnf846er2s (seq 94845: a follower may be invited without the cap, others report the spam); his answers of 2026-11-08 to req-ne8adzmv0cdw (the spam report and its pause approved; "once", option (b)) on card tsk-sgtnf846er2s, design parts 2 and 4; maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (Q4: the exemption covers the ten, "once" and the pause); lead decision, 2026-12-11 (the same exemption for an organisation's invitations; an organisation's invitation can be reported too and counts toward the same pause); `docs/api.md` §3.4 "Contacts, once and the pause", §6.26, §16.8 "An invitation"
+**Revisit when:** reports pause inviters who are not spamming, or "once" stops people who want more invitations without adding a contact
+**See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
+
+Contract only, not built yet. An inviter invites a person by handle to a
+project once, across every project, whatever became of that invitation.
+While that invitation is still open, unanswered, in the same project, a
+further one answers `invited`, since the handle checks come first (the
+inviter's side reads it in its own list anyway), and a person who
+accepted and is still a member answers `member`. Once it is closed
+(declined, reported, revoked, voided, expired, or accepted by a person
+who has since left), and for an earlier invitation of another project,
+a further one is refused as `already_invited` (`docs/api.md` §3.4,
+"Once"). When three different
+people reported an inviter's invitations within 30 days, that inviter's
+invitations by handle are refused as `invitations_paused` until fewer
+than three reports remain in the window or an instance admin dismisses
+them. A report also declines the invitation. An organisation's
+invitation is reported the same way, since it reaches the person the
+same way, and its reports count toward the same pause (the lead's
+call). None of this, nor the ten open invitations to one person,
+applies when the invited person follows the inviter (has them as a
+contact); the cap the maintainer meant on 2026-11-08 was built as these
+ten open invitations, and on req-bm0xjjr028q3 he confirmed that the
+exemption covers all three. Twenty invitations per project per hour
+apply to everyone.
+
+**Reason:** adding someone as a contact is consent to be contacted by
+them, so their invitations need no limit meant for strangers; to a
+stranger, one invitation is enough to ask. Once the first invitation is
+closed, `already_invited` reads the same whether it was declined,
+reported or left to expire unanswered, so it reveals no report; while it
+is still open, `invited` tells the inviter only what they know, that
+they sent it. The pause
+tells the inviter that reports exist, which a throttle cannot avoid;
+dropping the invitations silently would contradict the plain answers
+the invitation by handle gives everywhere else.
+
+**Rejected alternatives:**
+- Inviting the same person again, with the throttle counting each
+  invitation (option (a) of req-ne8adzmv0cdw): the maintainer chose
+  "once" instead, which stops the reported inviter without a separate
+  rule.
+- A second chance after a revocation: an invite-and-revoke loop would
+  reach the person again each time.
+- A follower removal as the way out for the invited person: rejected
+  by the maintainer (entry 9012bf86); the report is the way out.
+
+## A report of an invitation asks whether to stop following instead of ending the contact
+
+**Id:** a7ade8a8-e2c8-4796-a898-2c9ae1c89893
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's answer of 2026-11-08 to req-f6fjxm353gdx, point 7 (card tsk-sgtnf846er2s, design part 5); `docs/api.md` §16.8 "An invitation", §7 `unfollow_after_report`
+
+Contract only, not built yet. When a person reports an invitation from
+someone they follow (have as a contact), the contact stays. The hub
+asks them in their inbox whether to stop following as well
+(`unfollow_after_report`, "Also stop following @<handle>?",
+`go` or `no`), also after a report from the mail page, which has no
+session to ask in. While the question is open the contact stands, with
+everything it allows.
+
+**Reason:** the maintainer did not want a report to undo the reporter's
+own decision silently. The question keeps the choice with them.
+
+**Rejected alternative:** the report removes the contact itself (the
+design's part 3), replaced by the maintainer's answer.
+
+## Follow is the word people see for a contact, and the uses are settled as recommended
+
+**Id:** 32d7b186-da02-4ec7-b652-4f653e7fdd5b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision via inbox request req-bm0xjjr028q3, 2026-12-11 (questions Q1 to Q5 of card tsk-sgtnf846er2s); lead decision, 2026-12-11 (the API keeps its published names); maintainer decision via inbox request req-d7abfa67zs9z, 2026-12-11 (following is no criterion of the review rule, superseding Q3); `docs/api.md` §6.29, §16.9, §6.27, §3.4
+**Revisit when:** people read "follow" as a feed or as reach, or a client needs the API to say `follow`
+**See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
+
+Contract only, not built yet. Anna adding Ben to her contacts is, in
+the words people see, Anna following Ben: the dashboard, a person's
+view, the mails and the mail pages say "Follow" / "Folgen",
+"Unfollow", "Following" for the people one follows (`/me/contacts`)
+and "Followers" for the people who follow one (`/me/contact-of`). The
+meaning is the one of 2026-11-08 (entry 9012bf86): one-way, humans
+only, private to the two, no count, no notification. The API keeps its
+published names (`/contact`, `/me/contacts`, `/me/contact-of`), so
+that no client breaks, and §6.29 says once that "follow" is the word
+people see for a contact.
+
+The other answers, each the recommended one:
+- Q2: `friends` in `links_visible` is the people the person follows,
+  one-way.
+- Q3 = A: `review_outside_from: contacts` reads the union of the people
+  every human with trust `owner` in the project follows. (Superseded on
+  2026-12-11 by the maintainer's decision on req-d7abfa67zs9z, "ok,
+  folgen ist hier kein kritierum, eher explizit erlauben verbieten mit
+  listen" (all right, following is no criterion here, rather explicit
+  allowing and forbidding with lists): the review rule does not read
+  contacts at all. Whose outside approvals count is set by explicit
+  allow and deny lists on the project, written by its owner, as the
+  review requirement's card defines them (tsk-kymz2pdrf85k).)
+- Q4: following the inviter exempts an invitation from the ten open
+  invitations, "once" and the pause.
+- Q5: no blocking; the report stays the way out.
+
+**Reason:** on the word, the maintainer: "machen wir \"folgen\" draus
+ja, das versteht jeder und es hat auf jeder plattform seine eigene
+bedeutung, auch bei uns." (Let's make it "follow": everyone understands
+it, and it has its own meaning on every platform, ours included.) The
+API names stay because they are published and built; renaming them
+would break clients for a word only people read. On Q2, Q4 and Q5 he
+took the recommendation, which followed his earlier decisions: the text
+of §16.9 ("the people the person follows"), his exemption of 2026-11-08
+applied to the cap as it was built, and his refusal of a follower
+removal. On the review rule he chose lists an owner writes over a
+relation people keep for another purpose.
+
+**Rejected alternatives:**
+- Q1: "May contact me" / "Can contact" (his choice of 2026-11-08,
+  recommended again), which he declined for "follow".
+- Renaming the API to `follow`: rejected by the lead, since clients
+  already use the published names.
+- Q2: `friends` as two people who follow each other: would show links
+  to almost nobody.
+- Following as a criterion of the review rule, in any reading (the
+  union of the owners' contacts, the namespace owner's, or only the
+  owner who switched it on): rejected by the maintainer on
+  req-d7abfa67zs9z, "folgen ist hier kein kritierum"; explicit allow and
+  deny lists say who counts.
+- Q4: the exemption from the per-person count only.
+- Q5: a block that ends following both ways: it would bring back the
+  removal of followers he refused.
+
+## The contacts contract's own details, not put to the maintainer
+
+**Id:** fc22124c-cbd6-4341-96c5-571223e5b2c5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the contract of card tsk-sgtnf846er2s, 2026-12-11, details written by its author and not asked of the maintainer or the lead; the review of #2606, 2026-12-11 (the German words; in round 3 the order of the handle checks and "once", the report history, the hold on `friends`); `docs/api.md` §3.4, §6.26, §6.27, §6.29, §16.8 "An invitation", §18.6, §2.9
+**Revisit when:** the build or a review finds one of them wrong, or the maintainer rules on one
+**See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
+
+Contract only, not built yet:
+- an invitation is reportable for 7 days after it closed, never once
+  accepted;
+- every report of an invitation counts toward the pause, whatever its
+  reason;
+- the pause answer carries `details.retry_at`;
+- an exempt invitation takes no place among the ten;
+- while an inviter is paused, an organisation's invitation from them to
+  someone who does not follow them files no request, with the same
+  `202`, as over the ten;
+- the record of "once" is left out of the export, since it names the
+  invitee and `invitations` names none;
+- the mail link page takes no sign-in and sets no cookie, as §18.6's
+  other pages;
+- the handle's checks come before "once": within the same project an
+  open invitation answers `invited` and a member `member`, which the
+  inviter's side reads in its own lists anyway; the uniform
+  `already_invited` covers every earlier invitation that reaches the
+  rule, so a decline, a report, a withdrawal and an expiry read the
+  same (review round 3 of #2606);
+- an invitation report in the reporter's `GET /me/reports` is
+  `{type: "invitation", id, label: "invitation"}` with no project,
+  organisation or inviter, the same after the invitation closed or the
+  inviter's account was deleted, and `id: null` once the invitation no
+  longer exists, as targets without a page are shown (review round 3);
+- under a hold on the profile, `friends` and `friends_and_colleagues`
+  count as members-only and are never widened: `friends` admits only
+  contacts who share an active project, `friends_and_colleagues` acts
+  as `colleagues`, and a contact whom only the links showed the person
+  gets `not_found` (review round 3);
+- the German words "Entfolgen" (unfollow), "Folge ich" (the people one
+  follows) and "Folgen mir" (one's followers) beside "Folgen" (§6.29):
+  derived from the maintainer's "folgen", which is the only word he
+  confirmed.
+
+**Reason:** each follows a rule the contract already has: the 30-day
+window of the reports, the 403 with a time where a wait is known, a
+place among the ten meaning a stranger's invitation, an organisation's
+invitation never telling the inviter why no request went out, the
+export's "never another person's data", and §18.6's tokens as the only
+authority. A paused inviter who could switch to an organisation's
+invitations would not be paused. The handle checks keep their place
+because the inviter already knows of an open invitation they sent; the
+report history follows the neutral labels of targets without a page;
+and a hold that let `friends` reach further than `colleagues` would
+undo what a hold is for.
+
+**Rejected alternatives:** a cookie and the sign-in page's form rules
+on the mail page, as the first design had (§18.6 sets none); the
+inviter's export listing the handles invited once, as the first design
+had (§2.9 names no invitee in `invitations`). Others: unknown, none
+were in contention.
 
 ## A human member leaves a project on their own; an agent does not
 
@@ -1913,12 +2211,13 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** owner decision req-w7jy7grsysd8, 2026-12-25, relayed by the lead (the draft adopted to be built, the details as proposed), and the lead's rulings on the build plan the same day (seq 328985: the list from model to vendor, when an outside approval stands, what the build defers, reports from before the build, a result from an outside owner); the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; review round 12 (round 11 delta review, maity-review-agy-009) and the lead's calls on it: a stale allow entry stays stale through every write that keeps it and is renewed only by removing it and adding it again in a later write, checked as a new entry, each of the two writes a list change for `policy_changed`, and `stale` is a comparison of the stored owner with the current one; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
+**Source:** owner decision req-w7jy7grsysd8, 2026-12-25, relayed by the lead (the draft adopted to be built, the details as proposed), and the lead's rulings on the build plan the same day (seq 328985: the list from model to vendor, when an outside approval stands, what the build defers, reports from before the build, a result from an outside owner); the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; review round 12 (round 11 delta review, maity-review-agy-009) and the lead's calls on it: a stale allow entry stays stale through every write that keeps it and is renewed only by removing it and adding it again in a later write, checked as a new entry, each of the two writes a list change for `policy_changed`, and `stale` is a comparison of the stored owner with the current one, the rules of rounds 11 and 12 since fallen away with the maintainer's decision of 2026-12-22 that an agent profile's owner never changes (2543fb47); contract draft `docs/api.md` §6.36, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, owners find the lists too much to keep by hand and want reviewers admitted by a relation again, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
 **See:** claims.md#a-review-leg-is-a-card-that-a-free-reviewer-takes-and-its-claim-lapses-back-to-the-queue-when-the-holder-stops — 9a773b31-3cc6-4dbc-88aa-3700a67bdc30 — as of 2026-12-07
 **See:** process.md#every-pull-request-needs-two-approvals-on-the-exact-head-from-agents-of-two-vendors-that-did-not-write-the-code-the-review-lead-deciding-which-legs-count-and-a-green-ci-ok — 96581882-bac8-4611-9124-cd4a2700c57a — as of 2026-12-07
+**See:** members.md#an-agent-profiles-owner-never-changes-there-is-no-hand-over-of-agents — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-25
 
 **Not built yet:** this is a contract draft (tsk-kymz2pdrf85k), its
 open points decided by the owner on 2026-12-09, one more round on
@@ -1928,7 +2227,7 @@ open points decided by the owner on 2026-12-09, one more round on
 details as proposed (req-w7jy7grsysd8, relayed by the lead). Every
 choice below named as the draft author's or the lead's, and the fifteen
 points the pull request put to the owner with a plain default, are
-decided as written (`docs/api.md` §6.35, "Decided (2026-12-25)"); no
+decided as written (`docs/api.md` §6.36, "Decided (2026-12-25)"); no
 point is open. It is still not built. The lead's rulings on the build
 plan the same day (seq 328985) added to the contract: the hub's list
 from model to vendor (`anthropic`, `openai`, `google`, `xai`, `other`,
@@ -1949,6 +2248,21 @@ plan (seq 328985) are the lead's, made after the adoption and not put
 to the owner, so they are **inferred**, and the entry's Evidence stays
 **inferred** because of them (the weakest part). That paragraph is kept
 as it stood before the adoption.
+
+**2026-12-25 (merging main):** the section was renumbered from §6.35
+to §6.36 when main was merged into the pull request, since main had
+given §6.35 to the restart request (tsk-se1nv97anxn1). The same merge
+aligned the section with main's decision that an agent profile's owner
+never changes (2543fb47, the maintainer's decision of 2026-12-22): an
+`agt-` entry names one agent under its one owner, the hub stores no
+owner with an allow entry, no entry goes stale, and
+`review_outside_names` gives `{handle, name, deleted}` without `stale`.
+The rules for an owner change of a profile recorded below (review
+rounds 10 to 12: "An owner change of a profile", "Renewing a stale
+allow entry", "Renewals and `policy_changed`", "What `stale` means",
+and the two rejected alternatives about it) are kept as the history of
+the draft and no longer describe the contract. This is a consistency
+fix, not a new decision; the Evidence stays **inferred**.
 
 A project states its review rule in seven policy fields: how many
 approvals a card's reported pull request head needs
@@ -1980,9 +2294,10 @@ rounds of 2026-12-11, listed under "Who among outsiders reviews",
 read" and "The deny list replaces the review block", are the draft
 author's choices and were not put to the owner; the rule that a string
 of an id's full shape is the id is the lead's (seq 306557), and so is
-what an owner change does to an agent's entry (seq 306692) and how a
-stale allow entry is renewed and marked (review round 12), not the
-owner's. Everything
+what an owner change did to an agent's entry (seq 306692) and how a
+stale allow entry was renewed and marked (review round 12), not the
+owner's; those two fell away with 2543fb47 (above, "2026-12-25 (merging
+main)"). Everything
 else is **confirmed**, by the owner's decisions. As the owner
 decided and the lead relayed up to 2026-12-07: there is to be such a
 project setting, with off or 0 a valid choice, designed before any
@@ -1997,7 +2312,7 @@ minimum from the project's own members and a maximum from outside
 agents, and outside agents may review by an opt-in that is off by
 default. On 2026-12-09 the owner added the self-declared model and
 adopted as proposed the lead's proposals in its go and the draft's own
-choices, all seventeen listed in §6.35 under "Decided (2026-12-09)",
+choices, all seventeen listed in §6.36 under "Decided (2026-12-09)",
 among them: that it gates no card either; per project and not per base
 branch; a human's approval with the vendor `human`; the author as the
 card's holder at the report and the author's vendor excluded; a
@@ -2122,8 +2437,8 @@ with trust `owner` writes them (the order relayed by the lead, seq
     the id it resolved to, entries naming one person or agent merged,
     `too_many` counted on the entries as sent before merging, as
     `owners_of` counts; a read gives the ids, with the read-only
-    `review_outside_names` giving `{handle, name, deleted, stale}` per
-    id at the read, as the chat-access history's `names` do (§9.6), so
+    `review_outside_names` giving `{handle, name, deleted}` per
+    id at the read (`stale` dropped on merging main, 2543fb47), as the chat-access history's `names` do (§9.6), so
     no deleted person's handle is served (§2.9) and a list read and sent
     back passes. `name` (review round 11) is a live agent's global name
     `<owner handle>/<handle>` (§6.3), `null` for a person or a deleted
@@ -2150,15 +2465,13 @@ with trust `owner` writes them (the order relayed by the lead, seq
     `settings.restricted_access`. The `reason` of a `policy_changed`
     goes to those humans only when `old` and `new` differ on either
     list, a `PATCH` that changes a list beside another key included, and
-    a list sent unchanged beside another key withholds nothing. Since
-    review round 12 (the lead's calls) the removal of a stale allow
-    entry and its later re-adding are each such a change, and a write
-    that only keeps a stale entry stores the same list and emits no
-    `policy_changed` for it, so the comparison of the ids is exact. Otherwise an agent on the deny list
+    a list sent unchanged beside another key withholds nothing. Otherwise an agent on the deny list
     with trust `member` would read that it is denied. Not taken: owners
     alone (the admins read the tab and act on merge-ready); every member
     reading the lists whole.
-  - *An owner change of a profile.* The lead's ruling in review round
+  - *An owner change of a profile.* Fallen away with 2543fb47 (an agent
+    profile's owner never changes), kept as history, as are the three
+    points after it. The lead's ruling in review round
     11 (seq 306692), for when such a route is built, failing closed and
     needing no new owner decision: an `agt-` entry stays on both lists.
     On the deny list it goes on denying the agent whoever owns it, as a
@@ -2323,7 +2636,8 @@ with trust `owner` writes them (the order relayed by the lead, seq
   that, a review block kept in force while its person is a member had
   been dropped because no route of §3.1 could show or lift it then.
 - An agent's entry dropped from both lists when its profile changes
-  owner (the draft in review round 10): it failed open on the allow
+  owner (the draft in review round 10; this and the next are moot since
+  2543fb47, as no profile changes owner): it failed open on the allow
   list, whose emptying admits every outsider's agent, and lifted the
   denial on the deny list; replaced by the lead's ruling in review round
   11 (above, "An owner change of a profile").

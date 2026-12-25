@@ -44,6 +44,12 @@ With a repository grant's `python_tools` (the runner passes `--clone`, `--python
 `python3 <dir>/<name>.py` and plain arguments from the clone's root, the script reached
 through no link, and `python3` outside every path the session may write (`python_tool`).
 
+With `--uuid-hint` (the runner passes it only when its grant allows none of `uuidgen`, `cat`,
+`head` and `tail`), `uuidgen` or a `cat`, `head` or `tail` of the kernel's uuid file, which the
+permission rules refuse anyway, is refused with one line that names `maity uuid`
+(`uuid_command`, `UUID_HINT`); a line with a redirection, a heredoc or a `#` is left to the
+rules as before. Without it the hook answers as before the hint.
+
 It reads Claude Code's PreToolUse input on stdin and refuses with exit 2 and the reason on
 stderr. Input it cannot read is refused too, and so is a call the hook fails on, arguments it
 cannot read included.
@@ -1402,6 +1408,73 @@ ODD_REFUSED = (
 )
 
 
+# The one line a usual UUID command is refused with (`uuid_command`), where the runner asks for
+# it (`--uuid-hint`): the permission rules refuse such a command too, without naming the way
+# that works here (cli/context/runner.md).
+UUID_HINT = (
+    "For a Keep the Why Id, run `maity uuid` (`-n N` for several): uuidgen and the kernel's "
+    "uuid file do not run here."
+)
+
+# What `uuid_command` looks for, and nothing more: a hint that misses a form costs a retry, a
+# hint that matches an allowed command refuses it (cli/context/runner.md).
+_UUID_FILE = "/proc/sys/kernel/random/uuid"
+_UUID_FILE_READERS = frozenset(("cat", "head", "tail"))
+# A word that assigns a variable before the command (`LC_ALL=C uuidgen`).
+_ANY_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+# Characters after which the split no longer reads the line as the shell does for this purpose:
+# a redirection (whose target is no command) or a heredoc (whose body is no command), and a
+# comment. A line that holds one, quoted or not, gets no hint (`uuid_command`).
+_NO_HINT = frozenset("<>#")
+# The programs of the two forms: the runner passes `--uuid-hint` only when its grant allows
+# none of them (adapters.claude_settings), so the hook needs no list of what is granted.
+UUID_PROGRAMS = frozenset(("uuidgen", *_UUID_FILE_READERS))
+
+
+def _program(word: str) -> str:
+    """A word as the program it names: its last path part, lowercased."""
+    return word.rsplit("/", 1)[-1].lower()
+
+
+def _simple_commands(line: str) -> list[list[str]]:
+    """The line's simple commands: its words (`_split`) between the shell's operators, the
+    assignments before each command left out, so that each starts with its program. A
+    substitution's `(` counts as an operator, so `$(uuidgen)` is a command of its own."""
+    commands: list[list[str]] = []
+    end = 0
+    for text, _, at, written in _split(line):
+        if not commands or any(c in _SEPARATORS for c in line[end:at]):
+            commands.append([])
+        if commands[-1] or not _ANY_ASSIGNMENT.match(written):
+            commands[-1].append(text)
+        end = at + len(written)
+    return [words for words in commands if words]
+
+
+def _runs_uuid(name: str, rest: list[str]) -> bool:
+    """Whether one simple command, its program `name` and its other words `rest`, is one of
+    the two forms: `uuidgen`, or `cat`, `head` or `tail` with the kernel's uuid file among its
+    own words."""
+    return name == "uuidgen" or (name in _UUID_FILE_READERS and _UUID_FILE in rest)
+
+
+def uuid_command(command: str) -> bool:
+    """Whether the line runs `uuidgen` (by any path), or `cat`, `head` or `tail` of the
+    kernel's uuid file, as the program of one of its simple commands (`_simple_commands`,
+    `_runs_uuid`), so a line that only mentions one (`git grep uuidgen`) is not one. Never for a
+    line that holds a redirection, a heredoc or a `#` (`_NO_HINT`), nor for one the split does
+    not read. A hook that misreads a line refuses a call, so each doubt reads as no UUID
+    command, and other UUID sources (python, node, /dev/urandom) are not looked for
+    (cli/context/runner.md). Each word is read once: linear in the line."""
+    if any(c in _NO_HINT for c in command):
+        return False
+    try:
+        commands = _simple_commands(command)
+    except _Unreadable:
+        return False
+    return any(_runs_uuid(_program(program), rest) for program, *rest in commands)
+
+
 @dataclass(frozen=True)
 class PythonTools:
     """What the runner gave the hook for `python_tools` (config.RepositoryGrant): the clone,
@@ -1515,12 +1588,14 @@ def python_tool(command: str, cwd: object, tools: PythonTools) -> str | None:
     return None
 
 
-def refusal(payload: object, tools: PythonTools | None = None) -> str | None:
+def refusal(payload: object, tools: PythonTools | None = None, hint: bool = False) -> str | None:
     """The reason to refuse the tool call in Claude Code's PreToolUse input, or None. A line
     that names `maity` and holds a control character or a space the shell does not split at
     (`odd_spacing`) is refused when nothing else refuses it, so a line refused before keeps
     its reason. With `tools`, a line that could match a `python_tools` rule is held to its
-    exact form as well (`python_tool`)."""
+    exact form as well (`python_tool`). With `hint`, a UUID command of the two forms that
+    nothing else refuses is refused with the way that works here (`uuid_command`,
+    `UUID_HINT`)."""
     if not isinstance(payload, dict):
         return "the hook's input is not a JSON object"
     tool_input = payload.get("tool_input")
@@ -1539,7 +1614,16 @@ def refusal(payload: object, tools: PythonTools | None = None) -> str | None:
             reason = ODD_REFUSED
         elif _placement(command) != "held":  # a plain maity call runs no python3
             reason = python_tool(command, payload.get("cwd"), tools)
+    if reason is None and hint and uuid_command(command):
+        reason = UUID_HINT
     return reason
+
+
+def _options(args: Sequence[str]) -> tuple[PythonTools | None, bool]:
+    """The runner's arguments: whether it passed `--uuid-hint`, a flag that takes no value, and
+    the others read by `_tools` as before. No value of those can be `--uuid-hint`: they are
+    absolute paths and plain relative directories."""
+    return _tools([a for a in args if a != "--uuid-hint"]), "--uuid-hint" in args
 
 
 def _tools(args: Sequence[str]) -> PythonTools | None:
@@ -1596,12 +1680,12 @@ def main(args: Sequence[str] | None = None) -> int:
     while it reads the input or decides refuses the call, whatever it is, and so does a
     reason it cannot print."""
     try:
-        tools = _tools(sys.argv[1:] if args is None else args)
+        tools, hint = _options(sys.argv[1:] if args is None else args)
         try:
             payload = json.loads(sys.stdin.buffer.read())
         except (ValueError, OSError, RecursionError):
             payload = None
-        reason = refusal(payload, tools)
+        reason = refusal(payload, tools, hint)
     except BaseException:  # noqa: BLE001 - a call the hook fails on is refused, not let through
         reason = FAILED
     if reason is None:

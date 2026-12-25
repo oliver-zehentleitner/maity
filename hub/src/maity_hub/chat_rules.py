@@ -25,7 +25,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
-from maity_hub import chat_access, chat_gate, clock
+from maity_hub import agent_owners, chat_access, chat_gate, clock
 from maity_hub import tables as t
 
 KIND = "chat_rules_changed"
@@ -135,14 +135,10 @@ def _items(conn: Connection, reach: dict[str, _Reach], keep: Any) -> list[dict[s
     ]
 
 
-def _owner(conn: Connection, agent_id: str) -> str | None:
-    return chat_gate.owners_of(conn, [agent_id]).get(agent_id)
-
-
 def packet(conn: Connection, agent_id: str | None, project_id: str) -> list[dict[str, Any]]:
     """`chat_rules` of the resume packet (§5.2): the items for the agent's chats in this
     project."""
-    owner = _owner(conn, agent_id) if agent_id else None
+    owner = agent_owners.owner_of(conn, agent_id) if agent_id else None
     if owner is None or agent_id is None:
         return []
     reach = _reach(conn, owner, agent_id)
@@ -151,7 +147,7 @@ def packet(conn: Connection, agent_id: str | None, project_id: str) -> list[dict
 
 def for_chat(conn: Connection, agent_id: str, conversation_id: str) -> list[dict[str, Any]]:
     """`chat_rules` of a chat's view as the agent reads it: the items for that chat."""
-    owner = _owner(conn, agent_id)
+    owner = agent_owners.owner_of(conn, agent_id)
     if owner is None:
         return []
     reach = _reach(conn, owner, agent_id)

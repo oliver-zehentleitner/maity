@@ -16,6 +16,7 @@ from maity_hub import (
     db,
     events,
     export,
+    first_steps,
     handles,
     images,
     inbox,
@@ -32,17 +33,17 @@ from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, humans_only, rate_limited, unauthenticated
-from maity_hub.models import Strict
-from maity_hub.notifications import preferences
-from maity_hub.ratelimit import Limiter
-from maity_hub.views import (
+from maity_hub.member_views import (
     agent_member,
     human_member,
     isolated,
     meat_proxy_member,
-    owner_handles,
     paused,
 )
+from maity_hub.models import Strict
+from maity_hub.notifications import preferences
+from maity_hub.principals import handles_of
+from maity_hub.ratelimit import Limiter
 
 router = APIRouter()
 
@@ -75,7 +76,7 @@ def me_body(conn: Connection, caller: Caller) -> dict[str, Any]:
                 **agent_member(
                     agent,
                     avatar_url=None,
-                    owner_handle=owner_handles(conn, [agent.owner_id])[agent.owner_id],
+                    owner_handle=handles_of(conn, [agent.owner_id])[agent.owner_id],
                 ),
                 # The calling instance's own id (§5.1, §6.17): one credential, one instance.
                 "instance": caller.instance,
@@ -122,6 +123,10 @@ def human_body(conn: Connection, human_id: str) -> dict[str, Any]:
             "start_tabs": start_tabs.visible(human.start_tabs, (p["id"] for p in projects)),
             # §5.1 "Stars": the public projects kept without a membership, hidden ones left out.
             "starred": stars.visible(conn, human.starred, [p["id"] for p in projects]),
+            # §5.1 "First steps": the dashboard's own state, null until started or dismissed.
+            "first_steps": first_steps.visible(human.first_steps, (p["id"] for p in projects)),
+            # §5.1 "Seen release": the newest release seen in "What's new", null until marked.
+            "seen_release": human.seen_release,
             "terms": (
                 {
                     "version": human.terms_version,
@@ -226,6 +231,9 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ).all()
     shown = images.views(conn, [row.project_id for row in rows])
     names = namespace.full_names(conn, [row.project_id for row in rows])
+    # Every project's open requests in one read, each decided for its membership as that read
+    # sees it, not as the list above did (§5.1).
+    waiting = inbox.open_requests_of(conn, [row.id for row in rows])
     return [
         {
             **_project_row(
@@ -236,7 +244,7 @@ def _human_projects(conn: Connection, human_id: str) -> list[dict[str, Any]]:
                 shown[row.project_id],
                 names[row.project_id],
             ),
-            "open_requests": inbox.open_requests(conn, row.id),
+            "open_requests": waiting[row.id],
             # The project's own setting (§16.9), so the tabs mark a private project without a read
             # per project (§5.1); whether a page is served is the public read's business.
             "public_page": row.public_page,
@@ -307,8 +315,9 @@ def export_own_data(request: Request, caller: AnyCaller) -> JSONResponse:
     now = clock.now()
     try:
         # One moment for the whole document: the memberships the export decides by and the
-        # records it decides on are read from the same snapshot (§2.9).
-        with db.snapshot(engine_of(request)) as conn:
+        # records it decides on are read from the same snapshot (§2.9). It only reads, so on
+        # SQLite it holds up no writer while it reads (`db.read_snapshot`).
+        with db.read_snapshot(engine_of(request)) as conn:
             body = export.build(conn, caller.human_id, now)
     except BaseException:
         EXPORTS.release(caller.human_id, mark)  # no document, no attempt spent

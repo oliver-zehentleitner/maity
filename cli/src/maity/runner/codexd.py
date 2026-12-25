@@ -31,6 +31,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from .procstat import stat_fields
+
 # This module is the agents' side: `end_updater`, run as the agents' user (`maity runner
 # codexd`). The stop at a start, through the agents' user the runner reaches, is the runner's
 # (maity_runner.codexd).
@@ -132,8 +134,9 @@ def _is_updater(pid: int, home: Path, boot: str, ticks: int, proc: Path) -> bool
     if (proc / "sys" / "kernel" / "random" / "boot_id").read_text().strip() != boot:
         return False
     base = proc / str(pid)
-    text = (base / "stat").read_text()
-    fields = text[text.rindex(")") + 2 :].split()  # field 3 onward; the name may hold spaces
+    fields = stat_fields((base / "stat").read_text())
+    if fields is None:
+        raise ValueError("no ')' in the stat file")
     if fields[0] in ("Z", "X"):  # field 3, the state: exited
         return "gone"
     if int(fields[19]) != ticks:  # field 22

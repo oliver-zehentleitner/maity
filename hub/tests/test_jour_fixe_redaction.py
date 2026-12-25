@@ -718,6 +718,49 @@ def test_every_reader_of_a_redacted_proposals_request_shows_nothing_of_the_propo
         _only_what_was_left(waited.text, by, (KEPT, SETTLED))
 
 
+def test_moderation_removes_a_statement_under_the_project_lock_taken_first(
+    round_: Round, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§16.8, §20.8: moderation's removal of a statement takes the project's lock before it
+    writes the message's event row, as a chat's own redaction does, so the cascade through
+    the round, its requests and its cards never holds that row while it waits for the
+    project. Read from the order of the statements and the lock calls."""
+    from types import SimpleNamespace
+
+    from maity_hub import events, moderation
+    from tests.statements import listening
+
+    seq = round_.get()["statement"]["message_seq"]
+    with round_.engine.connect() as conn:
+        project_id = conn.execute(select(t.event.c.project_id).where(t.event.c.seq == seq)).scalar()
+    seen: list[str] = []
+    for module in (events, moderation):
+        real = module.lock_project
+
+        def locking(conn: Any, project: str, real: Any = real) -> Any:
+            seen.append(f"LOCK project {project}")
+            return real(conn, project)
+
+        monkeypatch.setattr(module, "lock_project", locking)
+    removed = SimpleNamespace(
+        id="rpt-moderated",
+        target_type="message",
+        target_id=str(seq),
+        project_id=project_id,
+        reason="spam",
+    )
+    heard = listening(round_.engine, lambda _c, _cur, statement, *_: seen.append(statement), False)
+    with heard, events.transaction(round_.engine) as conn:
+        moderation._remove(conn, removed, "a secret", None, None)  # type: ignore[arg-type]
+    first_lock = seen.index(f"LOCK project {project_id}")
+    event_write = next(
+        i for i, s in enumerate(seen) if s.lstrip().upper().startswith("UPDATE EVENT ")
+    )
+    assert first_lock < event_write, seen[: event_write + 1]
+    with round_.engine.connect() as conn:
+        assert conn.execute(select(t.event.c.redacted).where(t.event.c.seq == seq)).scalar()
+
+
 def test_a_redacted_statement_reaches_the_report_the_hub_built(round_: Round) -> None:
     round_.tick(timedelta(hours=13))  # no report in time: the hub builds one
     built = round_.get()["report"]
@@ -808,10 +851,10 @@ def test_a_body_a_person_extended_is_left_and_every_rewritten_event_is_announced
         rewritten = [
             r.seq
             for r in rows
-            if r.kind == kind
-            and r.subject_id == task_id
-            and "redacted" in str(r.payload)
-            and not r.redacted
+            if r.kind == kind and r.subject_id == task_id
+            # A tombstone in its values (§8.5): not the placeholder title the redaction's own
+            # `task_updated` carries as the card's new title.
+            and "'redacted': True" in str(r.payload) and not r.redacted
         ]
         assert all(seq in notices for seq in rewritten), (kind, rewritten, notices)
         assert len(set(notices)) == len(notices)  # each event announced once

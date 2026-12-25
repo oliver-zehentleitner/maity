@@ -32,9 +32,7 @@ def test_every_language_of_the_portal_has_its_file() -> None:
 
 @pytest.mark.parametrize("tag", languages.INTERFACE)
 def test_a_translation_has_english_keys_and_placeholders(tag: str) -> None:
-    path = WORDS / f"{tag}.json"
-    if not path.exists():
-        pytest.skip("no file yet")
+    # Every interface language has its file (the test above), so none is skipped here.
     english = _file("en")
     for key, text in _file(tag).items():
         assert key in english, key

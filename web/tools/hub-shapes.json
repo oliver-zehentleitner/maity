@@ -127,7 +127,14 @@
       },
       "name": "string",
       "owner_id": "string",
-      "project_texts": "string"
+      "project_texts": "string",
+      "public_note": "null",
+      "public_note_by": "null",
+      "public_note_changes": "string",
+      "public_note_confirmed_by": "null",
+      "public_note_pending": "null",
+      "public_note_updated_at": "null",
+      "public_note_visible": "boolean"
      }
     }
    },
@@ -226,6 +233,7 @@
      "avatar_url": "null",
      "display_name": "string",
      "experiment_notice_understood_at": "null",
+     "first_steps": "null",
      "handle": "string",
      "id": "string",
      "instance_admin": "boolean",
@@ -242,6 +250,7 @@
      "public_presence": "boolean",
      "public_profile": "boolean",
      "public_stats": "boolean",
+     "seen_release": "null",
      "social": {
       "object": {}
      },
@@ -465,6 +474,7 @@
      "coordinator": "string",
      "coordinator_substitute": "null",
      "done_authority": "string",
+     "head_approvals": "number",
      "keep_the_why": "string",
      "keep_the_why_defaults": "string",
      "lease_seconds": "number",
@@ -483,6 +493,7 @@
      "own_agents": "string",
      "own_approvals": "number",
      "preset": "string",
+     "review_lead": "null",
      "signing": "string",
      "spawn_consent_by": "string",
      "spawn_requests": "string",
@@ -1078,6 +1089,29 @@
    },
    "custom": {
     "array": null
+   },
+   "trusts": {
+    "array": {
+     "object": {
+      "adds": {
+       "array": "string"
+      },
+      "agent": {
+       "object": {
+        "adds": {
+         "array": "string"
+        },
+        "limited": {
+         "array": "string"
+        }
+       }
+      },
+      "name": "string",
+      "proxy_adds": {
+       "array": "string"
+      }
+     }
+    }
    },
    "version": "number"
   }

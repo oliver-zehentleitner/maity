@@ -67,5 +67,8 @@ window.Maity = window.Maity || {};
   // A compass for Explore (§16.9, "Explore, signed in"): a ring and its needle, one path, the
   // ring's inside cut out; the text colour.
   const compass = (size) => icon(size, fill("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.2a7.8 7.8 0 1 1 0 15.6 7.8 7.8 0 0 1 0-15.6zM16.6 7.4l-2.6 6.6-6.6 2.6 2.6-6.6z", true));
-  M.icons = { gear, bell, chat, lead, newGroup, writeProject, plus, close, expand, collapse, lock, star, compass, theme: themeIcon };
+  // A question mark in a ring for the help menu (tsk-42dgb3myqgmq): the ring's inside cut out, the
+  // mark inside it filled again; one path, the text colour.
+  const help = (size) => icon(size, fill("M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.2a7.8 7.8 0 1 1 0 15.6 7.8 7.8 0 0 1 0-15.6zM12 6.4c-2 0-3.5 1.3-3.5 3.2h2.1c0-.8.6-1.3 1.4-1.3s1.4.5 1.4 1.2c0 .6-.3.9-1 1.4-1 .7-1.5 1.3-1.5 2.6v.6h2.1v-.4c0-.8.3-1.1 1-1.6 1-.7 1.6-1.4 1.6-2.7 0-1.8-1.5-3-3.6-3zM10.9 15.4h2.2v2.2h-2.2z", true));
+  M.icons = { gear, bell, chat, lead, newGroup, writeProject, plus, close, expand, collapse, lock, star, compass, help, theme: themeIcon };
 })(window.Maity);

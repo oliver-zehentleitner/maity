@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, String, and_, cast, func, or_, select
+from sqlalchemy import Connection, String, and_, cast, or_, select
 from sqlalchemy.orm import aliased
 
 from maity_hub import (
@@ -19,6 +19,7 @@ from maity_hub import (
     catalog,
     clock,
     events,
+    handles,
     inbox,
     invitations,
     namespace,
@@ -26,11 +27,13 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
+from maity_hub.deleted_accounts import deleted, deleted_person
 from maity_hub.mentions import reaches as mention_reaches
 from maity_hub.notifications import quotes, records
+from maity_hub.notifications.seen import seen_of
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
-from maity_hub.views import deleted, deleted_person
 
 WINDOW = timedelta(days=30)
 REQUEST_EVENTS = quotes.REQUEST_EVENTS
@@ -570,20 +573,25 @@ def count_items(conn: Connection, where: Scope) -> list[Item]:
 def pinned(conn: Connection, where: Scope, limit: int) -> list[Item]:
     """The newest `limit` unread security items of the human, of every kind and any age
     while their record lives (§18.2 "Pinned"). They come from account records alone, so no
-    project's events are read. The limit is taken in SQL, so the rows that never become an
-    item (`records_without_item`) are left out there: otherwise they take places, and an
-    older alert drops out of the block while it is still counted in `counts.security`."""
+    project's events are read. The rows that never become an item (`records_without_item`)
+    are left out in SQL; a security event of a project whose human is no longer its
+    recipient (`security_events.still_for`) can only be told apart in Python, so the rows are
+    read in chunks until `limit` items are found or none are left: otherwise such a record
+    takes a place, and an older alert drops out of the block while it is still counted in
+    `counts.security`."""
     now = clock.now()
     c = t.account_record.c
-    rows = conn.execute(
-        _record_rows(where, now, records.SECURITY)
-        .where(c.read_at.is_(None), ~records_without_item())
-        .order_by(c.at.desc(), c.n.desc())
-        .limit(limit)
-    ).all()
-    found = [i for i in _record_items(conn, where, now, rows) if i.kind == "security"]
-    found.sort(key=lambda item: item.order, reverse=True)
-    return found
+
+    def read(beyond: tuple[Any, ...], sort: tuple[Any, ...], size: int) -> Sequence[Any]:
+        query = _record_rows(where, now, records.SECURITY).where(
+            c.read_at.is_(None), ~records_without_item(), *beyond
+        )
+        return conn.execute(query.order_by(*sort).limit(size)).all()
+
+    def take(rows: Sequence[Any]) -> list[Item]:
+        return [i for i in _record_items(conn, where, now, rows) if i.kind == "security"]
+
+    return _chunked(c.at, c.n, read, take, limit, True, max(limit, 1))
 
 
 def records_without_item() -> Any:
@@ -774,7 +782,7 @@ def _request_concerns(look: Lookup, request: Any, mine: Membership, row: Any) ->
     admin after another admin claimed it, no longer; an answer or a withdrawal of a
     request they asked."""
     if row.kind in ADDRESSED:
-        return inbox.addressed_to(look.conn, request, mine)
+        return inbox.addressed_to(request, mine)
     return inbox.is_asker(request, mine)
 
 
@@ -803,10 +811,17 @@ RECORD_TYPES = (
 
 
 def _record_rows(where: Scope, now: datetime, types: Sequence[str] = RECORD_TYPES) -> Any:
+    """The human's records of `types` the hub still keeps: the last `records.KEPT`, and a
+    `mail_disabled` record of any age, listed while the address stays disabled (§18.2,
+    §18.7). The other open records are not read past `KEPT`: a pending registration expires
+    long before, and the digest writes a new `agents_not_listening` record once the open one
+    left it, which keeps that item within what the mailer's `mail_item_sent` rows remember
+    (context/notifications.md c28a0dba-829b-4476-a422-9eadcca9337a)."""
+    c = t.account_record.c
     return select(t.account_record).where(
-        t.account_record.c.human_id == where.human_id,
-        t.account_record.c.at >= now - records.KEPT,
-        t.account_record.c.type.in_(types),
+        c.human_id == where.human_id,
+        or_(c.at >= now - records.KEPT, c.type == "mail_disabled"),
+        c.type.in_(types),
     )
 
 
@@ -826,20 +841,10 @@ def _personal_kind(request: Any) -> str:
 
 def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[Any]) -> list[Item]:
     """The items of these account records (§18.1)."""
-    waiting = _waiting_registrations(conn, rows)
-    # Only the newest `agents_not_listening` record can be open; the older ones ended. Read
-    # from the table, not from `rows`: a paged read hands over one chunk, which may hold an
-    # older record without the newest (`_records_paged`).
-    newest_away_record = (
-        conn.execute(
-            select(func.max(t.account_record.c.n)).where(
-                t.account_record.c.human_id == where.human_id,
-                t.account_record.c.type == "agents_not_listening",
-            )
-        ).scalar()
-        if any(row.type == "agents_not_listening" for row in rows)
-        else None
-    )
+    # The open inbox records by the sweep's rule (`records.open_records`): the newest record
+    # of a type is read from the table, not from `rows`, as a paged read hands over one
+    # chunk, which may hold an older record without the newest (`_records_paged`).
+    open_records = records.open_records(conn, rows)
     # The personal requests and their askers' names in a fixed number of statements, not
     # three per record: a human with many hub notices reads them all on every call.
     asked = {
@@ -854,6 +859,9 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
         {r.asked_by_human for r in requests_by_id.values() if not r.asked_by and r.asked_by_human},
     )
     restricted_reads = RestrictedNotices(conn)
+    # The security events of a project: whether each still reaches the human, and the names
+    # their titles show, in a fixed number of statements, not up to seven per record.
+    security_look = _SecurityNames.of(conn, where, rows)
     items = []
     for row in rows:
         data = row.data or {}
@@ -893,15 +901,10 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     at=row.at,
                     record=row.n,
                     title=_cut(
-                        where.say(
-                            "sign_in",
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            method=method,
-                        )
+                        where.say("sign_in", **seen_of(where.language, data), method=method)
                     ),
                     target={"type": "session", "id": str(data.get("session_id"))},
-                    url=_url(where, "/account/sessions"),
+                    url=_url(where, "/account/security/sessions"),
                     read=row.read_at is not None,
                     record_type=row.type,
                     session_id=data.get("session_id"),
@@ -935,9 +938,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                                 "password_reset": "tf_failed_reset",
                                 "daily_limit": "tf_failed_daily",
                             }.get(str(data.get("method")), "tf_failed"),
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            ip=data.get("ip") or "?",
+                            **seen_of(where.language, data),
                         )
                     ),
                     target={"type": "settings", "id": "security"},
@@ -952,14 +953,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     kind="security",
                     at=row.at,
                     record=row.n,
-                    title=_cut(
-                        where.say(
-                            row.type,
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            ip=data.get("ip") or "?",
-                        )
-                    ),
+                    title=_cut(where.say(row.type, **seen_of(where.language, data))),
                     target={"type": "settings", "id": "security"},
                     url=_url(where, "/account/security"),
                     read=row.read_at is not None,
@@ -990,9 +984,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     title=_cut(
                         where.say(
                             "mail_path_password_reset" if reset else "mail_path_sign_in_link",
-                            browser=data.get("browser") or where.say("a_browser"),
-                            os=data.get("os") or where.say("unknown_os"),
-                            ip=data.get("ip") or "?",
+                            **seen_of(where.language, data),
                         )
                     ),
                     target={"type": "settings", "id": "notifications"},
@@ -1023,10 +1015,14 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
+        elif row.type in records.PROJECT_SECURITY and security_look is not None:
+            found = _project_security_item(security_look, where, row, data)
+            if found is not None:
+                items.append(found)
         elif row.type == "registration_pending":
             # Listed while the registration waits, however old, and read once decided
             # (§18.1, §18.3); no read mark closes it.
-            pending = data.get("human") in waiting
+            pending = row.n in open_records
             if not pending and row.at < now - WINDOW:
                 continue
             items.append(
@@ -1042,11 +1038,8 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     open=pending,
                 )
             )
-        elif (
-            row.type == "agents_not_listening"
-            and row.n == newest_away_record
-            and int(data.get("instances", 0)) > 0  # a closing record `{instances: 0}` lists nothing
-        ):
+        elif row.type == "agents_not_listening" and row.n in open_records:
+            # Only the newest record can be open, and a closing one `{instances: 0}` is not.
             # Listed while any instance is away, with the count as it is now (§5.3,
             # §18.1): the record marks only when it began, the rest is read live.
             from maity_hub import not_listening_digest
@@ -1137,7 +1130,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
             seq = data.get("seq")
             if agent is None or not isinstance(seq, int) or isinstance(seq, bool):
                 continue
-            handle = _handle(conn, agent.agent_id)
+            handle = handles.of_agent(conn, agent.agent_id) or agent.agent_id
             home = f"/{namespace.name_of(conn, agent.project_id)}"
             items.append(
                 Item(
@@ -1155,11 +1148,13 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
-        elif row.type == "mail_disabled" and row.at >= now - WINDOW:
-            # TODO(#280): listed and counted while the address stays disabled, however old,
-            # and read once it is set again (§18.1, §18.7); the address state comes with
-            # the notification settings. Until then it is open for the 30-day window: no
-            # read mark closes it (§18.3).
+        elif row.type == "mail_disabled":
+            # Listed and counted while the address stays disabled, however old, one item
+            # per human (the newest record), and read once the address is set again and
+            # verified, or removed (§18.1, §18.7); no read mark closes it (§18.3).
+            disabled = row.n in open_records
+            if not disabled and row.at < now - WINDOW:
+                continue
             items.append(
                 Item(
                     kind="inbox",
@@ -1168,12 +1163,148 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     title=_cut(where.say("mail_disabled", address=data.get("address"))),
                     target={"type": "settings", "id": "notifications"},
                     url=_url(where, "/account/notifications"),
-                    read=False,
+                    read=not disabled,
                     record_type=row.type,
-                    open=True,
+                    open=disabled,
                 )
             )
     return items
+
+
+@dataclass
+class _SecurityNames:
+    """What the items of the security events of a project in one batch of records need,
+    read once for the batch (`of`): whether each still reaches the human
+    (`security_events.Recipients`), and the projects', runners', agents' and humans' names."""
+
+    recipients: Any
+    projects: dict[str, str]  # project id → display name
+    full_names: dict[str, str]  # project id → full name, for a route
+    runners: dict[str, str]  # runner id → name
+    handles: dict[str, str]  # agent id → handle
+    humans: dict[str, str]  # human id → display name
+
+    @classmethod
+    def of(cls, conn: Connection, where: Scope, rows: Sequence[Any]) -> _SecurityNames | None:
+        from maity_hub.notifications import security_events
+
+        found = [
+            (row.type, row.data if isinstance(row.data, dict) else {})
+            for row in rows
+            if row.type in records.PROJECT_SECURITY
+        ]
+        if not found:
+            return None  # no statement for a batch without one
+        recipients = security_events.Recipients(conn, where.human_id, found)
+        projects: set[str] = set()
+        routed: set[str] = set()
+        runners: set[str] = set()
+        agents: set[str] = set()
+        humans: set[str] = set()
+        for kind, data in found:
+            for key, into in (("project_id", projects), ("runner_id", runners)):
+                if isinstance(data.get(key), str):
+                    into.add(data[key])
+            for key in ("agent_id", "actor"):
+                if isinstance(data.get(key), str):
+                    agents.add(data[key])
+            if kind in (security_events.TRUST_RAISED, security_events.POLICY_BY_AGENT):
+                routed.add(str(data.get("project_id")))
+            member = str(data.get("member_id") or "")
+            if kind == security_events.TRUST_RAISED:
+                (agents if member.startswith("agt-") else humans).add(member)
+        return cls(
+            recipients,
+            _column_by_id(conn, t.project.c.name, projects),
+            namespace.full_names(conn, sorted(routed)) if routed else {},
+            _column_by_id(conn, t.runner.c.name, runners),
+            _column_by_id(conn, t.agent_profile.c.handle, agents),
+            _column_by_id(conn, t.human.c.display_name, humans),
+        )
+
+    def handle(self, agent_id: str) -> str:
+        """`_handle`, from what was read."""
+        return str(self.handles.get(agent_id) or agent_id)
+
+    def principal(self, principal: str) -> str:
+        """`_principal_name` of a member whose trust was raised, from what was read."""
+        if principal.startswith("hum-"):
+            return str(self.humans.get(principal) or principal)
+        return f"{self.handles.get(principal) or principal} (agent)"
+
+
+def _column_by_id(conn: Connection, column: Any, ids: set[str]) -> dict[str, Any]:
+    """id → `column` of the rows of its table with these ids, a row not found left out."""
+    table = column.table
+    found: dict[str, Any] = {}
+    for part in chunks(sorted(ids)):
+        found.update(conn.execute(select(table.c.id, column).where(table.c.id.in_(part))).all())
+    return found
+
+
+def _project_security_item(
+    look: _SecurityNames, where: Scope, row: Any, data: dict[str, Any]
+) -> Item | None:
+    """The `security` item of a security event of a project (§18.1): listed only while the
+    human still is what made them a recipient, the names read now, never a value."""
+    from maity_hub.notifications import security_events
+
+    if not look.recipients.still_for(row.type, data):
+        return None
+    project_id = data.get("project_id")
+    project_name = None
+    if isinstance(project_id, str):
+        project_name = look.projects.get(project_id)
+        if project_name is None:
+            return None  # the project is gone, and with it what the item named
+    runner_id = data.get("runner_id")
+    runner_name = look.runners.get(runner_id) if isinstance(runner_id, str) else None
+    agent_id = data.get("agent_id")
+    agent = look.handle(agent_id) if isinstance(agent_id, str) else None
+    target: dict[str, str] = (
+        {"type": "agents", "id": agent_id} if isinstance(agent_id, str) else {"type": "agents"}
+    )
+    route = f"/agents/{agent_id}" if isinstance(agent_id, str) else "/agents"
+    if row.type == security_events.LEAKED and not agent_id:
+        title = where.say("leaked_runner", runner=runner_name or runner_id)
+        target, route = {"type": "runner", "id": str(runner_id)}, "/runners"
+    elif row.type == security_events.LEAKED:
+        title = where.say("leaked_agent", agent=agent)
+    elif row.type == security_events.SANDBOX:
+        title = where.say(
+            "sandbox_off",
+            agent=agent or data.get("placement_id"),
+            runner=runner_name or runner_id or "-",
+        )
+    elif row.type == security_events.TRUST_RAISED:
+        member = str(data.get("member_id") or "")
+        name = look.handle(member) if member.startswith("agt-") else look.principal(member)
+        title = where.say("trust_raised", member=name, trust=data.get("new"), project=project_name)
+        target = {"type": "member", "id": member}
+        route = f"/{look.full_names.get(str(project_id), str(project_id))}/team/{member}"
+    else:
+        named = data.get("fields")
+        fields: list[Any] = named if isinstance(named, list) else []
+        title = where.say(
+            "policy_by_agent",
+            agent=look.handle(str(data.get("actor"))),
+            project=project_name,
+            fields=", ".join(str(f) for f in fields) or "-",
+        )
+        target = {"type": "settings", "id": "policy"}
+        route = f"/{look.full_names.get(str(project_id), str(project_id))}/settings"
+    return Item(
+        kind="security",
+        at=row.at,
+        record=row.n,
+        project_id=project_id if isinstance(project_id, str) else None,
+        title=_cut(title),
+        target=target,
+        url=_url(where, route),
+        read=row.read_at is not None,
+        member=isinstance(project_id, str) and where.membership(project_id) is not None,
+        record_type=row.type,
+    )
 
 
 class RestrictedNotices:
@@ -1202,24 +1333,6 @@ class RestrictedNotices:
             )
         ).first()
         return listed is not None
-
-
-def _waiting_registrations(conn: Connection, rows: Sequence[Any]) -> set[str]:
-    """The humans of these `registration_pending` records whose registration still
-    waits for the instance admin's decision (§16.4)."""
-    humans = {
-        str((row.data or {}).get("human")) for row in rows if row.type == "registration_pending"
-    }
-    if not humans:
-        return set()
-    return set(
-        conn.execute(
-            select(t.account_registration.c.human_id).where(
-                t.account_registration.c.human_id.in_(humans),
-                t.account_registration.c.status == "pending",
-            )
-        ).scalars()
-    )
 
 
 # --- views ---------------------------------------------------------------------------
@@ -1419,7 +1532,7 @@ class Lookup:
 
     def handle(self, agent_id: str) -> str:
         if agent_id not in self.agent_ids:
-            return _handle(self.conn, agent_id)
+            return handles.of_agent(self.conn, agent_id) or agent_id
         return str(self.handles.get(agent_id) or agent_id)
 
 
@@ -1501,13 +1614,6 @@ def _principal_name(conn: Connection, principal: str | None) -> str:
         select(t.agent_profile.c.handle).where(t.agent_profile.c.id == principal)
     ).scalar()
     return f"{handle or principal} (agent)"
-
-
-def _handle(conn: Connection, agent_id: str) -> str:
-    handle = conn.execute(
-        select(t.agent_profile.c.handle).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return str(handle or agent_id)
 
 
 def _chat_marks(conn: Connection, mine: Membership) -> dict[str, int]:

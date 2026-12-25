@@ -1,0 +1,38 @@
+# Dependency updates for the pinned action SHAs.
+#
+# github-actions: once a month, every action update in one pull request, at
+# most one open at a time, so the review queue gets one small pull request a
+# month instead of one per action. GitHub raises no advisory alert for an
+# action pinned by commit SHA, which is how every action here is pinned, so
+# this update is the way a fixed release reaches the pins. The monthly run is
+# a chance to update, not a deadline: an open update pull request, CI or the
+# review can hold a fix back longer. An advisory check for the pins is a
+# follow-up, card tsk-byjeqf2fk29v.
+#
+# Directory "/" reads .github/workflows/. The composite actions in
+# .github/actions/ use no outside action today; once one does, `directory:`
+# becomes `directories:` with "/" and "/.github/actions/*".
+#
+# oliver-zehentleitner/keep-the-why is ignored: ktw-lint.yml pins its linter to
+# a lint-v<schema> tag, and tools/ktw_pin.py (ci.yml's changelog job) holds
+# that tag to the context-schema in .keep-the-why. A bump inside the group
+# would fail that check for the whole group, so it stays a manual bump made
+# together with the schema.
+#
+# pip: no entry. Dependabot would not read the hashed locks in */requirements/
+# (their names, the locks compiled from a pyproject.toml one directory up), and
+# any pull request it made would fail the lock checks, which recompile with
+# uv. The locks are covered by pip-audit in .github/workflows/audit.yml instead.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    groups:
+      actions:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "oliver-zehentleitner/keep-the-why"

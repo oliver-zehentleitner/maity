@@ -124,12 +124,22 @@ entry may also be written as an https or ssh URL or in git's scp form,
 git reads them as part of the path, so the runner does too. A clone's
 remote is read as git holds it: with whitespace around it, or as a
 transport helper (`helper::address`), it matches no repository. Spaces
-around an entry are dropped. Owner and
-name are one segment each, as the hub takes them: letters, digits, `.`,
-`_` and `-`, never `.` or `..`, not ending in `.git` or `.atom`. A local
-path, a value with a space, a control character, `?`, `#`, `\` or `%`,
-an empty path segment and a malformed user, host or port are refused,
-each with what is wrong with it. `host/owner/*` is the only wildcard.
+around an entry are dropped. The path has as many segments as the hub
+stores: exactly `owner/name` on github.com and bitbucket.org, 2 to 22
+on every other host (a GitLab group, its subgroups and the project,
+`gitlab.com/group/sub/name`). Each segment is as the hub takes it:
+letters, digits, `.`, `_` and `-`, never `.`, `..` or a bare `-`, not
+ending in `.git` or `.atom`. A local path, a value with a space, a
+control character, `?`, `#`, `\` or `%`, an empty path segment, a path
+with too few or too many segments and a malformed user, host or port
+are refused, each with what is wrong with it. The only wildcard is `*`
+as the whole last segment: `host/owner/*`, or `host/group/sub/*` for
+the projects directly in `group/sub`, not those in its subgroups. Write
+a GitLab entry as an `https://` URL or bare `host/path`: in the scp
+form, a first segment of digits followed by two more is read as a port
+(`git@host:2222/group/name`), and GitLab allows numeric group names.
+The clone gate checks the project's URL by the same rule, every
+segment included.
 
 A repository can get more than the default grant, in a table of its own:
 
@@ -195,6 +205,122 @@ with `<` or `>` or spaces at either end, and an address without exactly
 one `@` or with spaces, are refused too, since git would change or
 refuse them.
 
+Which forge a repository is on is this file's to say, never the hub's:
+`gitlab.com` is GitLab built in, and other GitLab hosts are listed in
+`[forges]`, a lower-case host without a port each, with the kind
+`gitlab`:
+
+```toml
+[forges]
+"gitlab.example.org" = "gitlab"
+```
+
+Every host not listed is GitHub's. `github.com` cannot be listed and
+`gitlab.com` cannot be given another kind. A GitLab repository's
+`pull_requests` and `push` records get a first line `gitlab` (GitHub's
+records stay as they were); `maity gh` refuses a GitLab repository, and
+`maity git push` refuses one that has no push key (below), and `check` warns about a host that is GitLab by its
+name but not listed, and about a glab login in the agents' home. Update
+`maity` on every target first or together with the runner, then list a
+GitLab host: an older `maity` refuses the GitLab records
+([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#gitlab-repositories)).
+`serve` logs a warning, on each hello and at each placement start, where
+the kind the hub's own list `MAITY_FORGE_HOSTS` gives a host differs from
+`[forges]`; this file still decides.
+
+A GitLab repository can be given a push key: an ssh key that may write
+that one repository (a deploy key with write access), in a file of the
+runner's user, and the host's ssh keys in a `known_hosts` file:
+
+```toml
+[repositories."gitlab.example.org/group/sub/name"]
+push_key = "/var/lib/maity-runner/push-keys/group-sub-name"
+
+[forge_ssh."gitlab.example.org"]
+known_hosts = "/etc/maity-runner/gitlab.known_hosts"   # required
+port = 22                                              # the default
+```
+
+A Claude Code placement of that repository that starts with its sandbox
+on, on the local backend, then pushes with `maity git push`: the runner
+starts one `ssh-agent` per placement as the agents' user, hands it the
+key on standard input, and writes the `push_ssh` record that names the
+agent's socket; `git push` itself is denied in that session.
+[`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#as-a-service-on-linux)
+(step 7) has how to make the key and the `known_hosts` file. `maity-runner
+check` reads both files as a start would, a failure an error, and says
+who gets a push key; `serve` logs `push key: offered (SHA256:…)` or
+`push key: none (…)` with the reason at each start of such a placement.
+What the checks ask:
+
+- `push_key`: an absolute path; a regular file, the path itself no link,
+  the runner user's own, mode 0600 (nothing for group or others), at most
+  16 KiB, a private key in ssh's text form (whether it needs a passphrase
+  shows only when it is loaded, which then fails). Only for
+  a repository on a host `[forges]` lists as GitLab, written without a
+  port, whose host has a `[forge_ssh]` table; anything else is a
+  configuration error.
+- `known_hosts`: an absolute path; a regular file of the runner's user or
+  root, not writable by group or others. The runner takes the lines whose
+  host field names exactly the host (or `[host]:port` for a port other
+  than 22), 1 to 16 of them, without their comments. Every other line
+  that speaks about that name is an error, never skipped: a line with a
+  marker (`@cert-authority`, `@revoked`), a pattern (`*`, `?`) or a
+  negation (`!`) that matches it, the way ssh matches a name (brackets
+  stand for themselves, the case of letters does not count). A marker on
+  a hashed name is an error too, since the runner cannot read which host
+  it is for. A hashed name without a marker is passed over: write the
+  host's name.
+- The path of the socket the agent will listen on,
+  `agents/<placement id>/push/agent.sock` in the agents' files directory:
+  it must fit a Unix socket's path (107 bytes on Linux, 103 on macOS) and
+  hold only letters, digits, `.`, `_`, `-` and `/`. A state directory
+  with a space in its path, or one too deep, gets no push key; the socket
+  is not moved elsewhere.
+- The tools: `ssh` on the runner's `PATH` (the record names the one the
+  runner found), `ssh-agent` and `ssh-add` on the agents' `PATH`.
+
+The key's text is in no file on the agents' side, no record, no log line
+and no argument; the log names the key by its public fingerprint, and
+the key file is among the paths the sandbox denies. The loading program
+gets no terminal and no asking program, so a key with a passphrase fails
+to load and nothing waits for one. The record is written last, after the
+agent holds the key, and emptied first, before the agent is ended.
+
+Each tick, a placement without a live session has neither record nor
+agent: whatever ended the session, and also after a runner restart or
+with the `push_key` taken out of the configuration, the record is
+emptied and the agent ended in the tick that sees the session gone. A
+tick judges a record and its agent only by a reading of the sessions it
+took after their start had finished, so a start that is done while a
+tick runs keeps both. Records and agents exist on the local backend
+only: on an ssh host the runner starts none and asks for none. An
+end is a SIGTERM, up to 2 s of looking, then a SIGKILL and 2 s more; the
+agent's directory goes only once the agent is seen gone. One that cannot
+be seen to end keeps its directory (its record is empty by then), gets
+no second agent beside it, is named in the log and is tried again a
+minute later.
+
+No session starts beside a record that is not known to be empty. Every
+start on the local backend looks at its placement's record path first,
+also on a runner whose configuration names no `push_key` (it may have
+named one before a restart): one look per start, an `lstat` where the
+agents run as the runner's user, one call through sudo where they have a
+user of their own. A start that gets no key empties what an earlier
+start left; if the look gets no answer or the record cannot be emptied,
+the start fails, with the reason in the log, and is tried again as any
+start that fails. Host key lines that are each valid can still make the
+record longer than the 16384 bytes maity reads; `check` reports that as
+an error for the repository. `ssh-agent` and `ssh-add` are looked up on
+`agent_path` at each start, as `check` looks them up, and run by the
+paths found.
+
+A repository whose URL carries a port gets no push key: write the entry,
+and the project's repository URL on the hub, without one, and give the
+ssh port in `[forge_ssh]`. Other harnesses (Codex, opencode, agy), Claude
+Code without its sandbox, and ssh hosts get no push key yet; `check` and
+the log say so for each.
+
 For agents that open their pull requests themselves, set `pull_requests`:
 
 ```toml
@@ -211,7 +337,29 @@ placed agent may have 10 MiB, except the image of `maity profile avatar`,
 Without `--json`, `pr view` prints the number, title, state, branches,
 author, link and description as text (and the comments with
 `--comments`); with `--json` it prints gh's JSON as gh gives it.
-These run outside the sandbox, with the gh found at each call on the
+
+They also read the repository's CI runs, under the same grant and with no
+other:
+
+- `maity gh run list --commit <sha>`: the runs of a commit as gh's JSON
+  (id, workflow, name, event, status, conclusion, head, time). The sha is
+  the full one, 40 lowercase hex characters.
+- `maity gh run view <run id> [--job <job id>]`: the run with its jobs by
+  name, each with its id, as gh's JSON, so a required job such as `ci-ok`
+  is read from the head's own run. With `--log-failed`: the failed steps'
+  log, cleaned of control characters and cut to its last 400 lines. maity
+  says when it cut the log, and how many lines it had. To narrow it, give
+  `--job <job id>` with an id from the run's job list: the log is then
+  that job's failed steps only. With `--job`, gh reads the run that job
+  belongs to and does not use the run id given, so the job id alone
+  decides which run is shown. Run and job ids are digits, up to 19.
+
+Both only read, take no other option, and reach the runs of the
+placement's own repository only. A run's log holds whatever the
+repository's CI prints, so the grant gives every placement of the
+repository that too, on a private repository as on a public one.
+
+All of these run outside the sandbox, with the gh found at each call on the
 `PATH` the runner recorded at the session's start (a gh installed later is
 found without a restart; one inside the clone or the placement's scratch
 is refused), and the login of the agents' user under `HOME`, always on the repository
@@ -254,11 +402,18 @@ lead = true
 A placed member whose role the hub names `manager`, or a project role
 built on manager, then also runs:
 
-- `maity gh pr merge <number> --match-head-commit <sha> --subject <text>
+- `maity gh pr merge <number> [--match-head-commit <sha>] --subject <text>
   --body-file <file>` (or `--body <text>`): a squash merge, always. The
   pull request goes by number only, and `--match-head-commit` takes the
-  head's full 40-character sha and is required, so a merge without it is
-  refused before anything runs, and gh refuses a head that moved since.
+  head's full 40-character sha. It is required while the project asks
+  for no approved head (`policy.head_approvals` at 0, the default): a
+  merge without it is refused before gh is asked anything, and gh
+  refuses a head that moved since. In a project that asks for an
+  approved head (`head_approvals` above 0) maity merges only the head
+  the hub names as approved, pinned to that commit: the option may then
+  be left out, one that names another head is refused, and without an
+  approved head, or when the hub does not answer, nothing is merged
+  (`maity: not merged: …`, exit 4).
   There is no other merge method, no `--admin`, `--auto` or
   `--delete-branch`. Only a direct merge: maity first reads GitHub's
   merge-queue state for the pull request (`gh api graphql`, one fixed
@@ -283,15 +438,6 @@ built on manager, then also runs:
   when gh's answer is not the pull request, a fixed line says the edit was
   sent and may have taken effect, and never repeats gh's answer.
 - `maity gh pr ready [<number> | <branch>]`: marks a draft ready for review.
-- `maity gh run list --commit <sha>`: the runs of a commit as gh's JSON
-  (id, workflow, name, event, status, conclusion, head, time).
-- `maity gh run view <run id> [--job <job id>]`: the run with its jobs by
-  name, as gh's JSON, so a required job such as `ci-ok` is read from the
-  head's own run. With `--log-failed`: the failed steps' log, cleaned of
-  control characters and cut to its last 400 lines. maity says when it cut
-  the log, and how many lines it had. With `--job`, gh reads the run that
-  job belongs to and does not use the run id given, so the job id alone
-  decides which run is shown. Run and job ids are digits, up to 19.
 
 At each of these calls maity reads the caller's role from the hub with
 the session's credential, never from the resume packet or a member id
@@ -603,8 +749,9 @@ points git at another directory's configuration. It can also register a
 nested repository of its own as a submodule, whose configuration git
 reads for a plain `status`. Every agent session therefore gets
 `GIT_COMMON_DIR=<clone>/.git` and, through `GIT_CONFIG_COUNT`,
-`core.fsmonitor=false`, `diff.ignoreSubmodules=all` and `gc.auto=0`
-(no background gc that the session's end would kill mid-run, leaving
+`core.fsmonitor=false`, `diff.ignoreSubmodules=all`, `gc.auto=0` and
+`maintenance.auto=false` (no background gc or `git maintenance run
+--auto` that the session's end would kill mid-run, leaving
 `.git/gc.pid` and an empty lock; the runner removes such leftovers at
 the placement's next start, see docs/runners.md). With those, the
 harness's own git calls, which run outside its sandbox, use the clone's
@@ -667,7 +814,8 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   reaches besides the hub and the forge.
 - **`pull_requests = true`**, and for a placed lead **`lead = true`**: a
   Claude Code, opencode or agy placement then opens and reads pull
-  requests with `maity gh`, on the clone's own repository only. `lead`
+  requests, and reads CI runs and their failed logs, with `maity gh`, on
+  the clone's own repository only. `lead`
   gives nothing without `pull_requests = true`. A Codex
   placement is never given either part: the runner sets `maity gh` up
   only for a `maity` that runs outside the sandbox, and Codex's runs
@@ -682,6 +830,11 @@ own `.claude/worktrees/`. What you configure for git in a placement:
   `.git/info/`, `.git/objects/info/alternates` or `.git/maity`; under
   Codex's, `.git/hooks` and `.git/config` are read-only.
 - **`[git]`**: who the sessions commit as (above).
+- **`[forges]`**: which hosts are GitLab (above); `gh` and `glab` are
+  denied in Claude Code's, opencode's and agy's rules whatever the forge.
+- **`push_key`** and **`[forge_ssh]`**: a GitLab repository's push key
+  and its host's ssh keys (above): a sandboxed Claude Code placement on
+  the local backend pushes with it through `maity git push`.
 
 Claude Code's sandbox leaves empty placeholders in a clone it ran in, to
 guard the paths it protects. In `.git` these are the files
@@ -700,15 +853,35 @@ Only the listed paths in the agents' home are hidden: `~/.ssh`,
 `~/.gnupg`, `~/.codex`, `~/.claude`, `~/.claude.json`,
 `~/.git-credentials`, `~/.netrc`, `~/.aws`, `~/.azure`,
 `~/.config/gcloud`, `~/.kube`, `~/.docker`, opencode's login and
-configuration, `~/.gemini` (for agy itself only its sign-in), and the
+configuration, `~/.gemini` (for agy itself only its sign-in), glab's
+login (`~/.config/glab-cli`), and the
 runner's own configuration and state. Any other
 secret there, such as an `.env` file of your own, stays readable. On
 macOS the list does not cover the Keychain, where Claude Code and, by
 default, `gh` keep their logins: a sandboxed command may reach it
 (`docs/runners.md`, macOS). In the
 `single` layout the agents' home is the operator's. The forge login
-(`gh`, a credential helper) stays readable on purpose, because pushing
-needs it.
+(`gh`) is used by `maity gh` and `maity git push`, which run outside the
+sandbox and are pinned to the project repository. For a sandboxed Claude
+Code placement of a GitHub repository (a host `[forges]` does not list
+as GitLab) push goes through the runner (`maity git push`, gh login
+only) and `git push` is denied; where the repository answers without a
+login, the sandbox hides gh's login directory (`~/.config/gh`) from that
+placement, verified on Linux; a gh login in the macOS Keychain is not
+covered. The runner's log names the state per placement
+(`forge login: public, login directory hidden` or `private, unchanged`).
+A sandboxed Claude Code placement of a GitLab repository starts with
+gh's login directory hidden as well, public or not and without being
+asked (`forge login: gitlab, login directory hidden`): gh's login is
+GitHub's and serves no push or fetch of that placement. Other
+placements: unchanged. On a GitLab repository with a push key (above),
+that placement pushes with `maity git push` and `git push` is denied.
+Without one, `git push` stays allowed in the session, and `maity` sets
+up no GitLab login: that push works only
+where you gave the agents' user a git login for that host that the
+session can use, and none in the hidden paths above (`~/.ssh`,
+`~/.git-credentials`, `~/.netrc`, glab's login) serves a sandboxed
+session (`docs/runners.md`, GitLab repositories).
 
 | Layout | What an agent can read or act as | What you must not do |
 |---|---|---|

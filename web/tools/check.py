@@ -2,7 +2,7 @@
 """Checks for the Maity dashboard, on the Python standard library alone.
 
     python3 tools/check.py           check everything, exit 1 on any finding
-    python3 tools/check.py --write   regenerate fixtures/fixtures.js,
+    python3 tools/check.py --write   regenerate fixtures/fixtures.js, js/whats-new.js,
                                      js/i18n/*.js and i18n/*.meta.json first,
                                      lower the strings baseline
     python3 tools/check.py --release also fail on a translation that lacks a
@@ -48,6 +48,9 @@ What is checked:
   may hold no more prose string literals (`prose`) than tools/strings-baseline.json
   allows (`--write` lowers the baseline, never raises it), so new text goes
   through the catalog (context/rendering.md).
+- what's new: js/whats-new.js is the current build of ../CHANGELOG.md's
+  releases and whats-new.json's highlights (tools/whats_new.py), which name
+  only releases, languages and 2 to 4 sentences; index.html need not load it.
 - hub/src/maity_hub/landing_assets/landing.js, the public landing page's
   one script (§16.7), served by the hub: at
   most 10 KiB, the rules above, and no request (fetch, XMLHttpRequest,
@@ -276,7 +279,7 @@ def check_html():
             finding(path, line, "missing local file %s" % ref)
     loaded = set(p.scripts)
     for name in sorted(os.listdir(os.path.join(ROOT, "js"))):
-        if name.endswith(".js") and "js/" + name not in loaded:
+        if name.endswith(".js") and "js/" + name not in loaded and name not in LOADED_LATER:
             finding(path, 1, "js/%s is not loaded" % name)
     check_layout(p.scripts)
 
@@ -613,8 +616,11 @@ PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 # Keys whose placeholders become fixed elements, each exactly once in every language.
 EACH_PLACEHOLDER_ONCE = {"product.made_by"}
 STRINGS_BASELINE = os.path.join(ROOT, "tools", "strings-baseline.json")
-# The fixture hub speaks for the hub, the catalog code is the catalog.
-STRINGS_EXEMPT = {"api.js", "i18n.js"}
+# The fixture hub speaks for the hub, the catalog code is the catalog, and What's new's release
+# list holds its own highlights in their languages (tools/whats_new.py).
+STRINGS_EXEMPT = {"api.js", "i18n.js", "whats-new.js"}
+# Scripts index.html does not load: a page loads them when it needs them (docs/api.md §16.11).
+LOADED_LATER = {"whats-new.js"}
 
 
 # The languages of the dashboard, and the plural forms each has, from CLDR's
@@ -1348,6 +1354,35 @@ def check_i18n(write, release=False, notes=None):
         lowered = {f: min(n, baseline.get(f, 0)) for f, n in sorted(counts.items()) if min(n, baseline.get(f, 0))}
         with open(STRINGS_BASELINE, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(lowered, indent=2, sort_keys=True) + "\n")
+
+
+# ---- what's new --------------------------------------------------------------
+
+WHATS_NEW = os.path.join(ROOT, "js", "whats-new.js")
+WHATS_NEW_HIGHLIGHTS = os.path.join(ROOT, "whats-new.json")
+
+
+def check_whats_new(write, notes):
+    """js/whats-new.js is the current build of CHANGELOG.md's releases and whats-new.json's
+    highlights (tools/whats_new.py); a release without highlights is a note."""
+    spec = importlib.util.spec_from_file_location("whats_new", os.path.join(ROOT, "tools", "whats_new.py"))
+    whats_new = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(whats_new)
+    changelog = os.path.join(os.path.dirname(ROOT), "CHANGELOG.md")
+    if not os.path.exists(changelog):
+        return
+    text, problems, bare = whats_new.build(read(changelog), read(WHATS_NEW_HIGHLIGHTS))
+    for problem in problems:
+        finding(WHATS_NEW_HIGHLIGHTS, 1, problem)
+    if bare:
+        notes.append("what's new: no highlights in whats-new.json for %s" % ", ".join(bare))
+    if text is None:
+        return
+    if write:
+        with open(WHATS_NEW, "w", encoding="utf-8") as f:
+            f.write(text)
+    elif not os.path.exists(WHATS_NEW) or read(WHATS_NEW) != text:
+        finding(WHATS_NEW, 1, "stale release list: run `make fixtures`")
 
 
 # ---- the landing page's script ----------------------------------------------
@@ -2313,6 +2348,7 @@ def main(argv):
     # fresh checkout makes js/i18n/*.js before index.html is checked.
     check_i18n(write, "--release" in argv, notes)
     check_hub_words(write, "--release" in argv, notes)
+    check_whats_new(write, notes)
     check_glossary()
     check_html()
     node = shutil.which("node")

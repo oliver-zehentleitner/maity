@@ -20,58 +20,75 @@ from maity_hub import (
     availability,
     avatars,
     bridges,
-    briefing_layers,
     chat_rules,
     clock,
     commitment,
     cross_chats,
     environment,
     events,
+    first_steps,
     group_chats,
     handles,
     handover,
     idempotency,
     instance_counts,
     instances,
-    ktw_skill,
     languages,
     limits,
     maintenance,
     memory,
-    mentions,
     moderation,
     namespace,
     not_listening,
     onboarding,
     person_links,
     preferences,
+    principal_locks,
     public_agents,
     public_pages,
     public_people,
     public_projects,
     ranks,
-    restricted,
     rules,
-    setup_cards,
+    seen_release,
     stars,
     start_tabs,
     subagents,
     ticker,
+    told,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller, attachments, in_attachment
 from maity_hub.cards import open_claims
+from maity_hub.clock import ts
 from maity_hub.db import retrying
 from maity_hub.deps import AgentCaller, AnyCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, unauthenticated
+from maity_hub.event_views import event_views
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
+from maity_hub.member_views import (
+    git_identity,
+    human_languages,
+    isolated,
+    meat_proxy_view,
+    member_views,
+    paused,
+)
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.policy import of as policy_of
 from maity_hub.policy import shown as policy_shown
+from maity_hub.principals import member_id, principal_id
+from maity_hub.project_views import (
+    absence,
+    confirmed_by_of,
+    memory_of,
+    project_language,
+    repository,
+)
 from maity_hub.routes.conversations import conversation_packet
 from maity_hub.routes.me import human_body
 from maity_hub.routes.members import (
@@ -81,25 +98,8 @@ from maity_hub.routes.members import (
     outside_shown,
     set_paused,
 )
-from maity_hub.routes.projects import arbiter_text
 from maity_hub.scopes import listed_scopes
-from maity_hub.views import (
-    absence,
-    confirmed_by_of,
-    event_views,
-    git_identity,
-    human_languages,
-    isolated,
-    meat_proxy_view,
-    member_views,
-    memory_of,
-    paused,
-    principal_id,
-    project_language,
-    repository,
-    task_views,
-    ts,
-)
+from maity_hub.task_views import task_views
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -128,8 +128,6 @@ def wait_timeout(harness: str | None) -> int:
     name = " ".join((harness or "").lower().replace("-", " ").replace("_", " ").split())
     return WAIT_TIMEOUTS.get(name, WAIT_TIMEOUT_DEFAULT)
 
-
-KEEP_THE_WHY_INSTRUCTION = rules.KEEP_THE_WHY
 
 # The operations an agent may call, by scope, or by any of several; each slice adds its
 # rows (§5.2).
@@ -212,6 +210,8 @@ class MePatch(Strict):
     start_tabs: list[str] | None = None  # §5.1 "Start tabs": the whole list; null resets it
     starred: list[str] | None = None  # §5.1 "Stars": the whole list; null is `required`
     experiment_notice_understood: Any = None  # §5.1 "Experiment notice": only `true`
+    first_steps: Any = None  # §5.1 "First steps": an object merged key by key, or null
+    seen_release: Any = None  # §5.1 "Seen release": a release version, or null
     avatar_motif: Any = None  # an agent's own motif or null (§6.10)
     # The project an agent's `paused` or `dormant` is for (§5.3, "Per project"); without it,
     # every attachment that is not isolated.
@@ -231,6 +231,8 @@ HUMAN_FIELDS = (
     "start_tabs",
     "starred",
     "experiment_notice_understood",
+    "first_steps",
+    "seen_release",
 )
 
 
@@ -535,26 +537,12 @@ def _isolated_packet(conn: Connection, mine: Membership, caller: Caller) -> dict
         select(t.agent_profile).where(t.agent_profile.c.id == caller.agent_id)
     ).one()
     owner = conn.execute(select(t.human).where(t.human.c.id == agent.owner_id)).one()
-    project = mine.project
     return {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
         "hub_version": __version__,
-        "me": {
-            "member_id": agent.id,
-            "handle": agent.handle,
-            "name": mentions.global_name(owner.handle, agent.handle),
-            "display_name": agent.display_name,
-            "instance": caller.instance,
-        },
-        "membership": {"trust": mine.trust, "role": mine.role, "isolated": isolated(mine.row)},
-        "project": {
-            "id": project.id,
-            "full_name": namespace.full_name(conn, project),
-            "slug": project.slug,
-            "name": project.name,
-            "state": project.state,
-        },
+        "me": {**told.me_block(agent, owner), "instance": caller.instance},
+        **told.isolated_packet(mine, namespace.full_name(conn, mine.project)),
     }
 
 
@@ -595,19 +583,18 @@ def _packet(
     connections = bridges.views(conn, [mine.id])[mine.id]  # §2.3
     bridging_for = connections["bridging_for"]
     # An agent with trust `outside` reads the project as its owner reads it from outside
-    # (§2.3 "Outside"): not the rules' text, which `GET …/rules` serves, and the rest of the
-    # packet as `_from_outside` narrows it.
-    outside = access.reads_from_outside(mine)
+    # (§2.3 "Outside"): not the rules' text, which `GET …/rules` serves, no onboarding, its
+    # soul alone of the memory, and the rest of the packet as `_from_outside` narrows it; the
+    # view of what it is told leaves out the same (`told.member_parts_given`, §19.3.1).
+    member_parts = told.member_parts_given(mine)
     # The supervised duty and a bridge's guide are in every packet: neither moves the version.
-    if not outside and (changed or body.supervisor is not None or bridging_for):
-        rules_block["markdown"] = rules.generate(
+    if member_parts and (changed or body.supervisor is not None or bridging_for):
+        rules_block["markdown"] = rules.for_member(
+            conn,
             project,
-            mine.trust,
-            mine.role,
-            arbiter_text(conn, project),
+            mine,
             supervised=body.supervisor is not None,
-            bridging=bool(bridging_for),
-            base=mine.role_base,
+            bridging_for=bridging_for,
         )
     members = conn.execute(
         select(t.membership).where(
@@ -695,27 +682,23 @@ def _packet(
     scopes = listed_scopes(mine.trust, mine.role_base, "agent")
     # Below the rules, never a permission (§19.4); the owner's text once, here or there.
     preferences_block, owner_preferences = preferences.packet(conn, mine, cursor)
-    built = briefing_layers.assemble(
-        conn,
-        project,
-        mine.row,
-        bridging=bool(bridging_for),
-        restricted=mine.id in restricted.resolve(conn, project),
-    )
-    told = briefing_layers.legacy(conn, built, outside=outside)
+    built, layered = told.guide_block(conn, project, mine, bridging=bool(bridging_for))
+    # Read once for the parts that show them (`me`, `membership`, `project`, `keep_the_why`).
+    credential = _credential(conn, caller)
+    full_name = namespace.full_name(conn, project)
     packet: dict[str, Any] = {
         "server_time": clock.rfc3339(clock.now()),
         "api_version": API_VERSION,
         "hub_version": __version__,
         # First of the contents: the soul is what an agent loads before anything (§19.3).
         "memory": (
-            memory.outside_packet_block(conn, mine, agent.id, cursor)
-            if outside
-            else memory.packet_block(conn, mine, agent.id, cursor)
+            memory.packet_block(conn, mine, agent.id, cursor)
+            if member_parts
+            else memory.outside_packet_block(conn, mine, agent.id, cursor)
         ),
         **(
             {"onboarding": check_in}
-            if not outside
+            if member_parts
             and (
                 check_in := onboarding.hint(
                     conn, project, mine.row, supervised=body.supervisor is not None
@@ -735,15 +718,12 @@ def _packet(
             }
         ),
         "me": {
-            "member_id": agent.id,
-            "handle": agent.handle,
-            "name": mentions.global_name(owner.handle, agent.handle),  # §6.3
-            "display_name": agent.display_name,
+            **told.me_block(agent, owner),  # §6.3
             "avatar_url": avatars.urls(conn, [agent.id])[agent.id],
             "instance": caller.instance,
             "address": instances.address(agent.id, caller.instance or ""),
             # Put to rest: only its own address wakes it (§6.17); `null` when awake.
-            "dormant": instances.dormant_view(_credential(conn, caller)),
+            "dormant": instances.dormant_view(credential),
             "owner": {
                 "id": owner.id,
                 "handle": owner.handle,
@@ -761,20 +741,18 @@ def _packet(
             "capabilities": mine.row.capabilities,
             "scopes": scopes,
             # Its own pause, the team's or this instance's, so the agent knows to rest.
-            "paused": paused(mine.row) or instances.paused_view(_credential(conn, caller)),
+            "paused": paused(mine.row) or instances.paused_view(credential),
             "isolated": isolated(mine.row),  # why every other call is refused (§6.2)
             # The layers of §6.28, in the packet's shape of before them until the transition
             # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
-            "guide": told["guide"],
-            **told["briefing"],  # an agent from outside: its own text only (§2.3)
+            "guide": layered["guide"],
+            **layered["briefing"],  # an agent from outside: its own text only (§2.3)
             "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),
             # The dashboard address of its direct conversation with its owner, on the public
             # URL, never the join host (§5.2, §16.11): how the human gets into Maity.
-            "chat_url": "/".join(
-                (settings.public_url, namespace.full_name(conn, project), "chat", agent.id)
-            ),
+            "chat_url": "/".join((settings.public_url, full_name, "chat", agent.id)),
             # Until the membership has checked in; the member view keeps them (§5.2).
             "bridges": connections["bridges"],  # the agents that lend it their hands (§2.3)
             "bridging_for": bridging_for,  # the agents it lends its hands to
@@ -791,11 +769,7 @@ def _packet(
         "team": siblings,
         "project": {
             "language": project_language(project),
-            "id": project.id,
-            "full_name": namespace.full_name(conn, project),
-            "slug": project.slug,
-            "name": project.name,
-            "state": project.state,
+            **told.project_head(project, full_name),
             "released_at": ts(project.released_at),
             "state_note": project.state_note,
             "state_changed_at": ts(project.state_changed_at),
@@ -815,11 +789,8 @@ def _packet(
         "maintenance": maintenance.view(maintenance.current(conn)),
         "preferences": preferences_block,
         "areas": areas,
-        **_setup_block(conn, project),
-        "keep_the_why": {
-            **ktw_skill.loading_block(project, settings, _credential(conn, caller)),
-            "instruction": KEEP_THE_WHY_INSTRUCTION if project.keep_the_why else None,
-        },
+        **told.setup_block(conn, project),
+        "keep_the_why": told.keep_the_why_block(project, settings, credential),
         "claims": task_views(conn, held, fg, mine),
         "assigned": task_views(conn, assigned, fg, mine),
         "requests": _requests_block(conn, mine, cursor),
@@ -835,11 +806,9 @@ def _packet(
         "cross_chats": cross_chats.resume_packet(conn, caller.agent_id or ""),
         "chat_rules": chat_rules.packet(conn, caller.agent_id, mine.project.id),
         "peers": peers,
-        "operations": operations(
-            project, mine.trust, mine.role_base, namespace.full_name(conn, project)
-        ),
+        "operations": operations(project, mine.trust, mine.role_base, full_name),
     }
-    return _from_outside(conn, packet, mine) if outside else packet
+    return packet if member_parts else _from_outside(conn, packet, mine)
 
 
 # The keys of the packet's `project` an agent with trust `outside` reads (§2.3 "Outside"): those
@@ -884,9 +853,7 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     own = packet["me"]["member_id"]
     packet["areas"] = [a for a in packet["areas"] if a["owner"] in shown or a["owner"] == own]
     packet["preferences"] = {
-        **preferences_block,
-        "items": [],
-        "truncated": False,
+        **preferences.from_outside(preferences_block),
         "changed_since_cursor": False,
     }
     # Its `requests` stay as `_requests_block` read them: its own asks of its owner alone.
@@ -903,7 +870,7 @@ def _principals(conn: Connection, people: dict[int, Any]) -> set[str]:
     if not people:
         return set()
     return {
-        row.agent_id or row.human_id
+        member_id(row)
         for row in conn.execute(
             select(t.membership.c.agent_id, t.membership.c.human_id).where(
                 t.membership.c.id.in_(list(people))
@@ -937,12 +904,6 @@ def _placement_block(
         "mode": row.mode,
         "stop_grace_seconds": row.stop_grace_seconds,
     }
-
-
-def _setup_block(conn: Connection, project: Any) -> dict[str, Any]:
-    """`setup` of the packet (§5.2): present only while a setup card waits."""
-    waiting = setup_cards.waiting(conn, project.id)
-    return {"setup": waiting} if waiting else {}
 
 
 def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str, Any]:
@@ -985,7 +946,7 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
         and r.status == "open"
         and not inbox.is_asker(r, mine)
         and inbox.may_answer(conn, r, mine)
-        and (inbox.addressed_to(conn, r, mine) or mine.may("requests:answer"))
+        and (inbox.addressed_to(r, mine) or mine.may("requests:answer"))
     ]
     # Bounded like the rest of the packet (§5.2): an admin may answer everything open.
     return {
@@ -1139,7 +1100,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
             if body.public_profile:
                 # The owner's row first: a hide or a reset holds it until its hold is written,
                 # so this read waits and then sees that hold (§16.8).
-                avatars.lock_owner(conn, caller.human_id)
+                principal_locks.lock_principal(conn, caller.human_id)
                 moderation.refuse_held(conn, "profile", caller.human_id)
         if "public_presence" in given:
             if body.public_presence is None:
@@ -1170,6 +1131,17 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
         if "starred" in given:  # private: no event, no notice (§5.1 "Stars")
             bound = limits.bounded(conn, settings_of(request), limits.STARRED)
             values["starred"] = stars.checked(conn, caller.human_id, body.starred, bound)
+        if "first_steps" in given:  # private: no event, no notice (§5.1 "First steps")
+            stored = conn.execute(
+                select(t.human.c.first_steps)
+                .where(t.human.c.id == caller.human_id)
+                .with_for_update()
+            ).scalar_one()
+            values["first_steps"] = first_steps.written(
+                conn, caller.human_id, stored, body.first_steps, clock.now()
+            )
+        if "seen_release" in given:  # private: no event, no notice (§5.1 "Seen release")
+            values["seen_release"] = seen_release.checked(body.seen_release)
         if "experiment_notice_understood" in given:
             # §5.1, "Experiment notice": only a confirmation, and the first one is kept.
             if body.experiment_notice_understood is not True:

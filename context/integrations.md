@@ -563,11 +563,11 @@ so whoever runs it is the operator who also sets the list.
 
 **Id:** 8830ddef-89dc-4359-ac22-b74b77e6ee74
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-rzhydxnsav4m, the contract in `docs/api.md` §6.1 and §11
 **Verification:** corroborated — re-checked 2026-11-11: `forge.stored_repository_url` accepts an https URL on any DNS host and `kind_of` derives the forge; `forge_access` refuses a non-GitHub repository with `forge_not_github` and no token. The forge contents and metadata reads (`images.py`, `forge_access.py`, `probe.py`, `forge_webhook.py`, and the contents reads in `ktw.py` and `ktw_reads.py`) use GitHub's fixed hosts. The state download uses the validated URL from the repository contents, and the bodies download the file the export names beside it: `ktw.read_state` and `ktw_reads._read` call `outbound.read` with those URLs. Re-checked 2026-12-09 when its second Revisit-when condition came up (a self-hosted host whose name does not say its product needing a merge-request link): the owner's verdict of that day keeps this decision and partly supersedes one rejected alternative (below; the entry linked as ab3eeebc)
-**Revisit when:** a forge other than GitHub is actually read (the reader cards after tsk-sqpcbndm0tvd)
+**Revisit when:** a forge other than GitHub is actually read (the reader cards after tsk-sqpcbndm0tvd) — triggered 2026-12-12: card tsk-cwg5rt6v672y (GitLab 4/8) makes the probe read a GitLab project on a listed host with its project token
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-11-10
 **See:** integrations.md#the-hub-reads-a-repository-with-its-owners-grant-a-github-app-installation-first-the-owners-token-second-the-instance-token-only-for-an-operators-project-with-a-public-repository — 4e15dcbb-9bb4-4c14-9193-9aa2b2d3f0f3 — as of 2026-11-10
 
@@ -674,10 +674,10 @@ the previous column cannot hold is what the wider column is for.
 
 **Id:** ab3eeebc-2fd2-454b-8446-6abdc22f411e
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the owner's verdict in the direct chat on 2026-12-09, answering req-7j47z7022ck0 (card tsk-sqpcbndm0tvd); contract `docs/api.md` §6.1 "The forge kind of the own host" and §16.14 "The operator's read list"
-**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards)
+**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards) — triggered 2026-12-12: card tsk-cwg5rt6v672y (GitLab 4/8) reads a GitLab project on a listed host
 **See:** integrations.md#a-repository-on-any-https-host-is-stored-and-linked-forge-reads-stay-on-github — 8830ddef-89dc-4359-ac22-b74b77e6ee74 — as of 2026-12-09
 **See:** integrations.md#gitlab-is-read-only-on-hosts-the-operator-lists-gitlabcom-by-default-a-private-address-included-no-prefix-and-no-own-ca — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
 

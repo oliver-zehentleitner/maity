@@ -4,11 +4,14 @@ name: hub-mariadb-pr
 # migrations, the code that takes a row or advisory lock, and the race tests. hub-mariadb.yml itself runs on main
 # only and stays as it is; without this run such a fault shows up after the merge. Advisory: not in ci.yml and not
 # in ci-ok, so it holds no merge; read it before asking for a merge (context/process.md, the entry on this run).
-# Always on a GitHub-hosted runner, never on the machines HUB_RUNNER_LABEL names (they take only what runs on main),
-# with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in four shards.
+# Always on a GitHub-hosted runner, never on the machines HUB_RUNNER_LABEL names (for MariaDB they take only what
+# runs on main), with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in
+# four shards. Since 2026-12-25 code of a pull request from a branch of this repository can reach those machines
+# anyway, through ci.yml's hub-postgresql on the pg label when HUB_RUNNER_TYPES names pg (context/process.md, the
+# entry on same-repo pull requests); a fork's code still never does.
 #
 # The path list is exact and tools/test_mariadb_pr_workflow.py holds it: every file under hub/src/maity_hub/ that
-# calls `.with_for_update(`, `xact_lock(` or `ensure_row(` (not `_ensure_row(`), every test file that uses tests/concurrency.py or is named for a race,
+# calls `.with_for_update(`, `xact_lock(`, `ensure_row(` (not `_ensure_row(`) or `principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(`, every test file that uses tests/concurrency.py or is named for a race,
 # a lock or concurrency, and the fixed entries that test names. A new locking file fails that test until it is here.
 on:
   pull_request:
@@ -47,6 +50,7 @@ on:
       - "hub/src/maity_hub/mail/address.py"
       - "hub/src/maity_hub/mail/outbox.py"
       - "hub/src/maity_hub/memory.py"
+      - "hub/src/maity_hub/moderation.py"
       - "hub/src/maity_hub/namespace.py"
       - "hub/src/maity_hub/notifications/address.py"
       - "hub/src/maity_hub/notifications/mailer.py"
@@ -56,13 +60,17 @@ on:
       - "hub/src/maity_hub/orgs.py"
       - "hub/src/maity_hub/owner_instances.py"
       - "hub/src/maity_hub/preferences.py"
+      - "hub/src/maity_hub/principal_locks.py"
+      - "hub/src/maity_hub/public_note.py"
       - "hub/src/maity_hub/public_pages.py"
       - "hub/src/maity_hub/registration_accounts.py"
       - "hub/src/maity_hub/reports.py"
       - "hub/src/maity_hub/routes/agents.py"
       - "hub/src/maity_hub/routes/auth.py"
+      - "hub/src/maity_hub/routes/avatars.py"
       - "hub/src/maity_hub/routes/email_sign_in.py"
       - "hub/src/maity_hub/routes/joins.py"
+      - "hub/src/maity_hub/routes/me_session.py"
       - "hub/src/maity_hub/routes/password_reset.py"
       - "hub/src/maity_hub/routes/placements.py"
       - "hub/src/maity_hub/routes/runners.py"
@@ -81,8 +89,10 @@ on:
       - "hub/tests/test_contacts.py"
       - "hub/tests/test_invitation_by_handle.py"
       - "hub/tests/test_join_pickup.py"
+      - "hub/tests/test_keyed_locks.py"
       - "hub/tests/test_limit_overrides.py"
       - "hub/tests/test_limit_race.py"
+      - "hub/tests/test_lock_for.py"
       - "hub/tests/test_member_agents.py"
       - "hub/tests/test_migrate_concurrency.py"
       - "hub/tests/test_moderation.py"
@@ -91,6 +101,7 @@ on:
       - "hub/tests/test_owner_instances.py"
       - "hub/tests/test_password_reset.py"
       - "hub/tests/test_placement_races.py"
+      - "hub/tests/test_principal_locks.py"
       - "hub/tests/test_project_limit.py"
       - "hub/tests/test_public_pages_engine.py"
       - "hub/tests/test_public_pages_lock.py"
@@ -161,7 +172,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: make install
@@ -191,7 +202,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: make install

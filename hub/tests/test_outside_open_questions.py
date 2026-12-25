@@ -51,7 +51,7 @@ def github(team: Team, monkeypatch: pytest.MonkeyPatch) -> FakeGitHub:
         conn.execute(update(t.project).values(repository_url=REPO["url"], repository_public=False))
     fake = FakeGitHub()
     monkeypatch.setattr(forge.Forge, "_get", lambda _self, path, **_: fake(path))
-    monkeypatch.setattr(forge.Forge, "_require_public", lambda _self, _repository: None)
+    monkeypatch.setattr(forge.Forge, "_require_public", lambda _self, _repository, **_: None)
     return fake
 
 

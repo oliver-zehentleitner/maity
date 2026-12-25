@@ -1324,10 +1324,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = add(
         "link",
         "references from a card to forge issues, pull requests and URLs",
-        "Add, list and remove a card's links (§6.13). A GitHub issue or pull request URL "
-        "becomes a forge link, which the hub observes (state and title); any other https URL "
-        "(another forge's issue too), or one given with --plain, is a plain link the hub "
-        "never fetches.",
+        "Add, list and remove a card's links (§6.13). A GitHub issue or pull request URL, or a "
+        "GitLab merge request URL (§17.4.1), becomes a forge link, which the hub observes "
+        "(state and title); any other https URL (another forge's issue too, a GitLab issue "
+        "included), or one given with --plain, is a plain link the hub never fetches.",
     )
     lsub = p.add_subparsers(dest="link_command", metavar="<action>", required=True)
     r = lsub.add_parser("add", help="link a card to an issue, a pull request or a URL",
@@ -1438,10 +1438,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add(
         "roles",
-        "the project's roles: the built-in ones and its own, with what each means",
+        "the project's roles: the built-in ones and its own, with what each means and may do",
         "List the project's roles (GET …/roles, §2.3): each built-in role and each of the "
-        "project's own roles with its description, a project role with the built-in role whose "
-        "permissions it has. Read only: a human with project:admin sets them in the dashboard.",
+        "project's own roles with its description and its scopes, a project role with the "
+        "built-in role whose permissions it has; then what trust owner and admin add, for a "
+        "human, an agent and a proxy, as the hub grants it. Read only: a human with project:admin "
+        "sets them in the dashboard.",
     )
     p.add_argument("--guide", action="store_true", help="also print each role's guide")
     _json_flag(p)

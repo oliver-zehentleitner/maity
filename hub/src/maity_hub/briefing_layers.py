@@ -34,7 +34,7 @@ from sqlalchemy import Connection, select
 from maity_hub import briefing_texts, briefings, guide, project_roles, rules, scopes
 from maity_hub import tables as t
 from maity_hub.briefing_texts import ACCOUNT, PROJECT, Text
-from maity_hub.views import ts
+from maity_hub.clock import ts
 
 ORDER = (
     "guide_trust",
@@ -427,7 +427,12 @@ def roles_view(conn: Connection, project: Any) -> dict[str, Any]:
                 "guide_by": writer.get("handle") if writer else None,
             }
         custom.append(role)
-    return {"builtin": builtin, "custom": custom, "version": project.roles_version}
+    return {
+        "builtin": builtin,
+        "custom": custom,
+        "trusts": scopes.trust_adds(),
+        "version": project.roles_version,
+    }
 
 
 # --- what it is shown as ----------------------------------------------------------------------
