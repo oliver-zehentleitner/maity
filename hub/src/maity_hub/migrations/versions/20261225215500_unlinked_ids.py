@@ -17,6 +17,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import mysql
 
 revision: str = "20261225215500_unlinked_ids"
 down_revision: str | None = "20261223120000_note_confirm"
@@ -24,7 +25,8 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 ID = 40
-TIMESTAMP = sa.DateTime(timezone=True)
+# maity_hub.types.UtcDateTime stores naive UTC; microseconds on MySQL/MariaDB.
+TIMESTAMP = sa.DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql", "mariadb")
 
 
 def upgrade() -> None:
