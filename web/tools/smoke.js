@@ -9093,16 +9093,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       prj.policy.member_agents = policyWas;
     }
     // Another member's pending upload: listed and deleted by a human with members:admin only (attachments._admin_human).
+    // Another human's, not one of the fixture's agents: the owner of an uploading agent deletes its uploads (§8.7.1).
     const atts = sf["maity/attachments.json"].items;
     atts.push({ id: "att-scope", name: "scope.log", size: 1, type: "text/plain", kind: "file", sha256: "fixture", width: null, height: null,
-      uploaded_by: "agt-b", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
+      uploaded_by: "hum-scope", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
     try {
-      const pending = async (who) => as(who, () => A.get(P + "/attachments").then((x) => { throw { code: String(x.items.length) }; }));
+      const pending = async (who) => as(who, () => A.get(P + "/attachments?status=pending").then((x) => { throw { code: String(x.items.length) }; }));
       const byOwner = Number(await pending("owner"));
       const byProxy = Number(await pending("proxy"));
       expect(byOwner === byProxy + 1, "fixture hub scopes: another member's pending upload is listed to an owner, not to a proxy " + byOwner + " " + byProxy);
       // Narrowed to that uploader (list_pending): refused, an admin agent humans_only, not an empty page.
-      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=agt-b");
+      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=hum-scope");
       await probe("pending uploads narrowed to another uploader", "proxy", narrowed, "forbidden:members:admin");
       await probe("pending uploads narrowed to another uploader", "adminAgent", narrowed, "forbidden:humans_only");
       const byOwnerNarrowed = await as("owner", () => narrowed().then((x) => { throw { code: x.items.map((a) => a.id).join(",") }; }));
