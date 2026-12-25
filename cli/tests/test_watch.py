@@ -1083,23 +1083,22 @@ def pane_said(line: str) -> str:
 @pytest.mark.parametrize(
     ("line", "shown"),
     [
-        (f'mysql --password "{OPAQUE} value {OPAQUE2}" db', "mysql --password <secret> db"),
-        (f"mysql --password='{OPAQUE} {OPAQUE2}' db", "mysql --password=<secret> db"),
+        (f'mysql --password "{OPAQUE} value {OPAQUE2}" db', "mysql --password <secret>"),
+        (f"mysql --password='{OPAQUE} {OPAQUE2}' db", "mysql --password=<secret>"),
         (f"run --token='abc {OPAQUE2}'", "run --token=<secret>"),
         (f'run --api-key "{OPAQUE2}"', "run --api-key <secret>"),
-        (f'run --api-key "x" {OPAQUE2}', f"run --api-key <secret> {OPAQUE2}"),
+        # Since the third review the rest of the line goes too (see below).
+        (f'run --api-key "x" {OPAQUE2}', "run --api-key <secret>"),
         (f'run -–api-key "{OPAQUE} {OPAQUE2}"', "run -?api-key <secret>"),  # pasted
-        (f'run --db-secret=ab"{OPAQUE} {OPAQUE2}" x', "run --db-secret=<secret> x"),
-        # No closing quote: the value runs to the end of the line.
-        (f'mysql --password "{OPAQUE} {OPAQUE2}', "mysql --password <secret>"),
-        (f"curl -u 'admin:{OPAQUE} {OPAQUE2}' https://h/x", "curl -u <secret> https://h/x"),
+        (f'run --db-secret=ab"{OPAQUE} {OPAQUE2}" x', "run --db-secret=<secret>"),
+        (f'mysql --password "{OPAQUE} {OPAQUE2}', "mysql --password <secret>"),  # no closing "
+        (f"curl -u 'admin:{OPAQUE} {OPAQUE2}' https://h/x", "curl -u <secret>"),
     ],
 )
 def test_a_quoted_secret_flag_value_is_withheld_whole_on_the_pane(line: str, shown: str) -> None:
     said = pane_said(line)
     assert said == shown
-    if OPAQUE2 not in shown:
-        assert OPAQUE2 not in said and OPAQUE not in said
+    assert OPAQUE2 not in said and OPAQUE not in said
 
 
 @pytest.mark.parametrize(
@@ -1115,6 +1114,47 @@ def test_a_quoted_assignment_is_withheld_whatever_its_length_or_quoting(line: st
     said = pane_said(line)
     assert said.endswith("=<withheld>")
     assert OPAQUE not in said and OPAQUE2 not in said
+
+
+# maity-review-codex-001's third review of #2847 (f1e5669c6): a backslash was an ordinary
+# character to the value pattern, so an escaped space ended an unquoted value and an escaped
+# quote closed a quoted one, and the value's tail showed. From where a secret's value begins,
+# the rest of the pane line is withheld; where the value ends is never read.
+@pytest.mark.parametrize(
+    ("line", "shown", "hidden"),
+    [
+        (r"mysql --password abc\ def", "mysql --password <secret>", ["abc", "def"]),
+        (r'mysql --password "ab\"cd ef"', "mysql --password <secret>", ["cd", "ef"]),
+        (r"DB_PASS=ab\ cd", "DB_PASS=<withheld>", ["ab", "cd"]),
+        (r'export TOKEN="x\"y z"', "export TOKEN=<withheld>", ["y", "z"]),
+        (f"run --token $'a {OPAQUE2}'", "run --token <secret>", [OPAQUE2]),
+        (f"run --token=$'a\\' {OPAQUE2}'", "run --token=<secret>", [OPAQUE2]),
+        (f"curl -u admin:ab\\ {OPAQUE2} https://h/x", "curl -u <secret>", [OPAQUE2, "https"]),
+        (f'$ DB_PASS="{OPAQUE}" psql -h host', "$ DB_PASS=<withheld>", [OPAQUE, "psql", "host"]),
+        (f"mysql --password={OPAQUE} db", "mysql --password=<secret>", [OPAQUE, "db"]),
+    ],
+)
+def test_the_rest_of_a_pane_line_from_a_secrets_value_on_is_withheld(
+    line: str, shown: str, hidden: list[str]
+) -> None:
+    said = pane_said(line)
+    assert said == shown
+    tail = said.split("<", 1)[1]
+    assert [part for part in hidden if part in tail] == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "codex --max-tokens 4000 --token-file x",
+        "git push -u origin main",
+        "https://github.com/org/repo/pull/12",
+        "status: count=3 state=idle",
+        "use --token",
+    ],
+)
+def test_a_pane_line_without_a_secrets_value_is_kept_whole(line: str) -> None:
+    assert pane_said(line) == line
 
 
 def test_a_credential_anywhere_in_a_long_pane_line_withholds_it_whole() -> None:

@@ -27946,19 +27946,22 @@ skill.
   width (`capture-pane -J`). A pane line longer than 4096 characters is
   withheld whole (`<line withheld: too long>`), never checked in part. A
   pane line with the credential format anywhere in it is withheld whole
-  (`<line withheld: a credential>`); a pane line that holds nothing but
-  an assignment (`NAME=value`, `export NAME=value`, after a prompt's
-  `$`, `#`, `>` or `%`) keeps the name only. The scrub then replaces
+  (`<line withheld: a credential>`). On a pane line, the rest of the
+  line from where a secret's value begins is withheld, whatever follows
+  and however it is quoted or escaped: after an assignment at the
+  line's start (`NAME=value`, `export NAME=value`, after a prompt's `$`,
+  `#`, `>` or `%`), which keeps its name only (`NAME=<withheld>`), after
+  a flag named for a secret with `=` or a space (`--password <secret>`,
+  `--token=<secret>`), and after `-u`/`--user` before a word with a `:`
+  (`curl -u <secret>`); where that value ends is never read. The scrub
+  then replaces
   forge tokens and provider keys, the values of `Authorization`,
   `Proxy-Authorization`, `X-Api-Key`, `PRIVATE-TOKEN` and `Bearer`, a
   URL's userinfo (up to its last `@`), its query and fragment and a
   Maity link's token (as the CLI masks a link it prints), the value of a
   flag named for a secret (`--password`, `--token`, `--…-secret`,
   `--api-key`, `--auth`, with `=` or a space) and of `-u`/`--user
-  user:pass`, and paths under a user's home. A value, of an assignment
-  or of such a flag, is read as a shell reads one word: a quoted run is
-  part of it whole, spaces included, up to its closing quote or, with
-  none, to the end of the line.
+  user:pass`, and paths under a user's home.
   **Residual risk, accepted by the owner** (req-q97vg25agedr,
   2026-12-25): a secret that has no form the runner can recognize (a
   random password as a plain positional argument within the first two

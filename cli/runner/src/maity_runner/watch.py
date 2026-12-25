@@ -445,10 +445,11 @@ _TOKEN_HEADER = re.compile(
     r"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|private-token)[\"']?\s*[:=]\s*[\"']?)[^\s,;\"'<>]+"
 )
 _BEARER = re.compile(r"(?i)(?<![A-Za-z0-9_-])(bearer\s+)[A-Za-z0-9._~+/=\-\u0080-\U0010ffff]+")
-# A value as a shell reads one word on a pane line: unquoted characters and quoted runs, a quoted
+# A secret flag's value in a line the scrub reads: unquoted characters and quoted runs, a quoted
 # run whole across its spaces up to its closing quote, or to the end of the line where there is
-# none (maity-review-codex-001's second review of #2847, P1). A quote ends only at its partner
-# or the end, never in between, so a fullmatch that fails does not backtrack through the quotes.
+# none. The runner's own lines hold no shell text; a pane line's value is never read this way
+# but withheld with the rest of its line first (`_PANE_VALUE`), since a backslash or another
+# quoting form leaves its end ambiguous (maity-review-codex-001's third review of #2847).
 _SHELL_VALUE = r"""(?:"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|[^\s"'])+"""
 # A flag named for a secret (`--password`, `--db-password`, `--token`, `--api-key`); a dash may
 # be one a word processor made of `-` (`–api-key`, pasted).
@@ -516,13 +517,19 @@ WITHHELD = "<withheld>"
 SCRUBBED = "<secret>"  # what the scrub writes in a secret's place
 LINE_WITHHELD = "<line withheld: a credential>"
 LINE_TOO_LONG = "<line withheld: too long>"
-# An environment assignment, `NAME=value`: its value is withheld whatever its form, in a command
-# line's word and on a pane line that holds nothing else (`export NAME=value`, after a prompt's
-# `$`, `#`, `>` or `%`; the value quoted across spaces as a shell reads it). An opaque value has
-# no form a scrub could know it by.
+# An environment assignment, `NAME=value`, in a command line's word: its value is withheld
+# whatever its form. An opaque value has no form a scrub could know it by.
 _ASSIGNMENT_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*=).+", re.DOTALL)
-_ASSIGNMENT_LINE = re.compile(
-    r"(\s*(?:[$#>%]\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=)" + _SHELL_VALUE + r"\s*"
+# Where a secret's value begins on a pane line: an assignment at the line's start (`export
+# NAME=`, after a prompt's `$`, `#`, `>` or `%`), a flag named for a secret with `=` or a space,
+# or curl's `-u`/`--user` before a word with a `:`; each only where a value follows. The rest of
+# the line from there is withheld: where the value ends is never read, since an escaped space or
+# quote, `$'…'` and other quoting forms leave it ambiguous (maity-review-codex-001's third
+# review of #2847); the line's start up to the value stays.
+_PANE_VALUE = re.compile(
+    r"(?P<assignment>^\s*(?:[$#>%]\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=)(?=\S)"
+    r"|(?<![A-Za-z0-9_-])(?i:" + _FLAG_NAME + r")(?:=|\s+)(?=\S)"
+    r"|(?<![A-Za-z0-9_-])(?:-u\s*|--user(?:=|\s+))(?=[\"']?[^\s:\"']+:)"
 )
 # A command line's word that is a flag named for a secret, alone (its value the next word) or
 # with its value (`--token=…`); and curl's `-u`/`--user`, whose value is a secret only with a
@@ -587,21 +594,23 @@ def diag_words(words: Sequence[str], width: int) -> list[str]:
     return [w if len(w) <= width else w[: width - 3] + "..." for w in scrubbed]
 
 
-def _diag_text(text: str) -> str:
+def _diag_text(text: str, pane: bool = False) -> str:
     """One line of the diagnostic from the agents' side, read whole (tmux joins a wrapped line,
     `Tmux.pane_tail`) and every check run on all of it before anything is cut (maity-review-
     agy-007's review of #2847, P1-2; maity-review-codex-001's second review, P2): a line longer
     than the scrub reads is withheld whole, never checked in part; a line in the hub's
-    credential format is withheld whole; one that holds only an assignment keeps the name; the
-    rest is scrubbed as a log line is, written as printable ASCII, then cut, so a cut never
-    leaves a fragment the scrub or the hub's guard would have caught."""
+    credential format is withheld whole; on a pane line, the rest of the line from where a
+    secret's value begins (`_PANE_VALUE`) is withheld, an assignment's as `NAME=<withheld>`, a
+    flag's as `--password <secret>` (a tree line has its own rule, `diag_words`); the rest is
+    scrubbed as a log line is, written as printable ASCII, then cut, so a cut never leaves a
+    fragment the scrub or the hub's guard would have caught."""
     if len(text) > SCRUB_INPUT_MAX:
         return LINE_TOO_LONG
     if sign.contains_credential(text):
         return LINE_WITHHELD
-    assigned = _ASSIGNMENT_LINE.fullmatch(text)
-    if assigned:
-        text = assigned.group(1) + WITHHELD
+    value = _PANE_VALUE.search(text) if pane else None
+    if value:
+        text = text[: value.end()] + (WITHHELD if value.group("assignment") else SCRUBBED)
     text = printable(scrub(text))
     if sign.contains_credential(text):
         return LINE_WITHHELD
@@ -640,7 +649,7 @@ def diagnostic(
     else:
         shown = list(pane)[-DIAG_PANE_LINES:] if DIAG_PANE_LINES else []
         lines.append(f"{head}: pane, last {len(shown)} lines:")
-        lines.extend(f"{head} pane: {_diag_text(line)}" for line in shown)
+        lines.extend(f"{head} pane: {_diag_text(line, pane=True)}" for line in shown)
     return [(at, line) for line in lines]
 
 

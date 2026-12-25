@@ -9374,7 +9374,7 @@ placeholders missed, and the hub cannot tell such a value from text.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d and 4b04ca6f3; docs/api.md §15.7 ("The diagnostic")
+**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d, 4b04ca6f3 and f1e5669c6; docs/api.md §15.7 ("The diagnostic")
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
 **Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
 
@@ -9436,14 +9436,16 @@ alone on a pane line, a secret inside a box a program drew and broke at
 its own width (`-J` joins only tmux's own wraps), a token format the
 scrub does not know. Where it was cheap the runner narrows it: two
 argument words instead of four, an assignment `NAME=value` keeps its
-name only (in an argument, and on a pane line that holds nothing else),
-and the value of a flag named for a secret and of `-u`/`--user
-user:pass` is scrubbed. On a pane line such a value is read as a shell
-reads a word, a quoted run whole up to its closing quote (or the line's
-end), since the pane keeps the quotes a person typed; in a command line,
-which `ps` prints without them, every word after such a value or an
-assignment is withheld, since nothing shows where a value with spaces
-ends (maity-review-codex-001's second review of #2847, P1).
+name only, and the value of a flag named for a secret and of
+`-u`/`--user user:pass` is scrubbed. Where such a value begins, nothing
+after it shows: in a command line, which `ps` prints without its quotes,
+every later word is withheld (maity-review-codex-001's second review of
+#2847, P1); on a pane line the rest of the line from the value's start
+is withheld (`DB_PASS=<withheld>`, `mysql --password <secret>`), an
+assignment counting at the line's start, after a prompt or `export`
+(maity-review-codex-001's third review of #2847, of f1e5669c6). That
+also covers an assignment a command follows (`DB_PASS="…" psql -h
+host`), which the second version left to this residual.
 
 **Rejected alternatives:**
 - Option B, the runner's own facts only (process names, pids and run
@@ -9471,6 +9473,17 @@ ends (maity-review-codex-001's second review of #2847, P1).
 - Checking an over-long pane line's first 4096 characters and showing
   its cut: what lies past that head is never checked, so the promise
   that a credential anywhere withholds the line would not hold.
+- Reading a pane line's secret value as a shell reads one word, to find
+  where it ends and keep what follows (the third version, f1e5669c6):
+  a backslash-escaped space or quote, `$'…'` and the other quoting forms
+  leave that end ambiguous, and a value read as ending too early shows
+  its tail (maity-review-codex-001's third review of #2847, P1). Each
+  form patched one at a time would leave the next; the words after the
+  value are rarely what tells about a silent session.
+- The same rest-of-line rule in the scrub itself, for every
+  `finding.log` line: the runner's own lines hold no shell text, and an
+  assignment rule there would cut ordinary `name=value` wording; the
+  scrub keeps its per-word value rule as a second layer.
 
 ## The first pane signature is Codex 0.172.0's sign-in screen, read as `login_prompt`; `question_prompt` ships with none
 

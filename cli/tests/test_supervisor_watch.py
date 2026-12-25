@@ -1962,9 +1962,53 @@ def test_a_quoted_or_overlong_secret_on_the_pane_never_reaches_the_hub(
     parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
     assert [part for part in parts if part in sent] == []
     assert f"{PID}: diagnostic tree:   run --token=<secret> <withheld>" in diag
-    assert f"{PID}: diagnostic pane: $ mysql --password <secret> db" in diag
+    assert f"{PID}: diagnostic pane: $ mysql --password <secret>" in diag
     assert f"{PID}: diagnostic pane: $ run --token=<secret>" in diag
     assert f"{PID}: diagnostic pane: $ run --api-key <secret>" in diag
     assert f"{PID}: diagnostic pane: export DB_PASS=<withheld>" in diag
     assert diag.count(f"{PID}: diagnostic pane: <line withheld: too long>") == 2
     assert f"{PID}: diagnostic pane: <line withheld: a credential>" in diag
+
+
+# maity-review-codex-001's third review of #2847 (f1e5669c6): an escaped space or an escaped
+# quote ended the value early and its tail showed. Each tail is opaque, unique to its line.
+TAILS = "Rt5Yu8Io3Pa6 Sd7Fg1Hj4Kl9 Zx2Cv6Bn0Mq3 We4Er8Ty2Ui5 Op1As5Df9Gh3 Jk6Lz0Xc4Vb8".split()
+
+
+def test_an_escaped_or_ansi_quoted_secret_on_the_pane_never_reaches_the_hub(
+    world: Any, tmp_path: Path
+) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    lines = [
+        f"$ mysql --password abc\\ {TAILS[0]}",
+        f'$ mysql --password "ab\\"{TAILS[1]} ef"',
+        f"DB_PASS=ab\\ {TAILS[2]}",
+        f'export TOKEN="x\\"{TAILS[3]} z"',
+        f"$ run --token $'a {TAILS[4]}'",
+        f'$ DB_PASS="{OPAQUE}" psql -h {TAILS[5]}',
+    ]
+    screen = "\n".join(["› Working (40m 12s)", *lines, "> "]) + "\n"
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        shown = screen if "capture-pane" in argv else "4242 1 /usr/local/bin/codex resume\n"
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = real.pane_tail
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    diag = diag_lines(found[0]["finding"])
+    sent = json.dumps(reports.sent)
+    secrets = (OPAQUE, *TAILS)
+    parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
+    assert [part for part in parts if part in sent] == []
+    assert diag.count(f"{PID}: diagnostic pane: $ mysql --password <secret>") == 2
+    assert f"{PID}: diagnostic pane: DB_PASS=<withheld>" in diag
+    assert f"{PID}: diagnostic pane: export TOKEN=<withheld>" in diag
+    assert f"{PID}: diagnostic pane: $ run --token <secret>" in diag
+    assert f"{PID}: diagnostic pane: $ DB_PASS=<withheld>" in diag
