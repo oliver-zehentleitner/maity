@@ -24,7 +24,9 @@ window.Maity = window.Maity || {};
   // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
   // member views with what they may not do left out; web/context/shell.md f461c919). Each such
   // route is switched on here alone, Why's included (its reads open to an outsider only while
-  // the repository is public, #2078); every other route is not found for an outsider.
+  // the repository is public, #2078). Every other route of the nav an outsider is not offered is
+  // the project's stored public page where it has one, else its Overview
+  // (the owner's decision of 2026-12-25, req-h6sxpknx9jpy; shell.md 7c33454d, `visitsPublic`).
   const NAV = [
     // An outsider who owns an agent here (trust `outside`) reads that agent's asks of them here
     // (§7, "An outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project alone,
@@ -83,6 +85,16 @@ window.Maity = window.Maity || {};
   M.ownsOutsideAgent = ownsOutsideAgent;
   const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true || (item.outsider === "owner" && ownsOutsideAgent(ctx)))
     && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
+  // Whether a view of the nav the dashed tab does not open is, for this reader, the project's
+  // stored public page (or the Overview where it has none) rather than "not found": an outsider
+  // in the dashed tab of a project the hub let them read (`keptProject`, from outsiderContext, so
+  // the project is public; a context made from a chat's item is not). The owner's decision of
+  // 2026-12-25 (req-h6sxpknx9jpy, option A; "public is public"; web/context/shell.md 7c33454d)
+  // supersedes in part the ruling of 2026-11-19 that the stored page never stands inside the tab:
+  // the member views the tab opens stay as they are. The owner of an agent from outside gets it
+  // too (the lead, 2026-12-25), for every view their own (`outsider: "owner"`) do not cover: those
+  // are offered, so `known`, and never reach this.
+  const visitsPublic = (ctx) => !!M.visitor && M.trust.outsider(ctx) && ctx.outsideViews === true && !!ctx.keptProject;
 
   M.views = M.views || {};
 
@@ -2691,7 +2703,8 @@ window.Maity = window.Maity || {};
       }
       // Any other project: its member views, as far as the hub lets an outsider read them (§2.3;
       // the owner, 2026-11-19: no separate view for outsiders, and never the stored public page
-      // inside them, not even where the read fails, which says so as any failed page does). The
+      // inside them, not even where the read fails, which says so as any failed page does). A view
+      // the tab does not open is the stored public page since 2026-12-25 (`visitsPublic`). The
       // boot's bundle reads a project's parts for members only (§5.4): the outsider's reads go to
       // their own routes.
       const outsider = stranger && where.slug.split("/")[1] !== "agents" && me.member && me.member.kind === "human";
@@ -2782,10 +2795,14 @@ window.Maity = window.Maity || {};
         // member list names their agent from outside: an isolated one it leaves out, and the chat view then
         // finds the chat in the hub's list or says there is none (§9.1; review A2832).
         || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
+    // A view of the nav the dashed tab does not open, for an outsider whom it shows the public page
+    // (`visitsPublic`): drawn below from GET /public/pages, or the Overview where there is none.
+    const visiting = !scoped && !known && !empty && !!item && visitsPublic(ctx);
     let viewName = "unknown";
     if (scoped) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
+    else if (visiting) viewName = "public";
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
     // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
@@ -2817,6 +2834,15 @@ window.Maity = window.Maity || {};
         await scoped.view(ctx, root, where);
       } else if (known) {
         await M.views[item.view || item.route](ctx, root, where.args);
+      } else if (visiting) {
+        // What a visitor reads at this address, under the reader's own header with the dashed tab
+        // current, as an agent's page is drawn for a signed-in reader (js/visitor.js, signedIn): the
+        // header is drawn already, so nothing is left for `head`. A view with no stored page (Inbox,
+        // Chat, Settings, …; today Agents too, whose public page is contracted, not built,
+        // tsk-vkhf68y3664g) leads to the Overview with the address replaced, as overview/swarm does.
+        const shown = await M.visitor.page(root, null, where, wherePath, { signedIn: true, head: () => null, live: () => seq === renderSeq });
+        if (seq !== renderSeq) return;
+        if (!shown) { M.route.go(projectLink(where.slug, "overview"), { replace: true }); return; }
       } else {
         M.notFound.view(root);
       }
@@ -2849,7 +2875,7 @@ window.Maity = window.Maity || {};
     let label = M.t("not_found.title");
     if (empty) label = M.t("view.no_projects");
     else if (scoped) label = scoped.title(where);
-    else if (known) label = item.label + " · " + ctx.project.name;
+    else if (known || visiting) label = item.label + " · " + ctx.project.name;
     baseTitle = label + " · Maity";
     titled = seq;
     document.title = M.notify.title(baseTitle);

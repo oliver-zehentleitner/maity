@@ -6229,8 +6229,10 @@ def outsider_tab_round(run: Run, browser) -> None:
     of e2e-alpha (report_pages_round made them).
 
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
-    project's address is taken to its Overview, drawn with the dashed tab current, and never gets
-    the public page (no `section.view-visitor`, no `GET /public/pages/…`); the Board has no New
+    project's address is taken to its Overview, drawn with the dashed tab current, and the views
+    the tab opens never get the public page (no `section.view-visitor`, no `GET /public/pages/…`);
+    a view it does not open is the public page (Organisation) or the Overview (Inbox), never "not
+    found" (req-h6sxpknx9jpy, 2026-12-25); the Board has no New
     card, the tab's head holds no action of the outsider's, the Team page's head holds Join an
     agent alone on the hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
     project's Why or the outsider's one sentence, whichever the hub's answer is. Every control
@@ -6239,7 +6241,7 @@ def outsider_tab_round(run: Run, browser) -> None:
     Overview, at 1280 and 390 px in both schemes, axe clean; its button takes the star off, `/me`
     then lists none, and the tab stays for that browser tab's session with an empty star, through
     a reload, not into another browser tab (sessionStorage)."""
-    run.step("outsider tab: the member views in a dashed tab, never the public page; a starred tab is dashed with a star that unstars")
+    run.step("outsider tab: the member views in a dashed tab, the public page for the views it does not open; a starred tab is dashed with a star that unstars")
     handle, name, address, password = REPORTER
     context, page = new_page(run, browser)
     public_reads: list[str] = []
@@ -6289,7 +6291,24 @@ def outsider_tab_round(run: Run, browser) -> None:
     page.goto(run.base + "/owner/e2e-alpha/why")
     # The outsider's sentence (.why-outside, a .why-empty), the member empty state, or the Why itself.
     expect(page.locator("#main section.view-why .why-empty, #main section.view-why .why-main").first).to_be_visible()
-    assert not public_reads, f"a signed-in non-member read the public page: {public_reads}"
+    assert not public_reads, f"a signed-in non-member read the public page in a view the tab opens: {public_reads}"
+    # A view the tab does not open (the owner's decision of 2026-12-25, req-h6sxpknx9jpy, option A;
+    # web/context/shell.md 7c33454d): Organisation is the stored public page under the reader's own
+    # header, the dashed tab current, read from GET /public/pages; a view with no public page (Inbox)
+    # leads to the Overview with the address replaced. Never "not found".
+    with page.expect_response(lambda r: r.url == f"{run.base}/api/v1/public/pages/owner/e2e-alpha/organisation") as organisation:
+        page.goto(run.base + "/owner/e2e-alpha/organisation")
+    assert organisation.value.status == 200, (organisation.value.status, organisation.value.text())
+    expect(page.locator("#main section.view-public section.view-visitor[data-kind='organisation']")).to_have_count(1)
+    expect(page.locator("#main section.view-unknown")).to_have_count(0)
+    expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/organisation$"))
+    expect(tab).to_have_attribute("aria-current", "page")
+    run.shot(page, "outsider-tab-public-organisation")
+    run.a11y(page, "an outsider's public Organisation in the dashed tab")
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
+    expect(page.locator("#main section.view-overview")).to_have_count(1)
+    expect(page.locator("#main section.view-unknown")).to_have_count(0)
 
     # Starred (#1986's `starred` on /me): the project's id from its agent's clone.
     project_id = run.api(run.work / "clone-alpha", "GET", "/projects/owner/e2e-alpha")["id"]
