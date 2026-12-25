@@ -719,3 +719,137 @@ Which parts are confirmed and which are inferred:
 - A provider sign-in replacing the password: the owner's card asks for an
   alternative; ce4670d6 already rejected an outside provider as the only
   way in for a self-hosted instance.
+
+## A provider sign-up answers like the paths it follows: step 3 is `409 address_has_account`, the mail path `202`, and the sign-up page has a limit of its own
+
+**Id:** 8d238784-b74f-46f8-bff1-748c424910ed
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 1 to 3 of the part 2 proposal, card tsk-wycwxdrk1y0q, taken as proposed); contract in `docs/api.md` §2.11.3 and §2.11.7
+**Revisit when:** the callback's step-3 page or the race of the `open` path changes; `POST /auth/register` answers otherwise than `202`
+**See:** sign-in.md#github-and-gitlab-are-a-linked-alternative-to-mail-and-password-a-new-human-may-start-with-a-provider-alone-in-an-account-that-stays-limited-until-the-hubs-mail-is-confirmed — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-25
+
+- The callback for an identity no account has answers steps 1 and 2
+  with `404 not_found`, as part 1 builds them, and step 3 ("this address
+  already has an account here") with `409 conflict`,
+  `details.reason: address_has_account`.
+- `POST /auth/oauth/signup` under `allowlist` and `closed`, and for a
+  blocked address under any mode, answers `202 {"expires_in": 86400}`,
+  the same in every case; the draft is used and its cookie cleared.
+- `GET /auth/oauth/signup` is limited to 10 per minute per source
+  address, in a bucket of its own.
+
+**Reason:** each follows a rule that already stands, as the proposal
+argued. The `POST` that loses the race under `open` shows step 3's text
+with `409`, and one page keeps one status wherever it appears. The mail
+path runs `POST /auth/register`'s background step 3, so it answers as
+that call does (§2.7.1, step 2), which tells nothing about the address.
+The sign-up page is, beside the callback, the other unauthenticated read
+of the section, so it takes the callback's limit; not the login bucket,
+since loading the page again is no sign-in attempt.
+
+**Rejected alternatives:**
+- No limit of its own for `GET /auth/oauth/signup`, as `GET
+  /auth/session` names none: this read has no session and answers on a
+  cookie alone.
+- For the step-3 status and the `202`, the proposal named no other
+  option beyond keeping each page's or path's existing answer;
+  alternatives: unknown.
+
+## A sign-up draft lives 10 minutes and dies with the visit; a pending registration outlives its provider being turned off
+
+**Id:** 76500e7a-7af3-49e5-a8b2-346bf90159c6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 4 and 9 of the part 2 proposal, card tsk-wycwxdrk1y0q; point 9 offered as two parts, both taken); contract in `docs/api.md` §2.1, §2.11.1, §2.11.2, §2.11.3 and §2.11.6
+**Revisit when:** the sign-up page gains steps that need more than 10 minutes; a provider's switch keeps drafts across an off and on
+**See:** sign-in.md#github-and-gitlab-are-a-linked-alternative-to-mail-and-password-a-new-human-may-start-with-a-provider-alone-in-an-account-that-stays-limited-until-the-hubs-mail-is-confirmed — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-25
+
+- A sign-up draft and its cookie `maity_signup` live 10 minutes, the
+  same as a flow, and `POST /auth/logout` clears that cookie, so the
+  draft can no longer be used.
+- A new `start` voids the browser's draft, as it replaces the flow.
+- Turning a provider off voids its drafts at once, as it voids its
+  flows. A pending registration made from that provider stays: its
+  completion makes the account without the link, and the human links
+  the identity later.
+
+**Reason:** a draft should not outlive the visit that made it; 10
+minutes leave room to fill in four fields, and a human who runs out
+starts again from the login page. Turning a provider off stops new ways
+in and keeps what exists, and a completion that linked would add one.
+The pending registration's address and password are proved by the hub's
+own mail, not by the provider, so nothing about it depends on the
+provider being on.
+
+**Rejected alternatives:**
+- A draft of 30 minutes (the earlier contract text): it outlives the
+  visit.
+- Only one of the two parts (10 minutes, or clearing at logout): the
+  owner took both, as recommended.
+- Voiding the pending registration when its provider is turned off: its
+  proof is the hub's mail, not the provider.
+
+**Accepted limit:** an unconfirmed account whose provider is turned off
+cannot sign in once its sessions have ended, since its password signs
+in only after the address is verified, and it expires at its deadline.
+
+## The handle suggestion looks nothing up; under `allowlist` and `closed` a taken handle is decided at completion
+
+**Id:** 619386b3-4d69-4aa6-bc25-304e06b7f84a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 5 and 8 of the part 2 proposal, card tsk-wycwxdrk1y0q, taken as proposed); contract in `docs/api.md` §2.11.3
+**Revisit when:** handles gain a reservation that needs a lookup; the `allowlist` path makes the account before the mail is proved
+
+- `handle_suggestion` is the provider's login name in lower case when it
+  fits §2.7.4's syntax and fixed reservations, else `null`. It looks at
+  no account, organisation or alias; a taken handle is the `POST`'s
+  field error, and nothing is numbered or appended.
+- Under `allowlist` and `closed` the `POST` checks only the handle's
+  syntax and fixed reservations; whether it is taken is decided at
+  completion, where it is asked again if taken meanwhile. Under `open`
+  the account is made at once, so the `POST` checks a taken handle.
+
+**Reason:** whether a handle is taken is the completion's answer in
+§2.7.4 and §2.7.1, and the sign-up follows it. Lower case only in the
+suggestion, since both providers compare login names without case and
+what the human types is never changed.
+
+**Rejected alternative:** a free variant such as `ada-2`: it needs a
+lookup at every page view and offers a name the human did not choose.
+
+## Every write that verifies an address voids another account's unconfirmed copy of it; the hourly count is of accounts made
+
+**Id:** 7ff0f265-78c2-4ade-9f02-7388ce968cfa
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 6 and 7 of the part 2 proposal, card tsk-wycwxdrk1y0q, taken as proposed); contract in `docs/api.md` §2.11, §2.11.4 and §18.4
+**Revisit when:** a new path writes a verified address; `max_new_accounts_per_hour` changes what it counts
+**See:** sign-in.md#github-and-gitlab-are-a-linked-alternative-to-mail-and-password-a-new-human-may-start-with-a-provider-alone-in-an-account-that-stays-limited-until-the-hubs-mail-is-confirmed — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-25
+
+- Every write that makes an address verified on another account voids
+  an unconfirmed account's copy of it, in that write's transaction,
+  under the per-address lock. The contract lists today's writers
+  (registration completion, §18.4's verification, another unconfirmed
+  account's confirm, `maity-hub owner create --email`), and a later one
+  joins the list.
+- `max_new_accounts_per_hour` counts accounts made; a deletion gives no
+  place back.
+- The contract gives the pages' and mails' words in English and the
+  catalogs translate them; the reminder mail carries a new link and
+  code, the deadline and two sentences, and nothing the account chose.
+
+**Reason:** the writers are the ones §18.4's "One account per address"
+already names as taking the lock, so voiding rides on the claim that
+already happens. The hourly limit and §2.7.3 count what was made, not
+what exists. The reminder carries nothing the account chose because,
+like §18.4's verification mail, it goes to an address nobody has
+confirmed yet.
+
+**Rejected alternatives:** unknown; the proposal named none for these
+points.
