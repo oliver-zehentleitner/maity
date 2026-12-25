@@ -2271,6 +2271,18 @@ nothing by them yet. The lead's four rulings on it (the role named by
 every read path, `review_outside_names` in `old` too, the form refused
 before the count) are recorded in 3512cb75.
 
+**2026-12-25 (the build, part 2):** the second part (tsk-p85rd2zkfc9a)
+stamps every review result (`review_stamp`, from the session's model,
+else the declared `review.model`, else the harness, by the hub's list),
+refuses a result without `review.model` where it is required, states
+the one rules sentence on `review.model`, and keeps the author with
+every report (`card.report_author`). The rows of the list marked to be
+confirmed were built as written and marked confirmed, by the lead's
+ruling. The lead's rulings on that plan (a human author stored as
+`human`, the holder's session at filing, the stamp beside `review` in
+the export, the rules sentence with the refusal) are recorded in
+0a0bdf10.
+
 A project states its review rule in seven policy fields: how many
 approvals a card's reported pull request head needs
 (`review_approvals`, 0 is off and the default), from how many vendors
@@ -2708,6 +2720,72 @@ The build first stored an agent's allow entry with its owner
 (`[{id, owner}]`), as the draft then had it; with 2543fb47 (an agent
 profile's owner never changes) the final contract stores ids alone, and
 ruling 2 applies to that form unchanged.
+
+## A review result is stamped once at the write; a human author is kept as `human`, and the rules sentence comes with the refusal
+
+**Id:** 0a0bdf10-12db-4f86-b64b-4098c422fa96
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead rulings 2026-12-25 under req-w7jy7grsysd8, on the build plan of the review stamp (tsk-p85rd2zkfc9a, part 2 of the review requirement's build); `docs/api.md` §6.36 ("The vendor", "What counts", "The rules text"), §8.4, §8.8, §2.9
+**Revisit when:** part 3 counts the requirement and needs the author or the stamp in another form, a session's model becomes verified, or the export comes to carry another hub-made field of a message
+**See:** members.md#the-review-requirement-is-a-project-setting-the-hub-shows-and-tells-and-never-enforces-a-reviewers-vendor-comes-from-its-session — 6bf6e4cb-0774-46c7-8052-6f4f134eaeee — as of 2026-12-25
+
+The second part of the build stamps every review result once, when the
+hub writes it, as `review_stamp` beside `review` in the event payload,
+and keeps the author with every card report as `card.report_author`
+(`{member_id, instance, vendor}`). The lead ruled on the plan's open
+questions:
+
+1. *The rows to be confirmed* (the other model ids of the `openai`
+   row, read as one letter and digits optionally followed by `-…`;
+   `grok-`, `kimi-`, `<provider>/<model>`, the `gemini` harness) are
+   built as the contract wrote them and marked confirmed; no harness is
+   added for a maker the runner does not report.
+2. *Snapshotted at observation* means stamped once at the write and
+   never recomputed; the kept state of a merged head is part 3.
+3. *A human author* is stored with vendor `human`, not `null`, and where
+   the holder is another instance than the filer, the holder's session
+   at filing is the source.
+4. *The export* carries `review_stamp` beside `review`.
+5. *The rules sentence* on `review.model` ships with this part, with one
+   bump of the rules version (the hub's own text changed, so the digest
+   of §6.9 moves every project once).
+6. A result from an outside owner with no membership is stamped `kind:
+   human`, and never counts (ruling G).
+
+**Reason:**
+- **`human`, not `null` (3).** The lead's reason: part 3 may need to
+  tell a human author apart from an author whose vendor is unknown; a
+  `null` would merge the two.
+- **The holder's session at filing (3).** The author is the holder
+  (§6.36), so its vendor is that instance's, read when the report is
+  filed and kept, as the stamp is, never read again.
+- **The stamp in the export (4).** It is part of the message the person
+  already holds, so leaving it out would export less than the person
+  reads.
+- **The sentence with the refusal (5).** The refusal (`required`)
+  starts with this part, so the rule that explains it has to reach the
+  agents at the same time, not with the count.
+- Rulings 1, 2 and 6 are details the lead settled with a yes, without a
+  reason of their own.
+
+**Rejected alternatives:**
+- A human author's vendor `null` (3): the lead ruled `human` for the
+  reason above.
+- The rules sentence with part 3 (5): agents would meet the refusal
+  before any rule names it.
+- The stamp out of the export (4): the contract named only §8.2, §8.4
+  and §8.8; the lead ruled the export carries it.
+- A `--model` flag on `maity say`: not taken in the plan, since the
+  contract names none and `--review-file` sends the review as given, so
+  `model` passes through. Any other alternative: unknown.
+
+Where the stamp and the author are stored follows from the plan, not
+from a ruling: the stamp in the event's JSON payload beside `review`,
+which needs no column and is served with the message as it stands; the
+author in a new card column, since part 3 reads it with the card and no
+view serves it yet.
 
 ## Area routing assigns a new card only to an agent; a human owner is told, not assigned
 

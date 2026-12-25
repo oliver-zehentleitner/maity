@@ -1828,6 +1828,11 @@ card = Table(
     Column("jour_fixe", JSON_VALUE),
     Column("ktw_ref", String(255)),
     Column("report", JSON_VALUE),
+    # The author of the current report (§6.36, "What counts"): `{member_id, instance, vendor}`,
+    # the holder when it was filed, or its filer on a card nobody held, with the vendor of that
+    # instance's session then (`human` for a human, null where none was read). Written with
+    # every report, shown in no view; null on a card reported before it, read as vendor null.
+    Column("report_author", JSON_VALUE),
     # A merge of the report's pull request (§6.6): the report it was observed on (a
     # digest of it as sent) and whether `task_merged` went out for it.
     Column("merge_report", String(64)),

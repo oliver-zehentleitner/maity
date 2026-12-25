@@ -56,6 +56,7 @@ def test_the_listing_is_newest_first_and_an_item_has_the_reading_shape(owner: fl
         "to",
         "task_id",
         "review",  # the object of a review result (§8.4), null for every other type
+        "review_stamp",  # the hub's stamp beside it (§6.36), null for every other type
         "in_reply_to",  # the seq a review result answers (§8.4), null when none
         "body",
         "sent_at",

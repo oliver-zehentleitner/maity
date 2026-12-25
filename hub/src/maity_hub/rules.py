@@ -136,6 +136,15 @@ _ROLE = {
 }
 
 
+# The review requirement's sentence on the declared model (§6.36, "The rules text"), among the
+# policy's while `review_approvals` is above 0: the hub refuses a result without it from then on.
+REVIEW_MODEL = (
+    "A reviewer whose session reports no model, or that sends its review result through a "
+    "bridge, names the model that reviewed in `review.model`; the hub refuses the result "
+    "without it."
+)
+
+
 # What a group chat is to an agent (§9.4): the same for every role.
 GROUP_CHATS = (
     "Being in a group chat is not a task. Answer when you are mentioned. A `chat_unread` "
@@ -321,6 +330,7 @@ def generate(
         f"- {_STEWARD.get(project.steward_writes, project.steward_writes)}",
         f"- A claim's lease is {project.lease_seconds} seconds and is renewed by every call "
         "you make, except while you only wait for events.",
+        *([f"- {REVIEW_MODEL}"] if (getattr(project, "review_approvals", 0) or 0) > 0 else []),
         "",
         "## Your role",
         "",
@@ -410,6 +420,7 @@ def text_digest() -> str:
         released_at=datetime(2026, 1, 1, tzinfo=UTC), policy_preset="sample",
         claim_policy="sample", done_authority="sample", tag_authority="sample",
         steward_writes="sample", lease_seconds=60, keep_the_why=True, rules_markdown="owner",
+        review_approvals=1,
         roles=[{"name": "sample", "base": "coder", "guide": "guide", "guide_by": "the owner"}],
         settings={"role_rules": {
             "coder": {"subagent_per_card": True},

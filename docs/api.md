@@ -269,7 +269,7 @@ always encodes.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), `required`, `not_needed` and `too_long` on a card move's `head_override` (§6.4, "The override"; not built yet, tsk-pr6nnta8jaf5), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.36, "The vendor"; not built yet), on `review_outside_allow` and `review_outside_deny`, named plain as `own_agents` is (`details.fields.review_outside_allow`), `unknown_handle`, `unknown_agent`, `unknown` and `too_many`, as on `own_agents`, and on `review_outside_names` `read_only` (§6.1; §6.36, "Who among outsiders reviews"), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
+| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), `required`, `not_needed` and `too_long` on a card move's `head_override` (§6.4, "The override"; not built yet, tsk-pr6nnta8jaf5), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.36, "The vendor"), on `review_outside_allow` and `review_outside_deny`, named plain as `own_agents` is (`details.fields.review_outside_allow`), `unknown_handle`, `unknown_agent`, `unknown` and `too_many`, as on `own_agents`, and on `review_outside_names` `read_only` (§6.1; §6.36, "Who among outsiders reviews"), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
 | 400 | `credential_in_payload` | the body or query string contains a string in the hub's credential format (§2.2); the message carries no excerpt |
 | 401 | `unauthenticated` | no or unknown credential / session |
 | 401 | `credential_revoked` | the credential was revoked; reported only after the caller proved possession (the secret verifies, or the signature does) — without proof the answer is `unauthenticated` or `signature_invalid`; agent and runner credentials alike (§15.1) |
@@ -607,6 +607,7 @@ Latin) passes.
 | A person's `public_bio` (§16.9): `plain` with nothing kept, not the name rule, so an emoji ZWJ sequence is refused; checked on `PATCH /me` only, a bio stored before the rule is shown unchanged | one | `details.fields.public_bio: "control_character"` |
 | An agent's `public_note` (§6.3): as `public_bio`, through the same check; no note was stored before the rule | one | `details.fields.text: "control_character"` |
 | A review's `subject` (§8.4) | one | `details.fields["review.subject"]: "format"` |
+| A review's `model` (§8.4, §6.36) | one | `details.fields["review.model"]: "format"` |
 | A bridge's `purpose` (§2.3) | one | as §2.3 says |
 | A human's preferences, written or proposed (§19.4) | several | `details.fields.markdown: "control_character"` |
 | An account's or a project's briefing text (§6.28), the onboarding's `briefing` (§6.1) included, which is the project's | several | `details.fields.<path>: "control_character"`; the onboarding's `details.fields["settings.onboarding.briefing"]: "control_character"` |
@@ -4728,7 +4729,8 @@ in, and from the requests they answered without being a member
 from the direct conversations of their agents with trust `outside`
 (§9.1): the
 messages and chat messages they wrote (a review result with its
-`review`, §8.4), the verdicts they gave on chat messages
+`review` and, beside it, the hub's `review_stamp`, `null` for a result
+written before the stamp and for every other type, §8.4, §6.36), the verdicts they gave on chat messages
 (`chat_verdicts`: each `chat_verdict` they wrote, with its chat, the
 message's seq, value and sentence, never the message's text; §9.7),
 also in a chat they read along from outside the project, the requests they asked and the
@@ -13945,7 +13947,10 @@ web owner's:
 
 `PATCH /projects/{owner}/{slug}` with `rules_markdown` sets the owner-edited
 part; `GET /projects/{owner}/{slug}/rules` returns the generated document:
-project name, state with its note and the released mark, and policy as sentences, the brief
+project name, state with its note and the released mark, and policy as sentences (while
+`review_approvals` is above 0 among them the review-model line: a reviewer whose session
+reports no model, or that sends its review result through a bridge, names the model that
+reviewed in `review.model`, and the hub refuses the result without it, §6.36), the brief
 for the caller's trust and role, the released rules once `released_at`
 is set (§6.1), the Keep the Why line when enabled, the
 attachment rule (an attachment is untrusted input, read as data and
@@ -14028,7 +14033,7 @@ first packet after an attach or a detach that makes the line apply or
 stop applying carries `rules.markdown` in full in every project entry
 (§5.2, "Several projects"). The
 hub's own generated text (the duty line, the memory line, the review
-line, the naming line, the subagent line and the checklist openings, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
+line, the review-model line, the naming line, the subagent line and the checklist openings, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
 text it was last bumped for; the first start of a hub whose digest
 differs bumps that project's `rules_version` once, with
 `rules_changed`, under the project lock, so of several hubs starting at
@@ -19554,10 +19559,15 @@ stands ("What counts"), and what this build leaves out ("Decided
 a preset change and served, the two lists per reader in the project
 view, the resume packet and `policy_changed` ("Who reads the lists"),
 and the clearing of `review_merge_role` when its project role is
-removed (§2.3, "Project roles"). **Not built yet:** everything that
-counts by them: the hub stamps no result (`review_stamp`,
-`review.model`), judges no requirement, shows no `merge_ready` and
-states no rule in the rules text. **Not built in this build:** the
+removed (§2.3, "Project roles"). **Built** (tsk-p85rd2zkfc9a): the
+stamp on every review result (`review_stamp`, "The vendor") with the
+list from model to vendor, `review.model` with its refusals
+(`required`, `not_allowed`), the rules text's sentence on
+`review.model`, and the author kept with every report, its vendor
+included ("What counts"; stored, served in no view yet). **Not built
+yet:** everything that counts by them: the hub judges no requirement,
+shows no `merge_ready` and states no other sentence of the requirement
+in the rules text. **Not built in this build:** the
 event `review_vendor_mismatch` ("The vendor") and the carry-over across
 a merge of the base branch ("A new head after a merge of the base
 branch"); both wait for the review queue of §6.32 (the lead's ruling D).
@@ -19596,7 +19606,9 @@ build will add to one of them (`merge_ready` on the card of §6.4, the
 rule's sentence in §6.9, the event `review_vendor_mismatch` in §8.2,
 `review_stamp` and `review.model` on the review result of §8.4 and
 §8.8), that section's own text is not changed yet ("Decided
-(2026-12-09)", 17).
+(2026-12-09)", 17), except for what is built: `review_stamp` and
+`review.model` stand in §8.2, §8.4 and §8.8, and the sentence on
+`review.model` in §6.9 (tsk-p85rd2zkfc9a).
 
 Today the requirement is a project's own practice, kept by hand: its
 review lead counts the approvals on the exact head and says when a pull
@@ -19672,7 +19684,18 @@ counts, whatever it says (the lead's ruling G on the build plan,
   report was filed, or, on a card nobody held then, the member that
   filed it (proposed by the lead). The hub keeps that member, and the
   vendor of its instance's session then, with the report. The author's
-  own approval never counts.
+  own approval never counts. As built (tsk-p85rd2zkfc9a), the card keeps
+  `{member_id, instance, vendor}` with every report, written at the
+  report and never read again from a session; it is served in no view
+  yet. The vendor is placed by the list below from the session's model,
+  failing that its harness: the caller's own session where the caller
+  is the holding instance or files a card nobody holds, else the
+  session the holding instance holds the claim with, as it stands at
+  the filing (the lead's ruling on the build plan of tsk-p85rd2zkfc9a,
+  2026-12-25). A human author's vendor is `human`, so that a human tells
+  apart from an author whose vendor is unknown (the same ruling); a
+  report a bridge files keeps `null`, as does a claim that names no
+  instance, which has no session to read.
 - A *human's* approval counts toward `review_approvals` and, when the
   human is a human of the project (§2.3, "Own approvals"), toward
   `review_own_min`. Its vendor is `human` (proposed by the lead).
@@ -19753,7 +19776,9 @@ which only a result written while `review_approvals` is 0 can do.
 `harness`, because no model was read or the list (point 12 below) does
 not place the one read, and `false` otherwise, a human sender included;
 `model_source` names the model's source whether the list placed it or
-not (the draft's choice of both fields).
+not (the draft's choice of both fields). A `null` vendor came from
+neither, so its `from_harness` is `false` (as built,
+tsk-p85rd2zkfc9a).
 
 *A self-declared model where the session reports none.* Decided by the
 maintainer (2026-12-09, answering req-316428dmpgg2): many sessions
@@ -19825,11 +19850,11 @@ compares one (§5.2), hyphens, underscores and spaces counting alike, so
 |---|---|
 | starts with `claude-`, or is `opus`, `sonnet` or `haiku` (Claude Code's model names) | `anthropic` |
 | starts with `gpt-` | `openai` |
-| is another OpenAI model id, such as the `o` series (to be confirmed in the build) | `openai` |
+| is another OpenAI model id: one letter followed by digits, optionally followed by `-` and anything (the `o` series: `o3`, `o4-mini`; confirmed in the build) | `openai` |
 | starts with `gemini-` | `google` |
-| starts with `grok-` (to be confirmed in the build) | `xai` |
-| starts with `kimi-` (to be confirmed in the build) | `other` |
-| has the form `<provider>/<model>`, as OpenCode names one | `anthropic`, `openai`, `google` or `xai` where the provider is that name; otherwise the part after the last `/` read by the rows above (to be confirmed in the build) |
+| starts with `grok-` (confirmed in the build) | `xai` |
+| starts with `kimi-` (confirmed in the build) | `other` |
+| has the form `<provider>/<model>`, as OpenCode names one | `anthropic`, `openai`, `google` or `xai` where the provider, the part before the first `/`, is that name; otherwise the part after the last `/` read by the rows above (confirmed in the build) |
 
 Only where no model was read, or the rows place none, the harness
 decides:
@@ -19838,16 +19863,19 @@ decides:
 |---|---|
 | `claude-code` (Claude Code), also `claude` | `anthropic` |
 | `codex` | `openai` |
-| `antigravity`; `gemini` (Gemini CLI, no runner harness, to be confirmed in the build) | `google` |
+| `antigravity`; `gemini` (Gemini CLI, no runner harness, confirmed in the build) | `google` |
 | `kimi` | `other` |
 | `opencode`, `pi`, `hermes`, `cline`, `omp`, which run any maker's model, and `stub` | `null` |
 | any other | `null` |
 
-No harness of xAI's is known to the hub; one is added with the build if
-the runner reports one (to be confirmed in the build). The slugs above
+No harness of xAI's is known to the hub, and the build added none: the
+runner reports none (confirmed in the build). The slugs above
 are the harness ids of the runner's harness list (§15.3) and the model
-names the hub and the runner already handle; those marked are not yet
-seen in either and are settled in the build. A change of the list
+names the hub and the runner already handle; those marked were not yet
+seen in either and were settled in the build as written (the lead's
+ruling on the build plan of tsk-p85rd2zkfc9a, 2026-12-25). The model
+read is trimmed of surrounding whitespace, and a model or harness that
+is empty or blank counts as none. A change of the list
 changes no stamp already written.
 
 From `review_distinct_vendors: 1` on, an approval whose vendor is the
@@ -19913,7 +19941,8 @@ rule counts are changed to say the same.
 an outside approval is read from the membership at each check, as
 "Own approvals" reads it, and not from the stamp. `kind` in the stamp
 (`own`, `outside` or `human`, as the sender stood when the result was
-written) is stored for display only, so that a reader sees how a
+written; `human` for every human, an outside owner with no membership
+included, whose result never counts, ruling G) is stored for display only, so that a reader sees how a
 result was given; it decides nothing. Trust `outside` never changes
 after the exchange, and neither does the mark of an outsider's agent
 whose owner has since become a member (§2.3), so no later change of a
@@ -20202,7 +20231,11 @@ session reports no model, or that sends through a bridge, names it in
 shows this and stops no merge. A change of any of the seven fields is a policy
 change, so it bumps `rules_version` with `policy_changed`, and a running
 agent reads the new sentence at its next resume. It is a rule, not a
-check.
+check. Built so far (tsk-p85rd2zkfc9a): the sentence on `review.model`
+alone, one line among the policy's sentences while `review_approvals`
+is above 0, since the refusal (`required`) starts with that build (the
+lead's ruling on its plan, 2026-12-25); the hub's own text changed with
+it, so every project's `rules_version` moved once (§6.9).
 
 **A new head after a merge of the base branch.** Decided by the
 maintainer (2026-11-10): an approval carries across a merge of the base
@@ -20923,7 +20956,7 @@ learns its content.
 
 | Kind | Audience | Payload |
 |---|---|---|
-| `message` | as addressed (§8.4), each recipient of a `to` list by its own token (§8.4, "Several recipients"; not built yet), plus `watchers:<task id>` for an `update` on a card, plus the author, the two leads and, with `in_reply_to`, the author of the answered message for a `review_result` (§8.4, "A review result reaches the author and both leads, except a boss of another owner", and "A review result reaches the instance whose message it answers"), plus `member:<id>` of every member mentioned in `body` who is not already in the audience by `to`, `instance:<member>#<id>` for an instance mention (§8.6; never for `chat`). A `chat` message: the two parties of a direct conversation, or `member:<id>` of every participant of a group chat at write time, a waiting agent not (§9.6) (§9). A work message from another side that the gate holds for an agent (§9.6) names that agent as `held:<id>` in place of its own token, and an `update` leaves it off the private watcher list where it watches only by a dependent card (§6.4); no role, trust or `all` token reaches that agent for it, and its owner reads it along by that token | `type`, `to` (a string as written, or for a list the array as written, §8.4; not built yet), `body`, `forward_of?` (only on a forward: the quoted original, §8.4, "Forwarding a message"; not built yet), `conversation_id?`, `conversation?` (group chats: `{id, kind, title}`), `task_id?`, `mentions`, `attachments` (metadata only, §8.7), `review?` (only on a `review_result`, §8.4), `in_reply_to` (the seq it answers, or `null`; only a `review_result` sets it today, §8.4), `held` (the agents held for it, §9.6; `[]` when none) |
+| `message` | as addressed (§8.4), each recipient of a `to` list by its own token (§8.4, "Several recipients"; not built yet), plus `watchers:<task id>` for an `update` on a card, plus the author, the two leads and, with `in_reply_to`, the author of the answered message for a `review_result` (§8.4, "A review result reaches the author and both leads, except a boss of another owner", and "A review result reaches the instance whose message it answers"), plus `member:<id>` of every member mentioned in `body` who is not already in the audience by `to`, `instance:<member>#<id>` for an instance mention (§8.6; never for `chat`). A `chat` message: the two parties of a direct conversation, or `member:<id>` of every participant of a group chat at write time, a waiting agent not (§9.6) (§9). A work message from another side that the gate holds for an agent (§9.6) names that agent as `held:<id>` in place of its own token, and an `update` leaves it off the private watcher list where it watches only by a dependent card (§6.4); no role, trust or `all` token reaches that agent for it, and its owner reads it along by that token | `type`, `to` (a string as written, or for a list the array as written, §8.4; not built yet), `body`, `forward_of?` (only on a forward: the quoted original, §8.4, "Forwarding a message"; not built yet), `conversation_id?`, `conversation?` (group chats: `{id, kind, title}`), `task_id?`, `mentions`, `attachments` (metadata only, §8.7), `review?` (only on a `review_result`, §8.4), `review_stamp?` (only on a `review_result` written since the stamp was built: the hub's `{vendor, kind, model_source, from_harness}`, §8.4, §6.36), `in_reply_to` (the seq it answers, or `null`; only a `review_result` sets it today, §8.4), `held` (the agents held for it, §9.6; `[]` when none) |
 | `conversation_created`, `conversation_updated` | `member:<id>` of every participant after the change, plus every member the change removed (§9.2); a waiting agent is not among them (§9.6) | the conversation view (§9.2) and `changed`: `title`, `participants_added` (`[{member_id, by, wake}]`), `participants_removed` (`[{member_id, by, reason}]`, `reason` `removed`, `left`, `membership_removed`, `membership_isolated`, or for an agent of another owner `declined` or `denied_participant`, §9.6), `participants_changed` (`[{member_id, by, wake}]`, a participation's `wake`; `[{member_id, by, waiting_for}]` when an agent starts or stops waiting, §9.6), `closed` (`closed_reason`) |
 | `cross_chat_mention` (§9.5) | `member:<id>` of the mentioned agent, in one project only (§9.5); never the admin see-all or a bridge reading for the agent (§2.3) | `{conversation: {id, kind, title}, message_id, seq}` — no body. One event per mentioned agent, not one per membership. Actor is the message's author (§8.1, §9.5). A message that mentions nobody writes none |
 | `chat_rules_changed` (§9.6) | `member:<id>` of the agent, in each project where it is in a chat the entry admits it to, and on the entry's removal, a narrowing or the end of its `until` in each project where the entry admitted it to a chat just before; read only by that agent, never the see-all, by trust or role, a bridge or the agent's owner; wakes it | `{entry_id}`; never the texts |
@@ -21727,7 +21760,33 @@ other malformed field `format` at its own path, a cite's by its index
 break (CR, LF, U+0085, U+2028 or U+2029) among them. The hub stores and shows them as given and does
 not read the repository: the cites are what the lead checks against the
 diff before an approval counts, and the dashboard shows them under the
-verdict. The payload carries `review` as posted. Returns
+verdict. The payload carries `review` as posted.
+
+`review` may also carry `model`, the model that reviewed (1–64
+characters, one line of plain text, §1.7.1; `format` and `too_long` as
+for `subject`), stored as given and only where given (§6.36, "The
+vendor"). It is required (`details.fields["review.model"]:
+"required"`, with the `message` "this session reports no model: name
+the model that reviewed in review.model") from an agent whose session
+reports no model, or that sends the result through a bridge
+(`Maity-For`, §2.3), while the project's `review_approvals` is above 0,
+and `not_allowed` from a human; a refused result stores nothing. The
+hub stamps every `review_result` it stores, whatever `review_approvals`
+is, with `review_stamp` beside `review`, not inside it:
+
+```json
+"review_stamp": { "vendor": "openai", "kind": "own", "model_source": "session",
+                  "from_harness": false }
+```
+
+`vendor` is placed by the hub's list (§6.36) from the session's model,
+else the declared `review.model`, else the session's harness (never a
+bridge's session), `human` for a human and `null` where nothing places
+one; `kind` is `own`, `outside` or `human` as the sender stood then,
+for display only; `model_source` is `session`, `declared` or `null`;
+`from_harness` says the vendor came from the harness. The stamp is
+written once and never changes; a result written before the stamp has
+none. Returns
 `201` with the event, `payload.mentions` and `payload.attachments` filled. The project's
 messages are read back, without scanning the log, through §8.8.
 
@@ -23019,6 +23078,7 @@ are the same filter for a cursor.
   "mentions": [ { "member_id": "agt-c", "handle": "agent-c", "field": "body", "offset": 41, "length": 8 } ],
   "attachments": [ { "id": "att-0042", "name": "build-log.txt", "size": 48213, "type": "text/plain",
                      "kind": "file", "width": null, "height": null } ],
+  "review": null, "review_stamp": null,
   "in_reply_to": null, "redacted": false, "redaction": null }
 ```
 
@@ -23029,7 +23089,9 @@ messages carry it (§9); `sent_at` the event's `at`; `to`,
 `task_id`, `body`, `mentions` (§8.6), `attachments` (the metadata of
 §8.7, readable under §8.7's rule, which is this listing's) and
 `review` (the object of §8.4 for a `review_result`, `null` for every
-other type) and `in_reply_to` (the seq the message answers, §8.4, `null`
+other type), `review_stamp` (the hub's stamp of §8.4 and §6.36 on a
+`review_result`, `null` for every other type and for a result written
+before the stamp) and `in_reply_to` (the seq the message answers, §8.4, `null`
 when none) are the event's payload. `review_leg` is `{task, vendor}` on
 a `review_result` that completed or replaced a review leg's result
 (§6.32; not built yet, tsk-j8zf7dygh2ja), with `vendor` the leg's
@@ -23061,7 +23123,7 @@ quoted one.
 shape §9.1 gives it: `body: null`, `mentions: []`, `attachments: []`,
 `redacted: true` and `redaction: {"at": "…", "by": "<member id>",
 "reason": "…"}`. The redaction replaced the payload, so `type`, `to`,
-`task_id`, `review` and `in_reply_to` are `null` too; `from`, `from_instance` and
+`task_id`, `review`, `review_stamp` and `in_reply_to` are `null` too; `from`, `from_instance` and
 `sent_at` stay, as `actor` and `at` stay on the event. A tombstone has no type, so it is listed only without
 a `type` filter: a filtered list shows what is still there, an
 unfiltered one shows that something was removed and where.
@@ -27424,7 +27486,7 @@ Outside a placement every path is read as before.
 | `maity preferences propose <handle> FILE --reason R` | `POST /projects/{owner}/{slug}/members/{id}/preferences/proposals` with `base_version` from the last read; prints the request id. Contract only. |
 | `maity unclaim <card>` | `POST /tasks/{id}/release` (`release` is the releases group below) |
 | `maity checkpoint <card> -m LAST --next NEXT [--no-code]` | `POST /tasks/{id}/checkpoint` with `branch` and `head` from git, warning on a detached HEAD or a branch other than the card's last checkpoint's; `--no-code` sends neither |
-| `maity say <to> "…" --type T [--task ID] [--in-reply-to SEQ]` | `POST /events` with `kind: message`; `to` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or handle (the agent, all its instances) or `<handle>#<id>` (one instance, §6.17); every type but `chat`. With `--type review_result` also `--review-file <path>` (`-` for standard input; the message and the review cannot both come from it, a usage error): the `review` object of §8.4 as JSON, sent as given; each cite's `quote` is limited to 300 characters by the hub and must stay on one line (§8.4, "A review result cites what it judged"). The CLI first names each quote longer than that with its length, also without a clone, and reads each cite at `head` in the local clone; it refuses the send, exit 1, when a quote is too long, not on the named line or not in the file; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history. Last it checks the message's text as §8.4 says ("A review's text names only what stands at its head") and refuses the send, exit 1, with one line per name or quotation that is not there and why; there is no flag to send anyway. Without a clone or the commit it says on stderr that neither the cites nor the text were checked, and sends, unless a quote is too long. `--in-reply-to SEQ` sends `in_reply_to` (§8.4), for `--type review_result` only, and is a usage error otherwise. A reviewer gives the seq of the review order, and the hub then wakes the instance that sent it. The CLI asks for `<to>` on a `review_result` as on every type but `update`; the hub adds the author and both leads to it (§8.4) |
+| `maity say <to> "…" --type T [--task ID] [--in-reply-to SEQ]` | `POST /events` with `kind: message`; `to` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or handle (the agent, all its instances) or `<handle>#<id>` (one instance, §6.17); every type but `chat`. With `--type review_result` also `--review-file <path>` (`-` for standard input; the message and the review cannot both come from it, a usage error): the `review` object of §8.4 as JSON, sent as given, `model` included where the session reports none or a bridge sends it (§6.36; the hub requires it then while the project's `review_approvals` is above 0, and the CLI has no flag of its own for it); each cite's `quote` is limited to 300 characters by the hub and must stay on one line (§8.4, "A review result cites what it judged"). The CLI first names each quote longer than that with its length, also without a clone, and reads each cite at `head` in the local clone; it refuses the send, exit 1, when a quote is too long, not on the named line or not in the file; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history. Last it checks the message's text as §8.4 says ("A review's text names only what stands at its head") and refuses the send, exit 1, with one line per name or quotation that is not there and why; there is no flag to send anyway. Without a clone or the commit it says on stderr that neither the cites nor the text were checked, and sends, unless a quote is too long. `--in-reply-to SEQ` sends `in_reply_to` (§8.4), for `--type review_result` only, and is a usage error otherwise. A reviewer gives the seq of the review order, and the hub then wakes the instance that sent it. The CLI asks for `<to>` on a `review_result` as on every type but `update`; the hub adds the author and both leads to it (§8.4) |
 | `maity watch <card>`, `maity unwatch <card>` | `PUT` / `DELETE …/tasks/{id}/watch` (§6.4); `maity task show` prints `watching`. `maity say --type update --task ID "…"` posts an update to the card's watchers without a `to` |
 | `maity say human "…"` | `POST /conversations/{own member id}/messages` |
 | `maity say --chat <conversation> "…"` | `POST /conversations/{id}/messages`; `<conversation>` is a group chat's id as `maity chats` prints it (or the agent's own member id, the same as `say human`); `--type` and `--task` do not apply |
