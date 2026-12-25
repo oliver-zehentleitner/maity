@@ -832,7 +832,12 @@ then waits for the provider's answer. The same pattern closes it: a
 switch-off deletes the provider's flows, consumed ones included, and
 the transaction that makes the sign-up draft or a linked identity's
 session reads the consumed flow again, locked (`oauth_flows.standing`),
-and makes nothing when it is gone: the dead flow's page.
+and makes nothing when it is gone: the dead flow's page. That read comes
+first, before any answer that depends on the identity (no address at
+the provider, no mail, an address that is an account's) or on the
+provider's outage, and the lock is held until the decision commits, so
+a switch-off during the exchange is never told apart by the page (a
+third review of #2855, at b4bb18fc).
 
 **Reason:** the draft row is already the one thing a switch-off deletes
 and a re-enable never restores, so it answers "was the provider turned

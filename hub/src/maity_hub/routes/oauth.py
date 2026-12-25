@@ -240,7 +240,15 @@ def _consumed(provider: str, flow: Any, client: ProviderClient, request: Request
     except providers.Dead:
         return _page(request, "dead", provider, 404)
     except providers.Unavailable:
-        return _page(request, "unavailable", provider, 503)
+        with engine_of(request).begin() as conn:
+            on = _still_on(conn, request, flow)
+        # A provider turned off while it failed to answer is the dead flow's page too, as
+        # every answer after such a switch-off is (§2.11.1).
+        return (
+            _page(request, "unavailable", provider, 503)
+            if on
+            else _page(request, "dead", provider, 404)
+        )
     return _sign_in(identity, flow, request)
 
 
@@ -273,14 +281,14 @@ def _session_for(
     """The linked account's new session (cookie value, CSRF token, state, device cookie), or
     None for an account that may not sign in. Every rule of a first factor applies (§2.11.3)."""
     hub, origin = settings_of(request), origin_of(request)
+    if not _still_on(conn, request, flow):
+        return None  # turned off while the provider answered: the dead flow's page
     # The account's lock, shared, before any row of it: a deletion or a suspension takes it
     # first, so the account is read as it stands (`routes.auth.login`).
     write_guard.share(conn, linked.human_id)
     account = conn.execute(select(t.human).where(t.human.c.id == linked.human_id)).one()
     if account.deleted_at is not None or account.suspended_at is not None:
         return None
-    if not _still_on(conn, request, flow):
-        return None  # turned off while the provider answered: the dead flow's page
     auth.end_presented(conn, request.cookies.get(SESSION_COOKIE))  # session fixation (§2.6.5)
     sessions.forget_expired_addresses(conn)
     conn.execute(
@@ -337,15 +345,19 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
         )
         page.headers.update(NO_REFERRER)
         return page
-    if identity.address is None:
-        return _page(request, "no_address", identity.provider, 404)
-    refused = _before_the_draft(identity, request)
-    if refused is not None:
-        return _page(request, refused[0], identity.provider, refused[1])
+    cookie: str | None = None
     with engine.begin() as conn:
+        # The flow first, locked until the decision commits: a provider turned off while it
+        # answered, perhaps on again since, gives the dead flow's page whatever the identity
+        # is, so no answer that depends on the identity follows a switch-off (§2.11.1).
         if not _still_on(conn, request, flow):
-            cookie = None
+            refused: tuple[str, int] | None = ("dead", 404)
+        elif identity.address is None:
+            refused = ("no_address", 404)
         else:
+            refused = _before_the_draft(conn, request, identity.address)
+        if refused is None:
+            assert identity.address is not None
             cookie = oauth_signups.make(
                 conn,
                 provider=identity.provider,
@@ -355,10 +367,9 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
                 next_path=flow.next_path,
                 presented=request.cookies.get(oauth_signups.COOKIE),
             )
-    if cookie is None:
-        # Turned off while the provider answered, perhaps on again since: no draft, the dead
-        # flow's page, as for any flow a switch-off voided (§2.11.1).
-        return _page(request, "dead", identity.provider, 404)
+    if refused is not None or cookie is None:
+        which, status = refused or ("dead", 404)
+        return _page(request, which, identity.provider, status)
     response = RedirectResponse(SIGNUP_PAGE, status_code=303, headers=NO_REFERRER)
     response.set_cookie(
         oauth_signups.COOKIE,
@@ -372,21 +383,20 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
     return response
 
 
-def _before_the_draft(identity: providers.Identity, request: Request) -> tuple[str, int] | None:
+def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple[str, int] | None:
     """Steps 2 and 3, and the `open` mode until part 2b: the page and status that answer
-    instead of a draft, or None when step 4 follows."""
-    assert identity.address is not None  # step 1 answered before
-    with engine_of(request).begin() as conn:
-        resolved = registration_routes._resolved(conn, settings_of(request))
-        if not resolved.mail_ready:
-            # Step 2, the check §2.7.1's step 1 makes, before any account is looked up.
-            return "no_account", 404
-        if account_addresses.has_verified_address(conn, identity.address):
-            # Step 3: an account of any status. Never linked or signed in through its address.
-            return "address_has_account", 409
-        if resolved.effective_mode == "open":
-            # Part 2b (the `open` path, §2.11.4) is not built: no draft, step 2's page.
-            return "no_account", 404
+    instead of a draft, or None when step 4 follows. Read in the transaction that holds the
+    flow's lock (`_unknown`)."""
+    resolved = registration_routes._resolved(conn, settings_of(request))
+    if not resolved.mail_ready:
+        # Step 2, the check §2.7.1's step 1 makes, before any account is looked up.
+        return "no_account", 404
+    if account_addresses.has_verified_address(conn, address):
+        # Step 3: an account of any status. Never linked or signed in through its address.
+        return "address_has_account", 409
+    if resolved.effective_mode == "open":
+        # Part 2b (the `open` path, §2.11.4) is not built: no draft, step 2's page.
+        return "no_account", 404
     return None
 
 

@@ -14,7 +14,9 @@
   `POST` and the pending registration's insert after the answer, a re-enable before the insert
   included, leaves the identity out too, since the insert reads the used draft again under lock
   and the switch-off deletes it. Likewise a callback still waiting for the provider at a
-  switch-off makes no draft and no session (the dead flow's page), since a switch-off now deletes
-  consumed flows too and the callback reads its flow again under lock. The `open` path stays
+  switch-off makes no draft and no session and answers the dead flow's page, never the `409` of
+  an address that is an account's nor the provider's outage, since a switch-off now deletes
+  consumed flows too and the callback reads its flow again under lock before it decides
+  anything. The `open` path stays
   unreachable until part 2b: under `open` the callback answers step 2's page and a draft is
   `not_found`.

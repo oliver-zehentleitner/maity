@@ -5148,7 +5148,9 @@ identities and the sessions already made stay. A callback that consumed
 its flow before the switch-off and is still waiting for the provider
 makes nothing (no session, no draft) and shows the dead flow's page of
 §2.11.2, also when the provider is on again by the time the provider
-answers; and a sign-up `POST` whose pending registration is stored
+answers. That page is its only answer, whatever the provider answers:
+never a page that depends on the identity (step 1's or step 2's page,
+step 3's `409` of §2.11.3) and never the provider's outage. And a sign-up `POST` whose pending registration is stored
 after the answer (§2.11.3) stores it without the identity when the
 provider was turned off after that `POST`, again whether or not it is on
 again by then. Turning a provider off

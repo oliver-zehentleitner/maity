@@ -737,30 +737,38 @@ def test_a_provider_turned_off_after_the_use_never_reaches_the_pending_registrat
 
 
 @pytest.mark.parametrize("on_again", [False, True], ids=["off", "off_and_on_again"])
-@pytest.mark.parametrize("linked", [False, True], ids=["new_identity", "linked_identity"])
+@pytest.mark.parametrize(
+    "who", ["new_identity", "linked_identity", "address_of_an_account", "provider_fails"]
+)
 def test_a_provider_turned_off_while_it_answers_makes_nothing(
     make_client: ClientFactory,
     migrated: Engine,
     github: GitHub,
     monkeypatch: pytest.MonkeyPatch,
     on_again: bool,
-    linked: bool,
+    who: str,
 ) -> None:
     """§2.11.1: the callback consumes the flow, then asks the provider. A provider turned off
     while it answers (and, in the second case, on again before the answer is acted on) makes
-    neither a sign-up draft for an identity no account has nor a session for a linked one: the
-    dead flow's page, `404`. Guard: `oauth._still_on`, which reads the consumed flow under lock
-    in the transaction that makes the draft or the session; the switch-off deletes consumed
-    flows too (without it, the draft is stored and usable once the provider is on again)."""
+    neither a sign-up draft for an identity no account has nor a session for a linked one, and
+    no answer that depends on the identity follows: not step 3's `409` for an address that is
+    an account's, not the provider's outage. Every case is the dead flow's page, `404`. Guard:
+    `oauth._still_on`, which reads the consumed flow under lock first in the transaction that
+    decides; the switch-off deletes consumed flows too (without it, the draft is stored and
+    usable once the provider is on again, and an address of an account answers `409`)."""
     admin, visitor = _admin_and_visitor(make_client, migrated)
-    if linked:
+    if who == "linked_identity":
         link(migrated, factory.human(migrated, "ada"), "github", "4242")
+    if who == "address_of_an_account":
+        verified(migrated, factory.human(migrated, "ada"), "ada@example.org")
     real = oauth_providers.identify
 
     def answering(*args: Any, **kwargs: Any) -> Any:
         assert admin.patch(SWITCH, {"providers": {"github": False}}).status_code == 200
         if on_again:
             assert admin.patch(SWITCH, {"providers": {"github": True}}).status_code == 200
+        if who == "provider_fails":
+            raise oauth_providers.Unavailable()
         return real(*args, **kwargs)
 
     monkeypatch.setattr(oauth_providers, "identify", answering)
