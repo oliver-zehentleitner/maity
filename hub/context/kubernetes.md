@@ -325,7 +325,7 @@ Superseded on 2026-11-29 by de1172f1-2737-467d-a313-b7149af33879: the hub reads 
 
 `deploy/k3s-single/attachments.yaml` is a 10 GiB claim, `maity-attachments`. The chart takes it as `attachments.existingClaim` (with `mountPath`),
 mounts it into the hub and sets `MAITY_ATTACHMENT_DIR`, because the hub checks the directory at every start. What one project may store is
-the admin limit `max_attachment_storage_per_project` (default 1 GiB, `context/attachments.md` 24123f11), not a chart value.
+the admin limit `max_attachment_storage_per_project` (default 200 MiB since the files view, 1 GiB before; `context/attachments.md` 24123f11), not a chart value.
 
 The files are not in the database, so the nightly backup takes them along: an init container of the backup Job, running as the hub's user (10001), tars
 the volume into `maity-<time stamp>.attachments.tar` and hands the time stamp to the dump container, which writes `maity-<time stamp>.dump`, rotates

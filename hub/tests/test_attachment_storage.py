@@ -211,10 +211,10 @@ def project_used_of(monkeypatch: pytest.MonkeyPatch, extra: int) -> None:
     monkeypatch.setattr(attachments, "used_by", used_by)
 
 
-def test_the_project_limit_defaults_to_one_gib_and_the_admin_sets_it(admin: flow.Human) -> None:
+def test_the_project_limit_defaults_to_200_mib_and_the_admin_sets_it(admin: flow.Human) -> None:
     got = admin.get(PATH).json()
-    assert got[PER_PROJECT] == {"value": GIB, "source": "default"}
-    assert admin.get(PROJECT).json()["attachments"]["quota"] == GIB
+    assert got[PER_PROJECT] == {"value": 200 * MIB, "source": "default"}
+    assert admin.get(PROJECT).json()["attachments"]["quota"] == 200 * MIB
     for good in (MIB, 5 * GIB, PIB, "unlimited"):
         changed = admin.patch(PATH, {PER_PROJECT: good})
         assert changed.status_code == 200, changed.text
@@ -224,7 +224,7 @@ def test_the_project_limit_defaults_to_one_gib_and_the_admin_sets_it(admin: flow
         assert refused.status_code == 400, (bad, refused.text)
         assert refused.json()["error"]["details"]["fields"] == {PER_PROJECT: "out_of_range"}
     back = admin.patch(PATH, {PER_PROJECT: None}).json()
-    assert back[PER_PROJECT] == {"value": GIB, "source": "default"}
+    assert back[PER_PROJECT] == {"value": 200 * MIB, "source": "default"}
 
 
 def test_the_environment_sets_the_project_limit_and_a_bad_value_stops_the_hub(
