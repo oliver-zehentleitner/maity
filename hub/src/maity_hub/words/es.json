@@ -95,6 +95,7 @@
   "mail_links.verify_done": "La dirección está confirmada.",
   "mail_links.verify_text": "Confirma que Maity puede enviar correo a {address}.",
   "mail_links.verify_title": "Confirma tu dirección",
+  "oauth.address_has_account": "Esta dirección ya tiene una cuenta aquí. Inicia sesión como siempre y vincula {provider} en Cuenta → Inicio de sesión.",
   "oauth.cancelled": "Se canceló el inicio de sesión.",
   "oauth.dead": "Este inicio de sesión ya no se puede usar. Empieza de nuevo desde la página de inicio de sesión.",
   "oauth.no_account": "Ninguna cuenta de Maity usa esta cuenta de {provider}. Inicia sesión de otra forma y vincúlala en Cuenta → Inicio de sesión.",

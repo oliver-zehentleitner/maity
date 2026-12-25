@@ -314,6 +314,13 @@ pending_registration = Table(
     Column("created_at", UtcDateTime, nullable=False),
     Column("expires_at", UtcDateTime, nullable=False),
     Column("voided_at", UtcDateTime),
+    # A registration made through a sign-in provider (§2.11.3): the identity its completion
+    # links, and the handle and display name its sign-up page asked for; null otherwise.
+    Column("provider", String(16)),
+    Column("provider_user_id", String(255)),
+    Column("provider_login", String(255)),
+    Column("handle", String(HANDLE)),
+    Column("display_name", String(TITLE)),
     **MYSQL_TABLE,
 )
 
@@ -653,6 +660,26 @@ oauth_flow = Table(
     Column("expires_at", UtcDateTime, nullable=False),
     Column("used_at", UtcDateTime),
     Index("ix_oauth_flow_expires_at", "expires_at"),
+    **MYSQL_TABLE,
+)
+
+# A sign-up draft (docs/api.md §2.11.3, step 4), one per browser: keyed by the `sha256` of the
+# cookie `maity_signup`, with the identity the callback found (the provider, its user id and the
+# login name), the address the provider reported, the flow's checked `next`, and its expiry 10
+# minutes away. `used_at` is set once, by the conditional update of the `POST` that uses it.
+oauth_signup = Table(
+    "oauth_signup",
+    metadata,
+    Column("cookie_hash", String(HEX_SHA256), primary_key=True),
+    Column("provider", String(16), nullable=False),
+    Column("provider_user_id", String(255), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("address", String(254), nullable=False),
+    Column("next_path", String(512), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("expires_at", UtcDateTime, nullable=False),
+    Column("used_at", UtcDateTime),
+    Index("ix_oauth_signup_expires_at", "expires_at"),
     **MYSQL_TABLE,
 )
 

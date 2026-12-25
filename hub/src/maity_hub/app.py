@@ -370,12 +370,14 @@ def start_once(engine: Engine, settings: Settings) -> None:
             from maity_hub.auth import password_resets
 
             password_resets.void_open(conn)
-        from maity_hub.auth import oauth_flows
+        from maity_hub.auth import oauth_flows, oauth_signups
 
-        # A sign-in provider off, or without its client, voids its open flows (§2.11.1).
+        # A sign-in provider off, or without its client, voids its open flows and its sign-up
+        # drafts (§2.11.1).
         for provider, shown in sign_in.providers(conn, settings).items():
             if not shown["available"]:
                 oauth_flows.void_open(conn, provider)
+                oauth_signups.void_open(conn, provider)
         # A second factor the environment switched off is told, once (§2.8.5).
         source = sign_in.resolve(conn, settings)["second_factor"][1]
         sign_in.note_second_factor(conn, settings, "environment" if source == "env" else "admin")

@@ -95,6 +95,7 @@
   "mail_links.verify_done": "O endereço foi confirmado.",
   "mail_links.verify_text": "Confirme que o Maity pode enviar e-mails para {address}.",
   "mail_links.verify_title": "Confirme seu endereço",
+  "oauth.address_has_account": "Este endereço já tem uma conta aqui. Entre como de costume e vincule o {provider} em Conta → Acesso.",
   "oauth.cancelled": "O acesso foi cancelado.",
   "oauth.dead": "Este acesso não pode mais ser usado. Comece de novo na página de entrada.",
   "oauth.no_account": "Nenhuma conta do Maity usa esta conta do {provider}. Entre de outra forma e vincule-a em Conta → Acesso.",

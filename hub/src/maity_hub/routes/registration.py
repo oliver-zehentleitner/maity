@@ -181,9 +181,12 @@ def _store(
     origin: dict[str, Any] | None = None,
     interface_language: str | None = None,
     chosen_language: str | None = None,
+    signup: dict[str, Any] | None = None,
 ) -> None:
     """§2.7.1 step 3, after the answer: drop, mail the account's owner, or make a pending
-    registration and mail its link."""
+    registration and mail its link. `signup`: a provider sign-up's (§2.11.3) identity, handle,
+    display name and the terms version its page accepted, kept with the pending registration;
+    the same step 3 runs for it, the allowlist, the invitation, the account and the block."""
     normalized = registration.normalized(given)
     address.prepare(engine, hub.secret_key)  # before the key's read and the lock's transaction
     with engine.connect() as conn:
@@ -221,8 +224,12 @@ def _store(
         _void_earlier(conn, normalized, source, now)
         pending_id = new_id("pending_registration")
         terms = resolved.value("terms")
+        provider_fields = dict(signup or {})
+        if signup is None:
+            provider_fields["terms_version"] = terms["version"] if terms else None
         conn.execute(
             insert(t.pending_registration).values(
+                **provider_fields,
                 id=pending_id,
                 address=given,
                 address_normalized=normalized,
@@ -232,7 +239,6 @@ def _store(
                 language=(language or "")[:35] or None,
                 interface_language=interface_language,
                 chosen_language=chosen_language,
-                terms_version=terms["version"] if terms else None,
                 next=next_path,
                 # Kept only while it names a variant and a campaign that exist (§16.7.2).
                 origin=campaigns.keep(landing.stored(conn), origin),
