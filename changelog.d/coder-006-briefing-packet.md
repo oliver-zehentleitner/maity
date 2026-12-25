@@ -1,14 +1,14 @@
 ### Changed
 
-- hub: BREAKING for API clients and for agents on CLI 0.1.0 and 0.1.1: the resume
+- hub: BREAKING for API clients and for agents on CLI 0.1.0 to 0.1.3: the resume
   packet's `membership.briefing` is now the layered briefing of docs/api.md
   §5.2 and §6.28, an object `{notice, layers}` with each layer's text, scope,
   author and version (the guides, the global, role and project briefings, the
   agent's own text and the "discuss first" sentence), no longer one text. The
   maintainer allowed the break within `v1` without a transition during the
-  beta (§1.6). CLI 0.1.0 and 0.1.1 print the whole object raw as one quoted
+  beta (§1.6). CLI 0.1.0 to 0.1.3 print the whole object raw as one quoted
   text under "Your briefing, as the humans of this project wrote it for you:"
-  and no "Your position"; the CLI that reads the layered briefing is 0.1.2 or
+  and no "Your position"; the CLI that reads the layered briefing is 0.1.4 or
   later, released with hub 0.1.5.
 - hub: the view of what an agent is told (`GET …/members/{id}/briefing`,
   §19.3.1) shows the same layers; `own_owner_global` carries its text only for

@@ -367,10 +367,13 @@ def seed_onboarding(conn: Connection, project: Any) -> None:
 
 # The rollback mirror, until 0.1.6 (hub/context/briefings.md 6488d96d): the setting's
 # `briefing` is kept equal to the `project` text, never read and never shown
-# (`onboarding.settings` leaves it out; the setting refuses it as `moved`). A 0.1.4 hub, after
-# a rollback or beside this one in a rolling deploy, copies the setting's `briefing` into
-# the `project` text after any change of the setting, its check-in alone included; with the
-# copy equal, that write changes nothing. A removed text (a null version) and an empty one,
+# (`onboarding.settings` leaves it out; the setting refuses it as `moved`). A 0.1.4 hub after a
+# rollback (never beside this one: the upgrade takes the full stop of
+# `deploy/scripts/helm-upgrade.sh`) shows the copy in its setting and writes the `briefing` of
+# each `PATCH` of the setting as the next `project` text: a request that sends back the briefing
+# it read, as its dashboard's form does, writes the same text and changes nothing; one that
+# sends the setting without a briefing still removes the text, as 0.1.4 always did (6488d96d,
+# "What it does not cover"). A removed text (a null version) and an empty one,
 # which `parse` stores as a removal, have no copy: 0.1.4 writes `markdown or None`, a removal
 # of a removed text, which `write` leaves as it is.
 MIRROR_DEFAULT = {"check_in_with": "coordinator"}
