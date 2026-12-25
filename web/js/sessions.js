@@ -5,9 +5,10 @@
 // and a held address change (§2.6.3) to approve or reject. What this
 // session may do follows the hub's rules, said before it is tried: one not
 // in good standing ends no session in good standing, and while under an
-// hour old no older one. The banner of a mail sign-in shows in every other
-// session, on every page, while the session it reports is not confirmed and
-// it, or one that session approved, is still active, read or not (§2.6.5).
+// hour old no older one. The banner of a mail or provider sign-in shows in
+// every other session, on every page, while the session it reports is not
+// confirmed and it, or one that session approved, is still active, read or
+// not (§2.6.5, §2.11.3).
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -17,10 +18,18 @@ window.Maity = window.Maity || {};
 
   const HOUR = 3600 * 1000;
   const OK_BADGE = "badge ok";
-  // How a session signed in, and how it ended, in words from the catalog when drawn.
+  // A sign-in provider's name (§2.11), for the login page's buttons and the sessions alike: a fixed
+  // map, never the hub's label, and the raw id for any other, so that a session of a provider since
+  // switched off or unknown to this page still says which it was (web/context/account.md).
+  const PROVIDER_LABELS = { github: "GitHub", gitlab: "GitLab" };
+  const providerLabel = (id) => (Object.hasOwn(PROVIDER_LABELS, id) ? PROVIDER_LABELS[id] : String(id));
+  // How a session signed in, and how it ended, in words from the catalog when drawn; a provider
+  // sign-in by the provider's name.
   const METHOD_WORDS = {
     password: () => M.t("sessions.method.password"), device_code: () => M.t("sessions.method.device_code"),
     email_link: () => M.t("sessions.method.email_link"), email_code: () => M.t("sessions.method.email_code"),
+    register: () => M.t("sessions.method.register"),
+    provider: (s) => providerLabel(s.provider || s.method),
   };
   const ENDED_LINES = {
     logout: (o) => M.t("sessions.ended.logout", o), revoked: (o) => M.t("sessions.ended.revoked", o),
@@ -28,7 +37,7 @@ window.Maity = window.Maity || {};
     password_change: (o) => M.t("sessions.ended.password_change", o),
     second_factor_reset: (o) => M.t("sessions.ended.second_factor_reset", o),
   };
-  const methodOf = (s) => (Object.hasOwn(METHOD_WORDS, s.method) ? METHOD_WORDS[s.method]() : s.method);
+  const methodOf = (s) => (Object.hasOwn(METHOD_WORDS, s.method) ? METHOD_WORDS[s.method](s) : s.method);
   // A session's line: how and when it signed in, last seen, and who approved it, as one sentence.
   function lineOf(s, sessions) {
     const o = { method: methodOf(s), when: formatTime(s.created_at), from: s.created ? s.created.ip : s.ip, ago: formatAgo(s.last_seen_at), ip: s.ip };
@@ -40,7 +49,9 @@ window.Maity = window.Maity || {};
     const o = { when: formatTime(held.requested_at), device: device(from), ip: from.created ? from.created.ip : from.ip };
     return from.good_standing ? M.t("sessions.address.asked_from", o) : M.t("sessions.address.asked_from_unconfirmed", o);
   }
-  const MAIL = ["email_link", "email_code"];
+  // The sign-ins the banner reports (§2.6.5): every mail sign-in, and every provider sign-in, which
+  // §2.11.3 makes an alert under the same rules.
+  const ALERTED = ["email_link", "email_code", "provider"];
 
   // The hub's refusals, in words (§2.6.5, §2.6.3).
   function said(err) {
@@ -120,7 +131,7 @@ window.Maity = window.Maity || {};
     const direct = sessions.filter((x) => x.approved_by === s.id);
     return direct.concat(...direct.map((x) => approvedBy(sessions, x)));
   }
-  // What keeps a mail sign-in's banner up: the session, or one it approved, still active.
+  // What keeps a sign-in's banner up: the session, or one it approved, still active.
   const liveOf = (sessions, s) => [s].concat(approvedBy(sessions, s)).filter((x) => !x.ended_at);
 
   // "This was me" on a sign-in (§2.6.5); it marks nothing read, a sign-in
@@ -299,11 +310,12 @@ window.Maity = window.Maity || {};
     return (await M.api.get("/auth/sessions?ended=true")).items;
   }
 
-  // The mail sign-in banner (§2.6.5): in every other session, while the
-  // session it reports is not confirmed and it, or one it approved, is still
-  // active, whether its alert is read or not, so that tidying the bell never
-  // removes it. End this session ends those that are, asking nothing more,
-  // and follows the same rules as the list; This was me only where allowed.
+  // The sign-in banner (§2.6.5): for a mail or a provider sign-in (§2.11.3), in every other
+  // session, while the session it reports is not confirmed and it, or one it approved, is still
+  // active, whether its alert is read or not, so that tidying the bell never removes it. A
+  // provider sign-in reads "New sign-in with <provider>", a mail sign-in "by mail". End this
+  // session ends those that are, asking nothing more, and follows the same rules as the list;
+  // This was me only where allowed.
   // reading: the sessions read already (bannerSessions(), started before the view, tsk-qw08c8ds214g);
   // without it they are read now.
   async function banner(ctx, onChange, reading) {
@@ -314,7 +326,7 @@ window.Maity = window.Maity || {};
       return null;
     }
     const cur = sessions.find((s) => s.current) || null;
-    const shown = sessions.filter((s) => !s.current && MAIL.includes(s.method) && !s.good_standing)
+    const shown = sessions.filter((s) => !s.current && ALERTED.includes(s.method) && !s.good_standing)
       .map((s) => ({ s, live: liveOf(sessions, s).filter((x) => !x.current) }))
       .filter(({ live }) => live.length);
     if (!shown.length) return null;
@@ -333,8 +345,10 @@ window.Maity = window.Maity || {};
     shown.forEach(({ s, live }, i) => {
       const why = live.map((x) => cannotEnd(cur, x)).find(Boolean) || null;
       const through = live.filter((x) => x.id !== s.id);
+      const facts = { device: device(s), ip: s.created ? s.created.ip : s.ip, when: formatTime(s.created_at) };
       append(box, h("div", { class: "flag" },
-        h("p", null, M.t("sessions.banner.new", { device: device(s), ip: s.created ? s.created.ip : s.ip, when: formatTime(s.created_at) }),
+        h("p", null, s.method === "provider" ? M.t("sessions.banner.new_provider", Object.assign({ provider: methodOf(s) }, facts))
+          : M.t("sessions.banner.new", facts),
           s.ended_at ? [" ", M.t("sessions.banner.ended_but", { devices: M.fmt.list(through.map(device)) })]
             : through.length ? [" ", M.t("sessions.banner.approved", { devices: M.fmt.list(through.map(device)) })] : null),
         h("button", { type: "button", class: "small", disabled: why ? true : null, "aria-describedby": why ? "banner-why-" + i : null,
@@ -346,5 +360,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.sessions = { section, banner, bannerSessions, said, mayConfirmSession, mayMark, markRead, current, device, methodOf };
+  M.sessions = { section, banner, bannerSessions, said, mayConfirmSession, mayMark, markRead, current, device, methodOf, providerLabel };
 })(window.Maity);
