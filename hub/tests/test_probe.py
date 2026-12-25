@@ -1671,7 +1671,7 @@ def test_the_probe_queue_is_bounded(
     # A deployment, which no round reads, is kept for the next merge round, at most
     # DEPLOYS_KEPT per project; one past the bound is dropped, and the log says so.
     assert "probe: the queue is full; a deploy job waits for the next round" in caplog.messages
-    kept_ids = [d for d, _, _ in worker.kept.of("prj-a")]
+    kept_ids = [d for d, _, _, _ in worker.kept.of("prj-a")]
     assert len(kept_ids) == probe.DEPLOYS_KEPT
     assert kept_ids[-1] == 49, "the newest kept, the oldest dropped"
     assert "probe: 1 kept deploy job(s) dropped, past the bound" in caplog.messages
@@ -2064,9 +2064,11 @@ LAB_URL = "https://gitlab.example/acme/lab"
 def _kept(
     owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[str, str, probe.KeptDeploys, dict[str, forge.Forge]]:
-    """The GitHub project `maity` and a GitLab project `lab`, their readers by project (a
-    test may change them), and an empty book of kept deployments."""
+    """The GitHub project `maity` and a GitLab project `lab`, both with the ticker on,
+    their readers by project (a test may change them), and an empty book of kept deployments."""
     flow.project(owner, "lab", repository={"url": LAB_URL})
+    owner.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": True}}})
+    owner.patch("/projects/maintainer/lab", {"settings": {"ticker": {"enabled": True}}})
     with migrated.connect() as conn:
         ids = {r.slug: r.id for r in conn.execute(select(t.project.c.id, t.project.c.slug))}
     lab = forge.Forge(None, gitlab=SimpleNamespace(host="gitlab.example", url=LAB_URL))
@@ -2076,7 +2078,7 @@ def _kept(
 
 
 def _held(kept: probe.KeptDeploys, project_id: str) -> list[int]:
-    return [d for d, _, _ in kept.of(project_id)]
+    return [d for d, _, _, _ in kept.of(project_id)]
 
 
 def test_kept_deployments_wait_for_a_silent_provider_and_the_others_are_read(
@@ -2200,7 +2202,7 @@ def test_a_delivery_during_the_read_of_a_kept_deployment_keeps_it(
 
     monkeypatch.setattr(probe, "announce_deploy", deploy)
     probe.merge_sweep(migrated, READER, None, kept, False)
-    [(deployment_id, delivery, _)] = kept.of(gh)
+    [(deployment_id, delivery, _repo, _gen)] = kept.of(gh)
     assert (deployment_id, delivery) == (1, "d-1"), "kept, its first delivery with it"
 
 
@@ -2268,8 +2270,6 @@ def test_a_stop_during_the_kept_reads_starts_no_scan(
     owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
-    with migrated.begin() as conn:
-        conn.execute(insert(t.ticker_source).values(project_id=gh, merges_since=clock.now()))
     kept.keep(gh, 7, None)
     stop = threading.Event()
     scans: list[str] = []
@@ -2285,8 +2285,6 @@ def test_a_busy_projects_kept_deployments_are_read_in_the_first_round(
     """A merge scan that takes the project's whole share every round: its kept deployments
     come first, so they are read in the first round all the same."""
     gh, _, kept, _ = _kept(owner, migrated, monkeypatch)
-    with migrated.begin() as conn:
-        conn.execute(insert(t.ticker_source).values(project_id=gh, merges_since=clock.now()))
     now = [0.0]
     monkeypatch.setattr(probe, "_monotonic", lambda: now[0])
     scans: list[str] = []
@@ -2316,8 +2314,6 @@ def test_a_project_deleted_between_choice_and_kept_read_ends_only_its_own_turn(
     or inside `announce_deploy`): its kept entries are let go, its scan does not run, and the
     other project's kept deployments are still read in the same round."""
     gh, lab, kept, _ = _kept(owner, migrated, monkeypatch)
-    with migrated.begin() as conn:
-        conn.execute(insert(t.ticker_source).values(project_id=gh, merges_since=clock.now()))
     read: list[tuple[str, int]] = []
     scans: list[str] = []
 
@@ -2343,7 +2339,7 @@ def test_a_project_deleted_between_choice_and_kept_read_ends_only_its_own_turn(
         scans.clear()
         probe.merge_sweep(migrated, READER, None, kept)
         assert read == [(lab, 2)], read
-        assert scans == [], "the deleted project's scan did not run"
+        assert gh not in scans, "the deleted project's scan did not run"
         assert kept.projects() == [], "the deleted project's kept entries were let go"
 
 
@@ -2380,8 +2376,6 @@ def test_a_pod_without_the_merge_round_claim_reads_only_its_kept_deployments(
     """When another pod holds `probe-merges`, this pod reads its own kept deployments through
     `merge_sweep(..., scan=False)` and runs no merge scan."""
     gh, _, _, _ = _kept(owner, migrated, monkeypatch)
-    with migrated.begin() as conn:
-        conn.execute(insert(t.ticker_source).values(project_id=gh, merges_since=clock.now()))
     worker = probe.Worker(migrated, READER)
     worker.kept.keep(gh, 99, "d-99")
     monkeypatch.setattr(worker, "_claimed", lambda *_a: False)
@@ -2398,6 +2392,107 @@ def test_a_pod_without_the_merge_round_claim_reads_only_its_kept_deployments(
     assert read == [(gh, 99, "d-99")], read
     assert scans == [], "no merge scan on a pod without the claim"
     assert worker.kept.projects() == []
+
+
+def test_a_redelivery_entering_the_queue_during_an_in_flight_kept_read_keeps_the_entry(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A redelivery arriving while an older kept read is in flight refreshes the kept entry's
+    generation even when the ordinary queue has room: the earlier read does not clear it, so a
+    transient error in the ordinary job does not lose the newer obligation."""
+    gh, _, _, _ = _kept(owner, migrated, monkeypatch)
+    worker = probe.Worker(migrated, READER)
+    repo = "https://github.com/acme/maity"
+    worker.kept.keep(gh, 1, "d-1", repo)
+    phase = ["kept-first"]
+
+    def deploy(_e: Any, _fg: Any, project_id: str, deployment_id: int, _d: Any, *_r: Any) -> bool:
+        if phase[0] == "kept-first":
+            # Queue has room: the redelivery enters the ordinary queue while the kept read runs.
+            worker.deploy_now(project_id, deployment_id, "d-2", repo)
+            phase[0] = "ordinary"
+            return False  # earlier read saw no success yet
+        if phase[0] == "ordinary":
+            phase[0] = "kept-retry"
+            raise forge.ForgeUnavailableError("transient outage", unanswered=True)
+        phase[0] = "done"
+        return True
+
+    monkeypatch.setattr(probe, "announce_deploy", deploy)
+    probe.merge_sweep(migrated, READER, None, worker.kept, False)
+    assert _held(worker.kept, gh) == [1], "earlier kept read did not clear the refreshed entry"
+    job = worker.jobs.get_nowait()
+    assert job == ("deploy", gh, 1)
+    worker._do(job)  # ordinary job hits a transient error
+    assert _held(worker.kept, gh) == [1], "entry stays kept for the next merge round"
+    probe.merge_sweep(migrated, READER, None, worker.kept, False)
+    assert phase[0] == "done" and worker.kept.projects() == []
+
+
+@pytest.mark.parametrize("reason", ["no_grant", "choice_unanswered"])
+def test_a_disabled_ticker_clears_kept_deployments_even_without_an_available_reader(
+    owner: flow.Human,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str,
+) -> None:
+    """Disabling the ticker is a definitive local discard condition applied before deferring
+    for reader availability, so a stale delivery does not survive and replay after re-enabling."""
+    gh, _, kept, readers = _kept(owner, migrated, monkeypatch)
+    kept.keep(gh, 7, "d-7", "https://github.com/acme/maity")
+    owner.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": False}}})
+    if reason == "no_grant":
+        readers[gh] = forge.Forge(None, refused="no_grant", project_id=gh)
+    else:
+        readers[gh] = forge.Forge(None, project_id=gh, choice_unanswered=True)
+    read: list[int] = []
+    monkeypatch.setattr(probe, "announce_deploy", lambda _e, _f, _p, d, _v, *_r: read.append(d))
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert kept.projects() == [] and read == [], "cleared locally without needing a reader"
+    # Re-enabling the ticker and restoring a reader must not replay the discarded delivery.
+    owner.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": True}}})
+    readers[gh] = forge.Forge("token")
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert read == []
+
+
+@pytest.mark.parametrize("reader_available", [True, False])
+def test_a_repository_change_discards_kept_deployments_without_reading_the_replacement_repo(
+    owner: flow.Human,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    reader_available: bool,
+) -> None:
+    """A kept entry stores its originating repository: if the project switches repositories
+    before the retry, the entry is discarded without asking the replacement repository for the
+    old deployment id (whether or not a reader is available)."""
+    gh, _, kept, readers = _kept(owner, migrated, monkeypatch)
+    kept.keep(gh, 42, "d-42", "https://github.com/acme/maity")
+    owner.patch(
+        "/projects/maintainer/maity",
+        {"repository": {"url": "https://github.com/acme/replacement"}},
+    )
+    if not reader_available:
+        readers[gh] = forge.Forge(None, refused="no_grant", project_id=gh)
+    github.calls.clear()
+    probe.merge_sweep(migrated, READER, None, kept, False)
+    assert kept.projects() == [], "stale entry discarded on repository change"
+    assert not any("deployments" in c for c in github.calls), github.calls
+    # Direct announce_deploy with expected_repository also refuses before touching the forge.
+    assert (
+        probe.announce_deploy(
+            migrated,
+            forge.Forge("token"),
+            gh,
+            42,
+            "d-42",
+            expected_repository="https://github.com/acme/maity",
+        )
+        is False
+    )
+    assert not any("deployments" in c for c in github.calls), github.calls
 
 
 # --- pins for the G2 clean-up (tsk-j4000xbasxty): behaviour that the helpers below keep -----

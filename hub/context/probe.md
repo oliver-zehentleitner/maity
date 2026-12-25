@@ -1655,21 +1655,27 @@ the worker stops.
 
 A deployment's job that finds the queue full is kept in `Worker.kept` (`KeptDeploys`, at most
 `DEPLOYS_KEPT` = 16 per project and `DEPLOY_PROJECTS_KEPT` = 256 projects, oldest dropped first
-with a count-only log line), keyed by project and deployment id, holding its first delivery id
-and a generation; a repeat delivery raises the generation so an in-flight read lets nothing go.
+with a count-only log line), keyed by project and deployment id, holding its first delivery id,
+its originating repository URL and a generation; any repeat delivery for an already-kept id
+raises the generation even when the queue has room (`KeptDeploys.refresh`), so an in-flight
+kept read cannot clear the entry before a newer obligation is satisfied.
 Kept deployments are read in the merge round inside `merge_sweep` before each project's merge
 scan (at most 16 reads, so a busy scan never starves them). The round's rows are the ticker's
-projects plus projects with kept deployments; a pod without the `probe-merges` claim reads its
-own kept deployments through `merge_sweep(..., scan=False)` so one path and one set of rules
-apply. Each project's turn — its source choice, the `Forge.still_chosen` check before each kept
-read, the kept reads through `_Sources.run`, and the scan — runs inside that project's own
-error boundary so a deleted project ends only its turn and drops its entries. The round passes
-its chosen reader into `announce_deploy` (no second `for_project` choice; an unanswered choice
-raises). An entry is let go only on a definitive outcome (`answered is True` with no non-forge
-error: read from the forge, ticker off, or repository changed) or a vanished project, and kept
-for the next round on any excluded source (`NotCoveredError`, `not chosen.probes`, spent
-budget, silent provider, refusal, share used, changed choice, hub stopping, or non-forge error)
-(card tsk-r2cwmh039tp9, 2026-12-25).
+projects plus projects with kept deployments; definitive local discard conditions (project
+gone, ticker off, or originating repository changed) are applied before deferring for reader
+availability so stale entries cannot survive disablement or a repository switch and replay
+later, and `announce_deploy` also checks the expected repository before reading the forge. A
+pod without the `probe-merges` claim reads its own kept deployments through
+`merge_sweep(..., scan=False)` so one path and one set of rules apply. Each project's turn —
+its source choice, the `Forge.still_chosen` check before each kept read, the kept reads through
+`_Sources.run`, and the scan — runs inside that project's own error boundary so a deleted
+project ends only its turn and drops its entries. The round passes its chosen reader into
+`announce_deploy` (no second `for_project` choice; an unanswered choice raises). An entry is
+let go only on a definitive outcome (`answered is True` with no non-forge error: read from the
+forge, ticker off, or repository changed) or a vanished project, and kept for the next round on
+any excluded source (`NotCoveredError`, `not chosen.probes`, spent budget, silent provider,
+refusal, share used, changed choice, hub stopping, or non-forge error) (card tsk-r2cwmh039tp9,
+2026-12-25).
 
 The merge scan reads with the reader the merge round chose for the project
 (`announce_merges(…, reader=…)`), and only while it is still the project's choice:

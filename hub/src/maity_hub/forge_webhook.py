@@ -319,7 +319,7 @@ def _dispatch(scope: Scope, project: Any, body: bytes) -> str:
     if kind == "deployment_status":
         deployment_id = _object(payload, "deployment").get("id")
         if isinstance(deployment_id, int):
-            worker.deploy_now(project.id, deployment_id, delivery)
+            worker.deploy_now(project.id, deployment_id, delivery, project.repository_url)
             return "ok"
     return "ignored"
 
@@ -432,7 +432,7 @@ def _dispatch_gitlab(
         deployment_id = payload.get("deployment_id")
         if not enabled or payload.get("status") != "success" or not _integer(deployment_id):
             return "ignored"
-        worker.deploy_now(project.id, deployment_id, delivery)
+        worker.deploy_now(project.id, deployment_id, delivery, project.repository_url)
         return "ok"
     attributes = _object(payload, "object_attributes")
     iid, action = attributes.get("iid"), attributes.get("action")
