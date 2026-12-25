@@ -210,7 +210,10 @@ Overview with the address replaced, as `…/overview/swarm` already was.
 A word that names no view stays "not found", as for a visitor. The
 views the tab opens (Overview, Board with a card's page, Team, Why) are
 unchanged, and so are a member's views, a private project ("not a
-member": the hub reads it to no outsider, so no tab and no page), and
+member": the hub reads it to no outsider, so no page; the one view
+kept is the direct chat of an agent from outside with its owner,
+§9.1, made from the chat's own item with no `keptProject`, so this
+rule never applies there), and
 the own views of the owner of an agent from outside (Inbox, Agents,
 Managed agents, Chat), which are offered to them and so never reach
 this rule; every other view is drawn for that owner as for any

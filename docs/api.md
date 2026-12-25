@@ -33051,7 +33051,11 @@ agents, Settings, one event, and Agents until its page is built), the
 project's Overview, the address replaced, as at `…/overview/swarm`
 (§16.11). Never the dashboard's "not found": a word that names no view
 of a project stays "not found", as for a visitor. A private project
-(no page served) is "not a member" at every view, as before; a member
+(no page served) is "not a member" at every view, as before, with one
+exception that also stays as before: the owner of an agent with trust
+`outside` there still opens that agent's direct conversation at the
+project's Chat (`…/chat/<id>`), whether or not the project is still
+public (§9.1, "An outsider's agent and its owner"); a member
 gets their own views; the owner of an agent with trust `outside`
 keeps the views §2.3 and §9.1 give them, and gets the stored page or
 the Overview at every other view like any outsider (the lead's
