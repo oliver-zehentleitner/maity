@@ -332,6 +332,54 @@ def test_who_may_end_which_session() -> None:
     assert refusal(weak_old, confirmed) == "not_in_good_standing"
 
 
+def test_the_callers_own_session_in_good_standing(migrated: Engine, human: str) -> None:
+    """`sessions.caller_in_good_standing` reads the caller's own session row and asks
+    `good_standing`; no session, and a row not found, answer False."""
+
+    def planted(value: str, method: str, **values: Any) -> str:
+        with migrated.begin() as conn:
+            conn.execute(
+                insert(t.human_session).values(
+                    id_hash=session_id_hash(value),
+                    human_id=human,
+                    csrf_token="c" * 64,
+                    created_at=clock.now(),
+                    last_seen_at=clock.now(),
+                    expires_at=clock.now() + timedelta(days=30),
+                    public_id=f"hss-{value}",
+                    method=method,
+                    **values,
+                )
+            )
+        return session_id_hash(value)
+
+    def caller(session_hash: str | None, status: str | None = "active") -> Any:
+        return SimpleNamespace(
+            human_session=session_hash, account_status=status, principal_id=human
+        )
+
+    strong = planted("strong", "password")
+    weak = planted("weak", "device_code")
+    confirmed = planted("confirmed", "device_code", confirmed_at=clock.now())
+    with migrated.connect() as conn:
+        assert sessions.caller_in_good_standing(conn, caller(strong)) is True
+        assert sessions.caller_in_good_standing(conn, caller(confirmed)) is True
+        assert sessions.caller_in_good_standing(conn, caller(weak)) is False
+        assert sessions.caller_in_good_standing(conn, caller(strong, "pending")) is False
+        # Without the status on the call, the account's row is read (`account_status_of`).
+        assert sessions.caller_in_good_standing(conn, caller(strong, None)) is True
+        assert sessions.caller_in_good_standing(conn, caller(session_id_hash("gone"))) is False
+        assert sessions.caller_in_good_standing(conn, caller(None)) is False
+        assert sessions.caller_in_good_standing(conn, None) is False
+    refusal = sessions.not_in_good_standing("a message of the call")
+    assert (refusal.status, refusal.code, refusal.message, refusal.details) == (
+        403,
+        "forbidden",
+        "a message of the call",
+        {"reason": "not_in_good_standing"},
+    )
+
+
 def test_ending_a_session_ends_what_it_approved(
     make_client: ClientFactory, migrated: Engine, human: str
 ) -> None:

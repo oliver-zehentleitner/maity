@@ -292,8 +292,11 @@ def legal_html(
     if row is None:
         raise not_found()
     texts: dict[str, dict[str, str]] = row.languages
+    # The stored keys come in the database's order (PostgreSQL's jsonb sorts them): the page lists
+    # its languages in the fixed order of the landing page instead (§16.7).
+    tags = visitor_language.ordered_languages(texts, setting["default_language"])
     chosen = visitor_language.choose_language(
-        list(texts), setting["default_language"], lang, request.headers.get("accept-language")
+        tags, setting["default_language"], lang, request.headers.get("accept-language")
     )
     return render.legal_document(
         page=page,
@@ -302,7 +305,7 @@ def legal_html(
         source=texts[chosen]["markdown"],
         version=version,
         current=served["version"] if served else None,
-        languages=list(texts),
+        languages=tags,
         inputs=frame_inputs(conn, setting),
         public_url=settings_of(request).public_url,
     )

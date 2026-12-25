@@ -111,9 +111,7 @@ class Membership:
 
     def _needs_go(self, scope: str) -> bool:
         return (
-            self.role_base == "proxy"
-            and self.trust in ("owner", "admin")
-            and proxy_go.gated(scope, self.kind)
+            self.role_base == "proxy" and self.trust in ("owner", "admin") and proxy_go.gated(scope)
         )
 
     def require(self, scope: str) -> None:
@@ -153,7 +151,7 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     if project is None or caller.kind == "runner":  # a runner is no member (§15.1)
         raise not_found()
     # An agent acts in the membership its call resolved (§2.2, §6.17): on a project route the
-    # live attachment of its credential in the route's project (`deps._refuse_other_project`),
+    # live attachment of its credential in the route's project (`deps.refusals_for`),
     # through a bridge the served agent's. A project its instance is not attached to, though
     # the profile has a membership there, is not reachable through it. A route outside any
     # project resolves nothing: the project `slug` names is the one asked for, so it is the
@@ -175,21 +173,51 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     ).first()
     if row is None:
         raise not_found()
+    return of_row(conn, caller, project, row)
+
+
+def membership_or_none(conn: Connection, caller: Caller, slug: str) -> Membership | None:
+    """`membership`, None wherever it raises: for a caller who may act without being a member
+    (an agent's owner outside the project, §6.2), or a read that serves anyone. Every
+    `ApiError` counts as none, not only `not_found`, as each such read did before it."""
+    try:
+        return membership(conn, caller, slug)
+    except ApiError:
+        return None
+
+
+def bridge_windows(conn: Connection, caller: Caller) -> tuple[dict[str, int], ...]:
+    """A bridge's call: its own membership's hidden windows (§6.2), which the reads hide beside
+    the served agent's; none, and no statement, for any other call."""
+    if caller.bridge is None:
+        return ()
+    return tuple(
+        conn.execute(
+            select(t.membership.c.isolation_windows).where(
+                t.membership.c.id == caller.bridge.membership_id
+            )
+        ).scalar()
+        or ()
+    )
+
+
+def of_row(
+    conn: Connection,
+    caller: Caller,
+    project: Any,
+    row: Any,
+    windows: tuple[dict[str, int], ...] | None = None,
+) -> Membership:
+    """The caller's `Membership` from its own active membership `row` in `project`, as
+    `membership` hands it to a route: a proxy's call with the owner's go for it (§2.3), a
+    bridge's with its own windows (`bridge_windows`, read here unless a list read them once
+    for all its rows as `windows`). A route that read the row itself builds it here, so a
+    proxy and a bridge are the same `Membership` either way (`routes.projects.list_projects`)."""
     go = (
         proxy_go.ProxyGo(conn, project.id, row.id, caller.on_request, caller.actor(row.id))
         if row.role_base == "proxy"
         else None
     )
-    bridge_windows: tuple[dict[str, int], ...] = ()
-    if caller.bridge is not None:
-        bridge_windows = tuple(
-            conn.execute(
-                select(t.membership.c.isolation_windows).where(
-                    t.membership.c.id == caller.bridge.membership_id
-                )
-            ).scalar()
-            or ()
-        )
     return Membership(
         project,
         row,
@@ -197,7 +225,7 @@ def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
         caller.instance,
         caller.bridge is not None,
         go,
-        bridge_windows,
+        bridge_windows(conn, caller) if windows is None else windows,
     )
 
 
@@ -384,7 +412,7 @@ OWNER_CALLS = frozenset(
         # The owner of an agent with trust `outside` manages it from outside (§2.3, the
         # maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): its credentials (§10), its
         # removal (§6.2, "An outsider removes their own agent"), and the placements of its
-        # own profiles and runners, which each route scopes to them (`routes/placements`).
+        # own profiles, which each route scopes to them (`routes/placements`).
         ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
         ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
         ("DELETE", f"{API_PROJECT}/members/{{member_id}}"),
@@ -474,7 +502,8 @@ class OutsideOwner:
     runner attached to it, on the placement routes `OWNER_CALLS` opens to such an owner (§2.3,
     "What an outsider reads"; §15.6). No `Membership`: it holds no scope (`may` answers no to
     all), and each route shows and lets it act on the placements of its own agent profiles
-    and of its own runners alone (`routes/placements`)."""
+    alone (`routes/placements`); another placement on a runner of its own it stops or removes
+    by the runner owner's line (§15.3)."""
 
     project: Any
     principal_id: str
@@ -903,16 +932,22 @@ def member_row_or_removed(conn: Connection, project_id: str, principal_id: str) 
 
 def member_row(conn: Connection, project_id: str, principal_id: str) -> Any:
     """The active membership of a principal (`hum-…` or `agt-…`) in a project."""
-    row = conn.execute(
+    row = member_row_or_none(conn, project_id, principal_id)
+    if row is None:
+        raise not_found()
+    return row
+
+
+def member_row_or_none(conn: Connection, project_id: str, principal_id: str) -> Any | None:
+    """`member_row`, None where it would answer `not_found`: one read, for a caller to whom a
+    principal that is no member is an answer, not an error."""
+    return conn.execute(
         select(t.membership).where(
             t.membership.c.project_id == project_id,
             (t.membership.c.agent_id == principal_id) | (t.membership.c.human_id == principal_id),
             t.membership.c.active.is_(True),
         )
     ).first()
-    if row is None:
-        raise not_found()
-    return row
 
 
 def admin_humans(conn: Connection, project_id: str) -> list[str]:
@@ -938,7 +973,7 @@ def owns_agent(conn: Connection, caller: Caller, agent_id: str) -> bool:
     """The caller is the human who owns the agent profile, a deleted one included (§6.3)."""
     if caller.kind != "human":
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    from maity_hub import agent_owners  # agent_owners -> isolation -> takeovers -> access
+
+    owner = agent_owners.owner_of(conn, agent_id)
     return owner is not None and owner == caller.human_id

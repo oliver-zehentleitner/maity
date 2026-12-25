@@ -9,7 +9,7 @@ from sqlalchemy import Engine, insert
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.ids import new_id
-from maity_hub.views import meat_proxy_note
+from maity_hub.member_views import meat_proxy_note
 from tests import factory
 from tests.conftest import ClientFactory
 
@@ -90,6 +90,8 @@ def test_a_human_sees_every_membership_with_its_open_requests(
         "limit": None,  # no limit declared (§6.12)
         "start_tabs": None,  # §5.1: every membership opens as a tab
         "starred": [],  # §5.1 "Stars": no public project kept without a membership
+        "first_steps": None,  # §5.1 "First steps": not started, not dismissed
+        "seen_release": None,  # §5.1 "Seen release": no release marked seen
     }
     assert body["projects"] == [
         {

@@ -12,9 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from maity_runner import capabilities, config, operate, supervisor, tmux
+from maity_runner import asuser, capabilities, config, join, operate, supervisor, targets, tmux
 from maity_runner import cli as runner_cli
-from maity_runner.asuser import AsUser
+from maity_runner.asuser import AsUser, Ssh
 
 
 def skip_unless_maity_is_installed() -> None:
@@ -169,7 +169,7 @@ def test_the_runner_files_stay_the_runners(
 
     cfg = load(tmp_path, monkeypatch)
     sup = supervisor.Supervisor(cfg, FakeTmux(), None, print, {})  # type: ignore[arg-type]
-    assert sup.as_user.user == "maity-agent"
+    assert sup.targets["local"].as_user.user == "maity-agent"
     ctx = sup._context(placement(), cfg.harnesses["stub"], workspace_for(cfg))
     assert ctx.agent_dir == tmp_path / "agent-home" / ".maity-runner" / "agents" / "plc-0003"
     assert ctx.agent_dir.is_dir() and ctx.as_user.user == "maity-agent"
@@ -189,11 +189,11 @@ def test_the_join_runs_as_the_agents_user(tmp_path: Path, monkeypatch: pytest.Mo
         seen["argv"], seen["env"], seen["cwd"] = command, kwargs["env"], kwargs["cwd"]
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     from maity_runner import workspace
 
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
+    assert join.run_join(place, "https://h/join/T", "C", tmp_path, AsUser("maity-agent")) == (
         True, None
     )  # fmt: skip
     argv = seen["argv"]
@@ -249,7 +249,7 @@ def test_logs_are_read_as_the_agents_user(
 
     cfg = load(tmp_path, monkeypatch)
     assert cfg.local is not None
-    logs = cfg.local.agent_files / supervisor.LOGS
+    logs = cfg.local.agent_files / targets.LOGS
     logs.mkdir(parents=True)
     (logs / "plc-0003.log").write_bytes(b"hello\n")
     state.save_state(cfg.state_dir, {"placements": [{"id": "plc-0003", "agent": "agent-3"}]},
@@ -381,20 +381,28 @@ def test_the_clone_as_the_agents_user_never_prompts_for_a_login(
     assert clone is not None and all(clone.get(k) == v for k, v in proc.NO_PROMPT.items())
 
 
+def local_attach_hint(socket: Path, name: str, as_user: AsUser) -> str:
+    """The attach line the local target gives for session `name` on `socket`."""
+    backend = tmux.Tmux(socket, socket.parent / "tmux.conf", "/h", "/bin", socket.parent / "logs",
+                        as_user=as_user)  # fmt: skip
+    target = targets.Target("local", as_user, Path("/ws"), "/bin", 1, backend=backend)
+    return target.attach_hint(name)
+
+
 def test_the_attach_hint_goes_through_sudo() -> None:
     socket = Path("/home/maity-agent/.maity-runner/tmux.sock")
-    assert tmux.attach_hint(socket, "maity_maity_agent-3", AsUser("maity-agent")) == (
+    assert local_attach_hint(socket, "maity_maity_agent-3", AsUser("maity-agent")) == (
         "sudo -u maity-agent tmux -S /home/maity-agent/.maity-runner/tmux.sock attach -t "
         "'=maity_maity_agent-3'"
     )
-    assert tmux.attach_hint(socket, "maity_x_y", AsUser()).startswith("tmux -S ")
+    assert local_attach_hint(socket, "maity_x_y", AsUser()).startswith("tmux -S ")
 
 
 def test_the_attach_hint_quotes_the_exact_target_for_zsh() -> None:
     # zsh expands a bare word that starts with `=` (`=maity_x_y` to the path of a command
     # `maity_x_y`), which `shlex.quote` leaves bare.
     socket = Path("/srv/runner/tmux.sock")
-    hint = tmux.attach_hint(socket, "maity_x_y", AsUser())
+    hint = local_attach_hint(socket, "maity_x_y", AsUser())
     assert hint.endswith(" -t '=maity_x_y'")
     assert shlex.split(hint) == tmux.attach_words(socket, "maity_x_y", AsUser())
 
@@ -642,6 +650,438 @@ def test_the_agents_side_lists_one_level_without_gnu_printf(
         assert sorted(AsUser("maity-agent").entries(root, depth)) == sorted(
             AsUser().entries(root, depth)
         )
+
+
+# --- a name that goes while the listing reads (tsk-p5d5nza8vkt3) -------------------------------
+
+
+def _tree_in_motion(root: Path) -> None:
+    """Three levels with a temporary name of a write at each, as `state.write_file` leaves
+    them for a moment (`.<name>.<random>.tmp`), between names that stay."""
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "z").mkdir()
+    for where in (root, root / "a", root / "a" / "b"):
+        (where / "kept").write_text("x")
+        (where / ".pid.k3j2.tmp").write_text("x")
+        (where / "last").write_text("x")
+    (root / "z" / "kept").write_text("x")
+
+
+@pytest.fixture(params=["by handle", "by path names"])
+def form(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Both forms of the runner's own listing: by directory handle (tsk-1n85bfjsd5bs), and the
+    walk by path names that a platform without such calls keeps."""
+    by_handle = request.param == "by handle"
+    if by_handle and not asuser._BY_HANDLE:
+        pytest.skip("no listing by handle on this platform")
+    monkeypatch.setattr(asuser, "_BY_HANDLE", by_handle)
+    return str(request.param)
+
+
+def _removed(victim: Path) -> None:
+    if victim.is_dir() and not victim.is_symlink():
+        shutil.rmtree(victim)
+    else:
+        victim.unlink()
+
+
+def _denied() -> None:
+    raise PermissionError(13, "Permission denied")
+
+
+def _gone_when_looked_at(
+    monkeypatch: pytest.MonkeyPatch, victim: Path, how: str = "look", then: Any = None,
+    instead: Any = None,
+) -> list[str]:  # fmt: skip
+    """`victim` is there for the listing of its directory and changed at the listing's next
+    call about it itself, with no pause: at its first look (`how` "look": the `lstat` of its
+    name, by path or relative to its directory's handle; by handle a directory's first look
+    is its opening) or at its opening as a directory (`how` "open": `scandir` of its path, or
+    the open relative to its directory's handle). There it is removed and `then` is run (a
+    file or a link put in its place), or `instead` is run alone (an error raised). The calls
+    this was done at."""
+    seen: list[str] = []
+    stat_, lstat_, scandir_, open_ = os.stat, os.lstat, os.scandir, os.open
+    held = stat_(victim.parent)
+
+    def is_it(path: Any, dir_fd: int | None) -> bool:
+        if seen:
+            return False  # once; and what is done to it then looks at it as ever
+        if dir_fd is None:
+            return isinstance(path, (str, Path)) and Path(path) == victim
+        there = os.fstat(dir_fd)
+        return path == victim.name and (there.st_dev, there.st_ino) == (held.st_dev, held.st_ino)
+
+    def now(call: str) -> None:
+        seen.append(call)
+        if instead is not None:
+            instead()
+            return
+        _removed(victim)
+        if then is not None:
+            then()
+
+    def late_stat(path: Any, *, dir_fd: int | None = None, follow_symlinks: bool = True) -> Any:
+        if how == "look" and not follow_symlinks and is_it(path, dir_fd):
+            now("lstat")
+        return stat_(path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    def late_lstat(path: Any, *, dir_fd: int | None = None) -> Any:
+        if how == "look" and is_it(path, dir_fd):
+            now("lstat")
+        return lstat_(path, dir_fd=dir_fd)
+
+    def late_scandir(path: Any = ".") -> Any:
+        if how == "open" and is_it(path, None):
+            now("scandir")
+        return scandir_(path)
+
+    def late_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if dir_fd is not None and is_it(path, dir_fd):
+            now("open")
+        return open_(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "stat", late_stat)
+    monkeypatch.setattr(os, "lstat", late_lstat)
+    monkeypatch.setattr(os, "scandir", late_scandir)
+    monkeypatch.setattr(os, "open", late_open)
+    return seen
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_a_listing_leaves_out_a_file_that_is_gone_when_it_is_looked_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, depth: int
+) -> None:
+    """A write on the agents' side renames a temporary file over its path. A listing that
+    read the temporary name and looks at it after the rename met no failure: the name is not
+    there, and every other name is listed as before, in the order it was."""
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    before = AsUser().entries(root, depth)
+    under = [root, root / "a", root / "a" / "b"][depth - 1]
+    inside = str((under / ".pid.k3j2.tmp").relative_to(root))
+    assert (inside, "f") in before and len(before) >= 3
+    seen = _gone_when_looked_at(monkeypatch, under / ".pid.k3j2.tmp")
+    assert AsUser().entries(root, depth) == [entry for entry in before if entry[0] != inside]
+    assert seen == ["lstat"]
+
+
+@pytest.mark.parametrize("how", ["look", "open"])
+def test_a_listing_leaves_out_a_directory_that_is_gone_before_it_is_gone_into(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, how: str
+) -> None:
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    before = AsUser().entries(root, 2)
+    seen = _gone_when_looked_at(monkeypatch, root / "a", how)
+    assert AsUser().entries(root, 2) == [("z/kept", "f")]
+    assert len(seen) == 1 and ("z/kept", "f") in before and ("a/b", "d") in before
+
+
+def test_a_listing_leaves_out_a_directory_that_became_a_file_before_it_is_gone_into(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    """Seen as a directory, and a file by the time it is opened (ENOTDIR): no directory to go
+    into any more, as a listing a moment later would say."""
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    seen = _gone_when_looked_at(
+        monkeypatch, root / "a", "open", then=lambda: (root / "a").write_text("a file now")
+    )
+    assert AsUser().entries(root, 2) == [("z/kept", "f")]
+    assert seen == ["open" if form == "by handle" else "scandir"] and (root / "a").is_file()
+
+
+def test_a_listing_of_a_directory_that_is_not_there_fails_as_before(
+    tmp_path: Path, form: str
+) -> None:
+    """Only names below the directory asked for may go: that directory itself not being
+    there is no empty listing."""
+    for depth in (1, 2):
+        with pytest.raises(FileNotFoundError):
+            AsUser().entries(tmp_path / "missing", depth)
+    (tmp_path / "file").write_text("x")
+    with pytest.raises(NotADirectoryError):
+        AsUser().entries(tmp_path / "file", 1)
+    os.mkfifo(tmp_path / "fifo")  # no directory either, and the listing does not wait on it
+    with pytest.raises(NotADirectoryError):
+        AsUser().entries(tmp_path / "fifo", 1)
+
+
+@pytest.mark.parametrize("how", ["look", "open"])
+def test_a_listing_that_may_not_look_at_an_entry_still_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, how: str
+) -> None:
+    """Any error but "not there" fails the whole listing: unlisted, a directory would look
+    empty (here one whose look is denied, at the name and at its opening)."""
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    for depth in (1, 2) if how == "look" else (2,):
+        with monkeypatch.context() as patch:
+            seen = _gone_when_looked_at(patch, root / "a", how, instead=_denied)
+            with pytest.raises(PermissionError):
+                AsUser().entries(root, depth)
+            assert len(seen) == 1
+
+
+# --- the runner's own listing goes down by directory handle (tsk-1n85bfjsd5bs) -----------------
+
+
+by_handle = pytest.mark.skipif(not asuser._BY_HANDLE, reason="no listing by handle here")
+
+
+def test_the_listing_goes_by_handle_wherever_the_runner_runs() -> None:
+    """The walk by path names is for a platform without the calls, and the runner runs on none
+    (this file is not collected on Windows). Were the by-handle form ever not chosen here,
+    the tests of it would be skipped and nothing would say so: this one does."""
+    assert asuser._BY_HANDLE is True
+
+
+def _outside(tmp_path: Path) -> Path:
+    """A directory that is no part of the listed tree, three levels deep like it."""
+    outside = tmp_path / "outside"
+    (outside / "a" / "b").mkdir(parents=True)
+    for where in (outside, outside / "a", outside / "a" / "b"):
+        (where / "not-listed").write_text("x")
+    return outside
+
+
+@by_handle
+@pytest.mark.parametrize("depth", [2, 3])
+@pytest.mark.parametrize("to", ["outside", "inside"])
+def test_a_directory_that_is_a_link_by_the_time_it_is_opened_is_not_gone_into(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: int, to: str
+) -> None:
+    """What is listed lies below the directory that was opened. A name that was a directory
+    when its own directory was read, and is a link to a directory when the listing opens it,
+    is not gone into, wherever the link leads: nothing below it is listed, and every other
+    name is listed as before."""
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    (root / "z" / "deep").mkdir()
+    (root / "z" / "deep" / "kept").write_text("x")
+    aim = _outside(tmp_path) if to == "outside" else root / "z"
+    victim = root / "a" if depth == 2 else root / "a" / "b"
+    name = str(victim.relative_to(root))
+    before = AsUser().entries(root, depth)
+    assert any(inside.startswith(f"{name}/") for inside, _ in before)
+    seen = _gone_when_looked_at(
+        monkeypatch, victim, "open",
+        then=lambda: victim.symlink_to(aim, target_is_directory=True),
+    )  # fmt: skip
+    listed = AsUser().entries(root, depth)
+    assert len(seen) == 1 and victim.is_symlink() and victim.resolve() == aim.resolve()
+    assert not any("not-listed" in inside for inside, _ in listed)
+    assert [inside for inside, _ in listed].count("z/kept" if depth == 2 else "z/deep/kept") == 1
+    assert listed == [entry for entry in before if not entry[0].startswith(f"{name}/")]
+
+
+def test_a_name_that_became_a_link_is_listed_as_the_link_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    """At the depth asked for, a name is listed with the kind it has when the listing looks
+    at it, relative to its directory and never followed: a directory replaced by a link
+    meanwhile is `l`."""
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    before = AsUser().entries(root, 1)
+    seen = _gone_when_looked_at(
+        monkeypatch, root / "a", "look",
+        then=lambda: (root / "a").symlink_to(_outside(tmp_path), target_is_directory=True),
+    )  # fmt: skip
+    listed = AsUser().entries(root, 1)
+    assert seen == ["lstat"] and ("a", "d") in before
+    assert listed == [(name, "l" if name == "a" else kind) for name, kind in before]
+
+
+def test_a_directory_asked_for_through_a_link_is_listed_as_before(
+    tmp_path: Path, form: str
+) -> None:
+    """The directory asked for may itself be a link to a directory (a linked workspaces
+    root): it is gone into, on every side. Below it no link is."""
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    (root / "linked").symlink_to(_outside(tmp_path), target_is_directory=True)
+    link = tmp_path / "link"
+    link.symlink_to(root, target_is_directory=True)
+    for depth in (1, 2, 3):
+        assert AsUser().entries(link, depth) == AsUser().entries(root, depth)
+    assert ("linked", "l") in AsUser().entries(link, 1)
+    assert not any(inside.startswith("linked/") for inside, _ in AsUser().entries(link, 2))
+
+
+def test_both_forms_list_a_quiet_tree_alike_and_in_the_same_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By handle and by path names: the same entries, the same kinds, the same order."""
+    if not asuser._BY_HANDLE:
+        pytest.skip("no listing by handle on this platform")
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    _odd_tree(root / "z")
+    for depth in (1, 2, 3, 4):
+        by_handle_ = AsUser().entries(root, depth)
+        with monkeypatch.context() as patch:
+            patch.setattr(asuser, "_BY_HANDLE", False)
+            assert AsUser().entries(root, depth) == by_handle_
+        assert by_handle_ or depth == 4
+    assert ("z/linked-dir", "l") in AsUser().entries(root, 2)
+    assert ("z/fifo", "?") in AsUser().entries(root, 2)
+    assert not any(inside.startswith("z/linked-dir/") for inside, _ in AsUser().entries(root, 3))
+
+
+@by_handle
+@pytest.mark.parametrize("ends", ["listed", "a name gone", "a look denied", "an opening denied"])
+def test_a_listing_by_handle_leaves_no_handle_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """Every descriptor the listing opened is closed when it returns and when it fails."""
+    handles = Path("/proc/self/fd")
+    if not handles.is_dir():
+        pytest.skip("no /proc/self/fd to count the open descriptors in")
+    root = tmp_path / "tree"
+    _tree_in_motion(root)
+    before = len(os.listdir(handles))
+    if ends == "a name gone":
+        _gone_when_looked_at(monkeypatch, root / "a" / "b", "open")
+    elif ends != "listed":
+        how = "look" if ends == "a look denied" else "open"
+        victim = root / "a" / "b" / "kept" if how == "look" else root / "a" / "b"
+        _gone_when_looked_at(monkeypatch, victim, how, instead=_denied)
+    if ends.endswith("denied"):
+        with pytest.raises(PermissionError):
+            AsUser().entries(root, 3)
+    else:
+        assert AsUser().entries(root, 3) or ends == "a name gone"
+    assert len(os.listdir(handles)) == before
+
+
+@pytest.mark.parametrize("depth", [0, -1])
+def test_a_listing_of_no_depth_is_refused_on_every_side(
+    tmp_path: Path, form: str, depth: int
+) -> None:
+    """A depth below 1 is no listing: said at once, before anything is asked or opened."""
+    for path in (tmp_path, tmp_path / "missing"):
+        with pytest.raises(ValueError, match="1 or more"):
+            AsUser().entries(path, depth)
+    for side in ("sudo", "ssh"):
+        as_user, calls = _answered(side, (0, "", ""))
+        with pytest.raises(ValueError, match="1 or more"):
+            as_user.entries(tmp_path, depth)
+        assert calls == []
+
+
+def _answered(side: str, *answers: Any) -> tuple[AsUser, list[list[str]]]:
+    """The agents' side through sudo or on an ssh host (one listing code, two ways to run
+    it), its calls answered in turn from `answers`: (exit status, standard output, standard
+    error), or an exception to raise. And the calls that were made."""
+    calls: list[list[str]] = []
+    left = list(answers)
+
+    def run(self: Any, argv: Any, env: Any = None, input: Any = None, cwd: Any = None,
+            timeout: float = 0.0) -> subprocess.CompletedProcess[str]:  # fmt: skip
+        calls.append(list(argv))
+        answer = left.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        code, out, err = answer
+        return subprocess.CompletedProcess(list(argv), code, out, err)
+
+    base = AsUser if side == "sudo" else Ssh
+    made = type("Answered", (base,), {"run": run})
+    if side == "sudo":
+        return made("maity-agent"), calls
+    return made(name="h", address="h.lan", login="u"), calls
+
+
+def _found(root: Path, *names: str) -> str:
+    return "".join(f"f 1 {root}/{name}\0" for name in names)
+
+
+SIDES = pytest.mark.parametrize("side", ["sudo", "ssh"])
+
+
+@SIDES
+def test_a_find_listing_that_fails_is_made_once_more_and_the_second_one_counts(
+    tmp_path: Path, side: str
+) -> None:
+    """Through sudo and over ssh the listing is `find`'s. It exits non-zero for a name that
+    went while it read, as for a directory it may not read, having printed the names it
+    could look at. Nothing of that answer is used: the listing is made again at once, and
+    what the second one says is the listing."""
+    root = tmp_path / "tree"
+    went = f"find: '{root}/.pid.k3j2.tmp': No such file or directory\n"
+    as_user, calls = _answered(
+        side, (1, _found(root, "kept"), went), (0, _found(root, "kept", "pid", "last"), "")
+    )
+    assert as_user.entries(root, 1) == [("kept", "f"), ("pid", "f"), ("last", "f")]
+    assert len(calls) == 2 and calls[0] == calls[1] and calls[0][0] == "find"
+
+
+@SIDES
+def test_a_find_listing_that_fails_twice_fails_as_before(tmp_path: Path, side: str) -> None:
+    """A directory that cannot be read fails the second listing as the first: the failure it
+    always was, after two calls and no more, and nothing either printed is a listing."""
+    root = tmp_path / "tree"
+    denied = f"find: '{root}/a': Permission denied\n"
+    as_user, calls = _answered(
+        side, (1, _found(root, "kept"), denied), (1, _found(root, "kept"), denied),
+        (0, _found(root, "never asked"), ""),
+    )  # fmt: skip
+    with pytest.raises(OSError, match="cannot list .* on the agents' side"):
+        as_user.entries(root, 1)
+    assert len(calls) == 2
+
+
+@SIDES
+def test_a_find_listing_that_does_not_end_in_time_is_not_made_again(
+    tmp_path: Path, side: str
+) -> None:
+    """A listing that hangs is no name that went, and a second one would wait as long."""
+    root = tmp_path / "tree"
+    as_user, calls = _answered(
+        side, subprocess.TimeoutExpired("find", 60), (0, _found(root, "never asked"), "")
+    )
+    with pytest.raises(OSError, match="did not end in time"):
+        as_user.entries(root, 1)
+    assert len(calls) == 1
+
+
+@SIDES
+def test_a_find_listing_whose_call_itself_fails_is_not_made_again(
+    tmp_path: Path, side: str
+) -> None:
+    """Only an answer that exits non-zero is asked again. A call that could not be made at
+    all (no sudo, no ssh to start) raises what it raised before, after one call."""
+    root = tmp_path / "tree"
+    as_user, calls = _answered(
+        side, FileNotFoundError(2, "No such file or directory", "sudo"),
+        (0, _found(root, "never asked"), ""),
+    )  # fmt: skip
+    with pytest.raises(FileNotFoundError):
+        as_user.entries(root, 1)
+    assert len(calls) == 1
+
+
+@SIDES
+def test_a_find_listing_that_answers_is_made_once(tmp_path: Path, side: str) -> None:
+    root = tmp_path / "tree"
+    as_user, calls = _answered(side, (0, _found(root, "kept"), ""), (0, "", ""))
+    assert as_user.entries(root, 1) == [("kept", "f")]
+    assert len(calls) == 1
+
+
+@SIDES
+def test_a_find_listing_that_names_something_outside_is_refused_at_once(
+    tmp_path: Path, side: str
+) -> None:
+    """Only a non-zero exit is asked again: an answer that exits 0 and names a path that is
+    not below the directory asked for is refused as before, in one call."""
+    root = tmp_path / "tree"
+    as_user, calls = _answered(side, (0, "f 1 /elsewhere/x\0", ""), (0, "", ""))
+    with pytest.raises(OSError, match="cannot list"):
+        as_user.entries(root, 1)
+    assert len(calls) == 1
 
 
 def test_a_tree_through_sudo_stops_after_one_entry_more_than_the_cap(

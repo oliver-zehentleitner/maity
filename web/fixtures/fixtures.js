@@ -4378,6 +4378,7 @@ window.MAITY_FIXTURES = {
       "claim_policy": "self-claim",
       "contract_arbiter": "agt-a",
       "done_authority": "reviewer",
+      "head_approvals": 0,
       "keep_the_why": "required",
       "keep_the_why_defaults": "adopt",
       "lease_seconds": 7200,
@@ -6642,6 +6643,7 @@ window.MAITY_FIXTURES = {
       "aliases": [],
       "display_name": "Maintainer",
       "experiment_notice_understood_at": null,
+      "first_steps": null,
       "handle": "maintainer",
       "id": "hum-maintainer",
       "instance_admin": true,
@@ -6653,6 +6655,7 @@ window.MAITY_FIXTURES = {
       "public_agents": "public_projects",
       "public_presence": true,
       "public_stats": false,
+      "seen_release": null,
       "starred": [],
       "start_tabs": null
     },
@@ -8077,6 +8080,7 @@ window.MAITY_FIXTURES = {
       "contract_arbiter": "hum-maintainer",
       "done_authority": "holder",
       "lease_seconds": 7200,
+      "max_placements": 8,
       "preset": "solo",
       "steward_writes": "cards_only",
       "tag_authority": "human"

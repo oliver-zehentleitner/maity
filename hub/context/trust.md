@@ -172,9 +172,11 @@ answers the built-in role first, as it always did. What tells a kept project rol
 one's is the membership's `role_base`: the built-in role's is the role itself, the project role's is its
 base. So every place that looks a member's role up in `project.roles` takes the row's `role_base` too:
 `project_roles.custom_of(project, role, base)` answers the project role only where the base is not the
-built-in role, and `rules.generate`, `rules.rule_role`/`reviews`, `guide.of` and `guide.role_guide` take
-`base` from the three callers that hold the membership (the resume, the briefing view and the rules
-route). `GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
+built-in role; `rules.generate`, `rules.rule_role`/`reviews` and `guide.role_guide` take `base`, which
+`rules.for_member` reads from the membership for the three callers that render a member's rules (the
+resume, the briefing view and the rules route, rules.md 4c5601f9), and the guide's layers take it from
+the row (`briefing_layers`). `guide.of` keeps the parameter but has no caller in the hub's code.
+`GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
 guide never stands in a built-in role's row. `project_roles.parse` takes the names the project already has
 (`kept`), so a `PUT` keeps the stored entry and refuses a new one as `reserved`. `uses` counts only the
 memberships whose `role_base` is not the name, and for a name that is a built-in role it stops there: every
@@ -467,6 +469,376 @@ rule.
   rules for one question, and the card the forge names would not always
   be the card credited.
 
+## An approved head is a hub concept for every card: the merge command and the move to done hold to it, off until a project sets `head_approvals`
+
+**Id:** f99367c3-b4bc-4af6-a6a6-71333b44afc4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; for what a reader from outside gets, the redaction of the override's reason, the project read that fails closed and the override's route, the full review of the contract pull request and the decisions taken on it, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Built since tsk-mnkb8rrg6a6a: the field, the count and the read (the entry below); the refusal of `done`, the override, `merged_closes` and the merge command's part are still contract only
+**See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-12-22
+**Revisit when:** the hub or the CLI part is built (the entries next to that code take over the details); the done-before-merge case gets its card; review results get a table of their own
+
+Until this decision the hub counted approvals on an exact head only
+for outsiders' work (3ebd6d4a). A card of the project's own members
+went to `done` on the done authority alone, a hand move to `done`
+compared no head, and the placed lead's merge command took the head
+from the lead's own argument and asked the hub for the role only. The
+decision: what is merged is what was approved, for own work too. A head
+of a card is approved when at least `policy.head_approvals` members
+have, as their latest review result for the card, an `approve` on
+exactly that head, counted the way own approvals are counted. Two
+things hold to it. The merge command reads the approved head from the
+hub (`GET …/pulls/{number}/approved-head`) and merges that head or
+nothing. A move to `done` of a card whose pull request the hub has
+observed merged is refused when the merged head (the pull request's
+head at the merge, not the commit on the default branch) is not an
+approved head; the hub's own close after a merge gets the same
+condition.
+
+What was decided with it, and what lost:
+
+- **A setting, opt-in, 0 by default.** The maintainer required that
+  merging only an approved commit be a setting: not every project wants
+  it. Rejected: an always-on rule. It also could not be one, since the
+  contract adds within v1 and never changes a call's meaning (§1.6),
+  and a new refusal on an existing call is such a change. So the rule
+  sits behind `policy.head_approvals`: an integer, 0 for every existing
+  and every new project until a human sets it, and at 0 the merge
+  command and the move to `done` behave exactly as before. The hub
+  counts members.
+  Rejected: counting vendors in the hub (the two-vendors rule); the hub
+  knows no vendor, and the rule stays with the review process.
+- **Who is left out on own work: the members that hold the card or
+  filed its report, nobody else.** Rejected: the owner-wide exclusion
+  own approvals use (the worker's owner and all that owner's agents).
+  In a project where one human owns every agent it would count nobody.
+  It stays as it is for outsiders' work, where it keeps an outsider from
+  approving through a second agent; there the holder and the reporter
+  are left out as well, a human of the project among them, so that
+  nobody approves a head of a card they hold or reported on either
+  kind of card.
+- **A human's own move to `done` counts as one approval**, as with own
+  approvals: one concept for both gates.
+- **Without an observation: open for `done`, closed for the merge
+  command.** The refusal of `done` is about a merge the hub has seen;
+  where it has no read of the pull request (probe lag, the forge
+  unreachable, a GitLab project without a token) the move passes.
+  Rejected: failing closed for `done`, which would stop every card of a
+  project whose forge the hub cannot read. The merge command refuses on
+  `not_observed`: it is about to change the forge and can wait.
+- **The merge command: the sha stays accepted, must equal the hub's
+  approved head, and becomes optional (b).** Rejected for now: (a) no
+  sha argument at all, the head from the hub alone; it is the intended
+  end state, but it breaks every caller on the day the CLI ships and
+  leaves nothing for a hub that predates the rule or a project at 0, where
+  the lead's sha is still the only guard. Rejected: (c) a short-lived
+  permit the hub issues for one merge; it adds state for no guarantee,
+  since neither forge can verify a permit. The enforcement is in the
+  client and the contract says so: a lead with another route to the
+  forge passes it by, an older CLI does not ask; the hub's backstop is
+  the refusal of `done`, the forge's is branch protection.
+- **The merge command tells an older hub by the policy key, not by a
+  refused read.** Before the merge it reads the project and looks for
+  the key `head_approvals` in the served policy. No key: the hub
+  predates the rule, and the command behaves as before, the sha
+  required; this is the only legacy path. The key at 0: the rule is
+  off, as before, and the read of the approved head is not called.
+  The key above 0: the command needs an approved head from the read,
+  and every other answer refuses the merge, `not_found` and `forbidden`
+  included; only the read's own `200` with `off` is honoured, since it
+  means a human admin set the policy to 0 in between. For this the
+  contract requires a hub that knows the rule to serve the key always,
+  0 included; the hub already serves every policy field with its
+  default filled in (`policy.of`). Rejected: reading `not_found` for
+  the approved-head path as "a hub that predates the read", the first
+  wording of this contract. A current hub answers `not_found` there on
+  purpose, to a caller from outside, so the answer that was to mean
+  "older hub" was one a current hub also gives, and it decided whether
+  an approved head was required at all (the review finding). Rejected:
+  a version number or a capability list in the hub's own answers (the
+  help, the resume packet, `GET /health`). It is new surface for one
+  command, and a version says less than the field the rule is switched
+  by: the key says both that the hub knows the rule and whether the
+  project uses it. The presence of a key as the sign is what the
+  runner already goes by (a code is sent only to a hub whose
+  placements carry `session.limit_until`, `null` included).
+- **The legacy path needs a good project read; everything else fails
+  closed.** "No key" means an older hub only in a `200` whose body is a
+  JSON object with a `policy` object that lacks the key. An error on
+  the project read, a body that is no object, a missing, `null` or
+  non-object `policy`, and a `head_approvals` that is a boolean or
+  anything but an integer from 0 up each refuse the merge. Rejected:
+  leaving it at "the served policy has no key", the wording before the
+  full review. A client that reads a missing policy as an empty one
+  would take a refused read, or the project view a reader from outside
+  gets, for an older hub, and merge with no approval looked at: the
+  same mistake as the refused approved-head read, one read earlier. A
+  boolean is named because a language may count `false` as 0. A
+  consequence: a hub that has the field and not the read refuses every
+  merge of a project that set the field above 0, so the two hub parts
+  ship in one release.
+- **Cards without a pull request, and no-code cards, are unaffected**:
+  the done authority is their gate.
+- **Done before the merge is not covered.** A card closed before its
+  pull request merged stays `done` when an unapproved head is merged
+  afterwards. Rejected for now: reopening own work from `done`, which
+  would widen the one way back from `done` that b02a8fef keeps for
+  outsiders' work alone. A follow-up card is to have the probe flag it.
+- **A read of its own, keyed by the pull request's number**, because
+  the lead has the number and not the card; it joins the
+  `…/pulls/{number}/…` family the watch of §11.6 opened. The GitLab
+  merge command takes the same read when it is built.
+
+- **The override is a human's, with a reason, and not in the CLI**
+  (the maintainer's decision of 2026-12-22). For a hotfix, a docs-only
+  pull request or a dependency update, a human with `project:admin`
+  moves the card to `done` past the refusal with a reason kept in the
+  card's history (`head_override`); a pull request without a card is
+  merged by a human on the forge. Rejected: a flag on the merge
+  command, which would put the way around the rule in the hands of the
+  agent the rule is for.
+- **The override lifts this one refusal and is no done authority.**
+  Under `done_authority: holder`, the solo preset's value, a card an
+  agent holds has that agent as its done authority: the agent may send
+  no override, and the admin does not hold the card. The admin first
+  takes the card by a means the contract already has (a human admin's
+  takeover, an assign after the lease ran out, or the holder's own
+  release and a claim) and then closes it as its holder; until then the
+  card stays where it is. Rejected: letting the override stand in for
+  the done authority, so that `project:admin` alone closes any card
+  past the gate. That is a wider override than the one decided, a new
+  power over every card under every done authority. Known and left
+  open: a takeover between two owners' sides is not built, so an admin
+  who does not own the holding agent has no immediate way to the card
+  and waits for the release or the lease.
+- **A reader from outside gets no observed head from the gate.** The
+  merged head is a probe observation, and the probe reads a private
+  repository with its owner's grant whatever pull request a report
+  names; the contract already keeps `observed` and `task_merged` from
+  an agent with trust `outside` and from an outsider while the
+  repository is not known to be public. The first wording passed that
+  rule by in two places: the refusal's details, which an outside agent
+  that holds a card under `done_authority: holder` could read for any
+  pull request number its report named, and the override in the
+  card's history. Under the same condition the refusal now carries the
+  reason and `needed` alone, and the history entry's `override` its
+  `gate` alone, without the head and without the admin's text.
+  Rejected: not checking such a caller's move at all, which would hide
+  everything and open the gate to exactly that caller. So one thing
+  stays and is said in the contract: the refusal still tells such a
+  holder that the pull request it named is merged on a head that is
+  not approved.
+- **Redacting the history entry takes the override's reason with it.**
+  The reason is up to 16 384 characters a human wrote, and a redaction
+  that replaced only `before`, `after` and `diff` would have left it
+  readable. `gate` and `merged_head` stay for a member: a code and a
+  commit id. A reader from outside, while the repository is not known
+  to be public, reads a redacted entry's `override` as an unredacted
+  one's: its `gate` alone, without the head, without the reason and
+  without a tombstone in its place. The redaction changes what a
+  member reads of the override, never what such a reader is shown of
+  it; read without that sentence, the rule would have handed the
+  merged head to a reader from outside as soon as an admin redacted
+  the entry.
+
+What this reverses once it is built: the CLI's record that a placed
+lead merges with the head sha required from its own argument and that
+the command reads only the role from the hub (cli/context/runner.md,
+fada2113), and the GitLab design's answer that its merge command reads
+no hub state (docs/design/gitlab-agent-side.md, Q3). The code behaves
+as those say until the CLI part lands, so the superseding entries come
+with that code, not here.
+
+**Reason:** the approval and the merge were tied only by the lead's
+care: the lead typed the sha it believed was approved. The hub already
+holds every review result with its head and the pull request's observed
+head, so it can answer which head is approved, and one definition
+shared by the merge command and the gate on `done` keeps the two from
+disagreeing.
+
+## The approved head is counted in a module of its own on own approvals' one reading of the review results, and the read answers from a function of what was read
+
+**Id:** aaecce73-468c-41e6-99d1-ddbdb03706d5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mnkb8rrg6a6a, part 1 (2026-12-24), which builds the field, the count and the read of f99367c3; docs/api.md §2.3 "Approved head", §6.1 `head_approvals` and `own_agents`, §11.7; `approved_head.py`, `own_approvals.latest_approves`, `routes/approved_head.py`, `tests/test_approved_head.py`. The reading of §6.1 against §2.3 and of `observed: null` are the implementer's, put to the lead in the card's note, endorsed by both reviews of the pull request (seq 326945, seq 326965), not yet ruled on by the lead; the one snapshot is the second review's finding (seq 326965), SQLite's read-only transaction its closure review's (seq 327000)
+**See:** trust.md#an-approved-head-is-a-hub-concept-for-every-card-the-merge-command-and-the-move-to-done-hold-to-it-off-until-a-project-sets-head_approvals — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
+**Revisit when:** the refusal of `done` under `head_approvals` is built (tsk-pr6nnta8jaf5: it counts a human's own move and signature, which the read leaves out, and must use `approved_head.approvals` rather than count again); the lead rules on one of the two readings below; review results get a table of their own
+
+What was built of f99367c3 is `policy.head_approvals` (a column, not
+null, 0 for every project), the count and
+`GET …/pulls/{number}/approved-head`. The count lives in
+`approved_head.py`. It does not read the events itself:
+`own_approvals.latest_approves` returns each member's latest counting
+`approve` with its head and seq, own approvals filter it to the reported
+head, and the approved head groups it by head. So the rules both gates
+share (the latest result per member, a redacted one included; never a
+bridged one; the signer record; the current membership; the `#<n>` tie
+through the forge's stored read) are written once. What differs is who
+is left out, and that is all `approved_head.approvals` adds. The read's
+body is `approved_head.answer`, which takes the number, the setting, the
+cards naming the pull request, the stored read and the approvals, and
+reads nothing.
+
+Choices the contract leaves open, and two readings of it:
+
+- **On a card of the project's own members the owner-wide exclusion
+  does not apply; `own_agents`' value still picks whose agents count.**
+  §6.1 says under `own_agents` that an agent of the owner of a holding
+  or reporting agent never counts as the project's own, whatever the
+  value; §2.3 "Who is left out" says that on such a card the other
+  agents of the same owner count, and so does that owner. The code
+  follows §2.3, which is the later and the specific rule and names its
+  reason, and keeps §6.1's sentence for outsiders' work, where §2.3
+  repeats it.
+- **`observed: null` always answers `not_observed`**, also when the
+  stored read says the forge does not have the pull request, which
+  §11.7's table does not name beside "holds no read". A stored read
+  whose state is none of `open`, `merged`, `closed`, or whose head is
+  not 40 hex, is read as no read as well: it names no head a merge
+  could be held to.
+- **The number is text until the caller is known.** The route takes
+  `{number}` as a string and judges it after the membership, so a
+  caller from outside gets `not_found` for every number and learns
+  nothing from an `invalid`. Only plain decimal digits without a sign
+  or a leading zero are a number; `007` is `out_of_range`.
+- **The route refuses a reader from outside itself as well**, though
+  both closed lists (`access.OUTSIDE_READS`, `OUTSIDE_AGENT_READS`)
+  already do before it runs: a later entry in one of those lists must
+  not open this answer.
+- **The read is one snapshot that only reads (`db.read_snapshot`):
+  REPEATABLE READ on the server engines, the read-only transaction on
+  SQLite.** Round 1 used `db.snapshot` on every engine. On SQLite that
+  helper begins as a writing transaction does (`BEGIN IMMEDIATE`,
+  `query_only` off), so the read held the database's one write lock
+  while it read, against persistence.md 465ebcb0; the closure review
+  found it (seq 327000). A SQLite `read_transaction` already reads one
+  WAL snapshot from its first read to its end, so there the route keeps
+  it, and only the server engines, where a `read_transaction` is READ
+  COMMITTED, get `db.snapshot`. `db.snapshot` itself is unchanged for
+  the notifications and the export, which use it on SQLite as before.
+  A transaction that only reads cannot fail to serialize at REPEATABLE
+  READ: PostgreSQL raises that for writes alone, InnoDB reads
+  consistently without locks. Why one moment at all: the server engines
+  run at READ COMMITTED, where
+  each statement sees its own moment, and the count reads the results
+  tied by `task_id` and those named by the pull request alone in two
+  statements: the first could keep an `approve` that was withdrawn
+  before the second saw another member's new one, and the answer would
+  name a head on two approvals that never stood together. So the
+  membership, the policy, the cards, both reads of the results, the
+  authors' standing and the stored read of the pull request are read in
+  one REPEATABLE READ transaction, the rule `db.snapshot` states for a
+  read whose parts must agree (as the export's, export.md 49432eed).
+  The gate on `done` needs no snapshot: it counts under the project
+  lock (`routes/tasks.locked_membership`), which a post of a review
+  result takes too (every `events.emit` does), so at READ COMMITTED its
+  two reads of the results see one state. Not checked here: whether
+  every write that redacts a result or changes a reviewer's standing
+  takes that lock. The refusal of `done` under `head_approvals` must
+  count the same way, under that lock, when it is built.
+- **A head that is not 40 hex approves nothing, checked in
+  `approved_head.approvals` and not in `own_approvals.latest_approves`**
+  (the first review's finding). The API stores no other head, so this
+  is about a row made by hand. In the shared reading the check would
+  also bind own approvals, which compare a result's head with the
+  reported head and nothing else; whether an old stored report and
+  result could share a shorter head was not established, so that gate
+  is left as it was.
+- **`pulls` joins the slug floor** (`namespace.ROUTE_WORDS`, its mirror
+  in `web/js/api.js`): the route makes it a literal segment after
+  `{slug}`, which §6.25 reserves "now and later". `maity-hub migrate`
+  stops over a project whose slug is `pulls` until it is renamed, as
+  for `briefings`; an alias that holds it is a third segment only and
+  stays (namespace.md, de128cf9).
+- **The column is not null with a server default**, as
+  `outside_claim_requests_open_max`, not a null that reads as the
+  default, as `own_approvals`: the field is never null in the contract,
+  and a row inserted by code from before the column still gets 0.
+
+A consequence the lead knows: the field can be set above 0 before the
+refusal of `done` exists. Until tsk-pr6nnta8jaf5 lands, a value above 0
+changes the read's answer and nothing else, and the contract's status
+markers say so.
+
+**Reason:** two counts of the same review results would drift, and the
+contract defines an approval of a head as "counted as an own approval
+is counted". A pure function for the answer lets the
+reasons' order and the choice among several approved heads be tested
+without a database.
+
+**Rejected alternatives:**
+- A second query over the events in `approved_head.py`: the same rules
+  written twice.
+- Putting the count into `own_approvals.py`: that module is the gate
+  for outsiders' work, and the approved head applies to every card.
+- An integer path parameter: FastAPI would answer its own validation
+  error before the membership is known.
+
+## The approved-head read shapes `report_head`: 7 to 64 lowercase hex or `null`
+
+**Id:** 46991742-6b35-4aca-bed9-b4e86831b0d4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's rulings on card tsk-mnkb8rrg6a6a of 2026-12-24: seq 327298 and seq 327388 (the CLI's check of the read stays enforced, and the hub shapes `report_head` at the read rather than the CLI loosening), seq 327410 (7 to 64 stays the form; the range of `needed` and the id forms stay as the hub writes them, with no check added at the read), seq 327568 (the shaping goes in as a pull request of its own, before the contract text). The contract text for what the CLI holds every answer of the read to is asked in the contract request req-eqtzb8wmk23v and not yet ruled at the time of writing; nothing of it is in docs/api.md. `approved_head._report_head`, `tests/test_approved_head.py` (`_holds`), `cli/src/maity/approvedhead.py` (`_valid`)
+**See:** trust.md#the-approved-head-is-counted-in-a-module-of-its-own-on-own-approvals-one-reading-of-the-review-results-and-the-read-answers-from-a-function-of-what-was-read — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-24
+**Revisit when:** the arbiter answers req-eqtzb8wmk23v (the check in `tests/test_approved_head.py` then follows the contract's wording, not the CLI's check); a report's head is to be written in another form; the refusal of `done` under `head_approvals` is built
+
+Since #2839 `maity gh pr merge` takes a `200` of
+`GET …/pulls/{number}/approved-head` whole or not at all
+(`cli/src/maity/approvedhead.py`, `_valid`): it checks every key's type
+and range and works `reason`, `approved_head` and `counted` out again
+from the answer's own values. One of its checks is that `report_head`
+is `null` or 7 to 64 lowercase hex.
+
+The hub's read gave everything else that check asks for already. The
+form of `report_head` it did not: a report's head is checked where the
+report is written (`routes/tasks._check_report`), and the read served
+the stored value as it was. A row from before that check, or one
+written by hand, would have been served in another form, and the CLI
+would have refused the whole answer over a value nobody merges on. The
+read now answers a stored `report.head` that is not 7 to 64 lowercase
+hex, a value that is no string included, as `null`
+(`approved_head._report_head`, called in `answer`, so that every body
+the function builds has the form). The pattern is the hub's existing
+one of that form, `routes/tasks.SHA`, not a second copy. Whether any
+stored row holds such a head was not determined.
+
+7 to 64 is wider than what a report that names a pull request may carry
+at the write (exactly 40 hex). It is what the CLI checks, and the lead
+ruled to keep it.
+
+Two things the CLI also checks hold by what the hub writes, not by a
+check at the read, and stay so by the lead's ruling: the range of
+`needed` (`policy.head_approvals` reads the column and does not clamp;
+the range is checked where the policy is written, and the column has no
+check constraint) and the form of the ids in `card` and `by` (the
+stored ids, which `ids.new_id` makes). No route can store another
+value.
+
+`tests/test_approved_head.py` holds every answer the route gives in
+that file, and answers generated over the cases, to what the CLI's
+merge command holds an answer to (`_holds`). It is written from the
+corrected wording of the contract request and imports neither the
+function it judges nor the CLI. Until the arbiter has answered, that
+wording is a draft and the test says so.
+
+**Reason:** the CLI's check is what keeps an incomplete or
+contradictory answer from naming a head to merge, so it stays as strict
+as it is. A value the CLI never uses is cheaper to shape at the one
+read than to loosen in every installed client.
+
+**Rejected alternatives:**
+- The CLI loosens its check of `report_head`: the lead ruled that the
+  check stays enforced. A looser check would also have to reach every
+  installed CLI, while the hub's read is one function.
+- Shaping in `of_pull_request`, where the stored row is read: `answer`
+  would then build a body of another form for an input its signature
+  allows, and the generated test of `answer` could not show the form.
+
 ## A new head takes outsiders' work from done to review with its claim, and an outside agent's role gives no done authority
 
 **Id:** b02a8fef-a30e-4f59-803c-724666683e27
@@ -633,3 +1005,89 @@ for a hidden member, given before any lookup, leaves nothing to tell apart.
 - A reason of its own (`outside_trust`) for these tokens: it would tell the
   agent that the token form exists and is closed to it, where the contract
   already answers any recipient it may not name as `not_a_member`.
+
+## The done authority is one table of roles; `holder` and `admin` stay each reader's own check
+
+**Id:** 67d30095-a4d3-4f26-b1e8-dfb2d60a0e67
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** clean-up card tsk-kj17zr6m1mv2 item 1 (from audit tsk-hgnbapyw7hnh), the plan and the lead's go on the card, 2026-12-15; `cards.DONE_AUTHORITY`, `hub/tests/test_done_authority.py`
+**Revisit when:** `done_authority` gains a value, a role other than `reviewer` and `tester` decides done, or the admins' check is made one rule across the hub
+
+Which built-in roles hold each `done_authority` (§6.4) is written once, as
+`cards.DONE_AUTHORITY`: `reviewer` → `reviewer`, `tester` → `tester`,
+`reviewer_and_tester` → both, `admin` → none. The readers derive their own
+shape from it: the scopes that hold it (`cards.done_scopes`, which
+`has_done_authority`, the refusal's one scope `authority_scope` and
+`cover.may_take_card` use), the `role:` tokens of a `task_merged`
+(`cards.done_role_tokens`), the roles `events._merge_wakes` wakes, the
+testers in a `task_reported`'s audience, and the authorities a merge narrows
+to one reviewer (`review_wake.NARROWED_AUTHORITIES`). `holder` is not in the
+table, and `admin` names no role: each reader keeps its own check for them
+(the holding instance; `tasks:admin`, `trust:admin` or `in_admin_team`).
+
+**Reason:** the same rule stood in seven places, each in a shape of its own, and they
+had already drifted apart in what they spelled out (one scope here, two there).
+A new authority value, or a change to which role signs, had to be made in
+every place. With one table it is made once, and pin tests hold each reader's
+outcome.
+
+**Rejected alternatives:**
+- One table that also covers `holder` and `admin`: the admins are checked
+  three different ways at the readers, by a scope, an audience token and the
+  admin team, and the holder by its instance. A table entry for them would
+  only move those differences into special cases inside the helpers.
+- Keeping the per-module tables and adding a test that they agree: it leaves
+  the seven places to edit, and a test only for the cases it lists.
+
+## `GET …/roles` reads what a trust adds from the grants, and a project role shows its base's scopes
+
+**Id:** 8a076c95-4723-4344-93c3-3d1cc5f72ddc
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-dt17w52jpepm (the maintainer's decision of 2026-12-22, option A); `scopes.trust_adds`, `hub/tests/test_project_roles.py` (the scope table test)
+**Revisit when:** a trust other than `owner` and `admin` adds scopes, an agent may hold trust `owner`, a proxy may hold a trust other than `admin`, or a project role gets scopes beyond its base's
+**See:** https://github.com/oliver-zehentleitner/maity — 1d1db73e-9211-4956-bb7d-ea2308bf4e9e — as of 2026-12-23
+
+`trusts` in `GET …/roles` is computed by `scopes.trust_adds` from the
+functions every call is checked with: what `scopes_for` grants a human with
+the trust beyond the role's own scopes, the same for an agent as
+`listed_scopes` shows it (a scope it is listed with but not granted is
+`limited`, the ᵃ of §2.3), and what `scopes_for` gives a proxy. A trust
+that adds nothing is left out, so `member` and `guest` are not listed
+without a list saying so. Whether an agent may hold the trust is
+`scopes.HUMAN_TRUSTS`, which the membership check (`humans_only`) now reads
+too, so `agent` is `null` for `owner` from the same fact that refuses it.
+Likewise, which trust a proxy may hold is `scopes.PROXY_TRUSTS` (`admin`),
+which the invitation and the membership check (`proxy_needs_admin`) read
+(superseded for invitations by 1d1db73e-9211-4956-bb7d-ea2308bf4e9e as of
+2026-12-22: an invitation no longer names the role `proxy` at all, and is
+refused with `proxy_is_for_agents` before any trust is read; the membership
+check still reads it), so `proxy_adds` is `null` for `owner` from the same fact that refuses a proxy at
+any other trust: the first answer computed the relay grant for every trust
+and offered a proxy with trust `owner`, which no membership can be, the
+review of round 1. A test parses the contract's scope table, trust table and
+the role table's `proxy` row and compares them with the route's answer, so
+a drift on either side fails. A project role in
+`custom` gets no `scopes`: it holds exactly its base's, which `builtin`
+lists, and the CLI shows them from there.
+
+**Reason:** the card asked for one source and no second copy. `GOVERNANCE`
+alone would not say that an agent with trust `admin` holds no human-only
+scope and `members:admin` only within ᵃ, or that a proxy gets only
+`requests:answer`; the field feedback that started the card was exactly an
+admin agent's rights. Deriving from the grant functions shows those cases as
+the hub applies them.
+
+**Rejected alternatives:**
+- `trust_adds: {owner: [...], admin: [...]}` with `GOVERNANCE` as the list:
+  shorter, but it tells an admin agent it holds `project:admin`, which it
+  does not.
+- Per-trust `human_only` and `agent_limited` lists, computed for `owner` too:
+  the hub would describe an owner agent, which no membership can be, with
+  limits the contract never names for `owner`.
+- `scopes` on each `custom` entry: the `PUT` answer and the `policy_changed`
+  payload share that shape, and a second copy of the base's list adds
+  nothing the `base` field does not already say.

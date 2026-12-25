@@ -30,18 +30,6 @@ window.Maity = window.Maity || {};
     return Object.hasOwn(REFUSALS, err.code) ? { message: REFUSALS[err.code]() } : err;
   }
 
-  // The file as the hub names it (§2.9), saved through a link the page clicks.
-  function save(name, text, type) {
-    const url = URL.createObjectURL(new Blob([text], { type: type || "application/json" }));
-    // A blob: address is this page's own and made just above; h() rightly takes no such href.
-    const a = h("a", { download: name });
-    a.setAttribute("href", url);
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
   function exportPart(ctx, ask) {
     const status = M.statusLine();
     const go = h("button", { type: "button" }, M.t("data.export.button"));
@@ -51,7 +39,7 @@ window.Maity = window.Maity || {};
       try {
         const doc = await M.stepUp.run(() => M.api.get("/me/export"), ask, M.t("data.export.step_up"));
         const day = String(doc.exported_at || new Date().toISOString()).slice(0, 10);
-        M.yourData.save("maity-export-" + ctx.me.handle + "-" + day + ".json", JSON.stringify(doc, null, 2));
+        M.dom.saveFile("maity-export-" + ctx.me.handle + "-" + day + ".json", JSON.stringify(doc, null, 2));
         status.ok(M.t("data.export.saved"));
       } catch (err) {
         if (err.code === "cancelled") status.done();
@@ -88,38 +76,25 @@ window.Maity = window.Maity || {};
         h("p", { class: "flag", role: "status" }, M.t("data.delete.pending", { requested: formatTime(pending.requested_at), expires: formatTime(pending.expires_at) })),
         withdraw, status.el);
     }
-    const id = "delete-account-confirm";
-    const typed = h("input", { id, autocomplete: "off", spellcheck: "false", placeholder: "@" + ctx.me.handle });
-    const go = h("button", { type: "submit", class: "danger" }, M.t("data.delete.button"));
     // One request at a time, for the handle as typed now: the field is locked
     // while it runs (a password or code asked meanwhile included).
-    let busy = false;
-    const confirmed = () => typed.value.trim().replace(/^@/, "") === ctx.me.handle;
-    const settle = () => { go.disabled = busy || !confirmed(); };
-    settle();
-    typed.addEventListener("input", settle);
-    const form = h("form", {
-      class: "account-delete inline-form",
-      onsubmit: async (e) => {
-        e.preventDefault();
-        if (busy || !confirmed()) return;
-        busy = true;
-        typed.disabled = true;
-        settle();
-        status.busy(M.t("data.delete.asking"));
-        try {
-          const answer = await M.stepUp.run(() => M.api.post("/me/deletion", { confirm: ctx.me.handle }), ask, M.t("data.delete.step_up"));
-          ctx.deletion = (answer && answer.deletion) || null;
-          redraw(M.t("data.delete.mailed"));
-        } catch (err) {
-          busy = false;
-          typed.disabled = false;
-          settle();
-          if (err.code === "cancelled") status.done();
-          else status.fail(M.t("data.delete.not_asked"), said(err, true));
-        }
+    const form = M.dom.typedConfirm({
+      id: "delete-account-confirm",
+      className: "account-delete inline-form",
+      handle: ctx.me.handle,
+      label: M.t("data.delete.confirm", { handle: "@" + ctx.me.handle }),
+      button: M.t("data.delete.button"),
+      busy: M.t("data.delete.asking"),
+      run: async () => {
+        const answer = await M.stepUp.run(() => M.api.post("/me/deletion", { confirm: ctx.me.handle }), ask, M.t("data.delete.step_up"));
+        ctx.deletion = (answer && answer.deletion) || null;
+        redraw(M.t("data.delete.mailed"));
       },
-    }, h("label", { for: id }, M.t("data.delete.confirm", { handle: "@" + ctx.me.handle })), typed, go, status.el);
+      onError: (err, line) => {
+        if (err.code === "cancelled") line.done();
+        else line.fail(M.t("data.delete.not_asked"), said(err, true));
+      },
+    });
     return h("div", { class: "data-deletion" },
       h("h4", null, M.t("data.delete.title")),
       h("p", { class: "hint" }, M.t("data.delete.hint")),
@@ -146,5 +121,5 @@ window.Maity = window.Maity || {};
     return { el: h("section", { class: "your-data", "aria-labelledby": "your-data-heading" }, heading, note, ask, body), heading };
   }
 
-  M.yourData = { section, save };
+  M.yourData = { section };
 })(window.Maity);

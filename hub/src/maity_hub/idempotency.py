@@ -34,9 +34,6 @@ log = logging.getLogger(__name__)
 
 HEADER = "idempotency-key"
 RETENTION = timedelta(hours=24)
-# A repeat of these is harmless by itself (§1.5).
-EXEMPT_PREFIXES = ("/api/v1/join/", "/api/v1/auth/")
-EXEMPT_PATHS = ("/api/v1/me/resume",)
 
 # loader(conn, id, request) -> the resource as GET returns it; the request gives a loader
 # what its view needs from the app (settings, the forge reader)
@@ -146,13 +143,11 @@ class Outcome:
 
 
 def key_for(request: Request, caller: Caller) -> str | None:
-    """The request's key; required on an agent's or a runner's POST and PATCH outside
-    the exemptions."""
+    """The request's key; required on an agent's or a runner's POST and PATCH. A route
+    exempt by §1.5 (`POST /join/{token}`, `POST /me/resume`, `POST /auth/*`, the runner's
+    reports) is exempt by not going through `run` or `replay_first`: nothing here lists it."""
     key = request.headers.get(HEADER)
-    path = request.url.path
-    exempt = path in EXEMPT_PATHS or path.startswith(EXEMPT_PREFIXES)
     required = caller.kind in ("agent", "runner") and request.method in ("POST", "PATCH")
-    required = required and not exempt
     if key is None:
         if required:
             raise invalid({"Idempotency-Key": "required"}, "Idempotency-Key is required")

@@ -18,12 +18,16 @@ from typing import Any
 from sqlalchemy import Connection, Engine, func, insert, select, update
 
 from maity_hub import (
+    agent_owners,
     attachment_store,
     clock,
     events,
+    handles,
     jcs,
     moderation,
     namespace,
+    principal_locks,
+    public_note,
     public_people,
     public_projects,
     worker_runs,
@@ -33,11 +37,12 @@ from maity_hub.access import Membership, membership, reads_from_outside
 from maity_hub.admin import instance_admin_id
 from maity_hub.auth.caller import Caller
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.forge import Forge
 from maity_hub.ids import new_id
+from maity_hub.principals import handles_of, principal_id
 from maity_hub.text_language import text_language
-from maity_hub.views import handles_of, principal_id, ts
 
 TYPES = ("profile", "project", "message", "card")
 REASONS = ("spam", "abuse", "illegal", "prompt_injection", "impersonation", "other")
@@ -53,24 +58,18 @@ log = logging.getLogger(__name__)
 
 
 def account_of(conn: Connection, caller: Caller) -> str:
-    """The reporting account: a human itself, an agent's owner (§16.8 "per account")."""
+    """The reporting account: a human itself, an agent's owner (§16.8 "per account"). Strict:
+    an agent whose profile is unknown raises, never a report against no account."""
     if caller.kind != "agent":
         return str(caller.human_id)
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == caller.principal_id)
-    ).scalar_one()
-    return owner
+    return agent_owners.require_owner(conn, caller.principal_id)
 
 
 # --- the target, as the reporter can read it ------------------------------------------------
 
 
-def _handle(conn: Connection, principal: str | None) -> str | None:
-    return None if principal is None else handles_of(conn, [principal]).get(principal)
-
-
 def _author(conn: Connection, principal: str | None) -> dict[str, Any]:
-    return {"id": principal, "handle": _handle(conn, principal)}
+    return {"id": principal, "handle": handles.of(conn, principal) if principal else None}
 
 
 def _member(conn: Connection, caller: Caller, project: str | None) -> Membership:
@@ -266,16 +265,32 @@ def _agent_by_name(conn: Connection, name: str) -> tuple[Any, str]:
     return row, owner
 
 
-def _agent_shot(conn: Connection, row: Any) -> dict[str, Any]:
+def _agent_shot(conn: Connection, row: Any, caller: Caller, pages: bool) -> dict[str, Any]:
     return {
         "type": "profile",
         "id": row.id,
         "kind": "agent",
         "handle": row.handle,
         "display_name": row.display_name,
+        "public_note": _note_read(conn, row, caller, pages),
         "owner": _author(conn, row.owner_id),
         "author": _author(conn, row.id),
     }
+
+
+def _note_read(conn: Connection, row: Any, caller: Caller, pages: bool) -> str | None:
+    """The agent's public note as the reporter could read it (§16.8, §6.3): the stored text
+    for the two who read it whatever the switch, its owner and the agent itself; for anyone
+    else the note the agent's page shows as it is stored now (`data.note`, null while hidden),
+    since no member view carries the note."""
+    own = caller.kind == "human" and row.owner_id == caller.human_id
+    if own or row.id == caller.principal_id:
+        stored = public_note.row_of(conn, row.id)
+        return None if stored is None else str(stored.text)
+    owner = conn.execute(select(t.human.c.handle).where(t.human.c.id == row.owner_id)).scalar()
+    page = _page(conn, pages, f"/{owner}/agents/{row.handle}", "agent")
+    note = ((page.data or {}) if page is not None else {}).get("note")
+    return note if isinstance(note, str) else None
 
 
 def _human_shot(conn: Connection, human: Any) -> dict[str, Any]:
@@ -296,7 +311,9 @@ def _reads_member(conn: Connection, caller: Caller, row: Any) -> bool:
     return own or row.id == caller.principal_id or _shares_a_project(conn, caller, row.id)
 
 
-def _profile_by_id(conn: Connection, caller: Caller, profile_id: str) -> dict[str, Any] | None:
+def _profile_by_id(
+    conn: Connection, caller: Caller, profile_id: str, pages: bool
+) -> dict[str, Any] | None:
     """A profile named by its account or profile id, for a caller who reads it inside a
     membership; None otherwise, so a public handle that happens to look like an id is still
     looked up as a handle (§16.8)."""
@@ -306,7 +323,9 @@ def _profile_by_id(conn: Connection, caller: Caller, profile_id: str) -> dict[st
                 t.agent_profile.c.id == profile_id, t.agent_profile.c.deleted_at.is_(None)
             )
         ).first()
-        return _agent_shot(conn, row) if row and _reads_member(conn, caller, row) else None
+        if row is None or not _reads_member(conn, caller, row):
+            return None
+        return _agent_shot(conn, row, caller, pages)
     if profile_id.startswith("hum-"):
         human = conn.execute(
             select(t.human).where(t.human.c.id == profile_id, t.human.c.deleted_at.is_(None))
@@ -325,10 +344,10 @@ def _profile(
         row, owner = _agent_by_name(conn, profile_id)
         if not (_reads_member(conn, caller, row) or _agent_shown(conn, pages, row, owner)):
             raise not_found()
-        return _agent_shot(conn, row)
+        return _agent_shot(conn, row, caller, pages)
     # A member's read by id comes first, so a `project` beside an id is not taken for the
     # handle form; an id that reads nothing falls through to the public names.
-    by_id = _profile_by_id(conn, caller, profile_id)
+    by_id = _profile_by_id(conn, caller, profile_id, pages)
     if by_id is not None:
         return by_id
     if project is not None:  # the bare handle a served project page shows, with its name
@@ -337,7 +356,7 @@ def _profile(
         agent_id, project_id = _on_project_page(conn, pages, profile_id, project)
         row = conn.execute(select(t.agent_profile).where(t.agent_profile.c.id == agent_id)).one()
         # The project it was reported from, so the reporter's list names it the same way.
-        return {**_agent_shot(conn, row), "project": project_id}
+        return {**_agent_shot(conn, row, caller, pages), "project": project_id}
     # A person's current handle, as their page shows it at `/{handle}`.
     human = conn.execute(
         select(t.human).where(t.human.c.handle == profile_id, t.human.c.deleted_at.is_(None))
@@ -490,7 +509,7 @@ def target(
 def _limit(conn: Connection, account: str, kind: str, target_id: str, now: datetime) -> None:
     """20 per account per 24 hours, 3 per target per account (§16.8), counted from the
     stored reports under the account's row lock, so two at once cannot both pass."""
-    conn.execute(select(t.human.c.id).where(t.human.c.id == account).with_for_update())
+    principal_locks.lock_human(conn, account)
     r = t.abuse_report.c
     recent = (
         conn.execute(

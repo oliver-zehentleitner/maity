@@ -257,7 +257,7 @@ job's `make smoke` also runs `tools/run_slot.sh` (web/Makefile's `SLOT`), which 
 
 Three hub test files (`test_contract_routes.py`, `test_guide.py`, `test_paths.py`) read `docs/api.md`, but the `hub` part of the `changes` job
 did not list it, so a pull request that changed only the contract got a green `ci-ok` and main went red after the merge. A new
-part `contract` (`docs/api.md` and `hub/*`; since 2026-11-16 also `cli/src/maity/runner/capabilities.py`, below) starts the job `hub-contract`: `make install` and every test file that builds
+part `contract` (`docs/api.md` and `hub/*`; since 2026-11-16 also `cli/runner/src/maity_runner/capabilities.py`, below) starts the job `hub-contract`: `make install` and every test file that builds
 the path `"docs" / "api.md"` (found by `grep` in the job, not listed; today `test_contract_routes`, `test_guide` and
 `test_paths`) on SQLite, a few minutes. It is in `ci-ok`. A change under `hub/` starts it too, beside the hub jobs that run the same files: it answers in a few minutes, while the database
 jobs take about an hour, and the coordinator asked for the filter `contract:docs/api.md` and `contract:hub/*` (the third pattern came with the review of #1872, below); a push to main and a change
@@ -268,8 +268,8 @@ to the workflow start it like every other part.
 one of them starts neither the hub jobs nor this one. Not solved here; its own task.
 
 **One file of the gap now starts the job (2026-11-16, tsk-ag8rgjnzt0kg):** `hub/tests/test_runner_confinement.py` checks the
-hub's confinements against the CLI's `cli/src/maity/runner/capabilities.py` and builds the path `"docs" / "api.md"`, so
-`hub-contract` runs it. The `contract` part also lists `cli/src/maity/runner/capabilities.py`: a pull request that
+hub's confinements against the CLI's `cli/runner/src/maity_runner/capabilities.py` and builds the path `"docs" / "api.md"`, so
+`hub-contract` runs it. The `contract` part also lists `cli/runner/src/maity_runner/capabilities.py`: a pull request that
 changes only that file would otherwise leave a confinement the hub refuses unseen until main (the finding H1 of review A783
 of #1872). Only this file, because the job runs it already; the other files of the gap stay open.
 
@@ -1880,7 +1880,7 @@ clock stays as the fallback for quiet days. "Automatic run" below means the cloc
 
 **What keeps it from rotting:** a red run opens one issue labelled `ci-red` that names the commit range since the last
 green run, and later red runs comment on it, so the change that broke it is found within the hour; a green automatic run
-closes it, but only when the green commit contains every commit the issue names as red (a hand run on a newer commit may have opened it). The next hour always runs again after a run that did not end green or while the issue is open, so a revert
+closes it, but only when the green commit contains every commit the issue names as red (a hand run on a newer commit may have opened it). Since 2026-12-14 (card tsk-vg3v6am802q5) that reads only the body and comments the workflow's own token wrote (from the REST API, by the author's user id 41898282 and type Bot of github-actions[bot], every page of comments), and a red run locks the issue, so accounts outside the repository cannot comment on it while the workflow and collaborators with write access still can (`tools/test_mariadb_workflow.py` holds both). The next hour always runs again after a run that did not end green or while the issue is open, so a revert
 closes the issue and a failure outside the watched files is not skipped over. A deploy or release is not allowed past a red MariaDB: the run is started by hand for that commit
 (Actions, hub-mariadb, Run workflow, with the sha), and its result is read before the deploy; for a release tag the release workflows read it themselves (ea58fdd2-6e3f-45df-ae48-4ce6825cafde).
 
@@ -3640,10 +3640,10 @@ where they end), built and dropped as round 4's option A.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's order on the runner lab card, 2026-11-18 (tsk-sfs7kkrz7tk8, tsk-gw1e87ev707f)
-**Revisit when:** the lab's matrix moves into the runner itself (`maity runner check` reports what this page lists), or CI runs the harnesses on each OS
+**Revisit when:** the lab's matrix moves into the runner itself (`maity-runner check` reports what this page lists), or CI runs the harnesses on each OS
 
 `docs/runners-lab.md` holds where the runner and its harnesses are tested,
-how the test machines are set up, what `maity runner check`'s warnings
+how the test machines are set up, what `maity-runner check`'s warnings
 mean, and the open gaps with their cards. A pull request that changes the
 runner updates that page in the same pull request. Environments are named
 by OS and version only, because the repository is public.
@@ -3656,7 +3656,7 @@ fix depends on.
 **Rejected alternatives:**
 - The card notes alone: they do not reach readers of the repository and
   go stale without anyone noticing.
-- The matrix inside `maity runner check`: it can only report the host it
+- The matrix inside `maity-runner check`: it can only report the host it
   runs on, not what was seen on another OS or harness; it is the long-term
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that
@@ -3755,3 +3755,282 @@ does not.
 another 8-bit encoding is read as UTF-8, so an invisible character written in that
 encoding's own bytes is not seen; an allowlisted file may hold more of its listed
 characters.
+
+## Dependabot updates the pinned actions once a month in one grouped pull request; the pip locks stay with pip-audit
+
+**Id:** 21b58c4f-fa1b-4404-96d3-3beb79071086
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the team lead's chosen variant for card tsk-vg3v6am802q5, point 3, 2026-12-14; the reviews of #2702 and the lead's decisions on them, 2026-12-14 (GitHub's list of dependency graph ecosystems: GitHub Actions alerts only for actions referenced by a semantic version; the pip entry dropped; the keep-the-why action ignored); `.github/dependabot.yml`, `.github/workflows/audit.yml`, `tools/ktw_pin.py`
+**Revisit when:** the grouped action pull request sits unreviewed past the next month, the locks move to a format Dependabot reads, GitHub starts raising alerts for actions pinned by commit SHA, or the follow-up advisory check for the pins (card tsk-byjeqf2fk29v) lands
+
+`.github/dependabot.yml` has one entry. `github-actions` on `/` (which reads
+`.github/workflows/`) runs monthly, with every update in one group and at most one
+pull request open. It ignores `oliver-zehentleitner/keep-the-why`: ktw-lint.yml
+pins that linter action to a `lint-v<schema>` tag, and `tools/ktw_pin.py`, run in
+ci.yml's changelog job, holds the tag to `.keep-the-why`'s `context-schema`. A
+bump of it inside the group would fail that check and so ci-ok for the whole
+group. It stays a manual bump made together with the schema. There is no `pip`
+entry. The hashed locks in `hub/`, `cli/`, `tools/` and `web/requirements/` are
+covered by the `pip-audit` job in `.github/workflows/audit.yml`. That job runs
+on every pull request, on every push to main and daily, over every lock.
+
+**Reason:** the card asks for advisories against the pinned actions and the
+locked packages to show up. For the actions, GitHub raises advisory alerts only
+when an action is referenced by a semantic version, and every action here is
+pinned by commit SHA. So the monthly grouped update is the way a fixed release
+reaches the pins, and the lead accepts that narrower coverage for now. The cost
+to keep down is review time, because every pull request needs approvals on its
+exact head; one grouped action pull request a month adds one item to the queue.
+For the locks, pip-audit already reports advisories, and a pip entry would add
+nothing that works (below).
+
+**Rejected alternatives** (the first two inferred, none written on the card):
+- A pull request per action, or weekly: more pull requests in the queue for the
+  same updates.
+- pip version updates on: a pull request per locked package, each one also
+  needing the lock checks' `make lock` agreement.
+- A pip entry with security updates only (`open-pull-requests-limit: 0`), the
+  first version of #2702. Dropped after its review. Dependabot's pip support
+  would not recognise these locks: their names carry no "requirements", several
+  have no `.in` file beside them because they are compiled from the
+  `pyproject.toml` one directory up, and `hub/requirements/runtime.txt` would be
+  read as a Python-version file. The dependency graph does not parse these
+  names either, so the repository's security updates would not cover the locks.
+  Any pip pull request from Dependabot would also fail the lock checks:
+  `tools/lock_check.py` recompiles with uv, hashes and constraints.
+
+**Known gap:** no advisory alert fires for an action pinned by SHA. The monthly
+update is a chance for a fixed release to reach the pins, not a deadline: an open
+update pull request, CI or the review can hold it back longer. Nothing points out
+the advisory itself. An advisory check for the pins is a follow-up, card
+tsk-byjeqf2fk29v; it is the entry below.
+
+**Known gap:** `/` does not read the composite actions in `.github/actions/`. They
+use no outside action today. Once one does, the entry's `directory:` becomes
+`directories:` listing `/` and `/.github/actions/*`.
+
+## The pinned actions are checked against the advisory database by a check of our own; a pull request fails only on pins its tree adds, the daily run reports to one locked issue
+
+**Id:** 7370c5c8-313d-41f7-987b-076a1833891e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-byjeqf2fk29v and the design the team lead approved for it, 2026-12-14; the implementer's choices where the card left them open (the base, how the report reaches the issue job, a push to main); the reviews of #2708, rounds 1 and 2, and the lead's change to comparing trees in round 2, 2026-12-14; `tools/action_advisories.py`, `tools/test_action_advisories.py`, `tools/test_action_advisories_workflow.py`, `.github/workflows/audit.yml`
+**Revisit when:** GitHub raises advisory alerts for actions pinned by SHA, the advisory API changes its `affects` or range format, the daily issue fills with findings nobody acts on, or pull requests are held by a finding on a pin they did not add (a copy of a line already there counts as added)
+**See:** process.md#dependabot-updates-the-pinned-actions-once-a-month-in-one-grouped-pull-request-the-pip-locks-stay-with-pip-audit — 21b58c4f-fa1b-4404-96d3-3beb79071086 — as of 2026-12-14
+
+`tools/action_advisories.py` (standard library only) reads every
+`uses: owner/repo[/path]@<sha> # <tag>` in `.github/workflows/` and
+`.github/actions/*/action.yml`, local actions and `docker://` left out. A ref that
+is not 40 hex digits, or a pin without a tag in its comment, is a finding. The
+tag must point at the pinned commit (`git/matching-refs`, the exact ref, an
+annotated tag peeled through `git/tags`). The advisories of ecosystem `actions`
+for `owner/repo` are those GitHub says affect `owner/repo@<version>` joined with
+those whose `vulnerable_version_range` holds the version by a comparator in the
+tool (pre-releases by semver precedence); a range it cannot read counts as
+affecting. An action in a subdirectory is also asked for by its full name. Any
+HTTP, rate-limit, network or answer-shape error is "the check could not run",
+exit 2, never clean. A redirect is followed only within `api.github.com`,
+because urllib would carry the token's header to any host. Exit 0 clean, 1
+findings (with `--changed-from`: on a touched pin), 3 findings on untouched pins
+only.
+
+With `--changed-from REV` the tool reads the files from git's trees of HEAD and
+REV: names from `git ls-tree -r -z`, contents from `git cat-file --batch`, as
+bytes. A pin is touched when it is not present in the base tree, counted by its
+identity (path, action, ref and comment tag): HEAD holding more pins of an
+identity than REV makes every pin of that identity touched. So a new or changed
+pin, a second copy of an existing line, and every pin of a renamed or new file are
+touched. A pin whose line only moved is not. Every file, from git or from the work
+tree, is decoded as UTF-8 (surrogateescape, as Python names files) and split on
+LF only, with one CR before it dropped, so line numbers are git's (CRLF works).
+
+A line holding any other break (a lone CR, U+0085, U+2028, U+2029) is a finding
+of its own, once per line: a YAML reader may see lines there that git does not
+count, and no real workflow needs one. Its identity is (file, "(line break)", a
+hash of the line's text). A pull request that adds or changes such a line is
+held, and one that only moves it gets a warning, by the same counted rule. The
+`uses:` in each part of such a line are still read, each keyed by its segment
+index, so the count goes by (file, line, segment): two references on one line
+never stand for one. The first tree version keyed by (file, line), and the later
+of two references on one line overwrote the earlier; the third review round
+found an added vulnerable pin, a copy, and an unpinned reference hidden that
+way.
+
+A symbolic link at `.github`, `.github/workflows`, `.github/actions`, an action's
+directory, or a wanted file is a finding in both modes, and nothing behind it is
+read. git's tree holds a link as a link and the work tree follows it, so the two
+modes would otherwise read different files. A `uses:` whose subpath is not
+printable ASCII is a "not an owner/repo@ref reference" finding. Any exception
+other than "could not run" ends in exit 1 with a report saying so: exit 2 would
+only warn on a pull request.
+
+audit.yml has two jobs for it. `action-advisories` runs on every pull request,
+push to main, the daily clock and a start by hand, with `contents: read` only. A
+pull request passes `--changed-from HEAD^1`: the checkout is its merge commit,
+fetched two deep, and its first parent is the base as it is now. It fails on
+exit 1 and warns on 2 and 3. A push, or a start by hand off main, fails on
+anything but 0. The exit code and the report go out as job outputs.
+`action-advisories-report`, with `issues: write` and `actions: read` (for its own
+run's start time, below) and nothing else, runs on the clock or a
+start by hand on main, after the check whatever its result. On those runs the
+check job ends green whatever its exit code: GitHub hands no later job the
+outputs of a job that failed, so a red check job would leave the report job
+without the status or the report. The report job finds the open issue labelled
+`action-advisory` through the REST API, keeping only issues by user id 41898282
+of type Bot, as hub-mariadb.yml's report reads ci-red. Red (findings, could not
+run, or the check job ended without a result, each said in the text) opens or
+comments on that issue, locks it, and then fails the job, so the run is red.
+Green closes the issue with a comment and locks it. The report job is in a
+concurrency group of its own (`action-advisory-issue`, not cancelled in
+progress), so two runs never read and write the issue at once: without it, two
+that both read "no open issue" would open two, and a close could land between
+another run's read and its comment. The report put in the issue
+is cut at 60,000 characters (GitHub's limit is 65,536); the run's log has all of
+it.
+
+The group serialises the report jobs in the order their checks finish, not the
+order of their runs. So an older run (a slow start by hand, say) can report after
+a newer one, and would close or overwrite the newer run's state with a stale
+result. Every body and comment the job writes therefore starts with a marker line,
+`<!-- action-advisory-run: <run_started_at> <run_id> -->`. `run_started_at` is
+read from the REST run object (`actions/runs/<id>`, hence `actions: read`); no
+context value holds it. The job reads the open issue's body and the workflow's
+own comments (user 41898282 of type Bot, every page). A marker counts only on a
+text's first line, one CR dropped (a web edit sends CRLF), and only with a
+strict UTC time. When the newest marker sorts after its own (by start time, then
+run id), the run is superseded. It neither closes nor comments its report, and
+adds only a comment naming itself and the newer run, then locks. A red run with
+no open issue looks the same way at the newest closed bot issue by creation, so
+that a person's comment on an older closed issue does not move it ahead. If a
+newer green closed that issue, the superseded note goes on it and it stays
+closed; nothing is reopened or created. The note goes there and not nowhere, so
+the record of why this run's red changed nothing sits with the result that
+stands. The run keeps its own red or green either way. A review of #2708 found
+the first order bug: run 102 red opened the issue, then run 101 green closed it.
+
+Every read a write depends on comes first, each into a variable of its own with
+its exit status checked, under `set -euo pipefail`: this run's start time, the
+open issues, the closed ones, the issue's body, and its comments (every page). A
+read that fails ends the job red before any write, with an `::error::` line
+naming it. The version before read the body and comments in one group ending in
+a `printf` and called it inside an `if`, where errexit does not apply. So a 502
+on either read left the run taking itself for the newest, and an older green
+closed a newer red issue. The fifth review round of #2708 showed it with the
+stand-in gh.
+
+The first version let the check job fail on a red daily run; its outputs were
+then empty and every red issue would have said "ended without a result",
+without the findings. A review of #2708 found it, and a test now runs both jobs
+with a failed job's outputs dropped.
+
+**Reason:** GitHub raises no advisory alert for an action pinned by SHA, and the
+monthly Dependabot update is no deadline (the entry above). A pull request is
+held only for what it changes. An advisory published for a pin it does not touch,
+or the API being down, is not its fault and would hold every pull request at
+once. So those warn there and go to the daily issue. The issue is locked and read
+by author id and type for the reasons the ci-red issue is: accounts outside the
+repository cannot write there, and nobody else's issue with the label is taken
+for the workflow's.
+
+**Rejected alternatives:**
+- The pull request's `base.sha` as the base, which the card named: on the merge
+  commit it also counts every pin main changed after the branch point as touched,
+  and `base.sha` is not in a two-deep clone. HEAD^1 is main as the pull request
+  merges into it, as ci.yml's invisible-unicode job diffs.
+- Parsing `git diff --unified=0` for the changed lines, the first version. The
+  review found two ways past it, each leaving a touched pin untouched and the pull
+  request green. First, git quotes a name holding a `"` or `\` and still ends its
+  `+++ ` line with a tab, so the parser lost the file. Second, git counts lines on
+  LF only, while Python's text mode and `splitlines()` also break on a lone CR and
+  other characters, which shifted the parser's line numbers past git's. An earlier
+  round had already found an added line starting with `++ ` read as a file header.
+  Each fix left the next mismatch of quoting, tabs or line ends. Comparing the
+  pins of the two trees reads no diff format at all.
+- The report as an artifact, or the tool run again in the report job: an
+  artifact needs an upload and a download action more; a second run doubles the
+  calls and can disagree with the first. A job output holds the few kilobytes.
+- Writing the issue from the check job: it would hold `issues: write` while it
+  runs the repository's code.
+- Only `affects`, or only the range check here: the card asks for both. The union
+  keeps an advisory either one finds.
+- A third-party scanning action: outside code in a job that reads every pull
+  request, and one more pin to check.
+- Advisory text (summaries) in the report: free text from outside would go into
+  the issue, mentions included. The report gives the GHSA id, link, severity,
+  range and first patched version, every value from outside in a code span.
+
+**Known gap:** the version comes from the comment. When pin and comment disagree,
+that is a finding of its own, but the advisories are checked for the comment's
+version. A tag that starts with a version is read whole (`v2.0.0-1` gives
+2.0.0-1). Only a tag that does not, such as keep-the-why's `lint-v<schema>.<n>`,
+is read as its numbers after the last `-v`, which an advisory may not use. A tag
+with neither form (`pkg-1.0.0-1`) is a finding, not a guess.
+
+**Known gap:** a push to main runs the check strictly but writes no issue; its
+red shows in the run list only until the next daily run reports it.
+
+**Known gap:** GitHub keeps one waiting job per concurrency group, so when three
+runs reach the report job together, the middle one's report is dropped. The
+waiting job a later one displaces need not be the older run, since the queue
+follows the checks' finish. When the newer of the two is dropped, the older one
+writes its result, and the next run's report corrects it.
+
+**Known gap:** a re-run starts again with a new `run_started_at` under the same
+run id, so it counts as newer than runs that started before it. "Re-run all
+jobs" runs the check again too, so that is right. "Re-run failed jobs" after a
+red run re-runs only the report job, which failed on purpose; the check job
+passed. That attempt has a new `run_started_at` but attempt 1's check outputs,
+so it can supersede a run that started in between with older findings. The next
+run's report corrects it. The marker on someone else's issue with the label does
+not count, nor does one below a bot text's first line.
+
+**Known gap:** a red daily run shows as a failed `action-advisories-report`, not
+a failed check job. The check job's log and summary are still where the findings
+are.
+
+**Known gap:** the `uses:` reader is line-based. A `uses` in a flow mapping
+(`{uses: ...}`) or a `uses:` line inside a block scalar is misread. A test holds
+the pins to the strict YAML reader's, for the files that reader parses.
+
+**Known gap:** without a token, 60 requests an hour; a run makes about 50.
+
+**Known gap:** a pull request that adds a copy of a vulnerable pin is held for
+every copy of it, the old ones included, since the copies cannot be told apart.
+
+## Changes under `.github/` and `deploy/` need the owner's review through CODEOWNERS; the rest of the repository has no code owner
+
+**Id:** c10fc15f-9f4a-42e2-ac00-a40df74ba0c5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-vg3v6am802q5 and the owner's decision, 2026-12-14; `.github/CODEOWNERS`
+**Revisit when:** "Require review from Code Owners" is switched on or off in main's branch protection, the owner's review holds pull requests up for long, workflows or deploy files move out of `.github/` or `deploy/`, or another path comes to run with the repository's secrets or write permissions
+**See:** process.md#dependabot-updates-the-pinned-actions-once-a-month-in-one-grouped-pull-request-the-pip-locks-stay-with-pip-audit — 21b58c4f-fa1b-4404-96d3-3beb79071086 — as of 2026-12-14
+
+`.github/CODEOWNERS` names the owner's GitHub account as code owner of two
+paths only: `/.github/` (the workflows, the composite actions,
+`dependabot.yml` and the CODEOWNERS file itself) and `/deploy/`. A pull
+request that touches either one requests the owner's review. Every other path has no
+code owner and keeps the agents' normal review flow (the entry on approvals
+from agents of two vendors).
+
+**Reason:** the workflows and the deploy files run with the repository's
+secrets and write permissions; a change there reaches further than a change
+to the code the workflows test. Everything else stays with the agents' reviews,
+so the owner is not on the path of every pull request.
+
+**Rejected alternatives:**
+- CODEOWNERS for the whole repository: every pull request would wait on one
+  person.
+- No CODEOWNERS: a workflow or deploy change would need only the usual reviews,
+  like any other change.
+
+**Known gap:** the file alone only requests the review. A pull request waits
+for the owner's approval only once "Require review from Code Owners" is on in
+main's branch protection. That switch is the owner's, is set in the
+repository's settings and not in this repository's files; until it is on,
+the agents' approvals and `ci-ok` are enough to merge a change under
+`.github/` or `deploy/`.

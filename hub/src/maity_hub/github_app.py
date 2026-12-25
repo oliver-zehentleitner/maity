@@ -19,13 +19,12 @@ import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from maity_hub import b64url, forge
+from maity_hub import b64url, clock, forge
 
 SETTINGS = (
     "MAITY_FORGE_GITHUB_APP_ID",
@@ -151,7 +150,9 @@ class GitHubApp:
             "/login/oauth/access_token",
             host=OAUTH_HOST,
             authorization=None,
-            source=None,  # no read of the API: no budget of one (`forge.request`)
+            # No read of the API, but a call of the App's client all the same: a budget of
+            # its own, which a refusal naming a wait holds as any other source's.
+            source=forge.oauth_source_of(self.client_id),
             data=body,
             accept="application/json",
         )
@@ -210,11 +211,17 @@ class GitHubApp:
         removed is `InstallationGoneError`. `keep=False` mints one that is neither taken from
         nor put into the held tokens: the owner check of a link that serves nothing uses it for
         its own reads alone (§11.4)."""
-        if keep:
-            with _tokens_lock:
-                held = _tokens.get((self.app_id, installation_id))
-                if held is not None and held[1] - time.time() > TOKEN_MARGIN:
-                    return held[0]
+        key = (self.app_id, installation_id)
+        with _tokens_lock:
+            held = _tokens.get(key) if keep else None
+            if held is not None and held[1] - time.time() > TOKEN_MARGIN:
+                return held[0]
+            refused = _refused.get(key)
+            # What a forget during the mint (a relink, a status change) leaves to be kept: the
+            # answer of a mint asked before it is not.
+            generation = _generation(key)
+        if refused is not None and time.monotonic() < refused[0]:
+            raise _replayed(refused[1], refused[2])  # nothing is sent
         try:
             minted = _call(
                 f"/app/installations/{installation_id}/access_tokens",
@@ -224,17 +231,23 @@ class GitHubApp:
             )
         except forge.ForgeUnavailableError as error:
             if error.status == 403 and not error.rate_limited:
+                _refuse(key, generation, "suspended", 403)
                 raise InstallationGoneError("suspended") from None
+            if error.status is not None and not error.rate_limited:
+                _refuse(key, generation, None, error.status)  # a refusal the forge answered
             raise
         if minted is None:
+            _refuse(key, generation, "removed", 404)
             raise InstallationGoneError("removed")
         token = minted.get("token") if isinstance(minted, dict) else None
         expires = _expiry(minted.get("expires_at")) if isinstance(minted, dict) else None
         if not isinstance(token, str) or expires is None:
             raise forge.ForgeUnavailableError("the forge minted no installation token")
-        if keep:
-            with _tokens_lock:
-                _tokens[(self.app_id, installation_id)] = (token, expires)
+        with _tokens_lock:
+            if _generation(key) == generation:
+                _refused.pop(key, None)  # a lapsed refusal: the forge mints again
+                if keep:
+                    _tokens[key] = (token, expires)
         return token
 
     def repositories(self, installation_id: int, limit: int = 100) -> list[str]:
@@ -288,14 +301,94 @@ def is_name(value: Any) -> bool:
     return isinstance(value, str) and value != ""
 
 
-def forget_token(app_id: str, installation_id: int) -> None:
+# (app id, installation id) -> (until, monotonic; the installation's state or None; the status):
+# a mint the forge refused, answered again from here until `until` without a call, so a link
+# whose mint is refused is not minted for on every request. Only an answered refusal is kept,
+# never a spent budget (which the budget holds itself) or no answer at all. A relink and every
+# other forget of the installation's tokens drop it.
+_refused: dict[tuple[str, int], tuple[float, str | None, int]] = {}
+REFUSED_SECONDS = 60.0
+REFUSED_KEPT = 4096
+
+# How often each installation's tokens were forgotten, and an epoch that `forget_all_tokens`
+# and a dropped count raise: a mint keeps its answer only if neither changed while it ran
+# (`_generation`). At most REFUSED_KEPT counts; dropping one raises the epoch, so no mint in
+# flight can take the dropped count's 0 for its own.
+_forgets: dict[tuple[str, int], int] = {}
+_epoch = 0
+
+
+def _generation(key: tuple[str, int]) -> tuple[int, int]:
+    """Under `_tokens_lock`."""
+    return _epoch, _forgets.get(key, 0)
+
+
+def _forgot(key: tuple[str, int]) -> None:
+    """Under `_tokens_lock`: a forget of `key`'s tokens, so a mint in flight keeps nothing."""
+    global _epoch
+    _forgets[key] = _forgets.pop(key, 0) + 1
+    while len(_forgets) > REFUSED_KEPT:
+        _forgets.pop(next(iter(_forgets)))
+        _epoch += 1
+
+
+def _refuse(
+    key: tuple[str, int], generation: tuple[int, int], state: str | None, status: int
+) -> None:
+    """Keep a refused mint, unless the installation's tokens were forgotten since it was
+    asked (`generation`). A key kept already is replaced and moves to the end; only a new key
+    can push one out at REFUSED_KEPT, the lapsed ones first."""
+    now = time.monotonic()
+    with _tokens_lock:
+        if _generation(key) != generation:
+            return  # a relink or a status change came during the mint: it asks again
+        if _refused.pop(key, None) is None and len(_refused) >= REFUSED_KEPT:
+            for old in [k for k, v in _refused.items() if v[0] <= now]:
+                del _refused[old]
+            if len(_refused) >= REFUSED_KEPT:
+                _refused.pop(next(iter(_refused)))
+        _refused[key] = (now + REFUSED_SECONDS, state, status)
+
+
+def _replayed(state: str | None, status: int) -> forge.ForgeUnavailableError:
+    """The refusal a kept mint gives, as the forge gave it."""
+    if state is not None:
+        return InstallationGoneError(state)
+    return forge.ForgeUnavailableError(f"the forge answered {status}", status)
+
+
+def drop_token(app_id: str, installation_id: int) -> None:
+    """The held token only, so the next read mints anew; a refused mint kept for the
+    installation stays (a due retry of a suspended link, which mints only if no refusal is
+    kept)."""
     with _tokens_lock:
         _tokens.pop((app_id, installation_id), None)
 
 
+def forget_token(app_id: str, installation_id: int) -> None:
+    """Everything kept for the installation, the held token and a refused mint, and a mint in
+    flight keeps nothing: a relink, an unlink, a replacement, a change of the link's status."""
+    with _tokens_lock:
+        _tokens.pop((app_id, installation_id), None)
+        _refused.pop((app_id, installation_id), None)
+        _forgot((app_id, installation_id))
+
+
+def forget_refusal(app_id: str, installation_id: int) -> None:
+    """A change of the installation's link's status: a refused mint kept before it, or one in
+    flight, is not answered from any more; a held token stays."""
+    with _tokens_lock:
+        _refused.pop((app_id, installation_id), None)
+        _forgot((app_id, installation_id))
+
+
 def forget_all_tokens() -> None:
+    global _epoch
     with _tokens_lock:
         _tokens.clear()
+        _refused.clear()
+        _forgets.clear()  # the epoch's step keeps every mint in flight from keeping its answer
+        _epoch += 1
 
 
 def parse(env: dict[str, str]) -> GitHubApp | None:
@@ -347,7 +440,7 @@ def _expiry(value: Any) -> float | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        return clock.parse_rfc3339(value).timestamp()
     except ValueError:
         return None
 

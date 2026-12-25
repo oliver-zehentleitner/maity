@@ -7,6 +7,7 @@ host, address, path and headers a read used.
 
 from __future__ import annotations
 
+import gzip
 import io
 import ipaddress
 import json
@@ -16,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from maity_hub import config, forge, gitlab, outbound
+from maity_hub import config, forge, gitlab, outbound, probe
 
 PUBLIC = ipaddress.ip_address("93.184.215.14")
 PRIVATE = ipaddress.ip_address("10.1.2.3")
@@ -595,6 +596,15 @@ def test_merged_requests_fail_closed_on_a_bad_next_page_too(lab: FakeGitLab) -> 
         client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC))
 
 
+@pytest.mark.parametrize("page", [1, 2])
+def test_a_merged_list_gitlab_does_not_give_is_no_answer(lab: FakeGitLab, page: int) -> None:
+    """A 404 on the list, the first page included, is no empty list (the scan would move its
+    cursor past merges it never saw)."""
+    lab.answers += [project(), answer(404)]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC), page)
+
+
 def test_merged_requests_end_on_an_empty_next_page(lab: FakeGitLab) -> None:
     lab.answers += [project(), answer(body=[{"iid": 4}], headers={"X-Next-Page": ""})]
     assert client().merged_requests("main", datetime(2026, 12, 11, tzinfo=UTC)) == (
@@ -611,6 +621,60 @@ def test_merged_requests_ask_for_the_target_since_a_time(lab: FakeGitLab) -> Non
     line = lab.requests()[1]
     assert "state=merged" in line and "target_branch=main" in line
     assert "updated_after=2026-12-11T10%3A00%3A00%2B00%3A00" in line
+    # Newest update first, as GitHub's scan reads: a merge request updated meanwhile moves to
+    # the front and is read twice, never skipped (docs/api.md 17.4).
+    assert "order_by=updated_at" in line and "sort=desc" in line
+
+
+def test_a_merge_requests_diffs_are_read_by_page(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=[{"new_path": "a"}], headers={"X-Next-Page": "2"})]
+    assert client().merge_request_diffs(8) == ([{"new_path": "a"}], 2)
+    assert lab.requests()[1] == (
+        "GET /api/v4/projects/acme%2Ftools%2Fwidget/merge_requests/8/diffs"
+        "?per_page=100&page=1 HTTP/1.1"
+    )
+
+
+def test_diffs_gitlab_does_not_list_are_none_and_a_later_404_no_answer(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(404)]
+    assert client().merge_request_diffs(8) is None
+    lab.answers += [project(), answer(404)]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().merge_request_diffs(8, 2)
+
+
+def test_a_raw_file_is_its_bytes_at_a_commit(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=b"## 6. x\n", headers={"Content-Type": "text/plain"})]
+    assert client().raw_file("docs/api.md", "c" * 40, 100) == b"## 6. x\n"
+    assert lab.requests()[1] == (
+        "GET /api/v4/projects/acme%2Ftools%2Fwidget/repository/files/docs%2Fapi.md/raw"
+        f"?ref={'c' * 40} HTTP/1.1"
+    )
+    assert lab.headers(1)["accept"] == "*/*"
+
+
+def test_a_raw_file_over_the_cap_is_too_large_and_a_missing_one_none(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(body=b"x" * 101)]
+    with pytest.raises(gitlab.FileTooLarge):
+        client().raw_file("docs/api.md", "c" * 40, 100)
+    lab.answers += [project(), answer(body=b"x" * 100)]
+    assert client().raw_file("docs/api.md", "c" * 40, 100) == b"x" * 100
+    lab.answers += [project(), answer(404)]
+    assert client().raw_file("docs/api.md", "c" * 40, 100) is None
+
+
+def test_an_error_page_over_the_cap_is_no_file_too_large(lab: FakeGitLab) -> None:
+    lab.answers += [project(), answer(502, body=b"x" * 101)]
+    with pytest.raises(forge.ForgeUnavailableError):
+        client().raw_file("docs/api.md", "c" * 40, 100)
+
+
+@pytest.mark.parametrize(("path", "ref"), [("", "c" * 40), ("docs/api.md", ""), ("..", "c")])
+def test_a_raw_file_that_cannot_be_named_sends_nothing(
+    lab: FakeGitLab, path: str, ref: str
+) -> None:
+    assert client().raw_file(path, ref, 100) is None
+    assert lab.connected == []
 
 
 # --- the budget (GitLab's RateLimit-* headers) ----------------------------------------------
@@ -744,3 +808,73 @@ def test_the_token_self_read_is_on_the_same_host(lab: FakeGitLab) -> None:
     assert client().token_self() == {"scopes": ["read_api"], "expires_at": "2027-01-01"}
     assert lab.requests() == ["GET /api/v4/personal_access_tokens/self HTTP/1.1"]
     assert lab.connected[0][0] == "gitlab.example.org"
+
+
+def _cut(full: bytes, keep: int) -> bytes:
+    """An answer whose body breaks off after `keep` bytes, its declared length unchanged."""
+    head, _, body = full.partition(b"\r\n\r\n")
+    return head + b"\r\n\r\n" + body[:keep]
+
+
+@pytest.mark.parametrize(
+    ("given", "unanswered"),
+    [
+        (None, True),  # nothing listens: the host does not answer
+        (_cut(project(), 5), True),  # the transfer broke off after the head
+        (answer(body=b"{}", headers={"Content-Encoding": "br"}), False),  # a coding not asked
+        (answer(body=b"not gzip", headers={"Content-Encoding": "gzip"}), False),  # no stream
+        # a whole transfer whose gzip stream lacks its end, or has a second member
+        # (mtime=0: the same bytes in every xdist worker)
+        (
+            answer(
+                body=gzip.compress(b"{}" * 500, mtime=0)[:-4],
+                headers={"Content-Encoding": "gzip"},
+            ),
+            False,
+        ),
+        (
+            answer(
+                body=gzip.compress(b"{}", mtime=0) + gzip.compress(b"{}", mtime=0),
+                headers={"Content-Encoding": "gzip"},
+            ),
+            False,
+        ),
+        # a server error whose body does not decode: still the host's server error
+        (
+            answer(
+                503,
+                body=gzip.compress(b"{}" * 500, mtime=0)[:-4],
+                headers={"Content-Encoding": "gzip"},
+            ),
+            None,
+        ),
+    ],
+    ids=[
+        "no-listener",
+        "cut-body",
+        "unknown-encoding",
+        "bad-gzip",
+        "truncated-gzip",
+        "two-members",
+        "server-error-bad-gzip",
+    ],
+)
+def test_only_a_host_that_gives_no_whole_answer_counts_as_not_answering(
+    lab: FakeGitLab, given: bytes | None, unanswered: bool | None
+) -> None:
+    """A body that cannot be decoded as asked is this answer's own fault: the host answered,
+    so the round leaves out only this project, never the host's others. A 5xx keeps its
+    status whatever its body, so the round reads the host as down (`unanswered` None: the
+    host is down by its status alone)."""
+    if given is not None:
+        lab.answers.append(given)
+    with pytest.raises(forge.ForgeUnavailableError) as raised:
+        client().project()
+    if unanswered is None:
+        assert (raised.value.unanswered, raised.value.status) == (False, 503)
+        assert probe._provider_down(raised.value) is True
+    else:
+        assert raised.value.unanswered is unanswered
+        assert probe._provider_down(raised.value) is unanswered
+        # A 200 head whose body failed is a failed read, never a refusal with a status.
+        assert raised.value.status is None

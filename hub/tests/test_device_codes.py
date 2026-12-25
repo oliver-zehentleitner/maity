@@ -424,14 +424,14 @@ def test_the_breaker_holds_for_a_minute(make_client: ClientFactory, desk: flow.H
     from maity_hub import shared_counts
 
     code = started(desk)["code"]
-    tripped = routes._breaker["until"]
+    tripped = routes.BREAKER._open_until
     assert redeem(make_client(peer="198.51.100.1"), code).status_code == 429
     routes.WRONG_CODES.reset()  # the window has emptied, the breaker still holds
     assert redeem(make_client(peer="198.51.100.2"), code).status_code == 429
     if shared_counts.active():  # the minute is over, for every replica
         shared_counts.clear("routes.device_codes.breaker")
     else:  # the minute is over
-        routes._breaker["until"] = tripped - routes.BREAKER_SECONDS - 1
+        routes.BREAKER._open_until = tripped - routes.BREAKER_SECONDS - 1
     assert redeem(make_client(peer="198.51.100.3"), code).status_code == 200
 
 

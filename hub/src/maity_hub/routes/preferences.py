@@ -51,8 +51,13 @@ def _human(caller: Any) -> str:
     return human_id
 
 
-def _mine(conn: Connection, human_id: str) -> dict[str, Any]:
-    shown = preferences.view(conn, human_id)
+def load_preferences(
+    conn: Connection, human_id: str, shown: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The human's own body: the text (`shown` when the caller has just read it, else read
+    here), `discuss_first` and the projects."""
+    if shown is None:
+        shown = preferences.view(conn, human_id)
     # Each project by its full name (§6.25): two owners' projects may share a slug.
     rows = conn.execute(
         namespace.join_owner(
@@ -76,10 +81,6 @@ def _mine(conn: Connection, human_id: str) -> dict[str, Any]:
     }
 
 
-def load_preferences(conn: Connection, human_id: str) -> dict[str, Any]:
-    return _mine(conn, human_id)
-
-
 idempotency.register("preferences", idempotency.plain(load_preferences), idempotency.is_caller)
 
 
@@ -87,7 +88,7 @@ idempotency.register("preferences", idempotency.plain(load_preferences), idempot
 def get_mine(request: Request, caller: AnyCaller) -> JSONResponse:
     human_id = _human(caller)
     with engine_of(request).begin() as conn:
-        return JSONResponse(_mine(conn, human_id))
+        return JSONResponse(load_preferences(conn, human_id))
 
 
 @router.put("/me/preferences")
@@ -95,7 +96,7 @@ def put_mine(body: PreferencesIn, request: Request, caller: AnyCaller) -> JSONRe
     human_id = _human(caller)
 
     def action(conn: Connection) -> idempotency.Outcome:
-        preferences.write(
+        written = preferences.write(
             conn,
             human_id,
             body.markdown,
@@ -105,7 +106,9 @@ def put_mine(body: PreferencesIn, request: Request, caller: AnyCaller) -> JSONRe
             base_version=body.base_version,
             actor_of=caller.actor,
         )
-        return idempotency.Outcome(200, "preferences", human_id, _mine(conn, human_id))
+        return idempotency.Outcome(
+            200, "preferences", human_id, load_preferences(conn, human_id, written)
+        )
 
     return idempotency.run(engine_of(request), request, caller, action)
 
@@ -117,7 +120,7 @@ def patch_mine(body: DiscussFirstIn, request: Request, caller: AnyCaller) -> JSO
 
     def action(conn: Connection) -> idempotency.Outcome:
         preferences.set_discuss_first(conn, human_id, body.discuss_first, caller.actor)
-        return idempotency.Outcome(200, "preferences", human_id, _mine(conn, human_id))
+        return idempotency.Outcome(200, "preferences", human_id, load_preferences(conn, human_id))
 
     return idempotency.run(engine_of(request), request, caller, action)
 
@@ -144,16 +147,22 @@ def put_include(slug: str, body: IncludeIn, request: Request, caller: AnyCaller)
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
         preferences.switch(conn, mine.row, body.include, caller.actor(mine.id))
-        return idempotency.Outcome(200, "preferences", human_id, _mine(conn, human_id))
+        return idempotency.Outcome(200, "preferences", human_id, load_preferences(conn, human_id))
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+def _human_id(member_id: str) -> str:
+    """`member_id` when it is a human's; an agent's, or any other, is `not_found` (§19.4)."""
+    if not member_id.startswith("hum-"):
+        raise not_found()
+    return member_id
 
 
 def _the_human(conn: Connection, project_id: str, member_id: str) -> Any:
     """The human member `member_id` of the project; an agent's or a non-member's id is
     `not_found`, as for every reader who may not see it."""
-    if not member_id.startswith("hum-"):
-        raise not_found()
+    _human_id(member_id)
     try:
         return member_row(conn, project_id, member_id)
     except ApiError:
@@ -167,8 +176,7 @@ def get_theirs(slug: str, member_id: str, request: Request, caller: AnyCaller) -
     and for any id that is not a human's (§19.4)."""
     with engine_of(request).begin() as conn:
         mine = membership(conn, caller, slug)
-        if not member_id.startswith("hum-"):
-            raise not_found()
+        _human_id(member_id)
         if not preferences.readable(conn, mine.row, mine.project, member_id):
             raise not_found()
         return JSONResponse(preferences.view(conn, member_id))

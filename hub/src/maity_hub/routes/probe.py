@@ -84,13 +84,22 @@ def read_probe(
             continue
         try:
             observation: probe.Observation | probe.CommitObservation
+            # A ref the forge does not have is stored only where the project's own records
+            # read it already (a report, the release, a link): a reader's look stores nothing.
             if kind == "commit":
                 observation = probe.observe_commit(
-                    engine, fg, project, ref, max_age, floor=probe.FORCED_FLOOR
+                    engine, fg, project, ref, max_age, floor=probe.FORCED_FLOOR, keep_missing=False
                 )
             else:
                 observation = probe.observe(
-                    engine, fg, project, kind, ref, max_age, floor=probe.FORCED_FLOOR
+                    engine,
+                    fg,
+                    project,
+                    kind,
+                    ref,
+                    max_age,
+                    floor=probe.FORCED_FLOOR,
+                    keep_missing=False,
                 )
         except forge.NotCoveredError as error:
             raise refusal(error.reason, kind, ref) from None
@@ -131,7 +140,7 @@ def _last(engine: Engine, project: Any, kind: str, ref: str) -> dict[str, Any]:
             at = clock.rfc3339(last_commit.observed_at)
             details["last"] = {**last_commit.shown(), "observed_at": at}
     else:
-        stored = probe.last(engine, project.id, kind, ref)
+        stored = probe.last(engine, project.id, kind, ref, project)
         if stored is not None:
             at = clock.rfc3339(stored.observed_at)
             details["last"] = {**probe.shown(project, kind, stored), "observed_at": at}

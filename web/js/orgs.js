@@ -260,38 +260,24 @@ window.Maity = window.Maity || {};
 
   // Deleting it: an owner's sensitive call (§2.8.4), confirmed by typing the handle.
   function deletePart(org) {
-    const status = M.statusLine();
     const ask = h("div", { class: "step-up-slot" });
     ask.hidden = true;
-    const id = "org-delete-confirm";
-    const typed = h("input", { id, autocomplete: "off", spellcheck: "false", placeholder: "@" + org.handle });
-    const go = h("button", { type: "submit", class: "danger" }, M.t("orgs.delete.title"));
-    let busy = false;
-    const confirmed = () => typed.value.trim().replace(/^@/, "") === org.handle;
-    const settle = () => { go.disabled = busy || !confirmed(); };
-    settle();
-    typed.addEventListener("input", settle);
-    const form = h("form", {
-      class: "org-delete inline-form",
-      onsubmit: async (e) => {
-        e.preventDefault();
-        if (busy || !confirmed()) return;
-        busy = true;
-        typed.disabled = true;
-        settle();
-        status.busy(M.t("orgs.delete.busy"));
-        try {
-          await M.stepUp.run(() => M.api.del(orgPath(org.handle), { confirm: org.handle }), ask, M.t("orgs.delete.step_up", { handle: org.handle }));
-          M.route.go("/account/orgs");
-        } catch (err) {
-          busy = false;
-          typed.disabled = false;
-          settle();
-          if (err.code === "cancelled") status.done();
-          else status.fail(M.t("orgs.delete.failed"), said(err));
-        }
+    const form = M.dom.typedConfirm({
+      id: "org-delete-confirm",
+      className: "org-delete inline-form",
+      handle: org.handle,
+      label: M.t("orgs.delete.type", { handle: org.handle }),
+      button: M.t("orgs.delete.title"),
+      busy: M.t("orgs.delete.busy"),
+      run: async () => {
+        await M.stepUp.run(() => M.api.del(orgPath(org.handle), { confirm: org.handle }), ask, M.t("orgs.delete.step_up", { handle: org.handle }));
+        M.route.go("/account/orgs");
       },
-    }, h("label", { for: id }, M.t("orgs.delete.type", { handle: org.handle })), typed, go, status.el);
+      onError: (err, line) => {
+        if (err.code === "cancelled") line.done();
+        else line.fail(M.t("orgs.delete.failed"), said(err));
+      },
+    });
     return h("section", { class: "org-delete-part", "aria-labelledby": "org-delete-heading" },
       h("h3", { id: "org-delete-heading" }, M.t("orgs.delete.title")),
       h("p", { class: "hint" }, M.t("orgs.delete.hint")),

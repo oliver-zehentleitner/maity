@@ -1,5 +1,7 @@
 """Placements as humans and agents create, change and read them (docs/api.md §15.5,
-§15.6). The rules are in `maity_hub.placements`; this module decides who may do what.
+§15.6). The rules are in `maity_hub.placements`; who may do what by their relation to the
+placement's runner is the table of `maity_hub.placement_access`, which this module asks
+with the inputs it reads itself (the profile's owner, the scopes), in the order it reads them.
 
 Three kinds of caller act on a placement. A human with `members:admin` who owns the
 runner has *the right*: their action is their own consent. The owner of the agent
@@ -33,6 +35,7 @@ from maity_hub import (
     outsiders,
     owner_instances,
     paths,
+    placement_access,
 )
 from maity_hub import placements as pl
 from maity_hub import tables as t
@@ -48,14 +51,15 @@ from maity_hub.errors import (
     not_found,
     runner_owner_only,
 )
+from maity_hub.event_views import event_views
 from maity_hub.models import HANDLE_PATTERN, Effort, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
+from maity_hub.placement_access import Action
 from maity_hub.policy import REASON_STATES
 from maity_hub.routes import joins
 from maity_hub.routes.requests import file_to_runner_owner
 from maity_hub.runners import active_attachment
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -130,23 +134,13 @@ def _runner(conn: Connection, runner_id: str) -> Any:
     return conn.execute(select(t.runner).where(t.runner.c.id == runner_id)).first()
 
 
-def _has_right(mine: Membership, runner: Any) -> bool:
-    """`members:admin` and ownership of the runner: the action is its own consent."""
-    return (
-        mine.kind == "human"
-        and mine.may("members:admin")
-        and runner is not None
-        and runner.owner_id == mine.principal_id
-    )
-
-
 def _proposer(mine: Membership) -> bool:
     return mine.kind == "agent" and mine.may("agents:propose")
 
 
 def _visible(conn: Connection, mine: Any, placement: Any) -> bool:
     if isinstance(mine, OutsideOwner):
-        # Only the placements of its own agent profiles and of its own runners (§2.3).
+        # Only the placements of its own agent profiles (§2.3).
         return _owned_by(conn, mine.principal_id, placement)
     if mine.kind == "human":
         return bool(mine.may("project:read"))
@@ -154,11 +148,16 @@ def _visible(conn: Connection, mine: Any, placement: Any) -> bool:
 
 
 def _owned_by(conn: Connection, human_id: str, placement: Any) -> bool:
-    """The human owns the placement's runner or its agent profile."""
+    """The human owns the placement's agent profile; on a runner of their own, only a
+    placement made as their own agent's join there (§3.1, "An outsider's agent on their own
+    runner"): any other placement on their runner they reach as its runner's owner alone,
+    by the runner owner's line (§15.3, `_runner_owner_line`)."""
     runner_owner = conn.execute(
         select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
     ).scalar()
-    return human_id in (runner_owner, pl.profile_owner(conn, placement))
+    if runner_owner == human_id and not joins.outside_origin(placement):
+        return False
+    return pl.profile_owner(conn, placement) == human_id
 
 
 def _caller_in(conn: Connection, caller: Caller, slug: str) -> Any:
@@ -265,9 +264,9 @@ def _owns_its_runner(conn: Connection, placement_id: str, caller: Caller) -> boo
 
 def _runner_owner_line(conn: Connection, placement_id: str, caller: Caller) -> bool:
     """Whether a stop or removal by a human who is no member answers with the runner owner's
-    line (§15.3): they own the placement's runner and the placement is not one they see as
-    its owner from outside (§2.3), who is answered with the placement as its GET shows it
-    (review A2885)."""
+    line (§15.3): they own the placement's runner and the placement is not their own agent's
+    one they see from outside (§2.3, `_owned_by`), which is answered with the placement as its
+    GET shows it (review A2885)."""
     return _owns_its_runner(conn, placement_id, caller) and not _owner_sees_placement(
         conn, placement_id, caller
     )
@@ -435,8 +434,11 @@ def create_placement(
         runner = _runner(conn, body.runner)
         if runner is None or active_attachment(conn, project.id, runner.id) is None:
             raise ApiError(409, "runner_not_attached", "the runner is not attached here")
-        right = _has_right(mine, runner) or (member_rule and _runner_owner(mine, runner))
-        if not right and (mine.kind == "human" or not _runner_side(conn, mine, runner)):
+        # The runner's owner places as their own consent: with `members:admin`, or under the
+        # member rule the scope let through above (§15.6); an agent is asked for its side.
+        mine_to_runner = placement_access.relation(mine, runner)
+        right = mine_to_runner.grants(conn, Action.CREATE)
+        if not right and not mine_to_runner.on_side(conn):
             raise _runner_owner_only()
         if not right and project.spawn_requests == "off":
             raise forbidden(message="this project takes no placement proposals")
@@ -683,10 +685,7 @@ def _lock_named_profile(conn: Connection, mine: Any, body: PlacementCreate) -> N
     of a row it read but did not return."""
     if mine.kind != "human" or body.agent.id is None or body.agent.handle is not None:
         return
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == body.agent.id)
-    ).scalar()
-    if owner != mine.principal_id:
+    if agent_owners.owner_of(conn, body.agent.id) != mine.principal_id:
         return
     conn.execute(
         select(t.agent_profile.c.id)
@@ -851,28 +850,11 @@ def _admitted(
     return {"agent_id": body.agent.id, "new_profile": fields}, named.handle
 
 
-def _profile_owner(conn: Connection, agent_id: str) -> str:
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
-
-
 def _callers_human(conn: Connection, mine: Membership) -> str:
-    """The calling human, or the human who owns the calling agent's profile."""
-    return mine.principal_id if mine.kind == "human" else _profile_owner(conn, mine.principal_id)
-
-
-def _runner_side(conn: Connection, mine: Membership, runner: Any) -> bool:
-    """The runner's owner, or an agent whose profile that owner owns (§15.6): only they
-    place agents on a runner, wherever it is attached (§15.4)."""
-    return runner is not None and _callers_human(conn, mine) == runner.owner_id
-
-
-def _runner_owner(mine: Membership, runner: Any) -> bool:
-    """The human who owns the runner, as a member with any trust: they stop and remove
-    every placement on it (§15.6)."""
-    return mine.kind == "human" and runner is not None and runner.owner_id == mine.principal_id
+    """The calling human, or the human who owns the calling agent's profile (strict)."""
+    if mine.kind == "human":
+        return mine.principal_id
+    return agent_owners.require_owner(conn, mine.principal_id)
 
 
 def _outside_owner(conn: Connection, caller: Caller, slug: str, placement_id: str) -> Any:
@@ -913,6 +895,31 @@ def _owner_stops(conn: Connection, placement: Any, actor: events.Actor, by: str)
 
 def _runner_owner_only() -> ApiError:
     return runner_owner_only("only the runner's owner places agents on it")
+
+
+def _refuse(
+    conn: Connection,
+    mine: Membership | OutsideOwner,
+    mine_to_runner: placement_access.Relation,
+    action: Action,
+    profile_owner: bool,
+    proposer: bool,
+) -> None:
+    """The gate of a placement's action (§15.6), scope first: the scope's `forbidden` for
+    a caller nothing lets through, then `runner_owner_only` off the runner's side. A human with
+    `members:admin` who does not own the runner passes the scope of every action, and learns
+    here that they are not on that side."""
+    refused = mine_to_runner.refusal(
+        conn,
+        action,
+        profile_owner=profile_owner,
+        proposer=proposer,
+        admin=mine.kind == "human" and mine.may("members:admin"),
+    )
+    if refused == "scope":
+        raise forbidden("members:admin" if mine.kind == "human" else "agents:propose")
+    if refused == "side":
+        raise _runner_owner_only()
 
 
 def _file(
@@ -988,22 +995,19 @@ def patch_placement(
         project = events.lock_project(conn, mine.project.id)
         placement = _placement(conn, mine, placement_id)
         runner = _runner(conn, placement.runner_id)
-        right = _has_right(mine, runner)
+        mine_to_runner = placement_access.relation(mine, runner)
+        right = mine_to_runner.has_right
         owner = mine.kind == "human" and pl.profile_owner(conn, placement) == mine.principal_id
         proposer = _proposer(mine)
         spec_change = {k: getattr(body, k) for k in pl.SPEC_FIELDS if k in given}
+        starts = "desired" in given and body.desired == "running"
+        action = placement_access.patch_action(
+            spec=bool(spec_change), starts=starts, stop_only=stop_only
+        )
         # The runner's owner stops every placement on their runner, whatever their trust
         # (§15.6); nothing else without the right.
-        by_runner_owner = stop_only and _runner_owner(mine, runner)
-        starts = "desired" in given and body.desired == "running"
-        # The scope first (§15.6): a human with `members:admin` passes it for what only the
-        # runner's side does, and learns below that they are not on it.
-        admin_asks = mine.kind == "human" and mine.may("members:admin") and (spec_change or starts)
-        allowed = right or proposer or (owner and not spec_change) or by_runner_owner
-        if not (allowed or admin_asks):
-            raise forbidden("members:admin" if mine.kind == "human" else "agents:propose")
-        if (spec_change or starts) and not _runner_side(conn, mine, runner):
-            raise _runner_owner_only()
+        by_runner_owner = action is Action.STOP and mine_to_runner.grants(conn, Action.STOP)
+        _refuse(conn, mine, mine_to_runner, action, owner, proposer)
         if stop_only and (placement.active is None or placement.closing is not None):
             # A stop is never refused (§15.6): closed or closing, it is answered as it is.
             return _outcome(mine, 200, placement, _view(conn, mine, placement))
@@ -1122,13 +1126,10 @@ def restart_placement(
         project = events.lock_project(conn, mine.project.id)
         placement = _placement(conn, mine, placement_id)
         runner = _runner(conn, placement.runner_id)
-        right = _has_right(mine, runner)
+        mine_to_runner = placement_access.relation(mine, runner)
+        right = mine_to_runner.has_right
         owner = mine.kind == "human" and pl.profile_owner(conn, placement) == mine.principal_id
-        admin = mine.kind == "human" and mine.may("members:admin")
-        if not (right or owner or admin or _proposer(mine)):
-            raise forbidden("members:admin" if mine.kind == "human" else "agents:propose")
-        if not _runner_side(conn, mine, runner):
-            raise _runner_owner_only()
+        _refuse(conn, mine, mine_to_runner, Action.RESTART, owner, _proposer(mine))
         _transition(placement)
         _check_rejoin(conn, placement, runner, owner, asked=rejoin)
         actor = _actor(caller, mine)
@@ -1196,13 +1197,8 @@ def delete_placement(
         profile_owner = (
             mine.kind == "human" and pl.profile_owner(conn, placement) == mine.principal_id
         )
-        if not (
-            _has_right(mine, runner)
-            or _proposer(mine)
-            or _runner_owner(mine, runner)
-            or profile_owner
-        ):
-            raise forbidden("members:admin" if mine.kind == "human" else "agents:propose")
+        mine_to_runner = placement_access.relation(mine, runner)
+        _refuse(conn, mine, mine_to_runner, Action.DELETE, profile_owner, _proposer(mine))
         placement = _remove(conn, placement, _actor(caller, mine), mine.principal_id)
         return _outcome(mine, 200, placement, _view(conn, mine, placement))
 

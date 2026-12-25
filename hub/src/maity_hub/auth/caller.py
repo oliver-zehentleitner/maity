@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
+from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, true, update
 from starlette.requests import Request
 
 from maity_hub import availability, clock, ids, read_limits, request_stats, timing
@@ -173,6 +173,12 @@ class Caller:
     project_id: str | None = None
     harness: str | None = None
     model: str | None = None
+    # The agent session's `supervisor` (§15.11), read with the session by `_present`; set when
+    # the session opens and never changed, so the events wait takes it from here.
+    supervisor: str | None = None
+    # The session's stored call for events (`events_at`, §5.3), read with it by `_present`, so
+    # a call for events writes it only when it is due (`not_listening.called`).
+    events_at: datetime | None = field(default=None, compare=False)
     runner_id: str | None = None
     bridge: Bridged | None = None  # a bridge calling as this agent (`Maity-For`, §2.3)
     on_request: OnRequest | None = None  # a proxy's go for this call, signed (§2.3)
@@ -563,6 +569,31 @@ def live_session_clause(now: datetime) -> ColumnElement[bool]:
     )
 
 
+def still_holds(caller: Caller) -> ColumnElement[bool]:
+    """The caller's agent credential (if it has one) not revoked and its dashboard session (if
+    it has one) not ended, as one SQL boolean: a missing row holds nothing. A bridge's is its
+    own credential. For an agent credential or a dashboard session only: a runner's credential
+    lives in `runner_credential` and would never hold. No expiry, `revoke_due_at` or
+    `agent_session.live`, unlike `live_session_clause`: a held wait ends with a revoke or a
+    sign-out, never at the session's expiry."""
+    held: list[ColumnElement[bool]] = []
+    if caller.credential_id is not None:
+        credential = t.credential.c
+        held.append(
+            select(credential.id)
+            .where(credential.id == caller.credential_id, credential.revoked_at.is_(None))
+            .exists()
+        )
+    if caller.human_session is not None:
+        session = t.human_session.c
+        held.append(
+            select(session.id_hash)
+            .where(session.id_hash == caller.human_session, session.ended_at.is_(None))
+            .exists()
+        )
+    return and_(true(), *held)
+
+
 def session_expires_at(row: Any) -> datetime:
     last_seen: datetime = row.last_seen_at
     expires: datetime = row.expires_at
@@ -676,8 +707,8 @@ def _signed(conn: Connection, facts: RequestFacts, credential_id: str) -> Caller
         timestamp,
         nonce,
         facts.body,
-        facts.headers.get("maity-for"),
-        facts.headers.get("maity-on-request"),
+        on_request=facts.headers.get("maity-on-request"),
+        for_member=facts.headers.get("maity-for"),
     )
     verifier = _verifier(row)
     if verifier is None or not credentials.signature_matches(verifier, canonical, signature):
@@ -1113,6 +1144,8 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
             t.agent_session.c.harness,
             t.agent_session.c.model,
             t.agent_session.c.last_seen_at,
+            t.agent_session.c.supervisor,
+            t.agent_session.c.events_at,
         ).where(
             t.agent_session.c.credential_id == credential_id,
             t.agent_session.c.live.is_(True),
@@ -1191,6 +1224,8 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
         session_id=session.id if session else None,
         harness=session.harness if session else None,
         model=session.model if session else None,
+        supervisor=session.supervisor if session else None,
+        events_at=session.events_at if session else None,
     )
 
 

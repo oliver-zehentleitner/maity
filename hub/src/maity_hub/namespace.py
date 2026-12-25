@@ -21,7 +21,7 @@ from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from sqlalchemy import Connection, delete, func, insert, inspect, select
 
-from maity_hub import clock, paths, ratelimit
+from maity_hub import clock, paths, principal_locks, ratelimit
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError
@@ -105,8 +105,8 @@ ROUTE_WORDS = frozenset(
         "attachments", "banner", "briefings", "claim-requests", "contribution", "conversations",
         "credentials",
         "events", "forge", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
-        "me", "members", "memory", "messages", "outsiders", "placements", "probe", "repository",
-        "requests",
+        "me", "members", "memory", "messages", "outsiders", "placements", "probe", "pulls",
+        "repository", "requests",
         "roles", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer",
     }
 )  # fmt: skip
@@ -269,10 +269,9 @@ def taken(conn: Connection, owner_id: str, slug: str, project_id: str | None = N
     Every caller is about to claim the slug, so the namespace owner's row is locked first:
     a project's slug and an alias live in two tables, and no constraint keeps a create of
     `s` from racing a rename away from `s`, which writes `s` as an alias."""
-    if owner_id.startswith("org-"):  # an organisation's namespace: its row, as every change of it
-        conn.execute(select(t.org.c.id).where(t.org.c.id == owner_id).with_for_update()).first()
-    else:
-        conn.execute(select(t.human.c.id).where(t.human.c.id == owner_id).with_for_update()).first()
+    # An organisation's namespace: its row, as every change of it; any other id: a human's.
+    table = t.org if owner_id.startswith("org-") else t.human
+    principal_locks.lock_row(conn, table, owner_id)
     current = conn.execute(
         select(t.project.c.id).where(t.project.c.owner_id == owner_id, t.project.c.slug == slug)
     ).scalar()
@@ -461,8 +460,10 @@ def reserved_holders(conn: Connection) -> list[str]:
 
 def kept_holders(conn: Connection) -> list[str]:
     """Who holds a handle that §16.11 keeps from new claims only: one of five characters or
-    fewer, or a product word (`paths.PRODUCT_WORDS`). They keep it, its page and its alias, so
-    this names them and stops nothing. `lt-<digits>` is not named: the load-test seed's own
+    fewer, or a product word (`paths.kept_from_new_claims`, the length bound included). They
+    keep it, its page and its alias, so this names them and stops nothing. Two differences from
+    that rule stay here: a reserved first segment is `reserved_holders`' to name, and
+    `lt-<digits>` is not named although the rule keeps it, since the load-test seed's own
     accounts hold such handles. Tables an older schema does not have yet are skipped."""
     present = set(inspect(conn).get_table_names())
     found: list[str] = []
@@ -473,6 +474,6 @@ def kept_holders(conn: Connection) -> list[str]:
                 for handle in conn.execute(select(table.c.handle)).scalars()
                 if handle not in paths.RESERVED_FIRST
                 and paths.LOADTEST_HANDLE.fullmatch(handle) is None
-                and (len(handle) <= paths.SHORT_HANDLE or handle in paths.PRODUCT_WORDS)
+                and paths.kept_from_new_claims(handle)
             ]
     return sorted(found)

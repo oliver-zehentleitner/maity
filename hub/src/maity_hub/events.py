@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from maity_hub import clock, restricted, ticker_read
 from maity_hub import tables as t
+from maity_hub.cards import done_roles
 from maity_hub.ids import PREFIXES
 from maity_hub.scopes import OUTSIDE, counts_as, in_admin_team, role_tokens, tokens_of
 
@@ -513,6 +514,43 @@ def emit_row(
     return written
 
 
+def _claims_held(
+    conn: Connection,
+    project_id: str,
+    kind: str,
+    payload: dict[str, Any],
+    subject: tuple[str, str] | None,
+) -> bool | None:
+    """`event.claims_held` (§8.2): whether the member a presence event is about holds open
+    claims as the event is written (`cards.open_claims`), the instance's own for a
+    `session_model_changed`, the member's for a `session_paused` and for a
+    `member_availability_changed` whose `cover` is `wait`. None on every other event: no wake
+    rule asks for it there. Decided here, so `wakes` reads no database: one query, on these
+    events only."""
+    from maity_hub.cards import EITHER, open_claims  # cards stays a leaf
+
+    if kind == "session_model_changed":
+        instance = payload.get("instance") or EITHER
+    elif kind == "session_paused" or (
+        kind == "member_availability_changed" and payload.get("cover") == "wait"
+    ):
+        instance = EITHER
+    else:
+        return None
+    if subject is None or subject[0] != "member":
+        return None
+    m = t.membership.c
+    holders = select(m.id).where(
+        m.project_id == project_id, or_(m.agent_id == subject[1], m.human_id == subject[1])
+    )
+    found = conn.execute(
+        select(t.card.c.id)
+        .where(open_claims(None, instance=instance), t.card.c.claim_holder.in_(holders))
+        .limit(1)
+    ).first()
+    return found is not None
+
+
 def _append(
     conn: Connection,
     project_id: str,
@@ -607,6 +645,7 @@ def _append(
         # row names none. A rule that narrowed nothing (`all`) wakes every instance: kept.
         # For a rule that chose none, `wakes` decides the same at read (`_review_narrowed`).
         wake_target = None
+    claims_held = _claims_held(conn, project_id, kind, payload, subject)
     # Under the project's lock `seq` follows commit order; `at` must not run backwards
     # against it (a clock step back, replicas whose clocks differ): never before the
     # project's last event. The contract promises only `seq` (§8.1); this floor is the hub's own.
@@ -644,6 +683,7 @@ def _append(
         "review_signer": review_record[0] if review_record is not None else None,
         "review_pr": review_record[1] if review_record is not None else None,
         "wake_target": wake_target,
+        "claims_held": claims_held,
     }
     result = conn.execute(insert(t.event).values(**values))
     key = result.inserted_primary_key
@@ -886,7 +926,7 @@ HUMANS_ONLY_KINDS = frozenset(
 OUTSIDE_CARD_KINDS = CARD_KINDS | NOTE_KINDS
 # An outsider's claim request on a card (§6.5): read as the card's events are, for a card the
 # agent reads now, and only within their audience (the requesting instance). Their payload
-# names no card field, so no card projection applies to them (`views.event_views`).
+# names no card field, so no card projection applies to them (`event_views.event_views`).
 OUTSIDE_CLAIM_KINDS = frozenset({"claim_requested", "claim_declined"})
 OUTSIDE_READ_KINDS = OUTSIDE_CARD_KINDS | OUTSIDE_CLAIM_KINDS
 OUTSIDE_OWN_KINDS = MEMBER_KINDS | frozenset({"credential_revoked"})
@@ -1544,6 +1584,9 @@ NON_WAKING = frozenset(
         "jour_fixe_skipped",  # a skip and a series change wake nobody (§20.9)
         "jour_fixe_series_changed",
         "maintenance_cancelled",  # nothing to plan around any more (§16.12)
+        # A not-listening episode's start and end: its boss is woken only by
+        # `member_not_listening_escalated`, 30 minutes on (§5.3).
+        "member_not_listening",
     }
 )
 
@@ -1600,6 +1643,50 @@ def _wakes_everyone(row: Any) -> bool:
     )
 
 
+# Presence events whose audience wakes only in part (§8.2, §6.12, §5.3; `_presence_waking`).
+# `session_model_changed`, the third presence kind under the same rule, has its branch in `wakes`.
+PRESENCE_KINDS = frozenset({"member_availability_changed", "session_paused"})
+
+
+def _presence_waking(row: Any) -> list[str]:
+    """The tokens of a presence event's audience that wake; the audience itself is unchanged.
+
+    `member_availability_changed`: all of them while the cover policy leaves the member's work
+    with nobody, `cover` `none_available`, or with the member, `wait`, while it holds open
+    claims, and within the grace (`null`), since the hub writes no event when the grace ends;
+    none under `substitute` (the substitute and the boss get `cover_started`) nor under `wait`
+    without open claims. `session_paused`: the paused member's own token always, the member it
+    reports to only while the member holds open claims, `trust:admin` never. The claims are the
+    ones recorded at write (`claims_held`); a row without a record wakes as before (the balance
+    note: an empty wake is better than a missed one)."""
+    audience = [token for token in (row.audience or []) if isinstance(token, str)]
+    held = getattr(row, "claims_held", None) is not False
+    if row.kind == "member_availability_changed":
+        cover = (row.payload or {}).get("cover")
+        if cover is None or cover == "none_available" or (cover == "wait" and held):
+            return audience
+        return []
+    member = getattr(row, "subject_id", None)
+    own = [
+        token
+        for token in audience
+        if token == f"member:{member}" or token.startswith(f"instance:{member}#")
+    ]
+    boss = [token for token in audience if token.startswith("member:") and token not in own]
+    return own + boss if held else own
+
+
+class _WithAudience:
+    """An event row read with only some of its audience, for the wake rule alone."""
+
+    def __init__(self, row: Any, audience: list[str]) -> None:
+        self._row = row
+        self._audience = audience
+
+    def __getattr__(self, name: str) -> Any:
+        return self._audience if name == "audience" else getattr(self._row, name)
+
+
 def wakes(
     row: Any,
     membership: Any,
@@ -1638,7 +1725,12 @@ def wakes(
 
     A `task_reported` or `task_merged` with a `wake_target` (`review_wake.target`) wakes, of
     the agents it reaches through the reviewing role alone, only that one; every other way it
-    reaches a reader is as before (§8.2, `_review_narrowed`)."""
+    reaches a reader is as before (§8.2, `_review_narrowed`).
+
+    A presence event wakes only where the cover policy leaves a person something to do: a
+    `member_availability_changed` or `session_paused` through part of its audience
+    (`_presence_waking`), a `session_model_changed` its boss only while the instance holds open
+    claims (`claims_held`, recorded at write) (§8.2, §6.12, §5.3)."""
     if row.kind in NON_WAKING or _isolated(membership) or held_for(row, principal):
         return False
     if row.kind == "member_updated" and (row.payload or {}).get("changed") == ["language"]:
@@ -1659,6 +1751,13 @@ def wakes(
             return False
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
+    if row.kind in PRESENCE_KINDS:
+        # Presence wakes only where the cover policy leaves a person something to do (§8.2,
+        # §6.12, §5.3): of the audience, only these tokens wake; every reader still reads it.
+        waking = _presence_waking(row)
+        if not waking:
+            return False
+        row = _WithAudience(row, waking)
     if dormant:
         # A dormant instance (§6.17) is woken by its own token alone: not by `all`, the team's
         # tokens, a group chat's messages, nor under a runner by the supervised set. The
@@ -1676,22 +1775,24 @@ def wakes(
         return chosen is None or instance is None or instance in chosen
     if row.kind == "task_merged":
         return _merge_wakes(row, membership, principal, instance, outside)
-    if row.kind == "member_not_listening":
-        # The start wakes the member the agent reports to, so it can re-route, and of a
-        # team only the instances its wake rule chose; the end and the copies to the
-        # admins and the owner wake nobody (§5.3, §8.2). Humans are told by the notice.
-        if (
-            (row.payload or {}).get("ended")
-            or membership.agent_id is None
-            or f"member:{principal}" not in (row.audience or [])
-        ):
+    if row.kind == "member_not_listening_escalated":
+        # An episode still open 30 minutes on wakes the member the agent reports to, so it
+        # can re-route, and of a team only the instances its wake rule chose; the copies to
+        # the admins and the owner wake nobody, nor does the episode's start or end
+        # (NON_WAKING) (§5.3, §8.2). Humans hear of it through the owner's digest.
+        if membership.agent_id is None or f"member:{principal}" not in (row.audience or []):
             return False
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
     if row.kind == "session_model_changed":
-        # Like the start above: the member the agent reports to re-routes, the admins and the
-        # owner only read (§5.3, §8.2).
-        if membership.agent_id is None or f"member:{principal}" not in (row.audience or []):
+        # Like the escalation above: the member the agent reports to re-routes, the admins
+        # and the owner only read (§5.3, §8.2); and only while the instance holds open claims,
+        # as recorded at write (`claims_held`; none recorded wakes as before).
+        if (
+            membership.agent_id is None
+            or f"member:{principal}" not in (row.audience or [])
+            or getattr(row, "claims_held", None) is False
+        ):
             return False
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
@@ -1817,14 +1918,6 @@ def _review_narrowed(row: Any, membership: Any, principal: str) -> bool:
     return (row.wakes or {}).get(target) != []
 
 
-# Who may move a card to done by `done_authority` (§6.4), by role, beside the holder.
-_DONE_ROLES = {
-    "reviewer": ("reviewer",),
-    "tester": ("tester",),
-    "reviewer_and_tester": ("reviewer", "tester"),
-}
-
-
 def _merge_wakes(
     row: Any, membership: Any, principal: str, instance: str | None, outside: bool = False
 ) -> bool:
@@ -1845,11 +1938,7 @@ def _merge_wakes(
         allowed = in_admin_team(membership.trust, membership.role)
     else:  # a guest holds none of its role's scopes (§2.3); a security team counts as its base
         base = counts_as(membership.role_base)
-        allowed = (
-            not outside
-            and membership.trust != "guest"
-            and base in _DONE_ROLES.get(str(authority), ())
-        )
+        allowed = not outside and membership.trust != "guest" and base in done_roles(str(authority))
         if allowed and base == "reviewer" and _review_narrowed(row, membership, principal):
             # A reviewing authority names its reviewer to wake: the others are not (§6.6,
             # §8.2); a tester of `reviewer_and_tester` is woken as before.

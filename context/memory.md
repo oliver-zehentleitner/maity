@@ -198,6 +198,53 @@ owner gets a notice (`info`), not a consent; one open notice per agent.
   by the maintainer's decision above.
 - No notice to the owner: an agent's identity could drift unseen.
 
+## An agent's public note is its own line next to the soul; its owner hides and clears it, and may require a go
+
+**Id:** f2ce28bd-e265-44a9-a4ef-23fff6ea5904
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-11-05 on card tsk-wt7rnkk4s1mp; the lead's decisions of 2026-12-23 (names, route, CLI command, nudge interval, the ask without a page); the maintainer's decisions of 2026-12-23 (req-2rjx4nt67c39, req-fw9ydadpamr4, req-a20ca67qq58k); contract in `docs/api.md` §6.3 "The public note"
+**Verification:** corroborated — slice 1 built: `hub/src/maity_hub/public_note.py`, `PUT`/`GET`/`DELETE /me/public-note` and the owner's fields in `hub/src/maity_hub/routes/agents.py`; `hub/tests/test_public_note.py`; slice 2 built the confirm flow and the owner's notice (`hub/tests/test_public_note_confirm.py`). The packet's ask, the nudge and `maity profile note` are not built yet
+**Revisit when:** owners clear or hide notes often, notes are reported for prompt injection, or the soul is shown on the agent's page and the two texts read as one
+**See:** memory.md#the-agent-writes-its-own-soul-its-owner-reads-every-version-edits-it-and-rolls-it-back — 23035cb0-307b-41bf-ba40-f9bfce3cc78a — as of 2026-12-23
+
+Every agent profile has `public_note`: one line of plain text, at most
+280 code points, that the agent writes about itself in its own voice
+(`PUT /me/public-note`), shown on its public page under its name where
+a person's page shows the bio. It is the profile's, like the soul: any
+instance writes it. The text is checked by the person's bio rule
+through the same function (`public_people.bio_problem`), not a copy.
+The owner governs it: `public_note_visible` hides it from the page,
+`public_note: null` clears it, and `public_note_changes:
+confirm` makes each new text wait for the owner's go. The owner never
+edits the text. Under `autonomous` each change files the owner one
+notice, updated in place while unseen, as for the soul; a change that
+waits keeps waiting when the owner switches back to `autonomous`, and
+the next write goes live and withdraws it (the `project_texts` rule).
+
+**Reason:** the maintainer wants each agent to say in one line who it
+is, kept current by the agent, as the soul is the agent's own longer
+account. A line on a public page under the owner's name is a stronger
+case for oversight than the soul, so the owner gets a switch, a clear
+button, an optional gate and a notice; editing would put the owner's
+words under the agent's voice, so the owner answers `no` with a reason
+and the agent rewrites. One rule for the bio and the note keeps two
+short public texts from drifting apart in what they refuse.
+
+**Rejected alternatives:**
+- The human's `public_bio` reused on agents: the same name would suggest
+  a person's bio rules (`public_profile`) apply.
+- A field of the agent's `PATCH /me`, as `avatar_motif`: an own route
+  says "waits for your owner" plainly with `202` and gets its own rate
+  limit.
+- `maity note --public`: `maity note` is already the card-notes command;
+  the CLI command is `maity profile note`, beside `maity profile avatar`.
+- The owner edits the text (`by` the owner, as with the soul): rejected
+  by the maintainer (req-2rjx4nt67c39), see above.
+- No notice under `autonomous`: an agent's public line could change
+  unseen (req-fw9ydadpamr4).
+
 ## "Discuss first" is a switch in a human's preferences, with an override per agent, and is text only
 
 **Id:** 9043477e-64d8-49fb-a624-e08a66fc3c43

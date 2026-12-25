@@ -21,15 +21,16 @@ from maity_hub import tables as t
 from maity_hub.auth import known_sources
 from maity_hub.auth.caller import (
     SESSION_ABSOLUTE,
+    account_status_of,
     live_session_clause,
     session_alive,
     session_expires_at,
     session_id_hash,
 )
+from maity_hub.clock import ts
 from maity_hub.codes import digest
 from maity_hub.errors import ApiError, unauthenticated
 from maity_hub.notifications import records
-from maity_hub.views import ts
 
 # Ended sessions stay in the list for this long (`?ended=true`).
 ENDED_SHOWN = timedelta(days=30)
@@ -96,6 +97,27 @@ def good_standing(row: Any, *, account_status: str) -> bool:
         # own key nor is the thing standing guards against.
         or row.second_factor in ("totp", "recovery_code")
     )
+
+
+def caller_in_good_standing(conn: Connection, caller: Any) -> bool:
+    """Whether the calling human's own session (`caller.human_session`) is in good standing
+    (`good_standing`, with the account's status as `account_status_of` reads it). A caller
+    without a session, `None` included, and a session row not found answer False."""
+    session_hash = getattr(caller, "human_session", None)
+    if session_hash is None:
+        return False
+    session = conn.execute(
+        select(t.human_session).where(t.human_session.c.id_hash == session_hash)
+    ).first()
+    return session is not None and good_standing(
+        session, account_status=account_status_of(conn, caller)
+    )
+
+
+def not_in_good_standing(message: str) -> ApiError:
+    """The refusal of a call only a session in good standing may make (§2.6.5): `forbidden`
+    with `details.reason: not_in_good_standing`; the message is the call site's."""
+    return ApiError(403, "forbidden", message, {"reason": "not_in_good_standing"})
 
 
 def ended(row: Any, now: datetime) -> tuple[datetime, str] | None:

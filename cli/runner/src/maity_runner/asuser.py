@@ -61,7 +61,9 @@ _REALPATHS = r"""for p; do
 done"""
 REALPATHS = _REALPATHS % ":"
 REALPATHS_STRICT = _REALPATHS % '[ -e "$r" ] || exit 3'
-REMOTE_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
+# An absolute path on an ssh host, as plain as the runner puts it into a command line: the
+# remote home learned on connecting, and the configured workspaces (config.REMOTE_PATH).
+REMOTE_PATH = re.compile(r"^/[A-Za-z0-9._/-]*$")
 SSH_UNREACHABLE = 255  # ssh's own exit code when the connection fails
 # A listing on the agents' side: one `find` walk with no `-printf` (GNU only; BSD, macOS and
 # busybox refuse it). Each entry is printed by printf(1) through `-exec … {} +`, a batch at a
@@ -78,6 +80,86 @@ _FIND_KINDS = (
     "-type", "f", "-exec", "printf", "f 1 %s\\0", "{}", "+", "-o",
     "-exec", "printf", "? 0 %s\\0", "{}", "+",
 )  # fmt: skip
+
+
+# Whether the runner's own listing (`AsUser.entries`) can go down by directory handle: a
+# directory listed from its descriptor, and a name looked at and opened relative to the
+# descriptor of the directory that holds it. POSIX has all of it; where it is missing (Windows,
+# where the runner does not run) the listing walks by path names as it always did.
+_BY_HANDLE = (
+    sys.platform != "win32"
+    and os.scandir in os.supports_fd
+    and os.open in os.supports_dir_fd
+    and os.stat in os.supports_dir_fd
+    and os.stat in os.supports_follow_symlinks
+    and hasattr(os, "O_DIRECTORY")
+    and hasattr(os, "O_NOFOLLOW")
+)
+_GONE = (FileNotFoundError, NotADirectoryError)  # a name that is not there (any more)
+# What opening a name as a directory, never through a link, says of a name that is a link:
+# ELOOP by POSIX, ENOTDIR on Linux (the directory test comes first there), EMLINK on FreeBSD.
+_A_LINK = (errno.ELOOP, errno.EMLINK)
+
+
+def _kind(mode: int) -> str:
+    return ("l" if stat.S_ISLNK(mode) else "d" if stat.S_ISDIR(mode)
+            else "f" if stat.S_ISREG(mode) else "?")  # fmt: skip
+
+
+def _entries_by_handle(path: Path, depth: int) -> list[tuple[str, str]]:
+    """`AsUser.entries` on the runner's own side, by directory handle. `path` is opened as a
+    directory and may be a link to one, as the listing through sudo takes it with its
+    trailing `/`. One caller relies on that: `gc` lists the workspaces root
+    (`operate._scratch_holders`), which an operator may configure as a link (A2056). The
+    others hand a directory the runner made or has just asked about. Anything at `path`
+    that is no directory (a file, a fifo, a device) is refused by the open itself as no
+    directory, before it could wait on it; O_NONBLOCK means nothing for a directory and
+    is there so that no system waits. Below `path` nothing is reached by a path name: a
+    directory is listed from its descriptor; a name in it is looked at relative to that
+    descriptor, never followed; and it is gone into only by opening it relative to that
+    descriptor as a directory and not through a link, which is one call that tests and opens
+    at once. So what is listed lies below the directory that was opened, whatever takes a
+    name's place while the listing reads.
+
+    A name that cannot be gone into is no failure: gone (ENOENT), no directory (ENOTDIR: a
+    file, or a link on Linux), a link (ELOOP, EMLINK). Nothing below it is listed, as before.
+    Any other error fails the whole listing. Every descriptor is closed again on every way
+    out, and none is inherited by a child process."""
+    if sys.platform == "win32":
+        raise OSError("no listing by handle on this platform")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NONBLOCK
+    found: list[tuple[str, str]] = []
+
+    def below(fd: int, rel: str, levels: int) -> None:
+        with os.scandir(fd) as listing:  # of the descriptor: its own copy, closed here
+            names = [item.name for item in listing]
+        for name in names:
+            if levels == 1:
+                try:
+                    mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+                except _GONE:
+                    continue  # went while this read (tsk-p5d5nza8vkt3)
+                found.append((rel + name, _kind(mode)))
+                continue
+            try:
+                child = os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)
+            except _GONE:
+                continue  # gone, or no directory
+            except OSError as exc:
+                if exc.errno in _A_LINK:
+                    continue  # a link: never gone into
+                raise
+            try:
+                below(child, f"{rel}{name}/", levels - 1)
+            finally:
+                os.close(child)
+
+    root = os.open(path, flags)  # FileNotFoundError, NotADirectoryError: as scandir said it
+    try:
+        below(root, "", depth)
+    finally:
+        os.close(root)
+    return found
 
 
 def shell_quote(word: str) -> str:
@@ -185,7 +267,7 @@ class AsUser:
     def home(self) -> Path:
         if self.direct:
             return Path.home()
-        import pwd  # POSIX only, and every maity command imports this module
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         return Path(pwd.getpwnam(str(self.user)).pw_dir)
 
@@ -198,7 +280,7 @@ class AsUser:
             if getuid is None:
                 raise OSError("this system has no uid; no /tmp scratch here")
             return int(getuid())
-        import pwd  # POSIX only, and every maity command imports this module
+        import pwd  # POSIX only: maity_runner.cli loads this module before its Windows refusal
 
         try:
             return pwd.getpwnam(str(self.user)).pw_uid
@@ -357,23 +439,56 @@ class AsUser:
         be closed to the runner (the scratch holder is the agents' user's, 0700): (path inside
         it, `d`/`l`/`f`/`?`). Links are listed, never followed, and nothing deeper is read.
         OSError when a directory on the way cannot be listed: an unlisted one would look empty
-        (gc's scratch listing, the review of #2112)."""
+        (gc's scratch listing, the review of #2112).
+
+        On the runner's own side a name below `path` that is gone when it is looked at, after
+        the listing of its directory named it, is not there and is left out: a file renamed
+        over its path meanwhile (every write there goes through a temporary name), a
+        directory removed or replaced by a file before it was gone into. The listing is of
+        things that come and go, and one name that went does not fail it
+        (tsk-p5d5nza8vkt3). Every other error fails the whole listing as before, and so does
+        `path` itself when it is not there.
+
+        Through sudo or ssh the listing is `find`'s, which exits non-zero for a name that
+        went as for any directory it could not read; its exit status does not tell the two
+        apart and its words are not read. So a listing that exits non-zero is made once
+        more, at once, and only the second one's answer counts: what the first printed is
+        never used. A second that fails too is the failure it always was, so a listing that
+        truly fails costs two calls. One that does not end in time is not made again. Any
+        non-zero exit is asked again, an ssh host that cannot be reached (255) included: the
+        exit status is not read for what failed.
+
+        On the runner's own side the listing goes down by directory handle
+        (`_entries_by_handle`, tsk-1n85bfjsd5bs): what it lists lies below the directory it
+        opened. Where a platform has no such calls it walks by path names, as before.
+        `depth` is 1 or more: ValueError otherwise, on every side."""
+        if depth < 1:
+            raise ValueError(f"a listing's depth is 1 or more, not {depth}")
+        if self.direct and _BY_HANDLE:
+            return _entries_by_handle(path, depth)
         if self.direct:
+            # No listing by handle on this platform: by path names, as before. A directory is
+            # looked at and then opened by its name, two steps with nothing held between.
             level = [(path, "")]
             for step in range(depth):
-                if step:  # only a real directory is gone into, never through a link
-                    level = [(p, r) for p, r in level if stat.S_ISDIR(p.lstat().st_mode)]
                 below: list[tuple[Path, str]] = []
                 for at, rel in level:
-                    with os.scandir(at) as listing:
-                        below += [(Path(item.path), rel + item.name) for item in listing]
+                    try:  # only a real directory is gone into, never through a link
+                        if step and not stat.S_ISDIR(at.lstat().st_mode):
+                            continue
+                        with os.scandir(at) as listing:
+                            below += [(Path(item.path), rel + item.name) for item in listing]
+                    except _GONE:
+                        if not step:
+                            raise  # `path` itself: not listed, as before
                 level = [(p, r + "/") if step < depth - 1 else (p, r) for p, r in below]
             found = []
             for full, rel in level:
-                mode = full.lstat().st_mode
-                kind = ("l" if stat.S_ISLNK(mode) else "d" if stat.S_ISDIR(mode)
-                        else "f" if stat.S_ISREG(mode) else "?")  # fmt: skip
-                found.append((rel, kind))
+                try:
+                    mode = full.lstat().st_mode
+                except _GONE:
+                    continue
+                found.append((rel, _kind(mode)))
             return found
         # A trailing `/`, so a start path that is itself a link (a linked workspaces root) is
         # gone into, as os.scandir does on the direct side; below it no link is (A2056).
@@ -381,12 +496,15 @@ class AsUser:
         # have them; `-printf` only GNU has (_FIND_KINDS).
         start = str(path) if str(path).endswith("/") else f"{path}/"
         argv = ["find", start, "-mindepth", str(depth), "-maxdepth", str(depth), *_FIND_KINDS]
-        try:
-            done = self.run(argv)
-        except subprocess.TimeoutExpired:
-            raise OSError(f"listing {path} on the agents' side did not end in time") from None
-        if done.returncode != 0:
-            raise OSError(f"cannot list {path} on the agents' side")
+        for last in (False, True):  # once more after a non-zero exit, and only after that
+            try:
+                done = self.run(argv)
+            except subprocess.TimeoutExpired:
+                raise OSError(f"listing {path} on the agents' side did not end in time") from None
+            if done.returncode == 0:
+                break
+            if last:
+                raise OSError(f"cannot list {path} on the agents' side")
         listed = []
         for item in filter(None, done.stdout.split("\0")):
             kind, _, where = item.split(" ", 2)
@@ -419,6 +537,40 @@ class AsUser:
             return present(path, kind)
         return self.run(["test", kind, str(path)]).returncode == 0
 
+    def there(self, path: Path, name_only: bool = False) -> bool | None:
+        """Whether `path` is there on the agents' side, as an answer; None when none came (a
+        sudo or ssh call that failed or did not end, a path the runner or the agents' user
+        cannot look at), never taken for "not there" (A2073). Plain: a directory, following a
+        link (the workspaces root may be a configured link). `name_only` (the scratch holder):
+        anything at that name, never followed, so a link or a file there counts as there.
+        "Not there" is answered only where the nearest existing parent can be searched, so a
+        denied look is no answer. Unlike `exists`, whose "no" may be a call that failed: one
+        call that must exit 0 and say `yes` or `no`."""
+        if self.direct:
+            try:
+                if name_only:
+                    os.lstat(path)
+                    return True
+                return present(path, "-d")
+            except FileNotFoundError:
+                return False
+            except OSError:
+                return None
+        probe = (
+            'p=$1; if [ "$2" = name ]; then [ -e "$p" ] || [ -L "$p" ] && { echo yes; exit 0; };'
+            ' else [ -d "$p" ] && { echo yes; exit 0; }; [ -e "$p" ] && { echo no; exit 0; }; fi;'
+            ' d=$(dirname -- "$p"); while [ ! -e "$d" ] && [ "$d" != / ]; do'
+            ' d=$(dirname -- "$d"); done; if [ -x "$d" ]; then echo no; else echo unknown; fi'
+        )
+        argv = ["sh", "-c", probe, "sh", str(path), "name" if name_only else "dir"]
+        try:
+            done = self.run(argv)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode != 0:
+            return None
+        return {"yes": True, "no": False}.get(done.stdout.strip())
+
     def link(self, target: Path, link: Path) -> None:
         if self.direct:
             if link.is_symlink() and link.resolve() == target.resolve():
@@ -435,6 +587,15 @@ class AsUser:
             return
         if self.run(["rm", "-rf", "--", str(path)]).returncode != 0:
             raise OSError(f"cannot remove {path} on the agents' side")
+
+    def remove_file(self, path: Path) -> bool:
+        """`rm -f` on the agents' side; whether the file is gone (or was never there). A
+        removal there that answers non-zero leaves it and returns False. On the runner's own
+        side a missing file is fine, and any other OSError of the unlink goes to the caller."""
+        if not self.direct:  # through sudo, or on the ssh host
+            return self.run(["rm", "-f", "--", str(path)]).returncode == 0
+        path.unlink(missing_ok=True)
+        return True
 
     def scratch(self, op: str, under: Path, path: Path) -> dict[str, Any]:
         """A placement's scratch made, measured or removed on the agents' side (scratchop),
@@ -743,13 +904,16 @@ class Ssh(AsUser):
         raise OSError(f"{self.name}: a /tmp scratch is not made on an ssh host")
 
     def home(self) -> Path:
-        done = self.run(["printenv", "HOME"])
+        try:
+            done = self.run(["printenv", "HOME"])
+        except subprocess.TimeoutExpired:  # an OSError for the callers, as tmux's sessions
+            raise Unreachable(f"cannot reach {self.name}: no answer within the timeout") from None
         if done.returncode == SSH_UNREACHABLE:
             raise Unreachable(f"cannot reach {self.name}: {done.stderr.strip()[:200]}")
         home = done.stdout.strip()
         # The remote account is the agents': its shell start-up files can set HOME to
         # anything, and the runner builds paths and the attach hint from it.
-        if done.returncode != 0 or not REMOTE_HOME.fullmatch(home) or ".." in home.split("/"):
+        if done.returncode != 0 or not REMOTE_PATH.fullmatch(home) or ".." in home.split("/"):
             raise OSError(
                 f"{self.name}: {self.login}'s home is not a plain absolute path "
                 f"({home[:80]!r}); the runner refuses the host"

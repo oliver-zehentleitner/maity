@@ -264,11 +264,13 @@ def test_truncated_gzip_and_multi_member(monkeypatch: pytest.MonkeyPatch) -> Non
         server = Server(send)
         wire(monkeypatch, server)
         try:
-            a = outbound.read("https://example.org/x", cap=1024 * 1024)
-            print(name, "ANSWER", a.status, len(a.body))
-        except outbound.Refused as r:
-            print(name, "REFUSED", r.reason)
-        server.close()
+            # The transfer is whole (its declared length came): the stream itself is no gzip
+            # as asked, which is this answer's own fault, never a host that did not answer.
+            with pytest.raises(outbound.Refused) as refused:
+                outbound.read("https://example.org/x", cap=1024 * 1024)
+            assert (refused.value.reason, refused.value.undecodable) == ("unavailable", True), name
+        finally:
+            server.close()
 
 
 def test_redirects_reuse_checked_address_and_never_resolve_again(

@@ -3,7 +3,7 @@
 // Arrow keys, Home and End move between the items; Escape and Tab close
 // it, and Escape puts the focus back on the button; a click elsewhere
 // closes it too. Items are links (href), actions (onSelect) or a
-// disabled note (disabled: true, with why). An item with `checkbox: true`
+// disabled note (disabled: true, with why); a link with `target` opens elsewhere. An item with `checkbox: true`
 // and `checked` is a switch: it keeps the menu open, so several are
 // switched in one go, and the focus stays on it. An item's `key` (data-key) names what it does
 // independently of its words, so that a view drawing the menu anew can find the same item again.
@@ -81,8 +81,9 @@ window.Maity = window.Maity || {};
           el = h("span", Object.assign(attrs, { "aria-disabled": "true", class: "menu-item disabled" }), it.label,
             it.why ? h("span", { class: "muted" }, " · " + it.why) : null);
         } else if (it.href) {
-          // A link to the page shown says so, as the tabs do.
-          el = h("a", Object.assign(attrs, { href: it.href, "aria-current": it.current ? "page" : null, onclick: () => close(false) }), it.label);
+          // A link to the page shown says so, as the tabs do; one with `target` opens another tab.
+          const out = it.target ? { target: it.target, rel: "noopener noreferrer" } : null;
+          el = h("a", Object.assign(attrs, { href: it.href, "aria-current": it.current ? "page" : null, onclick: () => close(false) }, out), it.label);
         } else {
           // Back on the button before the action runs: whatever it does next
           // (moves the focus itself, fails, redraws) starts from a visible control.

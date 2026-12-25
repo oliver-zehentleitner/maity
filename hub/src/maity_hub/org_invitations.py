@@ -33,10 +33,10 @@ from maity_hub import (
     worker_runs,
 )
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import plain_line
-from maity_hub.views import ts
 
 log = logging.getLogger(__name__)
 
@@ -376,7 +376,8 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         if invitation.role == "owner":  # the hub makes them an owner of the projects (§6.26)
             from maity_hub import org_projects
 
-            org_projects.keep_in_all(conn, org.id, human_id)
+            # Its sender raised them: the projects' other owners are told (§18.1).
+            org_projects.keep_in_all(conn, org.id, human_id, raised_by=invitation.invited_by)
     # Every other open invitation of this organisation whose request went to this human is
     # withdrawn now, so a later `go` finds nothing open (two names, two invitations).
     others = conn.execute(

@@ -12,6 +12,7 @@ from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.mentions import global_name
 from maity_hub.models import Strict, markdown
+from maity_hub.principals import member_id
 from maity_hub.scopes import in_admin_team, token_known, tokens_of
 
 
@@ -51,8 +52,7 @@ def members(conn: Connection, project_id: str) -> list[Any]:
 
 
 def principal(row: Any) -> str:
-    value: str = row.agent_id or row.human_id
-    return value
+    return member_id(row)
 
 
 def name(row: Any) -> dict[str, str]:

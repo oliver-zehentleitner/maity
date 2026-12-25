@@ -43,6 +43,7 @@ from maity_hub import (
     github_app,
     namespace,
     secretbox,
+    shared_budget,
     wakeups,
     write_guard,
 )
@@ -132,15 +133,9 @@ class ForgeAccess:
         and nothing is kept."""
         facts = self._facts(project_id)
         key = facts.key(base)
-        with self._lock:
-            kept = self._chosen.get(project_id)
-        if (
-            kept is not None
-            and kept[1] == key
-            and time.monotonic() - kept[0] < KEEP_SECONDS
-            and (kept[3] is None or clock.now() < kept[3])
-        ):
-            return kept[2]
+        kept = self._kept(project_id, key)
+        if kept is not None:
+            return kept
         try:
             # Omit spend when unused so a 3-argument patch of `_choose` keeps working.
             chosen, until = (
@@ -156,7 +151,9 @@ class ForgeAccess:
             # export such a link may have read from its cache meanwhile (review A2545 #5).
             organisation = any(link.organisation for link in facts.links)
             unanswered = errors.ORG_UNANSWERED if organisation else None
-            return forge.Forge(None, project_id=project_id, owner_reason=unanswered)
+            return forge.Forge(
+                None, project_id=project_id, owner_reason=unanswered, choice_unanswered=True
+            )
         if any(link.organisation for link in facts.links):
             chosen = dataclasses.replace(chosen, org_grants=True)
         with self._lock:
@@ -164,6 +161,23 @@ class ForgeAccess:
             bounded.put(self._chosen, project_id, entry, CHOSEN_KEPT)
         self._note_via(project_id, chosen.via)
         return chosen
+
+    def _kept(self, project_id: str, key: tuple[Any, ...]) -> forge.Forge | None:
+        with self._lock:
+            kept = self._chosen.get(project_id)
+        if (
+            kept is not None
+            and kept[1] == key
+            and time.monotonic() - kept[0] < KEEP_SECONDS
+            and (kept[3] is None or clock.now() < kept[3])
+        ):
+            return kept[2]
+        return None
+
+    def kept_reader(self, project_id: str, base: forge.Forge) -> forge.Forge | None:
+        """The project's reader while a choice is kept for it, else None: asks the database for
+        what the choice depends on, never the forge or the App."""
+        return self._kept(project_id, self._facts(project_id).key(base))
 
     def _note_via(self, project_id: str, via: str | None) -> None:
         """What the choice found, here and for the other replicas (83da2bfa). The row of a project
@@ -182,7 +196,7 @@ class ForgeAccess:
                     .with_for_update(skip_locked=True)
                 )
                 conn.execute(update(t.project).where(p.id.in_(free)).values(probe_via=stored))
-        except Exception:
+        except shared_budget.DOWN:
             log.warning("the probe's source could not be stored", exc_info=True)
 
     def not_covered(self, project_id: str) -> None:
@@ -283,7 +297,7 @@ class ForgeAccess:
             reason = forge.gate_reason(facts.repository_url, self.forge_hosts, setting)
             if reason is None and forge.gitlab_project(facts.repository_url, self.forge_hosts):
                 return self._gitlab(project_id, facts), None
-            return self._refusing(base, project_id, reason or "no_grant"), None
+            return self._refusing(project_id, reason or "no_grant"), None
         repository = forge.repository_of(facts.repository_url).lower()
         owner_reason: str | None = None
         until: datetime | None = None
@@ -297,7 +311,7 @@ class ForgeAccess:
                 else self._by_app(facts, repository)
             )
             if via_app is not None:
-                bound = self._bound(base, project_id, repository, "app", via_app)
+                bound = self._bound(project_id, repository, "app", via_app)
                 # only a link on a forge organisation keeps its grant for a time (`_by_org_link`),
                 # and what it read is kept only while it serves still (review A2585 P2-1)
                 still = (
@@ -316,7 +330,7 @@ class ForgeAccess:
             )
             if via_token is not None:
                 grant = (facts.owner_id, _digest(facts.token[2])) if facts.token else None
-                bound = self._bound(base, project_id, repository, "owner_token", via_token, grant)
+                bound = self._bound(project_id, repository, "owner_token", via_token, grant)
                 return bound, until
             owner_reason = owner_reason or token_reason
         elif has_grant:
@@ -324,7 +338,7 @@ class ForgeAccess:
         if base.token is None or facts.namespace not in self.instance_namespaces:
             # The operator's token serves the operator's own namespaces only (§11.4): any
             # other project is read through its owner's grant or not at all.
-            return self._refusing(base, project_id, owner_reason or "no_grant"), until
+            return self._refusing(project_id, owner_reason or "no_grant"), until
         # The operator's token, which checks on every read that the repository is public;
         # when it is not, the owner's reason says more than "private".
         instance = forge.Forge(
@@ -373,7 +387,7 @@ class ForgeAccess:
             until = link.checked_at + forge_links.CHECK_EVERY
             return None, "installation_suspended", until, None
         if link.status != "active":  # only a new mint says it is back, not a token held before
-            github_app.forget_token(self.app.app_id, installation_id)
+            github_app.drop_token(self.app.app_id, installation_id)  # a kept refusal stays
         try:
             token = self.app.token(installation_id)
         except github_app.InstallationGoneError as gone:
@@ -382,6 +396,9 @@ class ForgeAccess:
         if link.status != "active":
             with events.transaction(self.engine) as conn:
                 forge_links.set_status(conn, link.id, "active")
+                # A recovery, as on the listing: what another process kept of a refused mint
+                # goes too; the token just minted stays.
+                wakeups.forget_refusal_everywhere(conn, self.app, installation_id)
         return token, None, None, None
 
     def _installation_of(self, repository: str) -> tuple[int | None, datetime | None]:
@@ -527,7 +544,6 @@ class ForgeAccess:
 
     def _bound(
         self,
-        base: forge.Forge,
         project_id: str,
         repository: str,
         granted: str,
@@ -543,7 +559,7 @@ class ForgeAccess:
             access=self,
         )
 
-    def _refusing(self, base: forge.Forge, project_id: str, reason: str) -> forge.Forge:
+    def _refusing(self, project_id: str, reason: str) -> forge.Forge:
         return forge.Forge(None, refused=reason, project_id=project_id, access=self)
 
     def _gitlab(self, project_id: str, facts: _Facts) -> forge.Forge:

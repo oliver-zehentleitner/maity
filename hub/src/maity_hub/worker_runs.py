@@ -21,7 +21,7 @@ from sqlalchemy import Engine, update
 
 from maity_hub import listening, maintenance
 from maity_hub import tables as t
-from maity_hub.db import insert_ignoring_duplicates
+from maity_hub.db import DB_NOW, insert_ignoring_duplicates
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class Stopping(Protocol):
 
 
 def _take(engine: Engine, name: str, interval: float, pod: str) -> bool:
-    now = listening._DB_NOW
+    now = DB_NOW
     r = t.worker_run.c
     with engine.begin() as conn:
         taken = conn.execute(
@@ -84,7 +84,7 @@ class Claim:
             return True
         if self._engine is not None and time.monotonic() >= self._renew_at:
             self._renew_at = time.monotonic() + RENEW_EVERY
-            self._lost = not self._set_lease(listening._DB_NOW + LEASE)
+            self._lost = not self._set_lease(DB_NOW + LEASE)
             if self._lost:
                 log.warning("worker %s: another pod has the pass, this one stops", self._name)
         return self._lost
@@ -93,7 +93,7 @@ class Claim:
         """The pass is over: the interval alone decides the next one, not what is left of the
         lease. A pod that dies never gets here, and its lease simply expires."""
         if self._engine is not None:
-            self._set_lease(listening._DB_NOW)
+            self._set_lease(DB_NOW)
 
 
 @contextmanager

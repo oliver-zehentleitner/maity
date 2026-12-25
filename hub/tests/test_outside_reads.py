@@ -28,7 +28,7 @@ from sqlalchemy import Connection, Engine, func, insert, select, update
 from maity_hub import access, avatars, clock, forge, images, ktw, ktw_reads, probe, public_pages
 from maity_hub import routes as route_package
 from maity_hub import tables as t
-from maity_hub import views as card_views
+from maity_hub import task_views as card_views
 from maity_hub.config import Settings
 from maity_hub.ids import new_id
 from maity_hub.routes import board as board_routes
@@ -126,6 +126,7 @@ class World:
             "item_id": "chk-none",
             "credential_id": "crd-none",
             "handle": "no-such-person",  # `…/outsiders/{handle}` (§3.1)
+            "number": "7",  # `…/pulls/{number}/approved-head` (§11.7)
         }
 
 
@@ -784,7 +785,7 @@ def _hide(conn: Connection, change: str, card_id: str, reporter: str) -> None:
 
 # A read, and the function around which the card is hidden: before the list's full rows are
 # read after its keys (`_views`, `before`), or after the statement that read the card (the
-# list's full rows or `_project_card`, and the views' edges and counts after them) and before
+# list's full rows or `project_card`, and the views' edges and counts after them) and before
 # the statements that read what the outsider gets (`outside_views`, the entries).
 BETWEEN = {
     "board_keys": ("", task_routes, "_views", True),
@@ -792,8 +793,8 @@ BETWEEN = {
     "board": ("", card_views, "_task_views", False),
     "updated": ("?order=updated", card_views, "_task_views", False),
     "card": ("/{card}", card_views, "_task_views", False),
-    "history": ("/{card}/history", board_routes, "_project_card", False),
-    "notes": ("/{card}/notes", board_routes, "_project_card", False),
+    "history": ("/{card}/history", board_routes, "project_card", False),
+    "notes": ("/{card}/notes", board_routes, "project_card", False),
 }
 
 

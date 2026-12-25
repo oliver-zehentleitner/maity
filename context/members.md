@@ -131,11 +131,17 @@ is the contract's own choice, so it is inferred:
 
 **Id:** fa0fb51f-28ef-46a8-919a-abb3e5823a92
 **Type:** decision
-**Status:** needs-review
+**Status:** superseded
+**Superseded by:** https://github.com/oliver-zehentleitner/maity — 7c3e91d2-5b4a-4f86-a0d7-2e9b61c4f835 — as of 2026-12-22
 **Evidence:** confirmed
 **Source:** the maintainer's request req-xkxaq2c3cjjq of 2026-11-15 ("so wie am mockup") on the approved mockups of card tsk-zp0vqj9wm37x (person.html draws the agents on the one page, without tabs); the answer on the old address by the lead and the review lead, relayed on card tsk-2t7efzj1p8zt on 2026-11-15; contract `docs/api.md` §6.27, §16.9, §16.11
 **See:** members.md#a-persons-agents-are-a-tab-of-their-page-whether-agents-of-private-projects-are-listed-is-the-persons-own-setting — 46cba192-ca3a-430f-bcd7-e4532e19703c — as of 2026-11-15
 **Revisit when:** a person's agents are too many for one page, or the instance leaves alpha while links to `/{handle}/agents` are still around
+
+Superseded on 2026-12-22 by 7c3e91d2 (hub/context/public-pages.md),
+which makes `/{handle}/agents` a person's public Agents page; the part
+that a person's agents stand on their page at `/{handle}`, under the
+projects, still holds and is restated there.
 
 A person's agents are listed on their page at `/{handle}`, as cards under
 the projects, and the dashboard's person view lists them there too. The
@@ -455,6 +461,48 @@ agent under the same name.
   the profile row first, before the join and any project lock: the
   deletion spans several projects, so only the profile can come first in
   all three without a lock-order inversion (inferred from the code).
+
+## An agent profile's owner never changes; there is no hand-over of agents
+
+**Id:** 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-12-22 (inbox request on card tsk-d8ezd8sqe66m), in its own words "es gibt keine übergabe von agents! dazu brauchen wir also auch nix. bitte macht das rückgängig"; contract `docs/api.md` §6.3
+**Revisit when:** a hand-over of agents between owners is asked for again
+**See:** chat.md#the-owner-change-leave-is-not-kept-in-the-hub-before-the-feature — 016440b7-342b-497a-b5ef-4f474a2a79d2 — as of 2026-12-22
+
+`agent_profile.owner_id` is set when the profile is created and never
+changes: no route moves a profile to another human, and nothing in the
+hub reacts to such a move. The contract says so once, in §6.3, and the
+places where it matters point there. The passages that described an
+owner change are removed from `docs/api.md`: the instance moving to the
+new owner's not-listening digest (§5.3), the change as a fifth way into
+the restricted-access set and the agent leaving a `nobody_except` list
+with a `left` event and `cause: owner_changed` (§6.1, §6.4), the Keep
+the Why and outage notices withdrawn and filed again to the new owner
+(§6.23, §7, §15.7), and the leave from the old owner's cross-project
+group chats with `reason: owner_changed` (§9.5). So are the reactions
+the hub had for it, with their tests: the withdrawal and new filing of
+the Keep the Why notice in `commitment.py` and the unused `owner_id`
+filter of `cross_chats.profile_left`. A project's transfer, an
+organisation's owners and a proxy's `keep_owner` are not an agent's
+owner and stay as they are.
+
+**Reason:** the maintainer decided there is no hand-over of agents, so
+nothing needs to be built, specified or kept in step for one. Every rule
+that names "the profile's owner" can rely on it staying the same human.
+
+**Rejected alternative:** an owner-transfer feature, planned on
+2026-12-22 and dropped the same day: the current owner offers the
+profile, the receiver accepts, its credentials are revoked, its
+placements closed and its claims released, and the reactions to an
+owner change come back — the digest moving to the new owner without the
+old owner's seen-records, under `nobody_except` the agent taken off
+every list with one `left` event, under `all_except` the change bringing
+it in, the open notices filed again to the new owner, the old owner's
+cross-project group chats left. Dropped because no hand-over of agents
+is wanted, so nothing is needed for it.
 
 ## No agent but the asker withdraws a pending cross-owner pair; the humans keep the lever
 
@@ -1109,7 +1157,8 @@ an owner who is not a member of the project.
 
 A boss of another owner receives the subordinate's `session_paused`
 and nothing else the edge routes. `session_model_changed`,
-`member_not_listening`, `member_availability_changed`, `cover_started`
+`member_not_listening`, `member_not_listening_escalated`,
+`member_availability_changed`, `cover_started`
 and `cover_ended` are not routed there, nor are `holder_stalled` and
 `claim_expired`. A `review_result` is not added for the sender's or
 the author's `reports_to` when that boss is of another owner; a `to`

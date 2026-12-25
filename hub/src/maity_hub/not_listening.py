@@ -3,13 +3,18 @@
 A session is not listening when an event waits for its instance (wake-relevant for its
 member and pointed at the instance by the team's wake rule), created 10 minutes ago or
 longer and above the session's acknowledged cursor, and the session has made no call
-for events and no resume in those 10 minutes. The worker checks every minute.
+for events and no resume in those 10 minutes. The call for events is stored at most once a
+minute (`called`), so the 10 minutes count from a minute after the stored one, never early.
+The worker checks every minute.
 
 An episode lives on the session's row of one project (`agent_session_project`, beside its
 cursor): `not_listening_since` (when the 10 minutes ran out) and `not_listening_seq` (the
 oldest event that was waiting); an instance in several projects has one per project. It
 starts with
-`member_not_listening` (`ended: false`); it ends when the acknowledged cursor reaches that
+`member_not_listening` (`ended: false`), which wakes nobody; still open 30 minutes after the
+agent stopped listening (`ESCALATE`, 20 after the start), it writes
+`member_not_listening_escalated` once (`not_listening_escalated_at`), which wakes the member
+the agent reports to; it ends when the acknowledged cursor reaches that
 event, when the session ends, or when an exclusion begins, with `member_not_listening`
 (`ended: true`). It files no request of its own: the owner hears of it through the hourly
 digest (`not_listening_digest`). A session never not listening: one with
@@ -28,31 +33,49 @@ from typing import Any
 from sqlalchemy import Connection, Engine, and_, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     clock,
     cross_owner,
     events,
     instances,
     listening,
     runner_revoke,
+    seen,
     worker_runs,
 )
 from maity_hub import tables as t
 from maity_hub.events import emit, lock_project, transaction
+from maity_hub.seen import SEEN_EVERY
 
 log = logging.getLogger(__name__)
 
 WAIT = timedelta(minutes=10)
+# Not listening this long, counted as `WAIT` is: the open episode wakes the boss (§5.3).
+ESCALATE = timedelta(minutes=30)
 INTERVAL = 60.0  # seconds between the worker's checks
+ESCALATED = "member_not_listening_escalated"
 
 
-def called(conn: Connection, session_id: str | None) -> None:
-    """A call for events: the session listens, whatever it acknowledges (§5.3)."""
+def called(conn: Connection, session_id: str | None, stored: datetime | None) -> None:
+    """A call for events: the session listens, whatever it acknowledges (§5.3). Written at
+    most once every `SEEN_EVERY`, like `last_seen_at` (§2.4): sent only when `stored`, the
+    session's `events_at` as the call's authentication read it, is that old or was never
+    written, and the update tests the stored row again, so two calls racing in one minute
+    write once. The check reads it from `seen.latest_call` (`_check`)."""
     if session_id is None:
         return
+    now = clock.now()
+    due = now - SEEN_EVERY
+    if stored is not None and stored > due:
+        return
+    events_at = t.agent_session.c.events_at
     conn.execute(
         update(t.agent_session)
-        .where(t.agent_session.c.id == session_id)
-        .values(events_at=clock.now())
+        .where(
+            t.agent_session.c.id == session_id,
+            or_(events_at.is_(None), events_at <= due),
+        )
+        .values(events_at=now)
     )
 
 
@@ -173,19 +196,23 @@ def audience_of(conn: Connection, member: Any, *, admins_always: bool = True) ->
     audience = [] if boss is not None and not admins_always else ["trust:admin"]
     if boss is not None:
         audience.insert(0, f"member:{boss}")
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
-    ).scalar()
-    owner_member = conn.execute(
-        select(t.membership.c.id).where(
-            t.membership.c.project_id == member.project_id,
-            t.membership.c.human_id == owner,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
-    if owner_member is not None and f"member:{owner}" not in audience:
+    owner = agent_owners.owner_of(conn, member.agent_id)
+    if (
+        owner is not None
+        and agent_owners.owner_is_member(conn, member.project_id, owner)
+        and f"member:{owner}" not in audience
+    ):
         audience.append(f"member:{owner}")
     return audience
+
+
+def _payload(member: Any, credential: Any, session: Any, since: datetime) -> dict[str, Any]:
+    return {
+        "member_id": member.agent_id,
+        "instance": credential.instance,
+        "session_id": session.id,
+        "since": clock.rfc3339(since),
+    }
 
 
 def _announce(
@@ -196,28 +223,62 @@ def _announce(
         member.project_id,
         "member_not_listening",
         audience_of(conn, member),
-        {
-            "member_id": member.agent_id,
-            "instance": credential.instance,
-            "session_id": session.id,
-            "since": clock.rfc3339(since),
-            "ended": ended,
-        },
+        {**_payload(member, credential, session, since), "ended": ended},
         subject=("member", member.agent_id),
     )
 
 
-def _end(conn: Connection, member: Any, credential: Any, session: Any, reason: str) -> None:
-    from maity_hub.routes.requests import withdraw_hub_notice
+def _escalate(conn: Connection, member: Any, credential: Any, session: Any) -> None:
+    """The open episode's second event, once, when it reaches `ESCALATE` (§5.3): it wakes the
+    member the agent reports to; the audience is the start's. Called for an episode that stays
+    open; the pass that opens one calls `_escalate_since`. Under the project's lock, the
+    episode's mark is set in the transaction that writes the event, so a later pass, a restart
+    or another replica's worker writes none; the mark is set only where it is still unset, and
+    the event written only when that set it, so a caller without the lock writes none twice
+    either."""
+    if session.not_listening_escalated_at is not None:
+        return
+    _escalate_since(conn, member, credential, session, session.not_listening_since)
 
-    # A request filed per episode before the owner's digest replaced it (§5.3); the digest's
-    # first hour withdraws the others.
-    withdraw_hub_notice(conn, session.not_listening_request_id, reason)
+
+def _escalate_since(
+    conn: Connection, member: Any, credential: Any, session: Any, since: datetime
+) -> None:
+    """`_escalate` for an episode that started at `since` and has no mark: the one the pass
+    just opened, which may already be due when the first sweep that sees it comes late."""
+    if clock.now() < since - WAIT + ESCALATE:
+        return
+    p = t.agent_session_project
+    marked = conn.execute(
+        update(p)
+        .where(
+            _position(session.id, session.membership_id),
+            p.c.not_listening_escalated_at.is_(None),
+        )
+        .values(not_listening_escalated_at=clock.now())
+    )
+    if marked.rowcount != 1:
+        return
+    emit(
+        conn,
+        member.project_id,
+        ESCALATED,
+        audience_of(conn, member),
+        _payload(member, credential, session, since),
+        subject=("member", member.agent_id),
+    )
+
+
+def _end(conn: Connection, member: Any, credential: Any, session: Any) -> None:
     _announce(conn, member, credential, session, session.not_listening_since, ended=True)
     conn.execute(
         update(t.agent_session_project)
         .where(_position(session.id, session.membership_id))
-        .values(not_listening_since=None, not_listening_seq=None, not_listening_request_id=None)
+        .values(
+            not_listening_since=None,
+            not_listening_seq=None,
+            not_listening_escalated_at=None,
+        )
     )
 
 
@@ -238,7 +299,7 @@ def _session_in(conn: Connection, session_id: str, membership_id: int) -> Any:
             p.c.acknowledged_seq,
             p.c.not_listening_since,
             p.c.not_listening_seq,
-            p.c.not_listening_request_id,
+            p.c.not_listening_escalated_at,
         )
         .join(p, p.c.session_id == t.agent_session.c.id)
         .where(t.agent_session.c.id == session_id, p.c.membership_id == membership_id)
@@ -284,29 +345,44 @@ def _check(engine: Engine, session_id: str, membership_id: int) -> None:
         ).one()
         why = _excluded(conn, session, member, credential)
         if session.not_listening_since is not None:
-            if why is not None:
-                _end(conn, member, credential, session, why)
-            elif session.acknowledged_seq >= session.not_listening_seq:
-                _end(conn, member, credential, session, "the agent read its events again")
+            if why is not None or session.acknowledged_seq >= session.not_listening_seq:
+                _end(conn, member, credential, session)  # excluded now, or read its events again
+            else:
+                _escalate(conn, member, credential, session)
             return
         if why is not None or listening.is_listening(session.id, conn):
             return
         now = clock.now()
-        called_at = session.events_at or session.started_at
+        # The stored call for events is written at most once a minute (`called`): the latest
+        # call it may stand for, a minute after it, so never early (§5.3). A resume writes it
+        # too; a session that never called is measured from its start.
+        called_at = (
+            seen.latest_call(session.events_at)
+            if session.events_at is not None
+            else session.started_at
+        )
         if called_at > now - WAIT:
             return
         oldest = oldest_waiting(conn, session, member, credential)
         if oldest is None or oldest.at > now - WAIT:
             return
         since = max(oldest.at, called_at) + WAIT
-        # No request of its own: the owner hears of it through the digest (§5.3).
+        # No request of its own: the owner hears of it through the digest (§5.3). The mark of
+        # an escalation is cleared too, should an earlier episode's end have left it.
         conn.execute(
             update(t.agent_session_project)
             .where(_position(session.id, membership_id))
-            .values(not_listening_since=since, not_listening_seq=oldest.seq)
+            .values(
+                not_listening_since=since,
+                not_listening_seq=oldest.seq,
+                not_listening_escalated_at=None,
+            )
         )
-        refreshed = _session_in(conn, session_id, membership_id)
-        _announce(conn, member, credential, refreshed, since, ended=False)
+        _announce(conn, member, credential, session, since, ended=False)
+        # A first sweep that comes late may find the episode due already: escalated in the
+        # same pass, after its start, or a read before the next pass would lose the wake. The
+        # mark was just cleared above.
+        _escalate_since(conn, member, credential, session, since)
         # The same episode, to the same member: a holder that stops (§6.5).
         from maity_hub import holder_stalled
 
@@ -336,8 +412,9 @@ def sweep(engine: Engine) -> None:
 
 
 class Worker(worker_runs.SweepWorker):
-    """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5) and
-    the group chats' unread nudge (§9.2)."""
+    """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5), the
+    pass over an outsider's waiting claim requests (§6.5), the group chats' unread nudge
+    (§9.2) and the chat access sweep (§9.6), each in its own `try`."""
 
     claim_name, thread_name, logger = "not-listening", "maity-not-listening", log
     failed = "the not-listening sweep failed"

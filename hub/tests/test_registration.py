@@ -62,8 +62,7 @@ def _capture(monkeypatch: pytest.MonkeyPatch) -> None:
 def _fresh() -> Iterator[None]:
     for limiter in vars(routes.LIMITS).values():
         limiter.reset()
-    registration.BREAKER._at.clear()
-    registration.BREAKER._open_until = 0.0
+    registration.BREAKER.reset()
     SENT.clear()
     yield
 
@@ -621,14 +620,17 @@ def test_the_dropped_count_forgets_the_hour_before_while_nobody_reads_it(
     looks, and the list must not grow for as long as nobody does."""
     from types import SimpleNamespace
 
-    from maity_hub import shared_counts
+    from maity_hub import ratelimit, shared_counts
 
-    monkeypatch.setattr(shared_counts, "active", lambda: False)  # the list in the process
+    monkeypatch.setattr(shared_counts, "active", lambda: False)  # the count in the process
     dropped = registration.Dropped()
     now = [1000.0]
-    monkeypatch.setattr(registration, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(ratelimit, "time", SimpleNamespace(monotonic=lambda: now[0]))
     for _ in range(50):
         dropped.add()
         now[0] += 600  # one every ten minutes, for over eight hours
-    assert len(dropped._at) == 7  # the last add kept its own hour, both ends included
+    now[0] -= 600  # the moment of the last add
+    assert dropped.last_hour() == 7  # the last add kept its own hour, both ends included
+    assert len(dropped._counter._at["instance"]) == 7  # and nothing older is held
+    now[0] += 600
     assert dropped.last_hour() == 6

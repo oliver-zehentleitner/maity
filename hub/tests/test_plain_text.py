@@ -221,6 +221,80 @@ def test_human_and_organisation_display_names_refuse_each_kind(migrated: Engine,
     assert display_name_ok("Team 👩 ❤️")
 
 
+# Every bidi control: the marks (LRM, RLM, ALM), the embeddings and overrides (LRE, RLE, PDF,
+# LRO, RLO) and the isolates (LRI, RLI, FSI, PDI). A display name never carries one, so the
+# dashboard, which isolates a name where it stands beside other text, is not the only guard
+# (tsk-4t267a0r0272).
+BIDI_CONTROLS = [
+    "\u061c",
+    "\u200e",
+    "\u200f",
+    "\u202a",
+    "\u202b",
+    "\u202c",
+    "\u202d",
+    "\u202e",
+    "\u2066",
+    "\u2067",
+    "\u2068",
+    "\u2069",
+]
+
+
+@pytest.mark.parametrize("bad", BIDI_CONTROLS, ids=[f"U+{ord(c):04X}" for c in BIDI_CONTROLS])
+def test_no_display_name_takes_a_bidi_control(
+    make_client: ClientFactory, migrated: Engine, bad: str
+) -> None:
+    for name in (f"{bad}Evil", f"Ev{bad}il", f"Evil{bad}", f"{bad}"):
+        assert not plain_name(name) and not display_name_ok(name), name
+        with migrated.begin() as conn:
+            assert registration_accounts.check_names(conn, "free-name", name) == {
+                "display_name": "invalid"
+            }
+    owner = flow.human(make_client, migrated)
+    refused = owner.post("/agents", {"handle": "evil", "display_name": f"Ev{bad}il"})
+    assert fields(refused) == {"display_name": "control_character"}
+    assert display_name_ok("Zo\u00eb \u0645\u0631\u062d\u0628\u0627 \u540d\u524d")
+
+
+@pytest.mark.parametrize("bad", BIDI_CONTROLS, ids=[f"U+{ord(c):04X}" for c in BIDI_CONTROLS])
+def test_no_group_or_cross_chat_title_takes_a_bidi_control(
+    make_client: ClientFactory, migrated: Engine, bad: str
+) -> None:
+    """A group chat's and a cross-project chat's title is one line of plain text, as a name
+    (§1.7.1): a title given or changed with a bidi control is refused, and a title without one is
+    kept (tsk-4t267a0r0272)."""
+    from tests.test_group_chats import BASE as groups
+
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, "maity")
+    agent = flow.agent(make_client, owner)
+    second = flow.agent(make_client, owner)
+    title = f"Release{bad}go"
+    refused = owner.post(groups, {"title": title, "participants": [agent.id, second.id]})
+    assert fields(refused) == {"title": "control_character"}
+    made = owner.post(groups, {"title": "Release go", "participants": [agent.id, second.id]})
+    assert made.status_code == 201, made.text
+    url = f"{groups}/{made.json()['id']}"
+    refused = owner.patch(url, {"title": title})
+    assert fields(refused) == {"title": "control_character"}
+    assert owner.patch(url, {"title": "Release go/no-go"}).status_code == 200
+    assert owner.patch(url, {"title": None}).json()["title"] is None
+
+    flow.project(owner, "other")
+    other = flow.agent(make_client, owner, "other")
+    refused = owner.post("/me/cross-chats", {"title": title, "participants": [other.id, agent.id]})
+    assert fields(refused) == {"title": "control_character"}
+    cross = owner.post("/me/cross-chats", {"title": "Across", "participants": [other.id, agent.id]})
+    assert cross.status_code == 201, cross.text
+    refused = owner.patch(f"/me/cross-chats/{cross.json()['id']}", {"title": title})
+    assert fields(refused) == {"title": "control_character"}
+    kept = owner.patch(f"/me/cross-chats/{cross.json()['id']}", {"title": "Across مرحبا"})
+    assert (kept.status_code, kept.json()["title"]) == (200, "Across مرحبا")
+    cleared = owner.patch(f"/me/cross-chats/{cross.json()['id']}", {"title": None})
+    assert (cleared.status_code, cleared.json()["title"]) == (200, None)
+
+
 # --- invitation notes and the invitation page -------------------------------------------------
 
 

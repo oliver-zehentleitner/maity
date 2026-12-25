@@ -211,9 +211,16 @@ instance (`events.wakes`, and, where the team's wake rule chose no
 instance, the lead or every instance) is 10 minutes old and the session
 made no call for events in that time, and it ends one when the
 acknowledged cursor reaches that event, the session ends or an exclusion
-begins. A session with an open long-poll is listening. The start of
-`member_not_listening` wakes only an agent the event names by
-`member:`, the reports-to; the end wakes nobody.
+begins. A session with an open long-poll is listening. Neither the start
+nor the end of `member_not_listening` wakes anybody (`NON_WAKING`); an
+episode still open 30 minutes after the session stopped listening writes
+`member_not_listening_escalated` once, which wakes only an agent the
+event names by `member:`, the reports-to. A fourth column on the episode,
+`not_listening_escalated_at`, keeps it to once: set under the project's
+lock, only where still unset, in the pass that writes the event, and
+cleared at the episode's end and its start. The pass that starts an
+episode checks it too, since a late first sweep may find it due already
+and a read before the next pass would end it unwoken.
 
 A resume counts as a call for events through the fallback `session.events_at or
 session.started_at` (`not_listening.py`): a resume sets `events_at` to its own moment, and a
@@ -240,6 +247,55 @@ lead ruled on the card: not listening and the event position are per project
 under the contract of one instance in several projects (§5.3). The reason
 above holds for that row: an episode belongs to one session in one project and
 ends with it.
+
+**Updated 2026-12-11 (tsk-j8fccggzb6ev):** `events_at` is no longer written by every call for
+events but at most once every `SEEN_EVERY`, and the check counts the 10 minutes from
+`seen.latest_call` of it ("A session's call for events is written at most once a minute", below).
+The fallback to `started_at` and what a resume counts for hold as described above; the resume's
+own `events_at` is read the same way, a minute later.
+
+## A session's call for events is written at most once a minute, and the check counts from the latest call it may stand for
+
+**Id:** 100b68a5-fb54-49a9-befc-fcb5b2cef5ac
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision req-x9xagndv1a6m, 2026-12-11 (the §5.3 sentence adopted); card tsk-j8fccggzb6ev, part (b), from the analysis on tsk-xgtzhy14nz2b and the owner's decision req-460mg43h0j6r (2026-12-11), as relayed by the project's lead; implementation session, 2026-12-11; `not_listening.called`, `not_listening._check`, `auth/caller.py` `_present`, `Caller.events_at`; docs/api.md §5.3 "Not listening"; `hub/tests/test_agent_call_statements.py`, `hub/tests/test_not_listening.py`
+**Revisit when:** §5.3 counts not listening against a window shorter than a few minutes, a reader needs `events_at` exact, or a second reader of `events_at` turns it into a state without `seen.latest_call`
+**See:** events.md#an-episode-of-not-listening-lives-on-the-session-checked-by-a-minute-worker — 0cbc3037-5834-4a6d-b518-ae640fb47046 — as of 2026-12-11
+**See:** auth.md#an-agents-call-sends-its-side-effect-writes-only-when-a-row-it-has-read-says-one-is-due — 90147887-ab10-465a-a60f-1e809a7d605e — as of 2026-12-11
+
+Every `GET …/events` (a wait, a read, the head, the `head` of `GET /bootstrap`) used to write
+the session's `events_at`. `_present` now reads `events_at` with the session row authentication
+reads anyway and keeps it on the caller (`Caller.events_at`); `not_listening.called` sends the
+update only when that stored value is at least `SEEN_EVERY` (60 s) old or was never written, and
+its WHERE repeats the test, so two calls racing in the same minute write once. The minute
+worker reads it as the latest call it may stand for, `seen.latest_call(events_at)`, so a
+session is counted as not listening up to a minute later than 10 minutes after its last call,
+never earlier; `not_listening_since` is counted the same way. A resume still writes `events_at`
+on its own row as it opens it, and is read the same way.
+
+**Reason:** an idle agent's wait is answered and opened again about once a minute, so the write
+was due on about every other wait and on almost every woken one: the analysis put it near
+9 SQL/s of 11 at the measured mix. The pattern and its bound are the ones `last_seen_at` and the
+credential's `last_used_at` already follow; the test reads columns the call sends anyway, and
+the bound holds across replicas without any state in the process.
+
+**Rejected alternatives:**
+- Folding the write into the presence update, the analysis's first proposal: moot since #2409
+  sends that update at most once a minute itself.
+- Writing on every call: correct, and the statement this removes.
+- Reading the stored `events_at` as the latest call: a call within the minute after a write is
+  not stored, so a session that called 9 min 45 s ago could be counted not listening early.
+- A period of 120 s for `events_at` (the card's variant that would save the whole write on an
+  idle wait): not taken; it doubles the delay for the same saving on a woken wait. The owner
+  adopted the 60 s period (req-x9xagndv1a6m).
+
+**Confirmed in part:** the decision itself, the call for events stored at most once every 60
+seconds and the 10 minutes counted from the latest call it may stand for, is confirmed by the
+owner, who adopted the §5.3 sentence on 2026-12-11 (req-x9xagndv1a6m). The reasons given against
+the rejected alternatives are the implementation session's reading, so the entry stays
+`inferred`. The statement counts are measured on SQLite only.
 
 ## A supervised session is left out of not listening only while an active placement names its credential
 
@@ -478,7 +534,7 @@ instead of one problem per attempt.
 `events.emit` adds `watchers:<card>` to a `task_updated` with `status` among its fields and to an
 `update` message, whether anyone watches or not, and writes the memberships watching then into
 `event_watcher`. A read turns the rows of its batch into `watching:<seq>` beside the batch's other
-hidden facts, and `wakes` takes the set as an argument. `_wakes` in `views.py` serves only the
+hidden facts, and `wakes` takes the set as an argument. `_wakes` in `event_views.py` serves only the
 reader's own entries of such an event, and nothing to a view without a reader. A claim, a release, a
 report, a request that blocks or unblocks the card, and a holder's isolation or removal write a `task_updated` when they move the
 status, after their own event, which never carries the token: a reader takes one event at a time
@@ -530,6 +586,58 @@ round named owner and supervisor changes, and a removal ends an address too, and
 wake too few. `reports_to` moves through `members.apply_patch` and a removal today, and tests hold
 both. Nothing changes an agent's owner yet, so `owner_id` holds the rule for when something does.
 
+## Presence events wake only where the cover policy leaves a person something to do
+
+**Id:** e543f759-f5f8-4842-96ec-96818cf5592c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-tyrsht33svn7; the owner's decisions req-45686s38qtaq ("Alle 5 wie empfohlen") and the balance note req-y22t2vvv184m (an empty wake is better than a missed one); the design note on tsk-wrhfybw02sws (12 presence events reached the lead and 4 the review lead in 24 h); the lead's decision of 2026-12-13 on PR 2628 (option b: `cover: null` keeps waking until an event at the grace's end exists, follow-up card tsk-5apmy9hew2xw); `tests/test_presence_wake.py`
+**See:** events.md — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-13
+**See:** events.md — b5396b5d-0e6c-4377-93bd-eaffe35da18f — as of 2026-12-13
+**Revisit when:** a presence kind is added, the cover policy gains an outcome, the hub comes to emit an event when the grace ends (tsk-5apmy9hew2xw; then `cover: null` at the start can stop waking), a member is to be woken for another member's presence without holding the work, or the replay after deploy shows a boss missing an outage it had to act on
+
+`member_availability_changed` wakes its audience under `cover` `none_available`, under `wait`
+while the member holds open claims, and under `null` (within the grace); under `substitute` it
+wakes nobody, nor under `wait` without open claims. `session_paused` always wakes the paused member's own token, the member it reports to only
+while the member holds open claims, and never an admin through `trust:admin`.
+`session_model_changed` wakes its boss only while the instance holds open claims. The audience is
+untouched (`events._presence_waking` picks the tokens that wake, read through `_WithAudience`), so
+everyone named reads the event, and the not-listening check, which asks `events.wakes`, waits only
+for those woken. Whether claims are held is decided in `events._append` with one query
+(`cards.open_claims`; the instance's own for a model change) and stored in the internal
+`event.claims_held`, never served; the availability kind asks only under `wait`, every other
+event never.
+
+**Reason:** a presence event is news for a person only when its work is left with nobody: the
+substitute and the boss already get `cover_started`, and a member without open claims leaves
+nothing to re-route. An outage within the grace may end before anyone could act, but the hub
+writes no event when the grace ends and the policy acts, so the start is the only event that can
+wake anyone about it: `null` keeps waking until such an event exists (the lead's option b,
+tsk-5apmy9hew2xw). Each wake is a
+model run, and the design note counted presence among the idle wakes of the leads. Where the
+claims are what decides, a row without the record, written before it, wakes as it did: the cost
+of a wrong wake is one idle run, the cost of a missed one a card that stands still (the balance
+note). `none_available` wakes even without claims: requests and assignments wait for a person too.
+Deciding at write keeps `events.wakes` free of database reads, as for the review target
+(b5396b5d).
+
+**Rejected alternatives:**
+- Narrowing the audiences: readers would lose the event in the stream and in the resume, which
+  the card keeps.
+- Checking the claims at read: a query in every wake check, the long-poll's and the not-listening
+  worker's, and two readers could answer differently.
+- An empty list in `event.wakes` for the bosses left unwoken: the not-listening check reads that
+  as "the team chose none" and would wait for them (as for b5396b5d).
+- The instance's claims for a pause too: the card names the paused member, and a sibling's claims
+  are still that member's work.
+
+**Known limit:** with a grace above 0 the outage's start carries `cover: null` and wakes everyone
+named, also where a substitute will take the work 15 minutes later: the idle wakes of `null` stay
+until tsk-5apmy9hew2xw. `cover: wait` appears at the start only with a grace of 0; otherwise it
+appears only on the return, which carries the cover that ran (a return within the grace carries
+`null` and wakes).
+
 ## A member event's view loses `last_delivered` in `events.emit`, not at each writer
 
 **Id:** eac5360a-915a-4589-a2c0-835e2b198cb2
@@ -541,7 +649,7 @@ both. Nothing changes an agent's owner yet, so `owner_id` holds the rule for whe
 **See:** events.md#member_updated-is-read-by-everyone-and-wakes-the-member-and-the-coordinators — 67c594b0-ca9e-4ef6-a3d7-e684c38a1085 — as of 2026-12-10
 **See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
 
-`views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
+`member_views.member_views` puts `last_delivered` in every agent's member view and in each entry of its
 `instances`. For `member_joined` and `member_updated`, `events.emit` removes the key from a copy of
 the payload, at both levels, before the row is written. The caller's view keeps it, so a member
 `PATCH` still answers as `GET` does (76f27814).
@@ -966,14 +1074,21 @@ A revocation (`revocation.revoke`, so a replacement and a suspension too) and th
 dashboard session (`sessions.end_where`) end the open waits of that credential or session
 through `longpoll.registry.end_keys_after`, once the transaction commits: through
 `events.on_commit`, and on a plain `engine.begin()` (the sign-out, password and session
-routes) through the connection's `commit` event. Every pass also reads the row: the read re-reads the
-credential and the session (`gone`), and the look of a skipped pass takes the same as one
-scalar (`live_column`) in its one statement. A human's wait also ends with the membership's
-`active`; an agent's does not, as before: removing an agent revokes its credentials.
+routes) through the connection's `commit` event; `end_keys_after` picks the branch by
+`events.in_transaction`, as the other hooks of both kinds do. Every pass also reads the row,
+by one rule, `auth.caller.still_holds`: the caller's credential (an agent's, a bridge's own)
+is there with `revoked_at` null and its dashboard session is there with `ended_at` null. The
+read asks it as one statement of its own (`gone`); the look of a skipped pass takes it as one
+column of its one statement. A missing row holds nothing (tsk-1mqmn02ggdet: the read once
+took a missing credential row as not gone; no code deletes one). A human's wait also ends
+with the membership's `active`; an agent's does not, as before: removing an agent revokes its
+credentials.
 
 **Reason:** a registry holds only its own process's waits (hub/context/replicas.md), so the
 end at commit is fast only where the change was made; the row read makes every replica end
 the wait within one pass, and reading it inside the look keeps the cost the look's test pins.
+One rule for both places, so the look and the read cannot drift apart; no expiry in it, so a
+held wait ends with a revoke or a sign-out and never at the session's expiry.
 
 **Rejected alternatives:**
 - The registry end alone: a wait on another replica would keep delivering until its deadline.
@@ -984,6 +1099,13 @@ the wait within one pass, and reading it inside the look keeps the cost the look
   of every held wait, against the one look a pass the earlier entry above settled.
 - Ending an agent's own wait on `active` off: changes a behaviour a test pins on purpose,
   and the removal that sets it revokes the credential, which ends the wait anyway.
+- Reusing `live_session_clause` for the session (tsk-1mqmn02ggdet): it also checks the
+  session's expiry and idle time, so a held wait would start ending at the session's expiry,
+  a change of behaviour; `still_holds` leaves expiry, `revoke_due_at` and
+  `agent_session.live` out.
+- Folding the check into the read's membership re-read, one statement less per full read:
+  a missing membership row would take the check with it, where the read today falls back to
+  the call's row and still checks; not behaviour-neutral.
 
 ## A held wait skips the wakes of in-process events that cannot concern it, judged from its immutable identity, and reads once at the end
 

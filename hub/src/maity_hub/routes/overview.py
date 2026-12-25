@@ -13,7 +13,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, and_, case, func, not_, or_, select
 
-from maity_hub import avatars, cards, clock, inbox, request_sql, ticker, views
+from maity_hub import avatars, cards, clock, deleted_accounts, inbox, request_sql, ticker
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.db import read_transaction
@@ -90,7 +90,7 @@ def request_counts(conn: Connection, mine: Membership) -> dict[str, Any]:
     for row in listed_to_all(conn, mine, leftover):
         by_priority[row.priority] = by_priority.get(row.priority, 0) + 1
         total += 1
-        to_me += int(inbox.addressed_to(conn, row, mine))
+        to_me += int(inbox.addressed_to(row, mine))
         oldest = row.created_at if oldest is None or row.created_at < oldest else oldest
     return {
         "open": total,
@@ -110,8 +110,8 @@ def _reporters(conn: Connection, member_ids: set[str]) -> dict[str, dict[str, An
             found[row.id] = {"handle": row.handle, "display_name": row.display_name}
     if humans:
         for row in conn.execute(select(t.human).where(t.human.c.id.in_(humans))):
-            if views.deleted(row):  # a deleted account shows no handle (§2.9)
-                found[row.id] = views.deleted_person()
+            if deleted_accounts.deleted(row):  # a deleted account shows no handle (§2.9)
+                found[row.id] = deleted_accounts.deleted_person()
             else:
                 found[row.id] = {"handle": row.handle, "display_name": row.display_name}
     pictures = avatars.urls(conn, list(found))

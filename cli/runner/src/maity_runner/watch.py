@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from maity import hub, sign
-from maity.stamp import FORMAT
 from maity.stamp import WIRE_TIMESTAMP as WIRE_TIMESTAMP
 from maity.stamp import parse_stamp as _parse_utc
 from maity.stamp import stamp as _stamp
@@ -67,8 +66,7 @@ CUT_AT = LOG_LINE_BYTES - 3
 SCRUB_INPUT_MAX = 4 * LOG_LINE_BYTES
 
 # The form §1.1 gives every timestamp: `2026-11-20T20:26:00Z`, whole seconds, `Z`.
-# WIRE_TIMESTAMP is re-exported from maity.stamp; WIRE_FORMAT is the same constant.
-WIRE_FORMAT = FORMAT
+# WIRE_TIMESTAMP is re-exported from maity.stamp.
 
 
 def stamp(moment: float) -> str:

@@ -11,7 +11,11 @@ probe's fields:
 - a branch, a tag (the commit it points to) and a commit with its statuses;
 - the head's commit statuses as `checks` and `checks_detail` (`checks`), from which
   `required_check` is read as on GitHub (`forge.required_check`);
-- the visibility: only `public` counts as public (§16.9, `merge.public`).
+- the visibility: only `public` counts as public (§16.9, `merge.public`);
+- for the ticker (§17.4, §17.4.1 "The merge scan"): the merge requests merged into the default
+  branch, their changed files with diffs, a file at a commit and a deployment, under the
+  names and in the shapes of `forge.Forge`'s (`merged_pulls`, `pull_files`, `file_at`,
+  `deployment`), so `probe.announce_merges` and `announce_deploy` read either forge alike.
 
 The grant is asked again, on the project's current row, right before every request to GitLab
 (`Reader._granted`, handed to the client): whatever decided the source earlier (the choice,
@@ -22,8 +26,10 @@ refuses (401) is recorded `rejected` for the very token that was sent
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, TypeVar
 
 from sqlalchemy import Engine, select
@@ -40,6 +46,11 @@ STATES = {"opened": "open", "locked": "open", "merged": "merged", "closed": "clo
 # merge request comes from another project than the project's own, whether or not that
 # project's path could be read. `head_repo` alone cannot say so when it is null.
 FORK = "_fork"
+# The most pages of a merge request's diffs one read asks for (`Reader.pull_files`).
+DIFF_PAGES = gitlab.MAX_PAGES
+# A merge request's `changes_count` that is an exact number: ASCII digits alone, never GitLab's
+# `N+` for a count over its limit.
+_DIGITS = re.compile(r"[0-9]{1,9}")
 
 
 # --- the head's commit statuses ----------------------------------------------------------
@@ -140,6 +151,32 @@ def _sha(value: Any) -> str:
     return value
 
 
+def _integer(value: Any) -> bool:
+    """A JSON integer GitLab sent, never a boolean (`True` is an `int` in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _changed(item: dict[str, Any]) -> dict[str, Any] | None:
+    """One file of a merge request's diffs as `{path, previous, patch}`; None for an entry that
+    names no path. `previous` is the old path of a rename. `patch` is GitLab's diff, null when
+    GitLab sends none: marked too large or collapsed, or empty (a binary file, a diff GitLab
+    left out), so the sections of a contract file are then unknown (§17.3)."""
+    path = item.get("new_path")
+    if not isinstance(path, str) or not path:
+        return None
+    old = item.get("old_path")
+    renamed = (
+        item.get("renamed_file") is True and isinstance(old, str) and bool(old) and old != path
+    )
+    diff = item.get("diff")
+    withheld = item.get("too_large") is True or item.get("collapsed") is True
+    return {
+        "path": path,
+        "previous": old if renamed else None,
+        "patch": diff if isinstance(diff, str) and diff and not withheld else None,
+    }
+
+
 @dataclass(frozen=True)
 class _Head:
     """A merge request's head: `head_repo`, whether it is a fork, the project its statuses
@@ -176,6 +213,8 @@ class Reader:
         self.hosts = hosts
         found = forge_project_tokens.target(url)
         self.host, self.path = found if found is not None else ("", "")
+        # The diff base the last `pull_files` read with its count: (iid, base_sha).
+        self._base: tuple[int, str | None] | None = None
 
     def __repr__(self) -> str:  # never a token
         return f"gitlab_probe.Reader({self.project_id!r}, {self.url!r})"
@@ -355,6 +394,195 @@ class Reader:
                 return {"sha": sha, "found": False}
             summed, detail = self._checks(client, sha)
             return {"sha": sha, "found": True, "checks": summed, "checks_detail": detail}
+
+        return self._read(read)
+
+    # --- the merge scan and the deploy read (§17.4, §17.4.1) -------------------------------
+
+    def _merged(
+        self, mr: dict[str, Any], own_id: Any, public: bool, floor: datetime
+    ) -> dict[str, Any] | None:
+        """One merged merge request in the shape of `forge.Forge.merged_pulls`, or None when it
+        was merged before `floor` or GitLab names no merge time. `head` is its source branch
+        only when that branch is the project's own: a fork's branch of the same name is
+        another branch, and links no card by a checkpoint (§17.3)."""
+        iid = mr.get("iid")
+        if not isinstance(iid, int) or isinstance(iid, bool) or iid < 1:
+            raise forge.ForgeUnavailableError("the forge's answer has an unexpected shape")
+        merged_at = _text(mr.get("merged_at"))
+        moment = forge.moment(merged_at)
+        if merged_at is None or moment is None or moment < floor:
+            return None
+        source = mr.get("source_project_id")
+        # Both JSON integers: `True == 1` in Python, so an `id: true` would pass for project 1.
+        own = _integer(source) and _integer(own_id) and source == own_id
+        author = mr.get("author")
+        return {
+            "number": iid,
+            "title": _text(mr.get("title")) or "",
+            # Built from the stored URL, as `pull_request`'s (§17.4.1 `url`).
+            "url": f"https://{self.host}/{self.path}/-/merge_requests/{iid}",
+            "merge_sha": merge_sha(mr),
+            "base": _text(mr.get("target_branch")),
+            "base_sha": None,  # not in GitLab's list: `merge_base` reads it where it is needed
+            "head": _text(mr.get("source_branch")) if own else None,
+            "merged_at": merged_at,
+            "author": _text(author.get("username")) if isinstance(author, dict) else None,
+            "public": public,
+        }
+
+    def merged_pulls(
+        self,
+        repository: str,
+        base: str,
+        since: datetime,
+        start: int = 1,
+        pages: int = 20,
+        merged_after: datetime | None = None,
+    ) -> tuple[list[dict[str, Any]], int | None]:
+        """The merge requests merged into `base` and updated since `since`, merged at or after
+        `merged_after` (default `since`), newest update first from page `start`, at most
+        `pages` pages of 100, as `forge.Forge.merged_pulls` answers: the second value is the
+        page to go on from when that bound cut the scan, else None. Both bounds are taken to
+        their whole second, so an update or merge in the bound's own second is read again
+        rather than lost. `public` is the visibility this read's project answer names: only
+        GitLab's `public` (§17.4.1 "Visibility"), anything else and no answer false."""
+        del repository
+        floor = (merged_after if merged_after is not None else since).replace(microsecond=0)
+        bound = since.replace(microsecond=0)
+
+        def read(client: gitlab.GitLab) -> tuple[list[dict[str, Any]], int | None]:
+            found: list[dict[str, Any]] = []
+            page = start
+            for _ in range(pages):
+                items, following = client.merged_requests(base, bound, page)
+                own_id, public = client.project().get("id"), client.visibility() == "public"
+                for mr in items:
+                    entry = self._merged(mr, own_id, public, floor)
+                    if entry is not None:
+                        found.append(entry)
+                if following is None:
+                    return found, None
+                page = following
+            return found, page
+
+        return self._read(read)
+
+    def pull_files(
+        self, repository: str, number: int, cap: int = 300
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The changed files of the merge request `number` in GitLab's order, at most `cap`,
+        each `{path, previous, patch}` as `forge.Forge.pull_files` answers them, and whether
+        the list is incomplete: over the cap, a list GitLab does not give, or an entry without
+        its path (§17.3: a merge the hub cannot see in full reaches more members). `patch` is
+        null when GitLab sends no diff for the file (too large, collapsed, or empty).
+
+        The read is bounded whatever GitLab answers: every entry counts toward `cap`, a path or
+        not; an empty page that names a next one ends it; and at most `gitlab.MAX_PAGES` pages
+        are asked for (`DIFF_PAGES`). Each of these ends it as incomplete. Ten pages read all
+        300 paths at any page size of 30 or more (GitLab's own is the 100 asked for), so a proxy
+        that cuts pages short is still read in full down to that size, and below it the merge
+        reaches more members, never fewer.
+
+        A list that ends below the cap is complete only when the merge request says so: GitLab
+        cuts the list of diffs short at the instance's diff limits (which an admin may set below
+        300) and the pages then simply end. So the merge request itself is read (one request,
+        only for a list that ended within the cap), and its `changes_count`, the number of
+        changed files GitLab counted, must be digits alone equal to the entries seen. Missing,
+        not a number, `N+` (GitLab's form for a count over its limit) or another number is
+        incomplete. That read's diff base is kept for `merge_base`, so a merge that touches
+        the contract costs no second read of it."""
+        del repository
+
+        def read(client: gitlab.GitLab) -> tuple[list[dict[str, Any]], bool]:
+            files: list[dict[str, Any]] = []
+            seen = 0  # every entry GitLab returned, a path or not
+            incomplete = False
+            page = 1
+            for _ in range(DIFF_PAGES):
+                answer = client.merge_request_diffs(number, page)
+                if answer is None:
+                    return files, True
+                items, following = answer
+                for item in items:
+                    seen += 1
+                    changed = _changed(item)
+                    if changed is None:
+                        incomplete = True
+                    else:
+                        files.append(changed)
+                if following is None:
+                    if incomplete or seen > cap:
+                        return files[:cap], True
+                    return files, not self._counted(client, number, seen)
+                if seen >= cap or not items:
+                    return files[:cap], True  # more past the cap, or a page that says nothing
+                page = following
+            return files[:cap], True  # the page bound: more named, not read
+
+        return self._read(read)
+
+    def _counted(self, client: gitlab.GitLab, number: int, seen: int) -> bool:
+        """Whether the merge request's own count of changed files is `seen` (`pull_files`);
+        keeps that read's diff base for `merge_base`."""
+        mr = client.merge_request(number)
+        if not isinstance(mr, dict):
+            return False
+        refs = mr.get("diff_refs")
+        base = _text(refs.get("base_sha")) if isinstance(refs, dict) else None
+        self._base = (number, base)
+        count = mr.get("changes_count")
+        return (
+            isinstance(count, str) and _DIGITS.fullmatch(count) is not None and int(count) == seen
+        )
+
+    def merge_base(self, number: int) -> str | None:
+        """The commit the merge request's diff was taken against (`diff_refs.base_sha`), the
+        base a contract file's deleted lines are read in (§17.3); None when GitLab does not
+        say. The one `pull_files` just read for its count is taken as it is, unread again."""
+        kept, self._base = self._base, None
+        if kept is not None and kept[0] == number:
+            return kept[1]
+
+        def read(client: gitlab.GitLab) -> str | None:
+            mr = client.merge_request(number)
+            refs = mr.get("diff_refs") if isinstance(mr, dict) else None
+            return _text(refs.get("base_sha")) if isinstance(refs, dict) else None
+
+        return self._read(read)
+
+    def file_at(self, repository: str, path: str, ref: str, cap: int) -> bytes | None:
+        """A file at a commit, as `forge.Forge.file_at`: None when it is not there, over `cap`
+        bytes `ValueError`."""
+        del repository
+        try:
+            return self._read(lambda client: client.raw_file(path, ref, cap))
+        except gitlab.FileTooLarge:
+            raise ValueError("too large") from None
+
+    def deployment(self, repository: str, deployment_id: int) -> dict[str, Any] | None:
+        """A deployment as GitLab has it, in `forge.Forge.deployment`'s shape: `environment`
+        its environment's name, `state` GitLab's status, `log_url` its job's page as GitLab
+        names it (the caller keeps it only on the project's host, §17.4.1). None when GitLab
+        does not have it."""
+        del repository
+
+        def read(client: gitlab.GitLab) -> dict[str, Any] | None:
+            found = client.deployment(deployment_id)
+            if found is None:
+                return None
+            environment = found.get("environment")
+            deployable = found.get("deployable")
+            return {
+                "id": deployment_id,
+                "environment": (
+                    _text(environment.get("name")) if isinstance(environment, dict) else None
+                ),
+                "sha": _text(found.get("sha")),
+                "ref": _text(found.get("ref")),
+                "state": _text(found.get("status")),
+                "log_url": deployable.get("web_url") if isinstance(deployable, dict) else None,
+            }
 
         return self._read(read)
 

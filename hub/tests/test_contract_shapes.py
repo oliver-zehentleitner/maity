@@ -87,11 +87,18 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/projects/{}/{}/limits": ("**The overview.**", {"project", "agents", "runners"}),
     "/projects/{}/{}/members": PAGE,
     "/projects/{}/{}/outsiders": PAGE,  # §3.1 "The outsiders of a project", by handle
+    "/projects/{}/{}/pulls/{}/approved-head": (
+        "### 11.7 The approved head of a pull request",
+        {
+            "pr", "card", "report_head", "observed", "needed", "counted", "approved_head",
+            "approvals", "reason",
+        },
+    ),  # fmt: skip
     "/projects/{}/{}/requests": PAGE,
     "/projects/{}/{}/roles": (
         '`GET` with `project:read` answers `{"builtin": [{name, description, guide, scopes}], '
-        '"custom": […]}`',
-        {"builtin", "custom", "version"},
+        '"custom": […], "trusts": [{name, adds, agent, proxy_adds}]}`',
+        {"builtin", "custom", "trusts", "version"},
     ),
     "/projects/{}/{}/tasks": PAGE,
 }
@@ -164,6 +171,7 @@ PENDING = {
     "/me/notifications",
     "/me/preferences",
     "/me/preferences/versions",
+    "/me/public-note",  # an agent's own route; the human caller here is `agents_only`
     "/me/reports",
     "/me/soul",
     "/me/soul/versions",
@@ -295,6 +303,7 @@ def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
 def _answer(owner: flow.Human, path: str) -> dict[str, Any]:
     concrete = path.replace("/projects/{}/{}", "/projects/maintainer/maity", 1)
     concrete = concrete.replace("/users/{}", f"/users/{owner.id}", 1)  # the admin's own account
+    concrete = concrete.replace("/pulls/{}", "/pulls/7", 1)  # any number in range answers (§11.7)
     assert "{}" not in concrete, f"{path}: say here which ids the test calls it with"
     response = owner.get(concrete)
     assert response.status_code == 200, response.text

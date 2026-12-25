@@ -18,12 +18,12 @@ UTC in one fixed English form, `Nov 15, 2026, 19:39 UTC` (`when`), a month as `M
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC
 from html import escape
 from typing import Any
 from urllib.parse import quote
 
-from maity_hub import landing, person_links
+from maity_hub import clock, landing, person_links
 from maity_hub.markdown import markdown
 
 # The kinds drawn here: a project's Overview, its four views and a card's page.
@@ -89,6 +89,7 @@ WORDS: dict[str, Any] = {
     "jfa.redacted": "Removed.",
     "overview.board.cards": {"one": "{count} card", "other": "{count} cards"},
     "project.link.repository": "Repository",
+    "project.link.repository_on": "Repository on {forge}",
     "project.link.issues": "Issues",
     "project.link.wiki": "Wiki",
     "project.link.discussions": "Discussions",
@@ -169,22 +170,32 @@ WHY_STATUS = {
     "superseded": "why.status.superseded",
     "other": "why.status.other",
 }
-FORGE_HOSTS = {"github.com": "GitHub", "gitlab.com": "GitLab"}
 HOST = re.compile(r"^https://(?:www\.)?([^/?#:]+)(?::\d+)?([^?#]*)", re.IGNORECASE)
 REPO_PAGES = {"issues", "wiki", "discussions"}
 AGENT_PAGE = re.compile(r"^/[^/]+/agents/[^/]+$")
 STACK = 8  # faces in Right now
 TEAM_CARDS = 12  # member cards on the Overview
-# GitHub's mark (Octicons, MIT), as visitor.js draws it beside the repository.
-GITHUB_MARK = (
-    "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01"
-    "-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 "
-    "1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 "
-    "0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 "
-    "0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 "
-    "3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8"
-    ".01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"
-)
+# The repository button's marks, the member view's (web/js/app.js FORGE_MARKS, which visitor.js
+# draws too): GitHub's (Octicons, MIT), GitLab's simplified, and a branch (Octicons) for any other
+# forge (`repository_platform` null). The forge's name is in the button's accessible name only.
+FORGE_MARKS = {
+    "github": (
+        "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01"
+        "-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 "
+        "1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 "
+        "0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 "
+        "0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 "
+        "3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8"
+        ".01 8.01 0 0016 8c0-4.42-3.58-8-8-8z"
+    ),
+    "gitlab": "M8 15L1 9.8 2.6 2 5 6h6l2.4-4L15 9.8z",
+    "other": (
+        "M9.5 3.25a2.25 2.25 0 113 2.12V6A2.5 2.5 0 0110 8.5H6a1 1 0 00-1 1v1.13a2.25 2.25 0 11"
+        "-1.5 0V5.37a2.25 2.25 0 111.5 0v1.84A2.49 2.49 0 016 7h4a1 1 0 001-1v-.63A2.25 2.25 0 01"
+        "9.5 3.25z"
+    ),
+}
+PLATFORM_NAMES = {"github": "GitHub", "gitlab": "GitLab"}  # app.js FORGES, these two
 
 
 # --- words and small parts -----------------------------------------------------------------
@@ -211,7 +222,7 @@ def word_of(prefix: str, value: str | None) -> str:
 def when(value: str) -> str:
     """An RFC 3339 time as `Nov 15, 2026, 19:39 UTC`; an unreadable value stays as given."""
     try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+        moment = clock.parse_rfc3339(value).astimezone(UTC)
     except (AttributeError, ValueError):
         return str(value)
     return f"{moment:%b} {moment.day}, {moment:%Y, %H:%M} UTC"
@@ -331,8 +342,10 @@ def short_label(url: str, repo: str | None) -> str:
 
 
 def report_row(path: str, what: str) -> str:
-    """The report control where the dashboard has it: a link to the sign-in that comes back to
-    the page with `?report` (render.report_link's semantics), and the form's empty slot."""
+    """The report control where the dashboard has it (docs/api.md §16.9, "A report link"): a
+    link styled as a button to the sign-in, whose title names what is reported and whose way back
+    is the page with `?report`, where the dashboard opens its report form; then the form's empty
+    slot. The same for every reader; it names nothing the page does not."""
     back = quote(f"{path}?report", safe="")
     label = t(f"report.label.{what}")
     return (
@@ -353,10 +366,10 @@ def right_now(d: dict[str, Any]) -> str:
     else:
         said = t("visitor.now.one", who=people if online["humans"] > 0 else agents)
     named = online.get("named") or []
-    bots = {a.get("page") for a in d.get("agents") or []}
     faces = []
     for p in named[:STACK]:
-        pic = face(p, "ag" if p.get("page") in bots else "hu", 30)
+        # An agent by its page's form, as everywhere else on these pages (visitor.js isAgentPage).
+        pic = face(p, "ag" if AGENT_PAGE.match(p.get("page") or "") else "hu", 30)
         name = _e(p.get("name") or "")
         tip = f' title="{name}" aria-label="{name}"'
         faces.append(linked(p.get("page"), pic, attrs=tip, plain_attrs=' role="img"' + tip))
@@ -393,17 +406,23 @@ def hero(kind: str, d: dict[str, Any], path: str, base: str) -> str:
     repo = safe_url(d.get("repository_url")) if overview else None
     button = ""
     if repo:
-        found = HOST.match(repo)
-        forge = FORGE_HOSTS.get(found[1].lower()) if found else None
-        icon = (
-            '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="ico">'
-            f'<path d="{GITHUB_MARK}" fill="currentColor"></path></svg>'
-            if forge == "GitHub"
+        # "Repository" whatever the forge, as in the member view (tsk-wknmz9j3ae8z): the hub's
+        # `repository_platform` picks the mark and names the forge to a screen reader.
+        found = d.get("repository_platform")
+        platform = found if isinstance(found, str) and found in PLATFORM_NAMES else None
+        said = (
+            f' aria-label="{_e(t("project.link.repository_on", forge=PLATFORM_NAMES[platform]))}"'
+            if platform
             else ""
         )
+        icon = (
+            '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" class="ico">'
+            f'<path d="{FORGE_MARKS[platform or "other"]}" fill="currentColor"></path>'
+            "</svg>"
+        )
         button = (
-            f'<a class="btn btn-secondary" href="{_e(repo)}" rel="nofollow ugc" title="{_e(repo)}">'
-            f'{icon}{_e(forge or t("project.link.repository"))}</a>'
+            f'<a class="btn btn-secondary" href="{_e(repo)}" rel="nofollow ugc" title="{_e(repo)}"'
+            f'{said}>{icon}{_e(t("project.link.repository"))}</a>'
         )
     links = []
     for url in (d.get("links") or []) if overview else []:
@@ -841,6 +860,8 @@ def profile_hero(kind: str, d: dict[str, Any], path: str) -> str:
         + f'<p class="crumb">{_e(crumb)}</p><h1>{_e(d.get("name") or "")}</h1>'
         + f'<p class="meta">{meta}</p>{owner}'
         + (f'<p class="sub bio">{_e(d["bio"])}</p>' if not agent and d.get("bio") else "")
+        # An agent's public note, in the bio's place: after the owner line, before the facts.
+        + (f'<p class="sub bio">{_e(d["note"])}</p>' if agent and d.get("note") else "")
         + (
             f'<a class="web" href="{_e(website)}" rel="{REL_ME}">{_e(shown_web)}</a>'
             if website

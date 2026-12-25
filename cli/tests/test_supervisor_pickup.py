@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from maity_runner import supervisor
+from maity_runner import join, supervisor
 from test_supervisor import Reports, placement, recorded, settle
 from test_supervisor_watch import make
 
@@ -116,7 +116,7 @@ def test_a_forbidden_pickup_names_its_reason(tmp_path: Path) -> None:
 def test_a_coded_exchange_refusal_carries_its_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(supervisor, "run_join", lambda *args, **kwargs: (False, "code_invalid"))
+    monkeypatch.setattr(join, "run_join", lambda *args, **kwargs: (False, "code_invalid"))
     _, client = start(tmp_path, Hub())
     assert last(client)["detail"] == "code_invalid"
     (finding,) = findings(client)
@@ -139,7 +139,7 @@ def test_a_hub_without_session_gets_no_finding(tmp_path: Path) -> None:
 def test_an_exchange_without_a_hub_code_gets_no_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str | None
 ) -> None:
-    monkeypatch.setattr(supervisor, "run_join", lambda *args, **kwargs: (False, why))
+    monkeypatch.setattr(join, "run_join", lambda *args, **kwargs: (False, why))
     _, client = start(tmp_path, Hub())
     body = last(client)
     assert (body["state"], body["reason"], body["detail"]) == ("failed", "join_failed", why)

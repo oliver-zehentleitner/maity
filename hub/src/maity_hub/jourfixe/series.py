@@ -14,13 +14,14 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, delete, func, insert, select, update
 
-from maity_hub import clock, rules
+from maity_hub import agent_owners, clock, rules
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import schedule
+from maity_hub.principals import member_id
 from maity_hub.scopes import has_scope
 
 CIRCLES = ("owner", "humans", "all")
@@ -96,15 +97,6 @@ def moderators(conn: Connection, series_id: str) -> list[int]:
     return [r.membership_id for r in grants(conn, series_id) if r.state == "active" and r.active]
 
 
-def _agent_owner(conn: Connection, agent_id: str | None) -> str | None:
-    if agent_id is None:
-        return None
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owner
-
-
 def owner_member(conn: Connection, series: Any) -> bool:
     """Whether an owner series' `circle_owner` is still a member (§20.1, `circle_owner_gone`)."""
     return series.circle_owner is not None and _is_member(
@@ -133,7 +125,7 @@ def sight(conn: Connection, series: Any, mine: Membership) -> Sight | None:
         return "full"
     if mine.principal_id == series.circle_owner:
         return "full"
-    if mine.kind == "agent" and _agent_owner(conn, mine.principal_id) == series.circle_owner:
+    if mine.kind == "agent" and agent_owners.owns(conn, series.circle_owner, mine.principal_id):
         return "full"
     if any(r.membership_id == mine.id for r in grants(conn, series.id)):
         return "full"
@@ -159,7 +151,7 @@ def view(conn: Connection, series: Any, seen: Sight = "full") -> dict[str, Any]:
 
     def entry(r: Any) -> dict[str, Any]:
         return {
-            "member_id": r.agent_id or r.human_id,
+            "member_id": member_id(r),
             "granted_by": r.granted_by,
             "granted_at": clock.rfc3339(r.granted_at),
         }
@@ -177,22 +169,42 @@ def view(conn: Connection, series: Any, seen: Sight = "full") -> dict[str, Any]:
     }
 
 
-def _human_admins(conn: Connection, project_id: str) -> list[str]:
+def _human_rows(conn: Connection, project_id: str) -> list[Any]:
+    """The project's active human memberships."""
     m = t.membership.c
-    rows = conn.execute(
-        select(m.human_id, m.trust, m.role_base).where(
-            m.project_id == project_id, m.active.is_(True), m.human_id.isnot(None)
-        )
-    ).all()
-    return [r.human_id for r in rows if has_scope(r.trust, r.role_base, "human", "project:admin")]
+    return list(
+        conn.execute(
+            select(t.membership).where(
+                m.project_id == project_id, m.active.is_(True), m.human_id.isnot(None)
+            )
+        ).all()
+    )
+
+
+def _is_admin(row: Any) -> bool:
+    return has_scope(row.trust, row.role_base, "human", "project:admin")
+
+
+def _human_admins(conn: Connection, project_id: str) -> list[str]:
+    return [r.human_id for r in _human_rows(conn, project_id) if _is_admin(r)]
+
+
+def keepers(conn: Connection, series: Any) -> list[Any]:
+    """The keepers' memberships (§20.1): an owner series' `circle_owner` while it is a
+    member, else the humans with `project:admin`."""
+    rows = _human_rows(conn, series.project_id)
+    if series.circle == "owner":
+        return [r for r in rows if r.human_id == series.circle_owner]
+    return [r for r in rows if _is_admin(r)]
 
 
 def keeper_tokens(conn: Connection, series: Any) -> list[str]:
     """The series' keepers as an audience (§20.9): its `circle_owner`, or the humans with
-    `project:admin`."""
+    `project:admin` (`keepers`). The `circle_owner` is named as the series names it, also
+    once that human has left, where `keepers` has no row for it."""
     if series.circle == "owner":
         return [f"member:{series.circle_owner}"] if series.circle_owner else []
-    return [f"member:{human}" for human in _human_admins(conn, series.project_id)]
+    return [f"member:{r.human_id}" for r in keepers(conn, series)]
 
 
 def seen_by(conn: Connection, series: Any) -> list[str]:
@@ -204,7 +216,7 @@ def seen_by(conn: Connection, series: Any) -> list[str]:
     from maity_hub.jourfixe.circle import owner_agents
 
     agents = owner_agents(conn, series.project_id, series.circle_owner)
-    granted = [r.agent_id or r.human_id for r in grants(conn, series.id) if r.active]
+    granted = [member_id(r) for r in grants(conn, series.id) if r.active]
     admins = _human_admins(conn, series.project_id)
     members = dict.fromkeys([series.circle_owner, *agents, *granted, *admins])
     return [f"member:{who}" for who in members if who]
@@ -421,7 +433,7 @@ def grant_at_once(
 ) -> Any:
     """The grants that take effect at once (§20.2): a human to themselves for a series they
     keep, a keeper to their own agent. The two-consent path is filed elsewhere."""
-    owner = _agent_owner(conn, member.agent_id)
+    owner = agent_owners.owner_of(conn, member.agent_id)
     to_self = member.agent_id is None and member.human_id == mine.principal_id
     own_agent = member.agent_id is not None and owner == mine.principal_id
     if not is_keeper(series, mine) or not (to_self or own_agent):
@@ -456,7 +468,7 @@ def grant_at_once(
                 keeper_consent=True,
             )
         )
-    principal = member.agent_id or member.human_id
+    principal = member_id(member)
     announce(conn, project, series, "moderator_granted", actor, mine.principal_id, principal)
     return find(conn, project.id, series.id)
 
@@ -469,11 +481,11 @@ def end_right(
     row = next((r for r in grants(conn, series.id) if r.membership_id == member.id), None)
     if row is None:
         raise not_found()
-    principal = member.agent_id or member.human_id
+    principal = member_id(member)
     allowed = mine.principal_id in (
         principal,
         row.granted_by,
-        _agent_owner(conn, member.agent_id),
+        agent_owners.owner_of(conn, member.agent_id),
     ) or is_keeper(series, mine)
     if not allowed:
         raise keeper_refused()

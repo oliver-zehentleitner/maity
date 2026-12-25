@@ -40,6 +40,7 @@ from typing import Any
 from . import restart
 from .folder import Refused as FolderRefused
 from .folder import check_folder as folder_check
+from .procstat import stat_fields
 
 WAIT_TIMEOUT = 600
 SETTLE = 15.0
@@ -426,10 +427,9 @@ def _group_alive(pgid: int) -> bool:
                 stat = fh.read()
         except OSError:
             continue  # gone between the listing and the read
-        # `comm` (in parentheses) may itself hold spaces and ')': parse the fields after the
-        # last ')', where they are state, ppid, pgrp, … so state is [0] and pgrp is [2].
-        tail = stat[stat.rfind(")") + 1 :].split()
-        if len(tail) >= 3 and tail[0] != "Z" and tail[2] == want:
+        # Field 3 on: state, ppid, pgrp, … so state is [0] and pgrp is [2].
+        tail = stat_fields(stat)
+        if tail is not None and len(tail) >= 3 and tail[0] != "Z" and tail[2] == want:
             return True
     return False
 

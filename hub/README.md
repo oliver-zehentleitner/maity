@@ -230,6 +230,8 @@ dashboard from `web/` when that directory exists at build time; dotfiles,
 
 All settings come from the environment.
 
+A setting that counts something (`MAITY_WORKERS`, `MAITY_REPLICAS`, `MAITY_DB_POOL_SIZE`, `MAITY_DB_MAX_OVERFLOW`, `MAITY_DB_ASYNC_POOL_SIZE`, `MAITY_DB_POOL_RECYCLE`, `MAITY_AVATAR_DECODE_MEMORY_MB`, `MAITY_AVATAR_DECODES`) is a whole number written in the digits `0` to `9` alone. A fraction or another spelling (`2.9`, `2.0`, `2e0`, `+2`, a digit of another script such as `²` or `٢`) stops the hub, as a value outside the range does; it is not rounded. `MAITY_AVATAR_DECODE_SECONDS`, `MAITY_DB_STATEMENT_TIMEOUT` and `MAITY_DB_IDLE_IN_TRANSACTION_TIMEOUT` are seconds and take a fraction.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `MAITY_DATABASE_URL` | `sqlite:///maity-hub.db` (image: `sqlite:////app/data/maity-hub.db`) | SQLAlchemy URL. `postgresql://`, `mysql://` and `mariadb://` get the bundled drivers (psycopg, PyMySQL). Reserved characters in any part of the URL (user, password, database, query) must be percent-encoded, `@` as `%40`; a server URL with an unencoded `@` besides the one before the host is refused. |
@@ -273,7 +275,7 @@ All settings come from the environment.
 | `MAITY_HSTS_MAX_AGE` | `31536000` | `Strict-Transport-Security: max-age=<seconds>` on every answer that went out over TLS (as decided by `MAITY_TRUSTED_PROXIES`), 0 to 63072000; `0` sends none. A plain-HTTP answer never carries it, so a hub at home over `http://` is unaffected. No `includeSubDomains`. (`docs/api.md` §1.1, §2.5) |
 | `MAITY_FORGE_GITHUB_TOKEN` | unset | The read-only GitHub token of the forge probe: fine-grained, with read access to Contents, Pull requests, Checks and Commit statuses of the repositories the hub probes (without Checks or Commit statuses, `checks` reads `unknown`; a repository the token cannot see is `probe_unavailable`, never a missing pull request). It is sent only to `api.github.com`, never logged or returned. Without it no release is ever ready. It reads only for projects in `MAITY_FORGE_INSTANCE_NAMESPACES`. |
 | `MAITY_FORGE_INSTANCE_NAMESPACES` | empty | The operator's own namespaces, comma separated (a human's handle or an organisation's, compared in lower case): the only projects the token above reads for, and there only public repositories (`docs/api.md` §11.4). Empty: it serves no project; every other project is read through its namespace owner's GitHub App installation or token. A listed name nobody has is held for the operator (registration, `POST /orgs` and renames answer `reserved`; `maity-hub owner create` may take it), and the hub warns at start about such a name and about a listed former name. |
-| `MAITY_FORGE_HOSTS` | `gitlab.com=gitlab` | The operator's read list for other forges, comma separated `host=kind` (`git.corp.example=gitlab`), kind `gitlab`, `gitea` or `bitbucket`, the host in lower case and never `github.com` (`docs/api.md` §16.14). Unset, it is `gitlab.com=gitlab`; set and empty, no host at all, `gitlab.com` included. Only a listed host may ever be read by the hub once a forge's reads are built; nothing reads one yet. A host that is GitLab by its name or by the project's setting but is not on the list at all answers `host_not_listed` on every probe read; one the list gives another kind keeps `forge_not_github` (§17.4.1). It does not choose a repository's link kind: the project admin sets that (§6.1 `settings.repository_forge`). A malformed value stops the hub. Not secret. Listing a self-managed GitLab, the private-address rule, the project's token and webhook, the GitLab admin's step and the known limits: [Reading GitLab](#reading-gitlab). |
+| `MAITY_FORGE_HOSTS` | `gitlab.com=gitlab` | The operator's read list for other forges, comma separated `host=kind` (`git.corp.example=gitlab`), kind `gitlab`, `gitea` or `bitbucket`, the host in lower case and never `github.com` (`docs/api.md` §16.14). Unset, it is `gitlab.com=gitlab`; set and empty, no host at all, `gitlab.com` included. Only a listed host is ever read by the hub, and of the kinds only `gitlab` is read so far. A host that is GitLab by its name or by the project's setting but is not on the list at all answers `host_not_listed` on every probe read; one the list gives another kind keeps `forge_not_github` (§17.4.1). It does not choose a repository's link kind: the project admin sets that (§6.1 `settings.repository_forge`). A malformed value stops the hub. Not secret. Listing a self-managed GitLab, the private-address rule, the project's token and webhook, the GitLab admin's step and the known limits: [Reading GitLab](#reading-gitlab). |
 | `MAITY_FORGE_GITHUB_APP_ID`, `MAITY_FORGE_GITHUB_APP_SLUG` | unset | The GitHub App of the instance (`docs/api.md` §11.4): its id and its URL name, for the installation link. All five `MAITY_FORGE_GITHUB_APP_*` or none; a partial set stops the hub. The slug is the name alone (lower-case letters, digits and `-`, not the App's URL); anything else stops the hub. |
 | `MAITY_FORGE_GITHUB_APP_PRIVATE_KEY` | unset | The App's private key (PEM), from a Secret; never logged, never in an answer. |
 | `MAITY_FORGE_GITHUB_APP_CLIENT_ID`, `MAITY_FORGE_GITHUB_APP_CLIENT_SECRET` | unset | The App's OAuth client, used once per link to confirm who installed it; the secret from a Secret. |
@@ -389,8 +391,10 @@ in short (`docs/api.md` §16.14, §17.4.1):
 - Known limits: a GitLab under a path prefix (`https://host/gitlab/…`) and
   one with a certificate from an internal CA are not read
   (`probe_unavailable`).
-- Not built yet: reading merge requests, the merges in the ticker and the
-  deploys. Today the hub keeps the token and takes the webhook's deliveries.
+- With the token the hub reads the project's merge requests and their
+  pipelines for card reports, and the merge request and commit links on its
+  cards; it announces the merges into the default branch in the ticker (a
+  merge request as `!<n>`) and a successful deployment the webhook names.
 
 ## Develop
 
@@ -485,7 +489,8 @@ events by default) and reports, per dashboard list request, the SQL
 statements it runs and its time, on SQLite or any `--database-url` it may
 wipe. `--rtt-ms` puts a delaying proxy in front of a server database to show
 what a network between hub and database adds. The lists build their views in
-batches (`views.task_views`, `event_views`, `member_views`), so a page costs
+batches (`task_views.task_views`, `event_views.event_views`,
+`member_views.member_views`), so a page costs
 a fixed number of statements; `tests/test_view_batching.py` holds that.
 
 `scripts/smoke_join.sh` runs a fresh hub on loopback and joins two agents
@@ -619,6 +624,14 @@ under the same version. Per deploy:
    The pull request also carries a docs pass: `docs/install/quickstart.md`,
    `docs/getting-started.md` and `docs/install/README.md` read against the
    release, with fixes in the same pull request.
+   It also writes the release's highlights for the dashboard's What's new:
+   2 to 4 short sentences in plain words for the people who use Maity, in
+   English, under the version in `web/whats-new.json` (a translation under
+   its language's tag, with as many sentences), then `make -C web fixtures`
+   rebuilds `web/js/whats-new.js` from that file and `CHANGELOG.md`. The web
+   job runs on a change of `CHANGELOG.md` and fails while that file is not
+   rebuilt; a release without highlights shows its version, date and "All
+   changes" only.
 2. ci passes on the push of that merge to main (`ci-ok`).
 3. The maintainer pushes the tag `v<version>` on that merge commit, and
    nobody else pushes a `v*` tag. The tag runs `release-hub.yml` (the package

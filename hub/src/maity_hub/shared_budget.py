@@ -16,11 +16,17 @@ from typing import Any
 
 from sqlalchemy import Engine, case, delete, func, select, update
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import SQLAlchemyError
 
 from maity_hub import tables as t
 from maity_hub import write_guard
 
 log = logging.getLogger(__name__)
+
+# What a database that does not answer raises: the driver's errors, wrapped by SQLAlchemy (a
+# refused or broken connection, a pool with none free), and a socket's own. Anything else is a
+# fault of the statement here and is raised, not logged as the sharing being down.
+DOWN = (SQLAlchemyError, OSError)
 
 KEPT = timedelta(hours=2)  # a window is an hour; installation tokens are minted anew every hour
 HOLD_MAX = 86400.0  # as forge.HOLD_MAX: no answer of the forge holds a source longer
@@ -56,7 +62,7 @@ def read(source: str) -> Any | None:
             return conn.execute(
                 select(t.forge_budget).where(t.forge_budget.c.source == source)
             ).first()
-    except Exception as failure:
+    except DOWN as failure:
         _failed("read", failure)
         return None
 
@@ -83,7 +89,7 @@ def repair(source: str, latest: float, until: float) -> bool:
                     reset=case((b.reset > latest, None), else_=b.reset),
                 )
             )
-    except Exception as failure:
+    except DOWN as failure:
         _failed("repaired", failure)
         return False
     return True
@@ -142,5 +148,5 @@ def write(
                         b.seen_at < func.timezone("UTC", func.now()) - KEPT
                     )
                 )
-    except Exception as failure:
+    except DOWN as failure:
         _failed("written", failure)

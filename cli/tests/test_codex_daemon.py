@@ -755,7 +755,7 @@ def spawn(tmp_path: Path) -> Iterator[Callable[..., subprocess.Popen[bytes]]]:
     started_: list[subprocess.Popen[bytes]] = []
 
     def start(
-        home: Path, calls: Path, tail: Sequence[str] = codexd.UPDATER_ARGV,
+        home: Path, calls: Path, tail: Sequence[str] = agents_codexd.UPDATER_ARGV,
         env_home: Path | None = None, delay: float = 0.0,
     ) -> subprocess.Popen[bytes]:  # fmt: skip
         ready = calls.with_name(f"ready-{len(started_)}")
@@ -784,9 +784,9 @@ def record(home: Path, pid: int, ticks: int | None = None, boot: str | None = No
         ticks = int(text[text.rindex(")") + 2 :].split()[19])
     if boot is None:
         boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    folder = home / codexd.UPDATER_DIR
+    folder = home / agents_codexd.UPDATER_DIR
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / codexd.UPDATER_PID
+    path = folder / agents_codexd.UPDATER_PID
     identity = {"bootId": boot, "startTicks": ticks}
     data = {"pid": pid, "processStartTime": "2026-11-24T00:00:00Z", "processIdentity": identity}
     path.write_text(json.dumps(data))
@@ -854,26 +854,26 @@ def test_no_usable_record_signals_nothing(tmp_path: Path, case: str) -> None:
     expected = "absent"
     if case != "no home":
         home.mkdir()
-    folder = home / codexd.UPDATER_DIR
+    folder = home / agents_codexd.UPDATER_DIR
     if case in ("no record", "garbage", "pid 1", "record is a link"):
         folder.mkdir()
     if case == "garbage":
-        (folder / codexd.UPDATER_PID).write_text("not json")
+        (folder / agents_codexd.UPDATER_PID).write_text("not json")
         expected = "unreadable"
     elif case == "pid 1":
         record(home, os.getpid())
-        data = json.loads((folder / codexd.UPDATER_PID).read_text())
-        (folder / codexd.UPDATER_PID).write_text(json.dumps({**data, "pid": 1}))
+        data = json.loads((folder / agents_codexd.UPDATER_PID).read_text())
+        (folder / agents_codexd.UPDATER_PID).write_text(json.dumps({**data, "pid": 1}))
         expected = "unreadable"
     elif case == "folder is a link":
         real = tmp_path / "real"
         real.mkdir()
         record(real.parent / "realhome", os.getpid())
-        folder.symlink_to(real.parent / "realhome" / codexd.UPDATER_DIR)
+        folder.symlink_to(real.parent / "realhome" / agents_codexd.UPDATER_DIR)
         expected = "unreadable"
     elif case == "record is a link":
         elsewhere = record(tmp_path / "other", os.getpid())
-        (folder / codexd.UPDATER_PID).symlink_to(elsewhere)
+        (folder / agents_codexd.UPDATER_PID).symlink_to(elsewhere)
         expected = "unreadable"
     assert codexd.end_updater(tmp_path, home) == expected
 

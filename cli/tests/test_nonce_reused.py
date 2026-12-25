@@ -89,14 +89,17 @@ def test_a_write_is_not_sent_again(
 
 
 def test_the_repeat_gets_only_what_is_left_of_the_timeout(
-    joined: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
+    joined: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    answered: list[object],
 ) -> None:
     fake.routes[EVENTS] = lambda seen: NONCE_REUSED
     session = session_module.Session(session_module.NO_OPTIONS)
     real = time.monotonic
 
-    def clock() -> float:  # once the first attempt reached the hub, its 5 seconds are gone
-        return real() + (6.0 if fake.seen else 0.0)
+    def clock() -> float:  # once the first attempt's answer is in, its 5 seconds are gone
+        return real() + (6.0 if answered else 0.0)
 
     monkeypatch.setattr(time, "monotonic", clock)
     with pytest.raises(hub.HubError) as raised:
