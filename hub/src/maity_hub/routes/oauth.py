@@ -606,12 +606,13 @@ async def signup(request: Request, background: BackgroundTasks) -> JSONResponse:
 def _open_signup(request: Request, body: SignupIn, hashed: str) -> JSONResponse:
     """The `open` path of the `POST` (§2.11.3): the account at once, unconfirmed (§2.11.4).
 
-    One transaction, in this order: the handle and the display name (a field error leaves the
-    draft as it was), the hour's budget (`429`, the draft kept), the draft used once, then the
-    two races that use the draft either way: the address verified on an account meanwhile
-    (`409 address_has_account`) and the identity linked meanwhile (`404`). The address's lock is
-    held throughout, so no claim of it comes between the check and the account."""
-    hub, origin = settings_of(request), origin_of(request)
+    One transaction, in this order: the draft used once (locked first, the order of every
+    writer), the address's lock, the handle and the display name (a field error rolls the use
+    back: the draft stays), the hour's budget (`429`, likewise), then the two races that use the
+    draft either way: the address verified on an account meanwhile (`409 address_has_account`)
+    and the identity linked meanwhile (`404`). The address's lock is held throughout, so no
+    claim of it comes between the check and the account."""
+    hub = settings_of(request)
     mail_address.prepare(engine_of(request), hub.secret_key)  # the lock's key, before
     with engine_of(request).begin() as conn:
         draft, resolved = _usable_draft(conn, request)
@@ -654,7 +655,6 @@ def _open_signup(request: Request, body: SignupIn, hashed: str) -> JSONResponse:
     response = JSONResponse({"member": member, "next": next_path})
     auth.set_session_cookies(response, request, session_id, csrf, device)
     _clear_signup_cookie(response, request)
-    del origin
     return response
 
 
@@ -748,7 +748,9 @@ def _made(
     )
     device = None
     if state == "full":
-        device = sessions.remember_device(conn, human_id, request.cookies.get(sessions.DEVICE_COOKIE))
+        device = sessions.remember_device(
+            conn, human_id, request.cookies.get(sessions.DEVICE_COOKIE)
+        )
     unconfirmed.first_mail(conn, hub, human_id)  # the confirmation mail (§2.11.4)
     return human_id, session_id, csrf, device, next_path
 

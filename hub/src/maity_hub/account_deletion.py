@@ -814,6 +814,7 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
     addresses.forget_locks(conn, secret_key, known)
     for table in (
         t.notification_settings,  # the address, the language, the mail settings
+        t.unconfirmed_account,  # an unconfirmed address and its link (§2.11.4)
         t.preferences_version,
         t.preferences,
         t.mail_item_sent,

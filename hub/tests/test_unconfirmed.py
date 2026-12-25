@@ -1,0 +1,685 @@
+"""docs/api.md §2.11.3 `open` and §2.11.4, part 2b-i of the sign-up with GitHub or GitLab: the
+account made at once and unconfirmed, what waits for its address, its confirmation, and what voids
+its address. The `open` path stays switched off in production until part 2b-ii
+(`oauth.OPEN_BUILT`); these tests switch it on to test it (`opened`).
+
+Each attack test names its guard; the counter-check (CONTRIBUTING.md, "Evidence") is the same
+test run with that guard removed, which fails for the reason the test states."""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from fastapi.routing import iter_route_contexts
+from sqlalchemy import Engine, func, insert, select
+
+from maity_hub import clock, deps, registration_accounts, unconfirmed
+from maity_hub import tables as t
+from maity_hub.auth import sessions
+from maity_hub.notifications import address as account_addresses
+from maity_hub.routes import oauth
+from tests import factory, flow
+from tests.conftest import ClientFactory
+from tests.test_oauth_sign_in import GitHub
+from tests.test_oauth_signup import (
+    BODY,
+    SIGNUP,
+    arrive,
+    browser_of,
+    drafts,
+    hub,
+    outbox,
+    verified,
+)
+from tests.test_oauth_signup import github as github  # noqa: F401  (the fake GitHub)
+from tests.test_oauth_signup import maintainer as maintainer  # noqa: F401
+from tests.test_outside_reads import _app_routes
+from tests.test_registration import _fresh as _limits  # noqa: F401  (autouse: fresh limiters)
+
+ADDRESS = "ada@example.org"  # what the fake GitHub reports
+CONFIRM = "/me/address-confirmation"
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `open` path switched on, as part 2b-ii will switch it on."""
+    monkeypatch.setattr(oauth, "OPEN_BUILT", True)
+
+
+def signed_up(make_client: ClientFactory, github: GitHub, **env: str) -> flow.Human:
+    """A browser that signed up under `open`: its session, as the dashboard holds it."""
+    browser = browser_of(make_client, hub("open", **env))
+    assert arrive(browser, github).status_code == 303
+    answer = browser.post(SIGNUP, json=BODY)
+    assert answer.status_code == 200, answer.text
+    session = browser.get("/api/v1/auth/session").json()
+    return flow.Human(
+        browser, session.get("csrf_token", ""), answer.json()["member"]["id"], "adalove"
+    )
+
+
+def mail_human(make_client: ClientFactory, engine: Engine, handle: str) -> flow.Human:
+    """`flow.human` on an instance with mail, as the confirmation needs it."""
+    settings = hub("open")
+    human_id = factory.human(engine, handle)
+    client = make_client(mail=settings.mail, registration=settings.registration)
+    assert factory.login(client, human_id, engine=engine).status_code == 200
+    csrf = client.get("/api/v1/auth/session").json()["csrf_token"]
+    return flow.Human(client, csrf, human_id, handle)
+
+
+def account(engine: Engine, human_id: str) -> Any:
+    with engine.begin() as conn:
+        return conn.execute(
+            select(t.unconfirmed_account).where(t.unconfirmed_account.c.human_id == human_id)
+        ).first()
+
+
+def mark_unconfirmed(engine: Engine, human_id: str, address: str = ADDRESS) -> None:
+    """The account made unconfirmed, as the `open` path leaves it, without the path."""
+    now = clock.now()
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.unconfirmed_account).values(
+                human_id=human_id,
+                provider="github",
+                address=address,
+                address_normalized=address,
+                created_at=now,
+                deadline=now + unconfirmed.LIFETIME,
+                updated_at=now,
+            )
+        )
+
+
+def mailed(engine: Engine, to: str) -> list[Any]:
+    return [m for m in outbox(engine) if m.recipient == to]
+
+
+def code_and_token(engine: Engine, to: str = ADDRESS) -> tuple[str, str]:
+    body = mailed(engine, to)[-1].body
+    code = re.search(r"\b(\d{6})\b", body)
+    token = re.search(r"/account/confirm-address#(\S+)", body)
+    assert code and token, body
+    return code.group(1), token.group(1)
+
+
+def refused(answer: Any) -> bool:
+    return bool(
+        answer.status_code == 403
+        and answer.json()["error"]["details"].get("reason") == "address_unconfirmed"
+    )
+
+
+# --- the guard ---------------------------------------------------------------------------------
+
+
+def test_the_open_path_stays_off_in_production(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """Until part 2b-ii, `open` ends at step 2's page and makes nothing (§2.11): the switch is
+    off in the code as shipped."""
+    assert oauth.OPEN_BUILT is False
+    browser = browser_of(make_client, hub("open"))
+    answer = arrive(browser, github)
+    assert answer.status_code == 404 and drafts(migrated) == []
+
+
+# --- the open path (§2.11.3) -------------------------------------------------------------------
+
+
+def test_open_makes_the_account_at_once_unconfirmed(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    ada = signed_up(make_client, github)
+    row = account(migrated, ada.id)
+    assert row.address == ADDRESS and row.provider == "github" and not row.address_taken
+    assert row.deadline - row.created_at == timedelta(days=7)
+    with migrated.begin() as conn:
+        human = conn.execute(select(t.human).where(t.human.c.id == ada.id)).one()
+        assert (human.public_profile, human.public_presence) == (False, False)
+        assert human.account_status == "active"
+        linked = conn.execute(
+            select(t.sign_in_identity).where(t.sign_in_identity.c.human_id == ada.id)
+        ).one()
+        assert (linked.provider, linked.provider_user_id) == ("github", "4242")
+        settings = conn.execute(
+            select(t.notification_settings).where(t.notification_settings.c.human_id == ada.id)
+        ).one()
+        assert (settings.address_status, settings.pending_address, settings.address_normalized) == (
+            "pending",
+            ADDRESS,
+            None,
+        )
+        session = conn.execute(
+            select(t.human_session).where(t.human_session.c.human_id == ada.id)
+        ).one()
+        assert session.method == "provider"
+        assert not sessions.good_standing(session, account_status="active")  # §2.11.3
+        assert conn.execute(select(func.count()).select_from(t.account_made)).scalar_one() >= 1
+    [mail] = mailed(migrated, ADDRESS)
+    assert mail.subject == "[Maity] Confirm your address"
+    assert re.search(r"/account/confirm-address#", mail.body) and re.search(r"\b\d{6}\b", mail.body)
+    assert drafts(migrated)[0].used_at is not None
+
+
+def test_me_and_the_session_show_the_unconfirmed_address(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    ada = signed_up(make_client, github)
+    row = account(migrated, ada.id)
+    shown = ada.get("/me").json()["member"]["address_confirmation"]
+    assert shown == {"address": ADDRESS, "deadline": clock.rfc3339(row.deadline)}
+    assert ada.get("/auth/session").json()["unconfirmed"] == {
+        "deadline": clock.rfc3339(row.deadline),
+        "address_taken": False,
+    }
+
+
+def test_a_confirmed_account_shows_no_confirmation(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = flow.human(make_client, migrated)
+    assert owner.get("/me").json()["member"]["address_confirmation"] is None
+    assert "unconfirmed" not in owner.get("/auth/session").json()
+
+
+def test_open_refuses_a_taken_handle_and_keeps_the_draft(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    factory.human(migrated, "adalove")
+    browser = browser_of(make_client, hub("open"))
+    assert arrive(browser, github).status_code == 303
+    answer = browser.post(SIGNUP, json=BODY)
+    assert (
+        answer.status_code == 400
+        and answer.json()["error"]["details"]["fields"]["handle"] == "taken"
+    )
+    assert drafts(migrated)[0].used_at is None
+    again = browser.post(SIGNUP, json={**BODY, "handle": "adalove2"})
+    assert again.status_code == 200, again.text
+
+
+def test_open_loses_to_an_address_verified_meanwhile(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """The address verified on an account between the callback and the `POST`: `409
+    address_has_account`, nothing made, the draft used. Guard: `has_verified_address` in
+    `oauth._made`, under the address's lock (without it the account is made on another's
+    verified address)."""
+    browser = browser_of(make_client, hub("open"))
+    assert arrive(browser, github).status_code == 303
+    verified(migrated, factory.human(migrated, "ada"), ADDRESS)
+    answer = browser.post(SIGNUP, json=BODY)
+    assert (
+        answer.status_code == 409
+        and answer.json()["error"]["details"]["reason"] == "address_has_account"
+    )
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).first() is None
+    assert drafts(migrated)[0].used_at is not None
+    assert browser.post(SIGNUP, json=BODY).status_code == 404
+
+
+def test_open_loses_to_an_identity_linked_meanwhile(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    from tests.test_oauth_sign_in import link
+
+    browser = browser_of(make_client, hub("open"))
+    assert arrive(browser, github).status_code == 303
+    link(migrated, factory.human(migrated, "ada"), "github", "4242")
+    answer = browser.post(SIGNUP, json=BODY)
+    assert answer.status_code == 404
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).first() is None
+
+
+def test_the_hour_s_budget_counts_accounts_made(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """Over `max_new_accounts_per_hour` the `POST` is `429 new_accounts_per_hour` and the draft
+    stays; an account made in the hour and deleted since (no human row is left of it here)
+    still takes its place. Guard: `account_made`, counted by `_registered_last_hour` (counting
+    the humans registered in the hour instead, the deleted account frees its place)."""
+    with migrated.begin() as conn:
+        conn.execute(insert(t.account_made).values(made_at=clock.now()))
+        conn.execute(  # no human left registered in the hour: the one made is deleted
+            t.human.update().values(registered_at=clock.now() - timedelta(hours=2))
+        )
+    browser = browser_of(make_client, hub("open", MAITY_REGISTRATION_MAX_NEW_PER_HOUR="1"))
+    assert arrive(browser, github).status_code == 303
+    answer = browser.post(SIGNUP, json=BODY)
+    assert (
+        answer.status_code == 429
+        and answer.json()["error"]["details"]["reason"] == "new_accounts_per_hour"
+    )
+    assert drafts(migrated)[0].used_at is None
+
+
+def test_the_count_forgets_only_what_the_hour_no_longer_reads(migrated: Engine) -> None:
+    now = clock.now()
+    with migrated.begin() as conn:
+        conn.execute(insert(t.account_made).values(made_at=now - timedelta(hours=3)))
+        conn.execute(insert(t.account_made).values(made_at=now - timedelta(minutes=90)))
+        registration_accounts.count_made(conn, now)
+        assert registration_accounts._registered_last_hour(conn, now) == 1
+        registration_accounts.forget_made(conn)
+        left = conn.execute(select(func.count()).select_from(t.account_made)).scalar_one()
+    assert left == 2
+
+
+# --- confirming (§2.11.4) ----------------------------------------------------------------------
+
+
+def test_the_code_confirms_from_the_account_s_own_session(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    ada = signed_up(make_client, github)
+    code, _ = code_and_token(migrated)
+    answer = ada.post(f"{CONFIRM}/confirm", {"code": code})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["member"]["address_confirmation"] is None
+    assert account(migrated, ada.id) is None
+    with migrated.begin() as conn:
+        settings = conn.execute(
+            select(t.notification_settings).where(t.notification_settings.c.human_id == ada.id)
+        ).one()
+        assert (settings.address_status, settings.address) == ("verified", ADDRESS)
+        types = (
+            conn.execute(
+                select(t.account_record.c.type).where(t.account_record.c.human_id == ada.id)
+            )
+            .scalars()
+            .all()
+        )
+        assert "address_confirmed" in types
+        session = conn.execute(
+            select(t.human_session).where(t.human_session.c.human_id == ada.id)
+        ).one()
+        assert not sessions.good_standing(session, account_status="active")  # none gains standing
+    assert (
+        ada.post(f"{CONFIRM}/confirm", {"code": code}).json()["error"]["details"]["reason"]
+        == "address_confirmed"
+    )
+    assert ada.post(CONFIRM, {}).json()["error"]["details"]["reason"] == "address_confirmed"
+
+
+def test_the_token_confirms_and_another_account_s_token_is_not_found(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """A token works only in a browser signed in to its account, even one whose own link
+    has the same nonce and address. Guard: the `h` check in `unconfirmed.confirm` (without it,
+    the link confirms the address onto that other account)."""
+    ada = signed_up(make_client, github)
+    _, token = code_and_token(migrated)
+    other = mail_human(make_client, migrated, "bob")
+    mark_unconfirmed(migrated, other.id, ADDRESS)
+    mine = account(migrated, ada.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            t.unconfirmed_account.update()
+            .where(t.unconfirmed_account.c.human_id == other.id)
+            .values(link_nonce=mine.link_nonce, link_expires_at=mine.link_expires_at)
+        )
+    assert other.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
+    assert account(migrated, other.id) is not None
+    assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 200
+
+
+def test_five_wrong_codes_void_the_link(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """Guard: `unconfirmed._wrong`, counted after the refusal's commit (without it, a code is
+    guessed in a million tries)."""
+    ada = signed_up(make_client, github)
+    code, token = code_and_token(migrated)
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(unconfirmed.WRONG_CODES):
+        answer = ada.post(f"{CONFIRM}/confirm", {"code": wrong})
+        assert (
+            answer.status_code == 400
+            and answer.json()["error"]["details"]["fields"]["code"] == "mismatch"
+        )
+    assert ada.post(f"{CONFIRM}/confirm", {"code": code}).status_code == 400
+    assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
+    assert account(migrated, ada.id) is not None
+
+
+def test_a_blocked_address_is_never_confirmed(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """A link and code issued before the block began confirm nothing. Guard: `_blocked` in
+    `unconfirmed.confirm` (without it, a throwaway address replaced by a blocked one gets past
+    the registration block)."""
+    ada = signed_up(make_client, github)
+    code, token = code_and_token(migrated)
+    with migrated.begin() as conn:
+        registration_accounts.block(conn, ADDRESS, clock.now() + timedelta(days=30))
+    assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
+    assert ada.post(f"{CONFIRM}/confirm", {"code": code}).status_code == 400
+    assert account(migrated, ada.id) is not None
+
+
+def test_without_a_session_nothing_is_confirmed(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    signed_up(make_client, github)
+    code, token = code_and_token(migrated)
+    stranger = make_client()
+    assert stranger.post(f"/api/v1{CONFIRM}/confirm", json={"token": token}).status_code == 401
+
+
+# --- sending again, another address ------------------------------------------------------------
+
+
+def test_sending_again_answers_alike_whatever_the_address(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """An address that is another account's gets the existing-account note and a blocked one
+    nothing; the answer and what the account shows are the same as for a mailed one. Guard:
+    `_standing` in `send_again` (without it, a link to another account's address is mailed)."""
+    ada = signed_up(make_client, github)
+    verified(migrated, factory.human(migrated, "bob"), "bob@example.org")
+    with migrated.begin() as conn:
+        registration_accounts.block(conn, "blocked@example.org", clock.now() + timedelta(days=30))
+    answers = []
+    for wanted in ("new@example.org", "bob@example.org", "blocked@example.org"):
+        answer = ada.post(CONFIRM, {"address": wanted})
+        assert answer.status_code == 202, answer.text
+        answers.append(answer.json()["address_confirmation"]["deadline"])
+        assert answer.json()["address_confirmation"]["address"] == wanted
+        assert ada.get("/me").json()["member"]["address_confirmation"]["address"] == wanted
+    assert len(set(answers)) == 1
+    assert "/account/confirm-address#" in mailed(migrated, "new@example.org")[-1].body
+    assert all(
+        "/account/confirm-address#" not in m.body for m in mailed(migrated, "bob@example.org")
+    )
+    assert mailed(migrated, "blocked@example.org") == []
+    assert account(migrated, ada.id).link_nonce is None  # nothing could confirm it
+
+
+def test_three_sends_a_day(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    ada = signed_up(make_client, github)
+    for _ in range(3):
+        assert ada.post(CONFIRM, {}).status_code == 202
+    assert ada.post(CONFIRM, {}).status_code == 429
+
+
+def test_sending_again_voids_the_earlier_link(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    ada = signed_up(make_client, github)
+    code, token = code_and_token(migrated)
+    assert ada.post(CONFIRM, {}).status_code == 202
+    assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
+    new_code, _ = code_and_token(migrated)
+    assert ada.post(f"{CONFIRM}/confirm", {"code": new_code}).status_code == 200
+
+
+# --- what voids it, and address_taken ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("claim", ["registration", "verification", "another_confirm"])
+def test_a_claim_of_the_address_voids_it(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    opened: None,
+    claim: str,
+) -> None:
+    """Every write that makes the address verified on another account voids it, in its
+    transaction: the address gone, the link and code dead, `address_taken` written; `GET /me`
+    shows the address null and the deadline kept. Guard: `unconfirmed.void_claimed` in
+    `account_addresses.claim_verified` and `verify` and in `unconfirmed.confirm` (without it, the
+    unconfirmed account keeps an address another account owns, and its link confirms it)."""
+    ada = signed_up(make_client, github)
+    code, token = code_and_token(migrated)
+    deadline = account(migrated, ada.id).deadline
+    bob = mail_human(make_client, migrated, "bob")
+    if claim == "registration":
+        carol = factory.human(migrated, "carol")
+        with migrated.begin() as conn:
+            assert account_addresses.claim_verified(conn, ADDRESS, carol, secret_key=None)
+    elif claim == "verification":
+        with migrated.begin() as conn:
+            conn.execute(
+                insert(t.notification_settings).values(
+                    human_id=bob.id,
+                    preferences={},
+                    epoch=0,
+                    hard_failures=0,
+                    updated_at=clock.now(),
+                    address_status="pending",
+                    pending_address=ADDRESS,
+                    pending_nonce="n",
+                    pending_expires_at=clock.now() + timedelta(hours=1),
+                )
+            )
+        from maity_hub.notifications import tokens
+
+        key = hub().mail.signing_key
+        assert key is not None
+        link = tokens.make(key, {"p": "verify", "h": bob.id, "n": "n", "a": ADDRESS})
+        with migrated.begin() as conn:
+            assert account_addresses.verify(conn, link, key, "https://hub", secret_key=None)
+    else:
+        mark_unconfirmed(migrated, bob.id, ADDRESS)
+        assert bob.post(CONFIRM, {}).status_code == 202
+        bob_code, _ = code_and_token(migrated)
+        assert bob.post(f"{CONFIRM}/confirm", {"code": bob_code}).status_code == 200
+    row = account(migrated, ada.id)
+    assert (row.address, row.address_taken, row.link_nonce) == (None, True, None)
+    assert ada.get("/me").json()["member"]["address_confirmation"] == {
+        "address": None,
+        "deadline": clock.rfc3339(deadline),
+    }
+    assert ada.get("/auth/session").json()["unconfirmed"]["address_taken"] is True
+    with migrated.begin() as conn:
+        types = (
+            conn.execute(
+                select(t.account_record.c.type).where(t.account_record.c.human_id == ada.id)
+            )
+            .scalars()
+            .all()
+        )
+    assert "address_taken" in types
+    assert ada.post(f"{CONFIRM}/confirm", {"code": code}).status_code == 404
+    assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
+    assert ada.post(CONFIRM, {}).json()["error"]["details"]["fields"]["address"] == "required"
+    assert ada.post(CONFIRM, {"address": "other@example.org"}).status_code == 202
+    assert account(migrated, ada.id).address_taken is False
+
+
+# --- what waits (§2.11.4) ----------------------------------------------------------------------
+
+
+def _filled(path: str, owner: str) -> str:
+    """A template's concrete path: `{owner}` as `owner`, every other parameter `zz`."""
+    return re.sub(r"{(\w+)(?::[^}]*)?}", lambda m: owner if m.group(1) == "owner" else "zz", path)
+
+
+_CALLERS = {
+    deps.current_caller,
+    deps.human_caller,
+    deps.agent_caller,
+    deps.events_caller,
+    deps.conversations_caller,
+    deps.presence_caller,
+    deps.forge_setup_caller,
+    deps.runner_caller,
+}
+
+
+def _calls(dependant: Any) -> set[Any]:
+    found = {dependant.call}
+    for sub in dependant.dependencies:
+        found |= _calls(sub)
+    return found
+
+
+def _writes(app: Any) -> list[tuple[str, str]]:
+    """Every write the app serves below `/api/v1` to an authenticated caller. A route that
+    authenticates nobody (signing in, registering, a join's exchange) has no caller the gate
+    could hold, and is not listed."""
+    found = set()
+    for route in iter_route_contexts(list(app.routes)):
+        dependant = getattr(route.original_route, "dependant", None)
+        path = route.path_format
+        if dependant is None or path is None or not path.startswith("/api/v1/"):
+            continue
+        if not _calls(dependant) & _CALLERS:
+            continue
+        methods = getattr(route.original_route, "methods", None) or ()
+        found |= {(m, path) for m in methods if m not in unconfirmed.READS}
+    return sorted(found)
+
+
+def test_every_write_off_the_lists_waits(make_client: ClientFactory, migrated: Engine) -> None:
+    """Closed by construction: every write the app serves that the lists do not admit, a route
+    added later included, and every write in a project of someone else, is `forbidden
+    address_unconfirmed` for a signed-in unconfirmed account, before its body is read. Guard:
+    `unconfirmed.refuse_waiting` in `deps.refusals_for` (without it, these reach their routes
+    and answer something else)."""
+    owner = flow.human(make_client, migrated)
+    ada = flow.human(make_client, migrated, "ada")
+    mark_unconfirmed(migrated, ada.id)
+    waits, reached = [], []
+    for method, path in _writes(ada.client.app):
+        if path.startswith("/api/v1/projects/"):
+            target = _filled(path, owner.handle)  # someone else's project: every write waits
+        else:
+            target = _filled(path, "ada")
+        if unconfirmed.admits(method, target[len("/api/v1") :], "ada"):
+            continue
+        waits.append((method, path))
+        answer = ada.client.request(
+            method, target, json={"bogus": 1}, headers={"X-CSRF-Token": ada.csrf}
+        )
+        if not refused(answer):
+            reached.append((method, path, answer.status_code, answer.text[:120]))
+    assert reached == []
+    assert len(waits) > 100
+
+
+def test_every_entry_of_the_lists_is_a_route(make_client: ClientFactory, migrated: Engine) -> None:
+    """An entry that names no route would let a renamed route wait silently, or a typo pass."""
+    app = flow.human(make_client, migrated).client.app
+    routes = {
+        (method, re.sub(r"{(\w+)(?::[^}]*)?}", "{}", path)) for method, path in _app_routes(app)
+    }
+    for method, template in [*unconfirmed.MAY, *unconfirmed.PROJECT_WAITS]:
+        shape = re.sub(r"{(\w+)(?::[^}]*)?}", "{}", "/api/v1" + template)
+        assert (method, shape) in routes, (method, template)
+
+
+def test_its_own_project_admits_what_reaches_no_one(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """In its own project only what reaches another person or a forge waits."""
+    assert unconfirmed.admits("POST", "/projects/ada/mine/tasks", "ada")
+    assert not unconfirmed.admits("POST", "/projects/bob/mine/tasks", "ada")
+    assert not unconfirmed.admits("POST", "/projects/ada/mine/invitations", "ada")
+    assert not unconfirmed.admits("POST", "/projects/ada-x/mine/tasks", "ada")
+    assert not unconfirmed.admits("POST", "/reports", "ada")
+
+
+def test_its_own_project_waits_only_for_what_reaches_others(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    ada = flow.human(make_client, migrated, "ada")
+    mark_unconfirmed(migrated, ada.id)
+    created = ada.post("/projects", {"slug": "mine", "name": "Mine", "public_page": "on"})
+    assert created.status_code == 201, created.text
+    with migrated.begin() as conn:
+        project = conn.execute(select(t.project).where(t.project.c.slug == "mine")).one()
+    assert project.public_page == "off"  # nothing public until confirmed
+    assert ada.post("/projects/ada/mine/tasks", {"title": "A card"}).status_code == 201
+    assert refused(ada.patch("/projects/ada/mine", {"public_page": "on"}))
+    for method, below in unconfirmed.PROJECT_WAITS:
+        target = "/api/v1" + _filled(below, "ada").replace("/ada/zz", "/ada/mine", 1)
+        answer = ada.client.request(
+            method, target, json={"bogus": 1}, headers={"X-CSRF-Token": ada.csrf}
+        )
+        assert refused(answer), (method, below)
+
+
+def test_its_profile_handle_and_address_wait(make_client: ClientFactory, migrated: Engine) -> None:
+    ada = flow.human(make_client, migrated, "ada")
+    mark_unconfirmed(migrated, ada.id)
+    assert refused(ada.patch("/me", {"public_profile": True}))
+    assert refused(ada.patch("/me", {"public_presence": True}))
+    assert refused(ada.patch("/me", {"handle": "ada-new"}))
+    assert ada.patch("/me", {"public_bio": "hi"}).status_code == 200
+    assert refused(ada.patch("/me/notification-settings", {"email": {"address": "x@example.org"}}))
+    assert refused(ada.post("/reports", {"bogus": 1}))
+    assert refused(ada.post("/orgs", {"handle": "adaorg", "display_name": "Ada"}))
+
+
+def test_its_agents_wait_too(make_client: ClientFactory, migrated: Engine) -> None:
+    """Every agent the account owns is held to the list: a report, a contact and a cross-
+    project chat wait. Guard: the agent's owner in `refuse_waiting`."""
+    ada = flow.human(make_client, migrated, "ada")
+    flow.project(ada, "mine")
+    agent = flow.agent(make_client, ada, "ada/mine")
+    mark_unconfirmed(migrated, ada.id)
+    assert refused(agent.post("/reports", {"bogus": 1}))
+    assert refused(agent.post("/me/cross-chats", {"bogus": 1}))
+    assert refused(
+        agent.client.put("/api/v1/people/maintainer/contact", headers=agent.auth | agent.key())
+    )
+    assert agent.post("/projects/ada/mine/tasks", {"title": "A card"}).status_code == 201
+
+
+def test_a_pending_unconfirmed_account_reaches_its_confirmation(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    ada = flow.human(make_client, migrated, "ada")
+    with migrated.begin() as conn:
+        conn.execute(
+            t.human.update().where(t.human.c.id == ada.id).values(account_status="pending")
+        )
+    mark_unconfirmed(migrated, ada.id)
+    answer = ada.post(f"{CONFIRM}/confirm", {"code": "123456"})
+    assert answer.status_code == 400  # reached: a wrong code, not `account_pending`
+
+
+# --- others do not find it ---------------------------------------------------------------------
+
+
+def test_others_do_not_find_it(make_client: ClientFactory, migrated: Engine) -> None:
+    """An invitation by handle, a contact and `GET /people/{handle}` answer an unconfirmed
+    account as nobody, even with a public profile (which the account cannot turn on while
+    unconfirmed; set here so that only the guard hides it). Guard: `is_unconfirmed` in
+    `invitations`, `contacts` and `routes.people` (without it, the account is found, and
+    reached, before it proved anything)."""
+    owner = flow.human(make_client, migrated)
+    ada = flow.human(make_client, migrated, "ada")
+    mark_unconfirmed(migrated, ada.id)
+    with migrated.begin() as conn:
+        conn.execute(t.human.update().where(t.human.c.id == ada.id).values(public_profile=True))
+    flow.project(owner, "maity")
+    shared = flow.project(owner, "shared")  # a project both share: the profile shows then
+    factory.membership(migrated, shared["id"], role="coder", human_id=ada.id)
+    assert owner.get("/people/ada").status_code == 404
+    assert ada.get("/people/ada").status_code == 200  # itself
+    assert (
+        owner.client.put(
+            "/api/v1/people/ada/contact", headers={"X-CSRF-Token": owner.csrf}
+        ).status_code
+        == 404
+    )
+    invited = owner.post(
+        "/projects/maintainer/maity/invitations",
+        {"handle": "ada", "trust": "member", "role": "coder"},
+    )
+    assert (
+        invited.status_code == 400
+        and invited.json()["error"]["details"]["fields"]["handle"] == "unknown"
+    )

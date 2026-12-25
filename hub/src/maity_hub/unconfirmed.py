@@ -368,7 +368,8 @@ def send_again(conn: Connection, hub: Any, human_id: str, address: str | None) -
     wanted = address if address is not None else row.address
     normalized = addresses.normalized(wanted)
     # The address's lock first, as every claim takes it: a claim that commits before this
-    # call voids nothing here, and the check below then sees its verified address.
+    # call voids nothing here, and the check below then sees its verified address. Then the
+    # account's row: the global order of context/sign-in.md, 0863d7b3.
     addresses.lock(conn, hub.secret_key, normalized)
     row = row_of(conn, human_id, lock=True)
     if row is None:  # confirmed meanwhile
@@ -440,6 +441,8 @@ def confirm(
     if row.address_normalized is None:
         return "not_found"
     normalized = row.address_normalized
+    # The address's lock, then the account's row, then the other accounts' rows in
+    # `void_claimed`: the global order of context/sign-in.md, 0863d7b3.
     addresses.lock(conn, hub.secret_key, normalized)
     row = row_of(conn, human_id, lock=True)
     if row is None:

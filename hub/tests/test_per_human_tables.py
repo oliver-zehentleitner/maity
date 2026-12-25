@@ -123,6 +123,9 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("runner_credential", "revoked_by"): True,
     ("soul", "by_id"): True,  # who wrote the version: the agent or its owner (§19.1)
     ("soul_version", "by_id"): True,
+    ("unconfirmed_account", "address"): True,  # the account's own unconfirmed address
+    ("unconfirmed_account", "address_normalized"): True,
+    ("unconfirmed_account", "address_taken"): False,  # a flag: the address was voided
 }
 
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
@@ -261,6 +264,9 @@ EXPORT_LEAVES_OUT = {
     f"(§3.1); {_UNLISTED}",
     "oauth_signup": _SECRET,  # a sign-up draft, bound to a browser by its cookie (§2.11.3)
     "pending_registration": _SECRET,  # the password chosen with it
+    # The unconfirmed address is in `notification_settings`' pending address, which the
+    # export holds; the row adds the confirmation link's nonce and code (§2.11.4).
+    "unconfirmed_account": _SECRET,
     "placement": _WORKING_STATE,
     "project_alias": "a project's former name: the project's, not the person's (§2.9, §6.25)",
     "registration_block": _INSTANCE,

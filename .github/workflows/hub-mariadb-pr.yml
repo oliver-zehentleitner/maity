@@ -79,6 +79,7 @@ on:
       - "hub/src/maity_hub/runners.py"
       - "hub/src/maity_hub/stars.py"
       - "hub/src/maity_hub/start_tabs.py"
+      - "hub/src/maity_hub/unconfirmed.py"
       - "hub/src/maity_hub/write_guard.py"
       - "hub/tests/test_retrying.py"
       # race tests: the helper, every test file that uses it, and those named for a race, a lock or concurrency

@@ -13,7 +13,6 @@ from sqlalchemy import Connection, and_, func, insert, literal, select, update
 from maity_hub import (
     API_VERSION,
     CLI_VERSION,
-    unconfirmed,
     __version__,
     access,
     agent_owners,
@@ -57,6 +56,7 @@ from maity_hub import (
     subagents,
     ticker,
     told,
+    unconfirmed,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
@@ -1081,9 +1081,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
         # An unconfirmed account renames nothing, so no alias is taken, and turns nothing
         # public: its profile and presence stay off until it is confirmed (§2.11.4).
         if (
-            body.handle is not None
-            or body.public_profile is True
-            or body.public_presence is True
+            body.handle is not None or body.public_profile is True or body.public_presence is True
         ) and unconfirmed.is_unconfirmed(conn, caller.human_id):
             raise unconfirmed.refusal()
         if body.handle is not None:  # a human renames themselves (§6.24)

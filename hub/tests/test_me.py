@@ -85,6 +85,7 @@ def test_a_human_sees_every_membership_with_its_open_requests(
         "social": {},
         "links_visible": "private",
         "account_status": "active",  # §2.7.5
+        "address_confirmation": None,  # §2.11.4: not an unconfirmed account
         "terms": None,  # made by the operator: nothing accepted (§2.7.2)
         "experiment_notice_understood_at": None,  # not confirmed yet (§5.1)
         "limit": None,  # no limit declared (§6.12)

@@ -240,10 +240,7 @@ def get_person(handle: str, request: Request, caller: AnyCaller) -> JSONResponse
                 or human.suspended_at is not None
                 or human.account_status != "active"
                 # An unconfirmed account answers others as nobody (§2.11.4).
-                or (
-                    human.id != caller.principal_id
-                    and unconfirmed.is_unconfirmed(conn, human.id)
-                )
+                or (human.id != caller.principal_id and unconfirmed.is_unconfirmed(conn, human.id))
             ):
                 raise not_found()
             answer = _person(conn, request, caller, human)
