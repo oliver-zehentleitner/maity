@@ -915,3 +915,92 @@ any failed job as `failure` (G9 B); `internal` counted as public
 (G10 B); `202` with nothing written, as a GitHub delivery without a
 probe gets (G11 B); a manual merge post while `probe_configured` is
 false, as a stopgap (G13 B), each for the reason above.
+
+## Agents write to a forge through the runner as a broker; the hub keeps the owners' credentials and hands one only to the runner of an active placement
+
+**Id:** 30ed643e-e17c-4086-86a3-5fba0003d714
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer to question 3 of card tsk-jba3579ve828's plan, req-pbrqn9952wma (answer A), 2026-12-25; the plan's comparison of the options (note nte-fzvmgc1etfyd); contract `docs/api.md` §11.8 (contracted, not built yet)
+**See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-25
+**See:** https://github.com/oliver-zehentleitner/maity — f15d5d35-a53a-4a65-9208-8ee2f77b6478 — as of 2026-12-25
+**Revisit when:** the hub is to call the forge to write itself; a forge can mint narrowed short-lived tokens from what an owner stores
+
+The hub stores the write credentials owners give their own agents,
+sealed, and hands one only to the runner of an active placement of that
+owner's agent, when the credential's, the agent's and the runner's
+owner are one human. The runner keeps the token in its own process and
+does the pushes (a bundle of the branch through a mirror it owns), the
+fetches and the pull request and merge calls for the agent's `maity`,
+for GitHub and GitLab. Before a merge it asks the hub for the head it
+may merge (`policy.head_approvals`). A revocation reaches the runner as
+an event, and it drops the token. The hub never writes to the forge
+itself, so the read-only probe entry above still holds.
+
+**Reason:** the owner chose it. The plan's case for it: the token never
+enters a process of the agents' OS user, the hub does not take git
+packs on its internet-facing side, and the hub still decides who gets a
+credential and which head may be merged.
+
+**Rejected alternatives:**
+- A proxy in the hub for pushes and forge calls: central revocation and
+  a natural place for the head check, but the hub would have to take in
+  git packs to push, a heavy new surface on the internet-facing service
+  that reverses "the hub never writes", with every project's write
+  access in one place; for API calls alone it would mean two write
+  paths.
+- A short-lived token per operation, handed to git: a token given to a
+  credential helper sits in a process of the agents' user that other
+  agent processes can read, and GitLab cannot mint narrowed short-lived
+  tokens without a wider token.
+
+## The hub's write credentials come after the runner's running forge work and beside its paths, for GitHub and GitLab together
+
+**Id:** 7c11de74-0deb-42bb-b1aa-aaed6479ac94
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer to question 7 of card tsk-jba3579ve828's plan, req-h42actgtphya (answer A), 2026-12-25; owner answer req-2msd2jne15gc (answer 4: gh stays as a fallback); contract `docs/api.md` §11.8, "One option among several"
+**See:** integrations.md#agents-write-to-a-forge-through-the-runner-as-a-broker-the-hub-keeps-the-owners-credentials-and-hands-one-only-to-the-runner-of-an-active-placement — 30ed643e-e17c-4086-86a3-5fba0003d714 — as of 2026-12-25
+**Revisit when:** one of the runner's existing paths is to be removed
+
+The work already running is finished first: the GitLab push over ssh,
+the push through the runner for Codex (tsk-jwjs3hsnjjsp) and the GitLab
+merge command with a configured token (tsk-4tsssng2mzkt). Then the
+hub's credentials come for GitHub and GitLab together, as one option
+beside the existing paths (gh's login, the GitLab push key, a token the
+runner is configured with), which stay; the later phases plug into
+those paths instead of replacing them.
+
+**Reason:** the owner's answer.
+
+**Rejected alternatives:** GitLab first through the broker, moving the
+running GitLab cards onto it before they are built (the first plan's
+recommendation); retiring gh's login as a default after two releases
+(the first plan's migration). Both would have replaced working paths
+instead of adding an option.
+
+## A runner whose agents share its OS user may take the hub's credentials, with a clear warning; the admin decides
+
+**Id:** 05fe3ca2-0104-4874-9ce8-e443267a1279
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer to question 8 of card tsk-jba3579ve828's plan, req-c687d94s0gqj (answer B), 2026-12-25; contract `docs/api.md` §11.8, "The `single` layout"
+**See:** integrations.md#agents-write-to-a-forge-through-the-runner-as-a-broker-the-hub-keeps-the-owners-credentials-and-hands-one-only-to-the-runner-of-an-active-placement — 30ed643e-e17c-4086-86a3-5fba0003d714 — as of 2026-12-25
+**Revisit when:** the `single` layout gains a way to keep the runner's memory from its agents
+
+In the `single` layout the runner and its agents run as one OS user, so
+the agents can read what the runner holds, a forge token included. The
+runner is not refused a credential from the hub there, nor a token it
+keeps locally; its setup, `maity-runner check` and its docs say plainly
+that the agents can read the token, and the runner's admin decides.
+
+**Reason:** the owner's answer: the admin decides, and Maity does not
+refuse.
+
+**Rejected alternative:** refusing hub-delivered and local-file
+credentials in the `single` layout, leaving write access there to a
+separate agent user or ssh (the first plan's recommendation). It would
+have taken the choice from the admin.

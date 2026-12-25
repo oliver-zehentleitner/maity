@@ -48,6 +48,7 @@ Why the hub (`hub/`, the server) is built the way it is. Family-wide decisions a
 
 
 ## F
+- [forge-credentials.md](forge-credentials.md) — a forge write credential is its human owner's object with a name and a memo, assigned to that owner's agents per project or for all projects, with owner defaults per project and role, rather than one per project and role; only the agent's owner grants (step-up) and revokes, project admins keep their membership levers; any token type the forge accepts, reported and warned on, the owner decides; "merge only the approved head" is the existing `policy.head_approvals` (contracted, not built yet, tsk-jba3579ve828)
 - [foreign-agent.md](foreign-agent.md) — a change of another owner's agent is one personal consent request, a `reports_to` inside that owner included, applied whole at go; a cross-owner edge stays the two-owner pair and is listed only on the answer that filed it; an agent's owner is read in one place (`agent_owners`: `owner_of`, `owners_of`, `require_owner`, `human_behind`, and since tsk-9tj3p6ca30m6 `owner_behind` by the id's prefix and `owner_of_membership` by the row), each caller keeping the answer it had for a human row or an unknown id; the lead kept that contract against "None everywhere" again on 2026-12-13, and a module whose top-level import would cycle imports `agent_owners` in the function; with the card complete every owner read by id goes through them, the reads with their own filter, lock or join left inline
 
 ## G
