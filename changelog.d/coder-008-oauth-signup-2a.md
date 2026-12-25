@@ -10,6 +10,11 @@
   again (and for a new handle when the chosen one is taken then) and links the identity in the
   transaction that claims the address. A new `start`, `POST /auth/logout`, turning the provider
   off and the draft's 10 minutes void it; turning the provider off also strips the identity from
-  its pending registrations, which then complete without the link. The `open` path stays
+  its pending registrations, which then complete without the link; a switch-off between the
+  `POST` and the pending registration's insert after the answer, a re-enable before the insert
+  included, leaves the identity out too, since the insert reads the used draft again under lock
+  and the switch-off deletes it. Likewise a callback still waiting for the provider at a
+  switch-off makes no draft and no session (the dead flow's page), since a switch-off now deletes
+  consumed flows too and the callback reads its flow again under lock. The `open` path stays
   unreachable until part 2b: under `open` the callback answers step 2's page and a draft is
   `not_found`.

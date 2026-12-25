@@ -16,15 +16,16 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, maintenance
+from maity_hub import clock, forge, maintenance
 from maity_hub import tables as t
-from maity_hub.auth import passwords
+from maity_hub.auth import oauth_providers, passwords
 from maity_hub.config import Settings
 from maity_hub.notifications import address as account_addresses
 from maity_hub.routes import oauth
+from maity_hub.routes import registration as registration_routes
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_oauth_sign_in import (  # noqa: F401  (`github`: the fixture)
+from tests.test_oauth_sign_in import (
     CODE,
     GITHUB_CLIENT,
     GITLAB_CLIENT,
@@ -32,7 +33,6 @@ from tests.test_oauth_sign_in import (  # noqa: F401  (`github`: the fixture)
     GitHub,
     callback,
     cleared,
-    github,
     link,
     start,
 )
@@ -72,6 +72,14 @@ def maintainer(migrated: Engine) -> str:
 @pytest.fixture
 def browser(make_client: ClientFactory, maintainer: str) -> Any:
     return browser_of(make_client, hub())
+
+
+@pytest.fixture
+def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
+    """`test_oauth_sign_in`'s fake GitHub, as its fixture of that name sets it up."""
+    fake = GitHub()
+    monkeypatch.setattr(forge, "request", fake)
+    return fake
 
 
 def arrive(client: Any, github: GitHub, **body: Any) -> Any:
@@ -140,9 +148,12 @@ def test_without_mail_the_callback_looks_up_no_account(
     `404`, before any account is looked up, so an instance without mail discloses nothing.
     Guard: the `mail_ready` check first in `oauth._before_the_draft`."""
     looked: list[str] = []
-    monkeypatch.setattr(
-        account_addresses, "has_verified_address", lambda conn, a: looked.append(a) or True
-    )
+
+    def looking(conn: Any, address: str) -> bool:
+        looked.append(address)
+        return True
+
+    monkeypatch.setattr(account_addresses, "has_verified_address", looking)
     browser = make_client(**ON)  # no mail configured
     answer = arrive(browser, github)
     assert answer.status_code == 404 and "No Maity account uses this GitHub account" in answer.text
@@ -173,7 +184,10 @@ def test_an_address_that_has_an_account_is_sign_in_and_link(
     assert drafts(migrated) == [] and len(outbox(migrated)) == mails
     with migrated.begin() as conn:
         assert conn.execute(select(t.sign_in_identity)).all() == []
-        assert conn.execute(select(t.human_session).where(t.human_session.c.human_id == ada)).all() == []
+        assert (
+            conn.execute(select(t.human_session).where(t.human_session.c.human_id == ada)).all()
+            == []
+        )
 
 
 @pytest.mark.parametrize("mode", ["allowlist", "closed"])
@@ -358,7 +372,9 @@ def test_turning_a_provider_off_voids_its_drafts(
         ),
         migrated,
     )
-    assert admin.patch("/admin/settings/sign-in", {"providers": {"github": True}}).status_code == 200
+    assert (
+        admin.patch("/admin/settings/sign-in", {"providers": {"github": True}}).status_code == 200
+    )
     visitor = browser_of(make_client, settings)
     arrive(visitor, github)
     assert len(drafts(migrated)) == 1
@@ -459,9 +475,7 @@ def test_every_case_of_the_mail_path_answers_the_same_202(
         assert answer.json() == {"expires_in": 86400}, case
         assert signup_cleared(answer), case
         assert "maity_session" not in str(answer.headers.get_list("set-cookie")), case
-    shapes = {
-        (a.status_code, a.content, tuple(sorted(a.headers.keys()))) for a in answers.values()
-    }
+    shapes = {(a.status_code, a.content, tuple(sorted(a.headers.keys()))) for a in answers.values()}
     assert len(shapes) == 1, shapes
     assert all(d.used_at is not None for d in drafts(migrated))
     assert len(pending(migrated)) == 1 and len(outbox(migrated)) == 1  # nothing more was sent
@@ -650,6 +664,173 @@ def test_a_provider_turned_off_meanwhile_completes_without_the_link(
     assert _identities(migrated) == []
 
 
+SWITCH = "/admin/settings/sign-in"
+
+
+def _admins_hub(make_client: ClientFactory) -> Any:
+    """Clients of an instance whose admin switches GitHub (the client set, the switch not by the
+    environment, so the admin's `PATCH` turns it off and on)."""
+    settings = hub()
+
+    def made(**kw: Any) -> Any:
+        return make_client(
+            sign_in_github_client=GITHUB_CLIENT,
+            mail=settings.mail,
+            registration=settings.registration,
+            **kw,
+        )
+
+    return made
+
+
+def _admin_and_visitor(make_client: ClientFactory, migrated: Engine) -> tuple[Any, Any]:
+    """The instance admin, with GitHub switched on, and a browser without a session."""
+    admins_hub = _admins_hub(make_client)
+    admin = flow.human(admins_hub, migrated)  # the first account: the instance admin
+    assert admin.patch(SWITCH, {"providers": {"github": True}}).status_code == 200
+    return admin, admins_hub()
+
+
+@pytest.mark.parametrize("on_again", [False, True], ids=["off", "off_and_on_again"])
+def test_a_provider_turned_off_after_the_use_never_reaches_the_pending_registration(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    on_again: bool,
+) -> None:
+    """§2.11.1, §2.11.3: a switch-off strips the identity from every pending registration made
+    from the provider, and none can come to carry it afterwards. The `POST` uses the draft and
+    answers; §2.7.1's step 3 runs after the answer. Here the provider is turned off between the
+    two (and, in the second case, on again before the insert): the insert carries no identity,
+    the answer is the same `202`, and the completion makes the account without the link.
+    Guard: `oauth_signups.carried` in `registration._store`, which reads the used draft under
+    lock in the insert's transaction; the switch-off deletes it (without the guard, the identity
+    copied at the use is inserted and the completion links it)."""
+    admin, visitor = _admin_and_visitor(make_client, migrated)
+    assert arrive(visitor, github).status_code == 303
+    real = registration_routes._store
+
+    def after_the_answer(*args: Any, **kwargs: Any) -> None:
+        assert admin.patch(SWITCH, {"providers": {"github": False}}).status_code == 200
+        if on_again:
+            assert admin.patch(SWITCH, {"providers": {"github": True}}).status_code == 200
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(registration_routes, "_store", after_the_answer)
+    answer = visitor.post(SIGNUP, json=BODY)
+    assert answer.status_code == 202 and answer.json() == {"expires_in": 86400}
+    [row] = pending(migrated)
+    assert (row.provider, row.provider_user_id, row.provider_login) == (None, None, None)
+    assert row.handle == "adalove" and row.voided_at is None  # the registration goes ahead
+    link_path = _link_of(migrated)
+    mailbox = _admins_hub(make_client)()
+    page = mailbox.get(link_path)
+    done = mailbox.post(
+        link_path,
+        data={"password": PASSWORD, **_form_of(page)},
+        headers=SAME,
+        follow_redirects=False,
+    )
+    assert done.status_code == 303, done.text
+    assert _identities(migrated) == []
+
+
+@pytest.mark.parametrize("on_again", [False, True], ids=["off", "off_and_on_again"])
+@pytest.mark.parametrize("linked", [False, True], ids=["new_identity", "linked_identity"])
+def test_a_provider_turned_off_while_it_answers_makes_nothing(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    on_again: bool,
+    linked: bool,
+) -> None:
+    """§2.11.1: the callback consumes the flow, then asks the provider. A provider turned off
+    while it answers (and, in the second case, on again before the answer is acted on) makes
+    neither a sign-up draft for an identity no account has nor a session for a linked one: the
+    dead flow's page, `404`. Guard: `oauth._still_on`, which reads the consumed flow under lock
+    in the transaction that makes the draft or the session; the switch-off deletes consumed
+    flows too (without it, the draft is stored and usable once the provider is on again)."""
+    admin, visitor = _admin_and_visitor(make_client, migrated)
+    if linked:
+        link(migrated, factory.human(migrated, "ada"), "github", "4242")
+    real = oauth_providers.identify
+
+    def answering(*args: Any, **kwargs: Any) -> Any:
+        assert admin.patch(SWITCH, {"providers": {"github": False}}).status_code == 200
+        if on_again:
+            assert admin.patch(SWITCH, {"providers": {"github": True}}).status_code == 200
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(oauth_providers, "identify", answering)
+    answer = arrive(visitor, github)
+    assert answer.status_code == 404, answer.text
+    assert "This sign-in can no longer be used" in answer.text
+    assert drafts(migrated) == [] and signup_cookie(answer) is None
+    assert "maity_session" not in str(answer.headers.get_list("set-cookie"))
+    with migrated.begin() as conn:
+        made = select(t.human_session).where(t.human_session.c.method == "provider")
+        assert conn.execute(made).all() == []
+
+
+def test_a_flow_consumed_in_its_last_second_still_makes_its_draft(
+    browser: Any,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard above reads the consumed flow after the provider answered; a flow consumed just
+    before its expiry is not deleted as expired before that read, since a used flow is kept 10
+    minutes past its use. Guard: the `used_at` clause of `oauth_flows.forget_expired` (without
+    it, another browser's `start` while the provider answers deletes the flow, and the dead flow's
+    page answers a sign-up that was in time)."""
+    query = start(browser, "github", github)
+    last_second = clock.now() + timedelta(minutes=9, seconds=59)
+    monkeypatch.setattr(clock, "now", lambda: last_second)
+    real = oauth_providers.identify
+
+    def answering(*args: Any, **kwargs: Any) -> Any:
+        past = last_second + timedelta(seconds=2)
+        monkeypatch.setattr(clock, "now", lambda: past)
+        start(make_client(**ON), "gitlab")  # any browser's start deletes what has expired
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(oauth_providers, "identify", answering)
+    answer = callback(browser, "github", code=CODE, state=query["state"])
+    assert answer.status_code == 303, answer.text
+    assert len(drafts(migrated)) == 1
+
+
+def test_a_draft_used_in_its_last_second_still_carries_its_identity(
+    browser: Any,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard above reads the used draft after the answer; a draft used just before its
+    expiry is not deleted as expired before that read, since a used draft is kept 10 minutes past
+    its use. Guard: the `used_at` clause of `oauth_signups.forget_expired` (without it, another
+    browser's `start` in between deletes the draft and the identity is lost)."""
+    arrive(browser, github)
+    last_second = clock.now() + timedelta(minutes=9, seconds=59)
+    monkeypatch.setattr(clock, "now", lambda: last_second)
+    real = registration_routes._store
+
+    def after_the_answer(*args: Any, **kwargs: Any) -> None:
+        past = last_second + timedelta(seconds=2)
+        monkeypatch.setattr(clock, "now", lambda: past)
+        start(make_client(**ON), "gitlab")  # any browser's start deletes what has expired
+        real(*args, **kwargs)
+
+    monkeypatch.setattr(registration_routes, "_store", after_the_answer)
+    assert browser.post(SIGNUP, json=BODY).status_code == 202
+    [row] = pending(migrated)
+    assert (row.provider, row.provider_user_id) == ("github", "4242")
+
+
 def test_an_identity_linked_elsewhere_meanwhile_makes_the_completion_the_loser(
     browser: Any, make_client: ClientFactory, migrated: Engine, github: GitHub
 ) -> None:
@@ -660,9 +841,7 @@ def test_an_identity_linked_elsewhere_meanwhile_makes_the_completion_the_loser(
     link(migrated, factory.human(migrated, "other"), "github", "4242")
     mailbox = browser_of(make_client, hub())
     page = mailbox.get(link_path)
-    done = mailbox.post(
-        link_path, data={"password": PASSWORD, **_form_of(page)}, headers=SAME
-    )
+    done = mailbox.post(link_path, data={"password": PASSWORD, **_form_of(page)}, headers=SAME)
     assert done.status_code == 404 and "This link no longer works." in done.text
     with migrated.begin() as conn:
         assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).all() == []

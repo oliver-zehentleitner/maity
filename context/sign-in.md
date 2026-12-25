@@ -803,6 +803,56 @@ a way in that the switch-off had removed.
 cannot sign in once its sessions have ended, since its password signs
 in only after the address is verified, and it expires at its deadline.
 
+## What a provider answered acts only while its used flow or draft stands, read under lock where it acts
+
+**Id:** 0863d7b3-f2f8-4221-9df7-504818ad3f22
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** two reviews of pull request #2855 at 89357f60 (Security P1: a switch-off between the draft's use and the background insert left the identity in memory; and a switch-off during the callback's provider exchange left a new draft behind), the lead's fix orders of 2026-12-25 naming the options; contract in `docs/api.md` §2.11.1 and §2.11.3
+**See:** sign-in.md#a-sign-up-draft-lives-10-minutes-and-dies-with-the-visit-a-pending-registration-outlives-its-provider-being-turned-off — 76500e7a-7af3-49e5-a8b2-346bf90159c6 — as of 2026-12-25
+
+The `POST /auth/oauth/signup` of the mail path uses the draft and
+answers `202`; §2.7.1's step 3 inserts the pending registration after
+the answer, with the identity copied at the use. In the insert's
+transaction the hub reads the used draft again, locked
+(`oauth_signups.carried`), and the registration carries the identity
+only when the draft still stands. A provider switch-off deletes its
+drafts, used ones included, in the transaction that strips its pending
+registrations, so the two serialize: the insert commits first and the
+switch-off strips it, or the switch-off commits first and the insert
+finds no draft and goes ahead without the identity. Turning the
+provider on again brings no draft back. A used draft is kept 10 minutes
+past its use, so expiry does not remove it before that read. The
+provider's availability is checked in the same transaction as well, a
+second check that alone would miss an off and on again.
+
+The callback has the same gap one step earlier: it consumes its flow,
+then waits for the provider's answer. The same pattern closes it: a
+switch-off deletes the provider's flows, consumed ones included, and
+the transaction that makes the sign-up draft or a linked identity's
+session reads the consumed flow again, locked (`oauth_flows.standing`),
+and makes nothing when it is gone: the dead flow's page.
+
+**Reason:** the draft row is already the one thing a switch-off deletes
+and a re-enable never restores, so it answers "was the provider turned
+off after this use" with no new state, and its row lock orders the
+insert against the switch-off on every database. The answer stays the
+uniform `202`; the identity is dropped silently.
+
+**Rejected alternatives:**
+- A per-provider generation counter written by every switch-off and
+  compared at insert: the same guarantee, but new stored state that
+  every path turning a provider off (the admin's `PATCH`, the
+  environment at start) must remember to bump, plus a lock of its own.
+- Inserting the pending registration in the transaction that uses the
+  draft: step 3 runs after the answer so that the allowlist, the
+  existing account and the block do not show in the response time
+  (§2.7.1); moving it before the answer would undo that.
+- Taking a per-provider lock in both places: it serializes the two, but
+  still needs a record that a switch-off happened in between, which is
+  what the draft's absence already is.
+
 ## The handle suggestion looks nothing up; under `allowlist` and `closed` a taken handle is decided at completion
 
 **Id:** 619386b3-4d69-4aa6-bc25-304e06b7f84a

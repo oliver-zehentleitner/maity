@@ -279,6 +279,8 @@ def _session_for(
     account = conn.execute(select(t.human).where(t.human.c.id == linked.human_id)).one()
     if account.deleted_at is not None or account.suspended_at is not None:
         return None
+    if not _still_on(conn, request, flow):
+        return None  # turned off while the provider answered: the dead flow's page
     auth.end_presented(conn, request.cookies.get(SESSION_COOKIE))  # session fixation (§2.6.5)
     sessions.forget_expired_addresses(conn)
     conn.execute(
@@ -302,6 +304,17 @@ def _session_for(
             conn, account.id, request.cookies.get(sessions.DEVICE_COOKIE)
         )
     return session_id, csrf, state, device
+
+
+def _still_on(conn: Connection, request: Request, flow: Any) -> bool:
+    """Whether what the provider answered may still act, read in the transaction that acts on
+    it: the provider is available now, and its consumed flow still stands, locked. A switch-off
+    since the flow was consumed deleted the flow, and turning the provider on again does not
+    bring it back (`oauth_flows.standing`), so an off and on during the exchange acts on
+    nothing either."""
+    return oauth_flows.standing(conn, flow.cookie_hash) and sign_in_settings.provider_available(
+        conn, settings_of(request), flow.provider
+    )
 
 
 def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Response:
@@ -330,15 +343,22 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
     if refused is not None:
         return _page(request, refused[0], identity.provider, refused[1])
     with engine.begin() as conn:
-        cookie = oauth_signups.make(
-            conn,
-            provider=identity.provider,
-            user_id=identity.user_id,
-            login=identity.login,
-            address=identity.address,
-            next_path=flow.next_path,
-            presented=request.cookies.get(oauth_signups.COOKIE),
-        )
+        if not _still_on(conn, request, flow):
+            cookie = None
+        else:
+            cookie = oauth_signups.make(
+                conn,
+                provider=identity.provider,
+                user_id=identity.user_id,
+                login=identity.login,
+                address=identity.address,
+                next_path=flow.next_path,
+                presented=request.cookies.get(oauth_signups.COOKIE),
+            )
+    if cookie is None:
+        # Turned off while the provider answered, perhaps on again since: no draft, the dead
+        # flow's page, as for any flow a switch-off voided (§2.11.1).
+        return _page(request, "dead", identity.provider, 404)
     response = RedirectResponse(SIGNUP_PAGE, status_code=303, headers=NO_REFERRER)
     response.set_cookie(
         oauth_signups.COOKIE,
@@ -534,6 +554,9 @@ async def signup(request: Request, background: BackgroundTasks) -> JSONResponse:
         body.interface_language,
         body.language,
         {
+            # The draft itself, read again under lock where the registration is inserted: a
+            # provider turned off after this use leaves no identity to carry (`carried`).
+            "draft": draft.cookie_hash,
             "provider": draft.provider,
             "provider_user_id": draft.provider_user_id,
             "provider_login": draft.login,

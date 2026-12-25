@@ -234,6 +234,7 @@ def _form(
 ) -> HTMLResponse:
     """The completion form: the password always, and of the handle, the display name and the
     terms those in `asks` (a provider registration's page asks only what it lacks, §2.11.3)."""
+
     def error(name: str, hints: tuple[str, ...] = ()) -> tuple[str, str]:
         """The field's error under it, and the attributes that tie the field to it and to its
         hints."""

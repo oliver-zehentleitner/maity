@@ -42,8 +42,17 @@ def _presented(value: str | None) -> str | None:
 
 
 def forget_expired(conn: Connection, now: datetime) -> None:
-    """Delete every draft past its expiry, used or not: a draft lives 10 minutes (§2.11.6)."""
-    conn.execute(delete(t.oauth_signup).where(t.oauth_signup.c.expires_at <= now))
+    """Delete every draft past its expiry: a draft lives 10 minutes (§2.11.6). A used draft is
+    kept 10 minutes past its use as well, whatever its expiry: it can never be used again, but
+    the `POST`'s step 3, which runs after the answer, reads it (`carried`), so a draft used in
+    its last second is not gone before that read."""
+    draft = t.oauth_signup.c
+    conn.execute(
+        delete(t.oauth_signup).where(
+            draft.expires_at <= now,
+            draft.used_at.is_(None) | (draft.used_at <= now - LIFETIME),
+        )
+    )
 
 
 def void_presented(conn: Connection, presented: str | None) -> None:
@@ -119,10 +128,33 @@ def use(conn: Connection, cookie: str | None) -> bool:
     return done.rowcount == 1
 
 
+def carried(conn: Connection, cookie_hash: str) -> bool:
+    """Whether the used draft `cookie_hash` names still stands, read under lock in the
+    transaction that inserts its pending registration (§2.11.3): only then does that
+    registration carry the draft's identity.
+
+    The `POST` uses the draft and answers; §2.7.1's step 3 inserts the pending registration
+    after the answer, with the identity copied at the use. A provider turned off in between
+    deletes its drafts, used ones included, in the transaction that strips its pending
+    registrations (`void_open`), and turning it on again brings no draft back. With the row
+    locked here, the two serialize: either the insert commits first and the switch-off strips
+    it, or the switch-off commits first and this finds no row, and the registration goes ahead
+    without the identity, silently, as the answer was already the same `202`."""
+    draft = t.oauth_signup.c
+    found = conn.execute(
+        select(draft.cookie_hash)
+        .where(draft.cookie_hash == cookie_hash, draft.used_at.is_not(None))
+        .with_for_update()
+    ).first()
+    return found is not None
+
+
 def void_open(conn: Connection, provider: str) -> None:
     """A provider turned off voids its drafts at once, as it voids its flows, and strips the
     identity from its pending registrations in the same transaction: they stay, and complete
-    without the link, also when the provider is on again by then (§2.11.1, §2.11.3)."""
+    without the link, also when the provider is on again by then (§2.11.1, §2.11.3). Used
+    drafts go too: a pending registration whose insert has not run yet finds its draft gone and
+    carries no identity (`carried`)."""
     conn.execute(delete(t.oauth_signup).where(t.oauth_signup.c.provider == provider))
     conn.execute(
         update(t.pending_registration)

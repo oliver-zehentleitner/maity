@@ -33,7 +33,15 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
-from maity_hub.auth import anonymous, known_sources, passwords, second_factor, single_use
+from maity_hub.auth import (
+    anonymous,
+    known_sources,
+    oauth_signups,
+    passwords,
+    second_factor,
+    sign_in_settings,
+    single_use,
+)
 from maity_hub.deps import HumanCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.ids import new_id
@@ -227,6 +235,16 @@ def _store(
         provider_fields = dict(signup or {})
         if signup is None:
             provider_fields["terms_version"] = terms["version"] if terms else None
+        else:
+            # The identity only while its provider is available and its used draft stands, read
+            # under lock here: a provider turned off since the use deleted the draft, and on
+            # again restores nothing (§2.11.1).
+            draft = provider_fields.pop("draft")
+            if not (
+                oauth_signups.carried(conn, draft)
+                and sign_in_settings.provider_available(conn, hub, provider_fields["provider"])
+            ):
+                provider_fields.update(provider=None, provider_user_id=None, provider_login=None)
         conn.execute(
             insert(t.pending_registration).values(
                 **provider_fields,

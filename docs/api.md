@@ -5080,15 +5080,6 @@ decision of 2026-12-25, req-rn5403w6k9na) and stand in the sections
 below; §2.11.9 lists where each one lives. Those of 2a are built; those
 of 2b (points 6 and 7, and the `open` parts of the others) are not.
 
-Part 2 (card tsk-wycwxdrk1y0q) is built in two steps, as the lead split
-it: **2a**, steps 2 to 4 of §2.11.3, the sign-up draft and the
-`allowlist` and `closed` path; **2b**, the `open` path and unconfirmed
-accounts (§2.11.4). The `open` path stays unreachable until 2b is in.
-The nine points the sections left open are decided (the owner's
-decision of 2026-12-25, req-rn5403w6k9na) and stand in the sections
-below; §2.11.9 lists where each one lives. Like the rest of part 2,
-they are decided and not built yet.
-
 A human may sign up and sign in with an account at a **sign-in
 provider**: github.com or gitlab.com. Self-hosted GitLab is deferred to
 a later change. A provider is an extra way in beside the password, the
@@ -5153,7 +5144,14 @@ start with a switch set to `1` in the environment while that provider's
 client is incomplete, as it does for an invalid setting (§16.2). Turning
 a provider off voids its open flows at once, and its endpoints answer
 `forbidden` with `details.reason: method_disabled` (§2.6.5). Linked
-identities and the sessions already made stay. Turning a provider off
+identities and the sessions already made stay. A callback that consumed
+its flow before the switch-off and is still waiting for the provider
+makes nothing (no session, no draft) and shows the dead flow's page of
+§2.11.2, also when the provider is on again by the time the provider
+answers; and a sign-up `POST` whose pending registration is stored
+after the answer (§2.11.3) stores it without the identity when the
+provider was turned off after that `POST`, again whether or not it is on
+again by then. Turning a provider off
 also voids its sign-up drafts (§2.11.3) at once, as it voids its flows:
 `GET` and `POST /auth/oauth/signup` then answer `not_found`, as for any
 dead draft. A pending registration made from that provider (§2.11.3)
