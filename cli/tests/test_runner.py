@@ -1895,6 +1895,7 @@ def test_check_explain_names_every_default(capsys: pytest.CaptureFixture[str]) -
     out = capsys.readouterr().out
     for key in ("stop_grace_max", "log_keep_bytes", "tmux_socket", "agent_path", "workspaces"):
         assert key in out
+    assert "limits.watch.diagnose " in out and "limits.watch.diagnose_agents" in out
 
 
 def test_default_config_path(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -11,6 +11,9 @@
   job's timeout covers their steps.
 - Every local action a workflow names (`uses: ./.github/actions/<name>`) exists, so a renamed or
   removed action fails here and not first in the job.
+- ci.yml's database jobs ask for the runners they were decided for: hub-postgresql's `runs-on` is pinned
+  (a push, and a pull request from this repository when HUB_RUNNER_TYPES names pg, no default on that side),
+  hub-sqlite's stays push-only.
 
 Read line by line, standard library only, on the files' own layout: jobs at two spaces under
 `jobs:`, their keys at four, a step's keys on its `- ` line and below it, in any order.
@@ -200,6 +203,55 @@ class Workflows(unittest.TestCase):
         # Not a checkout: another action, or the name only mentioning one.
         other = "      - name: uses actions/checkout@abc\n        uses: actions/setup-python@abc\n"
         self.assertEqual(checkout_steps(other), [])
+
+
+def runs_on(text: str, job: str) -> list[str]:
+    """The values of a job's own `runs-on:` lines (four spaces in), as written."""
+    return [line[len("    runs-on:") :].strip() for line in jobs(text).get(job, []) if line.startswith("    runs-on:")]
+
+
+# hub-postgresql: a push as before (unset HUB_RUNNER_TYPES means all three), and a pull request from a branch of this
+# repository only when HUB_RUNNER_TYPES names pg, with no default for it; a fork stays hosted (context/process.md,
+# the entry on same-repo pull requests; owner decision req-ezw80kc5807v, option A).
+HUB_POSTGRESQL_RUNS_ON = (
+    "${{ (vars.HUB_RUNNER_LABEL != '' && ((github.event_name == 'push' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES"
+    " || 'sqlite pg maria'), ' pg ')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name"
+    " == github.repository && contains(format(' {0} ', vars.HUB_RUNNER_TYPES), ' pg ')))) && fromJSON(format("
+    "'[\"self-hosted\",\"{0}-pg\"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}"
+)
+# hub-sqlite: a push only, every pull request hosted (context/process.md 2f1a3417, still active for it).
+HUB_SQLITE_RUNS_ON = (
+    "${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' sqlite ')"
+    " && github.event_name == 'push') && fromJSON(format('[\"self-hosted\",\"{0}-sqlite\"]', vars.HUB_RUNNER_LABEL))"
+    " || 'ubuntu-latest' }}"
+)
+
+
+class DatabaseRunners(unittest.TestCase):
+    def setUp(self):
+        self.ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+
+    def test_the_reader_finds_both_database_jobs(self):
+        # Counter-check: an empty list would make the pins below compare nothing.
+        self.assertEqual(len(runs_on(self.ci, "hub-postgresql")), 1)
+        self.assertEqual(len(runs_on(self.ci, "hub-sqlite")), 1)
+
+    def test_hub_postgresql_runs_on_is_pinned(self):
+        self.assertEqual(runs_on(self.ci, "hub-postgresql"), [HUB_POSTGRESQL_RUNS_ON])
+
+    def test_hub_sqlite_stays_push_only(self):
+        self.assertEqual(runs_on(self.ci, "hub-sqlite"), [HUB_SQLITE_RUNS_ON])
+        self.assertNotIn("pull_request", HUB_SQLITE_RUNS_ON)
+
+    def test_the_pull_request_term_has_the_fork_guard_and_no_types_default(self):
+        (value,) = runs_on(self.ci, "hub-postgresql")
+        push, pr = value.split("github.event_name == 'pull_request'", 1)
+        self.assertIn("github.event_name == 'push'", push)
+        self.assertIn("'sqlite pg maria'", push)  # the push side keeps its default
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pr)
+        self.assertIn("contains(format(' {0} ', vars.HUB_RUNNER_TYPES), ' pg ')", pr)
+        self.assertNotIn("'sqlite pg maria'", pr)  # unset or empty keeps pull requests hosted
+        self.assertEqual(value.count("'sqlite pg maria'"), 1)
 
 
 if __name__ == "__main__":

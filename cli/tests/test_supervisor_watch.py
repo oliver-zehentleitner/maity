@@ -5,6 +5,7 @@ pane, resting agents, and the finding on the report."""
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -324,7 +325,9 @@ def test_work_below_counts_until_tool_call_max(world: Any) -> None:
     backend.below = tmux.WORKING
     clock.now = QUIET_PAST_GRACE
     drain(sup)
-    assert backend.terminated == [] and with_findings(reports) == []
+    # Nothing ended; only the diagnostic of the spell goes to the hub (`_react`).
+    assert backend.terminated == []
+    assert [f["finding"]["cause"] for f in with_findings(reports)] == ["unknown"]
     clock.now = T0 + 120 + supervisor.TOOL_CALL_MAX_MINUTES * 60
     drain(sup)
     assert backend.terminated == [NAME]
@@ -800,8 +803,9 @@ def test_an_exit_soon_after_a_look_is_still_the_watchs(world: Any) -> None:
     running(sup, clock, joined_then_quiet())
     backend.below = tmux.WORKING
     clock.now = QUIET_PAST_GRACE
-    drain(sup)  # work below: looked at, nothing done
-    assert backend.terminated == [] and with_findings(reports) == []
+    drain(sup)  # work below: looked at, nothing done but the spell's diagnostic
+    assert backend.terminated == []
+    assert [f["finding"]["cause"] for f in with_findings(reports)] == ["unknown"]
     clock.now += 10  # well within a minute of that look
     backend.exit(NAME, 1)
     drain(sup)
@@ -1690,3 +1694,321 @@ def test_a_read_that_started_before_the_request_leaves_it_standing(world: Any) -
     assert sup.wants_placements()
     sup.update(list(sup.desired), read_at=clock.now)  # one started at the ask
     assert not sup.wants_placements()
+
+
+# --- the diagnostic (cli/context/runner.md, "The watch reports a diagnostic") -----------------
+
+SECRET_SCREEN = "› Working (40m 12s)\nexport GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n> "
+
+
+def diag_lines(finding: dict[str, Any]) -> list[str]:
+    return [e["line"] for e in finding.get("log", []) if e["line"].startswith(f"{PID}: diagnostic")]
+
+
+def test_a_process_below_while_the_hub_says_not_listening_sends_one_diagnostic(
+    world: Any,
+) -> None:
+    """The C2 shape: the hub says not listening past the grace, the runner sees a process below
+    the harness, so the watch acts on nothing; the diagnostic still reaches the hub, once."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    backend.screen = SECRET_SCREEN
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    assert backend.terminated == [] and backend.typed == []  # nothing ended, nothing typed
+    found = with_findings(reports)
+    assert len(found) == 1
+    body = found[0]
+    assert (body["state"], body["reason"], body["detail"]) == ("running", None, None)
+    finding = body["finding"]
+    assert finding["cause"] == "unknown"
+    assert finding["signals"]["below"] == "working"
+    lines = diag_lines(finding)
+    assert lines[0].startswith(f"{PID}: diagnostic: not listening since ")
+    assert lines[0].endswith(", a process runs below the harness: diagnostic only, nothing ended")
+    assert lines[1] == (
+        f"{PID}: diagnostic: watch: 0 of 1 restart(s) used within 120 min, 0 of 5 idle end(s) "
+        "in a row, 0 restart(s) this generation, below working, quiet for 15 min"
+    )
+    assert lines[2].startswith(f"{PID}: diagnostic: activity: interactive, no activity file")
+    assert f"{PID}: diagnostic tree: stub" in lines
+    assert f"{PID}: diagnostic tree:   sleep 600" in lines
+    assert f"{PID}: diagnostic pane: ? Working (40m 12s)" in lines
+    assert f"{PID}: diagnostic pane: export GH_TOKEN=<withheld>" in lines
+    assert "ghp_" not in json.dumps(body)
+    sent = len(reports.sent)
+    for _ in range(3):  # the same spell, looked at again: no second diagnostic, no report
+        clock.now += supervisor.IDLE_EVERY
+        drain(sup)
+    assert len(reports.sent) == sent and backend.terminated == []
+
+
+def test_not_waiting_carries_the_diagnostic_on_its_finding_once(world: Any) -> None:
+    """Idle past the watch's threshold: the nudge's finding carries the diagnostic."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1 and found[0]["finding"]["cause"] == "not_waiting"
+    lines = diag_lines(found[0]["finding"])
+    assert lines[0].startswith(f"{PID}: diagnostic: not listening since ")
+    assert lines[0].endswith(", nothing runs below the harness")
+    assert any(line.startswith(f"{PID}: diagnostic pane: ") for line in lines)
+    clock.now += supervisor.IDLE_EVERY
+    drain(sup)
+    assert len(with_findings(reports)) == 1
+
+
+def test_a_restart_after_the_diagnostic_carries_none_in_the_same_spell(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    clock.now = T0 + 120 + supervisor.TOOL_CALL_MAX_MINUTES * 60
+    drain(sup)
+    backend.exit(NAME, 143)
+    sup.tick()
+    found = with_findings(reports)
+    assert [f["finding"]["cause"] for f in found] == ["unknown", "unknown"]
+    assert diag_lines(found[0]["finding"]) and not diag_lines(found[1]["finding"])
+
+
+def test_wait_deaf_carries_the_diagnostic_on_its_restart_finding(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WAITING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    backend.exit(NAME, 143)
+    sup.tick()
+    found = with_findings(reports)
+    assert len(found) == 1 and found[0]["finding"]["cause"] == "wait_deaf"
+    assert diag_lines(found[0]["finding"])[0].endswith(", a maity wait runs")
+
+
+@pytest.mark.parametrize("extra", ['diagnose_agents = ["review-codex-1"]', "diagnose = false"])
+def test_a_placement_the_diagnostic_is_not_for_gets_none(tmp_path: Path, extra: str) -> None:
+    sup, backend, reports, clock, _ = make(tmp_path, f"\n[limits.watch]\n{extra}\n")
+    running(sup, clock, joined_then_quiet())  # agent-3: a coder the setting does not name
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    assert with_findings(reports) == []  # as before the diagnostic: nothing to report
+    sup.records[PID].watch_looked_at = None
+    backend.below = tmux.IDLE
+    clock.now += supervisor.IDLE_EVERY
+    drain(sup)
+    found = with_findings(reports)
+    assert [f["finding"]["cause"] for f in found] == ["not_waiting"]
+    assert diag_lines(found[0]["finding"]) == []
+
+
+def test_a_named_agent_gets_the_diagnostic(tmp_path: Path) -> None:
+    sup, backend, reports, clock, _ = make(
+        tmp_path, '\n[limits.watch]\ndiagnose_agents = ["review-codex-1", "agent-3"]\n'
+    )
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1 and diag_lines(found[0]["finding"])
+
+
+def test_an_unreadable_tree_and_pane_are_named_and_stop_nothing(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    backend.screen = None
+
+    def broken(*args: Any) -> list[str]:
+        raise OSError("ps")
+
+    backend.process_tree = broken  # an error is said as unreadable, never raised on
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    lines = diag_lines(with_findings(reports)[0]["finding"])
+    assert f"{PID}: diagnostic: process tree: unreadable" in lines
+    assert f"{PID}: diagnostic: pane: unreadable" in lines
+
+
+def test_the_diagnosed_spell_is_kept_and_forgotten_on_a_new_generation(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    rec = sup.records[PID]
+    assert rec.diag_episode == T0 + 120
+    sup.save()
+    saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
+    assert saved[PID]["diag_episode"] == T0 + 120
+    rec.new_generation(2)
+    assert rec.diag_episode is None
+
+
+# maity-review-agy-007's review of #2847: secrets past an argument word's 60th character (P1-1)
+# and secrets tmux wrapped at a detached pane's 80 columns (P1-2), each of which the first
+# version let through in part.
+HEX64 = "0123456789abcdef" * 4
+GH_PASS = "supersecret" + "0123456789abcdefghijklmnopqrst"
+SK_BODY = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd"
+CRED_SECRET = "bB3" * 14 + "x"
+CREDENTIAL = "mty1." + "a" * 22 + "." + CRED_SECRET
+
+
+def wrapped(line: str, width: int = 80) -> list[str]:
+    return [line[i : i + width] for i in range(0, len(line), width)]
+
+
+def test_a_secret_past_the_word_cut_or_the_panes_width_never_reaches_the_hub(
+    world: Any, tmp_path: Path
+) -> None:
+    """Through the real `Tmux.process_tree` and `Tmux.pane_tail`: `ps` prints whole command
+    lines, and tmux gives a wrapped line back whole only with `capture-pane -J`."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    listing = (
+        "4242 1 /usr/local/bin/codex resume\n"
+        f"4300 4242 /usr/bin/psql postgresql://maity:{HEX64}@127.0.0.1:5432/db\n"
+        f"4310 4242 /usr/bin/git clone https://x-access-token:{GH_PASS}@github.com/org/repo.git\n"
+    )
+    lines = [
+        "  the key is".ljust(75) + "sk-ant-api03-" + SK_BODY,  # line 1 ends `sk-an`
+        "  your credential:".ljust(53) + CREDENTIAL,  # line 1 ends right after the id
+        "  ran".ljust(37) + f"https://x-access-token:{GH_PASS}@github.com/o/r",  # no `@` on 1
+    ]
+    assert wrapped(lines[0])[0].endswith("sk-an") and "@" not in wrapped(lines[2])[0]
+    joined_screen = "\n".join(["› Working (40m 12s)", *lines, "> "]) + "\n"
+    wrapped_screen = (
+        "\n".join(
+            ["› Working (40m 12s)", *(part for line in lines for part in wrapped(line)), "> "]
+        )
+        + "\n"
+    )
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        if "capture-pane" in argv:
+            shown = joined_screen if "-J" in argv else wrapped_screen
+        else:
+            shown = listing
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = real.pane_tail
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    diag = diag_lines(found[0]["finding"])
+    sent = json.dumps(reports.sent)
+    secrets = (HEX64, GH_PASS, SK_BODY, CRED_SECRET)
+    parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
+    assert [part for part in parts if part in sent] == []
+    assert "supersecret" not in sent
+    assert f"{PID}: diagnostic tree:   psql postgresql://<secret>@127.0.0.1:5432/db" in diag
+    assert f"{PID}: diagnostic tree:   git clone https://<secret>@github.com/org/repo.git" in diag
+    assert f"{PID}: diagnostic pane:   the key is{' ' * 63}<secret>" in diag
+    assert f"{PID}: diagnostic pane: <line withheld: a credential>" in diag
+    assert f"{PID}: diagnostic pane:   ran{' ' * 32}https://<secret>@github.com/o/r" in diag
+
+
+# maity-review-codex-001's second review of #2847: an opaque value a flag or an assignment marks
+# as secret, quoted with spaces on the pane (P1), or on a line longer than the scrub reads (P2).
+OPAQUE = "Zq8vN3xLp2WmK7rT"
+OPAQUE2 = "Hq7Lw2Vb9Xc4"
+
+
+def test_a_quoted_or_overlong_secret_on_the_pane_never_reaches_the_hub(
+    world: Any, tmp_path: Path
+) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    listing = (
+        "4242 1 /usr/local/bin/codex resume\n"
+        f"4300 4242 /usr/bin/run --token={OPAQUE} {OPAQUE2}\n"
+    )
+    lines = [
+        f'$ mysql --password "{OPAQUE} value {OPAQUE2}" db',
+        f"$ run --token='abc {OPAQUE2}'",
+        f'$ run --api-key "{OPAQUE2}"',
+        'export DB_PASS="' + f"{OPAQUE} " + "long quoted value " * 15 + f'{OPAQUE2}"',
+        f'export DB_PASS="{OPAQUE} ' + "w " * watch.SCRUB_INPUT_MAX + f'{OPAQUE2}"',
+        "y" * 300 + " " + CREDENTIAL,
+        "y " * (watch.SCRUB_INPUT_MAX // 2 + 10) + CREDENTIAL,
+    ]
+    screen = "\n".join(["› Working (40m 12s)", *lines, "> "]) + "\n"
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        shown = screen if "capture-pane" in argv else listing
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = real.pane_tail
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    diag = diag_lines(found[0]["finding"])
+    sent = json.dumps(reports.sent)
+    secrets = (OPAQUE, OPAQUE2, CRED_SECRET)
+    parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
+    assert [part for part in parts if part in sent] == []
+    assert f"{PID}: diagnostic tree:   run --token=<secret> <withheld>" in diag
+    assert f"{PID}: diagnostic pane: $ mysql --password <secret>" in diag
+    assert f"{PID}: diagnostic pane: $ run --token=<secret>" in diag
+    assert f"{PID}: diagnostic pane: $ run --api-key <secret>" in diag
+    assert f"{PID}: diagnostic pane: export DB_PASS=<withheld>" in diag
+    assert diag.count(f"{PID}: diagnostic pane: <line withheld: too long>") == 2
+    assert f"{PID}: diagnostic pane: <line withheld: a credential>" in diag
+
+
+# maity-review-codex-001's third review of #2847 (f1e5669c6): an escaped space or an escaped
+# quote ended the value early and its tail showed. Each tail is opaque, unique to its line.
+TAILS = "Rt5Yu8Io3Pa6 Sd7Fg1Hj4Kl9 Zx2Cv6Bn0Mq3 We4Er8Ty2Ui5 Op1As5Df9Gh3 Jk6Lz0Xc4Vb8".split()
+
+
+def test_an_escaped_or_ansi_quoted_secret_on_the_pane_never_reaches_the_hub(
+    world: Any, tmp_path: Path
+) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    lines = [
+        f"$ mysql --password abc\\ {TAILS[0]}",
+        f'$ mysql --password "ab\\"{TAILS[1]} ef"',
+        f"DB_PASS=ab\\ {TAILS[2]}",
+        f'export TOKEN="x\\"{TAILS[3]} z"',
+        f"$ run --token $'a {TAILS[4]}'",
+        f'$ DB_PASS="{OPAQUE}" psql -h {TAILS[5]}',
+    ]
+    screen = "\n".join(["› Working (40m 12s)", *lines, "> "]) + "\n"
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        shown = screen if "capture-pane" in argv else "4242 1 /usr/local/bin/codex resume\n"
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = real.pane_tail
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    diag = diag_lines(found[0]["finding"])
+    sent = json.dumps(reports.sent)
+    secrets = (OPAQUE, *TAILS)
+    parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
+    assert [part for part in parts if part in sent] == []
+    assert diag.count(f"{PID}: diagnostic pane: $ mysql --password <secret>") == 2
+    assert f"{PID}: diagnostic pane: DB_PASS=<withheld>" in diag
+    assert f"{PID}: diagnostic pane: export TOKEN=<withheld>" in diag
+    assert f"{PID}: diagnostic pane: $ run --token <secret>" in diag
+    assert f"{PID}: diagnostic pane: $ DB_PASS=<withheld>" in diag

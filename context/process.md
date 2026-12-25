@@ -899,6 +899,11 @@ collaborator's workflow run, and the rule to read `.github/` in the diff before 
 "Only code of this repository" means every branch of anyone with push access, agents
 included. After a malicious job the machine is reinstalled; the hook is housekeeping.
 
+(2026-12-25: `hub-postgresql` of a pull request from a branch of this repository goes to the `pg` runners again when
+`HUB_RUNNER_TYPES` names `pg`, on the three machines that also run `main`'s MariaDB jobs (195077ae-4efa-4125-b2f3-1bc926ac17a2). The condition is the head-repository
+check named above, so it is still no protection against a fork; the approval setting stays the boundary, and "only code of this
+repository" now means code of any such branch reaching the machines before it is merged.)
+
 **Reason:** the database jobs are the long ones and the machine has more cores than a hosted
 runner; with the suite in parallel they use all of them. The repository is public, so a
 runner that runs fork code next to the project's credentials is the risk; the dedicated
@@ -1035,6 +1040,10 @@ shared Docker, removes only what is stopped, unused or old, never a running job'
 - Several identical runners: the port 5432 and 3306 collision between two jobs of the same type.
 - A random host port for the service containers: it would need the jobs' connection URLs to follow, a change in the shared
   workflow for the self-hosted case only.
+
+(2026-12-25: `hub-postgresql` of same-repo pull requests may go to the `pg` runners (195077ae-4efa-4125-b2f3-1bc926ac17a2). The `pg` label goes on the machines that
+already carry `maria`, one `pg` runner service per machine for port 5432. Two services on one machine (`pg` and `maria`) share that
+machine's runner user and Docker, so the trade-off above now also covers a pull request's job beside one of `main`.)
 
 
 ## The runner is capped, and it starts with one service
@@ -1256,6 +1265,60 @@ contributors stays.
 - Pull requests from this repository stay on the machine and `main` is brought forward (with `concurrency` or a runner group for `main`): `concurrency` orders within one group
   and does not prioritise across groups, and a second runner group for `main` needs a second runner per job type with ports of its own, the same problem as more runners on one machine.
 - More rented machines: one more concurrent job each, at a cost; reasonable once the measured gain is clear and the pull request queue is the problem.
+
+(2026-12-25: superseded in part by 195077ae-4efa-4125-b2f3-1bc926ac17a2, for `hub-postgresql` of a pull request from a branch of this repository, which goes to the
+`pg` runners when `HUB_RUNNER_TYPES` names `pg`. This entry stays active for `hub-sqlite` and the MariaDB jobs, and for pushes; its reason
+above is kept as it was written. Forks stay hosted.)
+
+
+## hub-postgresql of a pull request from this repository runs on the pg runners; forks stay hosted
+
+**Id:** 195077ae-4efa-4125-b2f3-1bc926ac17a2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-ezw80kc5807v, option A, 2026-12-25; card tsk-c40djr70x07x; the team lead's go for the plan and its answer on where the label goes (the same three machines that take `maria`)
+**Revisit when:** `main`'s `hub-postgresql` queues behind pull requests again, the `pg` label goes on a machine that holds anything besides CI, or the jobs get random host ports
+**Supersedes:** 2f1a3417-3e68-4241-a9b2-c113b7d2b93b in part (`hub-postgresql` of same-repo pull requests)
+**See:** process.md#only-a-push-to-main-goes-to-the-rented-runner-pull-requests-stay-hosted — 2f1a3417-3e68-4241-a9b2-c113b7d2b93b — as of 2026-12-25
+**See:** process.md#the-database-ci-jobs-may-run-on-the-maintainers-machine-a-forks-code-reaches-it-only-through-an-approval — 405c762c-11a2-4a95-a23b-0b2657a7aa8d — as of 2026-12-25
+**See:** process.md#one-runner-service-per-database-job-type-a-label-each-three-workers-per-job — c2713d54-e602-42a3-8636-693ff3fd2c0b — as of 2026-12-25
+
+In `ci.yml`, `hub-postgresql` goes to `[self-hosted, <HUB_RUNNER_LABEL>-pg]` for a push as before (an unset `HUB_RUNNER_TYPES` still
+means all three there), and now also for a `pull_request` whose head repository is this repository
+(`github.event.pull_request.head.repo.full_name == github.repository`), but only when `HUB_RUNNER_TYPES` names `pg`: for pull requests
+the list has no default, so unset or empty keeps them hosted. A pull request from a fork, or one whose head repository is gone, runs
+on `ubuntu-latest`. `hub-sqlite`, `hub-mariadb.yml` and `hub-mariadb-pr.yml` are unchanged. Nothing changes until the owner adds the
+label `maity-hub-pg` to the runners and puts `pg` into `HUB_RUNNER_TYPES` (today it is `maria`). The label goes on the three machines
+that take `maria` today (`gh-runner01`, `maity-srv2-maria`, `maity-vm-maria`), one `pg` runner service per machine because the service
+binds the host port 5432.
+
+**Reason:** on hosted runners a pull request's three `hub-postgresql` shards took 60 to 86 minutes, while the three rented machines sat
+idle between `main`'s runs. Three `pg` runners take three shards at once; the queue that made 2f1a3417 send every pull request to hosted
+runners came from one runner per type and the slow MariaDB job, and that job's pull requests stay hosted. The head-repository check is
+the form `ci.yml` had before 2f1a3417. It is no protection on its own (405c762c): a fork's pull request can change `ci.yml`; the setting
+that requires approval for outside collaborators stays the boundary. No default for `HUB_RUNNER_TYPES` on the pull request side, so a
+repository that never named `pg` does not start sending pull requests to a runner by this change.
+
+**Risks, stated:**
+- The runners are not ephemeral. Any branch of this repository, agents' branches included, can now leave state on the three machines
+  (caches, Docker images, anything the runner user may write that the job-completed hook does not remove), and `main`'s later runs use
+  it: `main`'s `hub-postgresql` and, on these same three machines, `main`'s MariaDB runs (`hub-mariadb`, `hub-mariadb-11-8`). Before,
+  only commits of `main` ran there. The boundary is the one 405c762c and c2713d54 name: this repository's code only, and the machine is
+  reinstalled after a malicious job. Forks never reach the machines through this change.
+- Queue: a pull request's three shards wait for a free `pg` runner, and `main`'s shards (and `main`'s MariaDB runs, which share the
+  machines) can wait behind them, the very cause of 2f1a3417. A new push cancels a pull request's run still queued or running.
+- Port 5432: at most one `pg`-labelled runner service per machine.
+- Cleanup: the runner stops the job's service container at the end, and the hook removes stopped containers, anonymous volumes and the
+  workspace, also for a cancelled shard.
+
+**Rejected alternatives:**
+- Every pull request, forks included, on the `pg` runners: fork code on the machines on every approval, for a gain the same-repo pull
+  requests already bring.
+- `hub-sqlite` of pull requests too: the owner chose `hub-postgresql` only (option A); SQLite is the faster suite.
+- Keeping every pull request hosted (2f1a3417 unchanged): 60 to 86 minutes per pull request with three machines idle.
+- The `'sqlite pg maria'` default for `HUB_RUNNER_TYPES` on the pull request side, as on the push side: an unset list would send pull
+  requests to the machines although nobody named `pg` for them.
 
 
 ## A second rented machine serves the same job type under the same label and its own name
@@ -1836,6 +1899,10 @@ one `pg` runner, where the three legs run one after another (the service keeps t
 or goes to hosted runners is the owner's to decide; `HUB_RUNNER_TYPES` without `pg` is the switch,
 and it needs no commit.
 
+(2026-12-25: with `pg` in `HUB_RUNNER_TYPES`, a same-repo pull request's three legs go to the `pg` runners too (195077ae-4efa-4125-b2f3-1bc926ac17a2), queued with
+`main`'s; the owner puts the label on three machines, so up to three legs run at once. `HUB_RUNNER_TYPES` without `pg` stays the switch,
+for pull requests and pushes alike.)
+
 **Rejected alternatives:**
 - Speeding up the slowest tests first (plan B): making all 50 free would save 2 to 3 minutes of wall
   time.
@@ -1955,6 +2022,12 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 - Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
   still be unwritten.
 
+(2026-12-25: this workflow's checkouts are unchanged and still only commits of `main`, but "code from outside main reaching the
+runner" no longer holds for the machines as a whole: the three machines that run these suites also carry the `pg` label, and
+`ci.yml` sends `hub-postgresql` of a pull request from a branch of this repository there when `HUB_RUNNER_TYPES` names `pg`
+(195077ae-4efa-4125-b2f3-1bc926ac17a2). What such a job leaves on the machine (caches, Docker images) these suites may find. A fork's code still never reaches
+them.)
+
 ## A pull request that changes migrations, locks or race tests also gets the MariaDB suites, hosted and advisory
 
 **Id:** 273d7464-1bcc-42f3-ae9d-435ffa21d002
@@ -2030,6 +2103,12 @@ known yet.
 GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
 may miss the run. The lead accepted that limit (2026-11-30); it rests on the documentation and has not been seen here
 yet, so it stays named as unverified.
+
+(2026-12-25: this run stays hosted, but the reason "keeps a pull request's code off the rented runners (only what runs on main goes
+there)" no longer holds for the machines: `hub-postgresql` of a pull request from a branch of this repository goes to the `pg`
+runners when `HUB_RUNNER_TYPES` names `pg`, and the `pg` label goes on the three machines that run `main`'s MariaDB suites
+(195077ae-4efa-4125-b2f3-1bc926ac17a2). The "Revisit when" condition "rented runners take pull requests again" is met once the owner turns that on; the team lead
+weighed it on 2026-12-25 and kept this run as it is, with this note. A fork's code still never reaches the machines.)
 
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
