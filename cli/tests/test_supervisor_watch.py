@@ -5,6 +5,7 @@ pane, resting agents, and the finding on the report."""
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -1697,6 +1698,7 @@ def test_a_read_that_started_before_the_request_leaves_it_standing(world: Any) -
 
 # --- the diagnostic (cli/context/runner.md, "The watch reports a diagnostic") -----------------
 
+# A screen with a secret on it: the diagnostic never reads the screen, so none of it may show.
 SECRET_SCREEN = "› Working (40m 12s)\nexport GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n> "
 
 
@@ -1731,11 +1733,16 @@ def test_a_process_below_while_the_hub_says_not_listening_sends_one_diagnostic(
         "in a row, 0 restart(s) this generation, below working, quiet for 15 min"
     )
     assert lines[2].startswith(f"{PID}: diagnostic: activity: interactive, no activity file")
-    assert f"{PID}: diagnostic tree: stub" in lines
-    assert f"{PID}: diagnostic tree:   sleep 600" in lines
-    assert f"{PID}: diagnostic pane: ? Working (40m 12s)" in lines
-    assert f"{PID}: diagnostic pane: export GH_TOKEN=<secret>" in lines
-    assert "ghp_" not in json.dumps(body)
+    assert lines[3:] == [
+        f"{PID}: diagnostic: process tree, 2 lines:",
+        f"{PID}: diagnostic tree: stub (pid 4242, running for 41 min)",
+        f"{PID}: diagnostic tree:   sleep (pid 4300, running for 10 min)",
+    ]
+    # The runner's own facts only: no argument (not even a scrubbed one), no screen line.
+    sent_text = json.dumps(body)
+    for absent in ("ghp_", "<secret>", "token", "600)", "Working", "GH_TOKEN"):
+        assert absent not in sent_text
+    assert not any("pane" in line for line in lines)
     sent = len(reports.sent)
     for _ in range(3):  # the same spell, looked at again: no second diagnostic, no report
         clock.now += supervisor.IDLE_EVERY
@@ -1754,7 +1761,8 @@ def test_not_waiting_carries_the_diagnostic_on_its_finding_once(world: Any) -> N
     lines = diag_lines(found[0]["finding"])
     assert lines[0].startswith(f"{PID}: diagnostic: not listening since ")
     assert lines[0].endswith(", nothing runs below the harness")
-    assert any(line.startswith(f"{PID}: diagnostic pane: ") for line in lines)
+    assert f"{PID}: diagnostic tree: stub (pid 4242, running for 41 min)" in lines
+    assert not any("pane" in line or ">" in line for line in lines)  # the screen is "> "
     clock.now += supervisor.IDLE_EVERY
     drain(sup)
     assert len(with_findings(reports)) == 1
@@ -1817,11 +1825,39 @@ def test_a_named_agent_gets_the_diagnostic(tmp_path: Path) -> None:
     assert len(found) == 1 and diag_lines(found[0]["finding"])
 
 
-def test_an_unreadable_tree_and_pane_are_named_and_stop_nothing(world: Any) -> None:
+def test_a_token_in_a_command_line_never_reaches_the_finding(world: Any, tmp_path: Path) -> None:
+    """Through the real `Tmux.process_tree`, reading what `ps` prints: a command line that
+    carries a token-looking argument shows as its program's base name alone."""
     sup, backend, reports, clock, _ = world
     running(sup, clock, joined_then_quiet())
     backend.below = tmux.WORKING
-    backend.screen = None
+    listing = (
+        "4242 1 2460 /usr/local/bin/gh --auth ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n"
+        "4300 4242 600 /usr/bin/sleep 600\n"
+    )
+
+    def ps(argv: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 0, listing, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=ps)
+    backend.process_tree = real.process_tree
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    lines = diag_lines(with_findings(reports)[0]["finding"])
+    assert lines[3:] == [
+        f"{PID}: diagnostic: process tree, 2 lines:",
+        f"{PID}: diagnostic tree: gh (pid 4242, running for 41 min)",
+        f"{PID}: diagnostic tree:   sleep (pid 4300, running for 10 min)",
+    ]
+    joined = "\n".join(lines)
+    for absent in ("--auth", "<secret>", "ghp_", "/usr/", "pane"):
+        assert absent not in joined
+
+
+def test_an_unreadable_tree_is_named_and_stops_nothing(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
 
     def broken(*args: Any) -> list[str]:
         raise OSError("ps")
@@ -1830,8 +1866,8 @@ def test_an_unreadable_tree_and_pane_are_named_and_stop_nothing(world: Any) -> N
     clock.now = QUIET_PAST_GRACE
     drain(sup)
     lines = diag_lines(with_findings(reports)[0]["finding"])
-    assert f"{PID}: diagnostic: process tree: unreadable" in lines
-    assert f"{PID}: diagnostic: pane: unreadable" in lines
+    assert lines[-1] == f"{PID}: diagnostic: process tree: unreadable"
+    assert backend.terminated == []
 
 
 def test_the_diagnosed_spell_is_kept_and_forgotten_on_a_new_generation(world: Any) -> None:

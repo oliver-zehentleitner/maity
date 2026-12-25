@@ -118,13 +118,14 @@ class FakeTmux:
         shown = {line.strip() for line in self.screen.splitlines()}
         return frozenset(line for line in lines if line.strip() in shown)
 
-    def process_tree(
-        self, session: tmux.Session, most: int, words: int, width: int
-    ) -> list[str] | None:  # fmt: skip
-        return None if self.below is None else ["stub", "  sleep 600"]
-
-    def pane_tail(self, name: str, most: int) -> list[str] | None:
-        return None if self.screen is None else self.screen.splitlines()[-most:]
+    def process_tree(self, session: tmux.Session, most: int) -> list[str] | None:
+        if self.below is None:
+            return None
+        listing = (
+            f"{session.pid} 1 2460 stub --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n"
+            f"4300 {session.pid} 600 /usr/bin/sleep 600\n"
+        )
+        return tmux.tree(listing, session.pid or 0, most)
 
     def type_text(self, name: str, text: str) -> None:
         self.typed.append((name, text))
