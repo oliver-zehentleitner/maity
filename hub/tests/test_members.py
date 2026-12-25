@@ -448,6 +448,8 @@ def test_profiles_belong_to_their_human(
         "public_note_confirmed_by",
         "public_note_updated_at",
         "public_note_visible",
+        "public_note_pending",  # the text that waits for the owner's go, and the switch (§6.3)
+        "public_note_changes",
         "memberships",
         "created_at",
         "deleted_at",  # null until its owner deletes it (§6.3)

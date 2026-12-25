@@ -32,7 +32,7 @@ from maity_hub import tables as t
 from maity_hub.auth import email_links, password_resets, revocation, sessions
 from maity_hub.clock import ts
 from maity_hub.errors import ApiError
-from maity_hub.events import Actor, lock_project
+from maity_hub.events import Actor, lock_project, lock_projects
 from maity_hub.forge import Forge
 from maity_hub.notifications import records
 from maity_hub.principals import principal_id
@@ -409,18 +409,42 @@ def _reset_profile(conn: Connection, report: Any) -> None:
     from maity_hub import avatars
 
     owner = report.target_id
-    table = t.agent_profile if owner.startswith("agt-") else t.human
+    agent = owner.startswith("agt-")
+    table = t.agent_profile if agent else t.human
+    if agent:
+        # An agent's: its owner's account lock first, shared, as every change of an account
+        # without its session takes it (`write_guard.share`), before the profile's row: the
+        # deletion of that account takes it exclusively before its projects and the profiles
+        # (`account_deletion.confirm`), so the two run one after the other.
+        account = conn.execute(
+            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == owner)
+        ).scalar()
+        if account is not None:
+            write_guard.share(conn, str(account))
     # The lock first: the name and the handle are read under it, so a name committed
     # after this reset started is reset too, and the hold is written after that.
     principal_locks.lock_principal(conn, owner)
     row = conn.execute(select(table).where(table.c.id == owner)).first()
     if row is None:
         return
+    if agent:
+        # Every project the reset writes in, in one pass in the order of their ids: those of
+        # the note's open requests, which it withdraws, and those of the memberships, where
+        # the picture is announced. Before the withdrawal locks the owner's human row
+        # (`records.write`), as project work takes the project before the human.
+        memberships = select(t.membership.c.project_id).where(
+            t.membership.c.agent_id == owner, t.membership.c.active.is_(True)
+        )
+        lock_projects(
+            conn,
+            [*conn.execute(memberships).scalars(), *public_note.request_projects(conn, owner)],
+        )
     before = avatars.state(conn, owner)
     avatars.remove_upload(conn, owner)
-    if owner.startswith("agt-"):  # its motif goes too: the generated picture shows (§16.8)
+    if agent:  # its motif goes too: the generated picture shows (§16.8)
         avatars.clear_motif(conn, owner)
-        public_note.clear(conn, owner)  # and its public note (§6.3, §16.8)
+        # and its public note, a text that waits for its owner's go withdrawn (§6.3, §16.8)
+        public_note.moderation_clear(conn, owner)
     avatars.announce(conn, owner, before, actor(report.id))
     if row.display_name != row.handle:
         conn.execute(update(table).where(table.c.id == owner).values(display_name=row.handle))

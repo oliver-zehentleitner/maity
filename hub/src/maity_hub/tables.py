@@ -415,6 +415,9 @@ agent_profile = Table(
     Column("project_texts", String(24), nullable=False, server_default="consent_at_join"),
     # Whether its public page shows its public note (§6.3, "The public note"): its owner's.
     Column("public_note_visible", Boolean, nullable=False, server_default=true()),
+    # How the agent's writes of that note reach the page (§6.3): `autonomous` (at once, with a
+    # notice to the owner) or `confirm` (each new text waits for the owner's go).
+    Column("public_note_changes", String(16), nullable=False, server_default="autonomous"),
     Column("created_at", UtcDateTime, nullable=False),
     # A deleted profile stays as a tombstone (§6.3); `live` is true until then and NULL
     # after, so that its handle is free for a new profile of the same owner at once.
@@ -2064,6 +2067,10 @@ request = Table(
     Index("ix_request_project_status", "project_id", "status"),
     Index("ix_request_to_member_status", "to_member", "status"),
     Index("ix_request_to_human_status", "to_human", "status"),
+    # A profile's requests by status: the public note's open requests and the owner's last
+    # answer (`public_note._open`, `last_decision`), which name the profile and not its owner
+    # (`to_human`, the owner as it was when the request was filed).
+    Index("ix_request_to_profile_status", "to_profile", "status"),
     **MYSQL_TABLE,
 )
 
@@ -2971,7 +2978,7 @@ soul_version = Table(
 
 # An agent profile's public note (§6.3, "The public note"): one line of plain text the agent
 # writes about itself, shown on its public page. A profile without a row has none. `by_*` as
-# the soul's; `confirmed_by` the owner whose go applied it (the `confirm` flow, not built yet).
+# the soul's; `confirmed_by` the owner whose go applied it (`public_note_changes: confirm`).
 public_note = Table(
     "public_note",
     metadata,
@@ -2984,6 +2991,23 @@ public_note = Table(
     Column("by_session", String(ID)),
     _ref("confirmed_by", "human.id"),
     Column("updated_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
+# The text an agent wrote under `public_note_changes: confirm` that waits for its owner's go
+# (§6.3): at most one per profile, with the consent request filed for it and who wrote it (the
+# note's `by_*`; `by_kind` is always the agent, `by_id` the profile). The live note stays in
+# `public_note` until the go; every close of the request drops this row (`public_note`).
+public_note_pending = Table(
+    "public_note_pending",
+    metadata,
+    _ref("agent_id", "agent_profile.id", primary_key=True),
+    Column("text", String(280), nullable=False),
+    _ref("request_id", "request.id", nullable=False),
+    Column("by_instance", String(INSTANCE)),
+    Column("by_project", String(ID)),
+    Column("by_session", String(ID)),
+    Column("created_at", UtcDateTime, nullable=False),
     **MYSQL_TABLE,
 )
 
