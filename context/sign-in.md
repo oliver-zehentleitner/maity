@@ -763,7 +763,7 @@ since loading the page again is no sign-in attempt.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 4 and 9 of the part 2 proposal, card tsk-wycwxdrk1y0q; point 9 offered as two parts, both taken); contract in `docs/api.md` §2.1, §2.11.1, §2.11.2, §2.11.3 and §2.11.6
+**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 4 and 9 of the part 2 proposal, card tsk-wycwxdrk1y0q; point 9 offered as two parts, both taken); for the clause that turning the provider on again restores no link, lead ruling, seq 329079, 2026-12-25; contract in `docs/api.md` §2.1, §2.11.1, §2.11.2, §2.11.3 and §2.11.6
 **Revisit when:** the sign-up page gains steps that need more than 10 minutes; a provider's switch keeps drafts across an off and on
 **See:** sign-in.md#github-and-gitlab-are-a-linked-alternative-to-mail-and-password-a-new-human-may-start-with-a-provider-alone-in-an-account-that-stays-limited-until-the-hubs-mail-is-confirmed — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-25
 
@@ -777,9 +777,9 @@ since loading the page again is no sign-in attempt.
   without the link, and the human links the identity later. Turning the
   provider on again before the completion does not restore the link;
   the completion links only an identity the pending registration still
-  carries. This clarifies the owner's decision (a review of the
-  contract pull request asked how a re-enable applies); it is not a
-  separate ruling.
+  carries. That clause is the lead's ruling (seq 329079, 2026-12-25),
+  given after a review of the contract pull request asked how a
+  re-enable applies; the human links the identity later under §2.11.5.
 
 **Reason:** a draft should not outlive the visit that made it; 10
 minutes leave room to fill in four fields, and a human who runs out

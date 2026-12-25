@@ -5166,7 +5166,8 @@ not restored, and the human links it under §2.11.5. Turning a provider
 off stops new ways in and keeps what exists, and a completion that
 linked would add one. (Drafts and their handling here: decided
 2026-12-25, req-rn5403w6k9na; that turning the provider on again
-restores no link clarifies that decision. Built with part 2a.) In `GET
+restores no link: the lead's ruling, seq 329079, 2026-12-25. Built with
+part 2a.) In `GET
 /admin/settings/sign-in` the field reads:
 
 ```json
@@ -5445,8 +5446,9 @@ lower case when that fits the syntax of §2.7.4 and none of its fixed
 reservations (§16.11's first segments and product words, five
 characters or fewer, the operator's instance-token names of §11.4);
 otherwise it is `null`, and the field starts empty. The suggestion looks
-at no account, organisation or alias. A taken handle is the `POST`'s
-field error, as at §2.7.4's completion; nothing is numbered or
+at no account, organisation or alias. Under `open` a taken handle is
+the `POST`'s field error, as at §2.7.4's completion; under `allowlist`
+and `closed` it is the completion's answer (below). Nothing is numbered or
 appended, so the hub never offers a free variant such as `ada-2`, which
 would need a lookup at every page view and offer a name the human did
 not choose. Lower case only in the suggestion: both providers compare
@@ -5530,7 +5532,9 @@ is `not_found`. What follows depends on the mode (§2.7):
   pending registration still carries it: turning the provider off
   strips the identity from its pending registrations at once (§2.11.1),
   and turning it on again before the completion does not restore the
-  link, so that completion makes the account without one. An identity
+  link (the lead's ruling, seq 329079, 2026-12-25), so that completion
+  makes the account without one; the human links it later under
+  §2.11.5. An identity
   linked to another account in the meantime makes the completion the
   loser of §2.7.1's claim ("This link can no longer be used"). The
   session the completion starts is `method: register`, as in §2.7.1.
@@ -5959,7 +5963,8 @@ stands in the section that it changes:
    bucket of its own (§2.11.7).
 4. Turning a provider off voids its drafts and strips the identity from
    its pending registrations, which then complete without the link, also
-   when the provider is on again by then (§2.11.1, §2.11.3); a new
+   when the provider is on again by then (that clause: the lead's ruling,
+   seq 329079, 2026-12-25; §2.11.1, §2.11.3); a new
    `start` voids the browser's draft (§2.11.2).
 5. The handle suggestion: the login name in lower case when it fits
    §2.7.4's syntax and fixed reservations, else `null`; no lookups
