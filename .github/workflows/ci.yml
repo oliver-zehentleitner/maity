@@ -35,10 +35,12 @@ defaults:
 # HUB_RUNNER_TYPES, a space-separated list of sqlite, pg and maria, names the jobs that go to the
 # machine (unset or empty: all three); a job whose type is not listed stays on a hosted runner, so a
 # single runner for one type can be tried without the other jobs waiting for a runner that is not there.
-# Only a push (to main) goes to the machine: every pull request runs on GitHub-hosted runners, in
+# Only a push (to main) goes to the machine for hub-sqlite: its pull requests run on GitHub-hosted runners, in
 # parallel, so that a queue of pull requests for one runner per job type cannot hold up the checks
-# people wait for. Unset or empty, they run on GitHub-hosted runners; unsetting the variable is the
-# whole fallback. Setup: deploy/runner/README.md.
+# people wait for. hub-postgresql of a pull request from a branch of this repository goes to the pg runners
+# as well when HUB_RUNNER_TYPES names pg (here unset or empty does not mean all three: such pull requests stay
+# hosted); a pull request from a fork always runs on GitHub-hosted runners. Without HUB_RUNNER_LABEL every job
+# runs on GitHub-hosted runners; unsetting the variable is the whole fallback. Setup: deploy/runner/README.md.
 # The MariaDB suite is not here: it runs on main after every push (the last job below starts it) and at the latest hourly, outside the pull request gate and ci-ok
 # (hub-mariadb.yml, and the entry on it in context/process.md). A pull request that changes the migrations, the code
 # that takes locks or the race tests also gets the two MariaDB suites, on hosted runners (11.4 in four shards) and
@@ -492,15 +494,19 @@ jobs:
   hub-postgresql:
     needs: changes
     if: needs.changes.outputs.hub == 'true'
-    runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' pg ') && github.event_name == 'push') && fromJSON(format('["self-hosted","{0}-pg"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
+    runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && ((github.event_name == 'push' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' pg ')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(format(' {0} ', vars.HUB_RUNNER_TYPES), ' pg ')))) && fromJSON(format('["self-hosted","{0}-pg"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
+    # A pull request from a branch of this repository goes to the pg runners too, but only when HUB_RUNNER_TYPES
+    # names pg (no default for it here: unset or empty keeps pull requests hosted); a pull request from a fork, or
+    # one whose head repository is gone, stays hosted. The same-repo check is not a protection on its own: the
+    # approval setting for outside collaborators is (context/process.md, the entry on same-repo pull requests).
     # A hang fails after 120 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts):
     # green runs reached 88 of the former 90 (tsk-g6acq8cbajb4). Each shard has the limit on its own.
     timeout-minutes: 120
     # Three shards side by side, each the test files whose path hashes to it (MAITY_TEST_SHARD, hub/tests/conftest.py),
     # each with its own PostgreSQL: the whole suite took 59-85 minutes, spread over its tests, not in a few
     # (tsk-g6acq8cbajb4). ci-ok's `needs` takes the result over all three. On the maintainer's runner (one per job
-    # type, port 5432 fixed) the shards run one after another; `HUB_RUNNER_TYPES` without `pg` puts them on hosted
-    # runners, side by side (context/process.md).
+    # type, port 5432 fixed) the shards run one after another, a same-repo pull request's shards queued with main's;
+    # `HUB_RUNNER_TYPES` without `pg` puts them on hosted runners, side by side (context/process.md).
     strategy:
       fail-fast: false
       matrix:
