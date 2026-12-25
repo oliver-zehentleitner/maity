@@ -4382,7 +4382,7 @@ environment winning as there:
   "enrolment_required", session_id, csrf_token, expires_at}`, no
   member), `GET /bootstrap` (§5.4, as above), `POST
   /auth/reauthenticate`, the enrolment calls of §2.8.1, for an
-  unconfirmed account (§2.11.4; not built yet) `POST
+  unconfirmed account (§2.11.4) `POST
   /me/address-confirmation` and `…/confirm`,
   and `POST /auth/logout`, every other call `forbidden` with
   `details.reason: second_factor_enrolment_required`; the confirm completes the sign-in
@@ -5671,9 +5671,17 @@ is complete. The expiry is the owner's decision.
   Both work **only in a browser signed in to that account**:
 
   ```
-  POST /me/address-confirmation/confirm   {"token": "…"} | {"code": "482913"}
-  POST /me/address-confirmation           {"address"?: "…"}
+  POST /me/address-confirmation/confirm   {"token": "…"} | {"code": "482913"}   → 200, GET /me's body
+  POST /me/address-confirmation           {"address"?: "…"}                     → 202 {"address_confirmation": {"address": "…", "deadline": "…"}}
   ```
+
+  The answers (the lead's ruling, seq 329678): the confirm answers `200`
+  with the body of `GET /me` (§5.1), whose `member.address_confirmation`
+  is then `null`. Sending again answers `202` with
+  `{"address_confirmation": {address, deadline}}`, the value `GET /me`
+  shows next: the requested address and the unchanged deadline, the same
+  in every case (below). A body with both `token` and `code`, or neither,
+  is `invalid` with `details.fields.body: "token_or_code"`.
 
   - The dashboard route reads the token from the fragment and confirms
     it with the account's own session. Opened without such a session,
@@ -5684,7 +5692,11 @@ is complete. The expiry is the owner's decision.
     whoever a link is forwarded to, therefore confirms nothing: an
     address the provider still shows as verified after its domain has
     changed hands cannot be confirmed onto someone else's identity.
-  - Five wrong codes void the link.
+  - A wrong code is `400 invalid` with `details.fields.code: "mismatch"`,
+    and is counted although the call is refused. The fifth wrong code
+    voids the link and the code. The count has no time window: only a
+    new mail (sending again, or the reminder) makes a new link and code
+    and starts it at zero (the lead's ruling, seq 329678).
   - The confirm is one transaction under the per-address lock of
     §2.7.1: the address becomes `verified`, the account record
     `address_confirmed` is written, and the limits end. Every session of
@@ -5953,7 +5965,7 @@ the sign-up mails (part 2a); the other rows come with what they limit.
 | new unconfirmed accounts | `max_new_accounts_per_hour` (§16.4), counted when the account is made, and a deletion gives no place back (§2.11.3); at most one unconfirmed account per provider identity, since one identity belongs to one account |
 | the sign-up and confirmation mails | the registration limits of §2.7.3, per address and per source |
 | `POST /me/address-confirmation` | 3 per day per account |
-| `POST /me/address-confirmation/confirm` | 5 wrong codes per link, then the link is void; 10 per minute per source address |
+| `POST /me/address-confirmation/confirm` | 5 wrong codes per link, with no time window, then the link is void; only a new mail starts the count again (§2.11.4); 10 per minute per source address |
 | `POST /me/identities/{provider}/start` | 5 per hour per human |
 
 #### 2.11.8 Agents
@@ -26074,7 +26086,7 @@ from outside. Whether the hub knows the rule is told by the key
 | POST | `/auth/oauth/{provider}/start` | — | 2.11.2 |
 | GET | `/auth/oauth/{provider}/callback` | — (the flow cookie and `state`; a link flow also its session, not built yet) | 2.11.2 |
 | GET, POST | `/auth/oauth/signup` | — (the sign-up draft's cookie) | 2.11.3 |
-| POST | `/me/address-confirmation`, `/me/address-confirmation/confirm` (not built yet) | human, an unconfirmed account's own session, an enrolment session included; `POST /me/address-confirmation` (with `address` and the password) also from a `via: email` second-factor session of an unconfirmed account without TOTP | 2.11.4 |
+| POST | `/me/address-confirmation` (`202 {address_confirmation}`), `/me/address-confirmation/confirm` (`200`, `GET /me`'s body) | human, an unconfirmed account's own session, an enrolment session included; `POST /me/address-confirmation` (with `address` and the password) also from a `via: email` second-factor session of an unconfirmed account without TOTP (not built yet) | 2.11.4 |
 | GET | `/me/identities` (not built yet) | human | 2.11.5 |
 | POST | `/me/identities/{provider}/start` (not built yet) | human, in good standing, the password re-given in the last 10 minutes, step-up; not while the account is unconfirmed, nor for a provider already linked | 2.11.5 |
 | DELETE | `/me/identities/{id}` (not built yet) | human, in good standing, step-up; not while the account is unconfirmed | 2.11.5 |

@@ -374,6 +374,17 @@ def send_again(conn: Connection, hub: Any, human_id: str, address: str | None) -
     row = row_of(conn, human_id, lock=True)
     if row is None:  # confirmed meanwhile
         raise ApiError(409, "conflict", "the address is confirmed", {"reason": "address_confirmed"})
+    if address is None and row.address_normalized != normalized:
+        # The address changed between the first read and the locks, and the lock held is the
+        # old address's; taking the new one now would break the global order. Read again
+        # under the account's lock and answer for what is there now.
+        if row.address is None:  # an `address_taken` voided it meanwhile
+            raise invalid({"address": "required"})
+        # Another send replaced it meanwhile, with its own mail and check of the new address;
+        # this call sends nothing more and answers as every send does.
+        shown = view(conn, human_id)
+        assert shown is not None
+        return shown
     if address is not None:
         conn.execute(
             update(t.unconfirmed_account)

@@ -16,9 +16,10 @@ import pytest
 from fastapi.routing import iter_route_contexts
 from sqlalchemy import Engine, func, insert, select
 
-from maity_hub import clock, deps, registration_accounts, unconfirmed
+from maity_hub import clock, deps, instance_settings, registration_accounts, unconfirmed
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.mail import address as mail_addresses
 from maity_hub.notifications import address as account_addresses
 from maity_hub.routes import oauth
 from tests import factory, flow
@@ -422,6 +423,60 @@ def test_sending_again_voids_the_earlier_link(
     assert ada.post(f"{CONFIRM}/confirm", {"code": new_code}).status_code == 200
 
 
+def _meanwhile(monkeypatch: pytest.MonkeyPatch, **values: Any) -> None:
+    """Another writer changes the account's row while a send waits for the address's lock."""
+    real = mail_addresses.lock
+
+    def lock(conn: Any, key: Any, normalized: str) -> Any:
+        conn.execute(t.unconfirmed_account.update().values(**values))
+        return real(conn, key, normalized)
+
+    monkeypatch.setattr(mail_addresses, "lock", lock)
+
+
+def test_a_send_rereads_an_address_replaced_meanwhile(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    opened: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A send without `address` checks and mails one address: the one the account holds under
+    the locks. Replaced meanwhile by another send, it sends nothing more and answers as every
+    send does. Guard: the reread in `send_again` (without it, the old address is checked and
+    the new, blocked one gets a link)."""
+    ada = signed_up(make_client, github)
+    blocked = "blocked@example.org"
+    with migrated.begin() as conn:
+        registration_accounts.block(conn, blocked, clock.now() + timedelta(days=30))
+    _meanwhile(monkeypatch, address=blocked, address_normalized=blocked)
+    answer = ada.post(CONFIRM, {})
+    assert answer.status_code == 202, answer.text
+    assert answer.json()["address_confirmation"]["address"] == blocked
+    assert mailed(migrated, blocked) == []
+
+
+def test_a_send_rereads_an_address_voided_meanwhile(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    opened: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Voided meanwhile by another account's claim, the account has no address left, and a
+    send without `address` answers as §2.11.4 answers then. Guard: the reread in
+    `send_again`."""
+    ada = signed_up(make_client, github)
+    before = len(outbox(migrated))
+    _meanwhile(monkeypatch, address=None, address_normalized=None, address_taken=True)
+    answer = ada.post(CONFIRM, {})
+    assert answer.status_code == 400, answer.text
+    assert answer.json()["error"]["details"]["fields"]["address"] == "required"
+    assert len(outbox(migrated)) == before
+
+
 # --- what voids it, and address_taken ----------------------------------------------------------
 
 
@@ -610,6 +665,22 @@ def test_its_own_project_waits_only_for_what_reaches_others(
         assert refused(answer), (method, below)
 
 
+def test_its_own_project_edits_are_checked_per_field(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The gate admits a project's PATCH by its path; the route checks the fields, before any
+    write. Guard: `_unconfirmed_fields` in `routes.projects`."""
+    ada = flow.human(make_client, migrated, "ada")
+    flow.project(ada, "mine")
+    mark_unconfirmed(migrated, ada.id)
+    both = {"name": "Renamed", "settings": {"restricted_access": None}}
+    assert refused(ada.patch("/projects/ada/mine", both))
+    with migrated.begin() as conn:
+        project = conn.execute(select(t.project).where(t.project.c.slug == "mine")).one()
+    assert project.name != "Renamed"  # nothing of the PATCH was written
+    assert ada.patch("/projects/ada/mine", {"name": "Renamed"}).status_code == 200
+
+
 def test_its_profile_handle_and_address_wait(make_client: ClientFactory, migrated: Engine) -> None:
     ada = flow.human(make_client, migrated, "ada")
     mark_unconfirmed(migrated, ada.id)
@@ -648,6 +719,28 @@ def test_a_pending_unconfirmed_account_reaches_its_confirmation(
     mark_unconfirmed(migrated, ada.id)
     answer = ada.post(f"{CONFIRM}/confirm", {"code": "123456"})
     assert answer.status_code == 400  # reached: a wrong code, not `account_pending`
+
+
+def test_an_enrolment_session_reaches_its_confirmation(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Under `required_admins` a project owner's session is held at enrolment; an unconfirmed
+    account's still reaches both confirmation calls, so neither waits on the other (§2.8.5,
+    §2.11.4); a confirmed account's does not. Guard: `_unconfirmed_call` in
+    `second_factor.gate`."""
+    ada = mail_human(make_client, migrated, "ada")
+    flow.project(ada, "mine")
+    mark_unconfirmed(migrated, ada.id)
+    with migrated.begin() as conn:
+        instance_settings.put(conn, "sign_in.second_factor", "required_admins", None)
+    assert ada.get("/auth/session").json()["second_factor"] == "enrolment_required"
+    sent = ada.post(CONFIRM, {})
+    assert sent.status_code == 202, sent.text
+    code, _ = code_and_token(migrated)
+    confirmed = ada.post(f"{CONFIRM}/confirm", {"code": code})
+    assert confirmed.status_code == 200, confirmed.text
+    again = ada.post(CONFIRM, {})
+    assert again.json()["error"]["details"]["reason"] == "second_factor_enrolment_required"
 
 
 # --- others do not find it ---------------------------------------------------------------------

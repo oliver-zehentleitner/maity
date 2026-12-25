@@ -13,7 +13,12 @@
   address, 3 times a day, with the same answer for every address, and `POST
   /me/address-confirmation/confirm` confirms by token or code from the account's own session,
   five wrong codes voiding them. Every write that verifies the address on another account voids
-  it in its transaction (`address_taken`, the address then `null` in `GET /me`).
+  it in its transaction (`address_taken`, the address then `null` in `GET /me`). The
+  confirmation calls answer `202 {address_confirmation}` and `GET /me`'s body, a wrong code
+  `400` `mismatch`, as docs/api.md §2.11.4 now writes (lead ruling, seq 329678); they are
+  reached from an unconfirmed account's enrolment session too, a send without an address
+  checks and mails the address the account holds under the locks, and an unconfirmed
+  account's project edits are checked per field.
 
 ### Changed
 

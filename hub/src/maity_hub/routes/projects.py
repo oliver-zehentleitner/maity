@@ -1371,6 +1371,7 @@ def patch_project(
         mine = orgs.lock_for(conn, mine, orgs_first="slug" in given, relock=lock_project)
         _refuse_for_agents(mine, body, given)
         _authorise_patch(mine, body, given)
+        _unconfirmed_fields(conn, caller, body)
         if given & PUBLIC_FIELDS:
             _namespace_owner_only(conn, mine)
         project = mine.project
@@ -1936,6 +1937,19 @@ def _refuse_against_a_hold(
         or any(h.action in ("remove", "suspend") for h in holds)
     ):
         raise moderation.held()
+
+
+# The settings of a project's PATCH that wait for an unconfirmed account (§2.11.4): those on
+# §2.8.4's list. The other fields of the same PATCH stay open to it in its own projects.
+UNCONFIRMED_WAITS = frozenset({"restricted_access"})
+
+
+def _unconfirmed_fields(conn: Connection, caller: Any, body: Any) -> None:
+    """An unconfirmed account's project edits are checked per field (§2.11.4), before any
+    write: the gate before the route admits the call by its path alone."""
+    named = body.settings.model_fields_set if body.settings is not None else set()
+    if named & UNCONFIRMED_WAITS and unconfirmed.is_unconfirmed(conn, caller.human_id):
+        raise unconfirmed.refusal()
 
 
 def _refuse_for_agents(mine: Membership, body: Any, given: set[str]) -> None:
