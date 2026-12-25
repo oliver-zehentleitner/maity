@@ -121,10 +121,11 @@ class Watch:
     join_within_minutes: int = 10  # 1 to 120
     auto_restarts: int = 1  # 0 to 3
     retry_window_minutes: int = 120  # 10 to 1440
-    # A diagnostic in the finding's log of a quiet interactive session: its process tree, the
-    # last lines of its pane (scrubbed), its activity and the watch's counts, once per quiet
-    # spell (cli/context/runner.md). Off: none. `diagnose_agents` names the agents' handles it
-    # is for; empty: every placement of this runner.
+    # A diagnostic in the finding's log of a quiet interactive session: its process tree by
+    # program names, pids and run times (no argument, no screen line), its activity and the
+    # watch's counts, once per quiet spell (cli/context/runner.md). Off: none.
+    # `diagnose_agents` names the agents' handles it is for; empty: every placement of this
+    # runner.
     diagnose: bool = True
     diagnose_agents: tuple[str, ...] = ()
 

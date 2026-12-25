@@ -1854,6 +1854,49 @@ def test_a_token_in_a_command_line_never_reaches_the_finding(world: Any, tmp_pat
         assert absent not in joined
 
 
+# An opaque secret: no prefix, no header, no assignment, nothing a scrub or the credential
+# check can recognize (maity-review-codex-001's review of #2847 at 6c02628d).
+OPAQUE = "Zq8vN3xLp2WmK7rT"
+
+
+def test_an_opaque_secret_in_an_argument_or_alone_on_the_screen_never_leaves(
+    world: Any, tmp_path: Path
+) -> None:
+    """Both paths the first version read from, with a value only leaving it out can keep out: a
+    positional argument of a child process (read through the real `Tmux.process_tree`) and the
+    pane showing the value alone on a line (whatever reads the pane gets it)."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    backend.screen = f"› Working (40m 12s)\n{OPAQUE}\n> "
+    listing = (
+        "4242 1 2460 /usr/local/bin/stub run\n"
+        f"4300 4242 600 /usr/bin/mysql --user=root {OPAQUE} db\n"
+    )
+
+    def ps(argv: Any) -> subprocess.CompletedProcess[str]:
+        shown = backend.screen if "capture-pane" in argv else listing
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=ps)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = lambda name, most: backend.screen.splitlines()[-most:]
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    lines = diag_lines(found[0]["finding"])
+    assert [line for line in lines if OPAQUE in line] == []  # neither path's line went out
+    sent = json.dumps(reports.sent)
+    for absent in (OPAQUE, "--user", "root", "Working"):
+        assert absent not in sent
+    assert lines[3:] == [
+        f"{PID}: diagnostic: process tree, 2 lines:",
+        f"{PID}: diagnostic tree: stub (pid 4242, running for 41 min)",
+        f"{PID}: diagnostic tree:   mysql (pid 4300, running for 10 min)",
+    ]
+
+
 def test_an_unreadable_tree_is_named_and_stops_nothing(world: Any) -> None:
     sup, backend, reports, clock, _ = world
     running(sup, clock, joined_then_quiet())

@@ -935,6 +935,25 @@ def test_a_first_word_with_an_assignment_or_userinfo_is_withheld(args: str) -> N
     assert tmux.program_name(args) == "<secret>"
 
 
+def test_an_opaque_secret_in_any_argument_never_enters_the_tree() -> None:
+    """A value nothing can recognize (maity-review-codex-001's review of #2847): only leaving
+    every argument out keeps it out, as a positional word, after a flag or as a child's."""
+    opaque = "Zq8vN3xLp2WmK7rT"
+    assert watch.scrub(opaque) == opaque and not sign.contains_credential(opaque)
+    listing = (
+        f"  1     0    60 /usr/bin/mysql root {opaque}\n"
+        f"  2     1    60 sshpass -p {opaque} ssh host\n"
+        f"  3     1    60 /bin/sh -c echo {opaque}\n"
+    )
+    got = tmux.tree(listing, 1, 30)
+    assert got == [
+        "mysql (pid 1, running for 1 min)",
+        "  sshpass (pid 2, running for 1 min)",
+        "  sh (pid 3, running for 1 min)",
+    ]
+    assert opaque not in "\n".join(got)
+
+
 def test_no_second_word_ever_enters_a_name() -> None:
     assert tmux.program_name("/usr/bin/python3 -c print('ghp_x') secret") == "python3"
     assert tmux.program_name("  bash\t--login  ") == "bash"
