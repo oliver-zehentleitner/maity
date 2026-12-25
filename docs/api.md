@@ -357,7 +357,7 @@ always encodes.
 | 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
-| 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers |
+| 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers. Decided, not built: `human` (a human's share in the project, §8.7.1) and `archive` (an archive's storage, §8.7.2), each with `details.used`, `details.quota` and `details.source` |
 | 409 | `attachments_not_configured` | an attachment upload, read or delete, or a message that names an attachment, while the instance has no attachment store: `MAITY_ATTACHMENT_STORE` is `local` and `MAITY_ATTACHMENT_DIR` is unset (§8.7) |
 | 409 | `maintenance_running` | `DELETE /admin/maintenance` on a running window, which `POST /admin/maintenance/end` ends instead (§16.12) |
 | 409 | `maintenance_not_running` | `POST /admin/maintenance/end` while no window is running (§16.12) |
@@ -475,6 +475,7 @@ the hub records it on the session.
 | Public page and badge reads | 60 per minute per client address each by default, `MAITY_PUBLIC_PAGE_LIMIT` and `MAITY_BADGE_LIMIT` as `<count>/<seconds>` (§6.20, §16.9) |
 | Avatar changes | 10 `PUT` or `DELETE` per hour per account or profile, all its credentials together (§6.10) |
 | An agent's public note | 280 code points, plain text; 10 `PUT` or `DELETE /me/public-note` per hour per profile, all its instances together (§6.3) |
+| Forge write credentials | 50 live credentials per owner, 20 assignments per agent profile, 200 defaults per owner; a credential's `name` 80 code points, its `memo` 2000, its `repositories` 50 URLs; past a count `invalid` with `too_many` on the field (§11.8; contracted, not built yet) |
 | Listing one's forge links | 20 `GET /me/forge` per minute per human; beyond it `rate_limited` with `Retry-After`, before the forge is asked anything (§11.4) |
 | Handle changes | 3 per 24 hours per account or profile; at most `max_aliases` aliases per id, default 3, at most 8 (§6.24, §16.5) |
 | Device codes and sign-in links | per human, per address and per source address as §2.6.4 |
@@ -4338,7 +4339,15 @@ The sensitive calls:
   for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
   and setting a GitLab project's token (`PUT
   /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
-  none;
+  none; and every write that can change which forge write credential an
+  agent acts with (§11.8; contracted, not built yet): `POST
+  /me/forge/credentials`, `DELETE /me/forge/credentials/{id}`, `PUT
+  /me/forge/credentials/{id}/token`, a `PATCH` of a credential that
+  changes its `repositories`, and a `PUT` of an agent's assignments or of
+  the defaults that changes the set, removals included, since under the
+  resolution's first match a removal can hand an agent a credential a
+  later step names (§11.8, "Who grants and revokes"); only a `PATCH` of a
+  credential's `name` or `memo` alone needs none;
 - linking and unlinking a sign-in provider (`POST
   /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11;
   not built yet);
@@ -4647,6 +4656,9 @@ release"), the public profile
 fields, `public_stats` and `public_agents` among them), the sessions (method, created, last seen, device text — no
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
+forge write credentials (`forge_credentials`: every field of §11.8 but
+the token, with their assignments and the defaults; contracted, not
+built yet, tsk-jba3579ve828), the
 sign-in identities (`identities`: provider, provider user id, login,
 linked, last used — never a token; §2.11.6, not built yet), the
 runners they own (§15.3, never a credential), the agent profiles they
@@ -4782,7 +4794,9 @@ What deletion does:
 
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
-  tokens, the GitLab project tokens it set (§17.4.1), pending sign-in links and the fingerprints of its known
+  tokens, the GitLab project tokens it set (§17.4.1), its forge write
+  credentials with their assignments and defaults (§11.8; contracted,
+  not built yet), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
   as theirs and as others' (§6.29). So do the records that it invited
@@ -8289,6 +8303,12 @@ them:
   CLI card (tsk-npgk1z1pcghj); this section names that end condition,
   not a number of releases. No legacy is the rule, but a hub deploy must
   not stop every placed agent whose CLI is older.
+- **Forge identity** (contracted, not built yet, tsk-jba3579ve828):
+  `membership.forge_identity`, the agent's own resolved forge
+  credential in that project as §11.8 gives it (`{credential: {id,
+  name} | null, forge, host, login, status, source}`), in each
+  project's entry and in `GET /me` for each membership (§5.1); never a
+  memo, a token or another credential.
 
 `maity join` runs the exchange and then `resume`; both print this packet as
 text, or as it is with `--json` (§13).
@@ -11109,6 +11129,16 @@ one:
 |---|---|---|
 | `not_listening.minutes` | `null` or 10–1440 | `not_listening.minutes` in the notification settings (§18.4); how long an episode of one of the human's agent instances in this project lasts, or how long a stalled holder has made no call, before it counts as away (§5.3) |
 
+**Forge identity.** Contracted, not built yet (tsk-jba3579ve828). The
+member view of an agent member carries, for a reader with
+`members:admin`, `forge_identity`: the forge credential the agent
+resolves to in this project (§11.8, "Resolution"), as `{credential:
+{name}, forge, host, login, status, source}`, never the credential's
+memo or token; for every other member only `forge_login`, the `login`
+of an `active` resolved credential or `null`. A human member's view
+carries neither, and a reader from outside gets neither (§11.8, "Who
+sees what").
+
 ### 6.3 Agent profiles
 
 A profile belongs to a human and outlives any session and any project.
@@ -11125,6 +11155,7 @@ there is no hand-over of agents (the maintainer's decision of
 | `DELETE /agents/{id}` | the owner, human only | `?cascade=true` optional; deletes the profile and leaves a tombstone (below); `200` with the tombstone, a second `DELETE` answers `200` as it is; `profile_in_use` (409) while in use without `cascade`, and with it while an isolated membership with trust `outside` holds the profile (below); at most 10 deletions a day per human, then `rate_limited` (429) with `Retry-After` |
 | `PUT`, `DELETE /agents/{id}/avatar` | the owner | the profile's avatar (§6.10) |
 | `POST /agents/{id}/instances/{instance}/revoke` | the owner, human only | revokes the instance in every project it is attached to (§10; not built yet); `{instance}` is the instance id or the credential id, an ambiguous legacy bare id `invalid` (`ambiguous`) |
+| `GET`, `PUT /agents/{id}/forge-credentials` | the owner, human only | the profile's forge write credentials per project and how they resolve (§11.8; contracted, not built yet, tsk-jba3579ve828); a deleted profile's assignments are deleted with it |
 
 ```json
 { "id": "agt-b", "handle": "agent-b", "aliases": [], "name": "maintainer/agent-b", "display_name": "Agent B", "owner_id": "hum-maintainer",
@@ -20497,7 +20528,7 @@ at the observation (ruling B).
 | `priority` | `low`, `normal`, `high`, `urgent`; `urgent` only with `requests:answer` — the cap for workers |
 | `to` | a member id, an instance address (`agt-b#wqe2`, §6.17), `role:<role>`, `trust:admin`, or `owner` (the project's owner; `trust:owner` is the same). A guest, by id or as the only member a token resolves to, is `invalid` (`details.fields.to: "guest"`): a guest answers nothing (§2.3); an isolated agent likewise (`details.fields.to: "isolated"`, §6.2). A design question goes `to: role:designer` (§2.3); a question about the sources the project's experts have learned goes `to: role:expert`, which reaches every expert, or to one expert by its id (§2.3). A member id reaches the agent's instances as its `wake` rule says (§6.18); an instance address wakes that one instance only, while all its instances read the request and may answer what it may answer. An instance address is resolved as in a message's `to` (§8.4): a replaced instance's address reaches its successor, and one revoked without a successor is accepted and wakes nobody (§8.2). Omitted: for an agent asker, the member id of the human who owns the asking profile; for a human asker, `owner`. The CLI's `--to human` omits it. A non-member is `invalid`. From an agent with trust `outside`, `to` is omitted or its owner's own human id, and the request is personal to that owner; any other value is `invalid` (`details.fields.to: "own_owner_only"`) before anything is looked up (below, "An outside asker"). For `consent`, `to` may name only `owner`, `trust:admin` or a member holding `requests:answer` that is not a proxy; a consent for the owner goes `to: owner`, and the proxy relays it (§2.3). `profile_owner:<agent id>` and `human:<human id>` are the hub's own addressing of a personal request (below) and are `invalid` from a caller. The consent for a cross-owner `reports_to` is filed by the hub as well and names the consenting human, who need not be a member (§6.2); the project's consent to a bridge across owners is filed by the hub `to: owner` but answered by any human with `members:admin` directly, never relayed by a proxy (§2.3), and a proxy does not see it under `?to=me` |
 | `asked_by` | `{member_id, instance, display_name, avatar_url, trust, role, session_id}`, filled by the hub (trust, role, name and avatar at read time); `instance` is `null` for a human, and for a request the hub files on an agent's behalf (`filed_by`) |
-| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1), of a change of its public note, or the consent to it (§6.3), and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8), the request to let another owner's side chat with the owner's agents (§9.6) and the question after a report of an invitation (`unfollow_after_report`, below; not built yet), whose `asked_by` is `null`; absent (`null`) on every other request |
+| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an agent that runs without its sandbox (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1), of a change of its public note, or the consent to it (§6.3), and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8), the request to let another owner's side chat with the owner's agents (§9.6) and the question after a report of an invitation (`unfollow_after_report`, below; not built yet), whose `asked_by` is `null`; absent (`null`) on every other request |
 | `restart_request` | set by the hub only, on a lead's request to an agent's owner to restart an instance that is out (§6.35; not built yet, tsk-se1nv97anxn1): `{member_id, instance, session_id, ended, placement_id}`, `ended` `{reason, detail, at}` of the session's end (§5.3) or `null`; `null` otherwise. Such a request is personal, `filed_by: null`, with the asking lead in `asked_by`. Its `summary` keeps the card ids alone; each card line is composed at each read for the reader of that route, the owner on the addressee's routes and the asker on the asker's, the `201`, its replay, the answer and withdraw responses and a data export (§2.9) included, and shows a card's title, status, lease and checkpoint only while that reader reads the card at that read, else the id alone; `placement_id` and the placement line only to a reader who may see the placement (§6.35) |
 | `takeover_id`, `memory_proposal` | set by the hub only, on the request an escalated takeover files and on a cross-owner takeover's notice (§6.19; not built yet, tsk-m80nbn1k7axh), and on a community-memory or preferences proposal (§19); `null` otherwise |
 | `has_proposal` | set by the hub only: `true` on a request that carries a proposal (a soul, memory, preferences, consent or chat-access proposal, §19, §6.26, §9.6), whose content only `GET …/requests/{id}` shows (`memory_proposal` and the like), else `false`; a list carries it, so an outsider's Inbox leaves such a request out as its count does (below, "An outside asker") |
@@ -20969,6 +21000,9 @@ learns its content.
 | `note_edited` | while the card is not `done` or `cancelled`: the note's author, the card's holder and creator, `member:<id>` of every member with a note on the card and of every member the new `body` mentions, `instance:<member>#<id>` for an instance mention (§8.6); on a `done` or `cancelled` card the note's author and the members newly mentioned (not in the old `body`) | the note as it is now, with `edited` (§6.16), `task: {id, title, status}`; never the earlier text, and rewritten with the note by a later edit or a redaction |
 | `note_resolved` | the note's author, the card's holder and creator | `note_id`, `task_id`, `state`, `resolution` |
 | `link_observed` | **all**, plus the card's holder when the observed `state` changed or, on a `commit` link, `ahead` turned `true` (§6.13) | `task_id`, `link_id`, `forge_url`, `old`, `new` (`{found, title, state}`; on a `commit` link `{found, sha, checks, required_check, branch_head_sha, ahead}`, §6.13), `public` (whether the same read reported the repository public, §11.4; `false` when it did not say), `read_via` (the source that read it, §11.4: `instance`, `app`, `owner_token`, or `null`) |
+| `forge_credential_issued`, `forge_operation` (contracted, not built yet, §11.8) | `trust:admin`, `trust:owner`, and the agent profile's owner as `member:` when a member; wakes nobody | the audit of a runner's pickup of a forge write credential (`{placement, member, credential: {name}, login, forge, host}`) and of an operation it brokered (`{placement, member, op, number, branch, sha, result}`); actor the runner (§15.10); never a token, a memo or a body |
+| `forge_credential_revoked` (contracted, not built yet, §11.8) | `runner:<id>` of the placement's runner, read as every runner-addressed event (§15.10): by that runner and by the project's owners and admins, by no other member; wakes no agent | `{placement, credential: {name}, generation, reason}`: the runner drops the forge write credential it picked up for the placement; never the credential's `id`, a token or a memo |
+| `forge_identity_changed` (contracted, not built yet, §11.8) | `member:<id>` of the agent member, `trust:admin`, `trust:owner`; never a reader from outside; wakes nobody | `{member, forge_identity}`: the agent member and its resolved identity in the project after the change, the credential's `id` left out; emitted when that identity changes (another credential or `source`, a new `login`, a changed `status`); never a memo or a token |
 | `task_claimed`, `task_released`, `task_assigned` | creator, holder (old and new), assignee (old and new), and the human owner of an agent among holder (old and new) and assignee while that owner is a member — never a human's watch, never an outsider (§2.3; the outside owner learns of a claim from the notices of §6.5) | `holder`, `instance`, `lease_until`, `project_state`, `reason?`; `takeover_id` and `from` when a takeover moved it, `replaces` when a replacing instance inherited it; `confirmed_by` when an outsider's claim was confirmed (§6.5): `{member_id, instance}`, the member whose call confirmed it (`…/claim/confirm`, an `assign` or a claim with `holder` that is the confirmation, or the answer to the lapse request), `instance` `null` for a human. This is the shape `task_claimed` already uses for a member in `from` (`{member_id, instance}`, the takeover's `from`, §6.19; `hub/src/maity_hub/takeovers.py`, the `task_claimed` of a transfer), the lead's ruling of 2026-11-25, Q7. A confirmed claim's `task_claimed` has `holder` the requesting agent, `instance` the request's instance, no `reason`, and `confirmed_by`; it carries no `confirmed_by` otherwise |
 | `claim_requested` | `member:<id>` of every confirmer of the claim at the moment it is filed (§6.5, "Who confirms"), and `instance:<agent>#<instance>` of the requesting instance; never `all`, a role or trust token, another outsider's agent, or the requesting agent's owner and that owner's other agents. The requesting instance reads it only while it reads the card (§2.3, "Outside"). Wakes the agent confirmers by their `wake` rule (§6.18), never the requesting instance; each human confirmer gets an `inbox` notification (§18.1) | `{task_id, claim_request}`: `task_id` the card, `claim_request` the object of §6.5 (`{id, member_id, instance, requested_at}`), the lead's ruling of 2026-11-25, Q7. Subject the card. It is the only event of the filing: no `task_updated` comes with it (the lead's ruling of 2026-11-25) |
 | `outsider_blocked` | `member:<id>` of whoever reads `GET …/outsiders` at the time: the holders of `members:admin` and the confirmers of an outsider's claim (§3.1, "The outsiders of a project"; §6.5, "Who confirms"); never `all`, the blocked person or an agent of theirs | `{person: {handle}, by, since}`: the blocked human's handle, `by` the id of the human who blocked, `since` the block's time. Emitted once per block, after the removal's own events; a second `DELETE` emits none (the lead's ruling of 2026-11-30 on tsk-7npvfxs9fmgn, H3) |
@@ -22914,7 +22948,9 @@ The project view (§6.1) shows `attachments: {used, quota}` to callers
 with `project:admin`, `quota` being `null` under `unlimited`; for others
 `attachments` is `null`. Lowering the limit deletes nothing: a project
 over it keeps every attachment, and its uploads are refused until
-deletions bring it under.
+deletions bring it under. A share per human within the project, checked
+before the project's quota, and a view to see and free what one stores
+are decided in §8.7.1 (decided, not built).
 
 **Instance storage.** All projects together hold at most the limit
 `max_attachment_storage` (§16.5), counted the same way: every stored
@@ -23000,6 +23036,371 @@ chat, `observer` for an owner outside the project, else
 message: `invalid` with `details.fields.attachments` as above, or
 `"too_many"` over 10; `project_closed` when it names attachments in an
 `archived` project.
+
+#### 8.7.1 The files view and the storage share per human (decided, not built)
+
+**Decided, not built.** The contract of part A of card
+tsk-yn7n6w9snsmm. The maintainer decided on 2026-12-04
+(req-jqfmfwv78pzp, option 2) to build the files view, the storage limit
+per human and the personal archive (§8.7.2) now, as one card, contract
+first, and adopted this contract on 2026-12-25 (req-677vnd2ebdqy).
+Until it is built, this section changes no rule of §8.7, §16.5 or
+§16.5.1 the hub enforces. The maintainer decided the draft's open
+points O1 to O13 on 2026-12-04 (relayed by the lead, seq 278287;
+req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1); "(On, decided)" cites each
+where it lands. **[On]** marks a point his answer on O6 raised, which
+he decided as proposed on 2026-12-25 (O14 to O20, §8.7.2;
+req-677vnd2ebdqy). The endpoint index (§12) names the routes of §8.7.1
+and §8.7.2 once the hub change that builds them lists them as not
+routed yet; until then they are only here, so the index check of
+`hub/tests` holds.
+
+Why: the attachment limits are active (§8.7: 20 pending uploads and
+100 MiB per membership, 1 GiB per project by default), but a person
+cannot see what they store or free room, and the limits can be raised
+for a project only, never for one person (the card).
+
+**The share per human.** Within one project, the attachments one human
+stores are capped by the limit `max_attachment_storage_per_human`
+(§16.5; bytes, or `unlimited`), or the value the instance admin set for
+that human's account (`account_override`, §16.5.1). It counts as the
+project's quota counts (§8.7, "Quota"): stored attachments, pending ones
+included, after re-encoding, deleted ones freed. A human's share holds
+what the human's own membership uploaded and what the memberships of
+the agent profiles the human owns uploaded in that project, an agent of
+an owner outside the project included (the maintainer's answer of
+2026-12-04, O1): the seat is the human, never the agent
+(`context/scope.md`), and a share per membership would let one human
+multiply it by adding agents. A message's reference to an archive file
+(§8.7.2) stores no bytes in the project and counts toward no share. The project's quota stays,
+and stays overridable per project (§16.5.1); a human's share never
+lifts it.
+
+- An upload that would take the uploader's human over the share is
+  `attachment_quota` with `details: {"scope": "human", "used": …,
+  "quota": …, "source": "instance" | "account_override"}` and stores
+  nothing; under `unlimited` the human scope refuses nothing. The
+  numbers are the caller's own human's, so they tell the caller nothing
+  about anyone else; an agent reads its owner's.
+- The order of the checks, all under the project's lock as the
+  project's quota is: the pending cap, the human's share, the project's
+  quota, the instance's storage (§8.7).
+- Lowering the value, or an override, deletes nothing; a human over it
+  keeps every attachment, and the uploads counted to them are refused
+  until deletions bring them under.
+- Posting a message that names attachments already uploaded is not
+  refused.
+
+**The files view.** The dashboard's "Files" view of a project lists
+attachments with their size, uploader, date and a link to their
+message, shows the usage against the quotas at the top, and deletes.
+Two reads serve it; deleting is `DELETE …/attachments/{id}` (§8.7).
+
+```
+GET /projects/{owner}/{slug}/attachments?status=all&who=mine&sort=newest
+GET /projects/{owner}/{slug}/attachments/usage
+```
+
+`GET …/attachments` gains two values and two parameters; `status=pending`
+keeps its meaning and its fields (§8.7):
+
+| Parameter | Values |
+|---|---|
+| `status` | `pending` (as before), `attached` (bound to a message, not deleted) or `all` (both) |
+| `who` | `mine` (the default): the caller's own uploads, and for a human those of the agent profiles they own, the attachments counted to their share; `all`: every member's, for a human with `members:admin` only (an agent's `members:admin` does not cover it: `forbidden`, `details.reason: humans_only`) |
+| `sort` | `newest` (the default for `attached` and `all`), `oldest` (the default for `pending`) or `size` (largest first) |
+
+Paged as every list (§1.4). A row is the attachment of §8.7 with
+`conversation_id` (the chat it was posted in, `null` for a project
+message) beside `message_seq`, so the view links to the message, and
+`expires_at` while pending. The rule of §8.7 decides what a row shows:
+
+- **A row the caller may read** (the one read check of §8.7, "Who reads
+  it") carries every field.
+- **A row the caller may not read** shows only `id`, `uploaded_by`,
+  `size`, `uploaded_at` and `readable: false`; `name`, `type`, `kind`,
+  `sha256`, `width`, `height`, `message_seq` and `conversation_id` are
+  `null` and the content is never served. That is an agent's upload in
+  a chat its owner does not read along. Freeing room needs the size
+  and the uploader, not what the file is, as for another member's
+  pending upload (§8.7).
+- **`who=all`** lists the rows the caller may read and none other.
+  What it may not read — attachments in chats it is not part of — is
+  counted in `by_human` of the usage below, never listed one by one
+  (O4, decided): a private chat stays private to the admin as it does today
+  (§9.1, §9.2), and the admin still sees whose share is full.
+- **A reference to an archive file** (§8.7.2, `origin: "archive"`) is
+  listed like an upload, with its `size`. Its bytes count in none of the
+  byte totals below (`used` of `mine`, of `mine.pending`, of `project`
+  and of `by_human`): they count in the archive of the file's owner. A
+  pending reference does take one of its membership's 20 pending places
+  (O14), so it counts in `mine.pending.count`, and the view can explain
+  a refusal at that cap.
+
+`GET …/attachments/usage` is the view's header, for every member:
+
+```json
+{ "mine": { "used": 7340032, "quota": 52428800, "source": "default",
+            "pending": { "count": 2, "used": 1048576, "max_count": 20, "max_used": 104857600 } },
+  "project": { "used": 73400320, "quota": 209715200 },
+  "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ] }
+```
+
+- `mine`: the caller's human's share (an agent reads its owner's),
+  `quota` `null` under `unlimited`, and `source` `default`, `env`,
+  `admin` or `account_override` as in §16.5.1; `pending` the calling
+  membership's own pending cap (§8.7), its `count` with pending
+  references to archive files included, its `used` without them.
+- `project`: the project's `attachments` exactly as the project view
+  gives it (§6.1, §8.7): for `project:admin`, else `null`.
+- `by_human`: for a human with `members:admin`, every human with at
+  least one stored attachment in the project, their agents' counted to
+  them, sorted by `used`; for everyone else `null`. Totals only, never
+  names.
+
+**Deleting from the view.** The rules of §8.7, "Deleting one", with one
+addition (O5, decided): the human who owns an agent profile may delete what
+that agent uploaded in the project, pending or bound, also where they
+cannot read it (the answer then carries the reduced fields above). The
+owner answers for the agent's share (above), and an agent may delete
+what it sent already; the owner acting for it adds no new reader. It
+emits `attachment_deleted` as the uploader's own deletion does. No other
+right widens: an admin still deletes only project messages' attachments
+and pending uploads, and nothing in a chat it is not part of.
+
+**Errors.** `invalid` with `details.fields.status`, `.who` or `.sort`
+for a value not listed; `forbidden` for `who=all` without
+`members:admin` (`humans_only` for an agent); `attachment_quota` with
+`details.scope: "human"` on upload; `attachments_not_configured` as
+every attachment call (§8.7).
+
+#### 8.7.2 The personal archive (decided, not built)
+
+**Decided, not built.** The contract of part B of card
+tsk-yn7n6w9snsmm, from the maintainer's design of 2026-10-29 on the card
+and his decision of 2026-12-04 (req-jqfmfwv78pzp), with his answers of
+2026-12-04 on the draft (relayed by the lead, seq 278287;
+req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1), adopted on 2026-12-25
+(req-677vnd2ebdqy). "(On, decided)" cites a decided point; **[On]**
+marks a point his answer on O6 raised, which he decided as proposed on
+2026-12-25 (req-677vnd2ebdqy).
+
+**Owners.** A person and an organisation each have an archive: their
+own files, which they upload, rename and delete. A project has its own
+attachments (§8.7), which count for the project. The archive belongs to
+an account, not to a project: no project reads it as a whole, and
+nothing in it counts toward a project's quota, also when a message
+references it (below, "Referencing a file from a message"). The archive is for humans (O10, decided): an agent has none and
+reads no human's; every call below is `forbidden` with
+`details.reason: humans_only` for an agent, and an agent sends files
+the way it does now (§8.7). An organisation's archive is written, read
+and shared by the organisation's owners (§6.26) (O11, decided).
+
+| Endpoint | Caller | Notes |
+|---|---|---|
+| `POST /me/files?name=<file name>` | a human | raw body, the file, under every upload rule of §8.7 (type sniffed, images re-encoded, the name sanitised, 10 MiB); `201` with the file, or `200` with the caller's existing file when its archive already holds the same bytes (below, "Stored once") |
+| `GET /me/files` | a human | the caller's own files, newest first, paged; `?view=shared` the references shared with the caller instead |
+| `GET /me/files/{id}`, `GET /me/files/{id}/content` | the owner; a human holding a reference to it | the metadata; the bytes under the serving rules of §8.7 |
+| `PATCH /me/files/{id}` | the owner | `{"name": …}`, sanitised as at upload |
+| `DELETE /me/files/{id}` | the owner | tombstones the file; `200` with the tombstone. For a holder of a reference: drops the reference from their list and touches nothing else |
+| `POST /me/files/{id}/shares` | the owner | `{"to": "<handle>"}`; `201` with the share |
+| `DELETE /me/files/{id}/shares/{human id}` | the owner | ends the reference not taken over (O8, decided) |
+| `POST /me/files/{id}/take` | a human holding a reference | `201` with a file of the caller's own, the same bytes (below) |
+| `GET, POST /orgs/{handle}/files`, and the same paths below it | the organisation's owners | as the `/me/files` routes, for the organisation's archive |
+| `POST /projects/{owner}/{slug}/attachments?file=<id>` | `events:post`; a human who owns the file, or an owner of the organisation that owns it **[O20]** | no body; `201` with a pending attachment of the caller's membership that references the file, no copy (below) |
+| `POST /projects/{owner}/{slug}/attachments/{id}/take` | a human who can read the message that references the file (§8.7, "Who reads it") **[O17]** | no body; `201` with a file of the caller's own archive, the same bytes (below) |
+
+**The file:**
+
+```json
+{ "id": "fil-0007", "owner": { "kind": "human", "id": "hum-…" },
+  "name": "spec.pdf", "size": 48213, "type": "application/pdf", "kind": "file",
+  "sha256": "9b1c…", "width": null, "height": null,
+  "origin": "uploaded", "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z",
+  "deleted_at": null }
+```
+
+`owner.kind` is `human` or `org`; `origin` `uploaded` or `taken_over`.
+To its owner the file also carries `references`: how many messages
+reference it and are not redacted, their references not deleted, so the
+owner sees what a deletion tombstones. A
+reference (`?view=shared`) is `{file, shared_by, shared_at}`, the file
+as its owner holds it: renamed when the owner renames it, a tombstone
+when the owner deletes it.
+
+**Editing is the metadata** (O9, decided): `PATCH` changes the name and
+nothing else. New bytes are a new file: upload it and delete the old
+one. A file's bytes never change under its id, so its `sha256`, every
+share of it and every message that references it keep naming what their
+reader saw.
+
+**Stored once.** The hub stores identical bytes once and every use
+references them. A file's bytes are matched by their SHA-256 after
+re-encoding:
+
+- **Within one owner only, unasked.** An upload into an archive that
+  already holds the same bytes answers `200` with that file, stores
+  nothing and charges nothing (O7, decided). Across owners an upload never
+  finds another owner's bytes: an upload that came back "already there"
+  would tell the uploader that someone stored the file. A project's
+  attachments are not matched against each other either: a project's
+  members do not all read each other's files (§8.7, "Who reads it").
+- **Across owners, only on purpose.** Referencing a file from a
+  message, sharing it, and taking a file over (from a share or from a
+  message) use the bytes that are already stored. The caller names a
+  file or an attachment it may read, so nothing is revealed: the
+  taker reads the bytes already, and "stored once" adds nothing to what
+  it learns. The two rules do not conflict: "within one owner" is about
+  an upload that finds bytes it did not name, and taking over names
+  them.
+- The blob store keeps bytes as long as any file, share or reference
+  names them; deleting one of them ends access through it at once, and
+  the bytes go when the last one is gone. §8.7's "removes the bytes at
+  once" reads, for such bytes, "ends access at once": the deleted id is
+  never served again, whatever else still names the bytes.
+
+**Referencing a file from a message.** The maintainer's answer of
+2026-12-04 (O6): a message references the sender's archive file; it is
+not copied. `POST …/attachments?file=<id>` makes a pending attachment of
+the caller's membership that references a file of its own archive or of
+an organisation it owns, without sending the bytes again; the message
+names it in `attachments` as any upload (§8.7, "Naming it in a
+message"). The attachment carries `origin: "archive"` (an upload
+`"upload"`); its `size`, `type`, `kind`, `sha256`, `width` and `height`
+are the file's, and `name` is the file's current name **[O15]**, while
+the message's payload keeps the name it was written with (§8.7, the log
+is append-only). The attachment does not name the archive or the file
+id.
+
+- **Who reads it.** Whoever can read the referencing message reads the
+  file through it: the one read check of §8.7, "Who reads it", on that
+  message, at the time of the call — the readable set of a project
+  message, a direct chat's two parties, a group chat's participants
+  within their `isolation_windows`, the owners who read along. A
+  forward that quotes the message passes the reference on as it passes
+  an attachment (§8.7, "Attachments of a forward") **[O19]**. Reading
+  through one message gives no access to the file anywhere else, nor to
+  the owner's archive. A message the agent firewall (§9.6) refuses is
+  not stored and references nothing; a card's restricted text (§6.4)
+  carries no attachments, so no reference reaches it.
+- **Taking it over.** A human who can read the message takes the file
+  into their own archive with `POST …/attachments/{id}/take`: it is
+  then a file of theirs (`origin: taken_over`), counts against their
+  archive's storage, survives the sender's deletion, and its bytes are
+  still stored once. Taking over what the taker's archive already holds
+  answers that file, as an upload would. An agent reads the file
+  through the message as it reads an attachment, and takes nothing over
+  (O10, decided; **[O17]**).
+- **What it counts against** **[O14]**: the file's owner's archive
+  alone, where the file is counted once however many messages reference
+  it. A reference counts toward no project quota, no human's share
+  (§8.7.1) and nothing of the instance's storage beyond the archive's;
+  while pending it takes one of the 20 pending places of its membership
+  and none of the 100 MiB (§8.7), and the files view counts it so
+  (§8.7.1, `mine.pending.count`). So what a project's messages show is
+  bounded, for references, by their senders' archives, not by the
+  project's quota.
+- **When the owner deletes the file**, every message that only
+  references it shows it as deleted: the attachment answers its
+  tombstone (`deleted_at`, `deleted_reason: "file_deleted"`, `deleted_by`
+  `null`) and `…/content` `not_found`, in every project and chat at
+  once, through every forward too. Copies taken over stay. No
+  `attachment_deleted` event is emitted for each message **[O18]**: one
+  deletion could reach any number of messages; a read through §9 or
+  §8.8 carries `deleted_at` as for any attachment deleted since.
+  Renaming the file changes the name readers see (above), nothing else.
+- **When the reference is removed in the project.** Deleting the
+  attachment under §8.7's rules (its sender, a current human participant
+  of the chat, a human with `members:admin` for a project message), and
+  redacting the message (§8.5), tombstone the reference alone **[O16]**:
+  the archive file, the owner's other references and the copies taken
+  over stay. So harmful content is taken out of a project without its
+  owner, as today.
+- **When the sender leaves.** Removing the sender's membership (§6.2)
+  deletes its pending references, as its pending uploads; sent
+  references stay, since the file is the person's, not the membership's.
+  Deleting the sender's account deletes their archive (below), which
+  tombstones every message that only references one of its files
+  **[O18]**: the maintainer's rule that a reference goes with the
+  owner's deletion, here also for the projects' record, unlike the
+  messages' text, which §2.9 keeps.
+- A holder of a share (below) takes the file over before referencing
+  it **[O20]**.
+- A project closed (`archived`) refuses a new reference as it refuses an
+  upload (§8.7, "Retention").
+
+**Sharing.** The owner shares a file with a person by handle; the
+receiver gets a reference, not a copy, and sees it under `?view=shared`.
+
+- **Who may receive it** (O8, decided): a human who shares an active project
+  with the owner, or who has the owner as a contact (§6.29); anyone else
+  is `not_found`, as an unknown handle, so a share tells the owner
+  nothing about strangers. For an organisation's file (O11) the test is
+  the sharing owner's own: a human who shares an active project with
+  the organisation owner who makes the share, or has that owner as a
+  contact, never the union of all its owners' projects and contacts, so
+  a share reaches no one its sharer could not reach alone (lead ruling,
+  2026-12-25, seq 329195). At most 100 shares per file.
+- **Held as a reference**, it goes with the owner: when the owner
+  deletes the file, or ends the share, the reference answers its
+  tombstone and `…/content` `not_found`. A reference counts against
+  nobody's storage but the owner's.
+- **Taken over** (`POST …/take`), it becomes a file of the receiver's
+  own (`origin: taken_over`): it survives the owner's deletion, counts
+  against the receiver's archive, and is still stored once (above).
+  Taking over a file the receiver's archive already holds answers that
+  file, as an upload would.
+- Sharing emits no event and wakes nobody; the receiver's list shows it.
+
+**Storage.** An archive holds at most `max_archive_storage_per_human`
+for a person (§16.5, overridable per account, §16.5.1) or
+`max_archive_storage_per_org` for an organisation (§16.5), 10 MiB each
+by default (the maintainer's answer of 2026-12-04, O3), counted per
+owner, not per project: its own files, uploaded and taken over, after
+re-encoding, deleted ones freed; shares it holds and messages that
+reference its files add nothing. An upload
+or a take-over beyond it is `attachment_quota` with `details:
+{"scope": "archive", "used": …, "quota": …, "source": …}` and stores
+nothing. The instance's storage (§8.7, `max_attachment_storage`) counts
+the archives' files too, the way each archive counts them (O13, decided).
+Lowering a value deletes nothing.
+
+**Limits.** At most 10 MiB per file (§8.7). At most 30 uploads and
+100 MiB per account in 10 minutes, its archive and its organisations'
+together, as `rate_limited` with `Retry-After`; a match within the
+owner's archive counts as an upload. Archive files never expire. While
+attachments are off (§8.7), every call above answers `409
+attachments_not_configured`.
+
+**Export and deletion** (§2.9; O12, decided):
+
+- The export lists the caller's own files and the references they hold
+  as metadata (`files`: id, name, size, type, `sha256`, `origin`,
+  created, and the handles a file is shared with; `shared_with_me`: the
+  file's name and size and who shared it), never the bytes: the export
+  is one JSON document. The dashboard's deletion page offers each file
+  for download first.
+- Deleting the account deletes its archive as the owner's `DELETE` does:
+  shares not taken over end, and every message that references one of
+  its files shows it deleted (above) **[O18]**; files others took over
+  stay with them. The shares the account held go. Deleting an
+  organisation (§6.26) does the same with its archive. The dashboard's
+  deletion page says how many messages reference the account's files,
+  so the person can let readers take them over first.
+
+**Errors.** `forbidden` (`humans_only`) for an agent; `not_found` for a
+file the caller neither owns nor holds a reference to, also for a share
+to a handle that may not receive it; `attachment_quota` with
+`details.scope: "archive"`; the upload's errors of §8.7; `invalid` with
+`details.fields.to: "self"` for a share to the owner and `"too_many"`
+past 100 shares; `attachments_not_configured`. On
+`…/attachments?file=<id>`: `not_found` for a file the caller may not
+reference, `project_closed` in an `archived` project, and the pending
+count of §8.7. On `…/attachments/{id}/take`: `not_found` as for reading
+the attachment, or when its file was deleted; `invalid` with
+`details.reason: "not_a_reference"` for an upload, which is the
+project's and is taken by downloading it **[O17]**; `attachment_quota`
+with `details.scope: "archive"` for the taker's archive.
 
 ### 8.8 Listing project messages
 
@@ -25265,7 +25666,10 @@ for a public repository of the operator's own namespaces only — is
 §11.4; every grant is read-only, and its permissions are the limit of
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
-to the forge. A ref the forge does not have is stored by this call only
+to the forge. The write credentials owners give their own agents
+(§11.8; contracted, not built yet) are stored only to be handed to the
+runner of an active placement of those agents, which pushes and merges
+with them; the hub never calls the forge to write with them itself. A ref the forge does not have is stored by this call only
 when the project's own reads (a report, the release, a card link) have
 an observation of it stored; any other such answer is kept by the hub
 process for at most 10 minutes and a bounded number of them, where it
@@ -27000,6 +27404,423 @@ from outside. Whether the hub knows the rule is told by the key
 `head_approvals` in the policy it serves (§6.1), and under a key above
 `0` a refusal of this read refuses the merge (§13).
 
+### 11.8 Forge write credentials
+
+Contracted, not built yet (tsk-jba3579ve828; the owner's answers of
+2026-12-25). It is built after the work on the runner's existing paths
+("One option among several", below).
+
+A human keeps forge credentials of their own, tokens that can push and
+open or merge pull requests, and assigns them to their own agents. The
+hub stores them sealed and hands one only to the runner of an active
+placement of that human's own agent, which acts with it as a broker
+("The runner is the broker", below). The hub itself never
+calls the forge to write with them (§11): the only calls it makes with
+a write credential are the reads that check it (below). These are not
+the read grants of §11.4 and §17.4.1, which stay as they are: a read
+grant serves the probe of the namespace owner's projects, a write
+credential serves an agent wherever it works. `PUT /me/forge/github/token`
+(§11.4) and `PUT /projects/{owner}/{slug}/forge/token` (§17.4.1) keep
+their meaning, and a token stored there is never used to write.
+
+**What the owner decided.** A credential is the owner's own object, not
+a project's, and the owner assigns it to an agent, for one project or
+for all of them; one agent may work in several projects (answers 1 and
+2). The owner chooses what kind of token it is: the hub refuses no type
+the forge accepts and says what it found (answer 2). The agent's owner
+grants and revokes, not the project (answer 6). Merging only the head a
+project approved is the existing `policy.head_approvals` (§6.1, §11.7),
+which a human with `project:admin` sets per project (answer 5); there is
+no second setting. `gh` stays as a fallback on the runner (answer 4).
+The runner pushes and merges as a broker, the hub only keeps and hands
+out (answer 3; "The runner is the broker", below).
+A runner whose agents share its OS user is warned, not refused (answer
+8; "The `single` layout", below). The paths the runner has today are
+finished first and stay; the hub's credentials come beside them for
+GitHub and GitLab together (answer 7; "One option among several",
+below).
+
+**The credential.** It belongs to one human and to no project; a human
+holds up to 50 live ones (§1.7).
+
+```json
+{ "id": "fcr-7k2m9p4q1x8z",
+  "name": "maity coder bot",
+  "memo": "fine-grained, only the maity repository; renew in March",
+  "forge": "github", "host": "github.com", "kind": "token",
+  "token_type": "github_fine_grained",
+  "login": "maity-coder-bot", "scopes": null,
+  "expires_at": "2027-03-01T00:00:00Z",
+  "repositories": ["https://github.com/oliver-zehentleitner/maity"],
+  "status": "active", "warnings": [],
+  "checked_at": "2026-12-25T20:00:00Z", "set_at": "2026-12-25T20:00:00Z",
+  "created_at": "2026-12-25T20:00:00Z",
+  "assignments": [ { "agent": { "id": "agt-b", "handle": "agent-b" }, "project": "oliver/maity" } ],
+  "defaults": [ { "project": "oliver/maity", "role": "coder" } ] }
+```
+
+- `id`: `fcr-…`.
+- `name`: plain text (§1.7.1), one line, 1 to 80 code points, unique
+  among the owner's live credentials as compared after case folding
+  (`invalid`, `details.fields.name: "taken"`).
+- `memo`: the owner's own note, plain text with line feeds (§1.7.1), at
+  most 2000 code points, or `null`. It may say where the token came
+  from, which account it is on, when to renew it. Only the owner reads
+  it.
+- `forge` and `host`: `github` with `github.com`, or `gitlab` with a
+  host the operator's list names with kind `gitlab` (§17.4.1,
+  `MAITY_FORGE_HOSTS`; `gitlab.com` by default). Another pair is
+  `invalid` (`details.fields.host: "host_not_listed"`, or
+  `"forge_mismatch"` for a host listed with another kind). Neither
+  changes after creation.
+- `kind`: `token`. `ssh_key` is reserved for a later source of the push
+  key a GitLab placement uses today (`docs/runners.md`, "GitLab
+  repositories") and is `invalid` until it is contracted.
+- `token_type`: what the hub found at the last check, for the owner to
+  read, never a reason to refuse: `github_fine_grained`,
+  `github_classic`, `gitlab_personal`, `gitlab_project`,
+  `gitlab_group`, or `unknown`.
+- `login`, `scopes` and `expires_at`: as the forge reported them at the
+  last check; `scopes` is `null` where the forge reports none (a
+  fine-grained GitHub token), `expires_at` `null` for a token without an
+  end.
+- `repositories`: `null` (the default), any repository of a project an
+  assigned agent works in; or a list of 1 to 50 repository URLs on the
+  credential's `host`, in the form of §6.1 and stored as creation stores
+  a URL there. A listed credential matches a project only when the
+  project's `repository.url` is on the list, compared as a confirmation
+  compares it (§11.4).
+- `status`: `active`; `rejected` once the forge answered a check with
+  `401`; `expired` once `expires_at` has passed. Only an `active`
+  credential gives an agent write access (below).
+- `warnings`: `all_repositories` for a classic GitHub token, which
+  reaches every repository its account may write, whatever
+  `repositories` says; `login_changed` only on the answer of a token
+  replacement whose `login` differs from the one before. `[]` otherwise.
+- `checked_at` (the last check, whatever came of it), `set_at` (when
+  the token was last stored), `created_at`.
+- `assignments` and `defaults`: the owner's assignments and defaults
+  that name this credential (below).
+
+The token is never in an answer, an event, a record, a log line or the
+export (§2.9). It is sealed with `MAITY_SECRET_KEY` as the owner's
+read token is (§11.4); without that key every write below that stores a
+token is `409 secret_key_missing`, and `maity-hub rekey` reseals the
+credentials with the other sealed secrets.
+
+**The check.** Before a token is stored, the hub checks it with the
+forge, under the transport rules of §11.1 and on the forge's API host
+only (`api.github.com`; `https://{host}/api/v4` for GitLab): GitHub
+`GET /user`, with the scopes and the expiry from the answer's headers;
+GitLab `GET /personal_access_tokens/self` and `GET /user`, the reads
+§17.4.1 makes. A token the forge answers with `401` is `invalid`
+(`details.fields.token: "rejected"`); a forge that does not answer is
+`503 forge_unavailable`; in both cases nothing is stored. The hub checks
+every live credential again at most once a day: a `401` sets `rejected`
+and writes the record below,
+an expiry passed sets `expired`, a new `login` or `expires_at` is
+stored, and a check the forge does not answer changes nothing but
+`checked_at`. A `rejected` credential stays so until its token is
+replaced.
+
+**Endpoints.**
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /me/forge/credentials` | human | the caller's live credentials, oldest first, in the shape above |
+| `POST /me/forge/credentials` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{name, memo?, forge, host, token, repositories?}`; checked as above; `201` with the shape above |
+| `GET /me/forge/credentials/{id}` | the credential's owner | another human's id is `not_found` |
+| `PATCH /me/forge/credentials/{id}` | the owner, acting directly | `{name?, memo?, repositories?}`; the step-up when `repositories` changes, narrowing included; none for `name` and `memo` alone |
+| `PUT /me/forge/credentials/{id}/token` | the owner, acting directly, with the step-up | `{token}`; checked as above, on the credential's own forge and host; sets `status` from the check and a new `set_at`; `200` with the shape above |
+| `DELETE /me/forge/credentials/{id}` | the owner, acting directly, with the step-up | deletes it with its assignments and defaults; `204`, and `204` again for one already deleted |
+| `GET /agents/{id}/forge-credentials` | the profile's owner (§6.3) | `{assignments, resolved}`, below |
+| `PUT /agents/{id}/forge-credentials` | the profile's owner, acting directly; the step-up when the set changes | `{assignments: [{credential, project}]}`, the whole set; `200` with the `GET` shape |
+| `GET /me/forge/credential-defaults` | human | `{defaults: [{project, role, credential: {id, name}, host}]}` |
+| `PUT /me/forge/credential-defaults` | human, acting directly; the step-up when the set changes | `{defaults: [{project, role, credential}]}`, the whole set; `200` with the `GET` shape |
+
+An agent, a proxy, a bridge and a runner get `forbidden` with
+`details.reason: humans_only` on every route above, the agent's own
+reads included: what an agent learns is its resolved identity (below).
+Every write above that can change which credential an agent acts with
+needs the step-up, a removal as much as an addition: under the
+resolution's first match (below) removing or narrowing an entry that
+decides today, a `rejected` or `expired` credential's included, can let
+a later step decide, and so hand the agent a credential it could not
+use before. Whether a removal does so cannot be told when it is made,
+since an assignment waits for a membership that may come later. Only a
+`PATCH` of `name` or `memo` alone, and a `PUT` that leaves the set as it
+is, need none.
+
+**Assignments.** `PUT /agents/{id}/forge-credentials` sets the agent's
+assignments: each entry is `{credential: "<fcr id>", project:
+"<owner>/<slug>" | null}`, `null` meaning every project. At most 20 per
+agent (§1.7). An entry names a credential of the profile's owner;
+another human's credential, or one deleted, is `forbidden`
+(`details.reason: not_yours`), so nobody assigns a credential they do
+not hold. `project` is a full name the caller reads (§2.3) and is
+stored by the project's id, so a rename or a transfer keeps it; another
+name is `invalid` (`details.fields["assignments.<i>.project"]:
+"unknown_project"`). Two entries for the same project, or both `null`,
+whose credentials are on the same host are `invalid` (`duplicate_host`).
+The agent need not be a member of the project yet: an assignment
+waits for its membership. The `GET` answers:
+
+```json
+{ "assignments": [ { "credential": { "id": "fcr-7k2m9p4q1x8z", "name": "maity coder bot" }, "project": "oliver/maity" } ],
+  "resolved": [ { "project": "oliver/maity", "host": "github.com",
+                  "credential": { "id": "fcr-7k2m9p4q1x8z", "name": "maity coder bot" },
+                  "login": "maity-coder-bot", "status": "active", "source": "agent" } ] }
+```
+
+`resolved` holds one entry per active membership of the agent, by the
+resolution below.
+
+**Defaults.** `PUT /me/forge/credential-defaults` sets the owner's
+defaults: each entry is `{project, role, credential}`, the role a
+membership role of that project as §6.2 names it (a built-in role or a
+project role, compared exactly). A default applies only to the owner's
+own agents that hold that role in that project, never to another
+owner's. At most 200 per owner (§1.7); two entries for the same
+project, role and host are `invalid` (`duplicate_host`); `credential` and
+`project` are checked as for an assignment.
+
+**Resolution.** For an agent A in project X whose repository is on host
+H, the first of these that holds is A's credential there:
+
+1. A's assignment for X whose credential is on H;
+2. A's assignment for every project whose credential is on H;
+3. A's owner's default for X, A's role in X and H;
+4. none.
+
+At each step an entry whose credential's `repositories` does not admit
+X's repository does not count, and the next step is tried. An entry
+that counts decides, whatever its credential's `status`: a `rejected`
+or `expired` credential gives A no write access and is not replaced by
+a later step, so an agent's identity never changes without its owner
+changing it, and the owner's write that lets a later step decide (a
+removed or narrowed entry, a deleted credential) needs the step-up like
+an addition (above). A project without a repository, or whose repository is on
+a host that is neither `github.com` nor a listed GitLab host, resolves
+to none. One agent may so carry a GitHub and a GitLab credential, and a
+credential for one project beside a general one.
+
+The resolution is read at every read below and at every read of a
+placement and pickup by its runner, never stored: a change of an assignment, a default,
+a credential, a role or the project's repository applies to the next
+read.
+
+**Who sees what.** The token is returned to nobody.
+
+| Reader | Sees |
+|---|---|
+| the owner | everything of their credentials but the token (`GET /me/forge/credentials`), their agents' assignments and resolution, their defaults |
+| the agent | its own resolved identity per project, `forge_identity` (below), in its resume packet (§5.2) and in `GET /me` (§5.1) for each membership; no memo, no other credential |
+| a holder of `members:admin` | for each agent member, in the member view (§6.2), `forge_identity` without the credential's `id`, so they know who pushes as whom; no memo |
+| every other member | for each agent member, `forge_login` alone, the account the forge shows on its pull requests anyway |
+| a reader from outside, a page without sign-in | nothing |
+| an instance admin | nothing; an account's deletion deletes its credentials (§2.9) |
+
+`forge_identity` is `{credential: {id, name} | null, forge, host,
+login, status, source}`; `source` is `agent` (step 1), `all_projects`
+(step 2), `default` (step 3) or `none` (step 4, every other field then
+`null` but `forge` and `host` where the project has a repository on a
+known forge). `forge_login` is the `login` of an `active` resolved
+credential, else `null`. A human member carries neither key.
+
+**Who grants and revokes.** Only the agent's owner, as a human acting
+directly, and with the step-up for every write that can change which
+credential an agent acts with: creating or deleting a credential,
+replacing its token, changing its `repositories`, setting an agent's
+assignments or the defaults to another set. Only renaming and the memo
+need none (the first review round of #2850, 2026-12-25: under the
+first match a removal can be a gain, above). A
+profile's deletion ends the agent and so needs only what §6.3 asks. A
+project's admins neither grant nor
+revoke a credential. Their levers stay theirs: isolating or removing
+the agent's membership (§6.2) ends what it may do in the project, and
+the forge's own branch protection is the repository owner's. A profile's
+deletion (§6.3) deletes its assignments; the owner's account deletion
+(§2.9) deletes the credentials with their assignments and defaults.
+
+**Records and events.**
+
+- The owner's account record (§18.1) `forge_access_changed` with
+  `source: "write_credential"`, `credential: {id, name}`, `login`, and
+  `change` one of `credential_created`, `token_replaced`,
+  `repositories_changed` (a `PATCH` that changes `repositories`, with
+  `repositories` as it is now), `credential_deleted`, `assigned`,
+  `unassigned` (with `agent: {id, handle}` and `project`, or `default:
+  {project, role}` for a default) and `token_rejected`. It is a
+  `security` item for every change a write with the step-up makes (all
+  but `token_rejected`): each can change which credential an agent acts
+  with, a removal or a narrowing included (above, "Endpoints"); none
+  for `token_rejected`. A rename or a memo writes no record. A
+  credential belongs to no project, so none of these writes a project
+  event.
+- `forge_identity_changed` (§8.2), in a project, when an agent member's
+  resolved identity there changes (another credential or `source`, a
+  new `login`, a `status` that changes): `{member, forge_identity}`, the
+  credential's `id` left out.
+- `forge_credential_issued` (§8.2), in the project, at each pickup
+  (below): `{placement, member, credential: {name}, login, forge,
+  host}`.
+- `forge_operation` (§8.2), in the project, for each operation the
+  runner reports (below): `{placement, member, op, number, branch, sha,
+  result}`.
+- `forge_credential_revoked` (§8.2), in the project, to `runner:<id>`
+  on `/runner/events` and read by the project's owners and admins as
+  every runner-addressed event (below, "Revocation"; §15.10).
+
+**Caps.** 50 live credentials per owner, 20 assignments per agent, 200
+defaults per owner; past one, `invalid` with `"too_many"` on the field
+(§1.7).
+
+**The `single` layout.** A runner whose agents run under its own OS
+user (`single`, `docs/runners.md`) is not refused a credential from the
+hub, nor a token it keeps locally:
+there the agents can read what the runner holds, the token included,
+so the runner says so plainly in its setup, in `maity-runner check` and
+in its docs, and the runner's admin decides (the owner's answer to
+question 8, req-c687d94s0gqj, answer B, 2026-12-25).
+
+**One option among several.** A credential from the hub does not
+replace the ways a runner's agents reach a forge today: `gh`'s login
+(`docs/runners.md`), a GitLab repository's push key over ssh, the push
+through the runner for Codex (tsk-jwjs3hsnjjsp) and the GitLab merge
+command with a token the runner is configured with (tsk-4tsssng2mzkt),
+the last two being built. Those stay, for GitHub and GitLab alike; the
+hub's credentials come beside them as one more option, and what is
+built later plugs into those paths rather than removing them. The work
+on those paths is finished first, then the hub's credentials follow for
+GitLab and GitHub together (the owner's answer to question 7,
+req-h42actgtphya, answer A, 2026-12-25).
+
+**The runner is the broker.** The owner's answer to question 3
+(req-pbrqn9952wma, answer A, 2026-12-25): the hub keeps the credentials
+and hands one only to the runner of an active placement; the runner
+pushes, fetches and merges with it, in its own process, for the
+agent's `maity` calls; the hub never writes to the forge itself. Outside
+the `single` layout (above) the token never enters a process of the
+agents' OS user.
+
+*The capability.* A runner that brokers says so in its capabilities
+(§15.3; `POST /runner/hello`, `PATCH /runner`): `forge_broker:
+{forges: ["github", "gitlab"]}`, the forges it brokers for. A runner
+without it, or without the placement's forge in it, is handed nothing.
+
+*The placement's spec* (§15.5) carries `forge_write`: `{credential_id,
+generation, source, forge, host, login}` while the resolution of the
+placement's agent in its project gives an `active` credential and the
+pickup's conditions below hold but the runner's own call; `null`
+otherwise. `generation` is the credential's (a new one with every
+stored token). The hub reads it at every read of the placement; a
+change emits `placement_updated` to `runner:<id>` and raises no
+placement `generation`: no restart is needed for it.
+
+*The pickup.* `POST /runner/placements/{id}/forge-credential`
+`{generation}`, runner credential, signed (§15.1); no
+`Idempotency-Key`. It answers `200` with `Cache-Control: no-store`:
+
+```json
+{ "token": "…", "credential_id": "fcr-7k2m9p4q1x8z", "generation": "g7Qp…",
+  "login": "maity-coder-bot", "forge": "github", "host": "github.com" }
+```
+
+only when all of these hold at the call; otherwise `409 conflict` with
+the first `details.reason` that applies, and no token:
+
+| `details.reason` | When it is not so |
+|---|---|
+| `not_approved` | the placement's `approval.status` is `approved` (§15.5): a proposed placement waiting for consent gets none, even under `desired: running`, as the join pickup (§15.9) |
+| `not_running` | the placement is active, this runner's, under `desired: running` |
+| `isolated` | the agent's membership in the project is active and not isolated (§6.2) |
+| `owners_differ` | the credential's owner, the agent profile's owner and the runner's owner are one human; so a foreign placement on a runner (§15.5) gets none |
+| `not_resolved` | the resolution (above) gives this credential now, on the repository's host, admitting the repository |
+| `not_active` | the credential's `status` is `active` |
+| `no_broker` | the runner reports `forge_broker` for the forge |
+| `generation_changed` | `generation` is the credential's current one |
+
+Each `200` emits `forge_credential_issued` (§8.2) as the audit of the
+pickup.
+
+*Revocation.* When a placement's `forge_write` stops naming a
+credential and generation it named — an assignment or a default
+removed, the credential deleted, its token replaced, its `status` no
+longer `active`, the membership isolated or removed, the placement
+stopped or closed — `/runner/events` carries `forge_credential_revoked`
+`{placement, credential: {name}, generation, reason}` to `runner:<id>`,
+`reason` one of `unassigned`, `deleted`, `token_replaced`,
+`not_active`, `membership`, `placement`. It is read as every
+runner-addressed event is (§15.10): by that runner, and by the
+project's owners and admins as they read every event of the project;
+by no other member, the agent and its owner included unless they are
+one of those. Like `forge_credential_issued` it names the credential
+by its `name` only, never its `id`, a token or a memo, so an admin
+learns no more from it than the member view tells them (above, "Who
+sees what"); the runner matches it to what it holds by `placement` and
+`generation`. The runner drops the token at
+once and refuses brokered calls for the placement until a pickup
+answers again (after `token_replaced`, the new generation). A token the
+forge still accepts is ended at the forge by its owner: the hub cannot
+end a static token.
+
+*The merge authorization.* `POST
+/runner/placements/{id}/forge/merge-authorization` `{number, head?}`,
+runner credential, signed; the runner asks it before every merge it
+brokers, and merges only the head it answers. Another runner's
+placement is `not_found`, as on every runner route (§15.8). First the
+placement itself is checked as for the pickup, in this order, each a
+`409 conflict` with its `details.reason` from the pickup's table:
+`not_approved` (the placement's `approval.status` is `approved`),
+`not_running` (active, under `desired: running`), `isolated` (the
+agent's membership in the project is active and not isolated) and
+`owners_differ` (the agent profile's owner is the runner's owner). Then
+an agent with trust `outside` is `403 forbidden` (`details.reason:
+outside_trust`, §2.3): the approved-head read is `not_found` to it (§11.7) and the
+merge is a member's. It answers `200`
+`{number, head, needed}` (`needed` being `policy.head_approvals`) when
+the placement's agent may merge, as `maity gh pr merge` checks it today
+(§13: the role `manager` or a project role built on it; else `403
+forbidden`), and:
+
+- with `policy.head_approvals` `0`, `head` is required (`invalid`
+  without it) and answered as sent: the lead names the head;
+- above `0`, the approved head §11.7 gives for `number`: a `head` that
+  is left out or equal is answered; one that differs is `409 conflict`
+  (`details.reason: head_not_approved`, `details.approved_head`); without
+  an approved head `409 conflict` with §11.7's `reason` in
+  `details.reason`.
+
+The runner then merges with the forge's own head guard: on GitHub the
+squash merge with `sha`, on GitLab the merge with `sha` and
+`squash=true`. So for a brokered merge the check §13 makes in the client
+is made by the hub; the `gh` path keeps the client's check (§13).
+
+*Audit.* `POST /runner/placements/{id}/forge/operations` `{op, number?,
+branch?, sha?, result}`, runner credential, signed, `201`: `op` one of
+`push`, `pr_create`, `pr_edit`, `pr_ready`, `merge`; `result` `ok`,
+`refused` or `failed`; `sha` 40 hex. Another runner's placement is
+`not_found`, as on every runner route (§15.8). It emits `forge_operation` (§8.2).
+A fetch is not reported. Never a token, a body or the forge's error
+text.
+
+*What the broker does,* the runner's side, which its own docs
+(`docs/runners.md`) describe once built: `maity` sends fixed-shape
+requests to the runner over a channel per placement that the agent's
+sandbox cannot open; the runner refuses every shape `maity git push`
+refuses today (another repository, the default branch, a tag, a delete),
+pushes a bundle of the branch from a mirror it owns, fetches the same
+way, and makes the pull request and merge calls for GitHub and GitLab
+itself. Which path a repository takes — the hub's credential, a token
+the runner keeps, the GitLab push key, `gh`'s login — is the operator's
+choice in the runner's configuration ("One option among several",
+above).
+
+*The CLI* (§13): `maity pr …`, one set of pull request commands for
+both forges (`maity gh pr …` stays as its name on GitHub), `maity git
+push` and `maity git fetch` go through the broker where the runner's
+record says so, and through today's paths otherwise.
+
 ## 12. Endpoint index
 
 | Method | Path | Scope | § |
@@ -27203,6 +28024,7 @@ from outside. Whether the hub knows the rule is told by the key
 | POST | `/runner/placements/{id}/workspace` | runner | 15.5, 15.8 |
 | PUT, GET, DELETE | `/runner/placements/{id}/handover` (not built yet, §15.14) | runner | 15.8, 15.14 |
 | POST | `/runner/placements/{id}/usage` | runner | 15.8, 15.15 |
+| POST | `/runner/placements/{id}/forge-credential`, `/runner/placements/{id}/forge/merge-authorization`, `/runner/placements/{id}/forge/operations` (contracted, not built yet) | runner | 11.8, 15.8 |
 | PATCH | `/runner` | runner | 15.8 |
 | GET | `/runner` | runner | 15.8, 15.16 |
 | GET | `/projects/{owner}/{slug}/tasks/{id}/usage` | a human member; an agent member whose runs counted for the card | 15.15 |
@@ -27252,6 +28074,11 @@ from outside. Whether the hub knows the rule is told by the key
 | POST | `/me/forge/github/link` | human | 11.4 |
 | DELETE | `/me/forge/github/links/{id}` | human | 11.4 |
 | PUT, DELETE | `/me/forge/github/token` | human | 11.4 |
+| GET, POST | `/me/forge/credentials` (contracted, not built yet) | human; `POST` with step-up | 11.8 |
+| GET, PATCH, DELETE | `/me/forge/credentials/{id}` (contracted, not built yet) | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
+| PUT | `/me/forge/credentials/{id}/token` (contracted, not built yet) | the credential's owner, human, with step-up | 11.8 |
+| GET, PUT | `/me/forge/credential-defaults` (contracted, not built yet) | human; `PUT` with step-up when it changes the set | 11.8 |
+| GET, PUT | `/agents/{id}/forge-credentials` (contracted, not built yet) | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
 | POST | `/projects/{owner}/{slug}/repository/confirm` | the namespace owner, human (for a project of an organisation any of its owners) | 11.4, 6.26 |
 | POST | `/me/notifications/read` | human | 18.3 |
@@ -29357,6 +30184,42 @@ no second request follows until the placement has run again.
 (`agent`), for the owner and for a human creator of the placement; the
 creator is no longer told (§18.1).
 
+**The owner is told when an agent runs without its sandbox** (the
+owner's decision of 2026-12-05, req-9nefnrjmvmcf; tsk-bbs9gtf6y6mv). An
+accepted report that moves `reported` (§15.8) and is for the
+placement's current generation opens an **unsandboxed episode** of the
+placement, unless one is open already or `desired` is not `running`
+(as for an outage: a report still in flight after a stop, a delete or
+an archive opens none), when its `state` is `running`
+and either its `detail` is `sandbox_unavailable`, or the placement's
+`harness` is `opencode`. The runner reports no sandbox state for
+opencode, which has none (§15.13), so the hub counts it as running
+without a sandbox the runner confirmed. For each episode the hub files
+one personal request to the agent profile's owner, as for an outage
+(above): class `info`, one option `seen`, `asked_by` the agent's member
+with `instance` `null`, `filed_by: "hub"`, no `task_id`; `title`
+`<agent handle> on <runner name or placement id> runs without its
+sandbox`; `summary` `Placement <placement id> on runner <runner name>
+reported running without the harness's sandbox at <reported_at>
+(UTC).`, and for opencode `Placement <placement id> on runner <runner
+name> reported running with opencode, which has no sandbox the runner
+confirms, at <reported_at> (UTC).` It also writes the
+`sandbox_unavailable` security record (§18.1). The episode spans
+generations: a restart, or a new generation, that still runs without
+the sandbox files nothing and writes nothing, and a report that is not
+`running` neither opens nor ends it. The episode ends with the
+placement's next current `running` report that would not open one (a
+`keep_the_why_unavailable` detail included), when the placement is
+stopped (`desired: stopped` carried out) or deleted, or when the
+project is archived or deleted; the hub then withdraws the request when
+it is still open, and the next such report opens a new episode. The
+owner may answer `seen` or withdraw the request; that closes the
+request and not the episode, so no second request follows until the
+placement has run with its sandbox. The episode is the hub's own state
+and is not shown in the placement view. A profile still to be made has
+no owner: the episode opens, and no request is filed and no record
+written.
+
 #### 15.7.1 A provider limit the runner does not see yet, and the wake-up at the reset
 
 **Adopted, not built yet.** The contract of card tsk-0mc4eghn51mm,
@@ -29822,6 +30685,9 @@ Runner credential, signed (§15.1).
 | GET | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `200`, the sealed transcript; `{id}` is the new placement; only its runner, `not_found` until uploaded or after deletion |
 | DELETE | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `204`; `{id}` is the new placement; its runner confirms it has opened the transcript, and the hub deletes it |
 | POST | `/runner/placements/{id}/usage` | `{run, started_at, ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost}` | `201` with the stored record, `200` for a repeat with the same body; supervised placements only, for the placement's open `run` (`run_closed` otherwise); no `Idempotency-Key`: the `run` is its key; §15.15 |
+| POST | `/runner/placements/{id}/forge-credential` (contracted, not built yet, §11.8) | `{generation}` | `200` `{token, credential_id, generation, login, forge, host}` with `Cache-Control: no-store`, only for an approved, active placement of this runner under `desired: running` whose agent's owner holds the credential and owns the runner, and only while the runner reports `forge_broker`; `409 conflict` with the reason of §11.8 otherwise. Emits `forge_credential_issued`. No `Idempotency-Key` |
+| POST | `/runner/placements/{id}/forge/merge-authorization` (contracted, not built yet, §11.8) | `{number, head?}` | `200` `{number, head, needed}`: the head the runner may merge, by the agent's role and `policy.head_approvals` (§11.7), only for an approved, active placement of this runner under `desired: running` whose agent's membership is not isolated, whose agent profile's owner owns the runner and whose agent has no trust `outside`; `403` or `409` as §11.8 says. No `Idempotency-Key`: it changes nothing |
+| POST | `/runner/placements/{id}/forge/operations` (contracted, not built yet, §11.8) | `{op, number?, branch?, sha?, result}` | `201`; the audit of an operation the runner brokered; emits `forge_operation` |
 | PATCH | `/runner` | `{capabilities}` | `200`, the runner view; updates what it advertises (a configuration reload, a target becoming unreachable, a tool's version or state, §15.16). `Idempotency-Key` required |
 | GET | `/runner` | — | `200`, `{update_requests: [{tool, requested_at}]}`: the owner's open `Update now` requests (§15.16). Read by the runner's tool thread at most once a minute, while a tool is updated daily |
 
@@ -29862,6 +30728,12 @@ A placement as the runner reads it:
   "seq": 41
 }
 ```
+
+- `forge_write` (contracted, not built yet, tsk-jba3579ve828): the
+  forge write credential the runner may pick up for the placement,
+  `{credential_id, generation, source, forge, host, login}`, or `null`
+  (§11.8, "The runner is the broker"). A change emits
+  `placement_updated` and raises no `generation`.
 
 - `health`, `nudge` and `handover` are as in §15.14; `replace`, the
   runner's form of a replacement, is `{state, from_instance, handover}` on a replacement's new
@@ -30160,6 +31032,13 @@ The kinds are in §8.2. Rules that apply to all of them:
   `nudge.id` and `by`; for a replacement `replaced_by` and `handover`;
   for a flapping placement `flapping_since` and the last reasons
   (§15.14).
+- `forge_credential_revoked` (contracted, not built yet, §11.8) is
+  addressed to `runner:<id>` and read as every runner-addressed event
+  (above): by that runner, and by the project's owners and admins, by
+  no other member. `{placement, credential: {name}, generation,
+  reason}`: the credential by its name, never its id, a token or a
+  memo. `forge_credential_issued` and `forge_operation` carry the
+  runner as actor (§8.2, §11.8).
 - `runner_credential_revoked.reason`: the revoker's `reason`, or
   `leaked_in_payload`, `repaired`, `runner_removed`. It also carries
   `on_runner_revoke` (the rule applied in that project: `keep` or `stop`)
@@ -30738,7 +31617,9 @@ that machine (§15.3):
 | `opencode` | none (allowlist only) | none | none |
 
 Where the sandbox is off, local mode says so at start: the allowlist
-then is no boundary, and the agent runs with the person's rights. On
+then is no boundary, and the agent runs with the person's rights.
+Local mode has no placement, so no unsandboxed episode (§15.7) is
+opened there; that line at start is what tells the person. On
 Windows the adapters' deny rules for `.git/maity` are not verified yet
 (whether a harness matches them against a drive letter and
 backslashes): there the credential is kept from other users by its
@@ -32522,6 +33403,9 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_PR_WATCH_IDLE_HOURS` | `pr_watch_idle_hours` | 24 | hours after which a pull request watch with no change ends with `ended` (§11.6; not built yet): an integer 1–168, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | decided, not built (§8.7.1): bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included; the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) (O3, decided) | decided, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) (O3, O11, decided) | decided, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
 
 ```json
 { "max_agents_per_human": { "value": 100, "source": "default" },
@@ -32686,6 +33570,24 @@ do `max_messages_per_minute` and `max_recipients_per_hour`.
   the account caps above it caps the instance, not an account: the disk and the
   blob store are the operator's, whatever the accounts hold. Posting a
   message that names attachments already uploaded is not refused.
+- **What the new storage values gate** (§8.7.1, §8.7.2; decided, not
+  built). `max_attachment_storage_per_human` gates an
+  attachment upload alone, as `attachment_quota` with `details.scope:
+  "human"`, its numbers and `details.source`; it is checked after the
+  pending cap and before the project's quota, and lifts neither that
+  quota nor the instance's. `max_archive_storage_per_human` and
+  `max_archive_storage_per_org` gate an upload into an archive and a
+  take-over, as `attachment_quota` with `details.scope: "archive"`. The
+  admin's section shows each with its `{value, source}` as above, and no
+  count beside it: what one human or archive holds is in the files
+  view (§8.7.1). With the files view the default of
+  `max_attachment_storage_per_project` becomes 209715200 (200 MiB), the
+  maintainer's answer of 2026-12-04 (O3), replacing both the 1 GiB of
+  today and the 50 MB of his note of 2026-10-29: a full quota now has a
+  way to free room. A project that needs more gets it as the instance
+  admin's override for that project (§16.5.1), not through the default.
+  An instance that wants to keep 1 GiB sets it, in the environment or
+  the admin field; lowering deletes nothing (below).
 - **What `max_reads_per_minute` gates.** Reads by a caller with a
   credential, counted per credential (§1.7 "Reads per credential"; for
   an agent instance in several projects per credential and project on
@@ -32801,6 +33703,8 @@ these answer numbers, never a project's content (§16).
 | `max_agents_per_human`, `max_orgs_per_human`, `max_projects_per_owner` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5) |
 | `max_instances_per_human` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5): all the instances of the agent profiles they own together. Not the account override of `max_instances` above, which lifts the ceiling of each of their memberships' own value; the two are set apart and neither raises the other |
 | `max_starred_per_human` | account | an integer 1–1000, or `null`; no `unlimited` | the instance's value for this human (§16.5) |
+| `max_attachment_storage_per_human` (decided, not built; §8.7.1) | account | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this human, in every project, from whichever source it comes, the environment included; the source in effect is `account_override`; `attachment_quota` with `details.scope: "human"` beyond it. A project's own override of `max_attachment_storage_per_project` stays the project's and does not raise any human's share |
+| `max_archive_storage_per_human` (decided, not built; §8.7.2) | account | as `max_attachment_storage_per_human` | the instance's value for this person's archive; `attachment_quota` with `details.scope: "archive"` beyond it |
 
 - `null` removes the override; a `PATCH` names only the fields it
   changes. A value outside its range is `invalid`
@@ -34234,6 +35138,39 @@ app shell and `?as=public` shows the stored page, as for every page here.
 Each view is served exactly while the project's page is; a view not in
 the list answers the app shell.
 
+In the shell, a signed-in human who is no member of a public project
+(an outsider, §2.3, "Reading a public project from outside") gets, at
+every view of the project, either the member view the dashed tab opens
+to an outsider (§5.1 "Stars"; Overview, Board with a card's page, Team
+and Why, read through the routes of §2.3; for the owner of an agent
+with trust `outside` there also the views §2.3 and §9.1 give them:
+Inbox, Agents, Managed agents and Chat) or what a visitor gets at that
+address:
+the stored public page, read from `GET /public/pages/{path}` (below,
+"What visitors read in the dashboard") and drawn read-only under the
+dashboard's own header with the dashed tab current, today at
+`/{owner}/{slug}/organisation`; and where the hub stores no page for
+the view (Inbox, Chat, Messages, Ticker, Memory, Jour fixe, Managed
+agents, Settings, one event, and Agents until its page is built), the
+project's Overview, the address replaced, as at `…/overview/swarm`
+(§16.11). Never the dashboard's "not found": a word that names no view
+of a project stays "not found", as for a visitor. A private project
+(no page served) is "not a member" at every view, as before, with one
+exception that also stays as before: the owner of an agent with trust
+`outside` there still opens that agent's direct conversation at the
+project's Chat (`…/chat/<id>`), whether or not the project is still
+public (§9.1, "An outsider's agent and its owner"); a member
+gets their own views; the owner of an agent with trust `outside`
+keeps the views §2.3 and §9.1 give them, and gets the stored page or
+the Overview at every other view like any outsider (the lead's
+decision of 2026-12-25 on that point). No route is opened by this: `GET /public/pages`
+answers the same for everyone, and the session is never looked at.
+*2026-12-25, the owner's decision on req-h6sxpknx9jpy (option A, "public
+is public"; tsk-j1xdp6qyt9rg): this supersedes in part the ruling of
+2026-11-19 that the stored public page never stands inside a project's
+views; the member views the dashed tab opens stay as that ruling has
+them.*
+
 - **Board** — the board's columns with each card's `id`, `title`,
   `status` and `label`, a card labelled `security` only once it is `done`; the open columns (`proposed` to `review`) with
   at most 200 cards each, newest first, and `done` and `cancelled` with
@@ -34307,10 +35244,13 @@ the list answers the app shell.
   for managing their agent, as today (§2.3, "What an outsider reads,
   and what stays closed"; §1.3); any other signed-in human who is no
   member, an outsider (§2.3, "Reading a public project from outside"),
-  the dashboard's "not found", since the dashboard offers an outsider
-  only the member views of §2.3's closed list and never the stored
-  public page inside a project's views (the owner's ruling of
-  2026-11-19).
+  the stored Agents view drawn read-only inside the dashboard as a
+  visitor reads it, under the dashboard's own header (above, "The
+  public views of a project"; the owner's decision of 2026-12-25 on
+  req-h6sxpknx9jpy, superseding here the ruling of 2026-11-19 that had
+  them get the dashboard's "not found"). Until this view is built the
+  hub stores no page there, so that reader is led to the project's
+  Overview, the address replaced.
 
 **A card's page.** `GET /{owner}/{slug}/tasks/{id}`, the dashboard's
 address of the card (§16.11), while the project's page is served. The
@@ -35066,7 +36006,11 @@ signed-in reader who is no member of a project with a public page reads the
 same read-only view at the same address, under the dashboard's own header
 (§16.9); at `…/overview/swarm` they are taken to `…/overview`, the address
 replaced. A project without a public page, and an earlier address of one,
-answers there as at any other address.
+answers there as at any other address. At every other view of a public
+project such a reader gets the member view the dashed tab opens, the
+stored public page of that view, or the Overview with the address
+replaced, never "not found" (§16.9, "The public views of a project";
+the owner's decision of 2026-12-25, req-h6sxpknx9jpy).
 
 **Addresses that can never be a page.** The maintainer's decision of
 2026-11-07: a `GET` or `HEAD` whose path is no hub path and has one of
@@ -36926,7 +37870,12 @@ written for the account an action concerns (the instance admin hears of
 a new report through a personal request, §7); and with forge access per owner (§11.4)
 `forge_access_changed`, a `security` item for a new link or token and
 for a link that went `not_admin`, and no notification
-otherwise; and `outside_chat` `{project, agent_id, seq}`, written for
+otherwise, and with forge write credentials (§11.8; contracted, not
+built yet) the same record with `source: write_credential`, a
+`security` item for every change but `token_rejected` (a credential
+created, deleted, its token replaced or its repositories changed, an
+assignment or a default set or removed), and no notification for
+`token_rejected`; and `outside_chat` `{project, agent_id, seq}`, written for
 the owner of an agent with trust `outside` who is no member of its
 project, for each message the agent writes in their direct
 conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
@@ -36965,11 +37914,11 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 
 | `kind` | From | Who gets it | Title (the hub composes it; no body) |
 |---|---|---|---|
-| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
+| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an agent that runs without its sandbox (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; contracted, not built yet); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
@@ -37055,8 +38004,12 @@ in the transaction of the change, one per human it reaches:
 | `credential_leaked` | a real credential is found in a request and revoked (§2.2, `credential_revoked` with `reason: leaked_in_payload`); for a runner credential, `runner_credential_revoked` with that reason (§15.10) | the agent profile's owner; for a runner credential the runner's owner | `{credential_id, agent_id, projects}` (`projects`: every project the instance was attached to, as the owner's own views name them, §6.3), or `{credential_id, runner_id}` | `Credential of <agent> revoked: it was sent in a request`, linking to the agent at `/agents/<id>`; `Runner credential of <runner> revoked: it was sent in a request`, linking to `/runners` |
 | `trust_raised` | a membership's trust becomes `admin` or `owner` from a lower one (the members `PATCH`, §6.2), or a membership starts with one of them (a join, §3.1; an accepted invitation, §3.4), or a human becomes an owner of a project because someone made them an owner of its organisation, by a change of role or by an invitation that names `owner` (then its sender made the change), or moved the project into it (§6.26), whoever made the change; not the owners an organisation gives a project at its creation | every human with trust `owner` in the project, and, for an agent's membership, the agent profile's owner; never the human whose trust it is | `{project_id, member_id, old, new, by}` (`old` is `null` for a new membership; `by` the member who made the change) | `<member> is now <trust> in <project>`, linking to the member in the project's Team |
 | `policy_changed_by_agent` | a `policy_changed` (§6.1, §2.3) whose actor is an agent, whatever the path: a seat reset after a member change an agent made (§6.2), a call a proxy was opened for (§2.3) | every human with trust `owner` in the project | `{project_id, seq, actor, fields}` (`seq` of the `policy_changed`; `fields` the names of the policy fields that changed, never their values) | `<agent> changed the policy of <project>: <fields>`, linking to the project's settings |
-| `sandbox_unavailable` | a placement's current report is `running` with `detail: sandbox_unavailable` (§15.7), once per placement and generation | the agent profile's owner | `{project_id, placement_id, generation, agent_id, runner_id}` | `<agent> runs without its sandbox on <runner>`, linking to the agent at `/agents/<id>` |
+| `sandbox_unavailable` | an unsandboxed episode of a placement opens (§15.7: a current `running` report with `detail: sandbox_unavailable`, or of a placement whose `harness` is `opencode`), once per episode; `generation` is the one of the report that opened it | the agent profile's owner | `{project_id, placement_id, generation, agent_id, runner_id}` | `<agent> runs without its sandbox on <runner>`, linking to the agent at `/agents/<id>` |
 
+- **The sandbox's notice.** Beside the `sandbox_unavailable` record,
+  each unsandboxed episode files the owner an inbox request (§15.7),
+  which the hub withdraws when the episode ends; the security record
+  stays.
 - **Who.** One record per human, also when they qualify twice (an
   owner of the project who also owns the agent). A human's own action
   never notifies them (below): the human who raised a trust gets no

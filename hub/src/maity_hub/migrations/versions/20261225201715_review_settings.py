@@ -13,7 +13,7 @@ No backfill beyond the columns' defaults. The downgrade drops the columns; the c
 this revision has neither the fields nor anything that reads them.
 
 Revision ID: 20261225201715_review_settings
-Revises: 20261223120000_note_confirm
+Revises: 20261225203000_plc_unsandboxed
 Create Date: 2026-12-25
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20261225201715_review_settings"
-down_revision: str | None = "20261223120000_note_confirm"
+down_revision: str | None = "20261225203000_plc_unsandboxed"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -18643,6 +18643,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "sign-in: a methods call that answers " + status + " leaves the password form alone, with no error");
   }
   win.Maity.api.get = dsGet;
+  // Sign in with GitHub or GitLab (§2.11, tsk-y6y2m7hb3sgc): a button per provider GET /auth/methods lists, none
+  // while it lists none; a click posts the start with the page's next and goes to the provider only by a plain
+  // https address; a provider switched off meanwhile, or one the hub does not know, is said in words.
+  {
+    const pvBox = () => main.querySelector(".sign-in-providers");
+    const pvButtons = () => (pvBox() ? pvBox().querySelectorAll("button").map((b) => text(b)) : []);
+    const pvSaid = () => text(pvBox().querySelector(".send-status"));
+    await go("#/maintainer/maity/inbox"); await go("#/"); await dsSettle();
+    expect(byId("login-email") && !pvBox(), "providers: no button while the hub lists none (the default, every provider off)");
+    const pvSearch = win.location.search;
+    const pvAssigned = [];
+    win.location.assign = (u) => { pvAssigned.push(u); };
+    const pvPost = win.Maity.api.post;
+    const pvPosts = [];
+    win.Maity.api.post = (p, b) => { if (p.startsWith("/auth/oauth/")) pvPosts.push([p, b]); return pvPost(p, b); };
+    win.location.search = "?providers=github,gitlab";
+    await go("#/maintainer/maity/inbox"); await go("#/login?next=" + encodeURIComponent("/maintainer/maity/board")); await dsSettle();
+    expect(byId("login-email") && JSON.stringify(pvButtons()) === JSON.stringify(["Sign in with GitHub", "Sign in with GitLab"])
+      && pvBox().getAttribute("aria-label") === "Sign-in providers" && pvBox().parentNode.classList.contains("or"),
+      "providers: a button per provider the hub lists, in its order, under the rule of the other ways in " + JSON.stringify(pvButtons()));
+    btn(pvBox(), "Sign in with GitHub").click(); await dsSettle();
+    expect(JSON.stringify(pvPosts) === JSON.stringify([["/auth/oauth/github/start", { next: "/maintainer/maity/board" }]])
+      && JSON.stringify(pvAssigned) === JSON.stringify(["https://github.com/login/oauth/authorize?client_id=fixture-client&state=fixture-state"]),
+      "providers: a click starts the flow with the page's next and goes to the provider's page " + JSON.stringify([pvPosts, pvAssigned]));
+    // The address is followed only when it is plain https: an http, a javascript: or a missing one is refused, the button usable again.
+    for (const bad of ["http://github.com/login/oauth/authorize?state=x", "javascript:alert(1)", "https://user@github.com/x", null]) {
+      pvAssigned.length = 0;
+      win.Maity.api.post = (p, b) => (p === "/auth/oauth/gitlab/start" ? Promise.resolve({ authorize_url: bad }) : pvPost(p, b));
+      btn(pvBox(), "Sign in with GitLab").click(); await dsSettle();
+      expect(!pvAssigned.length && pvSaid() === "Not signed in: the hub's answer is no https address" && !btn(pvBox(), "Sign in with GitLab").disabled,
+        "providers: an authorize_url that is not plain https is not followed (" + bad + ") " + pvSaid());
+    }
+    // Switched off since the page read the methods: the hub's method_disabled; an id it does not know: not_found.
+    win.Maity.api.post = pvPost;
+    win.location.search = "?providers=github";
+    btn(pvBox(), "Sign in with GitLab").click(); await dsSettle();
+    expect(!pvAssigned.length && pvSaid() === "Not signed in: this hub does not offer it", "providers: a provider switched off meanwhile is said in words " + pvSaid());
+    const pvUnknown = await win.Maity.api.post("/auth/oauth/codeberg/start", {}).then(() => null, (e) => e);
+    expect(pvUnknown && pvUnknown.status === 404 && pvUnknown.code === "not_found" && win.Maity.api.isPublicPath("/auth/oauth/github/start"),
+      "providers: the fixture hub answers not_found for an id that is neither github nor gitlab; the start is a visitor's call");
+    // A rate limit on the start (§2.11.7, shared with the login's) is said as the other ways in say it.
+    win.Maity.api.post = (p, b) => (p.startsWith("/auth/oauth/") ? Promise.reject(new win.Maity.api.ApiError("x", 429, p, "rate_limited", {})) : pvPost(p, b));
+    btn(pvBox(), "Sign in with GitHub").click(); await dsSettle();
+    expect(!pvAssigned.length && pvSaid() === "Not signed in: too many tries just now; wait a minute and try again", "providers: a rate limit on the start is said in words " + pvSaid());
+    win.Maity.api.post = pvPost; win.location.search = pvSearch; delete win.location.assign;
+    await go("#/maintainer/maity/inbox"); await go("#/"); await dsSettle();
+    expect(byId("login-email") && !pvBox(), "providers: none again once the hub lists none");
+  }
   byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
   main.querySelector("form").dispatch("submit"); await dsSettle();
   expect(!byId("login-email"), "sign-in: and the password signs in as before");
@@ -25368,6 +25416,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const sesBanner = () => main.querySelector(".signin-banner");
   expect(sesBanner() && text(sesBanner()).includes("New sign-in by mail: Firefox on Linux, 192.0.2.80") && btn(sesBanner(), "End this session") && btn(sesBanner(), "This was me"),
     "sessions: a mail sign-in is a banner on every page, with End this session and This was me");
+  // A provider sign-in (§2.6.5, §2.11.3; tsk-y6y2m7hb3sgc) is named by the one label map, a provider the page does not
+  // know by its raw id, and raises the banner as a mail sign-in does: "New sign-in with <provider>". A completed
+  // registration's session has words of its own.
+  {
+    const pvGet = win.Maity.api.get;
+    const pvSession = (id, provider, browser, ip, extra) => Object.assign({ id, current: false, method: "provider", provider,
+      created_at: "2026-10-22T15:00:00Z", last_seen_at: "2026-10-22T15:00:00Z", expires_at: "2026-11-05T15:00:00Z", browser, os: "Windows", ip,
+      approved_by: null, second_factor: false, good_standing: false, confirmed_at: null, confirmed_by: null,
+      created: { record: "acr-9" + id.slice(-2), ip, browser, os: "Windows" }, ended_at: null, ended_by: null }, extra || {});
+    const pvItems = [
+      pvSession("hss-pv01", "github", "Edge", "198.51.100.40"),
+      pvSession("hss-pv02", "codeberg", "Vivaldi", "198.51.100.41"),
+      pvSession("hss-pv03", "gitlab", "Opera", "198.51.100.42", { good_standing: true, second_factor: true }),
+      pvSession("hss-pv04", undefined, "Brave", "198.51.100.43", { method: "register", good_standing: true }),
+    ];
+    delete pvItems[3].provider;
+    win.Maity.api.get = (p, ...r) => pvGet(p, ...r).then((v) => (/^\/auth\/sessions(\?ended=true)?$/.test(p) ? Object.assign({}, v, { items: pvItems.concat(v.items) }) : v));
+    await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
+    expect(text(sesRow("hss-pv01")).includes("Signed in with GitHub,") && text(sesRow("hss-pv02")).includes("Signed in with codeberg,")
+      && text(sesRow("hss-pv03")).includes("Signed in with GitLab,") && text(sesRow("hss-pv04")).includes("Signed in with a completed registration,"),
+      "sessions: a provider sign-in by the provider's name, an unknown provider by its id, a registration in words " + text(sesRow("hss-pv02")));
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+    const pvFlags = sesBanner() ? sesBanner().querySelectorAll(".flag").map((f) => text(f.querySelector("p"))) : [];
+    expect(sesBanner() && sesBanner().getAttribute("aria-label") === "New sign-ins"
+      && pvFlags.some((t) => t.startsWith("New sign-in with GitHub: Edge on Windows, 198.51.100.40"))
+      && pvFlags.some((t) => t.startsWith("New sign-in with codeberg: Vivaldi on Windows, 198.51.100.41"))
+      && pvFlags.some((t) => t.startsWith("New sign-in by mail: Firefox on Linux, 192.0.2.80"))
+      && !pvFlags.some((t) => t.includes("Opera") || t.includes("Brave")),
+      "sessions: an unconfirmed provider sign-in raises the banner, named; one in good standing and a registration do not " + JSON.stringify(pvFlags));
+    win.Maity.api.get = pvGet;
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+    expect(sesBanner() && !text(sesBanner()).includes("New sign-in with"), "sessions: the provider sign-ins gone from the list, gone from the banner");
+  }
   // What the banner stands on: the active sessions alone, without the ended ones (tsk-g776fdyg6ekc),
   // read beside the page's own reads, not after them (tsk-qw08c8ds214g; the board's closed columns
   // are read by M.api.get when the board begins).
@@ -27404,13 +27485,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(bcCount && text(bcCount) === "1",
           "outside inbox: the dashed tab's Inbox pill shows the hub's count of that agent's open asks " + JSON.stringify(bcTab && text(bcTab)));
       }
-      // Their agent there as a member (not from outside): no Inbox tab for an outsider, and its address is not found.
+      // Their agent there as a member (not from outside): no Inbox tab for an outsider, and its address leads to the
+      // Overview (the owner's decision of 2026-12-25, req-h6sxpknx9jpy: no "not found" in a public project).
       oiTrust = "member";
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
       await go("#/stranger/tool/inbox"); for (let k = 0; k < 8; k++) await tick();
       const oiTabsMember = otShown().map((x) => x[0]);
-      expect(!oiTabsMember.some((x) => x.startsWith("Inbox")) && !text(main).includes("Helper asks which way") && oiRead.length === 0,
-        "outside inbox: without an agent from outside, no Inbox tab and no inbox for an outsider " + JSON.stringify([oiTabsMember, oiRead]));
+      expect(!oiTabsMember.some((x) => x.startsWith("Inbox")) && !text(main).includes("Helper asks which way") && oiRead.length === 0
+        && M_.route.current().path === "/stranger/tool/overview" && main.querySelector("section.view-overview"),
+        "outside inbox: without an agent from outside, no Inbox tab and no inbox for an outsider, the Overview instead " + JSON.stringify([oiTabsMember, oiRead, M_.route.current().path]));
       M_.api.get = oiGet; M_.api.getAll = oiAll;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
@@ -27500,6 +27583,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await go("#/stranger/tool/placements"); for (let k = 0; k < 10; k++) await tick();
       expect(agCredAsked.some((p) => p.includes("/agt-tool-mine/")) && !agCredAsked.some((p) => p.includes(agKept.id)),
         "outside agents: the placements' credentials are read for the agent from outside only " + JSON.stringify(agCredAsked));
+      // The owner of an agent from outside gets the public pages too (the lead, 2026-12-25, on req-h6sxpknx9jpy), for every
+      // view their own views (Inbox, Agents, Managed agents, Chat) do not cover: Organisation is the stored public page, a view
+      // with no page (Messages) the Overview, the address replaced. Their own views stay theirs, no public page asked for.
+      {
+        const agOrg = "/public/pages/stranger/tool/organisation";
+        viPages[agOrg] = { path: "/stranger/tool/organisation", kind: "organisation", data: { nodes: [
+          { index: 0, person: { name: "Sam", handle: "sam", page: "/sam", picture: null }, role: "coder", reports_to: null }] } };
+        const agBefore = viAsked.length;
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/organisation"); for (let k = 0; k < 8; k++) await tick();
+        const agPub = viView();
+        const agPubOk = !!agPub && agPub.getAttribute("data-kind") === "organisation" && !!main.querySelector("section.view-public")
+          && !main.querySelector("section.view-unknown") && text(agPub).includes("Sam") && M_.route.current().path === "/stranger/tool/organisation"
+          && otShown().map((x) => x[0]).includes("Agents");
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/messages"); for (let k = 0; k < 8; k++) await tick();
+        const agMsgOk = M_.route.current().path === "/stranger/tool/overview" && !!main.querySelector("section.view-overview")
+          && !viView() && !main.querySelector("section.view-unknown");
+        const agOwnRead = viAsked.length;
+        const agOwn = [];
+        for (const [at, view] of [["inbox", "section.view-inbox"], ["agents", "section.view-agents"], ["placements", "section.view-agents"]]) {
+          await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+          await go("#/stranger/tool/" + at); for (let k = 0; k < 10; k++) await tick();
+          if (!main.querySelector(view) || viView() || main.querySelector("section.view-public") || M_.route.current().path !== "/stranger/tool/" + at) agOwn.push([at, M_.route.current().path]);
+        }
+        delete viPages[agOrg];
+        expect(agPubOk && agMsgOk && JSON.stringify(viAsked.slice(agBefore)) === JSON.stringify([agOrg]),
+          "outside agents: for the owner of an agent from outside, Organisation is the public page and Messages leads to the Overview "
+          + JSON.stringify([agPubOk, agMsgOk, viAsked.slice(agBefore), M_.route.current().path]));
+        expect(!agOwn.length && viAsked.length === agOwnRead,
+          "outside agents: the owner's own views (Inbox, Agents, Managed agents) stay theirs, no public page asked for " + JSON.stringify([agOwn, viAsked.slice(agOwnRead)]));
+      }
       // A saved Organisation address: an outsider gets the list, not the tree (review A2924).
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
       await go("#/stranger/tool/agents/organisation"); for (let k = 0; k < 10; k++) await tick();
@@ -27598,15 +27713,67 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(pressed) === JSON.stringify(["BUTTON:Read again"]), "outsider: Why has no write control, Read again (a read in this page) alone " + JSON.stringify(pressed));
     }
     M_.api.fixtureOutside.repository_public = false;
-    // A view an outsider does not read is not found, never the public page; Overview's other tabs are its Summary.
+    // A view the dashed tab does not open (the owner's decision of 2026-12-25, req-h6sxpknx9jpy, option A;
+    // web/context/shell.md 7c33454d): the stored public page where the hub has one, drawn under the reader's
+    // header with the dashed tab current, as a visitor reads it; else the Overview, the address replaced. Before,
+    // each was "not found". An unknown view word stays not found, as for a visitor.
     {
-      const before = viAsked.length, wrong = [];
-      for (const at of ["inbox", "settings", "chat", "organisation"]) {
-        await go("#/stranger/tool/" + at); for (let k = 0; k < 6; k++) await tick();
-        if (!main.querySelector("section.view-unknown") || viView() || text(main).includes("A tool for tools.")) wrong.push(at);
+      const OT_ORG = "/public/pages/stranger/tool/organisation";
+      viPages[OT_ORG] = { path: "/stranger/tool/organisation", kind: "organisation", data: { nodes: [
+        { index: 0, person: { name: "Sam", handle: "sam", page: "/sam", picture: null }, role: "coder", reports_to: null },
+        { index: 1, person: null, role: "reviewer", reports_to: 0 }] } };
+      const before = viAsked.length;
+      await go("#/stranger/tool/organisation"); for (let k = 0; k < 8; k++) await tick();
+      const opView = viView();
+      const opTool = otTab("stranger/tool");
+      expect(opView && opView.getAttribute("data-kind") === "organisation" && main.querySelector("section.view-public")
+        && !main.querySelector("section.view-unknown") && !main.querySelector(".page-failed")
+        && M_.route.current().path === "/stranger/tool/organisation"
+        && text(opView).includes("Sam") && text(opView).includes("Reviewer") && !opView.querySelector(".stored-page") && !opView.querySelector(".phero")
+        && opTool && opTool.getAttribute("aria-current") === "page" && !header.querySelector(".visitor-sign-in")
+        && JSON.stringify(viAsked.slice(before)) === JSON.stringify([OT_ORG]) && plainTitle() === "Organisation · Tool · Maity",
+        "outsider: Organisation is the project's public page under the reader's own header, the dashed tab current, read from GET /public/pages alone, never not found "
+        + JSON.stringify([opView && text(opView).slice(0, 120), M_.route.current().path, viAsked.slice(before), plainTitle()]));
+      expect(opView && !opView.querySelectorAll("button, input, select, textarea").filter((e) => !e.classList.contains("report-open")).length,
+        "outsider: the public Organisation has nothing to press but Report");
+      delete viPages[OT_ORG];
+      // No stored page at the address (the hub's 404): the Overview, the address replaced, never not found. Agents's public
+      // page is contracted, not built (tsk-vkhf68y3664g): it is not asked for, and leads to the Overview as well.
+      const wrong = [];
+      for (const at of ["organisation", "inbox", "settings", "chat", "messages", "ticker", "memory", "jour-fixe", "agents", "placements", "events/7"]) {
+        await go("#/stranger/tool/" + at); for (let k = 0; k < 8; k++) await tick();
+        if (M_.route.current().path !== "/stranger/tool/overview" || !main.querySelector("section.view-overview") || viView()
+          || main.querySelector("section.view-unknown")) wrong.push([at, M_.route.current().path]);
       }
-      expect(!wrong.length && viAsked.length === before,
-        "outsider: inbox, settings, chat and organisation are not found, never the public page " + JSON.stringify([wrong, viAsked.slice(before)]));
+      const asked = viAsked.slice(before + 1);
+      expect(!wrong.length && JSON.stringify(asked) === JSON.stringify([OT_ORG]),
+        "outsider: a view with no public page (Organisation once the hub has none, Inbox, Settings, Chat, Messages, Ticker, Memory, Jour fixe, Agents, "
+        + "Managed agents, an event) leads to the Overview, only Organisation's page asked for " + JSON.stringify([wrong, asked]));
+      await go("#/stranger/tool/no-such-view"); for (let k = 0; k < 6; k++) await tick();
+      expect(main.querySelector("section.view-unknown") && M_.route.current().path === "/stranger/tool/no-such-view" && viAsked.length === before + 2,
+        "outsider: a word that is no view of the project stays not found, no page asked for " + M_.route.current().path);
+      // A private project (the hub reads it to no outsider, `not_found`): "not a member" as before, at its own address,
+      // even where a public page of that address were stored; nothing of it drawn, no page asked for.
+      // (Another owner than stranger, so the count of reads under /projects/stranger/tool below holds.)
+      const OT_HIDDEN = "/public/pages/nobody/secret/organisation";
+      viPages[OT_HIDDEN] = { path: "/nobody/secret/organisation", kind: "organisation", data: { nodes: [] } };
+      const pvBefore = viAsked.length, pvWrong = [];
+      for (const at of ["organisation", "inbox", "overview"]) {
+        await go("#/nobody/secret/" + at); for (let k = 0; k < 8; k++) await tick();
+        if (!main.querySelector(".page-failed") || !text(main).includes("You are not a member of the project nobody/secret") || viView()
+          || main.querySelector("section.view-public") || M_.route.current().path !== "/nobody/secret/" + at) pvWrong.push([at, M_.route.current().path, text(main).slice(0, 80)]);
+      }
+      delete viPages[OT_HIDDEN];
+      expect(!pvWrong.length && viAsked.length === pvBefore,
+        "outsider: a private project stays not a member at every view, no public page asked for " + JSON.stringify([pvWrong, viAsked.slice(pvBefore)]));
+      // A member's own views at the same words: theirs, as before, no public page asked for.
+      const mvBefore = viAsked.length, mvWrong = [];
+      for (const [at, view] of [["organisation", "section.view-team"], ["inbox", "section.view-inbox"], ["settings", "section.view-settings"]]) {
+        await go("#/maintainer/maity/" + at); for (let k = 0; k < 8; k++) await tick();
+        if (!main.querySelector(view) || viView() || main.querySelector("section.view-public") || M_.route.current().path !== "/maintainer/maity/" + at) mvWrong.push([at, M_.route.current().path]);
+      }
+      expect(!mvWrong.length && viAsked.length === mvBefore,
+        "member: Organisation, Inbox and Settings are the member's own views, no public page asked for " + JSON.stringify([mvWrong, viAsked.slice(mvBefore)]));
       for (const at of ["overview/project", "overview/swarm"]) {
         await go("#/stranger/tool/" + at); for (let k = 0; k < 6; k++) await tick();
         expect(M_.route.current().path === "/stranger/tool/overview" && main.querySelector("section.view-overview") && !viView(),
@@ -27617,9 +27784,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // Counted: the reads under /projects/stranger/tool. Not counted: a boot's GET /bootstrap?project=,
       // asked before /me says the reader is no member and dropped (its project parts are a member's, §5.4).
       const reads = viAll.slice(otFrom).filter((p) => p.startsWith("/projects/stranger"));
-      expect(reads.length && reads.every((p) => OT_READS.test(p)) && !otWrites.length && viAsked.length === otPublicFrom,
-        "outsider: every read under the project's routes is one an outsider reads (a boot's /bootstrap not counted), nothing is written there, no public page is read "
-        + JSON.stringify([reads.filter((p) => !OT_READS.test(p)), otWrites, viAsked.slice(otPublicFrom)]));
+      // The public pages read: Organisation's alone, three times (drawn for the owner of an agent from outside, drawn for a
+      // plain outsider, then answered 404), by the views the tab does not open.
+      const publicRead = viAsked.slice(otPublicFrom);
+      expect(reads.length && reads.every((p) => OT_READS.test(p)) && !otWrites.length
+        && JSON.stringify(publicRead) === JSON.stringify(Array(3).fill("/public/pages/stranger/tool/organisation")),
+        "outsider: every read under the project's routes is one an outsider reads (a boot's /bootstrap not counted), nothing is written there, "
+        + "no public page is read but Organisation's " + JSON.stringify([reads.filter((p) => !OT_READS.test(p)), otWrites, publicRead]));
     }
     // An outsider's Join an agent (tsk-pgcm6wvyxxj4, tsk-62ymtm5q4evk; docs/api.md §6.1 "What the project allows"
     // and "The outsiders' opt-in", §3.1 "An outsider's agent"; js/members.js `M.teamHead`): on the Team page's head,
