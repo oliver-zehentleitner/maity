@@ -9401,9 +9401,16 @@ admins read them. The owner's decision of 2026-11-20 that a log line
 holds no text of the session (docs/api.md §15.7, "Which lines" and "Only
 text the runner wrote") stands: the tree names programs, and no argument,
 path, environment or screen line reaches it. A process's program name
-(the base name of its first word, at most 40 characters, scrubbed) is the
-one word the agents' side could choose; it carries none of the session's
-text. The tree alone tells the cases apart that the investigation left
+(the base name of its first word) is the one word the agents' side could
+choose; it carries none of the session's text. It is checked whole,
+then cut at 40 characters: one with `=`, `:` or `@`, a string in the
+credential format or anything the scrub would replace shows as
+`<secret>`. Cut first, a length-gated key (`hf_`, 20 characters on) or
+a credential whose second dot lies past the cut would lose the part its
+pattern needs and pass (agy-007's review of #2847). It stays on for every
+placement by default as a conscious choice: names only leave a small
+risk, a program that names itself like a secret, and that one is
+withheld. The tree alone tells the cases apart that the investigation left
 open: a stray `maity wait`, a long-lived helper or proxy below Codex, a
 test run, or nothing at all. Once per quiet spell (the record keeps the
 spell's `not_listening_since` as `diag_episode`, in actual.json, cleared
@@ -9418,8 +9425,16 @@ agents (`diagnose = false` turns it off).
   of each command line, scrubbed (the first version of the pull request,
   option A of the owner decision). Left out by the owner's decision
   (owner decision pending, recommended B): it would have been the one
-  exception to the 2026-11-20 rule, and the scrub only catches the
-  secret shapes it knows.
+  exception to the 2026-11-20 rule, and the scrub was written for
+  strings the runner wrote, not for raw text of the session. agy-007's
+  security review of that version (seq 328244) showed it leaking: words
+  cut to 60 characters before the scrub and the credential check ran,
+  so URL userinfo past the cut and length-gated keys got out in part; a
+  pane captured without joining its wrapped lines, so a maity credential
+  split before its second dot passed both the runner's and the hub's
+  check; and scrub gaps on raw text (userinfo with `@` or `?`,
+  `Proxy-Authorization`, `PASSWORD=` assignments, `curl -u`, API key
+  headers, maity token URLs, PEM blocks, JWTs).
 - A new `finding.diagnostic` field: a hub change, a new check and a
   reader rule of its own, where `log` already has the bounds, the
   scrub's place and the three readers.

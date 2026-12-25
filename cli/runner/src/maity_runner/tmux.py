@@ -32,6 +32,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from maity import sign
+
+from . import watch
 from .asuser import SSH_UNREACHABLE, AsUser, Unreachable
 
 PREFIX = "maity_"
@@ -200,15 +203,34 @@ def _descendants(listing: str, root: int) -> list[str]:
 NAME_WIDTH = 40  # characters of a program's base name in a watch diagnostic's tree
 
 
+# Characters no program's base name needs, but an assignment (`TOKEN=…`) or a URL's
+# userinfo (`user:pass@host`) carries: a first word with one is shown as WITHHELD.
+NOT_IN_A_NAME = frozenset("=:@")
+WITHHELD = "<secret>"
+
+
 def program_name(args: str) -> str:
     """A process's program as a watch diagnostic shows it: the base name of the first word of
-    its command line, cut at NAME_WIDTH, and nothing else of the line: no argument, no path
-    (the owner's rule that a finding holds only the runner's own text, docs/api.md §15.7)."""
+    its command line and nothing else of the line, no argument and no path (the owner's rule
+    that a finding holds only the runner's own text, docs/api.md §15.7). The process chose
+    that word, so the whole of it is checked first, uncut: one that holds `=`, `:` or `@`, a
+    string in the hub's credential format (`sign.contains_credential`) or anything the finding
+    log's scrub would replace (`watch.scrub`) is WITHHELD. Only a name that passed is cut at
+    NAME_WIDTH: cut first, a key or credential could lose the part its pattern needs and
+    pass (agy-007's review of #2847)."""
     words = args.split(None, 1)
     if not words:
         return "?"
     name = os.path.basename(words[0]) or "?"
-    return name if len(name) <= NAME_WIDTH else name[: NAME_WIDTH - 3] + "..."
+    shown = watch.printable(name)
+    if (
+        NOT_IN_A_NAME.intersection(name)
+        or sign.contains_credential(name)
+        or sign.contains_credential(shown)
+        or watch.scrub(shown) != shown
+    ):
+        return WITHHELD
+    return shown if len(shown) <= NAME_WIDTH else shown[: NAME_WIDTH - 3] + "..."
 
 
 def tree(listing: str, root: int, most: int) -> list[str]:

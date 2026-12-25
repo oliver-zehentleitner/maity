@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 from maity_runner import config, keeper, tmux, watch
 
+from maity import sign
+
 MINIMAL = """\
 [hub]
 url = "https://hub.example"
@@ -907,6 +909,36 @@ def test_a_token_looking_argument_shows_only_the_base_name() -> None:
     assert tmux.tree(listing, 700, 30) == ["gh (pid 700, running for 2 min)"]
     assert tmux.program_name("/usr/bin/env TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 x") == "env"
     assert tmux.program_name("") == "?"
+
+
+HF_LONG = "x" * 30 + ".hf_ABCDEFGHIJKLMNOPQRSTUV"  # the key starts at column 31, ends past 40
+MTY1_LONG = "mty1.crd_" + "a" * 30 + ".SECRETSECRETSECRET"  # its second dot past column 40
+
+
+@pytest.mark.parametrize("name", [HF_LONG, MTY1_LONG])
+def test_a_secret_name_longer_than_the_cap_is_withheld_whole(name: str) -> None:
+    """The whole name is checked before the cap (agy-007's review of #2847): cut first at 37
+    characters, each would lose the part its pattern needs and pass both checks."""
+    assert len(name) > tmux.NAME_WIDTH
+    cut = name[: tmux.NAME_WIDTH - 3]
+    assert watch.scrub(cut) == cut and not sign.contains_credential(cut)  # cutting first leaks
+    assert tmux.program_name(f"/opt/bin/{name} --flag") == "<secret>"
+    line = tmux.tree(f"  9     1    60 /opt/bin/{name}\n", 9, 30)[0]
+    assert line == "<secret> (pid 9, running for 1 min)"
+
+
+@pytest.mark.parametrize(
+    "args",
+    ["TOKEN=hunter2 sh -c x", "/bin/user:pass@host", "PGPASSWORD=s3cret", "a@b"],
+)
+def test_a_first_word_with_an_assignment_or_userinfo_is_withheld(args: str) -> None:
+    assert tmux.program_name(args) == "<secret>"
+
+
+def test_no_second_word_ever_enters_a_name() -> None:
+    assert tmux.program_name("/usr/bin/python3 -c print('ghp_x') secret") == "python3"
+    assert tmux.program_name("  bash\t--login  ") == "bash"
+    assert tmux.program_name("/usr/bin/") == "?"
 
 
 def test_the_tree_is_capped_and_cuts_a_long_name() -> None:

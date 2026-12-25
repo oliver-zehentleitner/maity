@@ -27932,10 +27932,13 @@ skill.
   (the harness first, at most 30 lines), each process only as its
   program's base name, its pid and how long it has run. Never an
   argument of a command line, never a path, never the environment,
-  never the pane. The program's base name (at most 40 characters,
-  scrubbed as below) is the one word in these lines that the agents'
-  side could choose, as it could name a file; it names a program, as
-  the harness's name does, and carries none of the session's text.
+  never the pane. The program's base name is the one word in these
+  lines that the agents' side could choose, as it could name a file;
+  it names a program, as the harness's name does, and carries none of
+  the session's text. It is checked whole before it is cut at 40
+  characters: one holding `=`, `:` or `@`, a string in the credential
+  format or anything the scrub below would replace is shown as
+  `<secret>`.
   Where the trigger
   holds while a process other than `maity wait` runs below the
   harness, which the watch counts as work until `tool_call_max_minutes`
