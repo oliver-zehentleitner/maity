@@ -17,6 +17,7 @@ from sqlalchemy import Engine, insert, select
 from maity_hub import clock, forge, forge_credentials, gitlab, ids, secretbox
 from maity_hub import tables as t
 from maity_hub.config import Settings
+from maity_hub.routes import me
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.forge_fakes import FakeOpener, WithHeaders, install
@@ -637,8 +638,42 @@ def test_the_export_holds_every_field_but_the_token(human: flow.Human, github: F
     assert FINE not in exported.text
 
 
+def test_an_active_credential_reads_expired_once_its_expiry_passes(
+    human: flow.Human, github: FakeOpener, moment: Clock
+) -> None:
+    """Stored `active`, the credential reads `expired` in every answer once `expires_at` (five
+    minutes on) has passed, with nothing rewriting its row; one without an end stays active."""
+    github.answers["/user"] = WithHeaders(
+        USER, {"GitHub-Authentication-Token-Expiration": "2026-10-25 12:05:00 UTC"}
+    )
+    credential_id = create(human).json()["id"]
+    github.answers["/user"] = WithHeaders(USER, {})
+    endless_id = create(human, name="endless").json()["id"]
+
+    def read() -> list[dict[str, str]]:
+        one = human.get(f"{PATH}/{credential_id}").json()["status"]
+        listed = {c["id"]: c["status"] for c in human.get(PATH).json()["credentials"]}
+        me.EXPORTS.reset()  # two exports in one test; the limit has its own test
+        export = human.get("/me/export").json()["forge_credentials"]
+        exported = {c["id"]: c["status"] for c in export}
+        return [
+            {"one": one, "listed": listed[credential_id], "exported": exported[credential_id]},
+            {"listed": listed[endless_id], "exported": exported[endless_id]},
+        ]
+
+    active = {"one": "active", "listed": "active", "exported": "active"}
+    endless = {"listed": "active", "exported": "active"}
+    moment.move(minutes=4, seconds=59)
+    assert read() == [active, endless]
+    moment.move(seconds=1)
+    assert read() == [dict.fromkeys(active, "expired"), endless]
+
+
 def test_the_status_reads_the_expiry_against_now() -> None:
     later = datetime.now(UTC) + timedelta(days=1)
     checked = forge_credentials.Checked("unknown", "x", None, later)
     assert checked.status(datetime.now(UTC)) == "active"
     assert checked.status(later) == "expired"
+    # A rejected token reads rejected before and after its expiry.
+    assert forge_credentials.status_at("rejected", later, later) == "rejected"
+    assert forge_credentials.status_at("rejected", later, datetime.now(UTC)) == "rejected"

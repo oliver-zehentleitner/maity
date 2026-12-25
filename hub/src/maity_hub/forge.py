@@ -996,7 +996,7 @@ def request(
                 raise ForgeUnavailableError(f"the forge answered {answered}", answered)
             said = getattr(response, "headers", None)
             if headers_into is not None and said is not None:
-                for name in said.keys():
+                for name in said:
                     headers_into[str(name).lower()] = str(said.get(name))
             if raw_cap is not None:
                 return read_bounded(response, raw_cap + 1)

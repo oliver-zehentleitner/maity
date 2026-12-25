@@ -152,7 +152,16 @@ class Checked:
 
     def status(self, now: datetime) -> str:
         """`expired` once `expires_at` has passed, else `active` (§11.8)."""
-        return "expired" if self.expires_at is not None and self.expires_at <= now else "active"
+        return status_at("active", self.expires_at, now)
+
+
+def status_at(stored: str, expires_at: datetime | None, now: datetime) -> str:
+    """The status as it reads at `now` (§11.8): a stored `active` reads `expired` once
+    `expires_at` has passed, as nothing rewrites the row when it does; any other stored status
+    (`rejected`, `expired`) reads as stored."""
+    if stored == "active" and expires_at is not None and expires_at <= now:
+        return "expired"
+    return stored
 
 
 def rejected() -> Exception:
@@ -405,8 +414,9 @@ def remove(conn: Connection, human_id: str, credential_id: str) -> bool:
 
 
 def view(row: Any, *, login_before: str | None = None) -> dict[str, Any]:
-    """The credential as §11.8 shows it to its owner: everything but the token. `login_before`
-    is the login a replaced token had, for the `login_changed` warning on that one answer."""
+    """The credential as §11.8 shows it to its owner: everything but the token, its status as
+    it reads now. `login_before` is the login a replaced token had, for the `login_changed`
+    warning on that one answer."""
     warnings = []
     if row.token_type == "github_classic":
         warnings.append("all_repositories")
@@ -424,7 +434,7 @@ def view(row: Any, *, login_before: str | None = None) -> dict[str, Any]:
         "scopes": row.scopes,
         "expires_at": clock.rfc3339_or_none(row.expires_at),
         "repositories": row.repositories,
-        "status": row.status,
+        "status": status_at(row.status, row.expires_at, clock.now()),
         "warnings": warnings,
         "checked_at": clock.rfc3339(row.checked_at),
         "set_at": clock.rfc3339(row.set_at),
