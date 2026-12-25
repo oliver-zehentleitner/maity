@@ -27706,7 +27706,10 @@ deletion (§6.3) deletes its assignments; the owner's account deletion
   resolved identity there changes (another credential or `source`, a
   new `login`, a `status` that changes): `{member, forge_identity}`, the
   credential's `id` left out. The owner's membership there is its actor,
-  or the owner without one; the daily check's has none. A new
+  or the owner without one; the daily check's has none. A passed
+  expiry reads `expired` at once, but its event comes with the daily
+  check that stores `expired` (above, "The check"): that check compares
+  with the status stored before it, so each member gets it once. A new
   membership emits none: its view carries its identity.
 - `forge_credential_issued` (§8.2), in the project, at each pickup
   (below): `{placement, member, credential: {name}, login, forge,
