@@ -27948,9 +27948,10 @@ skill.
   pane line with the credential format anywhere in it is withheld whole
   (`<line withheld: a credential>`). On a pane line, the rest of the
   line from where a secret's value begins is withheld, whatever follows
-  and however it is quoted or escaped: after an assignment at the
-  line's start (`NAME=value`, `export NAME=value`, after a prompt's `$`,
-  `#`, `>` or `%`), which keeps its name only (`NAME=<withheld>`), after
+  and however it is quoted or escaped: after the first assignment at
+  the line's start (`NAME=value`, also after a prompt's `$`, `#`, `>` or
+  `%` and after a leading `export`, `env`, `sudo` or `sudo -E`), which
+  keeps its name only (`NAME=<withheld>`), after
   a flag named for a secret with `=` or a space (`--password <secret>`,
   `--token=<secret>`), and after `-u`/`--user` before a word with a `:`
   (`curl -u <secret>`); where that value ends is never read. The scrub
@@ -27966,11 +27967,14 @@ skill.
   2026-12-25): a secret that has no form the runner can recognize (a
   random password as a plain positional argument within the first two
   words, a value shown alone on a pane line, a secret inside a box a
-  program drew and broke at its own width, which `-J` does not join, or
-  a token format the scrub does not know) can still reach the readers
-  below. The runner narrows it as above and keeps the diagnostic to once
-  per quiet spell; the operator can turn it off or limit it to named
-  agents.
+  program drew and broke at its own width, which `-J` does not join, an
+  assignment on a pane line that is neither at its start nor after a
+  leading `export`, `env` or `sudo` (`cmd DB_PASS=…`), or a token format
+  the scrub does not know) can still reach the readers below. The other
+  way, a pane line that only names a secret flag (`see --token docs`)
+  loses its rest too. The runner narrows it as above and keeps the
+  diagnostic to once per quiet spell; the operator can turn it off or
+  limit it to named agents.
   Where the trigger holds while a process other than `maity wait` runs
   below the harness, which the watch counts as work until
   `tool_call_max_minutes` (§15.14), the runner files a finding for the

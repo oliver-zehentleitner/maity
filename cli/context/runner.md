@@ -9433,8 +9433,11 @@ longer read as an assignment and showed the start of its value
 with no form the runner can recognize still goes out: a random password
 as a plain positional argument within the words shown, a value printed
 alone on a pane line, a secret inside a box a program drew and broke at
-its own width (`-J` joins only tmux's own wraps), a token format the
-scrub does not know. Where it was cheap the runner narrows it: two
+its own width (`-J` joins only tmux's own wraps), an assignment on a
+pane line further on than the rules below look (`cmd DB_PASS=…`), a
+token format the scrub does not know. The rules below also over-mask a
+little: a pane line that only names a secret flag (`see --token docs`)
+loses the rest of the line. Where it was cheap the runner narrows it: two
 argument words instead of four, an assignment `NAME=value` keeps its
 name only, and the value of a flag named for a secret and of
 `-u`/`--user user:pass` is scrubbed. Where such a value begins, nothing
@@ -9442,10 +9445,14 @@ after it shows: in a command line, which `ps` prints without its quotes,
 every later word is withheld (maity-review-codex-001's second review of
 #2847, P1); on a pane line the rest of the line from the value's start
 is withheld (`DB_PASS=<withheld>`, `mysql --password <secret>`), an
-assignment counting at the line's start, after a prompt or `export`
-(maity-review-codex-001's third review of #2847, of f1e5669c6). That
-also covers an assignment a command follows (`DB_PASS="…" psql -h
-host`), which the second version left to this residual.
+assignment counting at the line's start, after a prompt and after a
+leading `export`, `env`, `sudo` or `sudo -E` (maity-review-codex-001's
+third review of #2847, of f1e5669c6). That also covers an assignment a
+command follows (`DB_PASS="…" psql -h host`), which the second version
+left to this residual. An assignment anywhere on the line is not
+matched: `name=value` is ordinary output wording, and withholding from
+every one of them would empty many lines of what tells about a silent
+session.
 
 **Rejected alternatives:**
 - Option B, the runner's own facts only (process names, pids and run

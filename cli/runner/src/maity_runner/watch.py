@@ -520,14 +520,17 @@ LINE_TOO_LONG = "<line withheld: too long>"
 # An environment assignment, `NAME=value`, in a command line's word: its value is withheld
 # whatever its form. An opaque value has no form a scrub could know it by.
 _ASSIGNMENT_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*=).+", re.DOTALL)
-# Where a secret's value begins on a pane line: an assignment at the line's start (`export
-# NAME=`, after a prompt's `$`, `#`, `>` or `%`), a flag named for a secret with `=` or a space,
-# or curl's `-u`/`--user` before a word with a `:`; each only where a value follows. The rest of
-# the line from there is withheld: where the value ends is never read, since an escaped space or
-# quote, `$'…'` and other quoting forms leave it ambiguous (maity-review-codex-001's third
-# review of #2847); the line's start up to the value stays.
+# Where a secret's value begins on a pane line: an assignment at the line's start (`NAME=`, also
+# after a prompt's `$`, `#`, `>` or `%` and after a leading `export`, `env`, `sudo` or `sudo -E`;
+# the first assignment's value, so `env A=1 B=2 cmd` keeps `env A=`), a flag named for a secret
+# with `=` or a space, or curl's `-u`/`--user` before a word with a `:`; each only where a value
+# follows. The rest of the line from there is withheld: where the value ends is never read, since
+# an escaped space or quote, `$'…'` and other quoting forms leave it ambiguous (maity-review-
+# codex-001's third review of #2847); the line's start up to the value stays. An assignment
+# further on (`cmd NAME=…`) is not matched: `name=value` is ordinary output wording.
 _PANE_VALUE = re.compile(
-    r"(?P<assignment>^\s*(?:[$#>%]\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=)(?=\S)"
+    r"(?P<assignment>^\s*(?:[$#>%]\s*)?(?:(?:export|env|sudo(?:\s+-E)?)\s+)?"
+    r"[A-Za-z_][A-Za-z0-9_]*=)(?=\S)"
     r"|(?<![A-Za-z0-9_-])(?i:" + _FLAG_NAME + r")(?:=|\s+)(?=\S)"
     r"|(?<![A-Za-z0-9_-])(?:-u\s*|--user(?:=|\s+))(?=[\"']?[^\s:\"']+:)"
 )
@@ -536,22 +539,27 @@ _PANE_VALUE = re.compile(
 # `:` in it (`git push -u origin` has none).
 _SECRET_FLAG_WORD = re.compile(r"(?i)(" + _FLAG_NAME + r")(=.*)?", re.DOTALL)
 _USER_FLAG_WORD = re.compile(r"(-u|--user)(=.*)?", re.DOTALL)
+# curl's `-u` with its value attached, `-uuser:pass`, as the scrub's `_USER_PASS` reads it.
+_USER_ATTACHED_WORD = re.compile(r"-u[\"']?[^\s:\"']+:.*", re.DOTALL)
 
 
-def _value_word(words: Sequence[str], at: int) -> int:
-    """How a secret's value begins at `words[at]`: 2 for a flag named for a secret, alone, so
-    its value is the next word (curl's `-u`/`--user` only where that word holds a `:`); 1 for
-    such a flag with its value after `=`; 0 for neither."""
+def _value_word(words: Sequence[str], at: int) -> tuple[int, str]:
+    """How a secret's value begins at `words[at]`, and what of the word is kept: 2 for a flag
+    named for a secret, alone, so its value is the next word (curl's `-u`/`--user` only where
+    that word holds a `:`); 1 for such a flag with its value in the word, after `=` or, for
+    `-u`, attached (`--token=<secret>`, `-u<secret>`); 0 for neither."""
     word = words[at]
     flag = _SECRET_FLAG_WORD.fullmatch(word)
     if flag:
-        return 1 if flag.group(2) else 2
+        return (1, flag.group(1) + "=" + SCRUBBED) if flag.group(2) else (2, word)
     user = _USER_FLAG_WORD.fullmatch(word)
     if user and user.group(2):
-        return 1 if ":" in user.group(2) else 0
+        return (1, user.group(1) + "=" + SCRUBBED) if ":" in user.group(2) else (0, word)
     if user and at + 1 < len(words) and ":" in words[at + 1]:
-        return 2
-    return 0
+        return 2, word
+    if _USER_ATTACHED_WORD.fullmatch(word):
+        return 1, "-u" + SCRUBBED
+    return 0, word
 
 
 def diag_words(words: Sequence[str], width: int) -> list[str]:
@@ -560,9 +568,10 @@ def diag_words(words: Sequence[str], width: int) -> list[str]:
     hides a secret's end from the scrub (maity-review-agy-007's review of #2847, P1-1). A word in
     the hub's credential format, or longer than the scrub reads, is withheld whole; an
     assignment keeps its name only (`NAME=<withheld>`), a flag named for a secret its name
-    (`--token=<secret>`, `--password <secret>`), and every word after either is withheld:
-    `ps` prints the command line without its quotes, so where a value with spaces ends is
-    unknown (maity-review-codex-001's second review of #2847, P1). The words are scrubbed
+    (`--token=<secret>`, `--password <secret>`, curl's `-u<secret>`), and every word after
+    either is withheld, also where that word itself was withheld whole: `ps` prints the
+    command line without its quotes, so where a value with spaces ends is unknown
+    (maity-review-codex-001's second review of #2847, P1). The words are scrubbed
     together, so `Authorization: Bearer …` across words is caught; then each is cut at
     `width`."""
     kept: list[str] = []
@@ -570,16 +579,20 @@ def diag_words(words: Sequence[str], width: int) -> list[str]:
     at = 0
     while at < len(words):
         word = words[at]
-        how = _value_word(words, at) if kept and not rest else 0
+        how, shown = _value_word(words, at) if kept and not rest else (0, word)
+        assigned = _ASSIGNMENT_WORD.fullmatch(word) if kept and not rest else None
         if rest:
             kept.append(WITHHELD)
         elif len(word) > SCRUB_INPUT_MAX or sign.contains_credential(word):
             kept.append(WITHHELD)
-        elif kept and (assigned := _ASSIGNMENT_WORD.fullmatch(word)):
+            # A secret flag's or an assignment's word withheld whole still starts its value
+            # (maity-review-agy-007's notes on f1e5669c6).
+            rest = bool(how or assigned)
+        elif assigned:
             kept.append(assigned.group(1) + WITHHELD)
             rest = True
         elif how == 1:
-            kept.append(word.split("=", 1)[0] + "=" + SCRUBBED)
+            kept.append(shown)
             rest = True
         elif how == 2:
             kept.append(word)

@@ -9,7 +9,7 @@
   line. Where the hub says not listening while a process
   below the harness keeps the watch from acting, the diagnostic goes as a finding of its own
   (`unknown`, nothing ended). Once per quiet spell; `[limits.watch] diagnose` and
-  `diagnose_agents` turn it off or limit it to named agents. A secret with no recognizable
+  `diagnose_agents` (listed by `check --explain`) turn it off or limit it to named agents. A secret with no recognizable
   form can still show, a risk the owner accepted (docs/api.md §15.7, docs/runners.md).
 
 ### Changed

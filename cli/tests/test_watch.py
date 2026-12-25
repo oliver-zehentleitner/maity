@@ -1132,6 +1132,11 @@ def test_a_quoted_assignment_is_withheld_whatever_its_length_or_quoting(line: st
         (f"curl -u admin:ab\\ {OPAQUE2} https://h/x", "curl -u <secret>", [OPAQUE2, "https"]),
         (f'$ DB_PASS="{OPAQUE}" psql -h host', "$ DB_PASS=<withheld>", [OPAQUE, "psql", "host"]),
         (f"mysql --password={OPAQUE} db", "mysql --password=<secret>", [OPAQUE, "db"]),
+        # After a leading `env` or `sudo` (`sudo -E`): from the first assignment's value on.
+        (r"env DB_PASS=ab\ cd psql", "env DB_PASS=<withheld>", ["ab", "cd", "psql"]),
+        ('$ sudo DB_PASS="x y" cmd', "$ sudo DB_PASS=<withheld>", ["x", "y", "cmd"]),
+        ("env A=1 DB_PASS=x cmd", "env A=<withheld>", ["DB_PASS", "x", "cmd"]),
+        (f"# sudo -E TOKEN={OPAQUE} run", "# sudo -E TOKEN=<withheld>", [OPAQUE, "run"]),
     ],
 )
 def test_the_rest_of_a_pane_line_from_a_secrets_value_on_is_withheld(
@@ -1151,10 +1156,39 @@ def test_the_rest_of_a_pane_line_from_a_secrets_value_on_is_withheld(
         "https://github.com/org/repo/pull/12",
         "status: count=3 state=idle",
         "use --token",
+        "envelope count=3",
+        "sudo make install",
+        "$ env",
     ],
 )
 def test_a_pane_line_without_a_secrets_value_is_kept_whole(line: str) -> None:
     assert pane_said(line) == line
+
+
+# maity-review-agy-007's notes on f1e5669c6: every path that recognizes a secret's value in a
+# command line withholds the words after it, curl's attached `-uuser:pass` and a word withheld
+# early (longer than the scrub reads, or in the hub's credential format) included.
+CRED_WORD = "mty1." + "a" * 22 + "." + "b" * 43
+W, S = watch.WITHHELD, watch.SCRUBBED
+
+
+@pytest.mark.parametrize(
+    ("words", "shown"),
+    [
+        (["curl", "-uadmin:pa", "ss", "x"], ["curl", f"-u{S}", W, W]),
+        (["run", "--" + "x-" * (watch.SCRUB_INPUT_MAX // 2) + "password", OPAQUE, "x"],
+         ["run", W, W, W]),
+        (["run", "--token=" + "a" * 5000, "next"], ["run", W, W]),
+        (["env", f"TOKEN={CRED_WORD}", "psql"], ["env", W, W]),
+        # Nothing recognized: a credential word alone withholds only itself.
+        (["run", CRED_WORD, "next"], ["run", W, "next"]),
+        (["git", "push", "-u", "origin"], ["git", "push", "-u", "origin"]),
+    ],
+)  # fmt: skip
+def test_every_recognized_secret_in_a_command_line_withholds_the_later_words(
+    words: list[str], shown: list[str]
+) -> None:
+    assert watch.diag_words(words, 60) == shown
 
 
 def test_a_credential_anywhere_in_a_long_pane_line_withholds_it_whole() -> None:
