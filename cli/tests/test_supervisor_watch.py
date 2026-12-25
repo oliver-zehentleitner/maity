@@ -5,6 +5,7 @@ pane, resting agents, and the finding on the report."""
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -1734,7 +1735,7 @@ def test_a_process_below_while_the_hub_says_not_listening_sends_one_diagnostic(
     assert f"{PID}: diagnostic tree: stub" in lines
     assert f"{PID}: diagnostic tree:   sleep 600" in lines
     assert f"{PID}: diagnostic pane: ? Working (40m 12s)" in lines
-    assert f"{PID}: diagnostic pane: export GH_TOKEN=<secret>" in lines
+    assert f"{PID}: diagnostic pane: export GH_TOKEN=<withheld>" in lines
     assert "ghp_" not in json.dumps(body)
     sent = len(reports.sent)
     for _ in range(3):  # the same spell, looked at again: no second diagnostic, no report
@@ -1847,3 +1848,71 @@ def test_the_diagnosed_spell_is_kept_and_forgotten_on_a_new_generation(world: An
     assert saved[PID]["diag_episode"] == T0 + 120
     rec.new_generation(2)
     assert rec.diag_episode is None
+
+
+# maity-review-agy-007's review of #2847: secrets past an argument word's 60th character (P1-1)
+# and secrets tmux wrapped at a detached pane's 80 columns (P1-2), each of which the first
+# version let through in part.
+HEX64 = "0123456789abcdef" * 4
+GH_PASS = "supersecret" + "0123456789abcdefghijklmnopqrst"
+SK_BODY = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd"
+CRED_SECRET = "bB3" * 14 + "x"
+CREDENTIAL = "mty1." + "a" * 22 + "." + CRED_SECRET
+
+
+def wrapped(line: str, width: int = 80) -> list[str]:
+    return [line[i : i + width] for i in range(0, len(line), width)]
+
+
+def test_a_secret_past_the_word_cut_or_the_panes_width_never_reaches_the_hub(
+    world: Any, tmp_path: Path
+) -> None:
+    """Through the real `Tmux.process_tree` and `Tmux.pane_tail`: `ps` prints whole command
+    lines, and tmux gives a wrapped line back whole only with `capture-pane -J`."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    listing = (
+        "4242 1 /usr/local/bin/codex resume\n"
+        f"4300 4242 /usr/bin/psql postgresql://maity:{HEX64}@127.0.0.1:5432/db\n"
+        f"4310 4242 /usr/bin/git clone https://x-access-token:{GH_PASS}@github.com/org/repo.git\n"
+    )
+    lines = [
+        "  the key is".ljust(75) + "sk-ant-api03-" + SK_BODY,  # line 1 ends `sk-an`
+        "  your credential:".ljust(53) + CREDENTIAL,  # line 1 ends right after the id
+        "  ran".ljust(37) + f"https://x-access-token:{GH_PASS}@github.com/o/r",  # no `@` on 1
+    ]
+    assert wrapped(lines[0])[0].endswith("sk-an") and "@" not in wrapped(lines[2])[0]
+    joined_screen = "\n".join(["› Working (40m 12s)", *lines, "> "]) + "\n"
+    wrapped_screen = (
+        "\n".join(
+            ["› Working (40m 12s)", *(part for line in lines for part in wrapped(line)), "> "]
+        )
+        + "\n"
+    )
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        if "capture-pane" in argv:
+            shown = joined_screen if "-J" in argv else wrapped_screen
+        else:
+            shown = listing
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = real.pane_tail
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    diag = diag_lines(found[0]["finding"])
+    sent = json.dumps(reports.sent)
+    secrets = (HEX64, GH_PASS, SK_BODY, CRED_SECRET)
+    parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
+    assert [part for part in parts if part in sent] == []
+    assert "supersecret" not in sent
+    assert f"{PID}: diagnostic tree:   psql postgresql://<secret>@127.0.0.1:5432/db" in diag
+    assert f"{PID}: diagnostic tree:   git clone https://<secret>@github.com/org/repo.git" in diag
+    assert f"{PID}: diagnostic pane:   the key is{' ' * 63}<secret>" in diag
+    assert f"{PID}: diagnostic pane: <line withheld: a credential>" in diag
+    assert f"{PID}: diagnostic pane:   ran{' ' * 32}https://<secret>@github.com/o/r" in diag

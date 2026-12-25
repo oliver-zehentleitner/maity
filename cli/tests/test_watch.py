@@ -889,10 +889,14 @@ PS = """\
 
 def test_the_tree_shows_the_harness_and_its_descendants_only() -> None:
     assert tmux.tree(PS, 200, 30, 4, 60) == [
-        "codex -C /home/alice/ws/clone -m gpt-5 (+1 words)",
-        "  bash -c npm test --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 (+2 words)",
-        "    node /home/alice/ws/clone/node_modules/.bin/jest",
+        "codex -C <path> -m gpt-5 (+1 words)",
+        "  bash -c npm test --token=<secret> (+2 words)",
+        "    node <path>",
         "  sleep 600",
+    ]
+    assert tmux.tree(PS, 200, 30, watch.DIAG_TREE_WORDS, 60)[:2] == [
+        "codex -C <path> (+3 words)",
+        "  bash -c npm (+4 words)",
     ]
 
 
@@ -900,7 +904,7 @@ def test_the_tree_is_capped_and_cuts_long_words() -> None:
     got = tmux.tree(PS, 200, 2, 1, 8)
     assert got == ["codex -C (+4 words)", "(+3 more processes)"]
     assert tmux.tree(PS, 200, 30, 1, 8)[1] == "  bash -c (+5 words)"
-    assert tmux.tree(PS, 200, 30, 4, 8)[0] == "codex -C /home... -m gpt-5 (+1 words)"
+    assert tmux.tree(PS, 200, 30, 5, 8)[0] == "codex -C <path> -m gpt-5 a-ver..."
 
 
 def test_the_pane_tail_drops_trailing_empty_lines_and_keeps_the_last(tmp_path: Path) -> None:
@@ -935,7 +939,7 @@ def test_the_diagnostic_scrubs_the_tree_and_the_pane() -> None:
     assert "ghp_" not in joined and "alice" not in joined
     assert "plc-0003: diagnostic tree:   bash -c npm test --token=<secret> (+2 words)" in text
     assert "plc-0003: diagnostic pane: ? Working (12m 03s)" in text
-    assert "plc-0003: diagnostic pane: export GH_TOKEN=<secret>" in text
+    assert "plc-0003: diagnostic pane: export GH_TOKEN=<withheld>" in text
     assert f"plc-0003: diagnostic pane: {'x' * 197}..." in text
     # Every line reaches the finding's log, whole, and every one is printable ASCII.
     sent = watch.log_entries("plc-0003", lines)
@@ -956,3 +960,163 @@ def test_the_diagnostic_keeps_the_last_pane_lines_and_says_what_it_could_not_rea
         "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=[], pane=None,
     )]  # fmt: skip
     assert none[-1] == "plc-0003: diagnostic: pane: unreadable"
+
+
+# Secrets that sat past the 60th character of an argument word, so the first version cut them
+# before the scrub saw the whole word (maity-review-agy-007's review of #2847, P1-1): a URL's
+# userinfo whose `@` the cut removed, and length-gated keys left shorter than their gate.
+HEX64 = "0123456789abcdef" * 4
+GH_PASS = "supersecret" + "0123456789abcdefghijklmnopqrst"
+HF_BODY = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcd"
+AK_BODY = "ABCDEFGHIJKLMNOP"
+LEAKS = f"""\
+  100     1 tmux new-session
+  200   100 /opt/codex/bin/codex resume
+  300   200 /usr/bin/psql postgresql://maity:{HEX64}@127.0.0.1:5432/db
+  310   200 /usr/bin/git clone https://x-access-token:{GH_PASS}@github.com/org/repo.git
+  320   200 /usr/bin/python3 --hf-token-for-the-model-download-cache=hf_{HF_BODY} run
+  330   200 /usr/bin/aws --aws-access-key-id-for-the-deploy-role=AKIA{AK_BODY} s3
+"""
+
+
+def windows(secret: str, size: int = 8) -> list[str]:
+    """Every run of `size` characters of `secret`: none of them may show anywhere."""
+    return [secret[i : i + size] for i in range(len(secret) - size + 1)]
+
+
+def leaked(text: str, *secrets: str) -> list[str]:
+    return [part for secret in secrets for part in windows(secret) if part in text]
+
+
+def test_the_tree_scrubs_each_whole_word_before_it_cuts_one() -> None:
+    got = tmux.tree(LEAKS, 200, 30, 2, 60)
+    assert got == [
+        "codex resume",
+        "  psql postgresql://<secret>@127.0.0.1:5432/db",
+        "  git clone https://<secret>@github.com/org/repo.git",
+        "  python3 --hf-token-for-the-model-download-cache=<secret> run",
+        "  aws --aws-access-key-id-for-the-deploy-role=<secret> s3",
+    ]
+
+
+def test_no_part_of_a_long_words_secret_reaches_the_finding() -> None:
+    lines = watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a",
+        tree=tmux.tree(LEAKS, 200, 30, 2, 60), pane=None,
+    )  # fmt: skip
+    sent = "\n".join(e["line"] for e in watch.log_entries("plc-0003", lines))
+    assert leaked(sent, HEX64, GH_PASS, HF_BODY, AK_BODY) == []
+    assert "supersecret" not in sent
+
+
+def test_a_word_in_the_hubs_credential_format_is_withheld_whole() -> None:
+    credential = "mty1." + "a" * 22 + "." + "b" * 43
+    listing = f"  200 100 codex resume\n  300 200 /usr/bin/env --cred={credential} x\n"
+    assert tmux.tree(listing, 200, 30, 2, 60) == ["codex resume", "  env <withheld> x"]
+
+
+# An opaque secret: no prefix, no header, nothing a scrub recognizes by its form
+# (maity-review-codex-001's review of #2847). Only its place can give it away.
+OPAQUE = "Zq8vN3xLp2WmK7rT"
+NARROW = f"""\
+  200   100 codex resume
+  300   200 /usr/bin/env PGPASSWORD={OPAQUE} psql
+  310   200 /usr/bin/mysql --password={OPAQUE} db
+  320   200 /usr/bin/mysql --password {OPAQUE}
+  330   200 /usr/bin/curl -u admin:{OPAQUE} https://h/x
+  340   200 /usr/bin/curl --user=admin:{OPAQUE} https://h/x
+  350   200 /usr/bin/sshpass x y z
+"""
+
+
+def test_the_tree_withholds_assignments_secret_flags_and_user_passwords() -> None:
+    assert tmux.tree(NARROW, 200, 30, 2, 60) == [
+        "codex resume",
+        "  env PGPASSWORD=<withheld> psql",
+        "  mysql --password=<secret> db",
+        "  mysql --password <secret>",
+        "  curl -u <secret> (+1 words)",
+        "  curl --user=<secret> https://h/x",
+        "  sshpass x y (+1 words)",
+    ]
+    assert watch.DIAG_TREE_WORDS == 2
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        (f"export AWS_SECRET_ACCESS_KEY={OPAQUE}", "export AWS_SECRET_ACCESS_KEY=<withheld>"),
+        (f"PGPASSWORD={OPAQUE}", "PGPASSWORD=<withheld>"),
+        (f"$ export TOKEN='{OPAQUE} x'", "$ export TOKEN=<withheld>"),
+        (f'  DB_PASS="{OPAQUE}"  ', "  DB_PASS=<withheld>"),
+    ],
+)
+def test_a_pane_line_that_is_only_an_assignment_is_withheld(line: str, shown: str) -> None:
+    text = [said for _, said in watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None, pane=[line],
+    )]  # fmt: skip
+    assert text[-1] == f"plc-0003: diagnostic pane: {shown}"
+
+
+def test_a_pane_line_with_a_credential_past_the_cut_is_withheld_whole() -> None:
+    credential = "mty1." + "a" * 22 + "." + "b" * 43
+    line = "x" * 190 + " " + credential  # the cut at 200 would leave `mty1.aaaa` alone
+    text = [said for _, said in watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None, pane=[line],
+    )]  # fmt: skip
+    assert text[-1] == "plc-0003: diagnostic pane: <line withheld: a credential>"
+
+
+def test_the_pane_tail_joins_wrapped_lines(tmp_path: Path) -> None:
+    """`capture-pane -J`: a line tmux wrapped at the pane's width comes back whole, so the scrub
+    and the credential check see the whole secret (maity-review-agy-007's review, P1-2)."""
+    seen: list[list[str]] = []
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(list(argv), 0, "a\n", "")
+
+    backend = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    assert backend.pane_tail("s_1", 40) == ["a"]
+    assert seen[0][seen[0].index("capture-pane") :] == ["capture-pane", "-p", "-J", "-t", "=s_1:"]
+
+
+@pytest.mark.parametrize(
+    ("line", "scrubbed"),
+    [
+        # A password with `@` or `?` in it: up to the last `@` before the path (redact.py).
+        ("clone https://user:p@ss?w0rd@host.example/o/r",
+         "clone https://<secret>@host.example/o/r"),
+        ("Proxy-Authorization: Basic dXNlcjpwYXNz", "Proxy-Authorization: <secret>"),
+        (f"-H X-Api-Key: {OPAQUE}", "-H X-Api-Key: <secret>"),
+        (f"PRIVATE-TOKEN: {OPAQUE} next", "PRIVATE-TOKEN: <secret> next"),
+        (f"curl -u admin:{OPAQUE} https://h/x", "curl -u <secret> https://h/x"),
+        (f"curl --user admin:{OPAQUE}", "curl --user <secret>"),
+        (f"mysql --db-password={OPAQUE} x", "mysql --db-password=<secret> x"),
+        (f"run --token {OPAQUE}", "run --token <secret>"),
+        # A Maity link's token, as redact.safe_url masks it; the query goes too.
+        ("open https://hub.example/join/AbCdEfGhIjKlMnOpQrStUv now",
+         "open https://hub.example/join/<token> now"),
+        ("https://hub.example/r/AbCdEfGhIjKlMnOpQrStUv", "https://hub.example/r/<token>"),
+        ("https://hub.example/i/AbCdEfGhIjKlMnOpQrStUv", "https://hub.example/i/<token>"),
+        ("https://hub.example/invite/AbCdEf", "https://hub.example/invite/<token>"),
+        ("https://hub.example/runners/pair/AbCdEf", "https://hub.example/runners/pair/<token>"),
+        ("https://hub.example/mail/verify/AbCdEf", "https://hub.example/mail/verify/<token>"),
+        ("https://join.example/AbCdEfGhIjKlMnOpQrStUv", "https://join.example/<token>"),
+        (f"https://h.example/cb?access_token={OPAQUE}", "https://h.example/cb"),
+    ],
+)  # fmt: skip
+def test_scrub_covers_the_reviews_further_forms(line: str, scrubbed: str) -> None:
+    assert watch.scrub(line) == scrubbed
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "codex --max-tokens 4000 --token-file x",
+        "git push -u origin main",
+        "https://github.com/org/repo/pull/12",
+    ],
+)
+def test_scrub_leaves_flags_and_urls_without_a_secret_alone(line: str) -> None:
+    assert watch.scrub(line) == line

@@ -32,6 +32,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import watch
 from .asuser import SSH_UNREACHABLE, AsUser, Unreachable
 
 PREFIX = "maity_"
@@ -201,8 +202,9 @@ def tree(listing: str, root: int, most: int, words: int, width: int) -> list[str
     """The process tree from `root` (the pane's process, the harness) down, from the `pid ppid
     args` lines of `ps`, for a watch diagnostic (cli/context/runner.md): one line per process,
     indented two spaces per level, depth first, each the program's base name and at most
-    `words` more words of its command line, each word cut at `width` characters; at most `most`
-    lines, the last one saying how many were left out. No environment: `ps` prints none."""
+    `words` more words of its command line, checked and scrubbed whole before each is cut at
+    `width` characters (`watch.diag_words`); at most `most` lines, the last one saying how many
+    were left out. No environment: `ps` prints none."""
     children: dict[int, list[tuple[int, str]]] = {}
     own = ""
     for line in listing.splitlines():
@@ -218,8 +220,7 @@ def tree(listing: str, root: int, most: int, words: int, width: int) -> list[str
         argv = args.split()
         if not argv:
             return "?"
-        kept = [os.path.basename(argv[0]), *argv[1 : 1 + words]]
-        cut = [w if len(w) <= width else w[: width - 3] + "..." for w in kept]
+        cut = watch.diag_words([os.path.basename(argv[0]), *argv[1 : 1 + words]], width)
         more = len(argv) - 1 - words
         return " ".join(cut) + (f" (+{more} words)" if more > 0 else "")
 
@@ -502,13 +503,16 @@ class Tmux:
     def pane_tail(self, name: str, most: int) -> list[str] | None:
         """The last `most` lines the session's pane shows now, trailing empty lines left out,
         for a watch diagnostic only (cli/context/runner.md): the caller scrubs them before they
-        leave. None when tmux could not say."""
+        leave. `-J`: a line tmux wrapped at the pane's width (80 columns in a detached session)
+        comes back whole, so the scrub and the credential check see a secret whole, not in
+        pieces that each pass (maity-review-agy-007's review of #2847, P1-2). A line the
+        program itself broke (a TUI's box) stays broken. None when tmux could not say."""
         try:
-            out = self._check(self._tmux("capture-pane", "-p", "-t", pane_target(name)))
+            out = self._check(self._tmux("capture-pane", "-p", "-J", "-t", pane_target(name)))
         except TmuxError:
             return None
-        lines = out.splitlines()
-        while lines and not lines[-1].strip():
+        lines = [line.rstrip() for line in out.splitlines()]  # `-J` keeps trailing spaces
+        while lines and not lines[-1]:
             lines.pop()
         return lines[-most:] if most > 0 else []
 
