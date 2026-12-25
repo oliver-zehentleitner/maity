@@ -27879,7 +27879,8 @@ way.
   (none under the agent's home either), never a token, a credential or
   a login. The runner matches the pane against its signatures and keeps
   none of its text, as its own check does (§15.14). `log` holds the
-  runner's own lines only, under the rules below.
+  runner's own lines only, under the rules below, and the diagnostic
+  (below), scrubbed.
 - **Validation.** The hub checks the lists and the forms only, not
   whether the signals fit the cause: the runner decides. A value
   outside its list is `invalid` with the field's path in
@@ -27923,7 +27924,28 @@ skill.
 - **Which lines.** Only the lines of the runner's own log that concern
   this placement. Never the session's output: not the pane, not the
   pane log `maity-runner logs` shows (§15.5, `logs_hint`), not the
-  harness's own output or files.
+  harness's own output or files, with one exception, the diagnostic
+  below.
+- **The diagnostic** (tsk-kefw8d8nsaca). The first finding the runner
+  files for a `not_listening` quiet spell of an interactive session
+  ends its `log` with lines that start `<placement id>: diagnostic`:
+  the watch's counts and the session's activity in the runner's own
+  words, then the session's process tree (the harness first, each
+  program's base name and at most 4 more words of its command line,
+  each word at most 60 characters, at most 30 lines, never the
+  environment) and the last 40 lines of the pane, each line scrubbed
+  as below, written as printable ASCII and cut at 200 characters.
+  Where the trigger holds while a process other than `maity wait` runs
+  below the harness, which the watch counts as work until
+  `tool_call_max_minutes` (§15.14), the runner files a finding for the
+  diagnostic alone, with cause `unknown`, `below: working`, and no
+  reaction. One per quiet spell: a later finding of the same spell
+  carries none. The runner's operator turns it off or names the agents
+  it is for in the runner's configuration (`[limits.watch]`
+  `diagnose`, `diagnose_agents`; docs/runners.md); the hub does not see
+  that choice. The lines obey every rule here but "Only text the
+  runner wrote" and go to the same readers; no new field, no new
+  reader, and the hub's checks are unchanged.
 - **Only text the runner wrote.** A line in `finding.log` holds only
   text of the runner's own: its fixed wording, codes, numbers,
   timestamps and the names it gave (placement id, harness, mode,

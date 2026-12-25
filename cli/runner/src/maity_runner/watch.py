@@ -456,6 +456,59 @@ def scrub(line: str) -> str:
     return _PATH_TOKEN.sub(_path, line)
 
 
+# A diagnostic (cli/context/runner.md, "The watch reports a diagnostic"): its bounds, so it
+# stays well inside `finding.log`'s 200 lines and 24 KiB (`log_entries` then leaves out the
+# oldest of the runner's notes first, never the diagnostic, which comes last).
+DIAG_TREE_LINES = 30  # the process tree, the harness first
+DIAG_TREE_WORDS = 4  # words of a command line after the program's base name
+DIAG_WORD_WIDTH = 60  # characters of one such word
+DIAG_PANE_LINES = 40  # the pane's last lines
+DIAG_LINE_WIDTH = 200  # characters of one line of the tree or the pane, after the scrub
+
+
+def _diag_text(text: str) -> str:
+    """One line of the diagnostic from the agents' side: scrubbed as a log line is, written as
+    printable ASCII, then cut, so a cut never leaves a fragment the scrub would have caught."""
+    text = printable(scrub(text[:SCRUB_INPUT_MAX]))
+    return text if len(text) <= DIAG_LINE_WIDTH else text[: DIAG_LINE_WIDTH - 3] + "..."
+
+
+def diagnostic(
+    placement: str,
+    at: float,
+    *,
+    headline: str,
+    watch_state: str,
+    activity: str,
+    tree: Sequence[str] | None,
+    pane: Sequence[str] | None,
+) -> list[tuple[float, str]]:
+    """The diagnostic's lines, as the runner's notes are kept (`Notes.entries`), each starting
+    with the placement's id: the headline, the watch's counts and the activity (the runner's
+    own words), then the process tree (`tmux.tree`) and the pane's last lines, both from the
+    agents' side, scrubbed and cut (`_diag_text`) and capped (DIAG_*); None for either: the
+    runner could not read it. `log_entries` scrubs them once more on the way out."""
+    head = f"{placement}: diagnostic"
+    lines = [
+        f"{head}: {headline}",
+        f"{head}: watch: {watch_state}",
+        f"{head}: activity: {activity}",
+    ]
+    if tree is None:
+        lines.append(f"{head}: process tree: unreadable")
+    else:
+        shown = list(tree)[:DIAG_TREE_LINES]
+        lines.append(f"{head}: process tree, {len(shown)} lines:")
+        lines.extend(f"{head} tree: {_diag_text(line)}" for line in shown)
+    if pane is None:
+        lines.append(f"{head}: pane: unreadable")
+    else:
+        shown = list(pane)[-DIAG_PANE_LINES:] if DIAG_PANE_LINES else []
+        lines.append(f"{head}: pane, last {len(shown)} lines:")
+        lines.extend(f"{head} pane: {_diag_text(line)}" for line in shown)
+    return [(at, line) for line in lines]
+
+
 def log_entries(
     placement: str, entries: Iterable[tuple[float, str]], offset: float = 0.0
 ) -> list[dict[str, str]]:

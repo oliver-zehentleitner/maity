@@ -23,6 +23,7 @@ from maity.hub import HubError, hub_base
 
 # A project as the hub names it (§6.25): the namespace owner's handle and the slug.
 from maity.names import FULL_NAME as FULL_NAME
+from maity.names import HANDLE_TEXT
 from maity.names import SLUG as SLUG
 from maity.runner.restart import Restart as Restart
 
@@ -120,6 +121,12 @@ class Watch:
     join_within_minutes: int = 10  # 1 to 120
     auto_restarts: int = 1  # 0 to 3
     retry_window_minutes: int = 120  # 10 to 1440
+    # A diagnostic in the finding's log of a quiet interactive session: its process tree, the
+    # last lines of its pane (scrubbed), its activity and the watch's counts, once per quiet
+    # spell (cli/context/runner.md). Off: none. `diagnose_agents` names the agents' handles it
+    # is for; empty: every placement of this runner.
+    diagnose: bool = True
+    diagnose_agents: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -354,6 +361,18 @@ def _between(low: int, high: int) -> Callable[[Any], str | None]:
     return lambda value: None if low <= value <= high else f"{low} to {high}"
 
 
+_AGENT_HANDLE = re.compile(rf"{HANDLE_TEXT}")
+
+
+def _agent_handles(value: list[Any]) -> str | None:
+    """Agents' handles (`[limits.watch] diagnose_agents`), each once, as the hub writes them."""
+    if not all(isinstance(v, str) and _AGENT_HANDLE.fullmatch(v) for v in value):
+        return "each entry must be an agent's handle (2 to 31 of a-z, 0-9 and -)"
+    if len(set(value)) != len(value):
+        return "names a handle twice"
+    return None
+
+
 # A command allowed by a repository's grant: a program, then plain arguments, nothing else.
 # The program is a name or a path, never an assignment (`NAME=…`, `NAME+=…`), quoted, `env`
 # or maity (which runs outside the harness's sandbox and is granted on its own), whatever
@@ -560,6 +579,10 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             retry_window_minutes=watch_in.get(
                 "retry_window_minutes", int, _WATCH.retry_window_minutes,
                 check=_between(10, 1440),
+            ),
+            diagnose=watch_in.get("diagnose", bool, _WATCH.diagnose),
+            diagnose_agents=tuple(
+                watch_in.get("diagnose_agents", list, [], check=_agent_handles)
             ),
         )  # fmt: skip
         watch_in.done()

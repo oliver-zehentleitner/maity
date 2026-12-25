@@ -197,6 +197,47 @@ def _descendants(listing: str, root: int) -> list[str]:
     return found
 
 
+def tree(listing: str, root: int, most: int, words: int, width: int) -> list[str]:
+    """The process tree from `root` (the pane's process, the harness) down, from the `pid ppid
+    args` lines of `ps`, for a watch diagnostic (cli/context/runner.md): one line per process,
+    indented two spaces per level, depth first, each the program's base name and at most
+    `words` more words of its command line, each word cut at `width` characters; at most `most`
+    lines, the last one saying how many were left out. No environment: `ps` prints none."""
+    children: dict[int, list[tuple[int, str]]] = {}
+    own = ""
+    for line in listing.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        args = parts[2] if len(parts) > 2 else ""
+        if int(parts[0]) == root:
+            own = args
+        children.setdefault(int(parts[1]), []).append((int(parts[0]), args))
+
+    def shown(args: str) -> str:
+        argv = args.split()
+        if not argv:
+            return "?"
+        kept = [os.path.basename(argv[0]), *argv[1 : 1 + words]]
+        cut = [w if len(w) <= width else w[: width - 3] + "..." for w in kept]
+        more = len(argv) - 1 - words
+        return " ".join(cut) + (f" (+{more} words)" if more > 0 else "")
+
+    found: list[str] = []
+    seen = {root}
+    stack: list[tuple[int, int, str]] = [(root, 0, own)]
+    while stack:
+        pid, depth, args = stack.pop()
+        found.append("  " * depth + shown(args))
+        below = [c for c in children.get(pid, []) if c[0] not in seen]
+        seen.update(c[0] for c in below)
+        stack.extend((c, depth + 1, a) for c, a in reversed(below))
+    if len(found) > most:
+        left = len(found) - (most - 1)
+        found = [*found[: most - 1], f"(+{left} more processes)"]
+    return found
+
+
 def waits_below(listing: str, root: int) -> bool:
     """Whether a process below `root` (the pane's process) is a `maity wait`, from the
     `pid ppid args` lines of `ps`."""
@@ -442,6 +483,34 @@ class Tmux:
         if done.returncode != 0:
             return None
         return below(done.stdout, session.pid)
+
+    def process_tree(
+        self, session: Session, most: int, words: int, width: int
+    ) -> list[str] | None:  # fmt: skip
+        """The session's process tree for a watch diagnostic (`tree`), read where the session
+        runs, as `activity` reads it; None when that could not be read."""
+        if session.pid is None:
+            return None
+        try:
+            done = self._exec(["ps", "-A", "-ww", "-o", "pid=,ppid=,args="])
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if done.returncode != 0:
+            return None
+        return tree(done.stdout, session.pid, most, words, width)
+
+    def pane_tail(self, name: str, most: int) -> list[str] | None:
+        """The last `most` lines the session's pane shows now, trailing empty lines left out,
+        for a watch diagnostic only (cli/context/runner.md): the caller scrubs them before they
+        leave. None when tmux could not say."""
+        try:
+            out = self._check(self._tmux("capture-pane", "-p", "-t", pane_target(name)))
+        except TmuxError:
+            return None
+        lines = out.splitlines()
+        while lines and not lines[-1].strip():
+            lines.pop()
+        return lines[-most:] if most > 0 else []
 
     def type_text(self, name: str, text: str) -> None:
         """Type text into the session's pane without pressing Enter: `-l` sends it literally,

@@ -103,6 +103,39 @@ def test_watch_settings_refuse_an_unknown_key() -> None:
     ]
 
 
+def test_the_diagnostic_is_on_for_every_placement_by_default() -> None:
+    found = parse().limits.watch
+    assert (found.diagnose, found.diagnose_agents) == (True, ())
+
+
+def test_the_diagnostic_takes_its_switch_and_agents() -> None:
+    found = parse(
+        '\n[limits.watch]\ndiagnose = false\ndiagnose_agents = ["review-codex-1", "rv"]\n'
+    ).limits.watch
+    assert (found.diagnose, found.diagnose_agents) == (False, ("review-codex-1", "rv"))
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ('["Review"]', "each entry must be an agent's handle (2 to 31 of a-z, 0-9 and -)"),
+        ('["r"]', "each entry must be an agent's handle (2 to 31 of a-z, 0-9 and -)"),
+        ("[1]", "each entry must be an agent's handle (2 to 31 of a-z, 0-9 and -)"),
+        ('["rv", "rv"]', "names a handle twice"),
+    ],
+)
+def test_diagnose_agents_refuses_what_is_no_handle(value: str, reason: str) -> None:
+    assert problems(f"\n[limits.watch]\ndiagnose_agents = {value}\n") == [
+        f"limits.watch.diagnose_agents: {reason}"
+    ]
+
+
+def test_diagnose_is_true_or_false() -> None:
+    assert problems("\n[limits.watch]\ndiagnose = 1\n") == [
+        "limits.watch.diagnose: expected true or false"
+    ]
+
+
 # --- timestamps ------------------------------------------------------------------------------
 
 
@@ -840,3 +873,86 @@ def test_log_lines_meet_the_hubs_bounds() -> None:
     for entry in got:
         assert 1 <= len(entry["line"].encode("ascii")) <= watch.LOG_LINE_BYTES
         assert watch.WIRE_TIMESTAMP.fullmatch(entry["at"])
+
+
+# --- the diagnostic (cli/context/runner.md, "The watch reports a diagnostic") -----------------
+
+PS = """\
+  100     1 tmux new-session
+  200   100 /opt/codex/bin/codex -C /home/alice/ws/clone -m gpt-5 a-very-long-prompt-word
+  300   200 /usr/bin/bash -c npm test --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 extra more
+  310   300 node /home/alice/ws/clone/node_modules/.bin/jest
+  400   200 /usr/bin/sleep 600
+  500     1 unrelated
+"""
+
+
+def test_the_tree_shows_the_harness_and_its_descendants_only() -> None:
+    assert tmux.tree(PS, 200, 30, 4, 60) == [
+        "codex -C /home/alice/ws/clone -m gpt-5 (+1 words)",
+        "  bash -c npm test --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 (+2 words)",
+        "    node /home/alice/ws/clone/node_modules/.bin/jest",
+        "  sleep 600",
+    ]
+
+
+def test_the_tree_is_capped_and_cuts_long_words() -> None:
+    got = tmux.tree(PS, 200, 2, 1, 8)
+    assert got == ["codex -C (+4 words)", "(+3 more processes)"]
+    assert tmux.tree(PS, 200, 30, 1, 8)[1] == "  bash -c (+5 words)"
+    assert tmux.tree(PS, 200, 30, 4, 8)[0] == "codex -C /home... -m gpt-5 (+1 words)"
+
+
+def test_the_pane_tail_drops_trailing_empty_lines_and_keeps_the_last(tmp_path: Path) -> None:
+    backend = pane("a\nb\nc\n\n   \n", tmp_path)
+    assert backend.pane_tail("s_1", 2) == ["b", "c"]
+    assert backend.pane_tail("s_1", 40) == ["a", "b", "c"]
+
+
+def test_the_process_tree_reads_ps_below_the_panes_process(tmp_path: Path) -> None:
+    backend = pane(PS, tmp_path)
+    session = tmux.Session("s_1", False, None, 200, "plc-0003", 1)
+    assert backend.process_tree(session, 30, 4, 60) == tmux.tree(PS, 200, 30, 4, 60)
+    assert backend.process_tree(tmux.Session("s_1", False, None, None, None, 1), 30, 4, 60) is None
+
+
+def test_the_diagnostic_scrubs_the_tree_and_the_pane() -> None:
+    lines = watch.diagnostic(
+        "plc-0003", 1_800_000_000.0, headline="not listening since 08:02Z",
+        watch_state="0 of 1 restart(s)", activity="interactive",
+        tree=tmux.tree(PS, 200, 30, 4, 60),
+        pane=["› Working (12m 03s)", "export GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123",
+              "x" * 500],
+    )  # fmt: skip
+    text = [line for _, line in lines]
+    assert text[:4] == [
+        "plc-0003: diagnostic: not listening since 08:02Z",
+        "plc-0003: diagnostic: watch: 0 of 1 restart(s)",
+        "plc-0003: diagnostic: activity: interactive",
+        "plc-0003: diagnostic: process tree, 4 lines:",
+    ]
+    joined = "\n".join(text)
+    assert "ghp_" not in joined and "alice" not in joined
+    assert "plc-0003: diagnostic tree:   bash -c npm test --token=<secret> (+2 words)" in text
+    assert "plc-0003: diagnostic pane: ? Working (12m 03s)" in text
+    assert "plc-0003: diagnostic pane: export GH_TOKEN=<secret>" in text
+    assert f"plc-0003: diagnostic pane: {'x' * 197}..." in text
+    # Every line reaches the finding's log, whole, and every one is printable ASCII.
+    sent = watch.log_entries("plc-0003", lines)
+    assert [e["line"] for e in sent] == text
+
+
+def test_the_diagnostic_keeps_the_last_pane_lines_and_says_what_it_could_not_read() -> None:
+    pane = [f"line {n}" for n in range(100)]
+    text = [line for _, line in watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None, pane=pane,
+    )]  # fmt: skip
+    assert "plc-0003: diagnostic: process tree: unreadable" in text
+    assert f"plc-0003: diagnostic: pane, last {watch.DIAG_PANE_LINES} lines:" in text
+    assert text[-1] == "plc-0003: diagnostic pane: line 99"
+    assert "plc-0003: diagnostic pane: line 59" not in text
+    assert "plc-0003: diagnostic pane: line 60" in text
+    none = [line for _, line in watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=[], pane=None,
+    )]  # fmt: skip
+    assert none[-1] == "plc-0003: diagnostic: pane: unreadable"

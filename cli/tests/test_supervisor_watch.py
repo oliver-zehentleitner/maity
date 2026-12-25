@@ -324,7 +324,9 @@ def test_work_below_counts_until_tool_call_max(world: Any) -> None:
     backend.below = tmux.WORKING
     clock.now = QUIET_PAST_GRACE
     drain(sup)
-    assert backend.terminated == [] and with_findings(reports) == []
+    # Nothing ended; only the diagnostic of the spell goes to the hub (`_react`).
+    assert backend.terminated == []
+    assert [f["finding"]["cause"] for f in with_findings(reports)] == ["unknown"]
     clock.now = T0 + 120 + supervisor.TOOL_CALL_MAX_MINUTES * 60
     drain(sup)
     assert backend.terminated == [NAME]
@@ -800,8 +802,9 @@ def test_an_exit_soon_after_a_look_is_still_the_watchs(world: Any) -> None:
     running(sup, clock, joined_then_quiet())
     backend.below = tmux.WORKING
     clock.now = QUIET_PAST_GRACE
-    drain(sup)  # work below: looked at, nothing done
-    assert backend.terminated == [] and with_findings(reports) == []
+    drain(sup)  # work below: looked at, nothing done but the spell's diagnostic
+    assert backend.terminated == []
+    assert [f["finding"]["cause"] for f in with_findings(reports)] == ["unknown"]
     clock.now += 10  # well within a minute of that look
     backend.exit(NAME, 1)
     drain(sup)
@@ -1690,3 +1693,157 @@ def test_a_read_that_started_before_the_request_leaves_it_standing(world: Any) -
     assert sup.wants_placements()
     sup.update(list(sup.desired), read_at=clock.now)  # one started at the ask
     assert not sup.wants_placements()
+
+
+# --- the diagnostic (cli/context/runner.md, "The watch reports a diagnostic") -----------------
+
+SECRET_SCREEN = "› Working (40m 12s)\nexport GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n> "
+
+
+def diag_lines(finding: dict[str, Any]) -> list[str]:
+    return [e["line"] for e in finding.get("log", []) if e["line"].startswith(f"{PID}: diagnostic")]
+
+
+def test_a_process_below_while_the_hub_says_not_listening_sends_one_diagnostic(
+    world: Any,
+) -> None:
+    """The C2 shape: the hub says not listening past the grace, the runner sees a process below
+    the harness, so the watch acts on nothing; the diagnostic still reaches the hub, once."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    backend.screen = SECRET_SCREEN
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    assert backend.terminated == [] and backend.typed == []  # nothing ended, nothing typed
+    found = with_findings(reports)
+    assert len(found) == 1
+    body = found[0]
+    assert (body["state"], body["reason"], body["detail"]) == ("running", None, None)
+    finding = body["finding"]
+    assert finding["cause"] == "unknown"
+    assert finding["signals"]["below"] == "working"
+    lines = diag_lines(finding)
+    assert lines[0].startswith(f"{PID}: diagnostic: not listening since ")
+    assert lines[0].endswith(", a process runs below the harness: diagnostic only, nothing ended")
+    assert lines[1] == (
+        f"{PID}: diagnostic: watch: 0 of 1 restart(s) used within 120 min, 0 of 5 idle end(s) "
+        "in a row, 0 restart(s) this generation, below working, quiet for 15 min"
+    )
+    assert lines[2].startswith(f"{PID}: diagnostic: activity: interactive, no activity file")
+    assert f"{PID}: diagnostic tree: stub" in lines
+    assert f"{PID}: diagnostic tree:   sleep 600" in lines
+    assert f"{PID}: diagnostic pane: ? Working (40m 12s)" in lines
+    assert f"{PID}: diagnostic pane: export GH_TOKEN=<secret>" in lines
+    assert "ghp_" not in json.dumps(body)
+    sent = len(reports.sent)
+    for _ in range(3):  # the same spell, looked at again: no second diagnostic, no report
+        clock.now += supervisor.IDLE_EVERY
+        drain(sup)
+    assert len(reports.sent) == sent and backend.terminated == []
+
+
+def test_not_waiting_carries_the_diagnostic_on_its_finding_once(world: Any) -> None:
+    """Idle past the watch's threshold: the nudge's finding carries the diagnostic."""
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1 and found[0]["finding"]["cause"] == "not_waiting"
+    lines = diag_lines(found[0]["finding"])
+    assert lines[0].startswith(f"{PID}: diagnostic: not listening since ")
+    assert lines[0].endswith(", nothing runs below the harness")
+    assert any(line.startswith(f"{PID}: diagnostic pane: ") for line in lines)
+    clock.now += supervisor.IDLE_EVERY
+    drain(sup)
+    assert len(with_findings(reports)) == 1
+
+
+def test_a_restart_after_the_diagnostic_carries_none_in_the_same_spell(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    clock.now = T0 + 120 + supervisor.TOOL_CALL_MAX_MINUTES * 60
+    drain(sup)
+    backend.exit(NAME, 143)
+    sup.tick()
+    found = with_findings(reports)
+    assert [f["finding"]["cause"] for f in found] == ["unknown", "unknown"]
+    assert diag_lines(found[0]["finding"]) and not diag_lines(found[1]["finding"])
+
+
+def test_wait_deaf_carries_the_diagnostic_on_its_restart_finding(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WAITING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    backend.exit(NAME, 143)
+    sup.tick()
+    found = with_findings(reports)
+    assert len(found) == 1 and found[0]["finding"]["cause"] == "wait_deaf"
+    assert diag_lines(found[0]["finding"])[0].endswith(", a maity wait runs")
+
+
+@pytest.mark.parametrize("extra", ['diagnose_agents = ["review-codex-1"]', "diagnose = false"])
+def test_a_placement_the_diagnostic_is_not_for_gets_none(tmp_path: Path, extra: str) -> None:
+    sup, backend, reports, clock, _ = make(tmp_path, f"\n[limits.watch]\n{extra}\n")
+    running(sup, clock, joined_then_quiet())  # agent-3: a coder the setting does not name
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    assert with_findings(reports) == []  # as before the diagnostic: nothing to report
+    sup.records[PID].watch_looked_at = None
+    backend.below = tmux.IDLE
+    clock.now += supervisor.IDLE_EVERY
+    drain(sup)
+    found = with_findings(reports)
+    assert [f["finding"]["cause"] for f in found] == ["not_waiting"]
+    assert diag_lines(found[0]["finding"]) == []
+
+
+def test_a_named_agent_gets_the_diagnostic(tmp_path: Path) -> None:
+    sup, backend, reports, clock, _ = make(
+        tmp_path, '\n[limits.watch]\ndiagnose_agents = ["review-codex-1", "agent-3"]\n'
+    )
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1 and diag_lines(found[0]["finding"])
+
+
+def test_an_unreadable_tree_and_pane_are_named_and_stop_nothing(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    backend.screen = None
+
+    def broken(*args: Any) -> list[str]:
+        raise OSError("ps")
+
+    backend.process_tree = broken  # an error is said as unreadable, never raised on
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    lines = diag_lines(with_findings(reports)[0]["finding"])
+    assert f"{PID}: diagnostic: process tree: unreadable" in lines
+    assert f"{PID}: diagnostic: pane: unreadable" in lines
+
+
+def test_the_diagnosed_spell_is_kept_and_forgotten_on_a_new_generation(world: Any) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    rec = sup.records[PID]
+    assert rec.diag_episode == T0 + 120
+    sup.save()
+    saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
+    assert saved[PID]["diag_episode"] == T0 + 120
+    rec.new_generation(2)
+    assert rec.diag_episode is None
