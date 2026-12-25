@@ -264,9 +264,11 @@ def sandbox_records(s: Setup) -> list[dict[str, Any]]:
     return records_of(s.engine, s.owner.id, security_events.SANDBOX)
 
 
-def test_running_without_the_sandbox_tells_the_owner_once_per_generation(
+def test_running_without_the_sandbox_tells_the_owner_once_per_episode(
     placement_setup: Setup,
 ) -> None:
+    """One record per unsandboxed episode (§15.7), which spans generations; the episode's
+    inbox notice is tests/test_unsandboxed_notice.py."""
     s = placement_setup
     body = placed(s)
     assert report(s, body, 1, detail="sandbox_unavailable").status_code == 200
@@ -279,7 +281,7 @@ def test_running_without_the_sandbox_tells_the_owner_once_per_generation(
         report(s, body, 4, detail="sandbox_unavailable", since="2026-10-22T13:10:00Z").status_code
         == 200
     )
-    assert len(sandbox_records(s)) == 1  # a restart within the generation says it once
+    assert len(sandbox_records(s)) == 1  # a restart within the episode says it once
     [item] = security(s.owner)
     assert (
         item["title"]
@@ -290,6 +292,16 @@ def test_running_without_the_sandbox_tells_the_owner_once_per_generation(
     assert (
         report(
             s, restarted, 5, detail="sandbox_unavailable", since="2026-10-22T13:20:00Z"
+        ).status_code
+        == 200
+    )
+    assert [r["generation"] for r in sandbox_records(s)] == [1]  # the same episode
+    assert (
+        report(s, restarted, 6, since="2026-10-22T13:25:00Z").status_code == 200
+    )  # with its sandbox: the episode ends
+    assert (
+        report(
+            s, restarted, 7, detail="sandbox_unavailable", since="2026-10-22T13:30:00Z"
         ).status_code
         == 200
     )
