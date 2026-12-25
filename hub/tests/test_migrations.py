@@ -3747,6 +3747,59 @@ def test_head_approvals_reads_0_for_a_project_from_before_it_and_its_downgrade_d
     migrate(engine)
 
 
+def test_review_settings_read_as_no_requirement_for_a_project_from_before_them(
+    engine: Engine,
+) -> None:
+    """20261225201715 (§6.1, §6.35, the review requirement): a project made before the revision
+    reads no requirement, no cap, empty lists and no merge role, in its row's reading and in
+    the policy the hub serves; the downgrade drops the seven columns, set values included, and
+    the upgrade adds them again at their defaults."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import policy
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261225201715_review_settings"
+    added = set(policy.REVIEW_FIELDS)
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("project")}
+
+    assert not added & columns()
+    project_id = factory.project(engine, "alpha")
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        assert added <= columns()
+        with engine.connect() as conn:
+            project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        assert {k: policy.of(project)[k] for k in policy.REVIEW_FIELDS} == {
+            "review_approvals": 0,
+            "review_distinct_vendors": 0,
+            "review_outside_max": None,
+            "review_outside_allow": [],
+            "review_outside_deny": [],
+            "review_own_min": 0,
+            "review_merge_role": None,
+        }
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.project).values(
+                    review_approvals=2,
+                    review_outside_max=1,
+                    review_outside_allow=[{"id": "hum-0000000000aa", "owner": None}],
+                    review_outside_deny=["hum-0000000000bb"],
+                    review_merge_role="manager",
+                )
+            )
+        downgrade(engine, _before(engine, rev))
+        assert not added & columns()
+    migrate(engine)
+
+
 def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
     migrated: Engine,
 ) -> None:

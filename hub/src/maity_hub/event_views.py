@@ -16,6 +16,7 @@ from maity_hub import (
     public_cards,
     public_snapshot,
     restricted,
+    review_lists,
     ticker_read,
 )
 from maity_hub import tables as t
@@ -202,6 +203,7 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
     notices = ticker_read.ticker_subjects(conn, rows)
     standing = _standing_of(conn, rows, reader)
     restricted_reads = _RestrictedReads(conn, reader)
+    reads_lists = review_lists.reads_lists(reader)
     views = []
     for row in rows:
         actor: dict[str, Any] | None = None
@@ -255,6 +257,8 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
         payload = without_reason(row, reader, reason_readers.get(row.conversation_id or ""))
         if row.kind == "project_updated":
             payload = shaped_restricted(row, payload, restricted_reads)
+        elif row.kind == "policy_changed" and not row.redacted:
+            payload = shaped_review_lists(conn, payload, reads_lists)
         audience = row.audience
         if row.kind == "event_redacted" and row.subject_id in notices:
             audience = ticker_read.shaped_audience(audience, reader)  # like the item it removed
@@ -360,6 +364,27 @@ def shaped_restricted(row: Any, payload: Any, reads: _RestrictedReads) -> Any:
         return payload
     value = reads.shape(fields["settings.restricted_access"])
     return {**payload, "fields": {**fields, "settings.restricted_access": value}}
+
+
+def shaped_review_lists(conn: Connection, payload: Any, full: bool) -> Any:
+    """A `policy_changed` served per reader at read (§6.1, §6.35 "Who reads the lists"): the
+    stored payload keeps the lists' ids, `old` and `new` show them as `review_lists.served`
+    does, and where they differ on either list the `reason`, which may name a person, is
+    `null` for a reader of counts. A payload without the lists (a role change, or one stored
+    before them) is returned as it is."""
+    if not isinstance(payload, dict):
+        return payload
+    old, new = payload.get("old"), payload.get("new")
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return payload
+    shaped = {
+        **payload,
+        "old": review_lists.served(conn, old, full),
+        "new": review_lists.served(conn, new, full),
+    }
+    if not full and review_lists.lists_differ(old, new):
+        shaped["reason"] = None
+    return shaped
 
 
 def _wakes(row: Any, reader: Any = None) -> dict[str, Any]:
