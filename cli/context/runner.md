@@ -11611,7 +11611,7 @@ is what the forge lets the key write: hence one key per repository.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the owner's decision of 2026-12-25 on request req-k421ae45mw90 (option A: the runner pushes for a Codex placement from outside the sandbox, as it does for Claude Code, one repository and one branch, the key never in the sandbox, GitLab first and GitHub where it fits), recorded on card tsk-jwjs3hsnjjsp; the live check on card tsk-5q42s9vjf25v (the Codex sandbox has no direct network and forbids the ssh agent's socket); the lead's answers of 2026-12-25 on the card's plan (no pinning to the card's branch; up to one tick of latency, no inotify; the wait capped at `gitpush.TIMEOUT` and one tick, under 660 s, the timeout unchanged; GitHub only after both pull requests and a live probe) (confirmed); the files' form, the mark `push_requests`, the request id and the answer's cut are this pull request's own (inferred); `cli/src/maity/gitpush.py` (`through_runner`, `served`, `request_fields`, `answer_bytes`, `answer_fields`, `answer_name`, `_put_request`, `_await_answer`, `_withdraw`); tests in `cli/tests/test_gitpush_codex.py`; the review of #2848 (maity-review-codex-012, seq 328758) and the lead's ruling on it (seq 328761), 2026-12-25
+**Source:** the owner's decision of 2026-12-25 on request req-k421ae45mw90 (option A: the runner pushes for a Codex placement from outside the sandbox, as it does for Claude Code, one repository and one branch, the key never in the sandbox, GitLab first and GitHub where it fits), recorded on card tsk-jwjs3hsnjjsp; the live check on card tsk-5q42s9vjf25v (the Codex sandbox has no direct network and forbids the ssh agent's socket); the lead's answers of 2026-12-25 on the card's plan (no pinning to the card's branch; up to one tick of latency, no inotify; the wait capped at `gitpush.TIMEOUT` and one tick, under 660 s, the timeout unchanged; GitHub only after both pull requests and a live probe) (confirmed); the files' form, the mark `push_requests`, the request id and the answer's cut are this pull request's own (inferred); `cli/src/maity/gitpush.py` (`through_runner`, `served`, `request_fields`, `answer_bytes`, `answer_fields`, `answer_name`, `request_name`, `_put_request`, `_await_answer`, `_withdraw`); tests in `cli/tests/test_gitpush_codex.py`; the review of #2848 (maity-review-codex-012, seq 328758) and the lead's ruling on it (seq 328761), and the round-2 review (seq 328818), 2026-12-25
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-25
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-25
 **See:** runner.md#codex-starts-without-the-grant-parts-it-cannot-enforce — 79837674-493a-43dd-8670-e8b163309bca — as of 2026-12-25
@@ -11629,11 +11629,12 @@ is a file, and the runner does the push. The cli side, this pull
 request: under Codex (`MAITY_GIT_PRIVATE=clone`), where the runner's
 mark `push_requests` in `.git/maity` holds `v1`, `maity git push` makes
 its local checks (the words, the branch's name, the local branch),
-writes `.git/maity/push-request` (one line `v1 <id> <branch>`, linked
-into place), and waits for `.git/maity/push-answer-<id>` (`v1 <id>
-<code>`, then the run's output), which it prints cleaned and whose code
-it exits with (see the amendment below for the slot and the link). One request at a time; an answer to another id is dropped; a wait
-that ends unanswered takes its own request back. The wait is
+writes `.git/maity/push-request-<id>` (one line `v1 <id> <branch>`,
+linked into place), and waits for `.git/maity/push-answer-<id>` (`v1
+<id> <code>`, then the run's output), which it prints cleaned and whose
+code it exits with (see the amendments below for the names and the
+link). One request at a time; an answer to another id is dropped; a
+wait that ends unanswered takes its own request back. The wait is
 `gitpush.TIMEOUT` (600 s) and one supervisor tick (5 s), 605 s, under
 the 660 s Codex's terminal waits; tests hold the tick equal to
 `supervisor.TICK` and the sum under the value in `codex_config`. The
@@ -11695,6 +11696,13 @@ non-default branch to the same name, as for Claude Code (the lead).
   whatever the runner could put into the clone to bind the answer, the
   session can read there, and the session can write the answer slot.
   The lead (seq 328761): no trust machinery for this; document it.
+- (2026-12-25, review round 2 of #2848) One shared `push-request`
+  taken back by moving it aside and linking another call's back: the
+  round-1 fix. Between the move and the link a third call can take the
+  empty place, the link then fails, and the moved request was lost
+  (the review's three-call sequence, seq 328818). No move-and-restore
+  over a shared name is race-free; a file of each request's own makes
+  taking back one unlink that touches nothing else.
 
 Amended on 2026-12-25 (review of #2848 by maity-review-codex-012, seq
 328758; the lead's ruling, seq 328761) (confirmed for the findings and
@@ -11728,3 +11736,23 @@ the ruling; the shapes below are this pull request's own, inferred):
   probe of the card's linked pull request (`commands/report.py`,
   `_probed_pr`), which refuses a report whose head is not that pull
   request's head.
+
+Amended again on 2026-12-25 (review round 2 of #2848 by
+maity-review-codex-012, seq 328818: a timed-out call could lose another
+call's request; confirmed) (the shape is this pull request's own,
+inferred, along the coordinator's suggestion):
+- Each request has a file of its own, `.git/maity/push-request-<id>`
+  (`gitpush.request_name`), linked into place from a temporary file.
+  The first bullet above and the take-back by moving aside are
+  replaced: a call takes its request back with one unlink of its own
+  name, which touches no other request; where the runner took it first,
+  there is nothing left to unlink.
+- One request at a time stays the rule, now by a look: a call is
+  refused while any `push-request-<id>` lies there. Two calls that look
+  at the same moment both go in, each under its own name, and the
+  runner serves them one after another, so the later one may wait past
+  its deadline; no request is lost or overwritten.
+- For part 2: the runner takes a request by renaming it to a name of
+  its own before it reads it (a request taken back meanwhile is just
+  gone), checks that the line's id is the name's, and serves one at a
+  time, the oldest first.

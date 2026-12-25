@@ -77,9 +77,24 @@ def slots(records: Path) -> list[str]:
     return sorted(p.name for p in records.iterdir() if p.name.startswith(gitpush.ANSWER))
 
 
+def requests(records: Path) -> dict[str, bytes]:
+    """The requests waiting in `.git/maity`, by name."""
+    return {p.name: p.read_bytes() for p in records.iterdir()
+            if gitpush.REQUEST_SLOT.fullmatch(p.name)}  # fmt: skip
+
+
+def take(records: Path, name: str) -> bytes:
+    """A request taken as the runner takes it: renamed to a name of its own, then read."""
+    taken = records / ".runner-taken"
+    os.rename(records / name, taken)
+    data = taken.read_bytes()
+    taken.unlink()
+    return data
+
+
 @pytest.fixture
 def runner(codex: Path) -> Iterator[Callable[..., dict[str, Any]]]:
-    """Starts the runner's side: it waits for one request, removes it, and answers with
+    """Starts the runner's side: it waits for one request, takes it, and answers with
     `answers(request_id)`, each in turn once the one before was taken. Returns what it saw."""
     threads: list[threading.Thread] = []
 
@@ -87,13 +102,12 @@ def runner(codex: Path) -> Iterator[Callable[..., dict[str, Any]]]:
         seen: dict[str, Any] = {}
 
         def serve() -> None:
-            request = codex / gitpush.REQUEST
             deadline = time.monotonic() + 5
-            while not request.exists() and time.monotonic() < deadline:
+            while not requests(codex) and time.monotonic() < deadline:
                 time.sleep(0.01)
-            data = request.read_bytes()
-            request.unlink()
-            seen["id"], seen["branch"] = gitpush.request_fields(data)
+            (name,) = requests(codex)
+            seen["id"], seen["branch"] = gitpush.request_fields(take(codex, name))
+            assert name == gitpush.request_name(seen["id"])
             slot = codex / gitpush.answer_name(seen["id"])
             for answer in answers(seen["id"]):
                 answer_file(codex, seen["id"], answer)
@@ -136,7 +150,7 @@ def test_the_push_goes_to_the_runner_and_its_answer_is_printed(
     assert f"push request for {BRANCH} handed to the runner" in err
     # The code is said to be the runner's word, not a proof of the push (review of #2848).
     assert "the runner's answer: exit code 0; it came through .git/maity" in err
-    assert not (codex / gitpush.REQUEST).exists() and slots(codex) == []
+    assert not requests(codex) and slots(codex) == []
     assert sorted(p.name for p in codex.iterdir() if p.name.startswith(".")) == []
 
 
@@ -162,7 +176,7 @@ def test_without_the_runners_mark_codex_is_refused_as_before(
     else:
         (codex / gitpush.PUSH_REQUESTS).write_text(mark)
     assert gitpush.NOT_HERE in refused(["git", "push"], capsys)
-    assert not (codex / gitpush.REQUEST).exists()
+    assert not requests(codex)
 
 
 @pytest.mark.parametrize(
@@ -176,7 +190,7 @@ def test_a_mark_of_another_form_is_refused(
 ) -> None:
     (codex / gitpush.PUSH_REQUESTS).write_text(mark)
     assert said in refused(["git", "push"], capsys)
-    assert not (codex / gitpush.REQUEST).exists()
+    assert not requests(codex)
 
 
 @pytest.mark.parametrize(
@@ -190,14 +204,14 @@ def test_the_local_checks_come_before_any_request(
     codex: Path, argv: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert "handed to the runner" not in refused(argv, capsys)
-    assert not (codex / gitpush.REQUEST).exists()
+    assert not requests(codex)
 
 
 def test_one_request_at_a_time(codex: Path, capsys: pytest.CaptureFixture[str]) -> None:
     waiting = gitpush.request_bytes(ID, "other")
-    (codex / gitpush.REQUEST).write_bytes(waiting)
+    (codex / gitpush.request_name(ID)).write_bytes(waiting)
     assert "a push request is waiting already" in refused(["git", "push"], capsys)
-    assert (codex / gitpush.REQUEST).read_bytes() == waiting
+    assert requests(codex) == {gitpush.request_name(ID): waiting}
 
 
 def test_no_answer_in_time_takes_the_request_back(
@@ -205,25 +219,53 @@ def test_no_answer_in_time_takes_the_request_back(
 ) -> None:
     monkeypatch.setattr(gitpush, "WAIT", 0.2)
     assert "gave no answer to the push request" in refused(["git", "push"], capsys)
-    assert not (codex / gitpush.REQUEST).exists()
+    assert not requests(codex)
 
 
-def test_two_calls_never_both_place_a_request(
+def test_two_calls_that_look_at_once_never_overwrite_each_others_request(
     codex: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Review of #2848: a second call that places its request after this call looked and
-    before it put its own in place keeps it; this call is refused, never overwrites it."""
+    before it put its own in place keeps it; both wait, each under its own name, and this
+    call's wait that ends unanswered takes back its own request only."""
+    monkeypatch.setattr(gitpush, "WAIT", 0.2)
     other = gitpush.request_bytes(ID, "other")
-    sweep = gitpush._sweep_answers
+    waiting = gitpush._requests_waiting
 
-    def racing_sweep(folder: int) -> None:
-        sweep(folder)
-        (codex / gitpush.REQUEST).write_bytes(other)  # the other call, just in between
+    def racing_look(folder: int) -> bool:
+        seen = waiting(folder)
+        (codex / gitpush.request_name(ID)).write_bytes(other)  # the other call, just in between
+        return seen
 
-    monkeypatch.setattr(gitpush, "_sweep_answers", racing_sweep)
-    assert "a push request is waiting already" in refused(["git", "push"], capsys)
-    assert (codex / gitpush.REQUEST).read_bytes() == other
+    monkeypatch.setattr(gitpush, "_requests_waiting", racing_look)
+    assert "gave no answer to the push request" in refused(["git", "push"], capsys)
+    assert requests(codex) == {gitpush.request_name(ID): other}
     assert sorted(p.name for p in codex.iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_timed_out_call_never_takes_back_another_calls_request(
+    codex: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 2 of #2848, the three calls: the runner takes A's request, B places its
+    own, C places its own as well (it looked while B's was not there yet), and only then A's
+    wait ends unanswered. A takes back nothing of B's or C's: both wait for the runner."""
+    b, c = "00000000000000bb", "00000000000000cc"
+    late: dict[str, str] = {}
+
+    def a_waits(folder: int, request_id: str) -> tuple[int, str]:
+        late["a"] = request_id
+        gitpush.request_fields(take(codex, gitpush.request_name(request_id)))  # the runner: A
+        gitpush._put_request(folder, b, "b")  # B, once A's request is gone
+        (codex / gitpush.request_name(c)).write_bytes(gitpush.request_bytes(c, "c"))  # C
+        raise gitpush.Refused("the runner gave no answer to the push request within 0 s")
+
+    monkeypatch.setattr(gitpush, "_await_answer", a_waits)
+    assert "gave no answer to the push request" in refused(["git", "push"], capsys)
+    assert late["a"] not in (b, c)
+    assert requests(codex) == {gitpush.request_name(b): gitpush.request_bytes(b, "b"),
+                               gitpush.request_name(c): gitpush.request_bytes(c, "c")}  # fmt: skip
+    for rid, branch in ((b, "b"), (c, "c")):  # the runner serves them one after another
+        assert gitpush.request_fields(take(codex, gitpush.request_name(rid))) == (rid, branch)
 
 
 def test_a_call_leaves_another_requests_answer_alone(
@@ -280,29 +322,6 @@ def test_a_slot_long_unread_is_removed_and_a_fresh_one_kept(
     runner(lambda rid: [gitpush.answer_bytes(rid, 0, "")])
     assert cli.main(["git", "push"]) == 0
     assert slots(codex) == [gitpush.answer_name(fresh)]
-
-
-def test_taking_a_request_back_leaves_another_calls_request(
-    codex: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The runner took this call's request and another call placed its own before this wait
-    ended: taking back finds that one and leaves it in place."""
-    monkeypatch.setattr(gitpush, "WAIT", 0.3)
-    other = gitpush.request_bytes(ID, "other")
-
-    def serve() -> None:
-        request = codex / gitpush.REQUEST
-        while not request.exists():
-            time.sleep(0.01)
-        request.unlink()
-        request.write_bytes(other)
-
-    thread = threading.Thread(target=serve, daemon=True)
-    thread.start()
-    assert "gave no answer to the push request" in refused(["git", "push"], capsys)
-    thread.join(5)
-    assert (codex / gitpush.REQUEST).read_bytes() == other
-    assert sorted(p.name for p in codex.iterdir() if p.name.startswith(".")) == []
 
 
 @pytest.mark.parametrize("data", [b"garbage\n", b"v1 0123456789abcdef 01\n", b"v1 x 0\n"])

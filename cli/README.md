@@ -1235,8 +1235,9 @@ records in the clone, `maity git push` pushes nothing itself. Where the
 runner marks that it serves push requests for the placement (a record
 `push_requests` in `.git/maity`), it makes its local checks (the words,
 the branch's name, that the clone has the branch), writes the branch into
-`.git/maity/push-request`, and waits up to 605 seconds for the runner's
-answer in `.git/maity/push-answer-<id>`, the slot of its own request:
+`.git/maity/push-request-<id>`, and waits up to 605 seconds for the
+runner's answer in `.git/maity/push-answer-<id>`, both named by its own
+request's id:
 the runner runs `maity git push` outside the sandbox, from its own
 records, and the answer carries that run's exit code and output, which
 this call prints and exits with. The session can write that file, so

@@ -103,13 +103,18 @@ AGENT_TIMEOUT = 5.0  # seconds for the look at the agent's socket before git sta
 # missing, it does not, and `maity git push` refuses as before (NOT_HERE). Else exactly the
 # line `v1` and a LF; a later form is refused by its name.
 PUSH_REQUESTS = "push_requests"
-# REQUEST, written by this maity, read and removed by the runner: one line, UTF-8, at most
-# REQUEST_MAX bytes, `v1 <id> <branch>` and a LF, single spaces. `<id>` is 16 lowercase hex
-# characters this call drew (REQUEST_ID); `<branch>` a branch `check_branch` takes, which
-# holds no ASCII space or control character. Written to a temporary file beside it and linked
-# into place, which fails where a request lies already: one request at a time, reserved
-# atomically, so two calls never overwrite each other's request.
+# The request, written by this maity to a file of the request's own, `push-request-<id>`
+# (`request_name`), and taken by the runner (renamed to a name of its own, then read): one
+# line, UTF-8, at most REQUEST_MAX bytes, `v1 <id> <branch>` and a LF, single spaces. `<id>` is
+# 16 lowercase hex characters this call drew (REQUEST_ID), the same as in the name; `<branch>`
+# a branch `check_branch` takes, which holds no ASCII space or control character. Written to a
+# temporary file beside it and linked into place, so it is read whole or not at all. Each call
+# names and removes only its own request: taking it back is one unlink of its own name, which
+# a pickup by the runner, or any other call, cannot turn against another request. One request
+# at a time is the rule (a call is refused while another request lies there); two calls that
+# look at the same moment both go in, and the runner serves them one after another.
 REQUEST = "push-request"
+REQUEST_SLOT = re.compile(r"push-request-[0-9a-f]{16}")
 REQUEST_FORM = "v1"
 REQUEST_MAX = 1024
 REQUEST_ID = re.compile(r"[0-9a-f]{16}")
@@ -883,29 +888,47 @@ def answer_name(request_id: str) -> str:
     return f"{ANSWER}-{request_id}"
 
 
+def request_name(request_id: str) -> str:
+    """The name of the request `request_id`'s own file in `.git/maity`."""
+    if not REQUEST_ID.fullmatch(request_id):
+        raise ValueError("a push request's file takes a request's id")
+    return f"{REQUEST}-{request_id}"
+
+
 def _put_request(folder: int, request_id: str, branch: str) -> None:
-    """The request written into `.git/maity` (`folder`): written to a file of this call's own
-    and linked into place, which fails while another request lies there (one at a time, and no
-    call overwrites another's); answer slots of calls long ended removed first."""
+    """The request written into `.git/maity` (`folder`) under its own name (`request_name`):
+    refused while another request lies there (one at a time); written to a temporary file and
+    linked into place, never over another file. Answer slots of calls long ended are removed
+    first."""
     data = request_bytes(request_id, branch)
     _sweep_answers(folder)
+    if _requests_waiting(folder):
+        raise Refused(
+            f"a push request is waiting already (.git/maity/{REQUEST}-<id>): one goes at a"
+            " time. Wait for its answer, then run maity git push again"
+        )
     own = f".{REQUEST}-{request_id}"
     try:
         handle = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL | fdwalk.NOFOLLOW, 0o600,
                          dir_fd=folder)  # fmt: skip
         with os.fdopen(handle, "wb") as file:
             file.write(data)
-        os.link(own, REQUEST, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
-    except FileExistsError:
-        raise Refused(
-            f"a push request is waiting already (.git/maity/{REQUEST}): one goes at a time."
-            " Wait for its answer, then run maity git push again"
-        ) from None
+        os.link(own, request_name(request_id), src_dir_fd=folder, dst_dir_fd=folder,
+                follow_symlinks=False)  # fmt: skip
     except OSError as exc:
         raise Refused(f"the push request cannot be written ({exc.strerror or exc})") from None
     finally:
         with contextlib.suppress(OSError):
             os.unlink(own, dir_fd=folder)
+
+
+def _requests_waiting(folder: int) -> bool:
+    """Whether a request lies in `.git/maity` that the runner has not taken yet."""
+    try:
+        with os.scandir(folder) as entries:
+            return any(REQUEST_SLOT.fullmatch(entry.name) for entry in entries)
+    except OSError as exc:
+        raise Refused(f"the push request's place cannot be looked at ({exc.strerror})") from None
 
 
 def _sweep_answers(folder: int) -> None:
@@ -968,22 +991,7 @@ def _take_answer(folder: int, slot: str, own: str) -> tuple[str, int, str] | Non
 
 def _withdraw(folder: int, request_id: str) -> None:
     """This call's request taken back while it still lies there, so a request whose wait ended
-    without an answer is not served later: the request is first renamed to a name of this
-    call's own, so no other call's request is removed by a look and an unlink that another
-    request came between; one that is not this call's is linked back (where none came since)."""
-    own = f".{REQUEST}-{request_id}"
-    try:
-        os.rename(REQUEST, own, src_dir_fd=folder, dst_dir_fd=folder)
-    except OSError:
-        return
-    try:
-        try:
-            mine = request_fields(fdwalk.read_regular(folder, own, REQUEST_MAX))[0] == request_id
-        except (OSError, Refused):
-            mine = False
-        if not mine:
-            with contextlib.suppress(OSError):
-                os.link(own, REQUEST, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
-    finally:
-        with contextlib.suppress(OSError):
-            os.unlink(own, dir_fd=folder)
+    without an answer is not served later: one unlink of its own name, which touches no other
+    request. Where the runner took it first, there is nothing left to unlink."""
+    with contextlib.suppress(OSError):
+        os.unlink(request_name(request_id), dir_fd=folder)
