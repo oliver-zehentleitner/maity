@@ -45,6 +45,8 @@ SECURITY = (
     "forge_access_changed",
     "password_reset",  # a forgotten password reset by mail (§2.10)
     "password_changed",  # the password changed in the account (§2.1)
+    "identity_linked",  # a GitHub or GitLab identity linked (§2.11.5)
+    "identity_unlinked",  # a GitHub or GitLab identity unlinked (§2.11.5)
 )
 # The forge access changes that are a `security` item; the others are no notification: what
 # was added, and a link on a forge organisation whose linking human the forge no longer

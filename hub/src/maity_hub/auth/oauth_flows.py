@@ -20,15 +20,22 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, delete, insert, select, update
+from sqlalchemy import Connection, and_, delete, insert, or_, select, update
 
 from maity_hub import b64url, clock
 from maity_hub import tables as t
 
 COOKIE = "maity_oauth"
-COOKIE_PATH = "/api/v1/auth/oauth"
+# Covers both /api/v1/auth/oauth/* and /api/v1/me/identities/*/start so every start
+# receives the browser's previous flow cookie and retires it across both flow types (§2.11.2).
+COOKIE_PATH = "/api/v1"
+# The path `maity_oauth` had before it was widened to `/api/v1`. A browser that started a
+# flow before the upgrade still holds its cookie there, and `/api/v1/me/identities/*/start`
+# never receives it, so every start and every consumed callback expires that path too.
+LEGACY_COOKIE_PATH = "/api/v1/auth/oauth"
 LIFETIME = timedelta(minutes=10)
 SIGN_IN = "sign_in"
+LINK = "link"
 # A value the hub made is 43 characters (`secrets.token_urlsafe(32)`); anything longer, or not
 # ASCII, names no flow and is not hashed at all.
 _PRESENTED_MAX = 128
@@ -71,9 +78,15 @@ def start(
     provider: str,
     next_path: str,
     presented: str | None,
+    purpose: str = SIGN_IN,
+    session_hash: str | None = None,
 ) -> Started:
-    """A new `sign_in` flow of `provider` for this browser, replacing the flow its cookie names
-    (one flow per browser). Every value is 32 random bytes."""
+    """A new `sign_in` or `link` flow of `provider` for this browser, replacing the flow its
+    cookie names (one flow per browser). Every value is 32 random bytes."""
+    if purpose not in (SIGN_IN, LINK):
+        raise ValueError(f"unknown flow purpose: {purpose!r}")
+    if purpose == LINK and not session_hash:
+        raise ValueError("a link flow needs its session's hash")
     now = clock.now()
     forget_expired(conn, now)
     replaced = _presented(presented)
@@ -90,10 +103,10 @@ def start(
             cookie_hash=_digest(made.cookie),
             state_hash=_digest(made.state),
             provider=provider,
-            purpose=SIGN_IN,
+            purpose=purpose,
             verifier=made.verifier,
             nonce=made.nonce,
-            session_hash=None,
+            session_hash=session_hash if purpose == LINK else None,
             next_path=next_path,
             created_at=now,
             expires_at=now + LIFETIME,
@@ -104,26 +117,37 @@ def start(
 
 
 def consume(
-    conn: Connection, *, provider: str, cookie: str | None, state: str | None
+    conn: Connection,
+    *,
+    provider: str,
+    cookie: str | None,
+    state: str | None,
+    session_hash: str | None = None,
 ) -> Any | None:
     """The flow the cookie names, used up now, or None when a check fails: the cookie names
-    a live, unused `sign_in` flow of this provider, and `state` is that flow's. Run in a
-    transaction of its own, committed before the provider is asked anything (§2.11.2).
-
-    A `link` flow (§2.11.5) also needs the session that started it; no route starts one yet,
-    so none passes here."""
+    a live, unused flow of this provider, `state` is that flow's, and for a `link` flow
+    (§2.11.5) `session_hash` matches the session that started it. Run in a transaction of its
+    own, committed before the provider is asked anything (§2.11.2)."""
     cookie_hash, state_hash = _presented(cookie), _presented(state)
     if cookie_hash is None or state_hash is None:
         return None
     now = clock.now()
     flow = t.oauth_flow.c
+    purpose_matches = (
+        flow.purpose == SIGN_IN
+        if session_hash is None
+        else or_(
+            flow.purpose == SIGN_IN,
+            and_(flow.purpose == LINK, flow.session_hash == session_hash),
+        )
+    )
     done = conn.execute(
         update(t.oauth_flow)
         .where(
             flow.cookie_hash == cookie_hash,
             flow.state_hash == state_hash,
             flow.provider == provider,
-            flow.purpose == SIGN_IN,
+            purpose_matches,
             flow.used_at.is_(None),
             flow.expires_at > now,
         )

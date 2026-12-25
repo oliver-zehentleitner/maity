@@ -18,7 +18,6 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
     ("DELETE", "/me/forge/credentials/{}"),  # no route yet: tsk-jba3579ve828, forge credentials
-    ("DELETE", "/me/identities/{}"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
     ("DELETE", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
@@ -32,7 +31,6 @@ NOT_ROUTED = {
     ("GET", "/me/forge/credential-defaults"),  # no route yet: tsk-jba3579ve828
     ("GET", "/me/forge/credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("GET", "/me/forge/credentials/{}"),  # no route yet: tsk-jba3579ve828, forge credentials
-    ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
     ("GET", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("GET", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
@@ -54,7 +52,6 @@ NOT_ROUTED = {
     ("POST", "/me/address-confirmation"),  # no route yet: tsk-0w4vqp95bmfr, unconfirmed accounts
     ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr
     ("POST", "/me/forge/credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
-    ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd
     ("POST", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar

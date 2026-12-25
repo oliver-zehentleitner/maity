@@ -1819,20 +1819,35 @@ deleted-account session and for an unknown, non-ASCII, empty and absent value.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-0w4vqp95bmfr, part 1 (the lead's go on the cut, 2026-12-12); docs/api.md §2.11.2, §2.11.6; `auth/oauth_flows.py`, `routes/oauth.py`; `hub/tests/test_oauth_sign_in.py`
-**Revisit when:** linking (§2.11.5) adds `link` flows, or several replicas show flows piling up between starts
+**Revisit when:** several replicas show flows piling up between starts, or a third flow purpose is added
 **See:** auth.md#the-forges-setup-callback-is-the-one-cross-site-cookie-call-and-only-as-a-top-level-navigation — e3a7c1d5-4b62-4f09-9a8e-2c6d1f7b5034 — as of 2026-12-12
 
 `oauth_flow` is keyed by the `sha256` of the flow cookie `maity_oauth`, so "one flow per
 browser" is the primary key: a new `start` deletes the row the presented cookie names before it
-inserts its own. The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
+inserts its own. `COOKIE_PATH` is `/api/v1` (widened from `/api/v1/auth/oauth` in #2854) so
+browsers send `maity_oauth` to both `POST /api/v1/auth/oauth/{provider}/start` and
+`POST /api/v1/me/identities/{provider}/start`, retiring the previous flow across both flow
+types. Since the round-2 review of #2854 (2026-12-25), both start responses and every callback that
+consumed a flow also send `maity_oauth` with `Max-Age=0` on the old path `/api/v1/auth/oauth`
+(`LEGACY_COOKIE_PATH`). A browser that started a flow before the upgrade still holds its cookie
+there for up to 10 minutes. `POST /api/v1/me/identities/{provider}/start` never receives that
+cookie, so it cannot retire the old flow by the presented cookie, and setting or clearing the
+cookie on `/api/v1` leaves a cookie on the narrower path untouched, so without this the old
+sign-in stayed usable until it expired. A callback that consumed nothing clears neither path, as
+it leaves the flow. The old cookie goes away on its own within 10 minutes, so the expiry is only
+needed while browsers from before the upgrade can still hold it; it is harmless afterwards.
+The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
 cookie's hash, the `state`'s hash, the provider, the purpose, `used_at IS NULL` and
 `expires_at > now`, in a transaction of its own committed before any other query parameter is
 read and before the provider is asked; a row count of 1 is the only way past. The callback
 also takes `CROSS_SITE_NAVIGATIONS` (one more entry, `GET /auth/oauth/{provider}/callback`),
 checked by the route itself, since it authenticates nobody; a raw path with a `%` is no
 navigation of that list, and the route takes only its own path spelled exactly (the second
-review of #2616: `git%68ub` matched the template's `[^/]+`). `consume` passes only `sign_in` flows, so a `link` flow, which no route
-makes yet, could not be used here before linking checks its session. Expired flows are deleted
+review of #2616: `git%68ub` matched the template's `[^/]+`). `consume` passes `sign_in` flows unconditionally and `link` flows only when
+`flow.session_hash` matches the presented live session cookie's hash, inside the same
+consuming conditional `UPDATE`, so a callback from another session or browser fails before the
+flow is used and leaves both the flow and its cookie untouched (card tsk-442pn7s8vd3n,
+2026-12-25). Expired flows are deleted
 by the next `start` or callback (one set-based `DELETE`), not by a sweep.
 
 **Reason:** one statement is the check and the consumption at once: of two callbacks with the
@@ -1930,3 +1945,79 @@ these pages before parts 2–4 are in.
 - The dead flow's page: it would tell a human whose provider sign-in worked to start again.
 
 The choice was the coder's; the lead decided on the card to keep it as built.
+
+## Unlinked identity ids are kept per human for idempotent DELETE, and unlink/sign-in check row counts
+
+**Id:** aef2b037-3cb8-4402-8a15-1506755c5b7d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-442pn7s8vd3n, sign-in part 3 (plan approved 2026-12-25); docs/api.md §2.11.5; part-1 review (Google P3-3); `auth/identities.py`, `routes/oauth.py`, `tables.py` (`sign_in_identity_unlinked`); `hub/tests/test_oauth_identities.py`
+**Revisit when:** identity rows become soft-deleted instead of deleted on unlink, or §2.11.5 drops the distinction between a caller's own unlinked id and an unknown id
+**See:** auth.md#a-providers-flow-is-a-row-keyed-by-its-cookies-hash-used-up-by-one-conditional-update-before-the-provider-is-asked — 759359dd-6421-484f-9062-7bcd477c8ff4 — as of 2026-12-25
+
+Unlinking (`DELETE /me/identities/{id}`) removes the row from `sign_in_identity` with a
+conditional `DELETE` by `(id, human_id)`, checks `rowcount == 1`, and in the same
+transaction records `(id, human_id, unlinked_at)` in `sign_in_identity_unlinked` before
+writing `identity_unlinked`. A repeated `DELETE` of a human's own unlinked id finds it in
+`sign_in_identity_unlinked` and answers `204` with no second record or mail; any unknown or
+foreign id (live or unlinked) answers `404 not_found`. The table is deleted with the account
+and omitted from the export as hub bookkeeping. Its migration declares `id` and `human_id` as
+`String(40)`, the length of
+every hub-generated id (`tables.ID`); it first said 32, which SQLite and PostgreSQL do not
+report but MariaDB does, so `test_schema` failed there (CI, 2026-12-25). On the sign-in callback (`routes/oauth.py`
+`_session_for`), the `UPDATE` that refreshes `sign_in_identity` likewise checks
+`rowcount == 1` before ending any presented session or issuing a new one.
+
+**Reason:** once an identity row is deleted, a repeated `DELETE` of the caller's own id cannot
+be distinguished from an unknown or another human's id without keeping a record of the
+unlinked id. Keeping only `(id, human_id, unlinked_at)` satisfies §2.11.5 ("idempotent for
+the caller's own ids, `not_found` for any other") without retaining provider credentials,
+logins, or user ids after unlink. Checking `rowcount == 1` on both the unlink `DELETE` and
+the sign-in `UPDATE` (part-1 review, Google P3-3) ensures that a row removed between read and
+write neither emits a duplicate `identity_unlinked` record nor completes a sign-in for an
+identity that was just unlinked.
+
+**Rejected alternatives:**
+- Answering `404 not_found` on a repeated `DELETE` of the caller's own unlinked id: violates
+  §2.11.5's explicit idempotency requirement for the caller's own ids.
+- Soft-deleting rows in `sign_in_identity` with an `unlinked_at` column: keeps provider user
+  ids and login names after unlink (against §2.11.6) and complicates the two unique
+  constraints `(provider, provider_user_id)` and `(human_id, provider)` when re-linking.
+
+## Linking locks the starting session row before the human row and re-checks liveness from the locked row
+
+**Id:** 18085d42-f947-4641-8593-1d633556ee20
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-442pn7s8vd3n, review of #2854 (Codex 012 P2 security, 2026-12-25); `auth/identities.py` `link`, `routes/oauth.py` `_link`; `hub/tests/test_oauth_identities.py`
+**Revisit when:** session revocation stops locking `human_session` before `human`, or link flows no longer commit in a separate transaction after the provider exchange
+**See:** auth.md#a-providers-flow-is-a-row-keyed-by-its-cookies-hash-used-up-by-one-conditional-update-before-the-provider-is-asked — 759359dd-6421-484f-9062-7bcd477c8ff4 — as of 2026-12-25
+
+`identities.link` resolves the session's `human_id` without locking, takes the shared
+`account_lock` (`write_guard.share`), then locks and reads the `human_session` row with
+`SELECT … FOR UPDATE`, re-checks `ended_at` and `session_alive` against `clock.now()` taken
+under the lock, and only then locks the `human` row (`principal_locks.lock_human`) and checks
+account status and `sessions.good_standing` from the locked rows. `routes/oauth.py` `_link`
+wraps the transaction in `db.retrying`. In `routes/oauth.py` `_session_for`,
+`principal_locks.lock_human` is likewise taken right after `write_guard.share` and before
+updating `sign_in_identity` (Google review of #2854, 2026-12-25), matching `identities.unlink`
+(`account_lock` shared -> `human` exclusive -> `sign_in_identity` exclusive) so concurrent
+OAuth sign-in and unlink cannot AB/BA deadlock on PostgreSQL or MariaDB.
+
+**Reason:** checking session liveness before acquiring locks lets a session revoked while the
+callback waits on locks still authorise a lasting identity link from the stale snapshot.
+Locking `human_session` `FOR UPDATE` serialises the final liveness check with
+`sessions.end_where` (logout, session revocation, end-others, suspension), which updates
+`human_session` before `records.session_ended` locks `human`. Matching that order avoids
+deadlocks with ordinary revocation, while `db.retrying` handles the rare deadlock against
+`change_password` or `password_reset` (which update `human` before calling
+`sessions.end_where`).
+
+**Rejected alternatives:**
+- Checking `human_session` before `write_guard.share` and `lock_human`: leaves a race where a
+  session revoked while waiting for the locks still links an identity.
+- Locking `human` before `human_session`: inverts the lock order of `sessions.end_where` ->
+  `records.session_ended` and can deadlock with concurrent logout or session revocation on
+  PostgreSQL.

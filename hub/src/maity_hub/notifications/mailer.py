@@ -64,7 +64,14 @@ NEVER_MAILED = ("registration_pending", "mail_disabled")
 SIGN_IN_ALERT = records.SIGN_IN
 # A takeover under way: a security mail of its own at once, whatever the mode, never held
 # by quiet hours, with no unsubscribe link (§18.4 "At once, whatever the mode", §2.8).
-AT_ONCE = ("second_factor_changed", "second_factor_failed", "password_reset", "password_changed")
+AT_ONCE = (
+    "second_factor_changed",
+    "second_factor_failed",
+    "password_reset",
+    "password_changed",
+    "identity_linked",
+    "identity_unlinked",
+)
 PASSWORD = ("password_reset", "password_changed")
 
 
@@ -581,7 +588,9 @@ def _two_factor_mail(
         and data.get("change") == "recovery_codes_expiring"
     )
     body = words["two_factor_codes_expiring" if expiring else "two_factor_body"].format(
-        title=item.title, time=time, security=f"{public_url}/account/security"
+        title=defang(plain_line(item.title or "")),
+        time=time,
+        security=f"{public_url}/account/security",
     )
     if (
         item.record_type == "second_factor_failed"

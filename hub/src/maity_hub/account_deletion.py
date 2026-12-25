@@ -747,6 +747,11 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     conn.execute(delete(t.email_sign_in).where(t.email_sign_in.c.human_id == human_id))
     # Its identity links go: the provider accounts stay untouched at the provider (§2.11.4).
     conn.execute(delete(t.sign_in_identity).where(t.sign_in_identity.c.human_id == human_id))
+    conn.execute(
+        delete(t.sign_in_identity_unlinked).where(
+            t.sign_in_identity_unlinked.c.human_id == human_id
+        )
+    )
     # The instance admin's limits for this account (§16.5.1) go with it; who set a limit on
     # another account or a project stays, as with an instance setting.
     conn.execute(delete(t.limit_override).where(t.limit_override.c.human_id == human_id))

@@ -152,6 +152,9 @@ from maity_hub.routes import auth as auth_routes
 from maity_hub.routes import auth_pages as auth_pages_routes
 from maity_hub.routes import bootstrap as bootstrap_routes
 from maity_hub.routes import events as events_routes
+from maity_hub.routes import (
+    identities as identity_routes,
+)
 from maity_hub.routes import invitations as invitation_routes
 from maity_hub.routes import landing as landing_routes
 from maity_hub.routes import legal as legal_routes
@@ -734,6 +737,7 @@ def create_app(
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)
     app.include_router(oauth.router, prefix=prefix)  # sign-in with GitHub or GitLab (§2.11)
+    app.include_router(identity_routes.router, prefix=prefix)  # linked identities (§2.11.5)
     app.include_router(password_reset.router, prefix=prefix)
     app.include_router(email_sign_in.page_router)
     app.include_router(mail_links.page_router)  # /mail/*, likewise

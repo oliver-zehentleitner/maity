@@ -63,6 +63,8 @@ window.Maity = window.Maity || {};
   const STEP_UP_ROUTES = [
     "GET /me/export",
     "POST /me/deletion",
+    "POST /me/identities/{provider}/start",
+    "DELETE /me/identities/{identity_id}",
     "POST /auth/password",
     "POST /auth/second-factor/totp",
     "POST /auth/second-factor/recovery-codes",

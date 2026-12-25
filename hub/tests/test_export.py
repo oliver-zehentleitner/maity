@@ -76,6 +76,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "exported_at",
         "account",
         "sessions",
+        "identities",
         "second_factor",
         "forge_links",
         "organisations",
