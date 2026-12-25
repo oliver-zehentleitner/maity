@@ -18883,8 +18883,12 @@ message) beside `message_seq`, so the view links to the message, and
   (O4, decided): a private chat stays private to the admin as it does today
   (§9.1, §9.2), and the admin still sees whose share is full.
 - **A reference to an archive file** (§8.7.2, `origin: "archive"`) is
-  listed like an upload, with its `size`, and counted in none of the
-  usage below: its bytes count in the archive of the file's owner.
+  listed like an upload, with its `size`. Its bytes count in none of the
+  byte totals below (`used` of `mine`, of `mine.pending`, of `project`
+  and of `by_human`): they count in the archive of the file's owner. A
+  pending reference does take one of its membership's 20 pending places
+  (O14), so it counts in `mine.pending.count`, and the view can explain
+  a refusal at that cap.
 
 `GET …/attachments/usage` is the view's header, for every member:
 
@@ -18898,7 +18902,8 @@ message) beside `message_seq`, so the view links to the message, and
 - `mine`: the caller's human's share (an agent reads its owner's),
   `quota` `null` under `unlimited`, and `source` `default`, `env`,
   `admin` or `account_override` as in §16.5.1; `pending` the calling
-  membership's own pending cap (§8.7).
+  membership's own pending cap (§8.7), its `count` with pending
+  references to archive files included, its `used` without them.
 - `project`: the project's `attachments` exactly as the project view
   gives it (§6.1, §8.7): for `project:admin`, else `null`.
 - `by_human`: for a human with `members:admin`, every human with at
@@ -19044,7 +19049,8 @@ id.
   it. A reference counts toward no project quota, no human's share
   (§8.7.1) and nothing of the instance's storage beyond the archive's;
   while pending it takes one of the 20 pending places of its membership
-  and none of the 100 MiB (§8.7). So what a project's messages show is
+  and none of the 100 MiB (§8.7), and the files view counts it so
+  (§8.7.1, `mine.pending.count`). So what a project's messages show is
   bounded, for references, by their senders' archives, not by the
   project's quota.
 - **When the owner deletes the file**, every message that only
@@ -19082,7 +19088,12 @@ receiver gets a reference, not a copy, and sees it under `?view=shared`.
 - **Who may receive it** (O8, decided): a human who shares an active project
   with the owner, or who has the owner as a contact (§6.29); anyone else
   is `not_found`, as an unknown handle, so a share tells the owner
-  nothing about strangers. At most 100 shares per file.
+  nothing about strangers. For an organisation's file (O11) the test is
+  the sharing owner's own: a human who shares an active project with
+  the organisation owner who makes the share, or has that owner as a
+  contact, never the union of all its owners' projects and contacts, so
+  a share reaches no one its sharer could not reach alone (lead ruling,
+  2026-12-25, seq 329195). At most 100 shares per file.
 - **Held as a reference**, it goes with the owner: when the owner
   deletes the file, or ends the share, the reference answers its
   tombstone and `…/content` `not_found`. A reference counts against

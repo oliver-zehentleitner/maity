@@ -402,7 +402,10 @@ the seat (`scope.md`), and a chat's privacy against admins.
 - **O14:** a reference counts only in its owner's archive, never in a
   project's quota, a human's share or the pending bytes (one pending
   place, though). So what a project's messages show through references
-  is bounded by the senders' archives, not by the project's quota.
+  is bounded by the senders' archives, not by the project's quota. The
+  files view therefore counts a pending reference in the pending count,
+  not in any byte total, so it can explain a refusal at the cap (review
+  round 1).
 - **O15:** a reference's metadata shows the file's current name; the
   message's payload keeps the name it was written with, as the log is
   append-only.
@@ -423,6 +426,29 @@ the seat (`scope.md`), and a chat's privacy against admins.
 **Reason:** each follows the maintainer's O6 rule with the fewest new
 exceptions to §8.7; the maintainer adopted them as proposed on
 2026-12-25 (req-677vnd2ebdqy) without further reason.
+
+## An organisation's file is shared by its sharing owner's own reach
+
+**Id:** 7bbfa13d-ab22-458e-a02d-c22677874479
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead ruling, 2026-12-25 (seq 329195), on a review finding of the files contract (#2411); `docs/api.md` §8.7.2, "Sharing"
+**Revisit when:** organisations get a relationship of their own (contacts or projects held by the organisation as such)
+**See:** attachments.md#the-files-contracts-open-points-decided-one-share-per-human-references-with-take-over-the-defaults — de5070fd-af35-44c8-9fc4-2a7985a614b8 — as of 2026-12-25
+
+O8 lets a file be shared with a human who shares an active project with
+the owner or has the owner as a contact; under O11 the owner can be an
+organisation, which has neither. For an organisation's file the test is
+the relationships of the organisation owner who makes the share: a
+project shared with that human, or that human as a contact.
+
+**Reason:** least privilege: a share reaches no one its sharer could not
+reach with a file of their own.
+
+**Rejected alternative:** the union of all the organisation's owners'
+projects and contacts, which lets one owner reach people only another
+owner knows.
 
 ## While attachments are off, delete is refused too, and the upload keeps its own checks first
 
