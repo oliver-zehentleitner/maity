@@ -27895,7 +27895,8 @@ way.
   (none under the agent's home either), never a token, a credential or
   a login. The runner matches the pane against its signatures and keeps
   none of its text, as its own check does (§15.14). `log` holds the
-  runner's own lines only, under the rules below.
+  runner's own lines only, under the rules below, and the diagnostic
+  (below), scrubbed.
 - **Validation.** The hub checks the lists and the forms only, not
   whether the signals fit the cause: the runner decides. A value
   outside its list is `invalid` with the field's path in
@@ -27939,7 +27940,69 @@ skill.
 - **Which lines.** Only the lines of the runner's own log that concern
   this placement. Never the session's output: not the pane, not the
   pane log `maity-runner logs` shows (§15.5, `logs_hint`), not the
-  harness's own output or files.
+  harness's own output or files, with one exception, the diagnostic
+  below.
+- **The diagnostic** (tsk-kefw8d8nsaca). The first finding the runner
+  files for a `not_listening` quiet spell of an interactive session
+  ends its `log` with lines that start `<placement id>: diagnostic`:
+  the watch's counts and the session's activity in the runner's own
+  words, then the session's process tree (the harness first, each
+  program's base name and at most 2 more words of its command line,
+  each word at most 60 characters, at most 30 lines, never the
+  environment) and the last 40 lines of the pane, each line written as
+  printable ASCII and cut at 200 characters. Every check runs on the
+  whole text before any cut: on each whole argument word (a word in the
+  credential format of §2.2 is withheld whole as `<withheld>`, an
+  assignment `NAME=value` keeps its name only, `NAME=<withheld>`, a flag
+  named for a secret keeps its name, `--token=<secret>`, `--password
+  <secret>`, and every later word of that command line is withheld, as
+  `ps` shows no quotes to tell where a value with spaces ends), on the
+  kept words together, and on each whole pane line, which the runner
+  reads with tmux's lines joined where tmux wrapped them at the pane's
+  width (`capture-pane -J`). A pane line longer than 4096 characters is
+  withheld whole (`<line withheld: too long>`), never checked in part. A
+  pane line with the credential format anywhere in it is withheld whole
+  (`<line withheld: a credential>`). On a pane line, the rest of the
+  line from where a secret's value begins is withheld, whatever follows
+  and however it is quoted or escaped: after the first assignment at
+  the line's start (`NAME=value`, also after a prompt's `$`, `#`, `>` or
+  `%` and after a leading `export`, `env`, `sudo` or `sudo -E`), which
+  keeps its name only (`NAME=<withheld>`), after
+  a flag named for a secret with `=` or a space (`--password <secret>`,
+  `--token=<secret>`), and after `-u`/`--user` before a word with a `:`
+  (`curl -u <secret>`); where that value ends is never read. The scrub
+  then replaces
+  forge tokens and provider keys, the values of `Authorization`,
+  `Proxy-Authorization`, `X-Api-Key`, `PRIVATE-TOKEN` and `Bearer`, a
+  URL's userinfo (up to its last `@`), its query and fragment and a
+  Maity link's token (as the CLI masks a link it prints), the value of a
+  flag named for a secret (`--password`, `--token`, `--…-secret`,
+  `--api-key`, `--auth`, with `=` or a space) and of `-u`/`--user
+  user:pass`, and paths under a user's home.
+  **Residual risk, accepted by the owner** (req-q97vg25agedr,
+  2026-12-25): a secret that has no form the runner can recognize (a
+  random password as a plain positional argument within the first two
+  words, a value shown alone on a pane line, a secret inside a box a
+  program drew and broke at its own width, which `-J` does not join, an
+  assignment on a pane line that is neither at its start nor after a
+  leading `export`, `env` or `sudo` (`cmd DB_PASS=…`), or a token format
+  the scrub does not know) can still reach the readers below. The other
+  way, a pane line that only names a secret flag (`see --token docs`)
+  loses its rest too. The runner narrows it as above and keeps the
+  diagnostic to once per quiet spell; the operator can turn it off or
+  limit it to named agents.
+  Where the trigger holds while a process other than `maity wait` runs
+  below the harness, which the watch counts as work until
+  `tool_call_max_minutes` (§15.14), the runner files a finding for the
+  diagnostic alone, with cause `unknown`, `below: working`, and no
+  reaction. One per quiet spell: a later finding of the same spell
+  carries none. The runner's operator turns it off or names the agents
+  it is for in the runner's configuration (`[limits.watch]`
+  `diagnose`, `diagnose_agents`; docs/runners.md); the hub does not see
+  that choice. The lines obey every rule here but "Only text the
+  runner wrote" (the exception the owner allowed, req-q97vg25agedr) and
+  go to the same readers; no new field, no new reader, and the hub's
+  checks are unchanged.
 - **Only text the runner wrote.** A line in `finding.log` holds only
   text of the runner's own: its fixed wording, codes, numbers,
   timestamps and the names it gave (placement id, harness, mode,
