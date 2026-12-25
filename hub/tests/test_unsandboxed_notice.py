@@ -161,6 +161,36 @@ def test_a_delete_ends_the_episode(setup: Setup) -> None:
     assert statuses(setup) == ["withdrawn"]
 
 
+@pytest.mark.parametrize("activity_only", [False, True])
+def test_a_report_in_flight_after_a_delete_opens_no_second_episode(
+    setup: Setup, activity_only: bool
+) -> None:
+    """The delete ends the episode at once, while the runner has not seen the stop yet: a
+    `running` report still on its way, a new state or only advancing activity, files no
+    second notice and writes no second record."""
+    body = placed(setup)
+    ok(report(setup, body, 1, **OFF, last_activity_at="2026-10-22T13:01:00Z"))
+    setup.owner.delete(f"{M}/placements/{body['id']}")
+    assert statuses(setup) == ["withdrawn"]
+    late = (
+        {"last_activity_at": "2026-10-22T13:02:00Z"}
+        if activity_only
+        else {"since": "2026-10-22T13:05:00Z"}
+    )
+    ok(report(setup, body, 2, **OFF, **late))
+    assert statuses(setup) == ["withdrawn"]
+    assert len(records(setup)) == 1
+
+
+def test_a_report_in_flight_after_an_archive_opens_no_second_episode(setup: Setup) -> None:
+    body = placed(setup)
+    ok(report(setup, body, 1, **OFF))
+    setup.owner.patch(M, {"state": "archived", "reason": "done"})
+    ok(report(setup, body, 2, **OFF, since="2026-10-22T13:05:00Z"))
+    assert statuses(setup) == ["withdrawn"]
+    assert len(records(setup)) == 1
+
+
 def test_archiving_the_project_ends_the_episode(setup: Setup) -> None:
     body = placed(setup)
     ok(report(setup, body, 1, **OFF))

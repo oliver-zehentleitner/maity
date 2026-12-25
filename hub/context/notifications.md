@@ -2306,7 +2306,10 @@ alone (pinned, `counts.security`).
 An **unsandboxed episode** of a placement opens at a current `running` report with `detail:
 sandbox_unavailable`, or at any current `running` report of an opencode placement, and is kept on
 the placement as `unsandboxed_since` and `unsandboxed_request_id` (`placements.unsandboxed_reported`,
-beside `outage_reported`). It spans generations and restarts. It ends with the next current
+beside `outage_reported`), only while `desired` is `running`, as an outage opens: a report still
+in flight after a delete or an archive ended the episode would otherwise open a second one, with
+a second security record that never goes away (review of #2852). It spans generations and
+restarts. It ends with the next current
 `running` report that would not open one, with the stop carried out, and with a delete or the
 project archived (`end_unsandboxed`, called where `end_outage` is). An episode does two things
 once: it files the profile's owner an inbox hub notice, withdrawn when it ends, and it writes the

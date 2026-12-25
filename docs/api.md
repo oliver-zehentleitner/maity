@@ -28161,7 +28161,9 @@ creator is no longer told (§18.1).
 owner's decision of 2026-12-05, req-9nefnrjmvmcf; tsk-bbs9gtf6y6mv). An
 accepted report that moves `reported` (§15.8) and is for the
 placement's current generation opens an **unsandboxed episode** of the
-placement, unless one is open already, when its `state` is `running`
+placement, unless one is open already or `desired` is not `running`
+(as for an outage: a report still in flight after a stop, a delete or
+an archive opens none), when its `state` is `running`
 and either its `detail` is `sandbox_unavailable`, or the placement's
 `harness` is `opencode`. The runner reports no sandbox state for
 opencode, which has none (§15.13), so the hub counts it as running

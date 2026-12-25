@@ -2016,7 +2016,10 @@ def unsandboxed_reported(conn: Connection, placement: Any, report: dict[str, Any
     generations, so a restart still without the sandbox files nothing again; a report that is
     not `running` neither opens nor ends it, except the terminal one a stop asked for."""
     if runs_unsandboxed(placement, report):
-        if placement.unsandboxed_since is None:
+        # Only while it should run, as for an outage: a report still in flight after a stop,
+        # a delete or an archive ended the episode must not open a second one (review A of
+        # #2852). An episode already open when the stop came stays open until it is carried out.
+        if placement.unsandboxed_since is None and placement.desired == "running":
             _open_unsandboxed(conn, placement, report)
     elif report["state"] == "running":
         end_unsandboxed(conn, placement, "the agent runs with its sandbox again")
