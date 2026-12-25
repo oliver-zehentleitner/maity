@@ -24,11 +24,9 @@ NOT_ROUTED = {
     ("DELETE", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("DELETE", "/projects/{}/{}/tasks/{}/objection-hold"),  # no route yet: tsk-4xqfxezvz0dh
     ("DELETE", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
-    ("GET", "/agents/{}/forge-credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("GET", "/agents/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/auth/oauth/signup"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
-    ("GET", "/me/forge/credential-defaults"),  # no route yet: tsk-jba3579ve828
     ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
     ("GET", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
@@ -68,8 +66,6 @@ NOT_ROUTED = {
     ("POST", "/runner/placements/{}/forge/merge-authorization"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/forge/operations"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
-    ("PUT", "/agents/{}/forge-credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
-    ("PUT", "/me/forge/credential-defaults"),  # no route yet: tsk-jba3579ve828
     ("PUT", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("PUT", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
 }

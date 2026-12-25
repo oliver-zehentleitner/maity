@@ -250,7 +250,9 @@ def own_identities(conn: Connection, rows: Sequence[Any]) -> dict[int, dict[str,
     return {i: r.identity(now) for i, r in resolve_rows(conn, rows).items()}
 
 
-def member_fields(conn: Connection, rows: Sequence[Any], *, admin: bool) -> dict[int, dict]:
+def member_fields(
+    conn: Connection, rows: Sequence[Any], *, admin: bool
+) -> dict[int, dict[str, Any]]:
     """The forge keys of each agent member's view (§6.2, §11.8 "Who sees what"): for a reader
     with `members:admin` `forge_identity` without the credential's id, for every other member
     `forge_login` alone. A human member's view carries neither."""
@@ -490,9 +492,7 @@ def defaults_change(conn: Connection, human_id: str, entries: Sequence[Entry]) -
     return stored != {e.key() for e in entries}
 
 
-def _record(
-    conn: Connection, owner_id: str, credential: Any, change: str, **about: Any
-) -> None:
+def _record(conn: Connection, owner_id: str, credential: Any, change: str, **about: Any) -> None:
     """The owner's record of an assignment or a default set or removed (§11.8, §18.1)."""
     records.write(
         conn,

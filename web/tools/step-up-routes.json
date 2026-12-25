@@ -56,6 +56,14 @@
       "route": "DELETE /me/forge/credentials/{credential_id}"
     },
     {
+      "route": "PUT /agents/{agent_id}/forge-credentials",
+      "when": "a change of the set"
+    },
+    {
+      "route": "PUT /me/forge/credential-defaults",
+      "when": "a change of the set"
+    },
+    {
       "route": "POST /runners/enrollments",
       "when": "mints a credential"
     },

@@ -138,6 +138,7 @@ PENDING = {
     "/admin/users",
     "/agents",
     "/agents/{}",
+    "/agents/{}/forge-credentials",  # needs a profile's id; checked in test_forge_assignments
     "/agents/{}/soul",
     "/agents/{}/soul/versions",
     "/auth/device-codes/{}",
@@ -167,6 +168,7 @@ PENDING = {
     "/me/cross-chats/{}/messages",
     "/me/export",
     "/me/forge",
+    "/me/forge/credential-defaults",  # checked whole in test_forge_assignments
     "/me/forge/credentials",  # its key is checked in test_forge_credentials
     "/me/forge/credentials/{}",  # needs a credential's id; checked in test_forge_credentials
     "/me/notification-settings",

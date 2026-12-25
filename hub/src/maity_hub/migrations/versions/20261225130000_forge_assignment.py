@@ -17,6 +17,7 @@ Create Date: 2026-12-25
 """
 
 from collections.abc import Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from alembic import op
@@ -30,7 +31,7 @@ depends_on: str | Sequence[str] | None = None
 # maity_hub.types.UtcDateTime stores naive UTC; microseconds on MySQL/MariaDB.
 TIMESTAMP = sa.DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql", "mariadb")
 ID = 40
-MYSQL = {
+MYSQL: dict[str, Any] = {
     "mysql_charset": "utf8mb4",
     "mysql_collate": "utf8mb4_bin",
     "mariadb_charset": "utf8mb4",
