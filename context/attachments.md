@@ -389,14 +389,14 @@ the seat (`scope.md`), and a chat's privacy against admins.
 - For O1, a share per membership, which an owner multiplies by adding
   agents.
 
-## The points the reference rule raised, proposed in the files contract
+## The points the reference rule raised, decided as proposed in the files contract
 
 **Id:** 9e26567b-1368-46de-bfa3-e8eba97e8c29
 **Type:** decision
-**Status:** open
-**Evidence:** inferred
-**Source:** contract draft for card tsk-yn7n6w9snsmm, `docs/api.md` §8.7.2, 2026-12-04; the proposals and their reasons are the draft author's, raised by the maintainer's answer on O6 and not yet answered by him
-**Revisit when:** the maintainer adopts or amends the contract
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer req-677vnd2ebdqy, 2026-12-25 (the files contract #2411 adopted, O14 to O20 as proposed); the proposals and their reasons are the draft author's, from the contract draft for card tsk-yn7n6w9snsmm, `docs/api.md` §8.7.2, 2026-12-04
+**Revisit when:** the hub is built and one of these rules does not hold
 **See:** attachments.md#the-files-contracts-open-points-decided-one-share-per-human-references-with-take-over-the-defaults — de5070fd-af35-44c8-9fc4-2a7985a614b8 — as of 2026-12-04
 
 - **O14:** a reference counts only in its owner's archive, never in a
@@ -421,7 +421,8 @@ the seat (`scope.md`), and a chat's privacy against admins.
   owns it) references it; a holder of a share takes it over first.
 
 **Reason:** each follows the maintainer's O6 rule with the fewest new
-exceptions to §8.7; inferred, awaiting his answer.
+exceptions to §8.7; the maintainer adopted them as proposed on
+2026-12-25 (req-677vnd2ebdqy) without further reason.
 
 ## While attachments are off, delete is refused too, and the upload keeps its own checks first
 

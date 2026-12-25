@@ -304,7 +304,7 @@ always encodes.
 | 409 | `secret_key_missing` | a forge webhook secret is to be stored and the instance has no `MAITY_SECRET_KEY` (§17.4); a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
-| 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers. Drafted, not adopted, not built: `human` (a human's share in the project, §8.7.1) and `archive` (an archive's storage, §8.7.2), each with `details.used`, `details.quota` and `details.source` |
+| 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers. Decided, not built: `human` (a human's share in the project, §8.7.1) and `archive` (an archive's storage, §8.7.2), each with `details.used`, `details.quota` and `details.source` |
 | 409 | `attachments_not_configured` | an attachment upload, read or delete, or a message that names an attachment, while the instance has no attachment store: `MAITY_ATTACHMENT_STORE` is `local` and `MAITY_ATTACHMENT_DIR` is unset (§8.7) |
 | 409 | `maintenance_running` | `DELETE /admin/maintenance` on a running window, which `POST /admin/maintenance/end` ends instead (§16.12) |
 | 409 | `maintenance_not_running` | `POST /admin/maintenance/end` while no window is running (§16.12) |
@@ -18703,7 +18703,7 @@ with `project:admin`, `quota` being `null` under `unlimited`; for others
 over it keeps every attachment, and its uploads are refused until
 deletions bring it under. A share per human within the project, checked
 before the project's quota, and a view to see and free what one stores
-are drafted in §8.7.1 (draft, not adopted, not built).
+are decided in §8.7.1 (decided, not built).
 
 **Instance storage.** All projects together hold at most the limit
 `max_attachment_storage` (§16.5), counted the same way: every stored
@@ -18790,21 +18790,23 @@ message: `invalid` with `details.fields.attachments` as above, or
 `"too_many"` over 10; `project_closed` when it names attachments in an
 `archived` project.
 
-#### 8.7.1 The files view and the storage share per human (draft)
+#### 8.7.1 The files view and the storage share per human (decided, not built)
 
-**Draft, not adopted, not built.** The contract draft of part A of card
+**Decided, not built.** The contract of part A of card
 tsk-yn7n6w9snsmm. The maintainer decided on 2026-12-04
 (req-jqfmfwv78pzp, option 2) to build the files view, the storage limit
 per human and the personal archive (§8.7.2) now, as one card, contract
-first. Until he adopts it, this section changes no rule of §8.7, §16.5
-or §16.5.1. The maintainer decided the draft's open points O1 to O13 on
-2026-12-04 (relayed by the lead, seq 278287; req-z5ta2wbev0vw, o1;
-req-d7646exy5rss, o1); "(On, decided)" cites each where it lands.
-**[On]** marks a point his answer on O6 raised that he has not answered
-yet, which this draft proposes (O14 to O20, §8.7.2). The endpoint index
-(§12) names the routes of §8.7.1 and §8.7.2 once they are adopted and
-the hub change that builds them lists them as not routed yet; until
-then they are only here, so the index check of `hub/tests` holds.
+first, and adopted this contract on 2026-12-25 (req-677vnd2ebdqy).
+Until it is built, this section changes no rule of §8.7, §16.5 or
+§16.5.1 the hub enforces. The maintainer decided the draft's open
+points O1 to O13 on 2026-12-04 (relayed by the lead, seq 278287;
+req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1); "(On, decided)" cites each
+where it lands. **[On]** marks a point his answer on O6 raised, which
+he decided as proposed on 2026-12-25 (O14 to O20, §8.7.2;
+req-677vnd2ebdqy). The endpoint index (§12) names the routes of §8.7.1
+and §8.7.2 once the hub change that builds them lists them as not
+routed yet; until then they are only here, so the index check of
+`hub/tests` holds.
 
 Why: the attachment limits are active (§8.7: 20 pending uploads and
 100 MiB per membership, 1 GiB per project by default), but a person
@@ -18920,15 +18922,16 @@ for a value not listed; `forbidden` for `who=all` without
 `details.scope: "human"` on upload; `attachments_not_configured` as
 every attachment call (§8.7).
 
-#### 8.7.2 The personal archive (draft)
+#### 8.7.2 The personal archive (decided, not built)
 
-**Draft, not adopted, not built.** The contract draft of part B of card
+**Decided, not built.** The contract of part B of card
 tsk-yn7n6w9snsmm, from the maintainer's design of 2026-10-29 on the card
 and his decision of 2026-12-04 (req-jqfmfwv78pzp), with his answers of
 2026-12-04 on the draft (relayed by the lead, seq 278287;
-req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1). "(On, decided)" cites a
-decided point; **[On]** marks a point his answer on O6 raised that he
-has not answered yet, which this draft proposes.
+req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1), adopted on 2026-12-25
+(req-677vnd2ebdqy). "(On, decided)" cites a decided point; **[On]**
+marks a point his answer on O6 raised, which he decided as proposed on
+2026-12-25 (req-677vnd2ebdqy).
 
 **Owners.** A person and an organisation each have an archive: their
 own files, which they upload, rename and delete. A project has its own
@@ -27739,9 +27742,9 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_PR_WATCH_IDLE_HOURS` | `pr_watch_idle_hours` | 24 | hours after which a pull request watch with no change ends with `ended` (§11.6; not built yet): an integer 1–168, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
-| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | draft, not adopted, not built (§8.7.1): bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included; the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
-| `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) (O3, decided) | draft, not adopted, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
-| `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) (O3, O11, decided) | draft, not adopted, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | decided, not built (§8.7.1): bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included; the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) (O3, decided) | decided, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) (O3, O11, decided) | decided, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
 
 ```json
 { "max_agents_per_human": { "value": 100, "source": "default" },
@@ -27839,8 +27842,8 @@ under every value, `unlimited` included. `max_reads_per_minute` takes
   the account caps above it caps the instance, not an account: the disk and the
   blob store are the operator's, whatever the accounts hold. Posting a
   message that names attachments already uploaded is not refused.
-- **What the draft storage values gate** (§8.7.1, §8.7.2; draft, not
-  adopted, not built). `max_attachment_storage_per_human` gates an
+- **What the new storage values gate** (§8.7.1, §8.7.2; decided, not
+  built). `max_attachment_storage_per_human` gates an
   attachment upload alone, as `attachment_quota` with `details.scope:
   "human"`, its numbers and `details.source`; it is checked after the
   pending cap and before the project's quota, and lifts neither that
@@ -27940,8 +27943,8 @@ these answer numbers, never a project's content (§16).
 | `max_attachment_storage_per_project` | project | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this project (§16.5, §8.7), from whichever source it comes, the environment included: the override is the operator's exception for one project and comes first; `attachment_quota` (§1.3) beyond it |
 | `max_agents_per_human`, `max_orgs_per_human`, `max_projects_per_owner` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5) |
 | `max_starred_per_human` | account | an integer 1–1000, or `null`; no `unlimited` | the instance's value for this human (§16.5) |
-| `max_attachment_storage_per_human` (draft, not adopted, not built; §8.7.1) | account | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this human, in every project, from whichever source it comes, the environment included; the source in effect is `account_override`; `attachment_quota` with `details.scope: "human"` beyond it. A project's own override of `max_attachment_storage_per_project` stays the project's and does not raise any human's share |
-| `max_archive_storage_per_human` (draft, not adopted, not built; §8.7.2) | account | as `max_attachment_storage_per_human` | the instance's value for this person's archive; `attachment_quota` with `details.scope: "archive"` beyond it |
+| `max_attachment_storage_per_human` (decided, not built; §8.7.1) | account | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this human, in every project, from whichever source it comes, the environment included; the source in effect is `account_override`; `attachment_quota` with `details.scope: "human"` beyond it. A project's own override of `max_attachment_storage_per_project` stays the project's and does not raise any human's share |
+| `max_archive_storage_per_human` (decided, not built; §8.7.2) | account | as `max_attachment_storage_per_human` | the instance's value for this person's archive; `attachment_quota` with `details.scope: "archive"` beyond it |
 
 - `null` removes the override; a `PATCH` names only the fields it
   changes. A value outside its range is `invalid`
