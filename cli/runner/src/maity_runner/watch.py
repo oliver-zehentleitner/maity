@@ -445,14 +445,24 @@ _TOKEN_HEADER = re.compile(
     r"(?i)(?<![A-Za-z0-9_-])((?:x-api-key|private-token)[\"']?\s*[:=]\s*[\"']?)[^\s,;\"'<>]+"
 )
 _BEARER = re.compile(r"(?i)(?<![A-Za-z0-9_-])(bearer\s+)[A-Za-z0-9._~+/=\-\u0080-\U0010ffff]+")
-# A flag named for a secret and its value (`--password=…`, `--db-password …`, `--token …`), and
-# curl's `-u user:pass` / `--user user:pass`: the value, whatever its form, since an opaque one
-# has none to recognize (maity-review-codex-001's review of #2847).
-_SECRET_FLAG = re.compile(
-    r"(?i)(?<![A-Za-z0-9_-])(-{1,2}(?:[a-z0-9]+-)*(?:password|passwd|pass|secret|token|api-?key"
-    r"|auth)(?:=|\s+))[^\s\"']+"
+# A value as a shell reads one word on a pane line: unquoted characters and quoted runs, a quoted
+# run whole across its spaces up to its closing quote, or to the end of the line where there is
+# none (maity-review-codex-001's second review of #2847, P1). A quote ends only at its partner
+# or the end, never in between, so a fullmatch that fails does not backtrack through the quotes.
+_SHELL_VALUE = r"""(?:"[^"]*(?:"|\Z)|'[^']*(?:'|\Z)|[^\s"'])+"""
+# A flag named for a secret (`--password`, `--db-password`, `--token`, `--api-key`); a dash may
+# be one a word processor made of `-` (`–api-key`, pasted).
+_FLAG_NAME = (
+    r"[-\u2010-\u2015\u2212]{1,2}(?:[a-z0-9]+-)*(?:password|passwd|pass|secret|token|api-?key"
+    r"|auth)"
 )
-_USER_PASS = re.compile(r"(?<![A-Za-z0-9_-])(-u\s*|--user(?:=|\s+))[^\s:\"']+:[^\s\"']+")
+# Such a flag and its value (`--password=…`, `--db-password …`, `--token '…'`), and curl's `-u
+# user:pass` / `--user user:pass`: the value, whatever its form, since an opaque one has none to
+# recognize (maity-review-codex-001's review of #2847).
+_SECRET_FLAG = re.compile(r"(?i)(?<![A-Za-z0-9_-])(" + _FLAG_NAME + r"(?:=|\s+))" + _SHELL_VALUE)
+_USER_PASS = re.compile(
+    r"(?<![A-Za-z0-9_-])(-u\s*|--user(?:=|\s+))(?=[\"']?[^\s:\"']+:)" + _SHELL_VALUE
+)
 # A path that holds a user's name: under /home/<user>, /Users/<user>, C:\Users\<user> or
 # C:/Users/<user>, or /root. The whole path becomes `<path>`, the only form a path may take in
 # a log line (§15.7); the path is the run of characters between these stops.
@@ -503,26 +513,38 @@ DIAG_WORD_WIDTH = 60  # characters of one such word, cut only after the scrub
 DIAG_PANE_LINES = 40  # the pane's last lines
 DIAG_LINE_WIDTH = 200  # characters of one line of the tree or the pane, after the scrub
 WITHHELD = "<withheld>"
+SCRUBBED = "<secret>"  # what the scrub writes in a secret's place
 LINE_WITHHELD = "<line withheld: a credential>"
+LINE_TOO_LONG = "<line withheld: too long>"
 # An environment assignment, `NAME=value`: its value is withheld whatever its form, in a command
 # line's word and on a pane line that holds nothing else (`export NAME=value`, after a prompt's
-# `$`, `#`, `>` or `%`). An opaque value has no form a scrub could know it by.
+# `$`, `#`, `>` or `%`; the value quoted across spaces as a shell reads it). An opaque value has
+# no form a scrub could know it by.
 _ASSIGNMENT_WORD = re.compile(r"([A-Za-z_][A-Za-z0-9_]*=).+", re.DOTALL)
 _ASSIGNMENT_LINE = re.compile(
-    r"(\s*(?:[$#>%]\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=)(?:\"[^\"]*\"|'[^']*'|\S+)\s*"
+    r"(\s*(?:[$#>%]\s*)?(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=)" + _SHELL_VALUE + r"\s*"
 )
+# A command line's word that is a flag named for a secret, alone (its value the next word) or
+# with its value (`--token=…`); and curl's `-u`/`--user`, whose value is a secret only with a
+# `:` in it (`git push -u origin` has none).
+_SECRET_FLAG_WORD = re.compile(r"(?i)(" + _FLAG_NAME + r")(=.*)?", re.DOTALL)
+_USER_FLAG_WORD = re.compile(r"(-u|--user)(=.*)?", re.DOTALL)
 
 
-def _scrub_head(text: str) -> str:
-    """At most SCRUB_INPUT_MAX characters of `text` for the scrub, cut at whitespace where it
-    is longer, so the scrub never reads half a token whose rest could still be shown."""
-    if len(text) <= SCRUB_INPUT_MAX:
-        return text
-    head = text[:SCRUB_INPUT_MAX]
-    if text[SCRUB_INPUT_MAX].isspace():
-        return head
-    last = max(head.rfind(" "), head.rfind("\t"))
-    return head[:last] if last >= 0 else ""
+def _value_word(words: Sequence[str], at: int) -> int:
+    """How a secret's value begins at `words[at]`: 2 for a flag named for a secret, alone, so
+    its value is the next word (curl's `-u`/`--user` only where that word holds a `:`); 1 for
+    such a flag with its value after `=`; 0 for neither."""
+    word = words[at]
+    flag = _SECRET_FLAG_WORD.fullmatch(word)
+    if flag:
+        return 1 if flag.group(2) else 2
+    user = _USER_FLAG_WORD.fullmatch(word)
+    if user and user.group(2):
+        return 1 if ":" in user.group(2) else 0
+    if user and at + 1 < len(words) and ":" in words[at + 1]:
+        return 2
+    return 0
 
 
 def diag_words(words: Sequence[str], width: int) -> list[str]:
@@ -530,36 +552,60 @@ def diag_words(words: Sequence[str], width: int) -> list[str]:
     base name first: each whole word checked and scrubbed before any is cut, so a cut never
     hides a secret's end from the scrub (maity-review-agy-007's review of #2847, P1-1). A word in
     the hub's credential format, or longer than the scrub reads, is withheld whole; an
-    assignment keeps its name only (`NAME=<withheld>`); the words are scrubbed together, so
-    `Authorization: Bearer …` across words is caught; then each is cut at `width`."""
+    assignment keeps its name only (`NAME=<withheld>`), a flag named for a secret its name
+    (`--token=<secret>`, `--password <secret>`), and every word after either is withheld:
+    `ps` prints the command line without its quotes, so where a value with spaces ends is
+    unknown (maity-review-codex-001's second review of #2847, P1). The words are scrubbed
+    together, so `Authorization: Bearer …` across words is caught; then each is cut at
+    `width`."""
     kept: list[str] = []
-    for word in words:
-        if len(word) > SCRUB_INPUT_MAX or sign.contains_credential(word):
+    rest = False  # a secret's value has begun: every later word is withheld
+    at = 0
+    while at < len(words):
+        word = words[at]
+        how = _value_word(words, at) if kept and not rest else 0
+        if rest:
+            kept.append(WITHHELD)
+        elif len(word) > SCRUB_INPUT_MAX or sign.contains_credential(word):
             kept.append(WITHHELD)
         elif kept and (assigned := _ASSIGNMENT_WORD.fullmatch(word)):
             kept.append(assigned.group(1) + WITHHELD)
+            rest = True
+        elif how == 1:
+            kept.append(word.split("=", 1)[0] + "=" + SCRUBBED)
+            rest = True
+        elif how == 2:
+            kept.append(word)
+            if at + 1 < len(words):
+                kept.append(SCRUBBED)
+                at += 1
+            rest = True
         else:
             kept.append(word)
+        at += 1
     scrubbed = scrub(" ".join(kept)).split()
     return [w if len(w) <= width else w[: width - 3] + "..." for w in scrubbed]
 
 
 def _diag_text(text: str) -> str:
-    """One line of the diagnostic from the agents' side. Read whole (tmux joins a wrapped line,
-    `Tmux.pane_tail`): a line in the hub's credential format is withheld whole, one that holds
-    only an assignment keeps the name; the rest is scrubbed as a log line is, written as
-    printable ASCII, then cut, so a cut never leaves a fragment the scrub or the hub's guard
-    would have caught (maity-review-agy-007's review of #2847, P1-2)."""
-    head = _scrub_head(text)
-    if sign.contains_credential(head):
+    """One line of the diagnostic from the agents' side, read whole (tmux joins a wrapped line,
+    `Tmux.pane_tail`) and every check run on all of it before anything is cut (maity-review-
+    agy-007's review of #2847, P1-2; maity-review-codex-001's second review, P2): a line longer
+    than the scrub reads is withheld whole, never checked in part; a line in the hub's
+    credential format is withheld whole; one that holds only an assignment keeps the name; the
+    rest is scrubbed as a log line is, written as printable ASCII, then cut, so a cut never
+    leaves a fragment the scrub or the hub's guard would have caught."""
+    if len(text) > SCRUB_INPUT_MAX:
+        return LINE_TOO_LONG
+    if sign.contains_credential(text):
         return LINE_WITHHELD
-    assigned = _ASSIGNMENT_LINE.fullmatch(head)
+    assigned = _ASSIGNMENT_LINE.fullmatch(text)
     if assigned:
-        head = assigned.group(1) + WITHHELD
-    head = printable(scrub(head))
-    if sign.contains_credential(head):
+        text = assigned.group(1) + WITHHELD
+    text = printable(scrub(text))
+    if sign.contains_credential(text):
         return LINE_WITHHELD
-    return head if len(head) <= DIAG_LINE_WIDTH else head[: DIAG_LINE_WIDTH - 3] + "..."
+    return text if len(text) <= DIAG_LINE_WIDTH else text[: DIAG_LINE_WIDTH - 3] + "..."
 
 
 def diagnostic(

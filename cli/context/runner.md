@@ -9374,7 +9374,7 @@ placeholders missed, and the hub cannot tell such a value from text.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d; docs/api.md §15.7 ("The diagnostic")
+**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d and 4b04ca6f3; docs/api.md §15.7 ("The diagnostic")
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
 **Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
 
@@ -9421,6 +9421,13 @@ each half. Now each whole argument word is checked (one in the hub's
 credential format is withheld whole), the kept words are scrubbed
 together and only then cut, and the pane is read with `capture-pane -J`,
 each joined line checked and scrubbed before its cut at 200 characters.
+A joined line can be very long, and the scrub reads at most 4096
+characters of a line; such a line is withheld whole
+(`<line withheld: too long>`). The second version checked only its first
+4096 characters, so a credential further on did not withhold the line,
+and a quoted assignment whose closing quote fell past that head was no
+longer read as an assignment and showed the start of its value
+(maity-review-codex-001's second review of #2847, P2).
 
 **Residual risk, accepted by the owner (req-q97vg25agedr):** a secret
 with no form the runner can recognize still goes out: a random password
@@ -9431,7 +9438,12 @@ scrub does not know. Where it was cheap the runner narrows it: two
 argument words instead of four, an assignment `NAME=value` keeps its
 name only (in an argument, and on a pane line that holds nothing else),
 and the value of a flag named for a secret and of `-u`/`--user
-user:pass` is scrubbed.
+user:pass` is scrubbed. On a pane line such a value is read as a shell
+reads a word, a quoted run whole up to its closing quote (or the line's
+end), since the pane keeps the quotes a person typed; in a command line,
+which `ps` prints without them, every word after such a value or an
+assignment is withheld, since nothing shows where a value with spaces
+ends (maity-review-codex-001's second review of #2847, P1).
 
 **Rejected alternatives:**
 - Option B, the runner's own facts only (process names, pids and run
@@ -9456,6 +9468,9 @@ user:pass` is scrubbed.
   scrubbed and then cut, are enough to tell a test run or a proxy apart.
 - Gating on the role: the runner's read has none, and adding it is a
   contract change the lead held back for this report-only step.
+- Checking an over-long pane line's first 4096 characters and showing
+  its cut: what lies past that head is never checked, so the promise
+  that a credential anywhere withholds the line would not hold.
 
 ## The first pane signature is Codex 0.172.0's sign-in screen, read as `login_prompt`; `question_prompt` ships with none
 

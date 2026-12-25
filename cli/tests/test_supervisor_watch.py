@@ -1916,3 +1916,55 @@ def test_a_secret_past_the_word_cut_or_the_panes_width_never_reaches_the_hub(
     assert f"{PID}: diagnostic pane:   the key is{' ' * 63}<secret>" in diag
     assert f"{PID}: diagnostic pane: <line withheld: a credential>" in diag
     assert f"{PID}: diagnostic pane:   ran{' ' * 32}https://<secret>@github.com/o/r" in diag
+
+
+# maity-review-codex-001's second review of #2847: an opaque value a flag or an assignment marks
+# as secret, quoted with spaces on the pane (P1), or on a line longer than the scrub reads (P2).
+OPAQUE = "Zq8vN3xLp2WmK7rT"
+OPAQUE2 = "Hq7Lw2Vb9Xc4"
+
+
+def test_a_quoted_or_overlong_secret_on_the_pane_never_reaches_the_hub(
+    world: Any, tmp_path: Path
+) -> None:
+    sup, backend, reports, clock, _ = world
+    running(sup, clock, joined_then_quiet())
+    backend.below = tmux.WORKING
+    listing = (
+        "4242 1 /usr/local/bin/codex resume\n"
+        f"4300 4242 /usr/bin/run --token={OPAQUE} {OPAQUE2}\n"
+    )
+    lines = [
+        f'$ mysql --password "{OPAQUE} value {OPAQUE2}" db',
+        f"$ run --token='abc {OPAQUE2}'",
+        f'$ run --api-key "{OPAQUE2}"',
+        'export DB_PASS="' + f"{OPAQUE} " + "long quoted value " * 15 + f'{OPAQUE2}"',
+        f'export DB_PASS="{OPAQUE} ' + "w " * watch.SCRUB_INPUT_MAX + f'{OPAQUE2}"',
+        "y" * 300 + " " + CREDENTIAL,
+        "y " * (watch.SCRUB_INPUT_MAX // 2 + 10) + CREDENTIAL,
+    ]
+    screen = "\n".join(["› Working (40m 12s)", *lines, "> "]) + "\n"
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        shown = screen if "capture-pane" in argv else listing
+        return subprocess.CompletedProcess(list(argv), 0, shown, "")
+
+    real = tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+    backend.process_tree = real.process_tree
+    backend.pane_tail = real.pane_tail
+    clock.now = QUIET_PAST_GRACE
+    drain(sup)
+    found = with_findings(reports)
+    assert len(found) == 1
+    diag = diag_lines(found[0]["finding"])
+    sent = json.dumps(reports.sent)
+    secrets = (OPAQUE, OPAQUE2, CRED_SECRET)
+    parts = [s[i : i + 8] for s in secrets for i in range(len(s) - 7)]
+    assert [part for part in parts if part in sent] == []
+    assert f"{PID}: diagnostic tree:   run --token=<secret> <withheld>" in diag
+    assert f"{PID}: diagnostic pane: $ mysql --password <secret> db" in diag
+    assert f"{PID}: diagnostic pane: $ run --token=<secret>" in diag
+    assert f"{PID}: diagnostic pane: $ run --api-key <secret>" in diag
+    assert f"{PID}: diagnostic pane: export DB_PASS=<withheld>" in diag
+    assert diag.count(f"{PID}: diagnostic pane: <line withheld: too long>") == 2
+    assert f"{PID}: diagnostic pane: <line withheld: a credential>" in diag

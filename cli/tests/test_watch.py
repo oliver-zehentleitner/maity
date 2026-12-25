@@ -1032,11 +1032,11 @@ NARROW = f"""\
 def test_the_tree_withholds_assignments_secret_flags_and_user_passwords() -> None:
     assert tmux.tree(NARROW, 200, 30, 2, 60) == [
         "codex resume",
-        "  env PGPASSWORD=<withheld> psql",
-        "  mysql --password=<secret> db",
+        "  env PGPASSWORD=<withheld> <withheld>",
+        "  mysql --password=<secret> <withheld>",
         "  mysql --password <secret>",
         "  curl -u <secret> (+1 words)",
-        "  curl --user=<secret> https://h/x",
+        "  curl --user=<secret> <withheld>",
         "  sshpass x y (+1 words)",
     ]
     assert watch.DIAG_TREE_WORDS == 2
@@ -1065,6 +1065,104 @@ def test_a_pane_line_with_a_credential_past_the_cut_is_withheld_whole() -> None:
         "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None, pane=[line],
     )]  # fmt: skip
     assert text[-1] == "plc-0003: diagnostic pane: <line withheld: a credential>"
+
+
+# maity-review-codex-001's second review of #2847: a quoted value after a flag named for a
+# secret kept its quotes on the pane, which the value pattern stopped at (P1), and a line was
+# cut to the scrub's head before the credential check and the assignment reading (P2).
+OPAQUE2 = "Hq7Lw2Vb9Xc4"
+
+
+def pane_said(line: str) -> str:
+    text = [said for _, said in watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None, pane=[line],
+    )]  # fmt: skip
+    return text[-1].removeprefix("plc-0003: diagnostic pane: ")
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        (f'mysql --password "{OPAQUE} value {OPAQUE2}" db', "mysql --password <secret> db"),
+        (f"mysql --password='{OPAQUE} {OPAQUE2}' db", "mysql --password=<secret> db"),
+        (f"run --token='abc {OPAQUE2}'", "run --token=<secret>"),
+        (f'run --api-key "{OPAQUE2}"', "run --api-key <secret>"),
+        (f'run --api-key "x" {OPAQUE2}', f"run --api-key <secret> {OPAQUE2}"),
+        (f'run -–api-key "{OPAQUE} {OPAQUE2}"', "run -?api-key <secret>"),  # pasted
+        (f'run --db-secret=ab"{OPAQUE} {OPAQUE2}" x', "run --db-secret=<secret> x"),
+        # No closing quote: the value runs to the end of the line.
+        (f'mysql --password "{OPAQUE} {OPAQUE2}', "mysql --password <secret>"),
+        (f"curl -u 'admin:{OPAQUE} {OPAQUE2}' https://h/x", "curl -u <secret> https://h/x"),
+    ],
+)
+def test_a_quoted_secret_flag_value_is_withheld_whole_on_the_pane(line: str, shown: str) -> None:
+    said = pane_said(line)
+    assert said == shown
+    if OPAQUE2 not in shown:
+        assert OPAQUE2 not in said and OPAQUE not in said
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'export DB_PASS="' + f"{OPAQUE} " + "long quoted value " * 15 + f'{OPAQUE2}"',
+        f'KEY=ab"{OPAQUE} {OPAQUE2}"',
+        f"$ export KEY='x {OPAQUE2}",  # no closing quote
+        f'DB_PASS="{OPAQUE} {OPAQUE2}"' + f"'more {OPAQUE2}'",
+    ],
+)
+def test_a_quoted_assignment_is_withheld_whatever_its_length_or_quoting(line: str) -> None:
+    said = pane_said(line)
+    assert said.endswith("=<withheld>")
+    assert OPAQUE not in said and OPAQUE2 not in said
+
+
+def test_a_credential_anywhere_in_a_long_pane_line_withholds_it_whole() -> None:
+    credential = "mty1." + "a" * 22 + "." + "b" * 43
+    assert pane_said("y" * 300 + " " + credential) == watch.LINE_WITHHELD
+    assert pane_said("y " * 1500 + credential) == watch.LINE_WITHHELD  # within the bound
+
+
+def test_a_pane_line_longer_than_the_scrub_reads_is_withheld_whole() -> None:
+    credential = "mty1." + "a" * 22 + "." + "b" * 43
+    too_long = "<line withheld: too long>"
+    # A quoted assignment whose closing quote lay past the head: read in part, it was no
+    # assignment, and its value's start went out.
+    long_value = f'export DB_PASS="{OPAQUE} ' + "w " * watch.SCRUB_INPUT_MAX + '"'
+    assert OPAQUE not in pane_said(long_value)
+    assert pane_said(long_value) == too_long
+    past_head = "y " * (watch.SCRUB_INPUT_MAX // 2 + 10) + credential
+    assert pane_said(past_head) == too_long
+    assert pane_said("z" * (watch.SCRUB_INPUT_MAX + 1)) == too_long
+    assert pane_said("z" * watch.SCRUB_INPUT_MAX) == "z" * 197 + "..."
+
+
+def test_the_words_after_a_secret_value_in_a_command_line_are_withheld() -> None:
+    """`ps` prints argv without its quotes, so where a value with spaces ends is unknown: from
+    a secret flag's value or an assignment on, every shown word is withheld."""
+    listing = (
+        "  200 100 codex resume\n"
+        f"  300 200 /usr/bin/mysql --password {OPAQUE} value {OPAQUE2}\n"
+        f"  310 200 /usr/bin/run --token={OPAQUE} {OPAQUE2}\n"
+        f"  320 200 /usr/bin/env DB_PASS={OPAQUE} {OPAQUE2} psql\n"
+        f"  330 200 /usr/bin/curl --user admin:{OPAQUE} {OPAQUE2}\n"
+        "  340 200 /usr/bin/git push -u origin main\n"
+    )
+    got = tmux.tree(listing, 200, 30, 4, 60)
+    assert got == [
+        "codex resume",
+        "  mysql --password <secret> <withheld> <withheld>",
+        "  run --token=<secret> <withheld>",
+        "  env DB_PASS=<withheld> <withheld> <withheld>",
+        "  curl --user <secret> <withheld>",
+        "  git push -u origin main",
+    ]
+    assert OPAQUE2 not in "\n".join(tmux.tree(listing, 200, 30, 2, 60))
+    # A word that holds a space (a caller other than `ps`): the value word goes whole.
+    spaced = f"{OPAQUE} {OPAQUE2}"
+    got = watch.diag_words(["mysql", "--password", spaced, "x"], 60)
+    assert got == ["mysql", "--password", "<secret>", "<withheld>"]
+    assert watch.diag_words(["run", f"--token={spaced}"], 60) == ["run", "--token=<secret>"]
 
 
 def test_the_pane_tail_joins_wrapped_lines(tmp_path: Path) -> None:
