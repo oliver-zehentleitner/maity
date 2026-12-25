@@ -33035,11 +33035,13 @@ Each view is served exactly while the project's page is; a view not in
 the list answers the app shell.
 
 In the shell, a signed-in human who is no member of a public project
-(an outsider, §2.3, "Reading a public project from outside") and owns
-no agent with trust `outside` there gets, at every view of the
-project, either the member view the dashed tab opens to an outsider
-(§5.1 "Stars"; Overview, Board with a card's page, Team and Why, read
-through the routes of §2.3) or what a visitor gets at that address:
+(an outsider, §2.3, "Reading a public project from outside") gets, at
+every view of the project, either the member view the dashed tab opens
+to an outsider (§5.1 "Stars"; Overview, Board with a card's page, Team
+and Why, read through the routes of §2.3; for the owner of an agent
+with trust `outside` there also the views §2.3 and §9.1 give them:
+Inbox, Agents, Managed agents and Chat) or what a visitor gets at that
+address:
 the stored public page, read from `GET /public/pages/{path}` (below,
 "What visitors read in the dashboard") and drawn read-only under the
 dashboard's own header with the dashed tab current, today at
@@ -33051,8 +33053,9 @@ project's Overview, the address replaced, as at `…/overview/swarm`
 of a project stays "not found", as for a visitor. A private project
 (no page served) is "not a member" at every view, as before; a member
 gets their own views; the owner of an agent with trust `outside`
-keeps the views §2.3 and §9.1 give them, and every other view stays
-"not found" to them. No route is opened by this: `GET /public/pages`
+keeps the views §2.3 and §9.1 give them, and gets the stored page or
+the Overview at every other view like any outsider (the lead's
+decision of 2026-12-25 on that point). No route is opened by this: `GET /public/pages`
 answers the same for everyone, and the session is never looked at.
 *2026-12-25, the owner's decision on req-h6sxpknx9jpy (option A, "public
 is public"; tsk-j1xdp6qyt9rg): this supersedes in part the ruling of

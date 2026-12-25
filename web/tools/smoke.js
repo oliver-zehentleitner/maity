@@ -27502,21 +27502,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await go("#/stranger/tool/placements"); for (let k = 0; k < 10; k++) await tick();
       expect(agCredAsked.some((p) => p.includes("/agt-tool-mine/")) && !agCredAsked.some((p) => p.includes(agKept.id)),
         "outside agents: the placements' credentials are read for the agent from outside only " + JSON.stringify(agCredAsked));
-      // The owner of an agent from outside keeps the views they had (the lead, 2026-12-25, on req-h6sxpknx9jpy): a view the
-      // tab does not open for them is still not found, its public page neither asked for nor drawn, even where the hub has one.
+      // The owner of an agent from outside gets the public pages too (the lead, 2026-12-25, on req-h6sxpknx9jpy), for every
+      // view their own views (Inbox, Agents, Managed agents, Chat) do not cover: Organisation is the stored public page, a view
+      // with no page (Messages) the Overview, the address replaced. Their own views stay theirs, no public page asked for.
       {
         const agOrg = "/public/pages/stranger/tool/organisation";
-        viPages[agOrg] = { path: "/stranger/tool/organisation", kind: "organisation", data: { nodes: [] } };
-        const agBefore = viAsked.length, agWrong = [];
-        for (const at of ["organisation", "messages"]) {
+        viPages[agOrg] = { path: "/stranger/tool/organisation", kind: "organisation", data: { nodes: [
+          { index: 0, person: { name: "Sam", handle: "sam", page: "/sam", picture: null }, role: "coder", reports_to: null }] } };
+        const agBefore = viAsked.length;
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/organisation"); for (let k = 0; k < 8; k++) await tick();
+        const agPub = viView();
+        const agPubOk = !!agPub && agPub.getAttribute("data-kind") === "organisation" && !!main.querySelector("section.view-public")
+          && !main.querySelector("section.view-unknown") && text(agPub).includes("Sam") && M_.route.current().path === "/stranger/tool/organisation"
+          && otShown().map((x) => x[0]).includes("Agents");
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/messages"); for (let k = 0; k < 8; k++) await tick();
+        const agMsgOk = M_.route.current().path === "/stranger/tool/overview" && !!main.querySelector("section.view-overview")
+          && !viView() && !main.querySelector("section.view-unknown");
+        const agOwnRead = viAsked.length;
+        const agOwn = [];
+        for (const [at, view] of [["inbox", "section.view-inbox"], ["agents", "section.view-agents"], ["placements", "section.view-agents"]]) {
           await go("#/all"); for (let k = 0; k < 4; k++) await tick();
-          await go("#/stranger/tool/" + at); for (let k = 0; k < 8; k++) await tick();
-          if (!main.querySelector("section.view-unknown") || viView() || M_.route.current().path !== "/stranger/tool/" + at) agWrong.push(at);
+          await go("#/stranger/tool/" + at); for (let k = 0; k < 10; k++) await tick();
+          if (!main.querySelector(view) || viView() || main.querySelector("section.view-public") || M_.route.current().path !== "/stranger/tool/" + at) agOwn.push([at, M_.route.current().path]);
         }
         delete viPages[agOrg];
-        expect(!agWrong.length && viAsked.length === agBefore,
-          "outside agents: for the owner of an agent from outside, Organisation and Messages stay not found, no public page asked for "
-          + JSON.stringify([agWrong, viAsked.slice(agBefore)]));
+        expect(agPubOk && agMsgOk && JSON.stringify(viAsked.slice(agBefore)) === JSON.stringify([agOrg]),
+          "outside agents: for the owner of an agent from outside, Organisation is the public page and Messages leads to the Overview "
+          + JSON.stringify([agPubOk, agMsgOk, viAsked.slice(agBefore), M_.route.current().path]));
+        expect(!agOwn.length && viAsked.length === agOwnRead,
+          "outside agents: the owner's own views (Inbox, Agents, Managed agents) stay theirs, no public page asked for " + JSON.stringify([agOwn, viAsked.slice(agOwnRead)]));
       }
       // A saved Organisation address: an outsider gets the list, not the tree (review A2924).
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
@@ -27687,10 +27703,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // Counted: the reads under /projects/stranger/tool. Not counted: a boot's GET /bootstrap?project=,
       // asked before /me says the reader is no member and dropped (its project parts are a member's, §5.4).
       const reads = viAll.slice(otFrom).filter((p) => p.startsWith("/projects/stranger"));
-      // The public pages read: Organisation's alone, twice (drawn, then answered 404), by the views the tab does not open.
+      // The public pages read: Organisation's alone, three times (drawn for the owner of an agent from outside, drawn for a
+      // plain outsider, then answered 404), by the views the tab does not open.
       const publicRead = viAsked.slice(otPublicFrom);
       expect(reads.length && reads.every((p) => OT_READS.test(p)) && !otWrites.length
-        && JSON.stringify(publicRead) === JSON.stringify(["/public/pages/stranger/tool/organisation", "/public/pages/stranger/tool/organisation"]),
+        && JSON.stringify(publicRead) === JSON.stringify(Array(3).fill("/public/pages/stranger/tool/organisation")),
         "outsider: every read under the project's routes is one an outsider reads (a boot's /bootstrap not counted), nothing is written there, "
         + "no public page is read but Organisation's " + JSON.stringify([reads.filter((p) => !OT_READS.test(p)), otWrites, publicRead]));
     }

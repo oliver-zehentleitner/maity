@@ -180,7 +180,8 @@ split).
 **Superseded in part, 2026-12-25:** 7c33454d-f8f8-488e-bd56-7f1508ed6f69
 (the entry below, the owner's decision req-h6sxpknx9jpy). A view the
 tab does not open is no longer the dashboard's "not found" for an
-outsider who owns no agent from outside: it is the stored public page,
+outsider (the owner of an agent from outside included, for every view
+their own do not cover): it is the stored public page,
 or the Overview where there is none. The rejected "stored public page
 inside the tab" still holds for the views the tab opens (Overview,
 Board, Team, Why), which stay the member views this entry describes.
@@ -191,14 +192,14 @@ Board, Team, Why), which stay the member views this entry describes.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** owner decision req-h6sxpknx9jpy, 2026-12-25 (option A: "public is public", one consistent rule; a logged-in user who is not a member of a public project and has no own agent there sees the public page instead of "not found"); card tsk-j1xdp6qyt9rg and the lead's answers to its plan the same day (keep the dashed tab and its member views; a view with no public counterpart leads to the Overview with the address replaced; the outside-agent owner's views stay as they are; private projects stay "not found"); docs/api.md §16.9 "The public views of a project" and its Agents item, §16.11; `web/js/app.js` `visitsPublic`, `web/js/visitor.js` `page`
-**Revisit when:** a project view gets a stored public page of its own (Agents, contracted in tsk-vkhf68y3664g: `canBePublic` and `draw` in js/visitor.js take it, and this rule draws it with no change here); the owner of an agent from outside is to get the public pages too; or the hub opens another member route to outsiders, so that a view moves from this rule into the tab's member views
+**Source:** owner decision req-h6sxpknx9jpy, 2026-12-25 (option A: "public is public", one consistent rule; a logged-in user who is not a member of a public project and has no own agent there sees the public page instead of "not found"); card tsk-j1xdp6qyt9rg and the lead's answers to its plan the same day (keep the dashed tab and its member views; a view with no public counterpart leads to the Overview with the address replaced; the outside-agent owner's own views stay as they are; private projects stay "not found"); the lead's decision of 2026-12-25 on PR 2849 that the owner of an agent from outside gets the public pages too, for every view their own views do not cover ("that's the owner's 'public is public, never not found' line"); docs/api.md §16.9 "The public views of a project" and its Agents item, §16.11; `web/js/app.js` `visitsPublic`, `web/js/visitor.js` `page`
+**Revisit when:** a project view gets a stored public page of its own (Agents, contracted in tsk-vkhf68y3664g: `canBePublic` and `draw` in js/visitor.js take it, and this rule draws it with no change here); the owner of an agent from outside gets another view of their own (it is offered then, and leaves this rule); or the hub opens another member route to outsiders, so that a view moves from this rule into the tab's member views
 **See:** shell.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-12-25
 **See:** https://github.com/oliver-zehentleitner/maity — 7c3e91d2-5b4a-4f86-a0d7-2e9b61c4f835 — as of 2026-12-25
 
 In the dashed tab of a public project (f461c919), a view of the nav the
-tab does not open is drawn, for an outsider who owns no agent with trust
-`outside` there, as a visitor reads that address: `M.visitor.page` with
+tab does not open is drawn, for an outsider, as a visitor reads that
+address: `M.visitor.page` with
 `signedIn: true` reads `GET /public/pages/{path}` and draws the stored
 page read-only inside the view, under the reader's own header, the
 dashed tab current (`js/app.js` `visitsPublic`, `visiting`). Today that
@@ -210,9 +211,10 @@ A word that names no view stays "not found", as for a visitor. The
 views the tab opens (Overview, Board with a card's page, Team, Why) are
 unchanged, and so are a member's views, a private project ("not a
 member": the hub reads it to no outsider, so no tab and no page), and
-the owner of an agent from outside, whose own views (Inbox, Agents,
-Managed agents, Chat) stand as before and whose other views stay "not
-found". The hub is not changed: `GET /public/pages` answers the same
+the own views of the owner of an agent from outside (Inbox, Agents,
+Managed agents, Chat), which are offered to them and so never reach
+this rule; every other view is drawn for that owner as for any
+outsider (the lead's decision of 2026-12-25). The hub is not changed: `GET /public/pages` answers the same
 for everyone and never looks at the session.
 
 **Reason:** the owner's: public is public, one consistent rule. Under
@@ -230,9 +232,11 @@ plain outsider, the member views of the tab removed (option B of the
 plan): it would undo the owner's own dashed-tab design (f461c919) and
 rework stars and the outside-agent owner's views, for no reader the
 decision names. "Not found" kept for a view with no public counterpart:
-it is the very answer the decision removes. The public page for the
-owner of an agent from outside too: the decision names readers with no
-own agent there, and the lead kept that owner's views as they are.
+it is the very answer the decision removes. "Not found" kept at the
+other views of the owner of an agent from outside (the first build of
+this entry, reading the decision's "has no own agent there" literally):
+the lead overruled it the same day, since it left that owner seeing
+less than a stranger, against "public is public, never not found".
 
 ## A private project carries a lock after its name, from the project's own public_page
 

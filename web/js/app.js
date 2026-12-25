@@ -24,8 +24,8 @@ window.Maity = window.Maity || {};
   // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
   // member views with what they may not do left out; web/context/shell.md f461c919). Each such
   // route is switched on here alone, Why's included (its reads open to an outsider only while
-  // the repository is public, #2078). Every other route of the nav is, for an outsider who owns no
-  // agent from outside there, the project's stored public page where it has one, else its Overview
+  // the repository is public, #2078). Every other route of the nav an outsider is not offered is
+  // the project's stored public page where it has one, else its Overview
   // (the owner's decision of 2026-12-25, req-h6sxpknx9jpy; shell.md 7c33454d, `visitsPublic`).
   const NAV = [
     // An outsider who owns an agent here (trust `outside`) reads that agent's asks of them here
@@ -88,12 +88,13 @@ window.Maity = window.Maity || {};
   // Whether a view of the nav the dashed tab does not open is, for this reader, the project's
   // stored public page (or the Overview where it has none) rather than "not found": an outsider
   // in the dashed tab of a project the hub let them read (`keptProject`, from outsiderContext, so
-  // the project is public; a context made from a chat's item is not), who owns no agent from
-  // outside there. The owner's decision of 2026-12-25 (req-h6sxpknx9jpy, option A; "public is
-  // public"; web/context/shell.md 7c33454d) supersedes in part the ruling of 2026-11-19 that
-  // the stored page never stands inside the tab: the member views the tab opens stay as they are,
-  // and the owner of an agent from outside keeps the views they had (the lead, 2026-12-25).
-  const visitsPublic = (ctx) => !!M.visitor && M.trust.outsider(ctx) && ctx.outsideViews === true && !!ctx.keptProject && !ownsOutsideAgent(ctx);
+  // the project is public; a context made from a chat's item is not). The owner's decision of
+  // 2026-12-25 (req-h6sxpknx9jpy, option A; "public is public"; web/context/shell.md 7c33454d)
+  // supersedes in part the ruling of 2026-11-19 that the stored page never stands inside the tab:
+  // the member views the tab opens stay as they are. The owner of an agent from outside gets it
+  // too (the lead, 2026-12-25), for every view their own (`outsider: "owner"`) do not cover: those
+  // are offered, so `known`, and never reach this.
+  const visitsPublic = (ctx) => !!M.visitor && M.trust.outsider(ctx) && ctx.outsideViews === true && !!ctx.keptProject;
 
   M.views = M.views || {};
 
