@@ -588,7 +588,9 @@ def _two_factor_mail(
         and data.get("change") == "recovery_codes_expiring"
     )
     body = words["two_factor_codes_expiring" if expiring else "two_factor_body"].format(
-        title=item.title, time=time, security=f"{public_url}/account/security"
+        title=defang(plain_line(item.title or "")),
+        time=time,
+        security=f"{public_url}/account/security",
     )
     if (
         item.record_type == "second_factor_failed"

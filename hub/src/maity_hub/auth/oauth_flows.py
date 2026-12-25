@@ -26,7 +26,9 @@ from maity_hub import b64url, clock
 from maity_hub import tables as t
 
 COOKIE = "maity_oauth"
-COOKIE_PATH = "/api/v1/auth/oauth"
+# Covers both /api/v1/auth/oauth/* and /api/v1/me/identities/*/start so every start
+# receives the browser's previous flow cookie and retires it across both flow types (§2.11.2).
+COOKIE_PATH = "/api/v1"
 LIFETIME = timedelta(minutes=10)
 SIGN_IN = "sign_in"
 LINK = "link"

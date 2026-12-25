@@ -5163,7 +5163,9 @@ It stores a **flow**:
 
 `start` sets the flow cookie `maity_oauth`: a random value of 32 bytes
 (stored as `sha256`), `HttpOnly; Secure; SameSite=Lax;
-Path=/api/v1/auth/oauth`, for 10 minutes. The cookie must be `Lax`
+Path=/api/v1`, for 10 minutes (covering both `/auth/oauth/{provider}/start`
+and `/me/identities/{provider}/start` so replacement applies across both
+flow types). The cookie must be `Lax`
 because the provider's redirect back is a cross-site top-level
 navigation, which does not carry a `Strict` cookie. There is one flow
 per browser, and a new `start` replaces it. The dashboard then sends the

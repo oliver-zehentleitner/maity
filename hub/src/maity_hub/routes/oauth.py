@@ -32,6 +32,7 @@ from maity_hub import (
     link_frame,
     maintenance,
     paths,
+    principal_locks,
     visitor_language,
     write_guard,
 )
@@ -52,6 +53,7 @@ from maity_hub.auth.caller import (
     require_secure_transport,
 )
 from maity_hub.config import ProviderClient
+from maity_hub.db import retrying
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, humans_only, not_found, rate_limited
 from maity_hub.ratelimit import Limiter
@@ -237,15 +239,20 @@ def _link(identity: providers.Identity, flow: Any, request: Request) -> Response
     """Link `identity` to the account of the session that started `flow` (§2.11.5)."""
     origin = origin_of(request)
     browser, system = sessions.describe(request.headers.get("user-agent"))
-    with engine_of(request).begin() as conn:
-        outcome = identities.link(
-            conn,
-            session_hash=flow.session_hash,
-            identity=identity,
-            ip=origin.address,
-            browser=browser,
-            os_name=system,
-        )
+    engine = engine_of(request)
+
+    def run() -> identities.LinkOutcome:
+        with engine.begin() as conn:
+            return identities.link(
+                conn,
+                session_hash=flow.session_hash,
+                identity=identity,
+                ip=origin.address,
+                browser=browser,
+                os_name=system,
+            )
+
+    outcome = retrying(run)
     if outcome == "linked":
         return RedirectResponse(ACCOUNT_SIGN_IN_PAGE, status_code=303, headers=NO_REFERRER)
     if outcome in ("identity_linked", "provider_linked"):
@@ -285,6 +292,9 @@ def _session_for(
     # The account's lock, shared, before any row of it: a deletion or a suspension takes it
     # first, so the account is read as it stands (`routes.auth.login`).
     write_guard.share(conn, linked.human_id)
+    # Lock `human` before updating `sign_in_identity`, matching `identities.link` and
+    # `identities.unlink` so concurrent sign-in and unlink cannot AB/BA deadlock.
+    principal_locks.lock_human(conn, linked.human_id)
     account = conn.execute(select(t.human).where(t.human.c.id == linked.human_id)).one()
     if account.deleted_at is not None or account.suspended_at is not None:
         return None

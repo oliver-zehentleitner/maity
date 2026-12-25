@@ -122,18 +122,27 @@ def link(
     browser: str | None,
     os_name: str | None,
 ) -> LinkOutcome:
-    """Complete a consumed `link` flow (§2.11.5): check the starting session and account under
-    the account's exclusive lock, insert the identity row (unique keys decide races), and write
-    `identity_linked`."""
+    """Complete a consumed `link` flow (§2.11.5): take the account lock, lock the starting
+    session row (`FOR UPDATE`) to serialise with session revocation, re-check liveness and good
+    standing from the locked current rows, insert the identity row (unique keys decide races),
+    and write `identity_linked`."""
     if not session_hash:
         return "dead"
-    now = clock.now()
+    owner = conn.execute(
+        select(t.human_session.c.human_id).where(t.human_session.c.id_hash == session_hash)
+    ).scalar()
+    if owner is None:
+        return "dead"
+    write_guard.share(conn, owner)
+    # Lock `human_session` before `human` so concurrent revocation (`sessions.end_where`
+    # updates `human_session`, then `records.session_ended` locks `human`) serialises in
+    # the same order and cannot race past our liveness check (hub/context/auth.md).
     sess = conn.execute(
-        select(t.human_session).where(t.human_session.c.id_hash == session_hash)
+        select(t.human_session).where(t.human_session.c.id_hash == session_hash).with_for_update()
     ).first()
+    now = clock.now()
     if sess is None or sess.ended_at is not None or not session_alive(sess, now):
         return "dead"
-    write_guard.share(conn, sess.human_id)
     principal_locks.lock_human(conn, sess.human_id)
     human = conn.execute(select(t.human).where(t.human.c.id == sess.human_id)).one()
     if (

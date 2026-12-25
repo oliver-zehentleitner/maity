@@ -444,7 +444,7 @@ def test_start_stores_the_flow_hashed_and_sets_the_lax_cookie(
     assert cookie and row.cookie_hash != cookie
     again = browser.post("/api/v1/auth/oauth/github/start", json={})
     [header] = [c for c in again.headers.get_list("set-cookie") if c.startswith("maity_oauth=")]
-    for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/v1/auth/oauth", "Max-Age=600"):
+    for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/v1", "Max-Age=600"):
         assert part in header, header
     # One flow per browser: the second start replaced the first.
     assert [r.provider for r in flows(migrated)] == ["github"]
@@ -623,14 +623,14 @@ def test_a_flow_is_used_once_also_by_two_callbacks_at_once(
     second: list[Any] = []
 
     def again() -> None:  # the same callback, arriving while the first exchanges the code
-        browser.cookies.set("maity_oauth", cookie, domain="hub.example", path="/api/v1/auth/oauth")
+        browser.cookies.set("maity_oauth", cookie, domain="hub.example", path="/api/v1")
         second.append(callback(browser, "github", code=CODE, state=query["state"]))
 
     github.during_exchange = again
     first = callback(browser, "github", code=CODE, state=query["state"])
     assert first.status_code == 303
     assert second[0].status_code == 404 and "can no longer be used" in second[0].text
-    browser.cookies.set("maity_oauth", cookie, domain="hub.example", path="/api/v1/auth/oauth")
+    browser.cookies.set("maity_oauth", cookie, domain="hub.example", path="/api/v1")
     replay = callback(browser, "github", code=CODE, state=query["state"])
     assert replay.status_code == 404
     assert github.exchanges == 1 and len(sessions_of(migrated, ada)) == 1

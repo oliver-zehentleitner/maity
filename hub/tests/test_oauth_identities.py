@@ -12,11 +12,20 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy import Engine, delete, insert, select, update
+from sqlalchemy import Engine, delete, event, insert, select, update
 
-from maity_hub import account_deletion, clock, export, forge, ids, maintenance, outbound
+from maity_hub import (
+    account_deletion,
+    clock,
+    export,
+    forge,
+    ids,
+    maintenance,
+    outbound,
+    write_guard,
+)
 from maity_hub import tables as t
-from maity_hub.auth import oauth_flows, passwords
+from maity_hub.auth import oauth_flows, passwords, sessions
 from maity_hub.auth import oauth_providers as providers
 from maity_hub.notifications import mailer
 from tests import factory
@@ -168,8 +177,7 @@ def test_gitlab_link_without_email_and_export(
     make_client: ClientFactory, migrated: Engine, gitlab: GitLab
 ) -> None:
     client = make_client(**HUB_ON)
-    gitlab.email = None
-    gitlab.email_verified = None
+    gitlab.claims = {"email": None, "email_verified": None}
     grace_id = _login_human(client, migrated, "grace")
 
     started = client.post("/api/v1/me/identities/gitlab/start", headers=_csrf(client))
@@ -466,9 +474,7 @@ def test_maintenance_refuses_start_and_link_callback(
         assert conn.execute(select(t.sign_in_identity)).all() == []
 
 
-def test_rate_limit_five_per_hour_per_human(
-    make_client: ClientFactory, migrated: Engine
-) -> None:
+def test_rate_limit_five_per_hour_per_human(make_client: ClientFactory, migrated: Engine) -> None:
     client = make_client(**HUB_ON)
     _login_human(client, migrated, "ada")
     for _ in range(5):
@@ -479,9 +485,7 @@ def test_rate_limit_five_per_hour_per_human(
     assert r6.json()["error"]["code"] == "rate_limited"
 
 
-def test_agents_and_runners_get_humans_only(
-    make_client: ClientFactory, migrated: Engine
-) -> None:
+def test_agents_and_runners_get_humans_only(make_client: ClientFactory, migrated: Engine) -> None:
     client = make_client(**HUB_ON)
     human_id = _login_human(client, migrated, "ada")
     proj = factory.project(migrated, "p1", owner_id=human_id)
@@ -499,10 +503,14 @@ def test_agents_and_runners_get_humans_only(
 
 
 def test_concurrent_unlink_during_sign_in_rowcount_check(
-    make_client: ClientFactory, migrated: Engine, github: GitHub
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Part-1 review (Google P3-3): if an identity is unlinked between sign-in's read and
-    update, the update's rowcount check stops the sign-in and answers the dead-flow page."""
+    """Part-1 review (Google P3-3): if an identity is unlinked after `_sign_in`'s initial read
+    and before `_session_for`'s update, the update's rowcount check stops the sign-in and
+    answers the dead-flow page (not the unknown-identity page)."""
     client = make_client(**HUB_ON)
     human_id = _login_human(client, migrated, "ada")
     _, cb, _ = _start_and_link_github(client, github)
@@ -519,20 +527,26 @@ def test_concurrent_unlink_during_sign_in_rowcount_check(
     qs = parse_qs(urlsplit(s.json()["authorize_url"]).query)
     github.challenge = qs["code_challenge"][0]
 
-    # Hook: during the provider exchange, unlink the identity row!
-    def unlink_mid_flight() -> None:
-        with migrated.begin() as conn:
-            conn.execute(
-                delete(t.sign_in_identity).where(t.sign_in_identity.c.human_id == human_id)
-            )
+    # Hook `write_guard.share` inside `_session_for` (which runs after `_sign_in`'s initial
+    # `select(t.sign_in_identity)` found `linked`) to remove the identity row before the update.
+    real_share = write_guard.share
+    hit = False
 
-    github.during_exchange = unlink_mid_flight
+    def unlink_before_refresh(conn: Any, target_human_id: str) -> None:
+        nonlocal hit
+        real_share(conn, target_human_id)
+        hit = True
+        conn.execute(delete(t.sign_in_identity).where(t.sign_in_identity.c.human_id == human_id))
+
+    monkeypatch.setattr(write_guard, "share", unlink_before_refresh)
     res = anon.get(
         f"/api/v1/auth/oauth/github/callback?code={CODE}&state={qs['state'][0]}",
         headers=NAVIGATE,
         follow_redirects=False,
     )
-    assert res.status_code == 404  # dead flow page, not signed in!
+    assert hit, "_session_for was not entered"
+    assert res.status_code == 404
+    assert "can no longer be used" in res.text  # dead flow page, not _unknown
     assert "maity_session" not in (res.headers.get("set-cookie") or "")
 
 
@@ -558,6 +572,8 @@ def test_security_notifications_immediate_mail_and_account_deletion(
             )
         )
 
+    # Use a dotted provider login to verify §18.5 defanging in immediate security mail bodies.
+    github.user = {"id": 4242, "login": "verify.evil.example"}
     _, cb, _ = _start_and_link_github(client, github)
     assert cb.status_code == 303
     ident_id = client.get("/api/v1/me/identities").json()["items"][0]["id"]
@@ -568,10 +584,26 @@ def test_security_notifications_immediate_mail_and_account_deletion(
     bell_resp = client.get("/api/v1/me/notifications")
     assert bell_resp.status_code == 200, bell_resp.text
     titles = [i["title"] for i in bell_resp.json()["items"] if i["kind"] == "security"]
-    assert any("GitHub account linked (ada-gh)" in title for title in titles), titles
-    assert any("GitHub account unlinked (ada-gh)" in title for title in titles), titles
-    assert "identity_linked" in mailer.AT_ONCE
-    assert "identity_unlinked" in mailer.AT_ONCE
+    assert any("GitHub account linked (verify.evil.example)" in title for title in titles), titles
+    assert any("GitHub account unlinked (verify.evil.example)" in title for title in titles), titles
+
+    # Run mailer.for_human: both AT_ONCE records queue immediate security mails even with
+    # security mode off, and both subjects and bodies defang the provider login (§18.5).
+    with migrated.begin() as conn:
+        queued = mailer.for_human(conn, human_id, SECRET_KEY, "https://hub.example")
+        mails = conn.execute(
+            select(t.mail_outbox)
+            .where(t.mail_outbox.c.human_id == human_id, t.mail_outbox.c.kind == "security")
+            .order_by(t.mail_outbox.c.id)
+        ).all()
+    assert queued == 2 and len(mails) == 2
+    assert any("GitHub account linked" in m.subject for m in mails)
+    assert any("GitHub account unlinked" in m.subject for m in mails)
+    for m in mails:
+        assert "verify[.]evil[.]example" in m.subject
+        assert "verify[.]evil[.]example" in m.body
+        assert "verify.evil.example" not in m.subject
+        assert "verify.evil.example" not in m.body
 
     # Account deletion removes sign_in_identity_unlinked too.
     with migrated.begin() as conn:
@@ -626,3 +658,143 @@ def test_provider_linked_race_on_callback(
     assert "already linked to your Maity account" in cb.text
     items = client.get("/api/v1/me/identities").json()["items"]
     assert len(items) == 1 and items[0]["login"] == "other-gh"
+
+
+def test_flow_cookie_path_and_replacement_across_both_flow_types(
+    make_client: ClientFactory, migrated: Engine, github: GitHub
+) -> None:
+    """§2.11.2: one flow per browser across both `sign_in` and `link` flows. The flow cookie's
+    path `/api/v1` reaches both start routes so a new start retires the previous flow."""
+    client = make_client(**HUB_ON)
+    human_id = _login_human(client, migrated, "ada")
+
+    # 1. link -> link: cookie carries Path=/api/v1 and second link start retires the first.
+    first = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
+    assert first.status_code == 200, first.text
+    [header] = [c for c in first.headers.get_list("set-cookie") if c.startswith("maity_oauth=")]
+    for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/v1", "Max-Age=600"):
+        assert part in header, header
+    first_state = parse_qs(urlsplit(first.json()["authorize_url"]).query)["state"][0]
+
+    second = client.post("/api/v1/me/identities/gitlab/start", headers=_csrf(client))
+    assert second.status_code == 200, second.text
+    with migrated.begin() as conn:
+        rows = conn.execute(select(t.oauth_flow)).all()
+    assert [(r.purpose, r.provider) for r in rows] == [("link", "gitlab")]
+    # The retired first flow's state no longer passes.
+    dead = client.get(
+        f"/api/v1/auth/oauth/github/callback?code={CODE}&state={first_state}",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert dead.status_code == 404
+
+    # 2. link -> sign_in: starting a sign-in flow on the same browser retires the link flow.
+    client.post("/api/v1/auth/logout", headers=_csrf(client))
+    sign_in_start = client.post("/api/v1/auth/oauth/github/start", json={})
+    assert sign_in_start.status_code == 200, sign_in_start.text
+    with migrated.begin() as conn:
+        rows = conn.execute(select(t.oauth_flow)).all()
+    assert [(r.purpose, r.provider) for r in rows] == [("sign_in", "github")]
+
+    # 3. sign_in -> link: logging in and starting a link flow retires the sign-in flow.
+    r = factory.login(client, human_id, engine=migrated)
+    assert r.status_code == 200, r.text
+    third = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
+    assert third.status_code == 200, third.text
+    with migrated.begin() as conn:
+        rows = conn.execute(select(t.oauth_flow)).all()
+    assert [(r.purpose, r.provider) for r in rows] == [("link", "github")]
+    qs = parse_qs(urlsplit(third.json()["authorize_url"]).query)
+    github.challenge = qs["code_challenge"][0]
+    cb = client.get(
+        f"/api/v1/auth/oauth/github/callback?code={CODE}&state={qs['state'][0]}",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert cb.status_code == 303
+
+
+def test_link_callback_refuses_session_revoked_during_provider_exchange(
+    make_client: ClientFactory, migrated: Engine, github: GitHub
+) -> None:
+    """If the starting session ends after `consume` while the provider exchange is in flight,
+    the callback answers the 404 dead-flow page and links nothing."""
+    client = make_client(**HUB_ON)
+    human_id = _login_human(client, migrated, "ada")
+    started = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
+    assert started.status_code == 200
+    qs = parse_qs(urlsplit(started.json()["authorize_url"]).query)
+    github.challenge = qs["code_challenge"][0]
+
+    def revoke_in_flight() -> None:
+        with migrated.begin() as conn:
+            sessions.end_where(conn, t.human_session.c.human_id == human_id, "revoked")
+
+    github.during_exchange = revoke_in_flight
+    cb = client.get(
+        f"/api/v1/auth/oauth/github/callback?code={CODE}&state={qs['state'][0]}",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert cb.status_code == 404
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.sign_in_identity)).all() == []
+        linked_records = conn.execute(
+            select(t.account_record).where(t.account_record.c.type == "identity_linked")
+        ).all()
+        assert linked_records == []
+
+
+def test_link_rechecks_session_under_lock_and_uses_for_update(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guard for #2854 P2 security: `identities.link` acquires `account_lock` and locks
+    `human_session` with `FOR UPDATE` before checking liveness, so a session revoked while
+    waiting on locks cannot commit a link."""
+    client = make_client(**HUB_ON)
+    _login_human(client, migrated, "ada")
+    started = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
+    assert started.status_code == 200
+    qs = parse_qs(urlsplit(started.json()["authorize_url"]).query)
+    github.challenge = qs["code_challenge"][0]
+
+    for_update_seen: list[bool] = []
+    real_share = write_guard.share
+
+    def revoke_while_waiting_for_lock(conn: Any, target_human_id: str) -> None:
+        real_share(conn, target_human_id)
+        # Simulate session revocation landing right as we take the account lock: a pre-lock
+        # snapshot would miss this update, while re-reading under FOR UPDATE observes it.
+        sessions.end_where(conn, t.human_session.c.human_id == target_human_id, "revoked")
+
+    def inspect_execute(
+        conn: Any, clauseelement: Any, multiparams: Any, params: Any, execution_options: Any
+    ) -> None:
+        if getattr(clauseelement, "_for_update_arg", None) is not None:
+            froms = getattr(clauseelement, "get_final_froms", lambda: ())()
+            if any(getattr(f, "name", None) == "human_session" for f in froms):
+                for_update_seen.append(True)
+
+    monkeypatch.setattr(write_guard, "share", revoke_while_waiting_for_lock)
+    event.listen(migrated, "before_execute", inspect_execute)
+    try:
+        cb = client.get(
+            f"/api/v1/auth/oauth/github/callback?code={CODE}&state={qs['state'][0]}",
+            headers=NAVIGATE,
+            follow_redirects=False,
+        )
+    finally:
+        event.remove(migrated, "before_execute", inspect_execute)
+
+    assert cb.status_code == 404
+    assert for_update_seen, "identities.link must lock human_session with FOR UPDATE"
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.sign_in_identity)).all() == []
+        linked_records = conn.execute(
+            select(t.account_record).where(t.account_record.c.type == "identity_linked")
+        ).all()
+        assert linked_records == []

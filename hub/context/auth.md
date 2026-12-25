@@ -1824,7 +1824,10 @@ deleted-account session and for an unknown, non-ASCII, empty and absent value.
 
 `oauth_flow` is keyed by the `sha256` of the flow cookie `maity_oauth`, so "one flow per
 browser" is the primary key: a new `start` deletes the row the presented cookie names before it
-inserts its own. The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
+inserts its own. `COOKIE_PATH` is `/api/v1` (widened from `/api/v1/auth/oauth` in #2854) so
+browsers send `maity_oauth` to both `POST /api/v1/auth/oauth/{provider}/start` and
+`POST /api/v1/me/identities/{provider}/start`, retiring the previous flow across both flow
+types. The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
 cookie's hash, the `state`'s hash, the provider, the purpose, `used_at IS NULL` and
 `expires_at > now`, in a transaction of its own committed before any other query parameter is
 read and before the provider is asked; a row count of 1 is the only way past. The callback
@@ -1969,3 +1972,40 @@ identity that was just unlinked.
 - Soft-deleting rows in `sign_in_identity` with an `unlinked_at` column: keeps provider user
   ids and login names after unlink (against §2.11.6) and complicates the two unique
   constraints `(provider, provider_user_id)` and `(human_id, provider)` when re-linking.
+
+## Linking locks the starting session row before the human row and re-checks liveness from the locked row
+
+**Id:** 18085d42-f947-4641-8593-1d633556ee20
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-442pn7s8vd3n, review of #2854 (Codex 012 P2 security, 2026-12-25); `auth/identities.py` `link`, `routes/oauth.py` `_link`; `hub/tests/test_oauth_identities.py`
+**Revisit when:** session revocation stops locking `human_session` before `human`, or link flows no longer commit in a separate transaction after the provider exchange
+**See:** auth.md#a-providers-flow-is-a-row-keyed-by-its-cookies-hash-used-up-by-one-conditional-update-before-the-provider-is-asked — 759359dd-6421-484f-9062-7bcd477c8ff4 — as of 2026-12-25
+
+`identities.link` resolves the session's `human_id` without locking, takes the shared
+`account_lock` (`write_guard.share`), then locks and reads the `human_session` row with
+`SELECT … FOR UPDATE`, re-checks `ended_at` and `session_alive` against `clock.now()` taken
+under the lock, and only then locks the `human` row (`principal_locks.lock_human`) and checks
+account status and `sessions.good_standing` from the locked rows. `routes/oauth.py` `_link`
+wraps the transaction in `db.retrying`. In `routes/oauth.py` `_session_for`,
+`principal_locks.lock_human` is likewise taken right after `write_guard.share` and before
+updating `sign_in_identity` (Google review of #2854, 2026-12-25), matching `identities.unlink`
+(`account_lock` shared -> `human` exclusive -> `sign_in_identity` exclusive) so concurrent
+OAuth sign-in and unlink cannot AB/BA deadlock on PostgreSQL or MariaDB.
+
+**Reason:** checking session liveness before acquiring locks lets a session revoked while the
+callback waits on locks still authorise a lasting identity link from the stale snapshot.
+Locking `human_session` `FOR UPDATE` serialises the final liveness check with
+`sessions.end_where` (logout, session revocation, end-others, suspension), which updates
+`human_session` before `records.session_ended` locks `human`. Matching that order avoids
+deadlocks with ordinary revocation, while `db.retrying` handles the rare deadlock against
+`change_password` or `password_reset` (which update `human` before calling
+`sessions.end_where`).
+
+**Rejected alternatives:**
+- Checking `human_session` before `write_guard.share` and `lock_human`: leaves a race where a
+  session revoked while waiting for the locks still links an identity.
+- Locking `human` before `human_session`: inverts the lock order of `sessions.end_where` ->
+  `records.session_ended` and can deadlock with concurrent logout or session revocation on
+  PostgreSQL.
