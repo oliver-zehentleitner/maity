@@ -5142,11 +5142,15 @@ also voids its sign-up drafts (§2.11.3) at once, as it voids its flows:
 `GET` and `POST /auth/oauth/signup` then answer `not_found`, as for any
 dead draft. A pending registration made from that provider (§2.11.3)
 stays, since its address and password are proved by the hub's own mail,
-not by the provider; its completion makes the account without the link,
-and the human links the identity under §2.11.5 once the provider is on
-again. Turning a provider off stops new ways in and keeps what exists,
-and a completion that linked would add one. (Drafts and their handling
-here: decided 2026-12-25, req-rn5403w6k9na; not built yet.) In `GET
+not by the provider, but turning the provider off strips the identity
+from it at once, in the same transaction that voids the drafts. Its
+completion then makes the account without the link, also when the
+provider is on again before the completion: the stripped identity is
+not restored, and the human links it under §2.11.5. Turning a provider
+off stops new ways in and keeps what exists, and a completion that
+linked would add one. (Drafts and their handling here: decided
+2026-12-25, req-rn5403w6k9na; that turning the provider on again
+restores no link clarifies that decision. Not built yet.) In `GET
 /admin/settings/sign-in` the field reads:
 
 ```json
@@ -5441,9 +5445,10 @@ password, a terms version that is no longer the instance's) is the
 page's error and leaves the draft as it is, so the human corrects it and
 sends again. Under `allowlist` and `closed` the `POST` checks only the
 handle's syntax and the fixed reservations of §2.7.4; whether the
-handle is taken is decided at completion, where it is asked for again
-if it was taken meanwhile (below), as at §2.7.4's and §2.7.1's
-completion page. Under `open` the account is made at once, so there the
+handle is taken is decided at completion, where a new one is asked for
+whenever the chosen one is taken then, whether it was taken before or
+after the `POST` (below), as at §2.7.4's and §2.7.1's completion page.
+Under `open` the account is made at once, so there the
 `POST` also refuses a taken handle. A `POST` that passes the checks uses the draft, once, in
 the transaction that acts on it; of two at once, one acts and the other
 is `not_found`. What follows depends on the mode (§2.7):
@@ -5503,12 +5508,18 @@ is `not_found`. What follows depends on the mode (§2.7):
   proves the person who asked, here as there: someone who holds an old
   address the provider still shows as verified cannot complete without
   the mailbox, and the mailbox's owner, or whoever a link is forwarded
-  to, cannot complete without that password. The handle is asked again
-  only if it was taken in the meantime. At completion the hub claims the
-  address and links the identity in one transaction. An identity linked
-  to another account in the meantime makes the completion the loser of
-  §2.7.1's claim ("This link can no longer be used"). The session the
-  completion starts is `method: register`, as in §2.7.1.
+  to, cannot complete without that password. The completion asks for a
+  new handle whenever the chosen one is taken at completion, whether it
+  was taken before or after the `POST`, since the `POST` did not look;
+  otherwise it asks for no handle. At completion the hub claims the
+  address and, in the same transaction, links the identity only if the
+  pending registration still carries it: turning the provider off
+  strips the identity from its pending registrations at once (§2.11.1),
+  and turning it on again before the completion does not restore the
+  link, so that completion makes the account without one. An identity
+  linked to another account in the meantime makes the completion the
+  loser of §2.7.1's claim ("This link can no longer be used"). The
+  session the completion starts is `method: register`, as in §2.7.1.
 - **`closed` without an admitting invitation:** the same page as under
   `allowlist`, and nothing is sent, as in §2.7.1.
 
@@ -5932,9 +5943,10 @@ stands in the section that it changes:
    (§2.11.3).
 3. `GET /auth/oauth/signup`: 10 per minute per source address, in a
    bucket of its own (§2.11.7).
-4. Turning a provider off voids its drafts, and a pending registration
-   from it completes without the link (§2.11.1); a new `start` voids the
-   browser's draft (§2.11.2).
+4. Turning a provider off voids its drafts and strips the identity from
+   its pending registrations, which then complete without the link, also
+   when the provider is on again by then (§2.11.1, §2.11.3); a new
+   `start` voids the browser's draft (§2.11.2).
 5. The handle suggestion: the login name in lower case when it fits
    §2.7.4's syntax and fixed reservations, else `null`; no lookups
    (§2.11.3).
@@ -5946,7 +5958,8 @@ stands in the section that it changes:
    gives no place back (§2.11.3, §2.11.7).
 8. The handle under `allowlist` and `closed`: the `POST` checks only
    syntax and fixed reservations, and whether it is taken is decided at
-   completion (§2.11.3).
+   completion, which asks for a new one whenever it is taken then
+   (§2.11.3).
 9. A draft and `maity_signup` live 10 minutes, and `POST /auth/logout`
    clears `maity_signup` (§2.11.3, §2.11.6, §2.1).
 
