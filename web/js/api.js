@@ -46,12 +46,15 @@ window.Maity = window.Maity || {};
   const mockSoulVersions = {};
   const mockSoul = (id) => mockSouls[id] || { agent_id: id, markdown: "", version: 0, by: null, confirmed_by: null, updated_at: null };
   // §6.3 public notes, checked as hub public_note.text_problem.
-  const mockNotes = {}, noteChanges = {};
+  // Under public_note_changes: confirm a PUT keeps its text in mockNotePending (no request filed here).
+  const mockNotes = {}, noteChanges = {}, mockNotePending = {};
   const noteProblem = (s) => s == null ? "required" : typeof s !== "string" ? "string_type" : s === "" ? "empty"
     : /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/u.test(s) ? "control_character" : [...s].length > 280 ? "too_long" : null;
-  const noteView = (a) => Object.assign({ text: null, by: null, updated_at: null }, mockNotes[a.id], { confirmed_by: null, visible: a.public_note_visible !== false });
+  const noteView = (a) => Object.assign({ text: null, by: null, updated_at: null }, mockNotes[a.id], { confirmed_by: null, visible: a.public_note_visible !== false,
+    changes: a.public_note_changes || "autonomous", pending: mockNotePending[a.id] || null, last_decision: null });
   const noteOwnerFields = (a) => { const v = noteView(a); return { public_note: v.text, public_note_by: v.by,
-    public_note_confirmed_by: null, public_note_updated_at: v.updated_at, public_note_visible: v.visible }; };
+    public_note_confirmed_by: null, public_note_updated_at: v.updated_at, public_note_visible: v.visible,
+    public_note_pending: v.pending, public_note_changes: v.changes }; };
   let mockFactorOn = true; // §2.8.1: enrolled with TOTP until the page turns it off
   // The fixture hub's step-up (§2.8.4), only where a test sets window.MAITY_FIXTURE_STEP_UP: these
   // routes, the ones of tools/step-up-routes.json (tools/check.py keeps the two equal), refuse with
@@ -4248,7 +4251,8 @@ window.Maity = window.Maity || {};
       const agent = list.find((a) => a.id === m[1] && !a.deleted_at);
       if (!agent || agent.owner_id !== me().member.id) fail(404, "not_found", "Not found", path);
       const pv = body.public_note_visible, noteBad = "public_note_visible" in body && typeof pv !== "boolean"
-        ? { public_note_visible: pv === null ? "required" : "bool_type" } : "public_note" in body && body.public_note !== null ? { public_note: "agent_writes" } : null;
+        ? { public_note_visible: pv === null ? "required" : "bool_type" } : "public_note" in body && body.public_note !== null ? { public_note: "agent_writes" }
+        : "public_note_changes" in body && !["autonomous", "confirm"].includes(body.public_note_changes) ? { public_note_changes: "unknown" } : null;
       if (noteBad) fail(400, "invalid", "the request does not validate", path, { fields: noteBad });
       const fields = agentFields(body, agent, list);
       if ("display_name" in body && !String(body.display_name || "").trim()) fields.display_name = "string_too_short";
@@ -4277,7 +4281,8 @@ window.Maity = window.Maity || {};
         agent.allowed_projects = names;
       }
       if ("public_note_visible" in body) agent.public_note_visible = body.public_note_visible;
-      if ("public_note" in body) delete mockNotes[agent.id];
+      if ("public_note_changes" in body) agent.public_note_changes = body.public_note_changes;
+      if ("public_note" in body) { delete mockNotes[agent.id]; delete mockNotePending[agent.id]; }
       return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     ...["GET", "PUT", "DELETE"].map((verb) => [verb, /^\/me\/public-note$/, (m, body, path) => {
@@ -4288,9 +4293,16 @@ window.Maity = window.Maity || {};
         const now = Date.now(), recent = (noteChanges[id] || []).filter((t) => now - t < 3600000);
         if (recent.length >= 10) fail(429, "rate_limited", "10 an hour", path);
         noteChanges[id] = recent.concat(now);
-        if (verb === "DELETE") delete mockNotes[id];
-        else if ((mockNotes[id] || {}).text !== body.text) mockNotes[id] = { text: body.text, updated_at: nowIso(),
-          by: { kind, id, handle, member_id: id, instance, project: ps.length === 1 ? ps[0].full_name : null, session_id: null } };
+        const self = fixtures()["agents.json"].items.find((a) => a.id === id) || {}, same = (mockNotes[id] || {}).text === body.text;
+        if (verb === "PUT" && self.public_note_changes === "confirm") {
+          // equal to the live text or to the one that waits: nothing changes, as in the hub
+          if (!same && (mockNotePending[id] || {}).text !== body.text) mockNotePending[id] = { text: body.text, request_id: null, at: nowIso() };
+        } else {
+          delete mockNotePending[id];
+          if (verb === "DELETE") delete mockNotes[id];
+          else if (!same) mockNotes[id] = { text: body.text, updated_at: nowIso(),
+            by: { kind, id, handle, member_id: id, instance, project: ps.length === 1 ? ps[0].full_name : null, session_id: null } };
+        }
       }
       return noteView(fixtures()["agents.json"].items.find((a) => a.id === id) || { id });
     }]),
@@ -4323,7 +4335,8 @@ window.Maity = window.Maity || {};
         list.removed = (list.removed || []).concat(Object.assign({}, target, { removed_at: at }));
       });
       Object.assign(agent, { deleted_at: at, memberships: [], avatar_url: null, avatar_source: null, avatar_motif: null });
-      delete mockNotes[agent.id]; // a tombstone keeps no note, as hub delete_profile
+      delete mockNotes[agent.id]; // a tombstone keeps no note and no text that waits, as hub delete_profile
+      delete mockNotePending[agent.id];
       return Object.assign({}, agent, noteOwnerFields(agent));
     }],
     // §16.8 A report by whoever is signed in: a target of the four types, one of the six reasons, a

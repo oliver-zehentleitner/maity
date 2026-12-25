@@ -106,20 +106,45 @@ Settle = Callable[[Connection, Settlement], None]
 View = Callable[[Connection, Any, dict[str, Any]], dict[str, Any]]
 
 
+# The row a kind's settle writes under, locked by the personal routes before the request's
+# organisation and project (`routes.requests._locked_personal`), so that an answer or the
+# addressee's withdrawal takes it in the order of the writes that change the same thing
+# (an agent's public note: its profile row first, then the projects, §6.3).
+LockFirst = Callable[[Connection, Any], None]
+
+
 @dataclass(frozen=True)
 class Kind:
     settle: Settle
     answerer: Answerer
     view: View | None
+    lock_first: LockFirst | None = None
 
 
 KINDS: dict[str, Kind] = {}
 
 
-def register(name: str, settle: Settle, answerer: Answerer, *, view: View | None = None) -> None:
+def register(
+    name: str,
+    settle: Settle,
+    answerer: Answerer,
+    *,
+    view: View | None = None,
+    lock_first: LockFirst | None = None,
+) -> None:
     if name in KINDS:  # a second registration would silently change who may answer
         raise ValueError(f"proposal kind {name!r} is registered already")
-    KINDS[name] = Kind(settle, answerer, view)
+    KINDS[name] = Kind(settle, answerer, view, lock_first)
+
+
+def lock_first(conn: Connection, request: Any) -> None:
+    """Take the lock the request's kind needs before any other of an answer or a withdrawal
+    (`Kind.lock_first`); nothing for an ordinary request or an unknown kind."""
+    if of(request) is None or not known(request):
+        return
+    first = _kind(request).lock_first
+    if first is not None:
+        first(conn, request)
 
 
 def of(request: Any) -> dict[str, Any] | None:
