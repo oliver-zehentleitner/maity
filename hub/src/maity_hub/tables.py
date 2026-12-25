@@ -3416,6 +3416,39 @@ forge_project_token = Table(
     **MYSQL_TABLE,
 )
 
+# A human's forge write credential (docs/api.md §11.8): the owner's own, of no project, which
+# the owner assigns to their agents. The token sealed with MAITY_SECRET_KEY (`secretbox`,
+# `forge_credentials.field`), never in an answer, an event, a record or the export.
+# `token_type`, `login`, `scopes` and `expires_at` as the forge reported them at the last
+# check. `repositories` null (every repository) or a list of stored repository URLs. A
+# deleted credential's row goes: nothing of its token stays.
+forge_credential = Table(
+    "forge_credential",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("name", String(80), nullable=False),
+    Column("memo", Text),
+    Column("forge", String(16), nullable=False),  # github, gitlab
+    Column("host", String(255), nullable=False),
+    Column("kind", String(16), nullable=False),  # token
+    Column("token_type", String(32), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("scopes", JSON_VALUE),
+    Column("expires_at", UtcDateTime),
+    Column("repositories", JSON_VALUE),
+    Column("status", String(16), nullable=False),  # active, rejected, expired
+    Column("token_sealed", LargeBinary, nullable=False),
+    # A random value written with every stored token: names that token apart from any other,
+    # so a later check's answer lands only on the token it asked about (rekey leaves it).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_credential_human_id", "human_id", "created_at"),
+    **MYSQL_TABLE,
+)
+
 # An abuse report (docs/api.md §16.8): what someone signed in reported, kept with a copy
 # of the target as the reporter could read it then. `account_id` is the reporting account
 # (an agent's owner), the one the limits count; `reporter` the principal that reported.
