@@ -11146,6 +11146,11 @@ sandbox. The cli side of the request lands first; until the runner's
 side (part 2 of the card) drops the Codex line of `pushkey.excluded`,
 a Codex placement still gets no key. ssh hosts still wait for the
 owner.
+Note of 2026-12-25 (card tsk-jwjs3hsnjjsp, part 2): the Codex line of
+`pushkey.excluded` is dropped; a sandboxed Codex placement of a GitLab
+repository on a local target gets a key, held as here, and is served
+by push requests (52fdc47f-e82e-4694-8867-7028f59ac8ae). Codex without
+its sandbox, opencode, agy and ssh hosts still get none.
 
 Built in two pull requests, in shapes of their own (inferred):
 
@@ -11756,3 +11761,52 @@ inferred, along the coordinator's suggestion):
   its own before it reads it (a request taken back meanwhile is just
   gone), checks that the line's id is the name's, and serves one at a
   time, the oldest first.
+
+Note of 2026-12-25 (card tsk-jwjs3hsnjjsp, part 2, stacked on #2848):
+the runner's side landed (inferred; the shapes are that pull request's
+own, along the approved plan and the lead's answers above). How:
+- `maity.runner.pushserve` (on the agents' side, like the other modules
+  the runner starts there, 10323) does one look: `serve` takes the
+  oldest `push-request-<id>` (by modification time, then name) by
+  renaming it to `.push-taken-<id>-<16 hex>`, reads it bounded, removes
+  its own name, and answers through a temporary `.push-answer-<id>-<16
+  hex>` renamed into `gitpush.answer_name`; `clear` removes the mark,
+  requests, answers and its own leftovers. The clone, then `.git`
+  (checked against the device and inode the start recorded), then
+  `maity` are opened without following a link; a link, a missing or a
+  replaced directory skips the look with a reason word (`SKIPPED`). A
+  request not of maity's form is answered with exit 4 and nothing is
+  pushed. The push is the agents' user's own `maity git push origin
+  <branch>` (`run_push`): a fixed environment (`PATH` from `agent_path`,
+  `HOME`, `LANG`, the placement, the clone's `.git` with its device and
+  inode, `MAITY_GIT_PRIVATE` set to `agents/<id>/git`), its own process
+  group, killed after `gitpush.WAIT`, so it makes every check
+  `gitpush.run` makes for Claude Code.
+- `AsUser.push_requests` runs that look in-process where the agents run
+  as the runner's user and as one `sudo` call of the module where they
+  have a user of their own; it is the agents' user that reaches the
+  clone and the key's agent.
+- `adapters.push_requests_records`: a Codex start with a key writes the
+  trusted records (`git`, `push`, `scratch`) in `agents/<id>/git`,
+  clears the channel and writes the mark `v1` last; every other Codex
+  start empties the mark. `pushed_repository` takes Codex on GitLab
+  only; `pushkey.harness_excluded` no longer excludes Codex; the start
+  prompt is `CODEX_PUSH_PROMPT`.
+- `Supervisor._serve_pushes`, each tick after `_end_push_agents`: for a
+  placement whose start saved a channel (`Record.push_channel`, kept
+  across a runner restart), whose session lives on a local target this
+  tick read and whose key's agent is settled, it starts one daemon
+  thread (`_serve_push`) unless that placement's thread still runs; the
+  tick never waits for it, as the watch's diagnosis does not. A push of
+  up to 605 s holds up neither the tick nor other placements; the
+  placement's next request waits for its thread. Once the session is
+  gone and the agent ended, the channel is cleared and forgotten. The
+  log gets the exit code of each served request, never the branch, and
+  a failed look once per change.
+Rejected there: serving the request in the tick itself (a push of up to
+605 s would stop every other placement's tick); one shared worker for
+all placements (one long push would hold up the others' requests); the
+runner's records in `.git/maity` for the runner's run (the session can
+write them; the run reads only `agents/<id>/git`). Still open: the live
+probe on a runner host with a real Codex and a GitLab deploy key, before
+a key is offered in production; GitHub (part 3).
