@@ -144,6 +144,26 @@ def test_the_fields_are_checked(admin: flow.Human, now: Clock) -> None:
     assert gone.json()["error"]["code"] == "maintenance_running"
 
 
+def test_a_window_outside_the_years_1_to_9999_in_utc_is_out_of_range(
+    admin: flow.Human, now: Clock
+) -> None:
+    """Only the range is checked here (§1.1): what the route took as text before, it still takes."""
+    for body, field in (
+        ({"from": rfc(FROM), "until": "9999-12-31T23:59:59-02:00"}, "until"),
+        ({"from": "0001-01-01T00:00:00+02:00", "until": rfc(UNTIL)}, "from"),
+    ):
+        refused = admin.client.put(
+            "/api/v1/admin/maintenance",
+            json={**body, "text": "DB"},
+            headers={"X-CSRF-Token": admin.csrf},
+        )
+        assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+            400,
+            {field: "out_of_range"},
+        )
+    assert admin.get("/maintenance").json() == {"window": None}
+
+
 def test_a_window_that_does_not_run_yet_starts_at_most_five_minutes_ago(
     admin: flow.Human, now: Clock
 ) -> None:
@@ -241,6 +261,17 @@ def test_ending_early_ends_the_window_now(admin: flow.Human, now: Clock) -> None
     latest = admin.get("/admin/maintenance/changes").json()["items"][0]
     assert latest["action"] == "ended"
     assert latest["window"]["until"] == rfc(FROM + timedelta(minutes=5))
+
+
+def test_the_view_the_broadcast_and_a_change_share_the_window_s_fields() -> None:
+    """`{from, until, text}` in that order, the times as RFC 3339 in UTC: the part the
+    window's view, its broadcast and the admin's change list have in common."""
+    found = maintenance.window_fields(FROM, UNTIL, "DB")
+    assert list(found.items()) == [
+        ("from", "2026-11-02T13:00:00Z"),
+        ("until", "2026-11-02T13:30:00Z"),
+        ("text", "DB"),
+    ]
 
 
 def test_the_changes_are_paged(admin: flow.Human, now: Clock) -> None:

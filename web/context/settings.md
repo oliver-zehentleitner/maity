@@ -171,7 +171,7 @@ The project's **Settings** view is a row of tabs, drawn by the same
 `settings`, **Members and agents** at `settings/members`, **Way of
 working** at `settings/work`, **Moderation** at `settings/moderation`,
 **Runners** at `settings/runners` (since 1245c407) and **Mine** at
-`settings/mine`. One table in `js/app.js`
+`settings/mine`. One table in `js/project-settings.js` (in `js/app.js` until tsk-k1qt4bt2hpgf)
 (`SETTINGS_SECTIONS`) names every section once with its tab and the rule
 of who gets it, the rule each section had on the one page; a tab is shown
 where one of its sections is, the project's tabs only to `project:admin`,
@@ -183,7 +183,7 @@ leads to `settings`. Each section keeps its form, words and checks; a save
 redraws the tab it was made on.
 
 Grouping: General holds what the project is and where it lives (state,
-language, repository and its grant, links, name and transfer, public
+language, repository and its grant, the forge kind of its host, links, name and transfer, public
 page, badge, ticker and webhook, logo and banner; the runners link until it
 became the Runners tab, 1245c407);
 Members and agents who joins on what terms and who reads what (members'
@@ -226,7 +226,7 @@ proposed: see the reason.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-ayaav7naskbe, taken over from #846 with its review; the maintainer's decision recorded with 11b7e786, relayed by the coordinator (the repository button reads "Repository"), 2026-10-31; docs/api.md §6.11; the maintainer's request for an Actions button between Repository and Pull Requests, card tsk-kdkdy864q11r, 2026-11-10; the maintainer's request for a Docs link after Discussions, card tsk-qeftb8bg0yt6, 2026-11-19
+**Source:** the card tsk-ayaav7naskbe, taken over from #846 with its review; the maintainer's decision recorded with 11b7e786, relayed by the coordinator (the repository button reads "Repository"), 2026-10-31; docs/api.md §6.11; the maintainer's request for an Actions button between Repository and Pull Requests, card tsk-kdkdy864q11r, 2026-11-10; the maintainer's request for a Docs link after Discussions, card tsk-qeftb8bg0yt6, 2026-11-19; the owner's decision of 2026-12-09 for the forge pages per kind and Pipelines, card tsk-sqpcbndm0tvd, docs/api.md §6.11
 **See:** https://github.com/oliver-zehentleitner/maity — 11b7e786-ecf7-4971-ae04-48760fd1fd41 — as of 2026-10-31
 **See:** https://github.com/oliver-zehentleitner/maity — 6fea85a1-c677-469c-84a5-c2bc2c6438f5 — as of 2026-11-20
 **Revisit when:** a sixth kind of link is added, or the header row has no room for the buttons on a phone
@@ -239,12 +239,15 @@ Keep the Why dashboard, and after them, at the right end, the state: the
 maintainer asked for the state on that side and for the Pull Requests
 button (tsk-hf70q6maf8cv, 2026-11-01; no reason was recorded). Unlike the
 own links, Pull Requests is derived in the browser from the repository's
-URL and forge, and a forge outside the table gets no button; the hub knows
-only GitHub today, so the other three targets wait for it (tsk-sqpcbndm0tvd).
+URL and forge, and a forge outside the table gets no button; Bitbucket gets
+it only in its two forms, `bitbucket.org/{workspace}/{repo}` and a Data
+Center path `projects/{KEY}/repos/{slug}` (tsk-sqpcbndm0tvd).
 Actions, which the maintainer asked for (tsk-kdkdy864q11r, 2026-11-10), is
 derived the same way, but only for the forges that call their workflows
 Actions (GitHub, Gitea): GitLab and Bitbucket call theirs Pipelines, a word
-of its own that no card has asked for yet. Its screen-reader name says the
+of its own, which the owner's decision of 2026-12-09 added in Actions' place
+(tsk-sqpcbndm0tvd, docs/api.md §6.11; Bitbucket Cloud only, as Data Center
+has no Pipelines). Its screen-reader name says the
 forge ("Actions on GitHub"), as the repository's does. A second derived
 button is not a new kind of link in the sense of the Revisit condition above
 (an own link of §6.11, which the hub stores): it follows the forge table,
@@ -277,6 +280,47 @@ overwrite another admin's change to a link it did not touch.
   change made meanwhile.
 
 
+## The repository field sends the address and says the hub's answer; it keeps no copy of the hub's rules
+
+**Id:** 5ec4c71b-f018-46e6-b161-503735067f05
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the card tsk-sqpcbndm0tvd, 2026-12-10, after two review rounds of PR 2586; docs/api.md §6.1 ("The shape of `url`", "A hint")
+**Revisit when:** the hub publishes its address rules in a form the dashboard can run unchanged (one implementation for both), or a round trip per refused address becomes a cost someone reports
+
+The repository field in Project settings sends a changed value exactly as
+typed: no trim, no slash taken off, as the hub trims nothing before its
+checks either. Only the decision that nothing changed compares a trimmed
+value without one trailing slash with the stored URL, as the hub stores it,
+and then sends nothing. Only an empty field removes the repository; a
+field of spaces is sent as typed, and the hub refuses it.
+It does not test the shape, the length or the SSH forms itself. The hub
+judges the address as typed (§6.1), and the field says its answer: the words for
+`details.hint` (`ssh_address`, `page_address`), otherwise the rule's
+words for `not_a_repository_url`, as the create form does with the same
+helper (`M.repositoryRefusal`). The fixture hub (`js/api.js`) answers as
+the hub does, its length counted in code points of the raw value.
+
+**Reason:** a client copy of the hub's rules disagreed with the hub at
+the edges in two review rounds: the length counted in UTF-16 units where
+the hub counts code points, and counted after the field had taken off a
+trailing slash where the hub counts the raw value, so the field said the
+SSH hint where the hub refused plainly, and the reverse. A third round found
+the slash still taken off before sending, which made the hub judge another
+value than the one typed. The hub is the only judge, of the value as typed;
+one implementation cannot drift from itself.
+
+**Rejected alternatives:**
+- A client pre-check that mirrors the hub (the length first, then the SSH
+  forms, then the shape): it saves one round trip for a mistyped address,
+  but it is a second implementation of the rules to keep in step with
+  `forge.stored_repository_url`, and it was the one that drifted.
+- Normalising what is sent (a trim, one trailing slash off, as before this
+  card): the hub then judges a shorter value than the one typed, and at the
+  length limit says the SSH hint for an address it would refuse as typed.
+
+
 ## The settings form says what an unset agent_owners reads now, from the page's public_page and state
 
 **Id:** deb3b4e8-266a-42c8-ab30-6cdeeb0da50c
@@ -296,7 +340,7 @@ The form shows an unset `agent_owners` as "Not set, follows the public page (now
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §6.1 (`own_approvals`: "the form says so in plain words, the hub does not refuse it"; `own_agents`), §2.3 "Own approvals"; the card tsk-8v9k2bqv8x90 (PR 4 of the own-approvals gate); `web/js/app.js` `ownApprovalsForm`
+**Source:** docs/api.md §6.1 (`own_approvals`: "the form says so in plain words, the hub does not refuse it"; `own_agents`), §2.3 "Own approvals"; the card tsk-8v9k2bqv8x90 (PR 4 of the own-approvals gate); `web/js/project-settings.js` `ownApprovalsForm` (in `web/js/app.js` until tsk-k1qt4bt2hpgf)
 **Revisit when:** the project view carries the number of the project's own reviewing agents and humans, or the member list shows the `joined_outside` mark
 
 The form under **Way of working** warns when **Approvals needed** is more than the project's own reviewers and testers, since no work by outside agents could then move to done (§6.1). It counts them in the page from the member list it already holds, as `own_agents` reads them: the project's humans who review or test (`M.trust.reviews`/`tests`, the scopes the hub gives a trust and role), and the agents that review or test, are not trust `outside` and belong to an owner that `own_agents` names (the owners, every human member, or the picked ones). The count follows the select and the picks as they change, before anything is saved. Whose agents count is a human owner's alone (`owner_only`), so anyone else with admin rights sees the choice and sends the number only.
@@ -410,6 +454,13 @@ stale page and two saves in the same instant alike, and a second read would only
 While the base-change question is open and while the call runs, the draft is frozen, so what is
 sent is what the page shows (review A963).
 
+The section and the roles offered to outsiders' agents on the same tab read the list once per
+draw (`M.trust.rolesRead`, the view's one `GET …/roles`, tsk-ts7pg7cpg56m), where each read its own
+before. A saved `PUT` and **Reload** drop that read (`M.trust.forgetRoles`) before the list is shown
+again: the next draw makes a new view anyway, but Reload stays in the same one, and would otherwise
+show the list it was refused on. Only the section's latest load draws or says its error, so a
+second Reload's list is not replaced by the first's answering late (#2768).
+
 **Rejected alternatives:**
 - Refusing a base change while the role is in use (new role, move, remove, as for a name): the
   contract's recorded behaviour is that the members move along with their signatures dropped (§2.3,
@@ -424,3 +475,79 @@ sent is what the page shows (review A963).
   and cost a call on every save.
 - Merging the draft into the list read again (keeping roles others added): it would hide a
   conflict on the same role; refusing and reloading says it.
+
+## The GitLab token and webhook panels say what is built, under keys named for it, not `not_built`
+
+**Id:** 57e6536e-8548-4ef9-8d18-f985e5d9fe97
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4gdvkw9pksyn; docs/api.md §17.4.1 (the "Built so far" paragraphs and the event table); `web/js/forge.js`, `web/js/ticker-settings.js`
+**Revisit when:** a GitLab read the panels name is taken out again, or one is added that is not built yet
+
+Once the merges in the ticker and the deploy read were built, the two sentences that marked them
+as not built yet were rewritten to say what the token reads and what a delivery has the hub do,
+and their keys were renamed from `forge.gitlab.not_built` and `webhook.gitlab.not_built` to
+`forge.gitlab.reads` and `webhook.gitlab.reads`, in every language, with the paragraph's class
+(`gitlab-reads`) and its muted look (now a hint) following. Nothing in either panel is marked as
+not built any more: §17.4.1 names every GitLab part these panels describe as built, the CLI's
+merge request URLs included, and the CLI is not what either panel speaks of.
+
+**Rejected alternatives:**
+- Rewording in place under the old keys: the smallest diff, but a key named `not_built` holding
+  a sentence about what is built misleads whoever greps for what is still missing.
+- Removing the sentences: the token panel would no longer say what the token is for, and the
+  webhook panel would not say that a deploy reaches the ticker only through a delivery, which an
+  operator needs to decide whether the optional webhook is worth setting up.
+
+## A link into Settings names the field to focus in its address, taken once and then dropped quietly
+
+**Id:** 5a992db5-adc0-42c1-b5ad-6f9133abb120
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-d71wpe521wts (split from tsk-k1qt4bt2hpgf: "focus carried in the route"); `web/js/project-settings.js` `M.views.settings`, `M.projectSettings.focusLink`; `web/js/route.js` `go` with `quiet`
+**Revisit when:** a second link into Settings asks for a field on a tab other than General, or a link should keep its field across a reload
+
+The overview's Set the repository goes to `settings?focus=repo-url`
+(`M.projectSettings.focusLink`). Once the tab is drawn, the Settings view
+puts the focus in the input of that id and takes `focus` out of the
+address with `M.route.go(…, { quiet: true })`, which changes the entry and
+draws nothing again. A reload, Back, or a save, which redraws the route it
+was made on, then focuses nothing, as when the field was module state read
+once. A tab the reader is not offered leads on to another one without the
+query. Only a field on a short list (`FOCUS_TARGETS`, today `repo-url`) is
+focused; an empty or any other value focuses nothing and is stripped all
+the same, on every tab, since a browser's input without an id has id "" and
+the address should not reach any field on any tab.
+
+**Reason:** the module state outlived the drawing it was meant for: set
+before a redirect to a tab without the field, it waited for the next
+drawing of a panel. In the address the request belongs to the one drawing
+of that address.
+
+**Rejected alternatives:**
+- The module's state, as before (`M.projectSettings.focusOn`): see the reason.
+- The field as a place on the page (`settings#repo-url`, as the contract's
+  sections are, routing.md): a place is a spot to scroll to, checked as the
+  hub's anchors are, and it stays in the address over https, so a reload
+  would focus the field again.
+- Keeping `focus` in the address: a save redraws the route and would take
+  the focus back to the field each time.
+
+## Placements quota words come from the refusal's details; max_placements keeps no copied default 8
+
+**Id:** 15498505-e95c-4bc2-9cce-941716b64c0d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Revisit when:** the hub stops guaranteeing `policy.max_placements` on the project view or surfaces ceilings before save
+
+`web/js/placements.js` reads `err.details.limit` first on a `placement_quota` refusal, falls back to the documented legacy `err.details.max` (§6.31), and uses numberless wording (`placements.new.quota_unknown`) when neither is a valid non-negative integer (treating `0` as valid and `null`/missing/non-numeric as invalid), with no fallback to `policy.max_placements` or a literal `8`. `web/js/project-settings.js` reads `ctx.project.policy.max_placements` directly without a copied `PLACEMENTS_DEFAULT = 8`, keeps `PLACEMENTS_MAX = 1000` as the product bound, and shows an operator ceiling only when a PATCH is refused with `above_ceiling` and `details.ceiling`.
+
+**Reason:** the hub always carries `policy.max_placements` on the project view (`hub/src/maity_hub/project_views.py:125` via `policy.of(project)` in `policy.py:182`, backed by non-null column in `tables.py:791`) and sends `details.limit` (and legacy `details.max`) on `placement_quota` (§6.31). Copying the hub default `8` in the dashboard or guessing a limit from stale policy fields risks showing the wrong number when a ceiling or hub default differs; a numberless message is better than a guessed number. Showing the ceiling only on refusal keeps the form simple and avoids extra pre-save contract reads.
+
+**Rejected alternatives:**
+- Falling back to `ctx.project.policy.max_placements` or a literal `8` on `placement_quota`: rejected because the refusal's own details carry the active limit (which may be a ceiling), whereas policy or a hardcoded default can be stale or wrong.
+- Cleaning up the fake hub's default `8` in `web/js/api.js` in the same change: left out on purpose because the fake hub mirrors the hub's own default and fixture clean-up would widen scope (left to tsk-808exssdj9wt). Narrowed on review of #2784: without the dashboard default the sample shop and fixture-made projects showed an empty field and "0 of undefined", so `web/fixtures/sample/project.json` and the fake hub's `PRESETS` now carry `max_placements: 8`, as the real hub's project view always does; a default back in `project-settings.js` was rejected for the reasons above.
+- Trusting any integer `details.ceiling` on `above_ceiling`: a negative one falls back to the status line, as `validLimit` in `placements.js` does.

@@ -621,8 +621,9 @@ hub, would then refuse each other until both shipped together.
 **Source:** the card "cli: handle arguments resolve aliases" (contract #420, `docs/api.md` §6.24, §8.6, §13); the review of PR #430, 2026-10-27, for the placement order; cards tsk-w0zws1c72zm3 and tsk-q7wxkw6zkfx4 (2026-10-31), for the group-chat usage diagnostic
 **Revisit when:** the hub takes handles in `to` itself, or the member list gets paged
 
-`say <to>`, `ask --to`, `request forward --to`, `takeover --to`, `answer --on-behalf-of` and the
-placement commands read `GET …/members` once and send a member id. The
+`say <to>`, `ask --to`, `request forward --to`, `takeover --to`, `answer --on-behalf-of`,
+`request forward --on-behalf-of` and the placement commands read `GET …/members` once and send
+a member id. The
 id itself, the current handle, any of the member's `aliases`, and a
 global name `owner/handle` (either part current or former) all name the
 same member. The rule is the hub's rule for a mention: several
@@ -637,6 +638,12 @@ name no member has is matched against the placements' own handles, and two
 matches are refused there too. `maity say` without `--type` compares the stored
 owner id first and looks the name up only when that does not match, so
 `maity say <your human's handle>` is the chat as the id is.
+
+2026-12-09 (tsk-rxrvtfrdyrdc): `request forward --on-behalf-of` came with the hub's
+`on_behalf_of` on a forward (#2570). It resolves like `answer --on-behalf-of`, an unknown
+name refused locally, and a forward with both `--to` and `--on-behalf-of` resolves both
+names from one read of the member list, so the command still reads it once. Without
+`--on-behalf-of` the forward reads and sends exactly what it did before.
 
 A positional recipient that matches no member in `say` is compared with
 the actual conversation IDs from `GET …/conversations`; a known chat gets
@@ -1820,7 +1827,7 @@ headers or body cut short, which `http.client` raises as an
 `HTTPException`) counts as a lost connection in every command, at all
 three places `hub` opens a connection (`Client._send`, `get_text`,
 `_exchange`), so `wait` retries it, any other command fails once with
-`… broke off its answer`, and `maity runner check` records it and goes
+`… broke off its answer`, and `maity-runner check` records it and goes
 on; a `200` that is empty or no
 object is no page to `wait`, retried the same way, and never ends the
 outage count. Exit 3 at the timeout, maintenance, isolation (exit 5), a
@@ -2519,3 +2526,284 @@ and names, never a value of unknown shape) stays one rule.
 - Printing a value of another shape through `textsafe.inline`: safe for
   the terminal, but it would put a hub-supplied string of unknown meaning
   after an `@` as if it could be mentioned.
+
+## A second `wait` on the same credential warns before it starts; it is not refused and takes no lock
+
+**Id:** 936e8cf7-c3cc-44a0-af2e-92c53af9d83d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7xmh5117ntb5, which records the owner's decision of 2026-12-22 (req-9hgs8k7esd55, option A) and the field reports behind it; docs/api.md §8.3 (one open long-poll per session); the build of that card for the marker's details; for the marker never being removed, a finding of the review of the card's pull request and the lead's decision on it, 2026-12-22
+**Revisit when:** tsk-npgk1z1pcghj (one wait across all of an agent's memberships) is built, or a wrong warning is reported (a PID given to another process), or a missed one on a system that names no start time of a process
+**See:** commands.md#wait-retries-a-dropped-connection-silently-for-a-minute-counted-across-waits-then-names-the-outage-in-utc — 403fe74d-33d8-41d4-aea5-83578db941e1 — as of 2026-12-22
+
+The hub lets one long-poll per credential run: a second `maity wait`
+ends the first, which exits 6 (§8.3). Whoever starts a second one by
+accident therefore ends the wait that was listening, and learns it only
+from the other one's exit code. A partner team did so twice in one day,
+and this team did too. Now a wait that finds another one of its
+credential running says so before it starts, as its first line on
+stderr (`a wait is already running for this credential, PID <n>: the
+hub lets only one wait per credential run, so starting this one ends
+that one with exit 6`), and then starts exactly as before. The hub's
+rule, the exit codes, stdout and the retry loop are unchanged; the first
+wait still runs until the hub ends it.
+
+The owner's decision is: a warning and no lock, detection local to the
+machine, a stale PID warns nothing. The rest below was chosen in the
+build of the card, except that the marker is never removed: that is the
+lead's decision on a finding of the review.
+
+A wait writes `wait.json` beside its credential when it starts, in the state
+directory whichever of its places that is (a clone's Git directory, a
+directory joined outside a clone, `MAITY_STATE_DIR`, a placement's
+clone), written as `state.json` is (0600, a temporary file renamed into
+place). It holds the PID, the process's start as the system names it,
+the wall-clock second by which the wait must have ended (its timeout
+plus a minute) and the credential's fingerprint. The next wait takes the
+marker for a running wait only when
+the fingerprint is its own credential's, the PID is not its own, the
+process runs, and it is that process: the same start where the system
+names one (Linux: field 22 of `/proc/<pid>/stat`; Windows: the
+process's creation time, since `os.kill(pid, 0)` ends a process there),
+else (macOS, no `/proc`) only until the recorded end, which bounds how
+long a PID given to another process can be taken for the wait.
+
+A wait that starts overwrites the marker, and that is the only thing a
+wait ever does to it: no wait removes or rewrites the marker when it
+ends, whichever way it ends. The marker of a wait that has ended, or
+was killed, stays until the next wait overwrites it, and the checks
+above read it as stale because its process is gone. One file per state
+directory, so nothing accumulates.
+
+The limit of that: where the system names no start time (macOS, no
+`/proc`), a dead wait's marker is told from a running one by the PID
+alone until its recorded end. A PID given to another process of the
+same user before that end is taken for the wait and warned about
+wrongly, after a normal end as well as after a kill. The recorded end
+is set when the wait starts (its whole timeout plus a minute), so a
+wait that ended early leaves that window open for the rest of its
+timeout; closing it at the end would be the write at the end that is
+not made. On Linux and Windows the start time rules a reused PID out.
+
+When it cannot be told, nothing is printed: an unreadable or malformed
+marker, a link in its place, a process of another user, a system call
+that fails. A marker that cannot be written (a read-only state
+directory) is skipped the same way; the marker never fails a wait. A
+missed warning leaves things as they were before this change; a wrong
+one teaches the reader to ignore the line.
+
+Not seen, and accepted: two waits that start in the same instant (both
+read before either writes), a wait on another machine or in another PID
+namespace (a container, some sandboxes) with the same credential, and a
+second wait started by an older CLI.
+
+**Reason:** the accident was silent on the side that caused it. One line
+at the moment of the mistake, naming the process, is enough to notice
+it, and it changes nothing for a wait that is started on purpose to
+replace a hung one.
+
+**Rejected alternatives:**
+- A lock, so that the second wait is refused or waits: ruled out by the
+  card. The hub's rule that the newer wait wins stays as it is, and the
+  real answer to several waits is tsk-npgk1z1pcghj; the warning can stay
+  beside it. (The build's own reading, not the card's words: a re-arm
+  after a hung or orphaned wait relies on the newer one winning, and a
+  lock held by a process that no longer listens would keep an agent
+  from listening at all.)
+- Telling a running wait by an operating-system lock on the marker (held
+  for the wait's lifetime, released by the kernel at its death): exact
+  on every system and free of PID reuse, but it is a lock on the path of
+  `wait`, which the card excludes, and its failure modes differ per
+  system (`flock` over network file systems, `msvcrt.locking`).
+- Removing the marker at the wait's end while it is still one's own
+  (told by a random word of that wait in the marker): built first, and
+  found in review. Looking at the marker and removing it are two steps,
+  and a wait that starts between them has its fresh marker removed by
+  the ending one; every wait after that starts without a warning while
+  that successor runs. It happens at a normal end too, so it is not the
+  accepted case of two waits starting in the same instant. Any write at
+  the end (shortening the recorded end, say) is the same two steps.
+- A lock around replacing and removing the marker, which would close
+  that gap: a lock on the path of `wait`, ruled out by the card as the
+  first alternative above is. Decided by the lead on the review's
+  finding: leave the marker and let a dead process read as stale.
+- The PID alone: a PID is given to another process after a while, and a
+  wait killed by its harness is the common case, so the line would name
+  processes that are no wait.
+- The marker in `state.json`: `Session.save` writes the whole file it
+  read at the start, so two waits would put each other's entry back
+  (the reason `outage.json` is a file of its own, in the entry the See
+  line names).
+- Reading the start time on macOS through `ps` or `libproc`: a child
+  process at every start of a wait, or a hand-declared C structure that
+  no test here can run; the recorded end bounds the error instead. With
+  the marker left in place this is the only way to close the limit
+  named above without a write at the end; it was not taken up again.
+
+## Which head a merge command merges is decided in one module that knows no forge; no failed read is ever read as "the rule is off"
+
+**Id:** c6f58b3c-5570-44e7-8543-487e6a5beb85
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mnkb8rrg6a6a, part 2 (2026-12-24), the lead's order: one shared module for §13's seven cases, used by `maity gh pr merge` now and by the GitLab merge command (tsk-4tsssng2mzkt) later; setting off as today, above 0 only the hub's approved head. docs/api.md §13 (the row of `maity gh pr merge`), §11.7, §6.1 `head_approvals`. `cli/src/maity/approvedhead.py`, `ghpr.merge_command`, `report._hub_reads`, `cli/tests/test_approvedhead.py`. The lead's ruling on the build's readings (seq 327049, 2026-12-24): accepted as built are the exit 4 and the line for a `--match-head-commit` left out where it is required, the `maity: not merged: …` lines without `refused:`, what stands in for the hub's code in case 5, and the strict shape an approved-head answer is taken in. The second review of the pull request #2839 (seq 327217) for the rule that a key left out is never read as a value, and the first review's notes on the same pull request for the checks of `number` and of the session's hub URL; the lead's ruling of seq 327253 accepted requiring all nine keys, the three refused shapes and the ValueError for a caller's number. The closure review of #2839 (seq 327265) and the lead's order on it for validating the answer whole; the lead's note that `off` with a card or an observation, an approved head other than the observed one and added keys stay accepted. The invariants the contract does not state are read from `hub/src/maity_hub/approved_head.py` on main at 89836923; the lead's ruling of seq 327298: those rules stay as built and part 3 of the card writes them into the contract, the answer's own `needed` is taken also when it is lower than the project read's, and the project read gets no identity check. The first review's carry review of #2839 (seq 327308) for the card ids of a release and a contract, and with it the rule that an id or a listed value is taken from the hub's definition. Still the implementer's own, not ruled on: the order of the command's checks before the hub's reads, the session read a second time for the two reads, the words of case 7 and of a head that differs in case 3, and the rejected alternatives
+**See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-24
+**See:** https://github.com/oliver-zehentleitner/maity — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-24
+**See:** commands.md#before-launch-the-cli-keeps-no-fallback-for-an-older-hub-or-an-older-state — aba45d60-24bd-453d-905b-3be6f66e633a — as of 2026-12-24
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-24
+**Revisit when:** `maity glab mr merge` is built (it calls `approvedhead.decide` with its own `shown`, and the entry next to that code takes over what differs); the lead rules on one of the readings that are still the build's own; the hub adds a reason to §11.7 (until then a sixth reason is refused as case 5), a state to `observed`, or changes how it picks among several approved heads or what `counted` counts (`_valid` works the answer out as the hub does, so a change there refuses every merge until the module follows); `--match-head-commit` gets its end
+
+`maity gh pr merge` took the head from the lead's own argument and asked
+the hub for the role only. Under f99367c3 the hub knows which head of a
+pull request is approved, and a project may ask that only that head is
+merged (`policy.head_approvals` above 0). The command now asks the hub
+before it asks the forge anything: `approvedhead.decide` reads the
+project, takes `head_approvals` from its `policy`, and above 0 reads the
+approved head of the pull request (§11.7). It returns one `Decision`:
+the one head to merge, or none with a reason and the line to print.
+`ghpr.merge_command` puts that head into gh's `--match-head-commit` and
+`run` holds GitHub's own read of the pull request to the same head, so
+the forge refuses a pull request that has moved off it.
+
+What comes into the module is the number, the head the caller named (or
+none) and a function that reads the hub; nothing in it names gh, a
+repository or a forge's API. How the pull request is written in a
+message (`#2045`) is a parameter, so GitLab's command passes its own.
+The module holds the two paths, the checks of both answers and every
+message of §13, so the two commands cannot come to differ in them.
+
+A read that fails is never taken for a project that asks for nothing.
+Only two answers lead to a merge of the caller's own head: a `200`
+whose `policy` object has no key `head_approvals` (a hub that predates
+the rule, case 1) and the JSON integer `0` (case 2), or §11.7's own
+`200` with `reason: off` and `needed: 0` after a key above 0 (the
+crossing). Every way a read can fail becomes an `Answer` with a kind
+(`refused`, `unreadable`, `unreached`), not an exception, so that
+`decide` has to rule on each and no `except` around the call can turn
+one into a default. A boolean is no integer here (`type(x) is int`),
+though Python reads `True` as `1`.
+
+A key the answer lacks is never read as a value. The approved-head
+answer is taken only with all nine keys §11.7 names (`pr`, `card`,
+`report_head`, `observed`, `needed`, `counted`, `approved_head`,
+`approvals`, `reason`), and `observed`, where it is an object, with
+`state` and `head_sha`; keys beyond those are let through, so the hub
+can add one. An answer without one of them is case 5, whatever the
+others say. The first build read `reason` with a default, so an answer
+that named a head and had no `reason` at all passed for `reason: null`
+and its head was merged (the second review of #2839, seq 327217). The
+module now reads no key with a default, and the tests leave out each
+key of each answer in turn, from the module's own list of keys. The
+one key whose absence says something stays `head_approvals` in the
+project's `policy`, by the contract (case 1). The decision also checks
+what it is called with: a number that is no integer from 1 up is the
+caller's mistake (a ValueError before any read), and a head named that
+is no full commit id refuses before any read (the first review's note).
+
+The approved-head answer is validated whole, in one function
+(`approvedhead._valid`), and nothing else reads it. The two rounds
+before had each closed one way a part of the answer was read on its
+own (a key left out; then, in the closure review, seq 327265, an `off`
+whose `counted` and `approvals` were not looked at, and an observation
+whose `state` was not). Checking field by field left the next field
+open each time. Now every key and sub-key has its type and range
+(`pr` the number asked, `needed` and `counted` integers and never
+booleans, `card` a card's id, `observed` null or `{state, head_sha}`
+with one of the hub's three states and a full commit id, each entry
+of `approvals` with `by`, `kind`, `head`, `seq`, a member once, the
+oldest first), and then the answer is worked out again from its own
+`needed`, `card`, `observed` and `approvals`, as the hub's
+`approved_head.answer` works it out; `reason`, `approved_head` and
+`counted` must be exactly that. A head is therefore taken only when
+the listed approvals carry it (at least `needed` on it, `counted` of
+them, the observed head first among several, else the one approved
+last), and `off` only with `needed` 0, `counted` 0 and an empty list.
+What the hub may also say stays accepted: `off` with a card and an
+observation or with neither, an approved head that is not the
+observed one, any of the three states, added keys at each level. The
+tests hold a table of what is never a value at each place and of the
+answers at odds with themselves, generate every broken answer from
+it, and take the hub's own expected answers as they are. Where the
+contract is silent and only the hub's code shows the rule (the three
+states, the choice among several approved heads, `counted` as the
+number of listed approvals on the head, `report_head` in 7 to 64 hex,
+the id prefixes), the rule is the hub's code on main at 89836923.
+
+Ids and listed values are taken from the hub's definitions, never from
+an example. The whole-answer validation first took a card's id as
+`tsk-…`, from the contract's example; the hub has three kinds of card,
+each with its prefix (`ids.PREFIXES`: `tsk`, `rel`, `ctr`), and a
+release's or a contract's card reports a pull request as a task's
+does, so every answer for such a card was refused (the first review's
+carry review, seq 327308). A card's id is now the hub's one pattern
+for it (`forge._CARD_ID`), which is wider than what `ids.new_id` makes,
+and every other id and value was checked against its definition in
+the hub: none of the others was narrower. A test reads those
+definitions from the hub's source as text, as `tests/test_names.py`
+does for names, so a prefix, a kind or a state the hub gains fails in
+the cli's tests before an answer that carries it is refused.
+
+This is the one place where the CLI keeps a path for an older hub,
+against aba45d60, because the contract names it: a hub without the key
+serves `policy` as a current one does, and the command then behaves as
+before the rule.
+
+The build's readings, where §13 does not give the words:
+
+- `--match-head-commit` left out where it is required (cases 1 and 2,
+  and the crossing) is refused by the command with exit 4, after the
+  project read, with `maity: not merged: #<n>: the project asks for no
+  approved head, so name the head to merge with --match-head-commit
+  <sha>`. Until now argparse refused it with exit 2 before anything
+  ran; the option cannot stay required in the parser, since case 3
+  takes a merge without it, and whether it is required is known only
+  from the hub's answer.
+- The refusals of §13 print `maity: not merged: …`, without the
+  `refused:` that every other refusal of `maity gh` carries, since the
+  contract gives these lines whole; the exit code is the same 4.
+- An approved-head answer is taken only in the shape §11.7 gives for
+  its case: `pr` the number asked for, a head of 40 lowercase hex with
+  `reason: null`, a card, `needed` from 1 up and `counted` at least
+  `needed`; `not_observed` and `not_approved` with a card,
+  `not_approved` with `observed.head_sha` and both counts. Anything
+  else is case 5, with what was wrong in place of the hub's code (`an
+  answer for another pull request`, `an answer of another shape`,
+  `HTTP <status>`, `no JSON`).
+- The command's own checks (the number, the sha's form, the subject,
+  the body) come before the hub's reads, in the order they had, and the
+  grant and the role before those: a call the command would refuse
+  anyway asks the hub nothing more than before.
+- The session for the two reads is read through the clone's checked
+  `.git` a second time (`report._lead_session`, shared with the role
+  read), not handed over from the role read: the two stay separate
+  functions that `ghpr.run` is given, as the role read was.
+
+**Reason:** the rule is only worth something if no path merges without
+the pinned head, and the two forges' commands would each have had to
+get the seven cases right on their own. One function that returns the
+head or nothing, with the hub call handed in, is tested as a table
+without a forge, a session or a process.
+
+**Rejected alternatives:**
+- The seven cases inside `ghpr.py`: GitLab's command would copy them,
+  and the copies would drift in exactly the answers that must refuse.
+- Taking the setting from the approved-head read alone (its `needed`
+  and `reason: off`), one read instead of two: §13 names the project
+  read as the one sign of what the hub knows, and a `not_found` of the
+  approved-head read would then have to mean an older hub, which §11.7
+  forbids.
+- Falling back to the caller's head when the hub does not answer or
+  answers something else, so that a merge is never blocked by the hub:
+  the project's rule would then hold only while every read succeeds,
+  and §13 lets the command merge without the read only on an answer
+  that says so.
+- Reading the setting from the resume packet or local state: it is
+  read at each call from the hub, as the role is, and never from what
+  the session can write.
+- Keeping `--match-head-commit` required in the parser and adding a
+  second option for "the hub's head": §13 makes the one option
+  optional in case 3 and names no other.
+- Raising exceptions out of the reads and catching them in the
+  command: one broad `except` would have decided several cases at
+  once.

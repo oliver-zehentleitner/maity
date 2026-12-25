@@ -5,28 +5,26 @@ The operator registers one App and sets five values in the environment, all or n
 The private key and the client secret come from a Secret: never logged, never in a
 `repr`, never in an answer. The App's token (a JWT signed with the key) and the
 installation tokens live in memory only. An installation token is kept until five
-minutes before it expires, then minted again. Requests go through the forge's opener,
-which follows no redirect (§11.4).
+minutes before it expires, then minted again. Requests go through the forge's one
+transport (`forge.request`), which follows no redirect and counts every call of the API
+against its source's budget (§11.4): an installation or user token's own, the App's own
+for its JWT (`GitHubApp.source`).
 """
 
 from __future__ import annotations
 
-import http.client
 import json
 import re
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from maity_hub import b64url, forge
+from maity_hub import b64url, clock, forge
 
 SETTINGS = (
     "MAITY_FORGE_GITHUB_APP_ID",
@@ -80,6 +78,21 @@ class GitHubApp:
         signature = key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
         return signing_input.decode() + "." + b64url.encode(signature)
 
+    @property
+    def source(self) -> str:
+        """The budget of the App's own calls with its JWT (§11.4): one per App, as the forge
+        keeps one limit per App for them. A JWT is signed anew for every call, so its digest
+        would name a new budget each time; this one is the digest of the App's id under a
+        prefix (`forge.app_source_of`) that no `source_of` of any credential has. It is not the
+        budget of any installation token, so a spent JWT budget holds no probe read."""
+        return forge.app_source_of(self.app_id)
+
+    @staticmethod
+    def user(token: str) -> Any | None:
+        """`GET /user` with a user's token (an OAuth user token, an owner's fine-grained
+        token), against that token's own budget (`forge.source_of`); None for a `404`."""
+        return _call("/user", token, forge.source_of(token))
+
     # --- the App's reads (with its JWT) --------------------------------------------------
 
     def installation(self, installation_id: int) -> dict[str, Any] | None:
@@ -88,7 +101,7 @@ class GitHubApp:
         numeric `id` and `account.id`, or without a non-empty `account.login` and
         `account.type`, is no answer (`ForgeUnavailableError`): the account check and the
         owner check compare these, and a missing one must never read as a match or a "no"."""
-        found = _call(f"/app/installations/{installation_id}", f"Bearer {self.jwt()}")
+        found = _call(f"/app/installations/{installation_id}", self.jwt(), self.source)
         if found is None:
             return None
         account = found.get("account") if isinstance(found, dict) else None
@@ -110,7 +123,7 @@ class GitHubApp:
     def installation_of(self, repository: str) -> int | None:
         """The App's installation that includes `owner/name`, or None (§11.4: the only
         one ever tried for that repository)."""
-        found = _call(f"/repos/{repository}/installation", f"Bearer {self.jwt()}")
+        found = _call(f"/repos/{repository}/installation", self.jwt(), self.source)
         if found is None:
             return None
         if not isinstance(found, dict) or not is_id(found.get("id")):
@@ -133,17 +146,21 @@ class GitHubApp:
         body = urllib.parse.urlencode(
             {"client_id": self.client_id, "client_secret": self.client_secret, "code": code}
         ).encode()
-        request = urllib.request.Request(
-            f"https://{OAUTH_HOST}/login/oauth/access_token", data=body
+        answer = forge.request(
+            "/login/oauth/access_token",
+            host=OAUTH_HOST,
+            authorization=None,
+            # No read of the API, but a call of the App's client all the same: a budget of
+            # its own, which a refusal naming a wait holds as any other source's.
+            source=forge.oauth_source_of(self.client_id),
+            data=body,
+            accept="application/json",
         )
-        request.add_header("Accept", "application/json")
-        request.add_header("User-Agent", "maity-hub")
-        answer = _open(request)
         token = answer.get("access_token") if isinstance(answer, dict) else None
         if not isinstance(token, str) or not token:
             raise forge.ForgeUnavailableError("the forge exchanged no user token")
         try:
-            user = _call("/user", f"Bearer {token}")
+            user = GitHubApp.user(token)
             if not isinstance(user, dict) or not is_id(user.get("id")):
                 raise forge.ForgeUnavailableError("the forge answered no user")
             if not is_name(user.get("login")):
@@ -151,7 +168,7 @@ class GitHubApp:
             found: dict[str, Any] = {"id": user["id"], "login": user["login"]}
             if organisation is not None:
                 path = f"/user/memberships/orgs/{urllib.parse.quote(organisation, safe='')}"
-                found["membership"] = membership_of(_call(path, f"Bearer {token}"))
+                found["membership"] = membership_of(_call(path, token, forge.source_of(token)))
         finally:
             del token
         return found
@@ -160,7 +177,9 @@ class GitHubApp:
 
     def user_login(self, installation_token: str, user_id: int) -> str | None:
         """The forge user's current login by their id (`GET /user/{id}`), None for a `404`."""
-        found = _call(f"/user/{int(user_id)}", f"Bearer {installation_token}")
+        found = _call(
+            f"/user/{int(user_id)}", installation_token, forge.source_of(installation_token)
+        )
         if found is None:
             return None
         if not isinstance(found, dict) or not is_name(found.get("login")):
@@ -177,7 +196,11 @@ class GitHubApp:
         org = urllib.parse.quote(organisation, safe="")
         user = urllib.parse.quote(username, safe="")
         return membership_of(
-            _call(f"/orgs/{org}/memberships/{user}", f"Bearer {installation_token}")
+            _call(
+                f"/orgs/{org}/memberships/{user}",
+                installation_token,
+                forge.source_of(installation_token),
+            )
         )
 
     # --- installation tokens (memory only) -----------------------------------------------
@@ -188,38 +211,49 @@ class GitHubApp:
         removed is `InstallationGoneError`. `keep=False` mints one that is neither taken from
         nor put into the held tokens: the owner check of a link that serves nothing uses it for
         its own reads alone (§11.4)."""
-        if keep:
-            with _tokens_lock:
-                held = _tokens.get((self.app_id, installation_id))
-                if held is not None and held[1] - time.time() > TOKEN_MARGIN:
-                    return held[0]
+        key = (self.app_id, installation_id)
+        with _tokens_lock:
+            held = _tokens.get(key) if keep else None
+            if held is not None and held[1] - time.time() > TOKEN_MARGIN:
+                return held[0]
+            refused = _refused.get(key)
+            # What a forget during the mint (a relink, a status change) leaves to be kept: the
+            # answer of a mint asked before it is not.
+            generation = _generation(key)
+        if refused is not None and time.monotonic() < refused[0]:
+            raise _replayed(refused[1], refused[2])  # nothing is sent
         try:
             minted = _call(
                 f"/app/installations/{installation_id}/access_tokens",
-                f"Bearer {self.jwt()}",
+                self.jwt(),
+                self.source,
                 post=True,
             )
         except forge.ForgeUnavailableError as error:
             if error.status == 403 and not error.rate_limited:
+                _refuse(key, generation, "suspended", 403)
                 raise InstallationGoneError("suspended") from None
+            if error.status is not None and not error.rate_limited:
+                _refuse(key, generation, None, error.status)  # a refusal the forge answered
             raise
         if minted is None:
+            _refuse(key, generation, "removed", 404)
             raise InstallationGoneError("removed")
         token = minted.get("token") if isinstance(minted, dict) else None
         expires = _expiry(minted.get("expires_at")) if isinstance(minted, dict) else None
         if not isinstance(token, str) or expires is None:
             raise forge.ForgeUnavailableError("the forge minted no installation token")
-        if keep:
-            with _tokens_lock:
-                _tokens[(self.app_id, installation_id)] = (token, expires)
+        with _tokens_lock:
+            if _generation(key) == generation:
+                _refused.pop(key, None)  # a lapsed refusal: the forge mints again
+                if keep:
+                    _tokens[key] = (token, expires)
         return token
 
     def repositories(self, installation_id: int, limit: int = 100) -> list[str]:
         """At most `limit` full names the installation covers, read with its token."""
-        found = _call(
-            f"/installation/repositories?per_page={limit}",
-            f"Bearer {self.token(installation_id)}",
-        )
+        token = self.token(installation_id)
+        found = _call(f"/installation/repositories?per_page={limit}", token, forge.source_of(token))
         repos = found.get("repositories") if isinstance(found, dict) else None
         if not isinstance(repos, list):
             return []
@@ -267,14 +301,94 @@ def is_name(value: Any) -> bool:
     return isinstance(value, str) and value != ""
 
 
-def forget_token(app_id: str, installation_id: int) -> None:
+# (app id, installation id) -> (until, monotonic; the installation's state or None; the status):
+# a mint the forge refused, answered again from here until `until` without a call, so a link
+# whose mint is refused is not minted for on every request. Only an answered refusal is kept,
+# never a spent budget (which the budget holds itself) or no answer at all. A relink and every
+# other forget of the installation's tokens drop it.
+_refused: dict[tuple[str, int], tuple[float, str | None, int]] = {}
+REFUSED_SECONDS = 60.0
+REFUSED_KEPT = 4096
+
+# How often each installation's tokens were forgotten, and an epoch that `forget_all_tokens`
+# and a dropped count raise: a mint keeps its answer only if neither changed while it ran
+# (`_generation`). At most REFUSED_KEPT counts; dropping one raises the epoch, so no mint in
+# flight can take the dropped count's 0 for its own.
+_forgets: dict[tuple[str, int], int] = {}
+_epoch = 0
+
+
+def _generation(key: tuple[str, int]) -> tuple[int, int]:
+    """Under `_tokens_lock`."""
+    return _epoch, _forgets.get(key, 0)
+
+
+def _forgot(key: tuple[str, int]) -> None:
+    """Under `_tokens_lock`: a forget of `key`'s tokens, so a mint in flight keeps nothing."""
+    global _epoch
+    _forgets[key] = _forgets.pop(key, 0) + 1
+    while len(_forgets) > REFUSED_KEPT:
+        _forgets.pop(next(iter(_forgets)))
+        _epoch += 1
+
+
+def _refuse(
+    key: tuple[str, int], generation: tuple[int, int], state: str | None, status: int
+) -> None:
+    """Keep a refused mint, unless the installation's tokens were forgotten since it was
+    asked (`generation`). A key kept already is replaced and moves to the end; only a new key
+    can push one out at REFUSED_KEPT, the lapsed ones first."""
+    now = time.monotonic()
+    with _tokens_lock:
+        if _generation(key) != generation:
+            return  # a relink or a status change came during the mint: it asks again
+        if _refused.pop(key, None) is None and len(_refused) >= REFUSED_KEPT:
+            for old in [k for k, v in _refused.items() if v[0] <= now]:
+                del _refused[old]
+            if len(_refused) >= REFUSED_KEPT:
+                _refused.pop(next(iter(_refused)))
+        _refused[key] = (now + REFUSED_SECONDS, state, status)
+
+
+def _replayed(state: str | None, status: int) -> forge.ForgeUnavailableError:
+    """The refusal a kept mint gives, as the forge gave it."""
+    if state is not None:
+        return InstallationGoneError(state)
+    return forge.ForgeUnavailableError(f"the forge answered {status}", status)
+
+
+def drop_token(app_id: str, installation_id: int) -> None:
+    """The held token only, so the next read mints anew; a refused mint kept for the
+    installation stays (a due retry of a suspended link, which mints only if no refusal is
+    kept)."""
     with _tokens_lock:
         _tokens.pop((app_id, installation_id), None)
 
 
+def forget_token(app_id: str, installation_id: int) -> None:
+    """Everything kept for the installation, the held token and a refused mint, and a mint in
+    flight keeps nothing: a relink, an unlink, a replacement, a change of the link's status."""
+    with _tokens_lock:
+        _tokens.pop((app_id, installation_id), None)
+        _refused.pop((app_id, installation_id), None)
+        _forgot((app_id, installation_id))
+
+
+def forget_refusal(app_id: str, installation_id: int) -> None:
+    """A change of the installation's link's status: a refused mint kept before it, or one in
+    flight, is not answered from any more; a held token stays."""
+    with _tokens_lock:
+        _refused.pop((app_id, installation_id), None)
+        _forgot((app_id, installation_id))
+
+
 def forget_all_tokens() -> None:
+    global _epoch
     with _tokens_lock:
         _tokens.clear()
+        _refused.clear()
+        _forgets.clear()  # the epoch's step keeps every mint in flight from keeping its answer
+        _epoch += 1
 
 
 def parse(env: dict[str, str]) -> GitHubApp | None:
@@ -326,42 +440,19 @@ def _expiry(value: Any) -> float | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        return clock.parse_rfc3339(value).timestamp()
     except ValueError:
         return None
 
 
-def _call(path: str, authorization: str, post: bool = False) -> Any | None:
-    """A read on the forge API with the given credential; None for a 404."""
+def _call(path: str, token: str, source: str, post: bool = False) -> Any | None:
+    """A call on the forge API with `token` as the bearer, counted against `source` (§11.4);
+    None for a 404. Through `forge.request`, the hub's one transport."""
     forge.repository_checked(path)
-    request = urllib.request.Request(
-        f"https://{forge.API_HOST}{path}",
+    return forge.request(
+        path,
+        authorization=f"Bearer {token}",
+        source=source,
         data=b"" if post else None,
         method="POST" if post else "GET",
     )
-    request.add_header("Accept", "application/vnd.github+json")
-    request.add_header("X-GitHub-Api-Version", "2022-11-28")
-    request.add_header("Authorization", authorization)
-    request.add_header("User-Agent", "maity-hub")
-    return _open(request)
-
-
-def _open(request: urllib.request.Request) -> Any | None:
-    try:
-        with forge.bounded(), forge._opener.open(request, timeout=forge.TIMEOUT) as response:
-            return forge.json_answer(response)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        headers: Any = error.headers or {}
-        limited = error.code in (403, 429) and (
-            headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
-        )
-        raise forge.ForgeUnavailableError(
-            f"the forge answered {error.code}", error.code, rate_limited=limited
-        ) from None
-    except (OSError, ValueError, http.client.HTTPException) as error:
-        # Never the error text: it may quote the request, and the request carries a secret.
-        raise forge.ForgeUnavailableError(
-            f"the forge did not answer: {type(error).__name__}"
-        ) from None

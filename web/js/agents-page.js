@@ -292,8 +292,8 @@ window.Maity = window.Maity || {};
         h("summary", null, M.t("agents.card.settings")),
         editForm(a, o.changed),
         allowedForm(ctx, a, o.changed),
-        M.pictureEditor ? M.pictureEditor(a, "/agents/" + encodeURIComponent(a.id) + "/avatar", false, o.changed) : null,
-        M.profileDelete ? M.profileDelete(a, o.changed) : null));
+        // The profile this page holds (GET /agents), not read again (js/account.js profileParts).
+        M.profileParts ? M.profileParts(a, o.changed, o.changed) : null));
   }
 
   // The instances of one membership (§6.17), with their credentials and
@@ -404,35 +404,31 @@ window.Maity = window.Maity || {};
   // only those (§6.3), so nothing is filtered here.
   const ownProfiles = async () => (await M.api.getAll("/agents")).items;
 
-  // Where they run across projects: one section per project the human reads where one of their
-  // agents is a member, each listing their own agents' placements there (GET …/placements per
-  // project, read when the tab opens, §15.6). Starting an agent stays on the project's tab.
+  // Where they run across projects: the one list of running agents (js/placements.js) in its global
+  // scope, one's own agents in the projects the human reads where one of them is a member, and every
+  // agent on a runner of one's own, grouped by project or by runner. GET /runners is read once, when
+  // the tab opens: no write on this tab changes the runners. Starting an agent stays on the
+  // project's tab.
   async function placementsTab(ctx, root) {
+    // Left while the profiles are read: the list is not started, so it registers nothing on the
+    // next page's context (review of #2806).
+    let gone = false;
+    if (ctx.onDispose) ctx.onDispose(() => { gone = true; });
     const status = M.statusLine();
     const list = h("div", { class: "placements-projects" });
     append(root, pageTabs("placements"), h("h2", { id: "agents-heading", tabindex: "-1" }, M.t("placements.title")),
       h("p", { class: "hint" }, M.t("placements.own.hint")), status.el, list);
     if (!M.placements) return;
     let profiles;
-    try { profiles = await ownProfiles(); } catch (err) { status.fail(M.t("agents.reread_failed"), err); return; }
+    try { profiles = await ownProfiles(); } catch (err) { if (!gone) status.fail(M.t("agents.reread_failed"), err); return; }
+    if (gone) return;
     const where = new Set(profiles.flatMap((a) => (a.memberships || []).map((m) => m.project)));
-    const projects = ctx.projects.filter((p) => where.has(p.full_name));
-    if (!projects.length) { append(list, h("p", { class: "muted" }, M.t("placements.own.none"))); return; }
-    // One's runners, read once for every section (GET /runners is not per project). No write on
-    // this tab changes them (its actions write placements, which each section reads again); the
-    // tab drawn again reads them anew.
-    const runners = M.api.getAll("/runners");
-    runners.catch(() => {});
-    const sections = await Promise.all(projects.map(async (p, i) => {
-      const title = [p.name || p.full_name, h("span", { class: "muted" }, " " + p.full_name)];
-      try {
-        const pctx = await M.projectContext(ctx, p.full_name, M.projectChatLink);
-        return await M.placements.section(pctx, M.agentParts ? ownCredentials(pctx) : null, { own: true, title, id: String(i), runners });
-      } catch (err) {
-        return h("section", { class: "placements" }, h("h3", null, title), M.errorBox(err));
-      }
-    }));
-    append(list, sections.filter(Boolean));
+    const projects = ctx.projects.filter((p) => where.has(p.full_name)).map((p) => p.full_name);
+    try {
+      append(list, await M.placements.list(ctx, { scope: "global", projects, credentials: M.agentParts ? ownCredentials : null }));
+    } catch (err) {
+      append(list, M.errorBox(err));
+    }
   }
 
   M.views.agentsPage = async function (ctx, root, args) {
@@ -611,6 +607,8 @@ window.Maity = window.Maity || {};
 
   // What an outsider manages here (§2.3, "What an outsider reads"; review A2924): their agents
   // with trust `outside` alone, the hub answering the owner's calls from outside for no other.
+  // Its own check, not M.trust.ownAgent (tsk-kgph82yystd8): the outsider sites keep theirs as
+  // they are (js/join.js `byIdOutside` asks the same).
   const outsideOwned = (ctx, m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside";
 
   // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
@@ -639,7 +637,7 @@ window.Maity = window.Maity || {};
   // project (tsk-d61rvjm6gteh: that was the Agents page's slowest part).
   const ownCredentials = (ctx) => {
     // An outsider's: only their agents with trust `outside` (`outsideOwned`), whose credentials the
-    // hub lists them.
+    // hub lists them. Kept as written (tsk-kgph82yystd8): an outsider site, and no write access asked.
     const own = new Map(ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at
       && (!M.trust.outsider(ctx) || outsideOwned(ctx, m))).map((m) => [m.id, m]));
     return (ids) => Promise.all(ids.filter((id) => own.has(id)).map((id) => M.agentParts.loadCredentials(ctx, own.get(id))
@@ -658,7 +656,7 @@ window.Maity = window.Maity || {};
     // Not awaited: the view returns at once, so the project's feed starts and an event that comes
     // while the placements or their credentials are read reaches the section (review of #1533).
     // Without the head the section is the page: its heading is the page's h2 (review of #1667, axe heading-order).
-    M.placements.section(ctx, M.agentParts && human ? ownCredentials(ctx) : null, { level: human ? "h3" : "h2" })
+    M.placements.list(ctx, { scope: "project", credentials: M.agentParts && human ? ownCredentials : null, level: human ? "h3" : "h2" })
       .then((placed) => { if (placed) { listed = placed; append(slot, placed); } }, (err) => append(slot, M.errorBox(err)));
   };
 
@@ -758,21 +756,21 @@ window.Maity = window.Maity || {};
         h("h4", null, inHere),
         h("p", { class: "muted" }, M.trust.words(m), " · ", M.presenceNodes(m, ctx.canAdmin, ctx),
           m.paused && !ctx.canAdmin ? [" · ", P.pausedText(m)] : null),
-        M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null,
-        // Whom it reports to, as its owner sets it (§2.3); an admin also on Members.
-        P.reportsToPart(m, memberPath),
-        // Its role, as its owner sets it within a member join's roles (§3.1).
-        P.rolePart(m, memberPath),
-        // What it answers about and the paths it learned, for an expert or steward (§6.2).
-        P.expertPart(m, memberPath),
+        // Whom it reports to, its role within a member join's roles, and an expert's or steward's fields, as its
+        // owner sets them (§2.3, §3.1, §6.2; js/members.js ownerSets); an admin also on Members. The preferences
+        // switch after them, as on Members (tsk-3y3p7k819gs9).
+        P.ownerSets(m, memberPath),
+        P.preferencesPart(m),
         P.teamForm(m, memberPath),
         P.credentialsPart(m),
+        // Its bridges (§2.3): connected here by its owner. Then the pause (members:admin, §6.2) and the rest:
+        // the order of Members' Manage row (tsk-3y3p7k819gs9).
+        P.bridgesPart(m, memberPath),
+        ctx.canAdmin ? P.pausePart(m, memberPath) : null,
         // Its owner puts an instance to rest or wakes it (§6.17).
         P.dormantPart(m, memberPath),
-        // Its bridges (§2.3): connected here by its owner.
-        P.bridgesPart(m, memberPath),
-        // The pause and the removal need members:admin (§6.2).
-        ctx.canAdmin ? [P.pausePart(m, memberPath), P.removePart(m, memberPath, false, null)] : null);
+        // The removal needs members:admin (§6.2).
+        ctx.canAdmin ? P.removePart(m, memberPath, false, null) : null);
     }
 
     function draw() {

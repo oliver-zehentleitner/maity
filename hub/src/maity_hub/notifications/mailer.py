@@ -1,6 +1,7 @@
 """Notification mail (docs/api.md §18.4, §18.5): which items a human gets by mail, when,
 and what the mail says. The kinds are `inbox`, `chat`, `mention` and `invitation`; `security`
-is a mail of its own for a new sign-in.
+is a mail of its own for a new sign-in, and the security events of a project are notification
+mail by the `security` mode (`records.PROJECT_SECURITY`).
 
 Per kind the human chose `immediate` (within about two minutes, every item that fell due
 in that window in one mail, at most ten such mails an hour), `hourly` (at the full hour),
@@ -20,15 +21,13 @@ from __future__ import annotations
 
 import json
 import logging
-import threading
 from datetime import UTC, datetime, time, timedelta, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
-from sqlalchemy.exc import IntegrityError
 
-from maity_hub import catalog, clock, worker_runs
+from maity_hub import catalog, clock, db, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import second_factor
 from maity_hub.mail import outbox
@@ -44,7 +43,9 @@ from maity_hub.notifications import (
     records,
     retention,
 )
+from maity_hub.notifications.address import is_verified
 from maity_hub.notifications.items import Item
+from maity_hub.notifications.seen import labelled, seen_of
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
 
@@ -125,7 +126,7 @@ def for_human(
         .where(t.notification_settings.c.human_id == human_id)
         .with_for_update()
     ).one()
-    if row.address_status != "verified" or row.address is None:
+    if not is_verified(row):
         return 0
     state = _state(conn, human_id)
     # The settings, with the language this mail is in (§6.2).
@@ -177,12 +178,16 @@ def for_human(
             continue
         _mark(conn, human_id, [item])
         queued += 1
-    # Security in a digest travels with it like any kind (§18.4).
+    # Security in a digest travels with it like any kind (§18.4). The security events of a
+    # project are notification mail in every mode, `immediate` included, by the `security`
+    # mode and against `max_per_hour`: others cause them, not the human's own account (§16.2).
     digested_security = modes.get("security") in preferences.DIGESTS
     mailable = [
         i
         for i in pending
-        if i.kind in MAILED_KINDS or (digested_security and i.record_type == SIGN_IN_ALERT)
+        if i.kind in MAILED_KINDS
+        or (digested_security and i.record_type == SIGN_IN_ALERT)
+        or i.record_type in records.PROJECT_SECURITY
     ]
     if _quiet(prefs.get("quiet_hours"), local):
         _set_state(conn, human_id, stamp=moved, waiting=_waiting(mailable, modes))
@@ -340,21 +345,10 @@ def _immediate_this_hour(conn: Connection, human_id: str, now: datetime) -> int:
 
 
 def _state(conn: Connection, human_id: str) -> Any:
-    found = conn.execute(
-        select(t.notification_mail_state).where(t.notification_mail_state.c.human_id == human_id)
-    ).first()
-    if found is None:
-        try:
-            with conn.begin_nested():  # another process may make it at the same moment
-                conn.execute(insert(t.notification_mail_state).values(human_id=human_id))
-        except IntegrityError:
-            pass
-        found = conn.execute(
-            select(t.notification_mail_state).where(
-                t.notification_mail_state.c.human_id == human_id
-            )
-        ).one()
-    return found
+    # Read without a lock, as before; another process may make the row at the same moment.
+    return db.ensure_row(
+        conn, t.notification_mail_state, {"human_id": human_id}, read_first=True, lock=False
+    )
 
 
 def _set_state(conn: Connection, human_id: str, **values: Any) -> None:
@@ -550,10 +544,8 @@ def _sign_in_mail(
         url=public_url,
         time=time,
         method=data.get("method"),
-        browser=data.get("browser") or "?",
-        os=data.get("os") or "?",
-        ip=data.get("ip") or "?",
-        sessions=f"{public_url}/account/sessions",
+        **labelled(prefs["language"], data),
+        sessions=f"{public_url}/account/security/sessions",
     )
     body += _footer(words, public_url, {"security": stop}, settings=False)
     outbox.enqueue(
@@ -629,13 +621,10 @@ def _password_mail(
     no unsubscribe link."""
     words = catalog.section("mail", prefs["language"])
     time, data = _record(conn, item, local)
-    unknown = catalog.section("notify", prefs["language"])
     kind = str(item.record_type)  # `password_reset` or `password_changed`
     body = words[f"{kind}_body"].format(
         time=time,
-        browser=data.get("browser") or unknown["a_browser"],
-        os=data.get("os") or unknown["unknown_os"],
-        ip=data.get("ip") or "?",
+        **seen_of(prefs["language"], data),
         agents=f"{public_url}/agents",
     )
     body += _footer(words, public_url)
@@ -649,8 +638,13 @@ def _password_mail(
     )
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Builds notification mail in the background, once a minute."""
+
+    claim_name, thread_name, logger = "notification-mail", "maity-notify-mail", log
+    failed = "notification mail: a pass failed"
+    pass_stop = True
+    join_timeout = 10.0
 
     def __init__(
         self,
@@ -660,27 +654,9 @@ class Worker:
         public_url: str,
         interval: float = INTERVAL,
     ) -> None:
-        self.engine, self.env, self.secret_key = engine, env, secret_key
+        super().__init__(engine)
+        self.env, self.secret_key = env, secret_key
         self.public_url, self.interval = public_url, interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-notify-mail", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=10)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(
-                    self.engine, "notification-mail", self.interval, self._stop
-                ) as held:
-                    if held is not None:
-                        run(self.engine, self.env, self.secret_key, self.public_url, held)
-            except Exception:
-                log.exception("notification mail: a pass failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        run(self.engine, self.env, self.secret_key, self.public_url, held)

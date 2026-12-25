@@ -96,6 +96,35 @@ def test_a_limited_route_is_refused_past_its_limit_before_the_caller_is_known(
     assert client.get("/api/v1/health").status_code == 200
 
 
+def test_a_limits_refusal_is_byte_for_byte_the_shared_one(
+    make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`errors.rate_limited` with its default message, as every limit but the reads per
+    credential answers (those pass their own message, test_read_limits)."""
+
+    class Clock:  # the limiter's own view of time: the wait is a whole minute, exactly
+        @staticmethod
+        def monotonic() -> float:
+            return 1000.0
+
+    monkeypatch.setattr("maity_hub.ratelimit.time", Clock)
+    client = make_client(route_limits=(RouteLimit("GET", "/api/v1/health", 1, 60),))
+    assert client.get("/api/v1/health").status_code == 200
+    refused = client.get("/api/v1/health")
+    assert refused.status_code == 429
+    assert refused.content == (
+        b'{"error":{"code":"rate_limited","message":"too many attempts","details":{}}}'
+    )
+    names = ("content-type", "content-length", "maity-error", "retry-after")
+    assert {name: refused.headers[name] for name in names} == {
+        "content-type": "application/json",
+        "content-length": "76",
+        "maity-error": "rate_limited",
+        "retry-after": "60",
+    }
+    assert not [name for name in refused.headers if name.lower().startswith("x-ratelimit")]
+
+
 def test_the_count_is_per_client_address(make_client: Any) -> None:
     client = make_client(
         base_url="http://hub.internal",

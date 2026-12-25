@@ -37,19 +37,51 @@ _adds = [0]
 _lock = threading.Lock()
 
 
+TICK = timedelta(microseconds=1)  # the clock's resolution: windows and moments in whole ticks
+
+
+def ticks(span: timedelta | float) -> int:
+    """A duration (a timedelta, or seconds) in whole microseconds, exactly for a timedelta."""
+    return span // TICK if isinstance(span, timedelta) else round(span * 1_000_000)
+
+
+def moment(now: datetime) -> int:
+    """`now` (aware) in whole ticks since the epoch, exactly: no float Unix seconds in between,
+    whose 53 bits lose the last microsecond of a date past 2100."""
+    return ticks(now - UNTIL_WINDOW)
+
+
 @dataclass(frozen=True)
 class Window:
-    """The counts a limit reads: the current window's, the previous window's, how far into the
-    current window `now` is (0 to 1), and where the current window starts."""
+    """The counts a limit reads: the current window's, the previous window's, where the current
+    window starts, how far into it `now` is and how long it is, both in whole ticks (µs)."""
 
     current: int
     previous: int
-    elapsed: float
     start: datetime
+    elapsed_ticks: int  # 0 to `length_ticks` - 1
+    length_ticks: int
+
+    @property
+    def elapsed(self) -> float:
+        """How far into the current window `now` is, 0 to 1 (for the wait, not the rule)."""
+        return self.elapsed_ticks / self.length_ticks
 
     def estimate(self) -> float:
         """The sliding window's count: the previous window weighted by what still overlaps."""
         return self.current + self.previous * (1 - self.elapsed)
+
+
+def fits(window: Window, limit: int) -> bool:
+    """Whether the window's estimate is within `limit`, compared exactly, in whole ticks:
+    current + previous × (length - elapsed) / length <= limit, multiplied out. An exact fit
+    passes and every excess, however small, is refused; a float compare got both wrong at
+    some moments (hub/context/replicas.md 2bd65fec). The one rule of every limit counted in two
+    fixed windows, shared or in the process (`ratelimit.Limiter`, the registration breaker,
+    `read_limits`)."""
+    length = window.length_ticks
+    weighted = window.current * length + window.previous * (length - window.elapsed_ticks)
+    return weighted <= limit * length
 
 
 def configure(engine: Engine | None) -> None:
@@ -84,8 +116,9 @@ def _now() -> datetime:
 
 
 def _start(now: datetime, seconds: float) -> datetime:
-    epoch = (now - UNTIL_WINDOW).total_seconds()
-    return UNTIL_WINDOW + timedelta(seconds=math.floor(epoch / seconds) * seconds)
+    """The current window's start, in whole ticks: no float rounds `now` across an edge."""
+    length = ticks(seconds)
+    return UNTIL_WINDOW + TICK * (moment(now) // length * length)
 
 
 def _window(conn: Connection, bucket: str, key: str, seconds: float, now: datetime) -> Window:
@@ -103,8 +136,9 @@ def _window(conn: Connection, bucket: str, key: str, seconds: float, now: dateti
     return Window(
         current=int(rows.get(start, 0)),
         previous=int(rows.get(start - timedelta(seconds=seconds), 0)),
-        elapsed=(now - start).total_seconds() / seconds,
         start=start,
+        elapsed_ticks=ticks(now - start),
+        length_ticks=ticks(seconds),
     )
 
 

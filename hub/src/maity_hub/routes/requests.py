@@ -19,6 +19,7 @@ from pydantic import Field
 from sqlalchemy import Connection, and_, case, func, insert, not_, or_, select, update
 
 from maity_hub import (
+    agent_owners,
     avatars,
     bridges,
     chat_gate,
@@ -47,25 +48,29 @@ from maity_hub.access import Membership, member_row, membership, reads_from_outs
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
+from maity_hub.clock import ts
 from maity_hub.db import read_transaction
+from maity_hub.deleted_accounts import deleted, deleted_person, shape_deleted
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
-from maity_hub.errors import ApiError, envelope, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import (
+    ApiError,
+    action_needs_owner,
+    envelope,
+    forbidden,
+    humans_only,
+    invalid,
+    not_found,
+    runner_owner_only,
+)
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import triage as jour_fixe_triage
 from maity_hub.models import Strict, Written, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.notifications import records
+from maity_hub.principals import handles_of, member_id, principal_id, principal_ids
 from maity_hub.replies import replies
 from maity_hub.scopes import tokens_of
-from maity_hub.views import (
-    deleted,
-    deleted_person,
-    handles_of,
-    principal_id,
-    shape_deleted,
-    ts,
-)
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -123,6 +128,7 @@ class RequestCreate(Written):
 class ForwardIn(Strict):
     to: str
     reason: str | None = markdown(default=None)
+    on_behalf_of: str | None = None  # the owner whose forward a proxy records (§2.3)
 
 
 class ChatAccessIn(Strict):
@@ -186,9 +192,7 @@ class _Known:
     needs: dict[str, Any]
 
     def principal(self, membership_id: int) -> str:
-        row = self.memberships[membership_id]
-        found: str = row.agent_id or row.human_id
-        return found
+        return member_id(self.memberships[membership_id])
 
 
 def _known(conn: Connection, rows: Sequence[Any], members: Iterable[int] = ()) -> _Known:
@@ -325,11 +329,11 @@ def _person(known: _Known, membership_id: int | None, session_id: str | None) ->
                 "session_id": session_id,
             }
         name = human.display_name
-    member_id = row.agent_id or row.human_id
+    principal = member_id(row)
     return {
-        "member_id": member_id,
+        "member_id": principal,
         "display_name": name,
-        "avatar_url": known.avatars[member_id],
+        "avatar_url": known.avatars[principal],
         "trust": row.trust,
         "role": row.role,
         "session_id": session_id,
@@ -460,7 +464,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "options": row.options,
         "replies": replies(klass(row), row.options, action=row.action is not None),
         "priority": row.priority,
-        "to": _to(known, row),
+        "to": _to(known.principal, row),
         "asked_by": _asker(known, row),
         "on_behalf_of": _person(known, row.on_behalf_of, None),
         "task_id": task_id,
@@ -476,7 +480,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "placement": placements.request_summary(conn, row.placement_id),
         "personal": bool(row.personal),
         "filed_by": row.filed_by,
-        "holder": _holder_of(known, row),
+        "holder": _holder_of(known.principal, row),
         "forwarding": row.forwarding or [],
         "humans_only": inbox.humans_only(row),
         "takeover_id": row.takeover_id,  # set by the hub only (§6.19)
@@ -494,21 +498,22 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
     }
 
 
-def _to(known: _Known, row: Any) -> str:
-    """`inbox.Addressee.text` with the member id from the page's memberships."""
+def _to(principal: Callable[[int], str], row: Any) -> str:
+    """`inbox.Addressee.text` with the member id from `principal` (a page's memberships,
+    `_Known.principal`)."""
     to = inbox.addressee_of(row)
-    return to.shown(known.principal(to.member) if to.member is not None else None)
+    return to.shown(principal(to.member) if to.member is not None else None)
 
 
-def _holder_of(known: _Known, row: Any) -> str:
+def _holder_of(principal: Callable[[int], str], row: Any) -> str:
     """Who holds the request now (§7): `to` until its first forward, then a member id, or
     `trust:admin` while it is open to the admins and nobody has claimed it; the member id
-    from the page's memberships."""
+    from `principal` (a page's memberships, `_Known.principal`)."""
     if row.holder_member is not None:
-        return known.principal(row.holder_member)
+        return principal(row.holder_member)
     if row.holder_pool:
         return "trust:admin"
-    return _to(known, row)
+    return _to(principal, row)
 
 
 def _report_view(known: _Known, row: Any) -> dict[str, Any] | None:
@@ -533,8 +538,13 @@ def _refuse_a_report_request(row: Any) -> None:
 
 
 def _holder(conn: Connection, row: Any) -> str:
-    """`_holder_of` for one row: a page of one, as `request_view` is."""
-    return _holder_of(_known(conn, [row]), row)
+    """`_holder_of` for one row, reading only the membership it shows: one statement at
+    most, none for the admins' pool or a `to` that names no member."""
+    if row.holder_member is not None:
+        wanted = row.holder_member
+    else:
+        wanted = None if row.holder_pool else row.to_member
+    return _holder_of(principal_ids(conn, [wanted]).__getitem__, row)
 
 
 def _is_agent(conn: Connection, membership_id: int | None) -> bool:
@@ -589,9 +599,7 @@ def may_see(conn: Connection, request_id: str, caller: Caller) -> bool:
         return inbox.outside_ask(row, mine)  # its own ask of its owner alone (§7)
     if _withdrew_the_pair(conn, row, mine):
         return True
-    if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
-        return False
-    return inbox.may_read(conn, row, mine)
+    return inbox.may_read_in_project(conn, row, mine)
 
 
 def _withdrew_the_pair(conn: Connection, row: Any, mine: Membership) -> bool:
@@ -655,9 +663,7 @@ def _resolve_to(
         row = conn.execute(select(t.membership).where(t.membership.c.id == asker)).one()
         if row.agent_id is None:
             return inbox.Addressee("owner")
-        owner_id = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar_one()
+        owner_id = agent_owners.require_owner(conn, row.agent_id)
         try:
             return inbox.Addressee("member", member=member_row(conn, mine.project.id, owner_id).id)
         except ApiError:  # the agent's human is not in this project: the owner then
@@ -831,7 +837,7 @@ def create_request(
         if on_behalf is not None and _is_addressee(conn, mine, to, on_behalf):
             # They could never answer it (self_answer): the request would be dead on arrival.
             raise invalid({"on_behalf_of": "is_the_addressee"})
-        if body.class_ == "consent" and not inbox.consent_target_ok(conn, mine.project.id, to):
+        if body.class_ == "consent" and not inbox.consent_target_ok(conn, to):
             raise invalid(
                 {"to": "cannot_answer_consent"}, "a consent goes to a role that may answer it"
             )
@@ -946,9 +952,7 @@ def _refuse_outside_ask(conn: Connection, mine: Membership, body: RequestCreate)
     agent_id = mine.row.agent_id
     if agent_id is None:  # trust `outside` is an agent's alone (§2.3): never reached
         raise not_found()
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     if body.to is not None and body.to != owner:
         raise invalid({"to": "own_owner_only"}, "an outside agent asks its own owner alone")
     errors: dict[str, str] = {}
@@ -1031,9 +1035,9 @@ def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, membe
 
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
-    project lock, as `tasks._locked`: a role change takes the same lock, so a scope checked
-    on what this returns holds until the write commits (§2.3 "The expert"), and a demotion
-    or a removal that commits first is never overtaken (as #271 and #283)."""
+    project lock, as `tasks.locked_membership`: a role change takes the same lock, so a scope
+    checked on what this returns holds until the write commits (§2.3 "The expert"), and a
+    demotion or a removal that commits first is never overtaken (as #271 and #283)."""
     project = lock_project(conn, mine.project.id)
     row = conn.execute(
         select(t.membership).where(t.membership.c.id == mine.id, t.membership.c.active.is_(True))
@@ -1166,7 +1170,7 @@ def _decided(
     `to=me` as `addressed`, `to=all` as `listed_to_all`, a target as `addressed_as` with
     `may_read`. A change here is a change there."""
     if to == "me":
-        return [r for r in rows if inbox.addressed_to(conn, r, mine)]
+        return [r for r in rows if inbox.addressed_to(r, mine)]
     if to == "all":
         return listed_to_all(conn, mine, rows)
     assert target is not None
@@ -1209,7 +1213,7 @@ def listed_to_all(conn: Connection, mine: Membership, rows: list[Any]) -> list[A
             if (r.id not in alone and not inbox.held_back(r, mine.principal_id))
             or inbox.may_read(conn, r, mine)
         ]
-    return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(conn, r, mine)]
+    return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(r, mine)]
 
 
 def _sorted(views: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -1859,18 +1863,18 @@ def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
     if not ids and not humans:
         return {}
     found: dict[int, str] = {}
-    for member_id, handle in conn.execute(
+    for membership_id, handle in conn.execute(
         select(t.membership.c.id, t.agent_profile.c.handle)
         .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
         .where(t.membership.c.id.in_(ids))
     ):
-        found[member_id] = handle or ""
-    for member_id, handle in conn.execute(
+        found[membership_id] = handle or ""
+    for membership_id, handle in conn.execute(
         select(t.membership.c.id, t.human.c.handle)
         .join(t.human, t.human.c.id == t.membership.c.human_id)
         .where(t.membership.c.id.in_(ids))
     ):
-        found[member_id] = handle or ""
+        found[membership_id] = handle or ""
     inviters = handles_of(conn, humans)
     return {
         r.id: (
@@ -2055,6 +2059,8 @@ def get_request(slug: str, request_id: str, request: Request, caller: AnyCaller)
     with read_transaction(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         row = _project_request(conn, mine, request_id)
+        # `inbox.may_read_in_project` in two steps, for its two refusals: a ticker decision
+        # item reaches exactly the members it answers yes for (§17.5).
         if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
             raise not_found()  # the project route never tells anyone else it exists (§7)
         if not inbox.may_read(conn, row, mine):
@@ -2163,14 +2169,14 @@ def _check_answer(row: Any, body: AnswerIn) -> None:
     chat_request.check_answer(row, body.reply_id, body.chat_access_body())
 
 
-def _relayed_owner(conn: Connection, mine: Membership, body: AnswerIn) -> str | None:
-    """The owner a proxy records the answer of (§2.3): it answers nothing in its own right,
-    and nobody else names one."""
+def _relayed_owner(conn: Connection, mine: Membership, on_behalf_of: str | None) -> str | None:
+    """The owner a proxy records the answer or the forward of (§2.3): it answers and
+    forwards nothing in its own right, and nobody else names one."""
     if mine.role_base != "proxy":
-        if body.on_behalf_of is not None:
+        if on_behalf_of is not None:
             raise invalid({"on_behalf_of": "proxy_only"})
         return None
-    if body.on_behalf_of is None:
+    if on_behalf_of is None:
         raise ApiError(
             403,
             "forbidden",
@@ -2178,12 +2184,12 @@ def _relayed_owner(conn: Connection, mine: Membership, body: AnswerIn) -> str | 
             {"reason": "proxy_relays_only"},
         )
     try:
-        owner = member_row(conn, mine.project.id, body.on_behalf_of)
+        owner = member_row(conn, mine.project.id, on_behalf_of)
     except ApiError:
         raise invalid({"on_behalf_of": "not_a_member"}) from None
     if owner.trust != "owner":
         raise invalid({"on_behalf_of": "not_an_owner"})
-    return body.on_behalf_of
+    return on_behalf_of
 
 
 def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
@@ -2194,36 +2200,36 @@ def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
         raise ApiError(403, "forbidden", "this request is not theirs to answer", {"reason": reason})
 
 
-def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> None:
+# The text of `runner_owner_only` on an answer and on a forward (§15.6), one for both.
+_CONSENT_IS_THE_RUNNER_OWNERS = "only the runner's owner answers a placement's consent request"
+
+
+def _refuse_unless_answerer(
+    conn: Connection, row: Any, mine: Membership, on_behalf_of: str | None
+) -> str | None:
     """Whoever forwards a request may answer it (§2.3, §7): the checks of `answer` that
     concern the one answering, in its order, refused with its reasons (the asker's own
     request included: `self_answer`, as `answer` refuses it). A holder demoted to
     `guest`, a human's call held by an agent, a proxy's call, a placement's consent request,
     and a proposal's kind the member's scope does not open, hold the request on paper only:
-    the forward would hand on what the holder could not do itself."""
+    the forward would hand on what the holder could not do itself. A proxy forwards only
+    for its owner, as it answers (`_relayed_owner`, at the same place as in `answer`; the
+    owner's decision req-mebqeep66nqe of 2026-12-09): returns that owner."""
     proposals.require_known(row)
     if inbox.needs_the_owner(row, mine):
-        raise ApiError(
-            403,
-            "forbidden",
-            "only a human with trust owner answers a proxy's call, directly",
-            {"reason": "action_needs_owner"},
-        )
+        raise action_needs_owner()
+    relayed = _relayed_owner(conn, mine, on_behalf_of)
     refusal = inbox.needs_a_human(row, mine)
     if refusal is not None:
         raise humans_only(refusal)
     if inbox.not_the_runner_owner(conn, row, mine):
-        raise ApiError(
-            403,
-            "forbidden",
-            "only the runner's owner answers a placement's consent request",
-            {"reason": "runner_owner_only"},
-        )
+        raise runner_owner_only(_CONSENT_IS_THE_RUNNER_OWNERS)
     _refuse_by_kind(conn, row, mine)
     if not inbox.may_answer(conn, row, mine):
         raise forbidden(inbox.answer_scope(row))
     if inbox.is_asker(row, mine):  # a role can make the asker the original addressee (§7)
         raise _self_answer()
+    return relayed
 
 
 def _refuse_unless_open(row: Any) -> None:
@@ -2314,23 +2320,13 @@ def answer(
         _refuse_unless_open(row)
         proposals.require_known(row)
         if inbox.needs_the_owner(row, mine):
-            raise ApiError(
-                403,
-                "forbidden",
-                "only a human with trust owner answers a proxy's call, directly",
-                {"reason": "action_needs_owner"},
-            )
-        relayed = _relayed_owner(conn, mine, body)
+            raise action_needs_owner()
+        relayed = _relayed_owner(conn, mine, body.on_behalf_of)
         refusal = inbox.needs_a_human(row, mine)
         if refusal is not None:
             raise humans_only(refusal)
         if inbox.not_the_runner_owner(conn, row, mine):
-            raise ApiError(
-                403,
-                "forbidden",
-                "only the runner's owner answers a placement's consent request",
-                {"reason": "runner_owner_only"},
-            )
+            raise runner_owner_only(_CONSENT_IS_THE_RUNNER_OWNERS)
         if inbox.forwarded(row) and row.holder_member != mine.id:
             raise _not_holder()  # once forwarded, only its holder answers (§7)
         _refuse_by_kind(conn, row, mine)
@@ -2344,7 +2340,7 @@ def answer(
         if body.talk:
             conversation_id = _talk_allowed(conn, row, caller)
         addressee = inbox.addressee_of(row)
-        in_own_right = inbox.answered_in_own_right(conn, row, mine)
+        in_own_right = inbox.answered_in_own_right(row, mine)
         on_behalf = None
         if relayed is not None:
             on_behalf = relayed
@@ -2429,7 +2425,7 @@ def _holds(conn: Connection, row: Any, mine: Membership) -> bool:
         return False
     if row.holder_member is not None:
         return bool(row.holder_member == mine.id)
-    return inbox.originally_addressed(conn, row, mine)
+    return inbox.originally_addressed(row, mine)
 
 
 def _holder_audience(conn: Connection, mine: Membership, row: Any) -> list[str]:
@@ -2583,7 +2579,8 @@ def forward(
         row = _open_decision(conn, mine, request_id)
         if not _holds(conn, row, mine):
             raise _not_holder()
-        _refuse_unless_answerer(conn, row, mine)  # a holder who may not answer passes nothing on
+        # A holder who may not answer passes nothing on; a proxy only its owner's forward.
+        relayed = _refuse_unless_answerer(conn, row, mine, body.on_behalf_of)
         values: dict[str, Any]
         alone = bool(inbox.owners_alone(conn, [row]))
         if body.to == "trust:admin":
@@ -2625,6 +2622,8 @@ def forward(
             values = {"holder_member": target.id, "holder_pool": None}
         action_name = "opened" if target_id is None else "forwarded"
         steps = _step(conn, row, action_name, body.to, mine.principal_id, body.reason)
+        if relayed is not None:  # the history shows that the owner decided (§2.3)
+            steps[-1]["on_behalf_of"] = relayed
         conn.execute(
             update(t.request)
             .where(t.request.c.id == row.id)
@@ -2708,13 +2707,13 @@ def _talk_allowed(conn: Connection, row: Any, caller: Caller) -> str:
             {"talk": "only_the_owner_of_the_agent"}, "only the agent's own human can talk"
         )
     asker = conn.execute(select(t.membership).where(t.membership.c.id == row.asked_by)).one()
-    if caller.kind == "human" and asker.agent_id is not None:
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == asker.agent_id)
-        ).scalar()
-        if owner == caller.human_id:
-            agent_id: str = asker.agent_id
-            return agent_id
+    if (
+        caller.kind == "human"
+        and asker.agent_id is not None
+        and agent_owners.owner_of(conn, asker.agent_id) == caller.human_id
+    ):
+        agent_id: str = asker.agent_id
+        return agent_id
     raise invalid({"talk": "only_the_owner_of_the_agent"}, "only the agent's own human can talk")
 
 
@@ -3115,13 +3114,11 @@ def file_personal(
     creates one, and nobody but the asker sees it through the project.
 
     It keeps the asker's project in `project_id`, so the project's paths find it for the
-    asker and its events have a log. `to_human` is the owner at filing time: a profile
-    that later changes hands leaves its open personal requests with the human asked."""
+    asker and its events have a log. `to_human` is the profile's owner, who never
+    changes (§6.3)."""
     if proposal is not None:
         proposals.check_kind(proposal)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     return _file_personal(
         conn,
         mine,
@@ -3554,8 +3551,10 @@ def answer_personal(
             not_listening_digest.record_seen(conn, row, caller.human_id)
         actor = caller.actor(member.id) if member is not None else None
         outcome = "go" if body.reply_id == "go" else "no"
-        # A placement's consent (§15.6): `go` approves, any other answer refuses.
-        placements.settle(conn, row, outcome, actor, caller.human_id)
+        # A placement's consent (§15.6): `go` approves, any other answer refuses. The runner's
+        # owner answers it member or not, and acts as the human who is none (§8.1), so the
+        # go of a proposed change of spec clears flapping as their restart does (§15.14).
+        placements.settle(conn, row, outcome, actor or caller.nonmember_actor(), caller.human_id)
         proposals.settle(
             conn,
             _row(conn, row.id),
@@ -3665,7 +3664,7 @@ SEEN = [{"id": "seen", "label": "Seen", "detail": None}]
 def file_hub_notice(
     conn: Connection,
     project_id: str,
-    member_id: int,
+    member_id: int | None,
     agent_id: str,
     title_text: str,
     summary: str | None,
@@ -3677,16 +3676,15 @@ def file_hub_notice(
 ) -> str:
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
-    member with no instance. Its events reach the owner only, and only when a member. The
+    member with no instance, null for a profile that is no member yet (a placement's
+    admitted profile, §15.14). Its events reach the owner only, and only when a member. The
     notice of an outsider's claim request carries the card and `claim_notice` (§6.5); the
     notice of a soul change its texts as a `proposal` of its own kind (§19.1).
     `consent`: a `consent` request instead, answered `go` or `no`, whose `proposal` its
     answer settles (a briefing layer of another owner's agent, §6.28)."""
     if proposal is not None:
         proposals.check_kind(proposal)
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, agent_id)
     request_id = new_id("request")
     conn.execute(
         insert(t.request).values(

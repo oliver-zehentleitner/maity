@@ -25,7 +25,22 @@ hub-mariadb.yml's own rule (its checkouts are commits of main) is tools/test_mar
 this workflow is a file of its own and leaves that one untouched. The rules for the path list:
 
 - locks: every .py file under hub/src/maity_hub/ (the migrations aside, listed as a whole) that
-  calls `.with_for_update(` or `xact_lock(`;
+  calls `.with_for_update(`, `xact_lock(` or `ensure_row(` (the insert-then-lock helper, which
+  takes the row lock for its callers), also as `db.ensure_row(` and not as a name that ends in
+  `_ensure_row` (`second_factor._ensure_row`, which does not lock), or that calls
+  `principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(` (the human, agent profile and
+  organisation row lock, which those modules wrote inline with `.with_for_update(` before; the
+  call is counted by its module's name, so a module that locks only through it stays in the run,
+  and a caller of a module's own wrapper, as `records.lock_human(`, is not counted, as before);
+- the spelling that rule reads: the rule is a search of the source text, so it sees a helper of
+  `principal_locks` only where the call is written `principal_locks.<helper>(`. spelling_problems
+  holds hub source to that spelling by a rule on the same text, with no tokenizer and no parser:
+  the module's name may stand in a hub source file only in the list of `from maity_hub import …`
+  and in such a call, and nowhere else, not in a comment or a string either (the exact forms,
+  what else it refuses and what it cannot see are on source_spelling_problems). So a module
+  cannot lock through the helpers and stay out of the list by importing one directly or by
+  naming the module otherwise, and a comment in hub source cannot name the module: it says
+  "the row lock module" or names the helper's caller instead;
 - race tests: hub/tests/concurrency.py, every hub/tests/test_*.py that imports it, and every one
   whose name holds race, concurren, lock or deadlock;
 - FIXED below, one reason each.
@@ -36,14 +51,20 @@ Standard library only, PyYAML optional:
 
 from __future__ import annotations
 
+import ast
 import copy
 import importlib.util
 import re
 import sys
+import tempfile
+import tokenize
+import unicodedata
 import unittest
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -70,7 +91,11 @@ FIXED = {
 }
 
 SRC = "hub/src/maity_hub"
-LOCK_CALL = re.compile(r"\.with_for_update\(|\bxact_lock\(")
+LOCK_MODULE = "principal_locks"
+LOCK_CALL = re.compile(
+    r"\.with_for_update\(|\bxact_lock\(|(?<!\w)(?:db\.)?ensure_row\("
+    r"|\bprincipal_locks\.lock_(?:principal|human|row)\("
+)
 RACE_IMPORT = re.compile(
     r"^[ \t]*(?:from[ \t]+tests\.concurrency[ \t]+import\b|from[ \t]+tests[ \t]+import[ \t][^\n]*\bconcurrency\b|import[ \t]+tests\.concurrency\b)",
     re.M,
@@ -79,16 +104,125 @@ RACE_NAME = re.compile(r"^test_[A-Za-z0-9_]*(?:race|concurren|lock|deadlock)[A-Z
 HOSTED = re.compile(r"ubuntu-[0-9a-z.]+")
 
 
-def lock_files(root: Path) -> set[str]:
-    """Every hub source file outside the migrations that takes a row or advisory lock."""
-    found = set()
+def lock_sources(root: Path) -> list[tuple[str, str]]:
+    """Every hub source file outside the migrations (listed as a whole), as its path and its text."""
+    found = []
     for path in sorted((root / SRC).rglob("*.py")):
         rel = path.relative_to(root).as_posix()
-        if rel.startswith(SRC + "/migrations/"):
-            continue
-        if LOCK_CALL.search(path.read_text(encoding="utf-8")):
-            found.add(rel)
+        if not rel.startswith(SRC + "/migrations/"):
+            found.append((rel, path.read_text(encoding="utf-8")))
     return found
+
+
+def lock_files(root: Path) -> set[str]:
+    """Every hub source file outside the migrations that takes a row or advisory lock."""
+    return {rel for rel, text in lock_sources(root) if LOCK_CALL.search(text)}
+
+
+# The spelling guard's allowlist: the only forms in which hub source may hold the text `principal_locks`.
+# - ALLOWED_CALL: a helper called in the spelling LOCK_CALL reads, with no letter, digit, underscore or dot before it.
+# - ALLOWED_IMPORT: one whole statement `from maity_hub import <names>`, alone on its line or lines (it may be
+#   indented), the names plain ASCII and separated by commas, on one line or in one pair of brackets over several;
+#   no `as`, no comment, no backslash, nothing else on the line. IMPORTED is the module as a whole name in that list.
+PLAIN_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+ALLOWED_CALL = re.compile(r"(?<![\w.])principal_locks\.lock_(?:principal|human|row)\(")
+ALLOWED_IMPORT = re.compile(
+    r"^[ \t]*from[ \t]+maity_hub[ \t]+import[ \t]+"
+    r"(?:NAME(?:[ \t]*,[ \t]*NAME)*|\((?:[ \t\n]*NAME[ \t]*,)*[ \t\n]*NAME[ \t]*,?[ \t\n]*\))"
+    r"[ \t]*$".replace("NAME", PLAIN_NAME),
+    re.M,
+)
+IMPORTED = re.compile(r"(?<![A-Za-z0-9_])principal_locks(?![A-Za-z0-9_])")
+# PEP 263's own pattern for the encoding a file declares on one of its first two lines.
+DECLARED_ENCODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)")
+
+
+def source_spelling_problems(source: str, where: str = "<source>") -> list[str]:
+    """Where a module's text holds `principal_locks` in a form LOCK_CALL would not count.
+
+    LOCK_CALL searches the text for `principal_locks.<helper>(`. This is a rule on the same text, with no tokenizer
+    and no parser, so it gives one answer on every Python: every place where the fifteen characters
+    `principal_locks` stand, in code, a string, an f-string or a comment alike, also inside a longer name
+    (`my_principal_locks`, `principal_locks2`), must be one of two forms.
+
+    1. ALLOWED_CALL: `principal_locks.lock_principal(`, `principal_locks.lock_human(` or `principal_locks.lock_row(`,
+       written without a gap, and not behind a letter, a digit, an underscore or a dot. LOCK_CALL matches at the
+       same place (checked here, and held by a test), so whatever this form lets through is counted by the path rule.
+    2. ALLOWED_IMPORT: the plain name in the list of `from maity_hub import …`, as the hub's modules write it.
+
+    Everything else is a problem, one per place: `from maity_hub.principal_locks import …`, `import
+    maity_hub.principal_locks` (with or without `as`), `from maity_hub import principal_locks as pl`, a relative
+    import, `maity_hub.principal_locks.lock_human(`, `pl = principal_locks`, `getattr(principal_locks, …)`,
+    `principal_locks.__dict__`, `f = principal_locks.lock_human`, `principal_locks.table_of` (no hub module uses it;
+    one that does adds it to the allowlist), a gap or a line break inside the call, a comment inside the import's
+    brackets, and any mention in a comment, a docstring or a string. Three more, so that the text read here is the
+    text Python runs:
+
+    - a line on which Unicode normalisation (NFKC) changes something and which holds the name afterwards: Python
+      compares identifiers normalised, so `𝐩rincipal_locks` is this module to Python and other text to LOCK_CALL;
+    - an encoding other than UTF-8 declared on one of the first two lines (PEP 263): Python would decode the file
+      otherwise than this test does, and UTF-7 spells the name in other bytes;
+    - in spelling_problems, a file that is not UTF-8.
+
+    Not seen, and not claimed:
+
+    - a name put together from parts: at run time (`"principal_" + "locks"`, `importlib.import_module` or
+      `getattr` with a computed string, a lookup in `globals()`, `sys.modules` or a module's `__dict__` by such a
+      key, `exec`), and also by the compiler (two string literals side by side, a string broken by a backslash at
+      the line's end, an escape as `"principal\\x5flocks"`);
+    - a module's own wrapper under any name: its callers are not counted, by design (the wrapper's module is
+      listed, as `records.lock_human`'s is);
+    - any file outside hub/src/maity_hub/ or inside its migrations;
+    - a look-alike that NFKC does not turn into the name (a Cyrillic `р`): to Python too that is another
+      identifier, which does not reach the module.
+    """
+    problems: list[tuple[int, str]] = []
+    for row, line in enumerate(re.split(r"\r\n|[\r\n]", source, maxsplit=2)[:2], 1):
+        declared = DECLARED_ENCODING.match(line)
+        if declared and declared[1].lower().replace("_", "-") != "utf-8":
+            problems.append((row, "declares the encoding %s: this test reads the file as UTF-8, Python would not" % declared[1]))
+    allowed = {found.start() for found in ALLOWED_CALL.finditer(source) if LOCK_CALL.match(source, found.start())}
+    for statement in ALLOWED_IMPORT.finditer(source):
+        allowed.update(found.start() for found in IMPORTED.finditer(source, statement.start(), statement.end()))
+    lines = source.split("\n")
+    refused: set[int] = set()
+    at = source.find(LOCK_MODULE)
+    while at >= 0:
+        if at not in allowed:
+            row = source.count("\n", 0, at) + 1
+            refused.add(row)
+            problems.append(
+                (
+                    row,
+                    "names %s other than in `from maity_hub import …, %s, …` or as `%s.lock_principal(`, "
+                    "`.lock_human(` or `.lock_row(` (also in a comment or a string): %s"
+                    % (LOCK_MODULE, LOCK_MODULE, LOCK_MODULE, lines[row - 1].strip()),
+                )
+            )
+        at = source.find(LOCK_MODULE, at + 1)
+    for row, line in enumerate(lines, 1):
+        normal = unicodedata.normalize("NFKC", line)
+        if row not in refused and normal != line and LOCK_MODULE in normal:
+            problems.append((row, "names %s on a line Unicode normalisation (NFKC) changes, so not in the letters the lock rule reads: %s" % (LOCK_MODULE, line.strip())))
+    return ["%s:%d: %s" % (where, row, what) for row, what in sorted(problems)]
+
+
+def spelling_problems(root: Path) -> list[str]:
+    """source_spelling_problems over the files lock_files reads, but for the module itself (its own helpers call
+    one another by their bare names, its docstring names it, and its `.with_for_update(` lists it). Each file as
+    its bytes decoded as UTF-8, with no line ending translated; one that is not UTF-8 is a problem."""
+    problems = []
+    for path in sorted((root / SRC).rglob("*.py")):
+        rel = path.relative_to(root).as_posix()
+        if rel.startswith(SRC + "/migrations/") or rel == "%s/%s.py" % (SRC, LOCK_MODULE):
+            continue
+        try:
+            text = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            problems.append("%s:0: not UTF-8, so not checked (%s)" % (rel, error))
+            continue
+        problems += source_spelling_problems(text, rel)
+    return problems
 
 
 def race_files(root: Path) -> set[str]:
@@ -175,7 +309,7 @@ MAIN_ONLY = {"needs": "decide", "if": "needs.decide.outputs.run == 'true'"}
 MAIN_CHECKOUT_ONLY = {"ref": "${{ needs.decide.outputs.sha }}"}
 # - SHARDED, the one named exception beyond those three (lotse's decision of 2026-12-01, context/process.md, the
 #   entry on this run): the 11.4 suite in one hosted job was cancelled at main's 90 minutes (run 46733946835), so here
-#   it runs in shards like hub-postgresql, each leg with the 90 on its own. Only the test selection differs: the job's
+#   it runs in shards like hub-postgresql, each leg with main's limit on its own (150 since 2026-12-09). Only the test selection differs: the job's
 #   `strategy` (the matrix of legs) and its `MAITY_TEST_SHARD` variable, which conftest.py reads; the steps, the other
 #   variables, the services and the timeout stay main's. shard_problems holds that the legs cover the suite.
 SHARDED = "hub-mariadb"
@@ -334,6 +468,9 @@ class MariadbOnPullRequests(unittest.TestCase):
         # one file each way, so a rule that stopped matching is seen
         self.assertIn("hub/src/maity_hub/events.py", lock_files(ROOT))  # lock_project
         self.assertIn("hub/src/maity_hub/db.py", lock_files(ROOT))  # xact_lock
+        self.assertIn("hub/src/maity_hub/principal_locks.py", lock_files(ROOT))  # the statement itself
+        self.assertIn("hub/src/maity_hub/preferences.py", lock_files(ROOT))  # locks only through principal_locks
+        self.assertIn("hub/src/maity_hub/moderation.py", lock_files(ROOT))  # the same, for a profile's hold
         races = race_files(ROOT)
         self.assertIn("hub/tests/test_placement_races.py", races)  # imports the helper at the top
         self.assertIn("hub/tests/test_runner_revoke.py", races)  # imports it inside a test
@@ -346,6 +483,13 @@ class MariadbOnPullRequests(unittest.TestCase):
             ("q = select(t).with_for_update(read=True)\n", True),
             ("db.xact_lock(conn, name)\n", True),
             ("def xact_lock(conn, name):\n", True),
+            ("from maity_hub.db import ensure_row\n\nrow = ensure_row(conn, table, key)\n", True),
+            ("second_factor._ensure_row(conn, human_id)\n", False),
+            ("principal_locks.lock_principal(conn, owner_id)\n", True),
+            ("    principal_locks.lock_human(conn, human_id, must_exist=True)\n", True),
+            ("principal_locks.lock_row(conn, t.agent_profile, agent.id)\n", True),
+            ("records.lock_human(conn, human_id)\n", False),  # a module's own wrapper: its module is listed
+            ("from maity_hub import principal_locks\n", False),
             ("# with_for_update is not used here\n", False),
         ):
             with self.subTest(source=source):
@@ -360,6 +504,350 @@ class MariadbOnPullRequests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertEqual(bool(RACE_IMPORT.search(source)), want)
+
+    def test_hub_source_reaches_the_lock_helpers_by_the_spelling_the_rule_reads(self) -> None:
+        self.assertEqual(spelling_problems(ROOT), [])
+
+    def test_the_spelling_guard_uses_no_parser_and_no_tokenizer(self) -> None:
+        # ci.yml's changelog job runs these tests on Python 3.11, where ast.parse and compile raise on the hub's 3.12
+        # syntax (`def outside_read[Endpoint: …](…)` first) and the tokenizer reads an f-string otherwise than 3.12's.
+        # With all of them refusing everything, the guard reads the tree and every stand-in as before.
+        self.assertTrue(any(re.search(r"^def \w+\[", text, re.M) for _, text in lock_sources(ROOT)))  # the syntax is there
+        refuse = {"side_effect": SyntaxError("not used by the spelling guard")}
+        with mock.patch.object(ast, "parse", **refuse), mock.patch("builtins.compile", **refuse), mock.patch.object(
+            tokenize, "generate_tokens", **refuse
+        ), mock.patch.object(tokenize, "tokenize", **refuse):
+            found = spelling_problems(ROOT)
+            counted = [(source, want, source_spelling_problems(source)) for source, want in self.stand_ins()]
+            hidden = [source_spelling_problems(source) for source in self.desynchronised().values()]
+        self.assertEqual(found, [])
+        for source, want, problems in counted:
+            with self.subTest(source=source):
+                self.assertEqual(len(problems), want, problems)
+        self.assertEqual([len(problems) for problems in hidden], [1, 1], hidden)
+
+    def test_the_spelling_guard_on_stand_in_sources(self) -> None:
+        for source, want in self.stand_ins():
+            with self.subTest(source=source):
+                self.assertEqual(len(source_spelling_problems(source)), want, source_spelling_problems(source))
+
+    def test_what_the_guard_lets_through_the_path_rule_counts(self) -> None:
+        # the property the allowlist stands on: wherever ALLOWED_CALL matches, LOCK_CALL matches at the same place of
+        # the same text, so a file with no problem that calls a helper is in the path list
+        sources = [source for source, _ in self.stand_ins()] + [text for _, text in lock_sources(ROOT)]
+        calls = 0
+        for source in sources:
+            for found in ALLOWED_CALL.finditer(source):
+                calls += 1
+                self.assertTrue(LOCK_CALL.match(source, found.start()), source[found.start() : found.end()])
+        self.assertGreater(calls, 30)
+        for source, want in self.stand_ins():
+            if want == 0 and LOCK_MODULE + "." in source:
+                with self.subTest(source=source):
+                    self.assertTrue(LOCK_CALL.search(source))
+        for before in ("", "\n", " ", "(", "=", "{", "#", '"', "\u00b7", "\u0301"):
+            with self.subTest(before=before):
+                source = before + "principal_locks.lock_row("
+                self.assertTrue(ALLOWED_CALL.search(source))
+                self.assertTrue(LOCK_CALL.search(source))
+        for before in ("x", "_", "9", ".", "\u00e9", "\u0440"):
+            with self.subTest(before=before):
+                self.assertFalse(ALLOWED_CALL.search(before + "principal_locks.lock_row("))
+
+    def test_a_source_no_python_can_read_is_still_read_as_text(self) -> None:
+        # the token scanner needed a verdict for a file it could not read; the text rule reads any text
+        direct = "from maity_hub.principal_locks import lock_human\n"
+        for what, source in {
+            "a string never closed": direct + "x = '''never closed\n",
+            "a bracket never closed": direct + "x = (1,\n",
+            "an indentation that fits no block": direct + "def f():\n        x = 1\n    y = 2\n",
+            "a character that is no token": direct + "x = $\n",
+            "a string of one line never closed": direct + "x = 'open\n",
+        }.items():
+            with self.subTest(source=what):
+                found = source_spelling_problems(source, "hidden.py")
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith("hidden.py:1: "), found)
+
+    def test_an_f_string_of_any_form_changes_no_verdict(self) -> None:
+        # PEP 701 (3.12): an f-string may use its own quotes, or a line break, inside its braces, and 3.11's tokenizer
+        # ends it earlier. The token scanner refused the first six for that; the text rule reads no tokens, so the
+        # verdict is the name's alone: none here, and one with the module in a comment behind each.
+        for whole in (
+            'f"{d["k"]}"',
+            "f'{d['k']}'",
+            'f"{", ".join(names)}"',
+            'f"""{d["""k"""]}"""',
+            'f"{x +\n y}"',
+            'rf"{d["k"]}\\d"',
+            "f\"{d['k']}\"",
+            'f"{x!r:>{w}} and {{braces}} and {y:%Y-%m-%d}"',
+            'f"""{d["k"]} over\ntwo lines, it\'s fine"""',
+            "f\"{'\\n'.join(a)}\"",
+            'f"""{x  # a comment\n}"""',
+            'f"{a}" f"{b}"',
+            'f"a\\"b{x}"',
+        ):
+            with self.subTest(f_string=whole):
+                source = "from maity_hub import principal_locks\n\nx = " + whole + "\nprincipal_locks.lock_human(conn, i)\n"
+                self.assertEqual(source_spelling_problems(source), [])
+                self.assertEqual(len(source_spelling_problems(source + "# principal_locks\n")), 1)
+
+    def test_what_the_guard_does_not_see(self) -> None:
+        # named on source_spelling_problems: a name put together from parts, at run time or by the compiler. Held
+        # here so that the limit is a known one: a change that starts to see one of these fails and is looked at.
+        call = "\n\n\ndef f(conn, i):\n    "
+        for source in (
+            "import importlib" + call + 'importlib.import_module("maity_hub.principal_" + "locks").lock_human(conn, i)\n',
+            "import importlib" + call + 'importlib.import_module("maity_hub.principal_" "locks").lock_human(conn, i)\n',
+            "import importlib" + call + 'importlib.import_module("maity_hub.principal_"\n        "locks").lock_human(conn, i)\n',
+            "import importlib" + call + 'importlib.import_module("maity_hub.principal_\\\nlocks").lock_human(conn, i)\n',
+            "import maity_hub" + call + 'getattr(maity_hub, "principal\\x5flocks").lock_human(conn, i)\n',
+            "import maity_hub" + call + 'getattr(maity_hub, "_".join(("principal", "locks"))).lock_human(conn, i)\n',
+            "import sys" + call + '[m for n, m in sys.modules.items() if n.endswith("pal_locks")][0].lock_human(conn, i)\n',
+            call + 'globals()["principal" + "_locks"].lock_human(conn, i)\n',
+            # another alphabet's letter is another identifier to Python too: it does not reach the module
+            "from maity_hub import \u0440rincipal_locks" + call + "\u0440rincipal_locks.lock_human(conn, i)\n",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(source_spelling_problems(source), [])
+                self.assertFalse(LOCK_CALL.search(source))
+
+    @staticmethod
+    def stand_ins() -> tuple[tuple[str, int], ...]:
+        """Sources for source_spelling_problems, each with the number of problems it must find: one for each place
+        where the name stands in a form that is not on the allowlist."""
+        call = "\n\ndef f(conn, i):\n    "
+        generic = "\n\ndef f[T, **P](conn, i: T) -> T:\n    "
+        bounded = "\n\ndef outside_read[Endpoint: Callable[..., Any]](conn, i: Endpoint) -> Endpoint:\n    "
+        box = "\n\nclass Box[T]:\n    def lock(self, conn, i: T) -> None:\n        "
+        alias = "\n\ntype Lock[**P] = Callable[P, None]\ntype Id = str\n\n\ndef f(conn, i: Id):\n    "
+        return (
+            # the one spelling, which LOCK_CALL reads
+            ("from maity_hub import principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 0),
+            ("from maity_hub import clock, principal_locks" + call + "principal_locks.lock_row(conn, t.org, i)\n", 0),
+            ("def f(conn, i):\n    from maity_hub import principal_locks\n\n    principal_locks.lock_human(conn, i)\n", 0),
+            ("from maity_hub import (clock, principal_locks)" + call + "principal_locks.lock_human(conn, i)\n", 0),
+            # a module's own wrapper and its callers, as before
+            ("from maity_hub.notifications import records" + call + "records.lock_human(conn, i)\n", 0),
+            ("from maity_hub.notifications.records import lock_human" + call + "lock_human(conn, i)\n", 0),
+            ("from maity_hub import principal_locks\n\n\ndef lock_human(conn, i):\n    principal_locks.lock_human(conn, i)\n", 0),
+            # the module by its dotted path (the import and the call, a place each), a name of it that is no lock,
+            # and a docstring that names it twice: none is on the allowlist
+            ("import maity_hub.principal_locks" + call + "maity_hub.principal_locks.lock_principal(conn, i)\n", 2),
+            ("import maity_hub" + call + "maity_hub.principal_locks.lock_principal(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "return principal_locks.table_of(i)\n", 1),
+            ('"""Locks through `principal_locks`, see maity_hub.principal_locks for the statement."""\n', 2),
+            # a relative import, which no hub module uses
+            ("from . import principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            ("from .. import principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            # the name inside a longer one
+            ("from maity_hub import principal_locks2" + call + "principal_locks2.lock_human(conn, i)\n", 2),
+            ("from maity_hub import my_principal_locks" + call + "my_principal_locks.lock_human(conn, i)\n", 2),
+            ("from maity_hub import principal_locks" + call + "principal_locks_x = 1\n", 1),
+            # the module's namespace
+            ("from maity_hub import principal_locks" + call + 'principal_locks.__dict__["lock_human"](conn, i)\n', 1),
+            ("from maity_hub import principal_locks" + call + 'vars(principal_locks)["lock_human"](conn, i)\n', 1),
+            # a direct import of a helper
+            ("from maity_hub.principal_locks import lock_human" + call + "lock_human(conn, i)\n", 1),
+            ("from maity_hub.principal_locks import lock_row as lock" + call + "lock(conn, t.org, i)\n", 1),
+            ("from .principal_locks import lock_principal" + call + "lock_principal(conn, i)\n", 1),
+            ("from maity_hub.principal_locks import *" + call + "lock_human(conn, i)\n", 1),
+            ("def f(conn, i):\n    from maity_hub.principal_locks import lock_human\n\n    lock_human(conn, i)\n", 1),
+            # the module under another name
+            ("from maity_hub import principal_locks as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            ("import maity_hub.principal_locks as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            ("from . import principal_locks as pl" + call + "pl.lock_row(conn, t.org, i)\n", 1),
+            ("from maity_hub.avatars import principal_locks as pl" + call + "pl.lock_principal(conn, i)\n", 1),
+            ("from maity_hub import principal_locks\n\npl = principal_locks" + call + "pl.lock_human(conn, i)\n", 1),
+            ("import maity_hub\n\npl = maity_hub.principal_locks" + call + "pl.lock_human(conn, i)\n", 1),
+            # a helper taken without a call, or by its name as a string
+            ("from maity_hub import principal_locks\n\nlock = principal_locks.lock_human" + call + "lock(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + 'getattr(principal_locks, "lock_human")(conn, i)\n', 1),
+            ("import importlib" + call + 'importlib.import_module("maity_hub.principal_locks").lock_human(conn, i)\n', 1),
+            ("import maity_hub" + call + 'getattr(maity_hub, "principal_locks").lock_human(conn, i)\n', 1),
+            # the tree reads a call that the pattern does not
+            ("from maity_hub import principal_locks" + call + "principal_locks.lock_human  (conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "principal_locks . lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "principal_locks.\\\n        lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "principal_locks.lock_human(  # the human\n        conn, i)\n", 0),
+            # Python 3.12's type parameters and `type` statement, which 3.11's parser refuses: the one spelling
+            ("from maity_hub import principal_locks" + generic + "principal_locks.lock_human(conn, i)\n    return i\n", 0),
+            ("from maity_hub import principal_locks" + bounded + "principal_locks.lock_principal(conn, i)\n    return i\n", 0),
+            ("from maity_hub import principal_locks" + box + "principal_locks.lock_row(conn, t.org, i)\n", 0),
+            ("from maity_hub import principal_locks" + alias + "principal_locks.lock_human(conn, i)\n", 0),
+            ("from maity_hub.notifications import records" + generic + "records.lock_human(conn, i)\n    return i\n", 0),
+            # the same syntax with each refused form
+            ("from maity_hub.principal_locks import lock_human" + generic + "lock_human(conn, i)\n    return i\n", 1),
+            ("from maity_hub.principal_locks import lock_row" + box + "lock_row(conn, t.org, i)\n", 1),
+            ("from .principal_locks import lock_human" + alias + "lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks as pl" + generic + "pl.lock_human(conn, i)\n    return i\n", 1),
+            ("import maity_hub.principal_locks as pl" + bounded + "pl.lock_principal(conn, i)\n    return i\n", 1),
+            ("from maity_hub import principal_locks as pl" + box + "pl.lock_row(conn, t.org, i)\n", 1),
+            ("from . import principal_locks as pl" + alias + "pl.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + generic + "lock = principal_locks.lock_human\n    lock(conn, i)\n    return i\n", 1),
+            ("from maity_hub import principal_locks" + box + "self.locks = principal_locks\n", 1),
+            ("import importlib" + alias + 'importlib.import_module("maity_hub.principal_locks").lock_human(conn, i)\n', 1),
+            ("from maity_hub import principal_locks" + generic + "principal_locks.lock_human  (conn, i)\n    return i\n", 1),
+            # imports in every shape the statement has
+            ("from maity_hub import (\n    clock,\n    principal_locks,\n)" + call + "principal_locks.lock_human(conn, i)\n", 0),
+            ("from maity_hub import (\n    clock,\n    principal_locks as pl,\n)" + call + "pl.lock_human(conn, i)\n", 1),
+            ("from maity_hub.principal_locks import (\n    lock_human,\n    lock_row,\n)" + call + "lock_human(conn, i)\n", 1),
+            ("import os, maity_hub.principal_locks as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            ("import os; from maity_hub.principal_locks import lock_human" + call + "lock_human(conn, i)\n", 1),
+            ("try:\n    from maity_hub.principal_locks import lock_human\nexcept ImportError: lock_human = None\n", 1),
+            ("from maity_hub import principal_locks as principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 2),
+            ("from ..principal_locks import lock_human" + call + "lock_human(conn, i)\n", 1),
+            ("from ... import principal_locks as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            # an import statement in any form but the one: a comment in the brackets, a backslash, a second statement
+            ("from maity_hub import (\n    clock,  # the clock\n    principal_locks,\n)" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            ("from maity_hub import clock, \\\n    principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            ("import os; from maity_hub import principal_locks" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks; pl = 1" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks  # the row lock" + call + "principal_locks.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks\\\n    as pl" + call + "pl.lock_human(conn, i)\n", 1),
+            ("from maity_hub import (principal_locks\n    as pl)" + call + "pl.lock_human(conn, i)\n", 1),
+            ("from maity_hub import (principal_locks)\npl = principal_locks" + call + "pl.lock_human(conn, i)\n", 1),
+            # the name bound otherwise: a parameter, a keyword argument
+            ("def f(conn, i, principal_locks):\n    principal_locks.lock_human(conn, i)\n", 1),
+            ("from maity_hub import principal_locks" + call + "g(principal_locks=1)\n", 1),
+            # the module named in a string, whatever kind of string (the name in parts is not seen: see
+            # test_what_the_guard_does_not_see)
+            ("import importlib" + call + 'importlib.import_module("maity_hub." "principal_locks").lock_human(conn, i)\n', 1),
+            ("import maity_hub" + call + "getattr(maity_hub, r'''principal_locks''').lock_human(conn, i)\n", 1),
+            ("import importlib" + call + 'importlib.import_module(f"{__package__}.principal_locks").lock_human(conn, i)\n', 1),
+            ("import importlib" + call + 'importlib.import_module("maity_hub." f"principal_locks").lock_human(conn, i)\n', 1),
+            ("from maity_hub import principal_locks" + call + 'principal_locks.lock_human(conn, i)\n    return f"{i} is locked"\n', 0),
+        )
+
+    def test_a_tree_with_a_direct_or_an_aliased_import_is_red(self) -> None:
+        # the two ways past LOCK_CALL, each in a tree of its own: lock_files does not find the module, the guard does
+        literal = "from maity_hub import principal_locks\n\n\ndef f(conn, i):\n    principal_locks.lock_human(conn, i)\n"
+        wrapped = "from maity_hub.notifications import records\n\n\ndef f(conn, i):\n    records.lock_human(conn, i)\n"
+        module = "def lock_human(conn, i):\n    lock_row(conn, t.human, i)\n\n\ndef lock_row(conn, table, i):\n    select(table.c.id).with_for_update()\n"
+        ways = {
+            "a direct import": "from maity_hub.principal_locks import lock_human\n\n\ndef f(conn, i):\n    lock_human(conn, i)\n",
+            "an aliased module": "from maity_hub import principal_locks as pl\n\n\ndef f(conn, i):\n    pl.lock_human(conn, i)\n",
+            "an aliased import": "import maity_hub.principal_locks as pl\n\n\ndef f(conn, i):\n    pl.lock_human(conn, i)\n",
+        }
+
+        def tree(tmp: str, files: dict[str, str]) -> Path:
+            for name, text in files.items():
+                path = Path(tmp) / SRC / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            return Path(tmp)
+
+        base = {"principal_locks.py": module, "literal.py": literal, "wrapped.py": wrapped}
+        listed = {SRC + "/principal_locks.py", SRC + "/literal.py"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, base)
+            self.assertEqual(lock_files(root), listed)  # the wrapper's caller is not counted, as before
+            self.assertEqual(spelling_problems(root), [])
+        for what, text in ways.items():
+            with self.subTest(way=what), tempfile.TemporaryDirectory() as tmp:
+                root = tree(tmp, {**base, "routes/hidden.py": text})
+                self.assertEqual(lock_files(root), listed)  # the gap: the path rule alone stays green
+                found = spelling_problems(root)
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith(SRC + "/routes/hidden.py:1: "), found)
+        # the same call in the migrations is not this guard's (they are listed as a whole)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = tree(tmp, {**base, "migrations/versions/m.py": ways["a direct import"]})
+            self.assertEqual(spelling_problems(root), [])
+
+    IMPORT = "from maity_hub import principal_locks"
+    CALL = "\n\n\ndef f(conn, i):\n    "
+
+    @staticmethod
+    def names_python_reads(source: Any) -> set[str]:
+        """Every name in the compiled source, a dotted one in its parts: what Python runs of a stand-in."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # `\{` in an f-string is an unknown escape, with a warning
+            todo, names = [compile(source, "<stand-in>", "exec")], set()
+        while todo:
+            code = todo.pop()
+            names.update(part for name in code.co_names for part in name.split("."))
+            todo.extend(c for c in code.co_consts if hasattr(c, "co_names"))
+        return names
+
+    @staticmethod
+    def desynchronised() -> dict[str, str]:
+        """The two sources of review round 2. Python 3.12 runs the import in each; Python 3.11's tokenizer ends the
+        f-string of the first line early (at the quote behind `\\{ '`, at the `\"\"\"` in the comment), so that the
+        text from there to the last line, the import in it, is one string literal to it, and the token scanner,
+        which ran on 3.11, saw no import. The text rule reads the import where it stands."""
+        hidden ="from maity_hub.principal_locks import lock_human\n\n\ndef f(conn, i):\n    lock_human(conn, i)\n\n\n"
+        return {
+            "a backslash before the brace": "x = f\"\\{ '\"; \"\"\"' }\"\n" + hidden + "y = '\"\"\"'  # '\n",
+            "a comment in the braces": 'x = f"""{ 0 # } """\n}"""\n' + hidden + 'y = """ """  # """\n',
+        }
+
+    def test_a_mention_in_a_comment_a_string_or_an_f_string(self) -> None:
+        start = self.IMPORT + self.CALL
+        locked = start + "principal_locks.lock_human(conn, i)\n"
+        for what, source, want in (
+            ("an f-string that calls a helper in the one spelling", start + 'return f"{principal_locks.lock_human(conn, i)}"\n', 0),
+            ("a comment that writes the call in the one spelling", locked + "    # principal_locks.lock_human(conn, i) comes first\n", 0),
+            ("the module in an f-string's braces", locked + '    return f"{principal_locks}"\n', 1),
+            ("the module in an f-string's text", locked + '    return f"{i} by principal_locks"\n', 1),
+            ("a comment", locked + "    # see principal_locks\n", 1),
+            ("a comment behind the call", start + "principal_locks.lock_human(conn, i)  # principal_locks\n", 1),
+            ("a docstring", '"""Locks through `principal_locks`."""\n\n' + locked, 1),
+            ("a string", locked + '    return "principal_locks.py"\n', 1),
+            ("bytes", locked + '    return b"principal_locks"\n', 1),
+        ):
+            with self.subTest(mention=what):
+                self.assertEqual(len(source_spelling_problems(source)), want, source_spelling_problems(source))
+                self.assertTrue(LOCK_CALL.search(source))
+
+    def test_an_import_hidden_where_python_3_11_reads_a_string_is_refused(self) -> None:
+        for what, source in self.desynchronised().items():
+            with self.subTest(shape=what):
+                if sys.version_info >= (3, 12):
+                    self.assertIn("lock_human", self.names_python_reads(source))
+                self.assertFalse(LOCK_CALL.search(source))
+                self.assertEqual(len(source_spelling_problems(source)), 1, source_spelling_problems(source))
+
+    def test_a_look_alike_of_the_module_s_name_is_refused(self) -> None:
+        bold, wide = "\U0001d429rincipal_locks", "ｐrincipal_locks"
+        for name in (bold, wide):
+            self.assertNotEqual(name, LOCK_MODULE)
+            self.assertEqual(unicodedata.normalize("NFKC", name), LOCK_MODULE)
+        for what, source in (
+            ("in the import", "from maity_hub import " + wide + self.CALL + "principal_locks.lock_human(conn, i)\n"),
+            ("in an aliased import", "from maity_hub import " + bold + " as pl" + self.CALL + "pl.lock_human(conn, i)\n"),
+            ("in a direct import", "from maity_hub." + bold + " import lock_human" + self.CALL + "lock_human(conn, i)\n"),
+            ("in the call", self.IMPORT + self.CALL + bold + ".lock_human(conn, i)\n"),
+            ("in an f-string's braces", self.IMPORT + self.CALL + 'return f"{' + bold + '.lock_human(conn, i)}"\n'),
+            ("in the helper's name", self.IMPORT + self.CALL + "principal_locks.ｌock_human(conn, i)\n"),
+        ):
+            with self.subTest(look_alike=what):
+                self.assertIn(LOCK_MODULE, self.names_python_reads(source))  # to Python it is the module
+                self.assertEqual(len(source_spelling_problems(source)), 1, source_spelling_problems(source))
+
+    def test_a_file_that_is_not_plain_utf_8_is_a_problem_not_a_pass(self) -> None:
+        direct = "from maity_hub.principal_locks import lock_human\n\n\ndef f(conn, i):\n    lock_human(conn, i)\n"
+        seven = b"# coding: utf-7\n" + direct.replace("principal_locks", "+AHA-rincipal_locks").encode("ascii")
+        self.assertNotIn(LOCK_MODULE, seven.decode("utf-8"))
+        self.assertIn(LOCK_MODULE, self.names_python_reads(seven))  # Python decodes it as declared
+        for what, data, line in (
+            ("an encoding declared that is not UTF-8", seven, 1),
+            ("the same on the second line", b"#!/usr/bin/env python3\n" + seven, 2),
+            ("bytes that are not UTF-8", b"x = '\xe9'\n" + direct.encode("ascii"), 0),
+        ):
+            with self.subTest(file=what), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / SRC / "routes" / "hidden.py"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(data)
+                found = spelling_problems(Path(tmp))
+                self.assertEqual(len(found), 1, found)
+                self.assertTrue(found[0].startswith("%s/routes/hidden.py:%d: " % (SRC, line)), found)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / SRC / "plain.py"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"# -*- coding: utf-8 -*-\n" + (self.IMPORT + self.CALL + "principal_locks.lock_human(conn, i)\n").encode("ascii"))
+            self.assertEqual(spelling_problems(Path(tmp)), [])
 
     def test_known_mutants_are_red(self) -> None:
         def mutant(change: Any) -> list[str]:

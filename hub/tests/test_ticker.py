@@ -451,6 +451,49 @@ def test_the_listing_query_is_checked(owner: flow.Human, query: str) -> None:
     assert owner.get(f"/projects/maintainer/maity/ticker{query}").status_code == 400
 
 
+@pytest.mark.parametrize("since", ["0001-01-01T00:00:00%2B02:00", "9999-12-31T23:59:59-02:00"])
+def test_a_since_outside_the_years_1_to_9999_in_utc_is_out_of_range(
+    owner: flow.Human, since: str
+) -> None:
+    """In range as written, outside it once in UTC (§1.1, §17.9); no offset stays `invalid`."""
+    refused = owner.get(f"/projects/maintainer/maity/ticker?since={since}")
+    assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "out_of_range"},
+    )
+    plain = owner.get("/projects/maintainer/maity/ticker?since=2026-10-22T10:00:00")
+    assert plain.json()["error"]["details"]["fields"] == {"since": "invalid"}
+
+
+@pytest.mark.parametrize(
+    "since",
+    [
+        "0001-01-01Z",
+        "0001-01-01%2B02:00",
+        "9999-12-31Z",
+        "9999-12-31-02:00",
+        "2026-10-22Z",
+        "2026-10-22%2B02:00",
+    ],
+)
+def test_a_since_without_a_time_is_invalid_never_a_500(owner: flow.Human, since: str) -> None:
+    """A date with an offset-like suffix parses as a naive date-time (the sign is read as the
+    separator): it has no zone, so it is `invalid` like any `since` without one (§17.9)."""
+    refused = owner.get(f"/projects/maintainer/maity/ticker?since={since}")
+    assert (refused.status_code, refused.json()["error"]["details"]["fields"]) == (
+        400,
+        {"since": "invalid"},
+    )
+
+
+@pytest.mark.parametrize("since", ["2026-10-22T10:00Z", "2026-10-22T12:00%2B02:00"])
+def test_a_since_without_seconds_is_still_taken(owner: flow.Human, since: str) -> None:
+    """The ticker reads `since` with `fromisoformat`, not the full RFC 3339 pattern: a time
+    without seconds and with an offset is taken, as before (§17.9)."""
+    taken = owner.get(f"/projects/maintainer/maity/ticker?since={since}")
+    assert taken.status_code == 200, taken.text
+
+
 # --- §17.2, §17.3, §17.5 the hub's decisions ---------------------------------------------
 
 
@@ -956,6 +999,37 @@ def test_the_area_filter_looks_at_paths_too(owner: flow.Human, migrated: Engine)
         )
     assert [i["text"] for i in listed(owner, "?area=hub/maity_hub/")] == ["paths only"]
     assert [i["text"] for i in listed(owner, "?area=hub")] == ["paths only"], "hub and hub/ alike"
+
+
+def test_every_item_carries_held_as_an_empty_list(owner: flow.Human, migrated: Engine) -> None:
+    """`held` stays in the wire payload (§17.1), always `[]`: no item holds an agent (§17.6),
+    and no `held:` token is written, for the hub's own item and a manual post alike."""
+    with events.transaction(migrated) as conn:
+        project = conn.execute(select(t.project)).one()
+        own = ticker.write(
+            conn,
+            project.id,
+            kind="rename",
+            text="a rename",
+            url=None,
+            audience=ticker.Audience(),
+            origin="hub",
+        )
+    assert own is not None
+    posted = note(owner, text="a note")
+    assert posted["payload"]["held"] == []
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.event.c.payload, t.event.c.audience).where(
+                t.event.c.seq.in_([own, posted["seq"]])
+            )
+        ).all()
+    assert len(rows) == 2
+    for row in rows:
+        assert "held" in row.payload and row.payload["held"] == []
+        assert not [token for token in row.audience if token.startswith("held:")]
+    served = owner.get(f"/projects/maintainer/maity/events?after={own - 1}").json()["items"]
+    assert [i["payload"]["held"] for i in served if i["kind"] == "ticker"] == [[], []]
 
 
 def test_after_pages_carry_a_cursor_while_more_follow(owner: flow.Human) -> None:

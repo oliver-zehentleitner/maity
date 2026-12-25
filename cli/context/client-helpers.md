@@ -266,7 +266,9 @@ holds exactly `main` and the eight names a released `maity_runner` reads from
 `EXIT_USAGE`, `EXIT_REFUSED`, `EXIT_MAINTENANCE` and `EXIT_INTERRUPTED`. That is the union over
 every tag: `cli-v0.1.0` and `v0.1.0` to `v0.1.3` read these eight, and no earlier tag has a
 separate runner package (before `cli-v0.1.0` the runner was `maity.runner`, which reads nothing
-from `maity.cli`). `cli.py` imports nothing else it does not use itself. The tests read and
+from `maity.cli`). Since tsk-j7f8dfd7ehfw `_utf8_streams` and `_explain` are kept there as
+aliases of `maity.exitmap.utf8_streams` and `explain`, which the runner in this tree and `cli.py`
+call (entry b5dae3df). `cli.py` imports nothing else it does not use itself. The tests read and
 patch every other name in its defining module; `tests/test_cli_exports.py` pins `__all__` and
 fails a test that reads from `maity.cli` a name `cli.py` neither defines nor lists there.
 
@@ -284,3 +286,77 @@ but every name one ever read stays: an older runner beside a newer maity must no
   the union over the tags counts, not today's reader alone.
 - Treating every attribute of `maity.cli` as released: no document names a module attribute as
   an interface, and the lead ruled it out.
+
+## Both entry points map an error to its line and exit in `maity.exitmap`; each keeps what is its alone
+
+**Id:** b5dae3df-00c9-451c-befb-7f3e8031c6df
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-j7f8dfd7ehfw (audit finding: `maity_runner.cli.main` copied maity's `_main` mapping and called `maity.cli`'s private `_utf8_streams` and `_explain`) and the lead's order on it: pins of both mains first, the Windows change the only intended behaviour change; `cli/src/maity/exitmap.py`, `cli/src/maity/cli.py` `_main`, `cli/runner/src/maity_runner/cli.py` `main`; `cli/tests/test_main_errors.py`
+**See:** client-helpers.md#clipy-re-exports-only-the-entry-point-and-what-a-released-runner-reads-the-tests-read-each-name-where-it-is-defined — a944dfb1-b0ad-4572-bcd9-4aacc5231260 — as of 2026-12-14
+**Revisit when:** the runner's main has to map an error maity's does not, or maity's isolation exit or machine error line should apply to the runner too
+
+`maity.exitmap` holds the errors both mains say in one line (`ERRORS`: state, git facts, hub,
+credential format, tool and OS errors), `failure` (a maintenance window's end and exit 7,
+otherwise `explain` and exit 1), `explain` with `isolated`, `utf8_streams`, and the start of the
+Windows refusal (`RUNNER_ON_WINDOWS`). What stays in each main is what differed between them
+when the pins were taken, kept as it was: the message prefix (`maity:`, `maity-runner:`) and the
+end of the Windows line; `CommandError`, which only maity's commands raise and only maity maps;
+maity's exit 5 for an isolation (the runner exits 1 with the same line), its machine error
+line (`_FAILED_CODE`) and its note on a newer identity after `credential_revoked`; the runner's
+`ConfigError` and `Refused`; and each placed-session refusal, whose wording and exemptions
+differ. On Windows `maity runner` refuses only its agents'-side operations, all of them as
+before (the loop, logcap, limitread, scratchop, skillop, codexd, worktree-prune and
+git-leftovers call POSIX-only process groups, `pwd`, uids or descriptor walks; trust, plaincall
+and stub do not, but serve only a runner, which does not run on Windows); a moved operator
+command says where it went, as elsewhere.
+
+**Reason:** a copy of the mapping drifts, and the runner reached into `maity.cli`'s private
+names for it. A small module rather than public names in `maity.cli`: `cli.py`'s `__all__` is
+pinned to the entry point and what released runners read (a944dfb1), and the mapping does not
+depend on the parser or on any command group, only on `session`, `commands.common` and the
+error classes. The runner imports it the way it imports `maity.cli`, from the `maity` it pins.
+
+**Rejected alternatives:**
+- Public `utf8_streams`, `explain` and a mapper in `maity.cli`: grows the pinned `__all__` for
+  a name that is not a released runner's read yet.
+- One function that also writes the line and applies maity's isolation exit: the runner would
+  change its exit for an isolation from 1 to 5, a behaviour change the card did not ask for.
+- Dropping `maity.cli._utf8_streams` and `_explain`: released runners call them (a944dfb1).
+
+## The bounded and seq options take ASCII digits only, through one type with one message
+
+**Id:** 2ef506e0-5e0d-47b2-85e7-ed4563c23bf0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-6b2rbjaxjn52 (audit round 4, duplication); the measurement of every option's accepted inputs and error text on that card and the lead's go on it, 2026-12-07, which chose the rule, the message form and folding `chat --after`/`--before` in
+**Revisit when:** an option needs a sign, a non-decimal form or another unit (seconds as `90s`, say), or argparse's own int handling changes what it prints
+
+The options listed below go through `commands.common._whole(low, high, name)`: the value
+must be ASCII digits only (leading zeros allowed) and within `low` to `high`, or `low` and up
+when `high` is None. Every refusal reads `<low> to <high>, not '<value>'` (or `>= <low>, not
+'<value>'`) after argparse's `argument <option>:`. The users are `chat --limit`, `messages
+--limit`, `ticker --limit`, `placement stop --grace`, `uuid -n` and the seq options
+(`messages --after`/`--before`, `chat --after`/`--before`, `say --in-reply-to`). Each module
+keeps its type under its old name (`_chat_limit`, `_ticker_limit`, `_grace`, `_uuid_count`,
+`_seq_arg`), which `name` sets as the function's `__name__`, so the parser golden, which
+records a type's name, stays as it was. `wait --timeout` is not among them: it stays `int`
+(a leading `+` passes) and is range-checked together with `MAITY_WAIT_TIMEOUT`, outside
+argparse; this card left it as it was.
+
+**Reason:** the five types written by hand parsed differently: two took ASCII digits only,
+three went through `int()`, which also takes surrounding whitespace, a `+`, `_` between digits
+and other scripts' decimal digits, and the error texts came in four forms, one of them
+argparse's generic `invalid _grace value`, which names a private function. A count, a number
+of seconds and a seq are typed by a person or a script as plain digits; the wider set only
+lets a mistyped or pasted value through as a different number (`1_0` as 10).
+
+**Rejected alternatives:**
+- `int()`-based acceptance for all, the rule of three of the five: it keeps taking values that
+  no one means as a count, and its refusals come only from the range check.
+- One rule but each option's old message: four forms for one rule, and `--grace` would keep
+  argparse's generic text.
+- Leaving `chat --after`/`--before` on plain `int`: a negative or padded seq means nothing
+  there, and `messages --after` already refused it.

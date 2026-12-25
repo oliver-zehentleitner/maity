@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, proc, redact, state
+from maity import clonecheck, proc, redact, repourl, state
 
 # A project as the hub names it since the namespace (§6.25): `<owner>/<slug>`.
 from maity.names import FULL_NAME as FULL_NAME
@@ -40,7 +40,6 @@ from maity.runner.folder import Folder as Folder
 from maity.runner.folder import Refused as Refused
 from maity.runner.folder import listed as listed
 from maity.runner.scratchop import SCRATCH as SCRATCH  # defined there: it runs with `-I`
-from maity.runner.scratchop import SCRATCH_ID as SCRATCH_ID
 from maity.runner.scratchop import TMP_LEAF as TMP_LEAF
 from maity.runner.scratchop import TOKEN as TOKEN
 
@@ -151,6 +150,17 @@ def _no_rule_glob(path: Path) -> None:
         )
 
 
+def agents_root(root: Path, remote: str | bool = "") -> Path:
+    """The workspaces `root` as the agents' side names it: resolved here, as given on an ssh
+    host, whose path is a remote one the runner's file system knows nothing of and which the
+    configuration confines (REMOTE_PATH). `remote` is the target's `host`, or `not as_user.here`
+    where only the user is at hand; a falsy one is this machine. The one place the clone's
+    path (locate), the scratch (scratch_of), its holder and the password holder are built
+    from, and the root the sandbox deny lists and the other clones' credentials are named
+    under, so no one of them can name another root than the rest."""
+    return root if remote else root.resolve()
+
+
 def scratch_of(
     root: Path, project: str, placement_id: str, host: str = "", former: bool = False
 ) -> Path:
@@ -161,9 +171,9 @@ def scratch_of(
     which a host whose `maity` has no holder op keeps, and which is still measured and removed
     where a placement made it. Not resolved: what is there is the agents' to write, and the
     runner reaches it only from the root down (scratchop)."""
-    if not (TOKEN.fullmatch(project) and SCRATCH_ID.fullmatch(placement_id)):
+    if not (TOKEN.fullmatch(project) and clonecheck.PLACEMENT_ID.fullmatch(placement_id)):
         raise Refused("workspace_in_use", "workspace_unrecorded")
-    base = root if host else root.resolve()
+    base = agents_root(root, host)
     if former:
         path = base / project / SCRATCH / placement_id
     else:
@@ -175,7 +185,7 @@ def scratch_of(
 
 def scratch_holder_of(root: Path, host: str = "") -> Path:
     """The holder of every scratch under `root`, `<root>/.scratch` (scratch_of)."""
-    return (root if host else root.resolve()) / SCRATCH
+    return agents_root(root, host) / SCRATCH
 
 
 def uses_folder(harness_id: str) -> bool:
@@ -219,9 +229,9 @@ def locate(root: Path, project: str, clone: str, host: str = "", folder: bool = 
     tokens cannot leave it either way."""
     if not (TOKEN.fullmatch(project) and TOKEN.fullmatch(clone)):
         raise Refused("workspace_in_use", "workspace_unrecorded")
+    base = agents_root(root, host)
     if host:
-        return Workspace(root / project / clone, project, clone, host, folder)
-    base = root.resolve()
+        return Workspace(base / project / clone, project, clone, host, folder)
     path = (base / project / clone).resolve()
     if path.parent.parent != base:
         raise Refused("workspace_in_use", "workspace_unrecorded")
@@ -258,8 +268,6 @@ def stale_index_lock(path: Path, now: float | None = None, as_user: AsUser = RUN
 
 
 def records(state_dir: Path) -> dict[str, Any]:
-    if not state_dir.is_dir():
-        return {}
     return state.load_state(state_dir, name=RECORDS)
 
 
@@ -305,6 +313,17 @@ def recorded_layout(record: Any) -> bool:
     return isinstance(record, dict) and record.get("layout") == FOLDER
 
 
+def same_origin(url: str, repository: str) -> bool:
+    """Whether the clone's origin `url` is `repository`: the same raw text, or both read as Git
+    remotes by their transport (`maity.repourl.remote`) to the same key. Nothing is stripped:
+    a remote that names no repository (a malformed or ambiguous one, whitespace around it
+    included) equals no other value: it fails closed (cli/context/runner.md)."""
+    if url == repository:
+        return True
+    found = repourl.remote_key(url)
+    return found is not None and found == repourl.remote_key(repository)
+
+
 def inspect(
     cfg: config.Config,
     workspace: Workspace,
@@ -319,7 +338,7 @@ def inspect(
     found = owned(cfg, workspace, agent, placement_id)
     plain(workspace, as_user)
     url = origin(workspace.repo, as_user)
-    if url is None or config.normalise_repository(url) != config.normalise_repository(repository):
+    if url is None or not same_origin(url, repository):
         raise Refused("workspace_in_use", "origin_mismatch")
     return found
 

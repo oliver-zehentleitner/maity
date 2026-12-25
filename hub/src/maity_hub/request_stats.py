@@ -34,6 +34,13 @@ ROUTE_LINES = 10  # at most this many `stats_route` lines per window
 # The server passes any method token on; only these become a key, or a client could grow the
 # window without bound and write what it likes into the log.
 METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+# The statuses of a call the hub refuses by who or how often, counted by code (§1.1): 401 (the
+# credential or its signature), 403 (the role), 429 (a limit).
+REFUSED = (401, 403, 429)
+REFUSAL_LINES = 10  # at most this many `stats_refused` lines per window
+# Distinct (status, code, reason, scope) a window keeps; the rest count as `error=other`. The
+# parts are tokens of the hub's own codes, so this is a bound that should never be reached.
+REFUSAL_KEYS = 128
 LOAD_TICK = 0.1  # seconds between two looks at the event loop and the threads
 
 
@@ -62,6 +69,8 @@ class Snapshot:
     errors: int  # 5xx
     slowest_ms: int
     routes: dict[tuple[str, str], RouteTimes] = field(default_factory=dict)
+    # 401, 403 and 429 by (status, code, reason, scope); `-` for a reason or scope not named
+    refusals: dict[tuple[int, str, str, str], int] = field(default_factory=dict)
 
 
 class Window:
@@ -73,9 +82,19 @@ class Window:
         self._errors = 0
         self._slowest = 0
         self._routes: dict[tuple[str, str], RouteTimes] = {}
+        self._refusals: dict[tuple[int, str, str, str], int] = {}
 
-    def record(self, status: int, ms: int, method: str = "", route: str = "") -> None:
-        """`route` is left out for a held long-poll, which counts only in the totals."""
+    def record(
+        self,
+        status: int,
+        ms: int,
+        method: str = "",
+        route: str = "",
+        refusal: tuple[str, str, str] | None = None,
+    ) -> None:
+        """`route` is left out for a held long-poll, which counts only in the totals.
+        `refusal` is the code, reason and scope the request log names (`""` for none); a
+        401, 403 or 429 is counted by them."""
         with self._lock:
             self._requests += 1
             if status >= 500:
@@ -84,13 +103,22 @@ class Window:
             if route:
                 key = (method if method in METHODS else "OTHER", route)
                 self._routes.setdefault(key, RouteTimes()).add(ms)
+            if status in REFUSED:
+                code, reason, scope = refusal or ("?", "", "")
+                kept = (status, code, reason or "-", scope or "-")
+                if kept not in self._refusals and len(self._refusals) >= REFUSAL_KEYS:
+                    kept = (status, "other", "-", "-")
+                self._refusals[kept] = self._refusals.get(kept, 0) + 1
 
     def take(self) -> Snapshot:
         """What the window holds, which then starts again."""
         with self._lock:
-            taken = Snapshot(self._requests, self._errors, self._slowest, self._routes)
+            taken = Snapshot(
+                self._requests, self._errors, self._slowest, self._routes, self._refusals
+            )
             self._requests = self._errors = self._slowest = 0
             self._routes = {}
+            self._refusals = {}
         return taken
 
 
@@ -209,9 +237,11 @@ def lines(
     load: LoadWindow,
     async_engine: Engine | None = None,
 ) -> list[str]:
-    """The `stats` line, then the routes with a slow request, the worst first. `slow_routes` says
-    how many there were, so a cut list shows itself. `async_engine` is the async engine's
-    `sync_engine`, whose pool every call's authentication takes (`deps._resolve`)."""
+    """The `stats` line, then the routes with a slow request, the worst first, then the
+    refusals by code, the most first. `slow_routes` says how many routes there were, so a cut
+    list shows itself; `refused_<status>` counts every 401, 403 and 429, whatever the lines cut.
+    `async_engine` is the async engine's `sync_engine`, whose pool every call's authentication
+    takes (`deps._resolve`)."""
     taken = window.take()
     pools = pool_fields(engine)
     if async_engine is not None:
@@ -220,15 +250,25 @@ def lines(
         ((key, times) for key, times in taken.routes.items() if times.over_1s),
         key=lambda item: (-item[1].over_1s, -item[1].total_ms, item[0]),
     )
+    refused = sorted(taken.refusals.items(), key=lambda item: (-item[1], item[0]))
+    refused_totals = " ".join(
+        f"refused_{status}={sum(n for key, n in taken.refusals.items() if key[0] == status)}"
+        for status in REFUSED
+    )
     return [
         f"stats window={seconds:g}s requests={taken.requests} 5xx={taken.errors} "
         f"max_ms={taken.slowest_ms} slow_routes={len(slow)} {pools} {load.fields()} "
-        f"pid={os.getpid()}",
+        f"{refused_totals} pid={os.getpid()}",
         *(
             f"stats_route window={seconds:g}s method={method} route={route} "
             f"requests={times.requests} over_1s={times.over_1s} over_3s={times.over_3s} "
             f"total_ms={times.total_ms} max_ms={times.slowest_ms}"
             for (method, route), times in slow[:ROUTE_LINES]
+        ),
+        *(
+            f"stats_refused window={seconds:g}s status={status} error={code} reason={reason} "
+            f"scope={scope} requests={count}"
+            for (status, code, reason, scope), count in refused[:REFUSAL_LINES]
         ),
     ]
 

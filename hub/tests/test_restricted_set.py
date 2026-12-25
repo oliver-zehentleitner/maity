@@ -1,7 +1,6 @@
 """docs/api.md §6.1 "Restricted access" and §6.4 "Restricted text", the part after the routes:
 the setting (who may change it, its refusals, how it is served per reader), the change event
-and who reads it, the five ways into the set and an owner change, the notices and the
-`guide_role` sentence."""
+and who reads it, the four ways into the set, the notices and the `guide_role` sentence."""
 
 from __future__ import annotations
 
@@ -321,34 +320,6 @@ def test_raising_a_guest_and_lifting_an_isolation_enter_the_set(
     assert causes == [("trust_raised", [guest.id]), ("isolation_ended", [agent.id])]
 
 
-def test_an_owner_change_takes_a_listed_agent_off_under_nobody_except(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    anna = _member(make_client, migrated, "anna")
-    agent = flow.agent(make_client, owner)
-    _set(migrated, "nobody_except", [anna.id, agent.id])
-    with events.transaction(migrated) as conn:
-        restricted.owner_changed(conn, agent.id, events.Actor(None))
-    with migrated.connect() as conn:
-        stored = conn.execute(select(t.project.c.settings)).scalar_one()["restricted_access"]
-    assert stored == {"mode": "nobody_except", "members": [anna.id]}
-    [left] = _set_events(anna)
-    assert left["payload"]["action"] == "left" and left["payload"]["cause"] == "owner_changed"
-    assert left["payload"]["by"] == "hub"
-    assert [m["id"] for m in left["payload"]["members"]] == [agent.id]
-    # An agent that was not in the set leaves nothing but the project_updated.
-    _set(migrated, "nobody_except", [anna.id, agent.id])
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.membership)
-            .where(t.membership.c.agent_id == agent.id)
-            .values(isolated_since=clock.now())
-        )
-    with events.transaction(migrated) as conn:
-        restricted.owner_changed(conn, agent.id, events.Actor(None))
-    assert len(_set_events(anna)) == 1
-
-
 # --- the notices ----------------------------------------------------------------------------
 
 
@@ -554,7 +525,7 @@ def test_an_admin_agent_outside_the_set_reads_no_members(
 def test_restricted_wakes_are_projected_to_the_reader_alone(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """e5zv 79591 / spq4 79602 / views._wakes: the "restricted:" prefix. A multi-instance
+    """e5zv 79591 / spq4 79602 / event_views._wakes: the "restricted:" prefix. A multi-instance
     team in the set populates row.wakes; another reader in the set must not see that team's
     wakes on the served restricted_changed (§6.4)."""
     from maity_hub import listening

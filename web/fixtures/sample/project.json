@@ -26,7 +26,8 @@
     "tag_authority": "human",
     "steward_writes": "cards_only",
     "lease_seconds": 7200,
-    "badge": "members"
+    "badge": "members",
+    "max_placements": 8
   },
   "absence": {
     "until": "2026-10-22T08:00:00Z",
@@ -37,7 +38,8 @@
       "CHANGELOG has a section for this version",
       "live version equals the tag"
     ],
-    "restricted_access": null
+    "restricted_access": null,
+    "repository_forge": null
   },
   "rules_version": 3,
   "created_at": "2026-09-02T10:00:00Z",

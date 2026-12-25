@@ -17,10 +17,10 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, invalid, rate_limited
-from maity_hub.models import Strict
+from maity_hub.event_views import event_views
+from maity_hub.models import OUT_OF_RANGE, Strict, in_utc
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -165,10 +165,9 @@ def post_item(slug: str, body: PostIn, request: Request, caller: AnyCaller) -> J
         if kind == "note":
             facts["areas"] = list(body.areas or [])
         if kind == "release":
-            version = (card.release_data or {}).get("version") or card.release_version or ""
-            key = f"release:{version}"
-            facts["release"] = {"task_id": card.id, "version": version}
-            facts["tasks"] = [card.id]
+            release = ticker.release_facts(card)
+            key = release.key
+            facts.update(release.facts)
         if kind == "deploy":
             d = body.deploy
             key = f"deploy:{d['environment']}:{d.get('sha') or d.get('version')}"
@@ -227,9 +226,18 @@ def _since(raw: str | None) -> datetime | None:
     if not re.search(r"(Z|[+-]\d{2}:\d{2})$", raw):
         raise invalid({"since": "invalid"}, "since needs an offset")
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        since = clock.parse_rfc3339(raw)
     except ValueError:
         raise invalid({"since": "invalid"}) from None
+    # A date alone with an offset-like suffix (`2026-10-22Z`, `2026-10-22+02:00`) passes the
+    # suffix test, and `fromisoformat` reads the sign as the separator: a naive time, which
+    # `in_utc` and the comparison with the items' times cannot take.
+    if since.tzinfo is None:
+        raise invalid({"since": "invalid"}, "since needs an offset")
+    # Only compared in Python, which takes it, but refused as every other time input is (§1.1).
+    if in_utc(since) is None:
+        raise invalid({"since": "out_of_range"}, OUT_OF_RANGE)
+    return since
 
 
 def _cursor(seq: int, filters: str, ascending: bool) -> str:

@@ -17,6 +17,7 @@ from maity_hub import events, github_app, ktw, longpoll, wakeups
 from maity_hub.db import APPLICATION_LISTENER
 from maity_hub.deps import WAIT_MAX
 from tests import factory
+from tests.conftest import patch_method_of
 
 
 def _url(engine: Engine) -> str:
@@ -117,7 +118,9 @@ def test_a_lost_connection_wakes_every_waiter_and_listens_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     spreads: list[float] = []
-    monkeypatch.setattr(longpoll.registry, "wake_all", lambda spread=0.0: spreads.append(spread))
+    patch_method_of(
+        monkeypatch, longpoll.registry, "wake_all", lambda spread=0.0: spreads.append(spread)
+    )
     with postgres.begin() as conn:
         ended = (
             conn.execute(
@@ -272,7 +275,7 @@ def test_a_ring_on_another_replica_wakes_a_held_bell(
     monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", _SLOW_FALLBACK)
 
     async def hold_and_wait() -> float:
-        hold = wakeups.held(postgres, "bell", wait_key="s-1", ring_key="hum-1", poll=0.5)
+        hold = await wakeups.held(postgres, "bell", wait_key="s-1", ring_key="hum-1", poll=0.5)
         try:
             began = time.monotonic()
 
@@ -295,7 +298,7 @@ def test_an_event_in_its_projects_wakes_a_held_bell(
     monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", _SLOW_FALLBACK)
 
     async def hold_and_wait() -> float:
-        hold = wakeups.held(
+        hold = await wakeups.held(
             postgres,
             "bell",
             wait_key="s-2",
@@ -331,7 +334,7 @@ def test_without_postgresql_a_held_wait_polls(migrated: Engine) -> None:
         pytest.skip("PostgreSQL rings")
 
     async def hold_and_wait() -> float:
-        hold = wakeups.held(migrated, "bell", wait_key="s-3", ring_key="hum-3", poll=0.05)
+        hold = await wakeups.held(migrated, "bell", wait_key="s-3", ring_key="hum-3", poll=0.05)
         began = time.monotonic()
         await hold.pause(5)
         hold.close()
@@ -381,10 +384,10 @@ def test_a_held_bell_sleeps_its_own_safety(postgres: Engine) -> None:
     """`held` hands the bell's safety to its pause; the device codes keep the short fallback."""
 
     async def built() -> tuple[wakeups.Held, wakeups.Held]:
-        bell = wakeups.held(
+        bell = await wakeups.held(
             postgres, "bell", wait_key="s", ring_key="h", poll=0.5, slow=True, safety=0.6
         )
-        device = wakeups.held(postgres, "device", wait_key="d", ring_key="d", poll=0.5)
+        device = await wakeups.held(postgres, "device", wait_key="d", ring_key="d", poll=0.5)
         bell.close()
         device.close()
         return bell, device
@@ -415,7 +418,7 @@ def _paused(*, slow: bool, listening: bool, safety: float | None = None) -> floa
             session_id=None,
             loop=asyncio.get_running_loop(),
         )
-        hold = wakeups.Held(0.01, waiter, "", waiter.wake, slow, safety)
+        hold = wakeups.Held(0.01, waiter, shared=True, slow=slow, safety=safety)
         if listening:
             wakeups._listening.set()
         began = time.monotonic()
@@ -463,7 +466,7 @@ def _paused_through_a_drop(drop: Callable[[], None], after: float = 0.2) -> tupl
         )
         longpoll.registry.enter(waiter)
         try:
-            hold = wakeups.Held(0.01, waiter, "", waiter.wake, True)
+            hold = wakeups.Held(0.01, waiter, shared=True, slow=True)
             wakeups._listening.set()
             threading.Timer(after, drop).start()
             began = time.monotonic()
@@ -496,7 +499,9 @@ def test_a_stopping_listener_wakes_nobody(
     not_listening: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     woken: list[float] = []
-    monkeypatch.setattr(longpoll.registry, "wake_all", lambda spread=0.0: woken.append(spread))
+    patch_method_of(
+        monkeypatch, longpoll.registry, "wake_all", lambda spread=0.0: woken.append(spread)
+    )
     wakeups._listening.set()
     wakeups.lost(stopping=True)
     assert woken == [] and not wakeups._listening.is_set()
@@ -679,7 +684,7 @@ def test_a_forget_on_a_plain_begin_raises_and_forgets_nothing(
     """Review A2595 P3-1: the second forget runs only after an `events.transaction` commits, so a
     forget on a plain `engine.begin()` fails loudly instead of forgetting only before it."""
     forgotten: list[object] = []
-    monkeypatch.setattr(ktw.CACHE, "forget", forgotten.append)
+    patch_method_of(monkeypatch, ktw.CACHE, "forget", forgotten.append)
     monkeypatch.setattr(github_app, "forget_token", lambda *ids: forgotten.append(ids))
     with pytest.raises(RuntimeError, match="outside events.transaction"), migrated.begin() as conn:
         if forget == "repository":
@@ -687,3 +692,24 @@ def test_a_forget_on_a_plain_begin_raises_and_forgets_nothing(
         else:
             wakeups.forget_token_everywhere(conn, SimpleNamespace(app_id="app-1"), 7)  # type: ignore[arg-type]
     assert forgotten == []
+
+
+def test_a_lost_listener_connection_logs_its_cause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A background loop: the broad catch stays, and the warning carries the cause
+    (tsk-mpqqc07cww6v, item 6)."""
+    listener = object.__new__(wakeups.Listener)
+    listener._stop = threading.Event()
+    listener.listening = threading.Event()
+
+    def listen(catch_up: bool) -> None:
+        listener._stop.set()  # one pass of the loop, then it ends
+        raise RuntimeError("the connection went away")
+
+    monkeypatch.setattr(listener, "_listen", listen)
+    monkeypatch.setattr(wakeups, "forget_all", lambda: None)
+    with caplog.at_level("WARNING", logger=wakeups.log.name):
+        listener._run()
+    [warned] = [r for r in caplog.records if "has no connection" in r.getMessage()]
+    assert warned.exc_info is not None

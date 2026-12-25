@@ -257,7 +257,7 @@ holds one holds the other.
 
 **Id:** dfa74947-71ea-4a17-b4ce-880bb7f7fbe8
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the security team's pass over availability and cover (tsk-2sbdgtpma33j); the choice between the two return outcomes was left to the coder by the card
 **See:** availability.md#a-substitute-is-chosen-by-the-answer-rule-of-a-proposals-kind-not-by-requestsanswer-alone — 4a789780-f18f-42fd-b51a-e2aa846eaf2c — as of 2026-11-30

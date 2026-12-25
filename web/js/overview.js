@@ -13,17 +13,9 @@ window.Maity = window.Maity || {};
 (function (M) {
   const { h, append, clear, safeUrl, formatAgo } = M.dom;
 
-  const COLUMNS = ["proposed", "open", "in_progress", "blocked", "review", "done", "cancelled"];
-  // Getters: a label is the catalog's when shown.
-  const COLUMN_LABELS = {
-    get proposed() { return M.t("cards.column.proposed"); },
-    get open() { return M.t("cards.column.open"); },
-    get in_progress() { return M.t("cards.column.in_progress"); },
-    get blocked() { return M.t("cards.column.blocked"); },
-    get review() { return M.t("cards.column.review"); },
-    get done() { return M.t("cards.column.done"); },
-    get cancelled() { return M.t("cards.column.cancelled"); },
-  };
+  // The board's columns in order and their names are js/board-edit.js's (M.boardEdit.COLUMNS,
+  // columnName), read when drawn.
+  const columns = () => M.boardEdit.COLUMNS.map(([s]) => s);
   // A column's count as a screen reader hears it in the bar's name.
   const COLUMN_COUNTS = {
     proposed: (n) => M.t("overview.bar.proposed", { count: n }),
@@ -65,16 +57,10 @@ window.Maity = window.Maity || {};
     return href ? h("a", { href, rel: "noopener noreferrer", target: "_blank", "data-key": key }, text) : text;
   }
 
-  // A file's page on the forge at the default branch: GitHub and GitLab
-  // only, whose path shapes are known; anything else gets no link.
+  // A file's page on the forge at the default branch (§6.11, js/app.js M.forgePages): GitHub,
+  // GitLab, Gitea and Bitbucket in its two forms; `other` gets no link.
   function contractUrl(repo, path) {
-    const base = repo && safeUrl(repo.url) ? String(repo.url).replace(/\.git$/, "").replace(/\/+$/, "") : null;
-    if (!base || !repo.default_branch) return null;
-    const branch = encodeURIComponent(repo.default_branch);
-    const file = path.split("/").map(encodeURIComponent).join("/");
-    if (repo.forge === "github") return base + "/blob/" + branch + "/" + file;
-    if (repo.forge === "gitlab") return base + "/-/blob/" + branch + "/" + file;
-    return null;
+    return repo && M.forgePages ? M.forgePages.file(repo, repo.default_branch, path) : null;
   }
 
   // A panel's head (the designer's handover, #6484): the heading, quiet
@@ -197,6 +183,7 @@ window.Maity = window.Maity || {};
   // under it whose every item links to the board.
   function board(ctx, o) {
     const counts = (o.board && o.board.counts) || {};
+    const COLUMNS = columns();
     const total = COLUMNS.reduce((n, s) => n + (counts[s] || 0), 0);
     const bar = h("div", { class: "overview-bar", role: "img",
       "aria-label": M.fmt.list(COLUMNS.map((s) => COLUMN_COUNTS[s](counts[s] || 0))) });
@@ -213,7 +200,7 @@ window.Maity = window.Maity || {};
       total
         ? [bar, h("ul", { class: "overview-counts" }, COLUMNS.map((s) => h("li", { "data-status": s },
           h("a", { href: ctx.link("board"), "data-key": "count:" + s },
-            h("span", { class: "n" }, String(counts[s] || 0)), h("span", { class: "overview-swatch seg-" + s, "aria-hidden": "true" }), " " + COLUMN_LABELS[s]))))]
+            h("span", { class: "n" }, String(counts[s] || 0)), h("span", { class: "overview-swatch seg-" + s, "aria-hidden": "true" }), " " + M.boardEdit.columnName(s)))))]
         : h("p", { class: "muted" }, M.t("overview.board.none")),
       o.board && o.board.closed_after ? h("p", { class: "hint" }, M.t("overview.board.window", { count: M.boardWindowDays })) : null);
   }
@@ -254,8 +241,8 @@ window.Maity = window.Maity || {};
         ? h("ol", { class: "overview-reports" }, list.map((r) => h("li", null,
           h("span", { class: "overview-report-avatar" }, M.avatar({ id: r.reported_by.member_id, avatar_url: r.reported_by.avatar_url }, 22)),
           h("div", { class: "overview-report-body" },
-            // The board has no card route yet: a report links to the board.
-            h("a", { href: ctx.link("board"), "data-key": "report:" + r.task.id }, h("span", { class: "card-id" }, r.task.id), " " + r.task.title),
+            // A report links to its card, which opens on the board (tasks/<id>), as the swarm's do.
+            h("a", { href: ctx.link("tasks", r.task.id), "data-key": "report:" + r.task.id }, h("span", { class: "card-id" }, r.task.id), " " + r.task.title),
             h("div", { class: "overview-report-meta muted" },
               M.dom.memberRef(ctx, r.reported_by, { text: "handle", instance: r.reported_by.instance }),
               " · " + formatAgo(r.reported_at),

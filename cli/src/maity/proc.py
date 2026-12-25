@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Any, Literal, overload
 
 # clonecheck imports this module too; neither uses the other at load time, so the two load in
 # either order.
@@ -153,15 +154,41 @@ def bare_layout(cwd: Path) -> Path | None:
     return None
 
 
+@overload
 def run(
-    cmd: list[str], cwd: Path, timeout: float = TIMEOUT, transports: str = TRANSPORTS
-) -> subprocess.CompletedProcess[str]:
-    """`transports`: what git may use, colon-separated; it replaces every protocol setting,
-    a caller's narrower `-c protocol.*` included, so such a caller passes its own list. A
-    `GIT_ALLOW_PROTOCOL` the operator set narrows it further, never the other way round."""
+    cmd: list[str],
+    cwd: Path,
+    timeout: float = ...,
+    transports: str = ...,
+    *,
+    raw: Literal[True],
+) -> subprocess.CompletedProcess[bytes]: ...
+@overload
+def run(
+    cmd: list[str],
+    cwd: Path,
+    timeout: float = ...,
+    transports: str = ...,
+    *,
+    raw: Literal[False] = ...,
+) -> subprocess.CompletedProcess[str]: ...
+def run(
+    cmd: list[str],
+    cwd: Path,
+    timeout: float = TIMEOUT,
+    transports: str = TRANSPORTS,
+    *,
+    raw: bool = False,
+) -> subprocess.CompletedProcess[Any]:
+    """`raw`: stdout and stderr come back as the bytes the program wrote, not decoded and with
+    no newline translation, for a caller that must see a value exactly as written (a CR or a
+    CRLF in it included). `transports`: what git may use, colon-separated; it replaces every
+    protocol setting, a caller's narrower `-c protocol.*` included, so such a caller passes its
+    own list. A `GIT_ALLOW_PROTOCOL` the operator set narrows it further, never the other way
+    round."""
     env = {**os.environ, **NO_PROMPT, "GIT_ALLOW_PROTOCOL": allowed(transports)}
     if cmd[0] != "git":
-        return _start(cmd, cwd, timeout, env)
+        return _go(cmd, cwd, timeout, env, None, raw)
     try:
         with clonecheck.placement_git(cwd) as pinned:
             if pinned is None:
@@ -177,30 +204,74 @@ def run(
                         " as a bare repository, and git would read its configuration; run"
                         " the command from the clone's root"
                     )
-                return _start(cmd, cwd, timeout, env)
+                return _go(cmd, cwd, timeout, env, None, raw)
             kept = {**clonecheck.kept_env(os.environ), **NO_PROMPT}
-            return _start(cmd, cwd, timeout, {**kept, "GIT_ALLOW_PROTOCOL": allowed(transports),
-                                              **pinned.env}, pinned.git)  # fmt: skip
+            placed = {**kept, "GIT_ALLOW_PROTOCOL": allowed(transports), **pinned.env}
+            return _go(cmd, cwd, timeout, placed, pinned.git, raw)
     except clonecheck.Refused as exc:
         raise ToolRefused(f"maity runs no git here: {exc}") from None
 
 
+@overload
 def git(
-    cwd: Path, *args: str, literal: bool = False, timeout: float | None = None
-) -> subprocess.CompletedProcess[str]:
+    cwd: Path, *args: str, literal: bool = ..., timeout: float | None = ..., raw: Literal[True]
+) -> subprocess.CompletedProcess[bytes]: ...
+@overload
+def git(
+    cwd: Path,
+    *args: str,
+    literal: bool = ...,
+    timeout: float | None = ...,
+    raw: Literal[False] = ...,
+) -> subprocess.CompletedProcess[str]: ...
+def git(
+    cwd: Path,
+    *args: str,
+    literal: bool = False,
+    timeout: float | None = None,
+    raw: bool = False,
+) -> subprocess.CompletedProcess[Any]:
     """maity's own git (`GIT`) with `args`, started in `cwd` through `run`, so the clone check
     and the bare-repository refusal stand on this path as on every other. `literal`: git takes
     every pathspec as the path it names (`--literal-pathspecs`). `timeout`: seconds, else
     `run`'s own. The result comes back as it is, a non-zero exit included: what that means is
     each caller's to say (an answer, an error of its own)."""
     cmd = [*GIT, "--literal-pathspecs", *args] if literal else [*GIT, *args]
-    return run(cmd, cwd) if timeout is None else run(cmd, cwd, timeout=timeout)
+    if timeout is None:
+        return run(cmd, cwd, raw=True) if raw else run(cmd, cwd)
+    return run(cmd, cwd, timeout=timeout, raw=True) if raw else run(cmd, cwd, timeout=timeout)
+
+
+def _go(
+    cmd: list[str],
+    cwd: Path,
+    timeout: float,
+    env: dict[str, str],
+    path: str | None,
+    raw: bool,
+) -> subprocess.CompletedProcess[Any]:
+    """`_start`, with `raw` passed on only when it is set, so every other call starts the
+    program exactly as before."""
+    if raw:
+        return _start(cmd, cwd, timeout, env, path, raw=True)
+    return _start(cmd, cwd, timeout, env) if path is None else _start(cmd, cwd, timeout, env, path)
 
 
 def _start(
-    cmd: list[str], cwd: Path, timeout: float, env: dict[str, str], path: str | None = None
-) -> subprocess.CompletedProcess[str]:
-    """`path`: the program to start for `cmd[0]`, when the caller fixed it; else PATH's."""
+    cmd: list[str],
+    cwd: Path,
+    timeout: float,
+    env: dict[str, str],
+    path: str | None = None,
+    *,
+    raw: bool = False,
+) -> subprocess.CompletedProcess[Any]:
+    """`path`: the program to start for `cmd[0]`, when the caller fixed it; else PATH's.
+    `raw`: no decoding and no newline translation (text mode turns CRLF and a lone CR into
+    LF)."""
+    text: dict[str, Any] = (
+        {} if raw else {"encoding": "utf-8", "errors": "replace"}
+    )  # utf-8: what a file holds is not this machine's locale
     if os.name == "nt":
         # git and gh start programs of their own (ssh, credential helpers): not from cwd either.
         env["NoDefaultCurrentDirectoryInExePath"] = "1"
@@ -214,8 +285,7 @@ def _start(
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            encoding="utf-8",  # what a file holds is not this machine's locale
-            errors="replace",
+            **text,
             timeout=timeout,
             check=False,
         )

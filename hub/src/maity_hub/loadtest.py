@@ -42,6 +42,7 @@ from maity_hub import (
     handle_register,
     handles,
     namespace,
+    paths,
     policy,
     rules,
     setup_cards,
@@ -239,7 +240,6 @@ def seed(engine: Engine, humans: int, out: Path) -> int:
 
 # ----- purge -----------------------------------------------------------------------------------
 
-HANDLE = re.compile(rf"{re.escape(PREFIX)}[0-9]+")
 # What the seed's accounts are; every row that refers to one of these goes with them.
 ANCHORS = ("human", "project", "agent_profile", "membership")
 # Tables that name an account without a foreign key: the column, and whose ids it holds.
@@ -297,7 +297,7 @@ def find(conn: Connection) -> Doomed:
                 t.human.c.handle.like(f"{PREFIX}%"), t.human.c.password_hash == NO_PASSWORD
             )
         )
-        if HANDLE.fullmatch(handle)
+        if paths.LOADTEST_HANDLE.fullmatch(handle)  # the handles reserved for the seed (§16.11)
     }
     projects = set(
         conn.execute(select(t.project.c.id).where(t.project.c.owner_id.in_(humans))).scalars()

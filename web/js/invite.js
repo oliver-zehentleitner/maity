@@ -12,10 +12,10 @@ window.Maity = window.Maity || {};
   const { h, append, clear, formatTime } = M.dom;
 
   // The bar of a page without a project: the lockup and the theme.
-  function bar(header, extra) {
-    append(clear(header), h("div", { class: "bar" }, M.brandTitle ? M.brandTitle() : null,
-      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null, extra || null,
-      M.themeMenu ? M.themeMenu() : null));
+  function bar(header) {
+    append(clear(header), h("div", { class: "bar" }, M.brandTitle(),
+      M.api.source === "fixtures" ? h("span", { class: "source" }, M.t("header.fixtures")) : null,
+      M.themeMenu()));
   }
 
   // The project's logo only from this hub's own path (the hub names it with its public URL).
@@ -195,9 +195,9 @@ window.Maity = window.Maity || {};
     const issued = h("div", { class: "invite-issued" }, sentBox, links);
     const status = M.statusLine();
     status.el.setAttribute("tabindex", "-1");
-    // Trust owner or admin, and the role proxy, only from an owner (owner_only, §2.3);
-    // proxy only with trust admin (§3.4).
-    const trusts = ctx.isOwner ? M.trust.TRUSTS : ["member", "guest"];
+    // Trust owner or admin only from an owner (owner_only, §2.3); never the role proxy, an
+    // agent's (§2.3, §3.4 `proxy_is_for_agents`). A person may be invited as an owner (M.trust.offeredTrusts).
+    const trusts = M.trust.offeredTrusts(ctx, "human");
     const trust = h("select", { id: "invite-trust" }, trusts.map((r) => h("option", { value: r }, M.trust.trustWord(r))));
     trust.value = "member";
     const role = h("select", { id: "invite-role" });
@@ -208,7 +208,7 @@ window.Maity = window.Maity || {};
     const roles = () => {
       const wanted = role.value || "coder";
       // No steward where the project has no memory provider (§2.3 "The steward").
-      const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || (ctx.isOwner && trust.value === "admin"))).concat(own.map((x) => x.name));
+      const offered = M.trust.offeredRoles(ctx, trust.value, { human: true }).concat(own.map((x) => x.name));
       M.trust.fillRoles(role, offered, wanted, "coder", own);
     };
     const roleHelp = M.trust.roleHint(role);

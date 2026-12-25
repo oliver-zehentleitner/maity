@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from sqlalchemy import Engine, update
 
 from maity_hub import clock
@@ -107,6 +108,50 @@ def test_a_tools_report_outside_the_closed_lists_is_invalid(
         assert (answer.status_code, error(answer)) == (400, "invalid"), bad
     good = advertise(client, runner, with_tools(tool(state="failed", reason="version_failed")))
     assert good.status_code == 200, good.text
+
+
+@pytest.mark.parametrize("field", ["checked_at", "updated_at"])
+@pytest.mark.parametrize(
+    ("value", "code"),
+    [
+        (42, "datetime_type"),
+        ("42", "format"),
+        ("2026-11-12", "format"),
+        ("2026-11-12T06:00:00", "format"),
+        # RFC 3339 text, a day the calendar does not have: the parser's reason (§1.1).
+        ("2026-02-31T06:00:00Z", "datetime_from_date_parsing"),
+        ("0001-01-01T00:00:00+02:00", "out_of_range"),
+        ("9999-12-31T23:59:59-02:00", "out_of_range"),
+    ],
+)
+def test_a_tools_times_are_rfc_3339_text_in_range(
+    make_client: ClientFactory, owner: flow.Human, field: str, value: Any, code: str
+) -> None:
+    runner = paired(make_client, owner)
+    client = make_client()
+    hello(client, runner)
+    answer = advertise(client, runner, with_tools(tool(**{field: value})))
+    assert (answer.status_code, answer.json()["error"]["details"]["fields"]) == (
+        400,
+        {f"capabilities.tools.0.{field}": code},
+    )
+
+
+def test_a_tools_times_keep_null_and_omission_and_are_stored_as_sent(
+    make_client: ClientFactory, owner: flow.Human
+) -> None:
+    runner = paired(make_client, owner)
+    client = make_client()
+    hello(client, runner)
+    omitted = {k: v for k, v in tool().items() if k not in ("checked_at", "updated_at")}
+    offset = tool(checked_at="2026-12-08T10:00:00+02:00")
+    for reported in (omitted, tool(checked_at=None, updated_at=None), offset):
+        answer = advertise(client, runner, with_tools(reported))
+        assert answer.status_code == 200, answer.text
+    # Stored and served as the runner sent it, its offset included, not normalised (§15.16).
+    shown = owner.get(f"/runners/{runner.id}").json()["capabilities"]["tools"]
+    assert shown == [offset]
+    assert shown[0]["checked_at"] == "2026-12-08T10:00:00+02:00"
 
 
 def test_update_now_is_the_owners_for_a_tool_the_runner_updates(

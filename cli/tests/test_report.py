@@ -315,23 +315,6 @@ def test_remote_off_github_is_unknown_without_asking_gh(clone: Path, bin_dir: Pa
     assert gitfacts.mismatches(facts) == []
 
 
-@pytest.mark.parametrize(
-    ("url", "host"),
-    [
-        ("https://github.com/a/b", "github.com"),
-        ("git@github.com:a/b.git", "github.com"),
-        ("ssh://git@gitlab.example:2222/a/b", "gitlab.example"),
-        ("/srv/git/b.git", None),
-        ("C:\\Users\\a\\b.git", None if os.name == "nt" else "C"),
-        ("C:/Users/a/b.git", None if os.name == "nt" else "C"),
-        ("https:///a/b.git", None),
-        ("host-alias:b.git", "host-alias"),
-    ],
-)
-def test_remote_host(url: str, host: str | None) -> None:
-    assert gitfacts.remote_host(url) == host
-
-
 @posix
 def test_a_failing_git_status_is_an_error_not_a_clean_tree(clone: Path) -> None:
     if os.geteuid() == 0:

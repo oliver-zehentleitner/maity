@@ -776,6 +776,7 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .availability-limited { color: var(--text); }
 .badge.member-owner-outside { color: var(--muted); }
 .badge.setup { color: var(--muted); }
+.badge.by-hub { color: var(--accent); }
 .badge.maintenance_round { color: var(--muted); }
 .expired { color: var(--bad); }
 .checkpoint, .report { margin-top: 6px; font-size: 0.88rem; }
@@ -801,8 +802,10 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .claim-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0; }
 .claim-request-actions label { margin: 0; font-size: 0.85rem; }
 .claim-request-actions .hint { flex-basis: 100%; margin: 0; }
-/* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent. */
-.card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+/* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent.
+   Positioned, so a plain one's visually-hidden words stay inside it: a phone's column strip does not
+   clip them, and a later column's widened the page. */
+.card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); position: relative; }
 .card-assignee.kind-human .avatar-svg, .card-assignee.kind-human .avatar-img { clip-path: circle(50%); }
 .card-assignee.kind-agent .avatar-svg, .card-assignee.kind-agent .avatar-img { clip-path: inset(0 round 4px); }
 .card h3 { font-size: 0.94rem; font-weight: 600; line-height: 1.35; margin: var(--s2) 0 var(--s1); }
@@ -998,9 +1001,9 @@ pre.paste-line { white-space: pre-wrap; margin: 4px 0; }
 .card-table tr.disabled { color: var(--muted); }
 .user-name { font-weight: 600; }
 .user-email { overflow-wrap: anywhere; }
-.users-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; margin-bottom: 12px; }
-.users-filter label { font-size: 0.85rem; color: var(--muted); flex-basis: 100%; margin-bottom: -4px; }
-.users-filter label + input, .users-filter label + select { flex: 0 1 18rem; }
+.admin-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 6px 12px; margin-bottom: 12px; }
+.admin-filter label { font-size: 0.85rem; color: var(--muted); flex-basis: 100%; margin-bottom: -4px; }
+.admin-filter label + input, .admin-filter label + select { flex: 0 1 18rem; }
 @media (max-width: 600px) {
   .card-table, .card-table tbody, .card-table tr, .card-table th, .card-table td { display: block; width: auto; }
   .card-table thead { display: none; }
@@ -1337,6 +1340,17 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .md-code code { background: none; padding: 0; }
 .md-lang { font-size: 0.72rem; color: var(--muted); }
 .md-invisible { margin: 0 0 4px; font-size: 0.8rem; }
+/* A table (js/markdown.js) scrolls sideways in its own box and never widens the message. Its cells
+   keep their words: under .md's overflow-wrap: anywhere a wide table would shrink to a letter per
+   column instead of scrolling. Alignment is a class (the policy refuses style attributes), at
+   (0,2,0) so the hub's .stored-page th, td { text-align: left } on a visitor page does not undo it. */
+.md-table-wrap { margin: 6px 0; max-width: 100%; overflow-x: auto; }
+.md-table { border-collapse: collapse; font-size: 0.9em; }
+.md-table th, .md-table td { padding: 3px 8px; border: 1px solid var(--border); text-align: start; vertical-align: top; overflow-wrap: normal; }
+.md-table thead th { background: var(--surface-2); font-weight: 600; }
+.md-table .md-align-left { text-align: left; }
+.md-table .md-align-center { text-align: center; }
+.md-table .md-align-right { text-align: right; }
 .msg-quote { margin-top: 4px; font-size: 0.75rem; padding: 1px 6px; opacity: 0.85; }
 /* The history: day separators, the line before what was new, groups by sender. */
 .messages .day, .messages .new-line { list-style: none; display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.78rem; color: var(--muted); }
@@ -1765,6 +1779,34 @@ a.bell:hover, .menu-button.bell:hover { border-color: var(--accent); }
 .factor-banner .flag { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .factor-banner .flag p { flex: 1 1 20em; margin: 0; }
 
+/* The first steps (js/first-steps.js): the welcome box and the step bar above the view, their
+   pictures in both themes by the page's theme rule (web/context/brand.md). */
+.first-steps, .first-steps-welcome, .first-steps-again { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.first-steps p, .first-steps-welcome p { margin: 6px 0; }
+.first-steps-row { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; font-size: 0.85rem; }
+.first-steps-dot { padding: 2px 10px; border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); }
+.first-steps-dot.done { background: var(--ok-soft); color: var(--text); }
+.first-steps-dot.done::before { content: "✓ "; color: var(--ok); }
+.first-steps-dot.skipped { text-decoration: line-through; }
+.first-steps-dot.current { background: var(--accent-soft); color: var(--text); font-weight: 600; }
+.first-steps-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 6px; }
+.first-steps-page-body { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: flex-start; margin-top: 8px; }
+.first-steps-page-body > div { flex: 1 1 16em; }
+.first-steps-more { margin-top: 6px; }
+.first-steps-picture { display: block; max-width: 100%; height: auto; }
+.first-steps-welcome-head { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.first-steps-welcome-head > div { flex: 1 1 16em; }
+.first-steps-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
+.first-steps-pictures li { flex: 1 1 7rem; max-width: 10rem; font-size: 0.85rem; text-align: center; }
+.first-steps-next { margin: 4px 0; }
+.first-steps-picture.brand-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .first-steps-picture.brand-light { display: none; }
+  :root:not([data-theme="light"]) .first-steps-picture.brand-dark { display: block; }
+}
+:root[data-theme="dark"] .first-steps-picture.brand-light { display: none; }
+:root[data-theme="dark"] .first-steps-picture.brand-dark { display: block; }
+
 /* The change ticker (js/ticker.js). */
 .ticker-tabs { display: flex; gap: 6px; margin: 8px 0; }
 .ticker-tabs button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
@@ -2109,6 +2151,17 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
   .me .bell, .me .menu-button { padding-inline: 5px; gap: 2px; }
   .me .bell .count { padding-inline: 3px; min-width: 1.4em; text-align: center; }
 }
+/* The help menu (js/app.js): a dot while a release is new since the last visit. Below 400 px the
+   row has no room for a sixth button: its entries and its dot move to the profile menu. */
+.help-menu, .profile-menu { position: relative; }
+.help-dot { position: absolute; top: 3px; inset-inline-end: 3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.help-dot[hidden], .profile-menu .help-dot { display: none; }
+@media (max-width: 400px) {
+  .me > .help-box { display: none; }
+  .profile-menu .help-dot:not([hidden]) { display: block; }
+}
+.whats-new-mark { padding: 0 6px; border-radius: var(--radius); background: var(--accent); color: var(--accent-text); font-size: 0.8rem; }
+.whats-new-release time { font-weight: normal; font-size: 0.9rem; }
 
 /* An opened card (js/card-panel.js): beside the columns on a wide screen,
    above them, full width, on a narrow one. */
@@ -2149,6 +2202,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .card-note-form button { justify-self: start; }
 /* A note's Edit and Remove under its text; the edit in place as the post form. */
 .card-note-actions, .card-note-edit-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.history-actions, .history-removed { margin: 4px 0 0; }
 .card-note-edit-form { display: grid; gap: 6px; margin-top: 6px; }
 .card-note-edited { font-size: 0.875em; }
 .card a.card-open { color: inherit; text-decoration: none; }
@@ -2247,6 +2301,8 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .mail-modes-form { display: grid; gap: 6px; }
 .mail-kinds, .mail-quiet { display: grid; gap: 6px; }
 .mail-modes-form .mail-kind { display: grid; gap: 4px; }
+/* The password for a mail path turned back on: its label above the field, as in the address change. */
+.mail-modes-form .mail-paths-password:not([hidden]) { display: grid; gap: 6px; }
 .mail-modes-form button[type=submit] { justify-self: start; margin-top: 6px; }
 /* My settings: each choice a row of at least 28 px, so the radios are targets of their own. */
 .my-nl { display: grid; gap: 6px; }

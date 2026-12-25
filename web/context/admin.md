@@ -238,6 +238,77 @@ new section type. Drawing inside try/catch and restoring the draft
 afterwards: it would hide real drawing bugs and leave a half-built
 editor behind.
 
+## The landing editor's import keeps the editor's default language where the file has none, and refuses one that is not a non-empty text
+
+**Id:** bb7bf812-de69-4643-9bb7-453e047e3206
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-w0xt30etrwjq, split from item 67 of the analysis on tsk-qakd8fczebba, and the lead's go on it, 2026-12-08 (a whole landing file without `default_language` may still take the file's first page where the draft has none)
+**Revisit when:** the editor's import takes over the whole site's check, or the landing setting's default language can be empty in the draft
+**See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-08
+**See:** admin.md#the-landing-editors-import-refuses-an-enabled-that-is-not-true-or-false-before-it-asks-or-calls — eb8d82ac-b83d-4708-b1e5-f3578469803e — as of 2026-12-08
+
+A whole landing body that leaves out `default_language` keeps the
+default language the editor has; where the draft has none either, the
+file's first page is taken, or `en` where the file has no pages. A
+`default_language` that is there and is not a non-empty text (`""`, a
+number, `null`, a list, an object) refuses the import with the words
+for a footer, variants or campaigns of the wrong kind, after the
+question and the preview call, as those do; the draft stays as it was.
+A non-empty text is taken from the file as before, and one language's
+page is unchanged.
+
+**Reason:** before, the editor took the first page in the file, or
+`en`, whenever the field was missing or empty, so a file without the
+field could switch the draft's default language without a word, against
+the rule above that a field left out keeps what the editor has. A wrong
+kind that is falsy, such as `null`, fell back the same way to the first
+page or `en`; one that is truthy went to the preview call as it was,
+was refused by the hub, and still replaced the draft ("Loaded into the
+editor, but the hub refuses parts of it"). The whole site's import
+already keeps the saved value where the field is missing and refuses an
+empty one.
+
+**Rejected alternative:** always keeping the draft's value where the
+field is missing, with no fallback to the first page: a fresh import of
+a full landing into an editor without a default language would then have
+none. Its own sentence for this field, as `enabled` got: the card asks
+for the words the editor already uses for a wrong kind.
+
+## The landing editor's import refuses an enabled that is not true or false, before it asks or calls
+
+**Id:** eb8d82ac-b83d-4708-b1e5-f3578469803e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's decision on the card tsk-6yr82sew83fg, 2026-12-07 (refuse with a clear message, the file stays unloaded; the reason below is the one given with it), from item 67 of the analysis on tsk-qakd8fczebba; the coordinator's word on the same card, 2026-12-07, for the place in the flow and the sentence
+**Revisit when:** the landing setting gets another field that is true or false, or the editor's import takes over the whole site's check
+**See:** admin.md#the-landing-page-is-imported-and-exported-as-json-in-its-editor-an-import-is-checked-by-the-preview-call-and-saved-only-by-save — c174a492-2691-4887-9507-e1ba2e805a1f — as of 2026-12-07
+**See:** admin.md#the-whole-site-is-one-json-maity-site1-checked-part-by-part-and-saved-in-turn-by-the-dashboard — 3b7c4d67-90b2-497a-9dd7-1f7a7ddfb7bd — as of 2026-12-07
+
+A whole landing body whose `enabled` is there and is neither `true` nor
+`false` is not loaded into the editor: "Not loaded: enabled must be true
+or false", said in the import's own line, before the question that
+replaces the draft and before the preview call. The draft, the language
+and the page shown stay as they were. `true` and `false` load as before,
+a body without the key keeps the editor's value, and one language's page
+has no such key. The refusal for a footer, variants or campaigns of the
+wrong kind stays where it was, after the question and the check.
+
+**Reason:** a file that means off could go live through a careless Save:
+the editor read the value as on or off, so `"false"` or `"no"` became on.
+The editor turned the value into true or false before a save, so the
+hub's own refusal of a wrong kind never applied, and the preview call
+ignores `enabled` (§16.7). The whole site's import already refuses the
+same value for the same field. The kind of a value is known from the
+file alone, so nothing has to be asked or sent first.
+
+**Rejected alternative:** reading it by truthiness, as before: the one
+field that decides whether visitors see the page would take its value
+from a slip in the file. The words of the other wrong-kind refusal,
+which name the footer, variants and campaigns: untrue for this field.
+
 ## Landing variants are edited one at a time in the landing editor; campaigns sit beside the privacy hint, their counts in Statistics
 
 **Id:** 43d9837f-64fd-44d8-9527-1e590092ad38
@@ -550,3 +621,81 @@ setting's description points at `hub/README.md` on GitHub, as the product line's
 - A tab of its own: two sections answering what this hub runs, one of them only the version.
 - Values as inputs for the settings an admin can also set: those have their own sections, where the
   environment's value wins; the overview names that section instead.
+
+## The admin sections are read at once into places drawn first; the lists and tab rows share one helper; the site file reads lazily
+
+**Id:** 58236949-5b32-42ae-a194-767faab797c6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4e7ctx876pqg (the web clean-up audit, area 17, findings #68 and #70); the go request with its default decisions and the lead's go of 2026-12-14
+**See:** admin.md#the-instance-admin-area-shows-one-section-at-a-time — 4c499cf2-cd9d-4ce1-be8d-639aa32306b6 — as of 2026-12-14
+**See:** admin.md#the-whole-site-is-one-json-maity-site1-checked-part-by-part-and-saved-in-turn-by-the-dashboard — 3b7c4d67-90b2-497a-9dd7-1f7a7ddfb7bd — as of 2026-12-14
+**Revisit when:** a section needs what another section read first, or the hub offers one read of the whole admin area
+
+`js/instance-admin.js` draws the row of section buttons and every section's empty place first, in
+the order of before, then reads all sections at once (`Promise.allSettled`); a section that fails says
+so in its own place with the same line as before. The view still resolves only after every section has
+settled, because `js/app.js` renders after it and smoke reads the page then. The Pages tab does the same
+for its sub-tabs and the whole site's file. `M.pagedList` (`js/admin-parts.js`) is the one cursor list
+of Users, Reports and the maintenance changes, with the stale-answer guard each had or lacked; a
+filter being edited (`stop()`) drops the read on its way at once, not only the next read, because the
+users' search waits 300 ms before it reads again and an old answer would draw rows and Load more
+for the old search in that pause; `M.sectionTabs` is the one tab row of the area and of Pages. The whole site's file reads only its
+values on open and every other setting when it checks, exports or downloads, which it already did.
+
+**Reason:** the area waited for nine sections in turn, each a round trip, before the row of buttons
+appeared, and the site file read landing, legal, registration and the sign-in pages a second time
+beside their own editors. The sections share no state that would need an order (the sign-in and
+sign-up editors already share one read), so reading them together changes no answer.
+
+**Rejected alternatives:**
+- Resolving the view before the sections settle: the render step in `js/app.js` and smoke's "ready once it
+  resolves" would no longer hold.
+- Keeping the site file's read on open for its overview: nothing on open uses it, and a check, an
+  export and a download read again anyway, because another section may have saved since. The cost: a
+  failed read of one of those settings is said when the file is checked or exported, not on open.
+- One file per helper: the shell's file count and budget grow for two small parts used only here.
+
+
+## The four settings forms share one read-and-save helper; mail moves to its own file; the source and result words are shared
+
+**Id:** 3ac1b31f-6288-48c6-8ed7-67587f84d5f6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4e7ctx876pqg (the web clean-up audit, area 17, finding #66); the go request with its default decisions and the lead's go of 2026-12-14 for part B
+**See:** admin.md#the-admin-sections-are-read-at-once-into-places-drawn-first-the-lists-and-tab-rows-share-one-helper-the-site-file-reads-lazily — 58236949-5b32-42ae-a194-767faab797c6 — as of 2026-12-14
+**Revisit when:** a fifth settings form is added, or the hub gives the settings one shape (one route with the fields described)
+
+`M.settingsForm` (`js/admin-parts.js`) is the read and the save of Limits, Registration, Sign-in and Mail settings:
+the read says a failure in the section's own status line (`admin.section_failed`; Mail keeps its own
+`mail.read_failed`), and Save checks the form through the section's `collect()`, says "nothing changed" without
+a call, sends only what changed through the step-up, stays silent on a cancelled step-up, hands a refusal to
+the section to say at its fields, and draws the form again from the hub's answer. Each section keeps its fields,
+how it draws, its own extras (the registration JSON import and the waiting accounts, the sign-in question for the
+mailed code, the mail test form and the password handling) and its refusal words. The mail section moved
+unchanged in behaviour to `js/admin-mail.js`; the instance information stays in `js/instance-admin.js`.
+The shared words are `settings.saving/saved/unchanged/not_saved/locked/source*`, which were Limits' and
+Sign-in's keys; Registration's four and Mail's two copies of the same English are gone.
+
+**Reason:** the four forms had grown the same twenty lines each (diff the fields, ask for the second factor,
+say saved, say unchanged, free the button, redraw), and a fix to one (the cancelled step-up, the button left
+disabled) had to be made four times. What differs is small and stays in the section, so a helper with a
+`collect` and a few hooks covers all four without a form builder.
+
+**Rejected alternatives:**
+- Unifying the sentences that say where a value comes from (Limits "Set by: {source}.", Registration
+  "(set here)", Mail "Source: {source}."): that changes visible English; the three shapes stay and only the
+  words of Limits and Sign-in, which already shared keys, moved to `settings.*`.
+- The helper owning the whole form (fields from a table): the fields differ in kind (a mode and a number,
+  switches, lists and terms, text with a sender pair and a password) and a table that bends to all of them is
+  harder to read than four `collect` functions.
+- Admin → Maintenance's save in the helper: it is a PUT with no step-up and a different answer.
+- Moving the instance information into the mail file as the card says: it does not fit; only the mail section moved.
+- A load failure kept as before (heading, an empty status and the section wrapper's line): three forms now say
+  the one line in their own status, which is what the other sections' failures look like since part A.
+
+**Consequence:** the catalogs lose their duplicates, so in six languages (es, fr, it, ja, ko, zh-Hans) the
+words of Registration's saved, saving, unchanged and not-saved lines now read as Limits' did; the English
+words are the same.

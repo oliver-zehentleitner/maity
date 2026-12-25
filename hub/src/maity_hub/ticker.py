@@ -16,13 +16,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import cards, clock, events
 from maity_hub import tables as t
+from maity_hub.event_views import event_views
+from maity_hub.principals import member_id
 from maity_hub.scopes import OUTSIDE, tokens_of
-from maity_hub.ticker_read import may_read_request, reason_of
-from maity_hub.views import event_views
+from maity_hub.ticker_read import RequestReader, reason_of
 
 log = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ def members(conn: Connection, project_id: str) -> list[Member]:
     return [
         Member(
             r.id,
-            r.agent_id or r.human_id,
+            member_id(r),
             r.trust,
             r.role,
             r.role_base,
@@ -293,7 +294,6 @@ def write(
     readers: Sequence[str] = (),
     broadcast: bool = True,
     facts: dict[str, Any] | None = None,
-    held: Sequence[str] = (),
     people: Sequence[Member] | None = None,
 ) -> int | None:
     """Emit one item; `None` when its dedupe key is taken (the first item stands, §17.7).
@@ -301,9 +301,10 @@ def write(
     `broadcast` puts `all` in the audience (every type but a decision, §17.12);
     `readers` are further members who may read it without a reason (a decision's
     request readers). Only members with a waking reason get a `member:` token beside
-    `all`; the actor is never woken by its own item. `held` stays `[]`: no item holds an
-    agent any more (§17.6); items written while manual posts still held keep their
-    `held:<id>` tokens, which keep `all` from reaching those agents. `people` is the project's
+    `all`; the actor is never woken by its own item. The payload's `held` is always `[]`
+    and no `held:` token is written: no item holds an agent any more (§17.6); items written
+    while manual posts still held keep their `held:<id>` tokens, which keep `all` from
+    reaching those agents. `people` is the project's
     active members as the caller has just read them; without it they are read here, and only
     when the audience names anyone."""
     events.lock_project(conn, project_id)
@@ -332,7 +333,6 @@ def write(
     for principal in readers:
         if f"member:{principal}" not in tokens:
             tokens.append(f"member:{principal}")
-    tokens.extend(f"held:{principal}" for principal in held)
     base: dict[str, Any] = {
         "merge": None,
         "request": None,
@@ -346,7 +346,7 @@ def write(
         "tasks": [],
     }
     payload = {
-        "held": list(held),
+        "held": [],
         "type": kind,
         "text": cut(text),
         "url": url,
@@ -390,7 +390,7 @@ def _principal_of(conn: Connection, membership_id: int | None) -> str | None:
             t.membership.c.id == membership_id
         )
     ).first()
-    return (row.agent_id or row.human_id) if row else None
+    return member_id(row) if row else None
 
 
 def decision_text(card: Any, request_id: str) -> str:
@@ -417,7 +417,13 @@ def on_request_answered(
     if inbox.owners_alone(conn, [request]):  # no item of an owner's round (§20.7, §20.9)
         return
     people = members(conn, project.id)
-    readable = [m for m in people if may_read_request(request, m)]
+    # Exactly who reads the request on the project route (§7, §17.5); not of an owner's round,
+    # as above, so `alone` is empty and no member costs a statement.
+    readable = [
+        m
+        for m in people
+        if inbox.may_read_in_project(conn, request, RequestReader.of_member(m), set())
+    ]
     may = {m.principal for m in readable}
     audience = Audience()
     asker = _principal_of(conn, request.asked_by)
@@ -478,13 +484,32 @@ def on_request_answered(
     )
 
 
+@dataclass(frozen=True)
+class ReleaseFacts:
+    version: str
+    key: str
+    facts: dict[str, Any]
+
+
+def release_facts(card: Any) -> ReleaseFacts:
+    """A release item's version, dedupe key and facts, from its card: the one place both the
+    manual post and `on_release_done` take them from, so the two keep deduplicating each
+    other (§17.7). `release_data`'s version first, then `release_version`, else empty."""
+    version = (card.release_data or {}).get("version") or card.release_version or ""
+    return ReleaseFacts(
+        version=version,
+        key=f"release:{version}",
+        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+    )
+
+
 def on_release_done(
     conn: Connection, project: Any, card: Any, actor: events.Actor | None, by: str | None
 ) -> None:
     """A release card moved to `done` (§17.2): every active member; nothing while off."""
     if not settings(project)["enabled"] or card.kind != "release":
         return
-    version = (card.release_data or {}).get("version") or card.release_version or ""
+    release = release_facts(card)
     people = members(conn, project.id)
     audience = Audience()
     for m in people:
@@ -494,15 +519,15 @@ def on_release_done(
         conn,
         project.id,
         kind="release",
-        text=f"Released {version}: {card.title}",
+        text=f"Released {release.version}: {card.title}",
         url=None,
         audience=audience,
         origin="hub",
         actor=actor,
         actor_principal=by,
         subject=("task", card.id),
-        dedupe_key=f"release:{version}",
-        facts={"release": {"task_id": card.id, "version": version}, "tasks": [card.id]},
+        dedupe_key=release.key,
+        facts=release.facts,
         people=people,
     )
 
@@ -670,14 +695,21 @@ def _keep(
 
 
 def _readable(
-    conn: Connection, mine: Any, *, before: int | None, after: int | None
+    conn: Connection,
+    mine: Any,
+    *,
+    before: int | None,
+    after: int | None,
+    only: Sequence[Any] = (),
+    size: int = 200,
 ) -> Iterator[Any]:
     """The project's ticker events the caller may read, newest first below `before`, or
-    oldest first above `after`, in batches."""
+    oldest first above `after`, in batches of `size`. `only` narrows the events in SQL
+    before the reader rules judge them; it never widens what they let through."""
     edge = before if after is None else after
     while True:
         query = select(t.event).where(
-            t.event.c.project_id == mine.project.id, t.event.c.kind == "ticker"
+            t.event.c.project_id == mine.project.id, t.event.c.kind == "ticker", *only
         )
         if after is not None:
             query = query.where(t.event.c.seq > edge).order_by(t.event.c.seq)
@@ -685,7 +717,7 @@ def _readable(
             if edge is not None:
                 query = query.where(t.event.c.seq < edge)
             query = query.order_by(t.event.c.seq.desc())
-        batch = conn.execute(query.limit(200)).all()
+        batch = conn.execute(query.limit(size)).all()
         hidden = events.hidden_redactions(conn, batch, mine.row)
         # A bridge's read for the agent (`Maity-For`, §2.3) is judged as the events judge it:
         # it reads no ticker item for an agent with trust `outside` (§17.5).
@@ -693,7 +725,7 @@ def _readable(
         for row in batch:
             if events.readable_by(row, mine.row, mine.principal_id, hidden, carried=carried):
                 yield row
-        if len(batch) < 200:
+        if len(batch) < size:
             return
         edge = batch[-1].seq
 
@@ -726,6 +758,38 @@ def listing(
             rows.append(row)
     views = event_views(conn, rows, mine)
     return [compact(v, mine.principal_id, page=page) for v in views], more
+
+
+def merges(conn: Connection, mine: Any, *, named: set[int], limit: int) -> list[dict[str, Any]]:
+    """The project overview's `merges` (§6.11): the newest `limit` merge items the caller may
+    read, in the listing's form, leaving out a merge whose pull request number is in `named`
+    (the PRs its card reports already show). Read and shaped as the listing reads them.
+
+    Only merge items are read: `write_merge` alone writes one, always with the subject
+    `pull_request`, and a redacted one (its payload a tombstone) or one in the reader's hidden
+    windows is never listed, so SQL leaves those out before the reader rules judge the rest.
+    The query seeks `ix_event_project_kind_subject_seq` to the pull request items in seq
+    order, so the project's other ticker items add no work to it (hub/context/overview.md).
+    A batch is `limit` plus the named PRs, all that is needed when every merge is readable;
+    the read pages on only past merges the caller may not read, never past other items."""
+    if events.is_isolated(mine.row):
+        return []  # an isolated agent reads no item (§6.2): no statement for it
+    only = [t.event.c.subject_type == "pull_request", t.event.c.redacted.is_(False)]
+    windows = events.outside_windows(mine.row)
+    if windows is not None:
+        only.append(windows)
+    rows: list[Any] = []
+    page = as_page(mine)
+    for row in _readable(conn, mine, before=None, after=None, only=only, size=limit + len(named)):
+        shown = _page_places(conn, row) if page else None
+        if not _keep(row, mine.principal_id, ["merge"], None, False, None, page=shown):
+            continue
+        if ((row.payload or {}).get("merge") or {}).get("pr") in named:
+            continue
+        rows.append(row)
+        if len(rows) == limit:
+            break
+    return [compact(v, mine.principal_id, page=page) for v in event_views(conn, rows, mine)]
 
 
 PACKET_ITEMS = 20
@@ -784,13 +848,8 @@ def missed_merge_too_old(merged_at: str, at: datetime) -> bool:
     """Whether a forge `merged_at` (RFC 3339, such as `2099-01-01T10:00:00Z`) is more
     than `MISSED_MERGE_MAX` before `at`. Exactly one hour before `at` is not too old.
     A value that is not a timestamp is not too old: the scan's other checks decide it."""
-    if not isinstance(merged_at, str):
-        return False
-    try:
-        moment = datetime.fromisoformat(merged_at.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return moment < at - MISSED_MERGE_MAX
+    moment = clock.parse_rfc3339_or_none(merged_at)
+    return moment is not None and moment < at - MISSED_MERGE_MAX
 
 
 def switched_on(conn: Connection, project_id: str) -> None:
@@ -915,11 +974,24 @@ def implementers(mapping: dict[str, list[str]], section: str) -> list[str]:
 def linked_cards(conn: Connection, project_id: str, number: int, head: str | None) -> list[Any]:
     """§17.3: cards whose latest report names the pull request, cards whose latest
     checkpoint names its head branch, and release cards that list it typed; at most 20,
-    oldest first."""
+    oldest first. The read is narrowed in SQL to the cards that may match (a release card
+    whatever its list, compared here) and to the columns the merge item reads."""
+    c = t.card.c
+    maybe = [cards.may_name_pr(number), c.release_data.is_not(None)]
+    if head is not None:
+        maybe.append(c.checkpoint["branch"].as_string() == head)
     rows = conn.execute(
-        select(t.card)
-        .where(t.card.c.project_id == project_id)
-        .order_by(t.card.c.created_at, t.card.c.id)
+        select(
+            c.id,
+            c.claim_holder,
+            c.claim_instance,
+            c.assigned_to,
+            c.report,
+            c.checkpoint,
+            c.release_data,
+        )
+        .where(c.project_id == project_id, or_(*maybe))
+        .order_by(c.created_at, c.id)
     ).all()
     found = []
     for card in rows:
@@ -951,6 +1023,9 @@ class Merge:
     contract: dict[str, set[str] | None] = field(default_factory=dict)
     # Whether the read found the repository public, whichever source read it (§11.4).
     public: bool = False
+    # How the text names it: `#<n>` a pull request, `!<n>` a GitLab merge request, since
+    # `#<n>` is an issue there (§17.4.1). The dedupe key and the subject keep the number.
+    sign: str = "#"
 
 
 def write_merge(
@@ -1023,7 +1098,7 @@ def write_merge(
     touches = ", ".join(areas) or "no area"
     title = _forge_quoted(merge.title)
     by = f" by {merge.author}" if merge.author else ""
-    text = f"#{merge.number} {title}{by} — merged into {merge.base}; touches {touches}"
+    text = f"{merge.sign}{merge.number} {title}{by} — merged into {merge.base}; touches {touches}"
     for f in touched:
         secs = merge.contract[f]
         text += (
@@ -1068,7 +1143,10 @@ def write_merge(
 
 
 URL_MAX = 2048
-_HTTPS = re.compile(r"https://\S+", re.IGNORECASE)  # fullmatch; the scheme in any case
+# fullmatch; the scheme in any case of ASCII letters only, spelled out: IGNORECASE folds U+017F
+# LATIN SMALL LETTER LONG S onto `s` (`http\u017f://` would pass for `https://`), and
+# `re.ASCII` would also narrow `\S`, so a URL with a Unicode space (U+00A0) would pass whole.
+_HTTPS = re.compile(r"[Hh][Tt][Tt][Pp][Ss]://\S+")
 
 
 def https_url(value: Any) -> bool:

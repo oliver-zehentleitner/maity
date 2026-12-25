@@ -31,6 +31,8 @@ def test_the_defaults_and_where_they_come_from(admin: flow.Human) -> None:
     assert got.json() == {
         "max_agents_per_human": {"value": 100, "source": "default"},
         "humans_at_limit": 0,
+        "max_instances_per_human": {"value": 200, "source": "default"},
+        "humans_at_instance_limit": 0,
         "max_orgs_per_human": {"value": 5, "source": "default"},
         "humans_at_org_limit": 0,
         "max_projects_per_owner": {"value": 10, "source": "default"},

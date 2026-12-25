@@ -122,7 +122,7 @@ window.Maity = window.Maity || {};
     errors.minutes,
     button, status.el);
   }
-  M.notListening = { MINUTES, minutesOk };
+  M.notListening = { MINUTES, minutesOk, range };
 
   // The mail address (§18.4): set, sent again, removed. A new address waits in `pending_address`
   // until its link is followed; the confirmed one keeps receiving until then. Changing or removing
@@ -292,14 +292,37 @@ window.Maity = window.Maity || {};
       const reset = h("input", { type: "checkbox", id: "mail-password-reset", "aria-describedby": "mail-password-reset-hint" });
       reset.checked = email.password_reset !== false;
       const resetHint = h("p", { class: "hint", id: "mail-password-reset-hint" }, M.t("mail.password_reset.hint.mailbox"));
+      // §18.4: turning either back on asks for the second factor where the hub asks one (`via`,
+      // not a stored enrollment the instance has turned off), else for the current password, as
+      // the address change does; with neither a password nor a factor, a session a day old. The
+      // field shows while one is being turned on without a factor, and after the hub asked for it.
+      const turningOn = () => (signIn.checked && email.sign_in_link === false) || (reset.checked && email.password_reset === false);
+      let factor = false, asked = false;
+      const password = h("input", { id: "mail-paths-password", type: "password", autocomplete: "current-password",
+        "aria-describedby": "mail-paths-password-hint mail-paths-password-error" });
+      const passwordBox = h("div", { class: "mail-paths-password" },
+        h("label", { for: "mail-paths-password" }, M.t("mail.address.password")), password,
+        h("p", { class: "hint", id: "mail-paths-password-hint" }, M.t("mail.paths.password_hint")));
+      const showPassword = () => {
+        passwordBox.hidden = !turningOn() || (factor && !asked);
+        if (passwordBox.hidden) password.value = "";
+      };
+      showPassword();
+      signIn.addEventListener("change", showPassword);
+      reset.addEventListener("change", showPassword);
       M.api.get("/auth/second-factor").then((sf) => {
-        if (sf && sf.enrolled) resetHint.textContent = M.t("mail.password_reset.hint.totp");
+        // The reset's own hint: a reset asks for the app's code only with TOTP in force.
+        if (sf && sf.enrolled && !sf.instance_off) resetHint.textContent = M.t("mail.password_reset.hint.totp");
+        factor = Boolean(sf && sf.via);
+        showPassword();
       }, () => { /* the stricter sentence stays */ });
       const errors = {
         daily_at: h("p", { class: "field-error", id: "mail-daily-at-error", role: "alert" }),
         quiet_hours: h("p", { class: "field-error", id: "mail-quiet-error", role: "alert" }),
+        password: h("p", { class: "field-error", id: "mail-paths-password-error", role: "alert" }),
       };
-      const fieldOf = { daily_at: dailyAt, quiet_hours: quietFrom };
+      const fieldOf = { daily_at: dailyAt, quiet_hours: quietFrom, password };
+      append(passwordBox, errors.password);
       const fail = (field, text) => { errors[field].textContent = text; fieldOf[field].setAttribute("aria-invalid", "true"); };
       const button = h("button", { type: "submit" }, M.t("notify.save"));
       const stepSlot = h("div", { class: "step-up-slot", hidden: true });
@@ -332,16 +355,23 @@ window.Maity = window.Maity || {};
           if (signIn.checked !== (email.sign_in_link !== false)) patch.sign_in_link = signIn.checked;
           if (reset.checked !== (email.password_reset !== false)) patch.password_reset = reset.checked;
           if (!Object.keys(patch).length) { status.ok(M.t("notify.unchanged")); return; }
+          // Beside `email`, as for the address; only with a switch turned on, ignored otherwise.
+          const body = { email: patch };
+          if (turningOn() && !passwordBox.hidden && password.value) body.current_password = password.value;
           button.disabled = true;
           status.busy(M.t("notify.saving"));
           try {
             // Turning sign_in_link or password_reset back on is a sensitive call (§2.8.4, §18.4):
-            // the hub asks for the second factor then, and only then.
-            settings = await M.stepUp.run(() => M.api.patch("/me/notification-settings", { email: patch }), stepSlot, M.t("mail.paths.step_up"));
+            // the hub asks for the second factor then, and only then, or for the password above.
+            settings = await M.stepUp.run(() => M.api.patch("/me/notification-settings", body), stepSlot, M.t("mail.paths.step_up"));
+            password.value = "";
             saved(settings);
             draw();
             status.ok(M.t("notify.saved"));
           } catch (err) {
+            const fields = M.dom.invalidFields(err) || {};
+            // The password stays in the field only for the hub's answer about it.
+            if (fields.current_password !== "required" && fields.current_password !== "mismatch") password.value = "";
             if (err.code === "cancelled") { status.done(); button.disabled = false; return; }
             // A session not in good standing turns neither back on (§18.4): said with the way to the sessions.
             if (err.code === "forbidden" && err.details && err.details.reason === "not_in_good_standing") {
@@ -351,13 +381,26 @@ window.Maity = window.Maity || {};
               button.disabled = false;
               return;
             }
-            const fields = M.dom.invalidFields(err) || {};
+            // Nor, for a human with neither a password nor a second factor, a session younger
+            // than 24 hours (§18.4, as for approving an address change); nothing changes.
+            if (err.code === "forbidden" && err.details && err.details.reason === "session_too_new") {
+              status.fail(M.t("notify.not_saved"), { message: M.t("mail.paths.forbidden.session_too_new") });
+              button.disabled = false;
+              return;
+            }
             Object.keys(fields).forEach((name) => {
               const kind = /^email\.kinds\.(\w+)/.exec(name);
               if (kind && byKind(kind[1])) byKind(kind[1]).textContent = M.t("mail.mode.unknown");
               if (name === "email.daily_at") fail("daily_at", M.t("mail.time.invalid"));
               if (name === "email.quiet_hours") fail("quiet_hours", M.t("mail.time.invalid"));
             });
+            if (fields.current_password === "required" || fields.current_password === "mismatch") {
+              // The hub asks for the password (a factor gone since the page read it): sent from now on.
+              asked = true;
+              showPassword();
+              fail("password", fields.current_password === "required" ? M.t("mail.paths.password_required") : M.t("mail.address.password_wrong"));
+              password.focus();
+            }
             status.fail(M.t("notify.not_saved"), err);
             button.disabled = false;
           }
@@ -380,7 +423,7 @@ window.Maity = window.Maity || {};
       h("label", { class: "check", for: "mail-sign-in-link" }, signIn, " " + M.t("mail.sign_in_link")),
       h("p", { class: "hint" }, M.t("mail.sign_in_link.hint")),
       h("label", { class: "check", for: "mail-password-reset" }, reset, " " + M.t("mail.password_reset")),
-      resetHint,
+      resetHint, passwordBox,
       stepSlot, button);
       const byKind = (k) => form.querySelector("#mail-mode-" + k + "-error");
       append(clear(box),
@@ -398,10 +441,7 @@ window.Maity = window.Maity || {};
   function zoneForm(settings, saved) {
     const status = M.statusLine();
     const own = M.i18n.browserZone();
-    let zones = [];
-    try { zones = Intl.supportedValuesOf("timeZone"); } catch { zones = []; }
-    const list = h("datalist", { id: "account-timezone-list" },
-      [own].concat(zones.filter((z) => z !== own)).map((z) => h("option", { value: z })));
+    const list = M.dom.zoneList("account-timezone-list", own);
     const field = h("input", { id: "account-timezone", type: "text", autocomplete: "off", spellcheck: "false",
       list: "account-timezone-list", "aria-describedby": "account-timezone-state account-timezone-error" });
     const state = h("p", { class: "hint", id: "account-timezone-state" });
@@ -577,362 +617,5 @@ window.Maity = window.Maity || {};
     draw();
     append(box, body, status.el);
     return { el: box, heading };
-  };
-
-  // One key for an attempt to leave (§1.5): a retry of the same dialog sends it again.
-  function freshKey() {
-    const crypto = window.crypto;
-    if (crypto && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-    const hex = [];
-    for (let i = 0; i < 32; i++) hex.push(Math.floor(Math.random() * 16).toString(16));
-    hex[12] = "4";
-    hex[16] = ((parseInt(hex[16], 16) & 3) | 8).toString(16);
-    const join = (from, to) => hex.slice(from, to).join("");
-    return join(0, 8) + "-" + join(8, 12) + "-" + join(12, 16) + "-" + join(16, 20) + "-" + join(20, 32);
-  }
-
-  // What an agent of an owner from outside may hold (§6.2): trust member or guest, a role
-  // on outside_roles, on a base that does the work. A built-in role's base is itself. Never
-  // blue-team (B.1 of §6.30): an agent on it falls back to coder where coder is listed.
-  const OUTSIDE_BASES = ["coder", "designer", "writer", "marketing", "expert"];
-  function roleBase(ctx, agent) {
-    if (agent.role_base) return agent.role_base;
-    if (M.trust.ROLES.includes(agent.role)) return agent.role;
-    const custom = (ctx.project && ctx.project.roles) || [];
-    for (let i = 0; i < custom.length; i++) if (custom[i].name === agent.role) return custom[i].base || null;
-    return null;
-  }
-  // The rule the confirmation can apply, or null when it cannot be read. The project view
-  // carries policy for every member (project:read; tools/hub-shapes.json). A stored
-  // `members` or `anyone` is that rule. Unset reads `members` only when the view itself
-  // says the page cannot be served: `public_page` off, or `archived`. A missing
-  // `public_page`, or `on` while a moderation hold or the namespace owner's suspension
-  // is not on the view, is not guessed: the confirmation states the rule and names no agent.
-  function leaveRule(ctx) {
-    const pol = ctx.project && ctx.project.policy;
-    if (!pol || !Object.hasOwn(pol, "agent_owners")) return null;
-    if (pol.agent_owners === "members") return { mode: "members" };
-    if (pol.agent_owners === "anyone") return Array.isArray(pol.outside_roles) ? { mode: "anyone", roles: pol.outside_roles } : null;
-    if (pol.agent_owners === null) {
-      const p = ctx.project || {};
-      if (p.public_page === "off" || p.state === "archived") return { mode: "members" };
-    }
-    return null;
-  }
-  // "isolated" or "stays", or null when this one agent cannot be told. An isolation
-  // already in place stays (§6.2): it is not lifted because the owner leaves.
-  function agentFate(ctx, agent, rule) {
-    if (rule.mode === "members" || agent.isolated) return "isolated";
-    const base = roleBase(ctx, agent);
-    if (!base) return null;
-    // A blue-team agent that falls back to coder (§6.2) is neither isolated nor staying as
-    // it is: not told here, so the confirmation names no agent rather than a wrong fate.
-    if (base === "blue-team" && (agent.trust === "member" || agent.trust === "guest")
-      && rule.roles.includes("coder")) return null;
-    const stays = (agent.trust === "member" || agent.trust === "guest")
-      && rule.roles.includes(agent.role) && OUTSIDE_BASES.includes(base);
-    return stays ? "stays" : "isolated";
-  }
-  function ownedAgents(ctx) {
-    const list = [];
-    (ctx.members || []).forEach((m) => {
-      if (m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at) list.push(m);
-    });
-    return list;
-  }
-
-  // The confirmation (§6.2 "Leaving a project"): what ends, and each agent one owns.
-  // Cancel is focused, so it is the default; Escape cancels. Focus returns to the button.
-  function openLeaveDialog(ctx, root, opener, projectName) {
-    if (root.querySelector(".leave-backdrop")) return;
-    const key = freshKey();
-    const status = M.statusLine();
-    const agents = ownedAgents(ctx);
-    const rule = leaveRule(ctx);
-    let fates = rule ? agents.map((m) => agentFate(ctx, m, rule)) : null;
-    if (fates && fates.some((f) => !f)) fates = null;
-    const list = fates && agents.length ? h("ul", { class: "leave-agents" }, agents.map((m, i) => h("li", {
-      class: "leave-agent", "data-fate": fates[i],
-    }, fates[i] === "stays"
-      ? M.t("mine.leave.stays", { name: m.display_name })
-      : M.t("mine.leave.isolated", { name: m.display_name })))) : null;
-    const cancel = h("button", { type: "button", class: "leave-cancel" }, M.t("mine.leave.cancel"));
-    const confirm = h("button", { type: "button", class: "danger leave-confirm" }, M.t("mine.leave.confirm", { project: projectName }));
-    let busy = false;
-    const dialog = h("section", {
-      class: "leave-dialog", role: "dialog", "aria-modal": "true",
-      "aria-labelledby": "leave-dialog-title", "aria-describedby": "leave-consequences",
-    },
-    h("h3", { id: "leave-dialog-title", tabindex: "-1" }, M.t("mine.leave.dialog", { project: projectName })),
-    h("div", { id: "leave-consequences" },
-      h("p", null, M.t("mine.leave.consequences", { project: projectName })),
-      list ? [h("p", null, M.t("mine.leave.agents")), list] : (agents.length ? h("p", { class: "leave-rule" }, M.t("mine.leave.rule")) : null)),
-    h("div", { class: "actions" }, cancel, confirm),
-    status.el);
-    const backdrop = h("div", { class: "leave-backdrop" }, dialog);
-    function close() {
-      backdrop.remove();
-      if (opener && opener.focus) opener.focus();
-    }
-    function onKey(e) {
-      // Both buttons are disabled while the call runs, so Tab would leave this
-      // dialog. The status line holds the focus until the call ends; Escape
-      // still does nothing while it is pending.
-      if (busy) {
-        if (e.key === "Tab") {
-          if (e.preventDefault) e.preventDefault();
-          status.el.focus();
-        }
-        return;
-      }
-      if (e.key === "Escape") {
-        if (e.preventDefault) e.preventDefault();
-        close();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const items = [];
-      dialog.querySelectorAll("button").forEach((b) => { if (!b.disabled) items.push(b); });
-      if (items.length < 2) return;
-      const at = items.indexOf(e.target);
-      const next = items[(at + (e.shiftKey ? items.length - 1 : 1)) % items.length];
-      if (e.preventDefault) e.preventDefault();
-      if (next) next.focus();
-    }
-    dialog.addEventListener("keydown", onKey);
-    cancel.addEventListener("keydown", onKey);
-    confirm.addEventListener("keydown", onKey);
-    // The shim does not bubble, and this line is focused while the call runs.
-    status.el.addEventListener("keydown", onKey);
-    cancel.addEventListener("click", () => { if (!busy) close(); });
-    backdrop.addEventListener("click", (e) => { if (e.target === backdrop && !busy) close(); });
-    confirm.addEventListener("click", async () => {
-      if (busy) return;
-      busy = true;
-      cancel.disabled = true;
-      confirm.disabled = true;
-      status.el.setAttribute("tabindex", "-1");
-      status.busy(M.t("mine.leave.working"));
-      status.el.focus();
-      try {
-        await M.api.del(ctx.base + "/members/" + encodeURIComponent(ctx.me.id), undefined, { "idempotency-key": key });
-      } catch (err) {
-        busy = false;
-        cancel.disabled = false;
-        confirm.disabled = false;
-        const fields = M.dom.invalidFields(err);
-        if (fields && fields.member === "last_owner") {
-          status.el.textContent = M.t("mine.leave.last_owner");
-          status.el.className = "send-status failed";
-        } else if (err.code === "namespace_owner") {
-          status.el.textContent = M.t("mine.leave.namespace");
-          status.el.className = "send-status failed";
-        } else {
-          status.fail(M.t("mine.leave.not_left"), err);
-        }
-        confirm.focus();
-        return;
-      }
-      const mine = (ctx.projects || []).find((p) => p.full_name === ctx.slug);
-      const projectId = mine && mine.id;
-      if (projectId && M.tabs && M.tabs.managed(ctx)) {
-        M.tabs.setOpen(ctx, projectId, false);
-        // `null` means every membership (tabs.inStart). Writing a list here
-        // would drop that default. Only an explicit list that names this
-        // project is updated, and then without it.
-        if (Array.isArray(ctx.me.start_tabs) && ctx.me.start_tabs.includes(projectId)) {
-          try { await M.tabs.startWith(ctx, projectId, false); } catch (ignored) { /* the membership has ended; /all still says so */ }
-        }
-      }
-      if (M.noteOnce) M.noteOnce(M.t("mine.leave.left", { project: projectName }));
-      M.route.go("/all");
-    });
-    append(root, backdrop);
-    window.setTimeout(() => cancel.focus(), 0);
-  }
-
-  // Settings → Mine, at the end (§6.2 "Leaving a project"): every human member, any
-  // trust. The namespace owner, where the view says so (project.owner is them), is
-  // told before the call. An agent never reaches this tab.
-  function leaveProject(ctx, root) {
-    const projectName = (ctx.project && ctx.project.name) || ctx.slug;
-    const owner = ctx.project && ctx.project.owner;
-    const blocked = !!(owner && owner.id === ctx.me.id);
-    const open = h("button", {
-      type: "button", class: "leave-open",
-      "aria-describedby": blocked ? "leave-blocked" : null,
-    }, M.t("mine.leave.open"));
-    if (blocked) open.disabled = true;
-    else open.addEventListener("click", () => openLeaveDialog(ctx, root, open, projectName));
-    append(root, h("section", { class: "leave-project", "aria-labelledby": "leave-heading" },
-      h("h3", { id: "leave-heading" }, M.t("mine.leave.title")),
-      h("p", { class: "hint" }, M.t("mine.leave.hint")),
-      open,
-      blocked ? h("p", { class: "hint", id: "leave-blocked" }, M.t("mine.leave.blocked")) : null));
-  }
-
-  // A project's Settings, the Mine tab (/<owner>/<slug>/settings/mine,
-  // docs/api.md §6.2, §16.11): one's own settings for this project, each
-  // either one's personal default (null) or a value for here, with the
-  // value that applies now. Every human member; the project's tabs beside it
-  // are its admins'. `extra`: what the view puts before leaving the project
-  // (the owner's absence), or null.
-  M.mySettings = async function (ctx, root, extra) {
-    const heading = h("h3", { id: "my-settings-heading", tabindex: "-1" }, M.t("mine.title", { name: ctx.project.name || ctx.slug }));
-    append(root, heading, h("p", { class: "hint" }, M.tn("mine.hint", { link: h("a", { href: "/account/notifications" }, M.t("mine.account")) })));
-    if (ctx.me.kind !== "human") { append(root, h("p", null, M.t("mine.humans_only"))); return; }
-    const path = ctx.base + "/me/settings";
-    let mine;
-    try {
-      // Started by the drawing beside the context where it is fresh (js/app.js, mineAhead).
-      mine = await ((ctx.ahead && ctx.ahead(path)) || M.api.get(path));
-    } catch (err) {
-      // The absence does not depend on this read: it stays.
-      append(root, h("p", { class: "send-status failed" }, M.t("notify.read_failed", { reason: err.message })), extra || null);
-      return;
-    }
-    const status = M.statusLine();
-    const useDefault = h("input", { type: "radio", name: "my-nl", id: "my-nl-default", value: "default" });
-    const useHere = h("input", { type: "radio", name: "my-nl", id: "my-nl-here", value: "here" });
-    const minutes = h("input", { id: "my-nl-minutes", type: "number", min: String(M.notListening.MINUTES.min), max: String(M.notListening.MINUTES.max), step: "1",
-      "aria-describedby": "my-nl-minutes-error" });
-    const error = h("p", { class: "field-error", id: "my-nl-minutes-error", role: "alert" });
-    const now = h("p", { class: "muted my-nl-effective" });
-    const button = h("button", { type: "submit" }, M.t("notify.save"));
-    function show(view) {
-      const set = view.not_listening.minutes;
-      useDefault.checked = set === null; useHere.checked = set !== null;
-      minutes.value = String(set === null ? view.effective.not_listening.minutes : set);
-      minutes.disabled = set === null;
-      const count = view.effective.not_listening.minutes;
-      now.textContent = set === null ? M.t("mine.applies_default", { count }) : M.t("mine.applies_here", { count });
-    }
-    [useDefault, useHere].forEach((r) => r.addEventListener("change", () => { minutes.disabled = !useHere.checked; if (useHere.checked) minutes.focus(); }));
-    show(mine);
-    append(root, h("form", {
-      class: "project-form my-settings",
-      novalidate: true,
-      onsubmit: async (e) => {
-        e.preventDefault();
-        if (button.disabled) return;
-        error.textContent = ""; minutes.removeAttribute("aria-invalid");
-        const value = useHere.checked ? Number(minutes.value) : null;
-        if (value !== null && !M.notListening.minutesOk(value)) {
-          error.textContent = range(); minutes.setAttribute("aria-invalid", "true"); minutes.focus(); return;
-        }
-        if (value === mine.not_listening.minutes) { status.ok(M.t("notify.unchanged")); return; }
-        button.disabled = true;
-        status.busy(M.t("notify.saving"));
-        try {
-          mine = await M.api.patch(path, { not_listening: { minutes: value } });
-          show(mine);
-          status.ok(value === null ? M.t("mine.saved_default") : M.t("mine.saved_here"));
-        } catch (err) {
-          const fields = M.dom.invalidFields(err);
-          if (fields && fields["not_listening.minutes"]) { error.textContent = range(); minutes.setAttribute("aria-invalid", "true"); }
-          status.fail(M.t("notify.not_saved"), err);
-        }
-        button.disabled = false;
-      },
-    },
-    h("fieldset", { class: "my-nl" }, h("legend", null, M.t("mine.legend")),
-      h("label", { class: "check", for: "my-nl-default" }, useDefault, " " + M.t("mine.use_default")),
-      h("label", { class: "check", for: "my-nl-here" }, useHere, " " + M.t("mine.here")),
-      h("label", { class: "visually-hidden", for: "my-nl-minutes" }, M.t("mine.minutes_label")), minutes, error,
-      h("p", { class: "hint" }, M.t("mine.hint_minutes"))),
-    now, button, status.el), startTab(ctx), extra || null);
-    leaveProject(ctx, root);
-  };
-
-  // Whether this project opens as a tab in a browser that has no tabs of
-  // its own yet (docs/api.md §5.1 "Start tabs"). The account keeps one list
-  // for every project; it is set here one project at a time, saved at once.
-  function startTab(ctx) {
-    const mine = ctx.projects.find((p) => p.full_name === ctx.slug);
-    if (!mine || !M.tabs.managed(ctx)) return null;
-    const status = M.statusLine();
-    const box = h("input", { type: "checkbox", id: "my-start-tab", "aria-describedby": "my-start-tab-hint" });
-    box.checked = M.tabs.inStart(ctx, mine.id);
-    box.addEventListener("change", async () => {
-      const on = box.checked;
-      box.disabled = true;
-      status.busy(M.t("notify.saving"));
-      try {
-        await M.tabs.startWith(ctx, mine.id, on);
-        status.ok(on ? M.t("mine.start_tab.saved_on") : M.t("mine.start_tab.saved_off"));
-      } catch (err) {
-        box.checked = !on;
-        status.fail(M.t("notify.not_saved"), err);
-      }
-      box.disabled = false;
-    });
-    return h("fieldset", { class: "my-start-tab" }, h("legend", null, M.t("mine.start_tab.legend")),
-      h("label", { class: "check", for: "my-start-tab" }, box, " " + M.t("mine.start_tab.label")),
-      h("p", { class: "hint", id: "my-start-tab-hint" }, M.t("mine.start_tab.hint")), status.el);
-  }
-
-  // The hub's list (§6.2), read once a page; null if it can't be had, and then the next call tries again.
-  let languages = null;
-  const loadLanguages = () => {
-    languages = languages || M.api.get("/languages")
-      .then((answer) => (Array.isArray(answer.items) ? answer.items : null))
-      .catch(() => null)
-      .then((items) => { if (!items) languages = null; return items; });
-    return languages;
-  };
-
-  M.languages = loadLanguages;
-
-  // The languages the dashboard has, each by its own name; null while there is only one.
-  // withBrowser adds the choice of no language of one's own, value "".
-  M.interfacePicker = (id, current, withBrowser) => {
-    if (M.i18n.available.length < 2) return null;
-    const select = h("select", { id },
-      withBrowser ? h("option", { value: "" }, M.t("language.interface.browser")) : null,
-      // A value chosen where no catalog is here yet stays shown, or saving would clear it.
-      [...M.i18n.available, ...(current && !M.i18n.available.includes(current) ? [current] : [])]
-        .map((tag) => h("option", { value: tag }, M.languageName(tag))));
-    select.value = current;
-    return select;
-  };
-
-  // A language's own name from the browser, the tag if it has none: until the hub's list is here.
-  M.languageName = (tag) => {
-    try { return new Intl.DisplayNames([tag], { type: "language" }).of(tag) || tag; } catch { return tag; }
-  };
-
-  // Writes a language's own name, and again with the hub's when that differs: ICU has none for
-  // some languages and answers in English, and the display should say what the picker says.
-  M.writeLanguageName = (tag, write) => {
-    const first = M.languageName(tag);
-    write(first);
-    loadLanguages().then((items) => {
-      const listed = items && items.find((l) => l.tag === tag);
-      if (listed && listed.name !== first) write(listed.name);
-    });
-  };
-
-  // The languages the hub offers a person (`common`, §6.2), each by its own name, and one already
-  // chosen outside them, with a field that narrows them:
-  // by that name, the tag or the English name, so someone can find a script they can't type.
-  M.languagePicker = (id, current) => {
-    const select = h("select", { id });
-    const search = h("input", { type: "search", class: "language-search", "aria-label": M.t("notify.language.search"), placeholder: M.t("notify.language.search") });
-    let all = [{ tag: "en", name: "English" }, { tag: "de", name: "Deutsch" }];
-    let chosen = current;
-    const english = (tag) => { try { return new Intl.DisplayNames(["en"], { type: "language" }).of(tag) || ""; } catch { return ""; } };
-    const fill = () => {
-      const needle = search.value.trim().toLowerCase();
-      const match = (l) => !needle || l.tag === chosen || [l.name, l.tag, english(l.tag)].some((text) => text.toLowerCase().includes(needle));
-      const known = all.some((l) => l.tag === chosen) ? all : [...all, { tag: chosen, name: M.languageName(chosen) }];
-      select.textContent = "";
-      append(select, known.filter(match).map((l) => h("option", { value: l.tag }, l.name)));
-      select.value = chosen;
-    };
-    select.addEventListener("change", () => { chosen = select.value; });
-    search.addEventListener("input", fill);
-    fill();
-    loadLanguages().then((items) => { if (items) { all = items.filter((l) => l.common); fill(); } });  // else the two stay
-    return { select, search, set: (tag) => { chosen = tag; fill(); } };
   };
 })(window.Maity);

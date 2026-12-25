@@ -26,7 +26,7 @@ from maity_hub.notifications import items, listing, positions, records
 from maity_hub.notifications.items import Item, Scope
 from maity_hub.notifications.positions import Position
 from maity_hub.notifications.preferences import KINDS
-from maity_hub.views import task_view
+from maity_hub.task_views import task_view
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -38,9 +38,6 @@ POLL = 0.5  # seconds between looks while a long-poll holds
 # and holds a pooled connection while it does; more of them would take the pool from
 # every other call. A held long-poll looks at `listing.look` between them instead.
 AT_ONCE = 4
-
-# One notifications long-poll per cookie session; a newer one supersedes it (§18.2).
-_holding: dict[str, object] = {}
 
 
 def _limit(request: Request) -> anyio.Semaphore:
@@ -67,9 +64,11 @@ def _human(caller: Caller) -> str:
 
 @contextmanager
 def _snapshot(request: Request) -> Iterator[Connection]:
-    """One transaction at REPEATABLE READ (a SQLite transaction is serializable), so
-    items, counts and positions describe one moment (§18.2)."""
-    with db.snapshot(engine_of(request)) as conn:
+    """One transaction that only reads one moment, so items, counts and positions describe
+    one moment (§18.2): REPEATABLE READ on the server engines, and on SQLite a read-only one
+    that holds up no writer (`db.read_snapshot`). Its position writes wait for its end
+    (`positions.Later`)."""
+    with db.read_snapshot(engine_of(request)) as conn:
         yield conn
 
 
@@ -99,8 +98,15 @@ def _filters(raw: str | None, allowed: tuple[str, ...] | None, name: str) -> set
     return values
 
 
-def _open(conn: Connection, request: Request, human_id: str, token: str, name: str) -> Position:
-    found = positions.read(conn, settings_of(request).secret_key, human_id, token)
+def _open(
+    conn: Connection,
+    request: Request,
+    human_id: str,
+    token: str,
+    name: str,
+    later: positions.Later,
+) -> Position:
+    found = positions.read(conn, settings_of(request).secret_key, human_id, token, later)
     if found is None:
         raise invalid({name: "position"})  # never which reason, never read as the head
     return found
@@ -143,34 +149,50 @@ async def list_notifications(
         if not prepared[0]:
             positions.prepare(engine_of(request), settings_of(request).secret_key)
             prepared[0] = True
+        # The positions this answer opens and issues are written after its snapshot, which
+        # only reads: every answer, a held loop's included, touches the handles it opened.
+        later = positions.Later()
         with _snapshot(request) as conn:
-            # Every snapshot, a held one included, checks the session again: one ended
-            # while the request waited receives nothing more (§18.2). A call that can hold
-            # reads the session, its stamp and who confirms in one statement before it derives
-            # (`listing.look`, tsk-03bdryjrp9bt), in the snapshot the answer reads, so the stamp
-            # says what the answer says.
-            # Who confirms is looked at once, for the counts and the stamp alike: a seat's
-            # standing in follows the clock, and two looks could straddle the grace's end, the
-            # stamp seeing what the counts did not, so the held loop would see nothing move
-            # until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one and every
-            # re-derivation, takes its own look; `unchanged` takes a fresh one.
-            looked = _look(conn) if wait else None
-            if looked is None:
-                _require_live(conn, session)
-            confirming = looked.confirming if looked is not None else None
-            found = _answer(
-                conn, request, human_id, limit, older, unread, kinds, slugs, after, confirming
-            )
-            # Only a call that can hold compares stamps; any other reads none (review of #1623),
-            # nor does an answer with items, which a held call returns at once and a held loop
-            # returns as moved: nothing compares its stamp.
-            if looked is None or found["items"]:
-                return found, (), False
-            # The session record is read in the snapshot that found the session live: read
-            # later, the record of the session's own end answered this live snapshot with a
-            # 200 (tsk-dry8zarwzrv8).
-            recorded = opening and a_session_record_past_after(conn, found["sessions_rev"])
-            return found, looked.stamp, recorded
+            found = read(conn, opening, later)
+        try:
+            later.apply(engine_of(request))
+        except positions.Gone:
+            # The sweep deleted the `after` handle between the snapshot and its touch: the
+            # position that no longer opens, as `_open` answers it (§18.2).
+            raise invalid({"after": "position"}) from None
+        return found
+
+    def read(
+        conn: Connection, opening: bool, later: positions.Later
+    ) -> tuple[dict[str, Any], tuple[Any, ...], bool]:
+        """`answer`'s reads, all in its one snapshot."""
+        # Every snapshot, a held one included, checks the session again: one ended
+        # while the request waited receives nothing more (§18.2). A call that can hold
+        # reads the session, its stamp and who confirms in one statement before it derives
+        # (`listing.look`, tsk-03bdryjrp9bt), in the snapshot the answer reads, so the stamp
+        # says what the answer says.
+        # Who confirms is looked at once, for the counts and the stamp alike: a seat's
+        # standing in follows the clock, and two looks could straddle the grace's end, the
+        # stamp seeing what the counts did not, so the held loop would see nothing move
+        # until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one and every
+        # re-derivation, takes its own look; `unchanged` takes a fresh one.
+        looked = _look(conn) if wait else None
+        if looked is None:
+            _require_live(conn, session)
+        confirming = looked.confirming if looked is not None else None
+        found = _answer(
+            conn, request, human_id, limit, older, unread, kinds, slugs, after, later, confirming
+        )
+        # Only a call that can hold compares stamps; any other reads none (review of #1623),
+        # nor does an answer with items, which a held call returns at once and a held loop
+        # returns as moved: nothing compares its stamp.
+        if looked is None or found["items"]:
+            return found, (), False
+        # The session record is read in the snapshot that found the session live: read
+        # later, the record of the session's own end answered this live snapshot with a
+        # 200 (tsk-dry8zarwzrv8).
+        recorded = opening and a_session_record_past_after(conn, found["sessions_rev"], later)
+        return found, looked.stamp, recorded
 
     def _look(conn: Connection) -> listing.Look:
         """`listing.look`, refused as `_require_live` refuses when the session is gone."""
@@ -185,8 +207,9 @@ async def list_notifications(
         with next: one statement of aggregates (`listing.look`), not the derivation of every
         item. Heads moved only by rows that make no item of the human
         (`listing.quietly_moved`) count as unchanged, and the new stamp is the one seen from
-        then on."""
-        with engine_of(request).begin() as conn:
+        then on. It only reads: on SQLite it holds up no writer (`db.read_transaction`), which
+        a held loop's look would otherwise do every pass."""
+        with db.read_transaction(engine_of(request)) as conn:
             now = _look(conn).stamp
             if now == seen:
                 return True, seen
@@ -200,18 +223,20 @@ async def list_notifications(
             return False, seen
 
     def still_live() -> None:
-        with engine_of(request).begin() as conn:
+        """The session's check before a superseded wait answers; it only reads."""
+        with db.read_transaction(engine_of(request)) as conn:
             _require_live(conn, session)
 
-    def a_session_record_past_after(conn: Connection, rev: str | None) -> bool:
+    def a_session_record_past_after(
+        conn: Connection, rev: str | None, later: positions.Later
+    ) -> bool:
         """A sign-in or end recorded past `after` before the wait began: it lists no item, so
         `first` has none, but it answers at once, as an item past `after` does (§18.2)."""
         assert after is not None  # a wait needs `after` (above)
         if rev is None:
             return False
-        return (
-            int(rev.removeprefix("acr-")) > _open(conn, request, human_id, after, "after").account
-        )
+        since = _open(conn, request, human_id, after, "after", later)
+        return int(rev.removeprefix("acr-")) > since.account
 
     first, seen, recorded = await _limited(request, lambda: answer(opening=True))
     if not wait or first["items"] or recorded:
@@ -235,16 +260,15 @@ async def list_notifications(
         if shared
         else (frozenset[str](), False)
     )
-    token = object()
-    _holding[session] = token  # held before the announcement, which may supersede it at once
-    # Woken by an event in the human's projects and by the human's own records and read
-    # marks; every event there that wakes bells does (`notifications.bell_wake`: not one of
-    # a kind on `listing.QUIET_KINDS`, nor a message that names no human), and the stamp
-    # tells whether the answer moved. With
+    # One notifications long-poll per cookie session: a newer one supersedes it (§18.2,
+    # `wakeups.held`, which announces it and enters it). Woken by an event in the human's
+    # projects and by the human's own records and read marks; every event there that wakes
+    # bells does (`notifications.bell_wake`: not one of a kind on `listing.QUIET_KINDS`, nor a
+    # message that names no human), and the stamp tells whether the answer moved. With
     # nothing woken it looks again only at the bell's slow safety re-check while this process
     # listens (`wakeups.BELL_SAFETY_SECONDS`, longer than a wait: only the deadline's look),
     # unless a seat of the human follows the clock.
-    hold = wakeups.held(
+    hold = await wakeups.held(
         engine,
         "bell",
         wait_key=session,
@@ -264,14 +288,7 @@ async def list_notifications(
     # (tsk-pekzwky49pa8, tsk-qwvz5t1ghkh1, main CI on caf79e0c).
     hold.wake()
 
-    def taken_over() -> None:  # a newer wait of the session on another replica (`wakeups`)
-        if _holding.get(session) is token:
-            del _holding[session]
-        hold.wake()
-
-    closed: Callable[[], None] | None = None
     try:
-        closed = await wakeups.opened(engine, "bell", session, taken_over)
         # The wait's time runs from its registration, and the loop looks at least once after
         # it: on PostgreSQL the announcement takes a pooled connection in a worker, and a
         # registration that outlasted `wait` left no pass of the loop, so the deadline answered
@@ -282,9 +299,9 @@ async def list_notifications(
         # A stopping hub answers with what it has, a fresh derivation below, which checks the
         # session; the dashboard simply waits again.
         while not longpoll.stopping.is_set() and (not looked or time.monotonic() < deadline):
-            if _holding.get(session) is token:
+            if not hold.superseded:
                 await hold.pause(deadline - time.monotonic())
-            if _holding.get(session) is not token:
+            if hold.superseded:
                 await run_in_threadpool(still_live)
                 return JSONResponse({**first, "superseded": True})
             same, seen = await run_in_threadpool(unchanged, seen)
@@ -311,10 +328,6 @@ async def list_notifications(
         return JSONResponse({**first, "server_time": clock.rfc3339(clock.now())})
     finally:
         hold.close()
-        if closed is not None:
-            closed()
-        if _holding.get(session) is token:
-            del _holding[session]
 
 
 def held_projects(engine: Engine, human_id: str) -> tuple[frozenset[str], bool]:
@@ -346,10 +359,11 @@ def _answer(
     kinds: set[str] | None,
     slugs: set[str] | None,
     after: str | None,
+    later: positions.Later,
     confirming: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     hub = settings_of(request)
-    since = _open(conn, request, human_id, after, "after") if after is not None else None
+    since = _open(conn, request, human_id, after, "after", later) if after is not None else None
     where = items.scope(conn, human_id, hub.public_url)
     project_ids = _project_ids(conn, slugs)
 
@@ -410,7 +424,7 @@ def _answer(
         answer["pinned"] = [items.view(conn, where, item, shared) for item in alerts]
     answer["sessions_rev"] = records.sessions_rev(conn, human_id)
     answer["next_cursor"] = next_cursor
-    answer["next_after"] = positions.issue(conn, hub.secret_key, human_id, next_position)
+    answer["next_after"] = positions.issue(conn, hub.secret_key, human_id, next_position, later)
     answer["server_time"] = clock.rfc3339(clock.now())
     return answer
 
@@ -441,19 +455,34 @@ async def read_notifications(
         """Choose in a snapshot, write the marks at READ COMMITTED, count in a fresh
         snapshot: a mark racing another of the same items waits for it and skips what
         it wrote, where a snapshot's insert would fail on the key (§18.3). All of it in
-        the worker; the key's first use in a transaction of its own, before them."""
+        the worker; the key's first use in a transaction of its own, before them. The two
+        snapshots only read: the last use of an `up_to` handle is written in the marks'
+        transaction, first, so a handle the sweep deleted since the choice marks nothing
+        (`positions.Later`)."""
         positions.prepare(engine_of(request), settings_of(request).secret_key)
+        later = positions.Later()
         with _snapshot(request) as conn:
             session = conn.execute(
                 select(t.human_session).where(t.human_session.c.id_hash == session_hash)
             ).one()
             where = items.scope(conn, human_id, settings_of(request).public_url)
             found = items.derive(conn, where)
-            chosen = _chosen(conn, request, human_id, where, found, body)
-        with engine_of(request).begin() as conn:
-            skipped = listing.mark(
-                conn, where, found, chosen, session, account_status=account_status_of(conn, caller)
-            )
+            chosen = _chosen(conn, request, human_id, where, found, body, later)
+        try:
+            with engine_of(request).begin() as conn:
+                # The touch is this transaction's first write, so `write_guard`'s account lock
+                # comes before it, as before any mark.
+                later.write(conn)
+                skipped = listing.mark(
+                    conn,
+                    where,
+                    found,
+                    chosen,
+                    session,
+                    account_status=account_status_of(conn, caller),
+                )
+        except positions.Gone:
+            raise invalid({"up_to": "position"}) from None  # rolled back: nothing marked
         with _snapshot(request) as conn:
             where = items.scope(conn, human_id, settings_of(request).public_url)
             counts = listing.counts(conn, where, items.count_items(conn, where))
@@ -469,6 +498,7 @@ def _chosen(
     where: Scope,
     found: list[Item],
     body: dict[str, Any],
+    later: positions.Later,
 ) -> list[Item]:
     if "ids" in body:
         ids = body["ids"]
@@ -480,7 +510,7 @@ def _chosen(
     up_to = body["up_to"]
     if not isinstance(up_to, str):
         raise invalid({"up_to": "position"})
-    position = _open(conn, request, human_id, up_to, "up_to")
+    position = _open(conn, request, human_id, up_to, "up_to", later)
     kinds = {body["kind"]} if body.get("kind") is not None else None
     kinds = _kinds(kinds)
     project_ids = _project_ids(conn, {body["project"]}) if body.get("project") else None
@@ -514,11 +544,11 @@ def _watch(request: Request, caller: Caller, slug: str, task_id: str, *, on: boo
     dependency cannot be ended here."""
     with engine_of(request).begin() as conn:
         mine = membership(conn, caller, slug)
-        from maity_hub.routes.tasks import _locked, _project_card
+        from maity_hub.routes.tasks import locked_membership, project_card
 
         if reads_from_outside(mine):
-            mine = _locked(conn, mine)
-        card = _project_card(conn, mine, task_id)
+            mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, task_id)
         if not on and card.id in card_watches.implied(conn, [card.id], mine.id):
             raise ApiError(
                 400,

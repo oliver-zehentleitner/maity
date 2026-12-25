@@ -1,5 +1,6 @@
 """Which hub modules the mail and notification helpers may import (hub/context/notifications.md,
-"The address lifecycle is a module of its own" and "The text language is a module of its own").
+"The address lifecycle is a module of its own", "The text language is a module of its own" and
+"Where a security event came from is one value helper").
 Every import is read from the source, a function-local one too, so a workaround against a cycle
 cannot hide in a function body."""
 
@@ -11,7 +12,7 @@ from types import ModuleType
 
 from maity_hub import text_language
 from maity_hub.mail import text as mail_text
-from maity_hub.notifications import address
+from maity_hub.notifications import address, seen
 
 
 def imported(module: ModuleType) -> set[str]:
@@ -76,3 +77,8 @@ def test_the_text_language_imports_only_the_tables_and_the_languages() -> None:
 def test_the_mail_text_imports_only_the_headers() -> None:
     hub = {name for name in imported(mail_text) if name.startswith("maity_hub")}
     assert hub <= {"maity_hub.mail", "maity_hub.mail.headers"}, hub
+
+
+def test_where_from_imports_only_the_catalog() -> None:
+    hub = {name for name in imported(seen) if name.startswith("maity_hub")}
+    assert hub <= {"maity_hub", "maity_hub.catalog"}, hub

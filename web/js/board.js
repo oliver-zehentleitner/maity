@@ -43,23 +43,16 @@ window.Maity = window.Maity || {};
     get setup() { return M.t("board.kind.setup"); },
   };
 
-  // A pull request's checks as the forge reports them (§6.11), in words.
-  const CHECK_WORDS = {
-    success: () => M.t("board.checks.success"), failure: () => M.t("board.checks.failure"), pending: () => M.t("board.checks.pending"),
-    none: () => M.t("board.checks.none"), unknown: () => M.t("board.checks.unknown"),
-    // A required check's status (§6.6) has two words of its own.
-    cancelled: () => M.t("board.checks.cancelled"), missing: () => M.t("board.checks.missing"),
-  };
+  // A pull request's checks (§6.11) and a required check's status (§6.6) in words are
+  // js/words.js's set "checks" (web/context/rendering.md).
+  const checksWord = (value) => M.words.word("checks", value);
   const VERIFICATION_WORDS = { signed: () => M.t("board.verification.signed"), bearer: () => M.t("board.verification.bearer") };
   const word = (words, value) => (Object.hasOwn(words, value) ? words[value]() : value);
   // A card's status inside a sentence, lowercase; a status the hub adds later reads as its own word.
   const statusWord = (s) => M.dom.word("status", s).replace("_", " ");
 
-  const PRESENCE_WORDS = {
-    online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"),
-    offline: () => M.t("chat.presence.offline"), paused: () => M.t("chat.presence.paused"),
-  };
-  const presenceWord = (p) => (!p ? M.t("chat.presence.unknown") : Object.hasOwn(PRESENCE_WORDS, p) ? PRESENCE_WORDS[p]() : p);
+  // A member's presence in words is js/words.js's set "presence"; the board's own word where none came.
+  const presenceWord = (p) => (!p ? M.t("chat.presence.unknown") : M.words.word("presence", p));
 
   // The hub's reasons (docs/api.md §6.7), in words; any other reason is
   // shown as it comes, with its details.
@@ -80,12 +73,6 @@ window.Maity = window.Maity || {};
       }
     }
   }
-
-  // A member as the board names them: @handle, the full name as tooltip.
-  const handleOf = (ctx, id) => {
-    const m = (ctx.memberById || {})[id];
-    return m && m.handle ? "@" + M.dom.handleOf(ctx, m) : ctx.nameOf(id);
-  };
 
   // Who works on it, led by a dot: claimed (live), the lease run out, or
   // nobody yet. The dot is decoration; the words say it.
@@ -122,14 +109,21 @@ window.Maity = window.Maity || {};
   }
 
   // Whose card it is, in its header: a small picture and the handle, the
-  // full name as tooltip and as what a screen reader says.
+  // full name as tooltip and as what a screen reader says. Named as every
+  // view names a member (M.dom.memberRef): a link to their page for a member
+  // the project lists, plain text for one it does not list or for a reader
+  // the project's views do not open for. A link is named by aria-label; a
+  // plain span may not carry one (WAI-ARIA 1.2: a generic element), so it
+  // says the assignment in visually hidden words after the handle.
   function assignee(ctx, c) {
     if (!c.assigned_to) return null;
     const m = (ctx.memberById || {})[c.assigned_to];
-    const name = ctx.nameOf(c.assigned_to);
-    return h("a", { class: "card-assignee kind-" + (m && m.kind === "human" ? "human" : "agent"), href: ctx.link("team", c.assigned_to),
-      title: name, "aria-label": M.t("board.assigned_to", { name }) },
-      m ? M.avatar(m, 16) : null, h("span", { "aria-hidden": "true" }, handleOf(ctx, c.assigned_to)));
+    const ref = M.dom.memberRef(ctx, c.assigned_to, { text: "handle", avatar: 16 });
+    ref.className += " card-assignee kind-" + (m && m.kind === "human" ? "human" : "agent");
+    const said = M.t("board.assigned_to", { name: ref.getAttribute("title") });
+    if (ref.tagName === "A") ref.setAttribute("aria-label", said);
+    else append(ref, h("span", { class: "visually-hidden" }, " ", said));
+    return ref;
   }
 
   function edges(label, ids, byId, frozen) {
@@ -298,10 +292,11 @@ window.Maity = window.Maity || {};
   function approvals(ctx, c) {
     if (c.status !== "review" || (ctx.project.policy || {}).done_authority !== "reviewer_and_tester") return null;
     const a = c.approvals || {};
-    const signed = (m) => ({ name: ctx.nameOf(m.by), ago: formatAgo(m.at), revision: m.revision });
+    // Who signed, named as every view names a member: a link only for a member the project lists.
+    const signed = (m) => ({ name: M.dom.memberRef(ctx, m.by), ago: formatAgo(m.at), revision: m.revision });
     return h("ul", { class: "card-approvals" },
-      h("li", null, a.review ? M.t("board.approvals.review.signed", signed(a.review)) : M.t("board.approvals.review.none")),
-      h("li", null, a.test ? M.t("board.approvals.test.signed", signed(a.test)) : M.t("board.approvals.test.none")));
+      h("li", null, a.review ? M.tn("board.approvals.review.signed", signed(a.review)) : M.t("board.approvals.review.none")),
+      h("li", null, a.test ? M.tn("board.approvals.test.signed", signed(a.test)) : M.t("board.approvals.test.none")));
   }
 
   function report(ctx, c) {
@@ -309,11 +304,11 @@ window.Maity = window.Maity || {};
     if (!r) return null;
     const pr = r.pr ? M.t("board.report.pr", { number: "#" + r.pr.number }) : (r.pr_status === "none" ? M.t("board.report.no_pr") : M.t("board.report.pr_unknown", { reason: r.pr_unknown_reason || "—" }));
     let observed = r.observed
-      ? M.t("board.report.observed", { state: M.dom.word("pr", r.observed.pr_state), checks: word(CHECK_WORDS, r.observed.checks), ago: formatAgo(r.observed.observed_at) })
+      ? M.t("board.report.observed", { state: M.dom.word("pr", r.observed.pr_state), checks: checksWord(r.observed.checks), ago: formatAgo(r.observed.observed_at) })
       : M.t("board.report.not_observed");
     // The project's required check on the head (§6.6), when the project names one.
     const rc = r.observed && r.observed.required_check;
-    if (rc) observed = M.t("board.report.required_check", { text: observed, name: rc.name, status: word(CHECK_WORDS, rc.status) });
+    if (rc) observed = M.t("board.report.required_check", { text: observed, name: rc.name, status: checksWord(rc.status) });
     return h("div", { class: "report" + (r.mismatch ? " mismatch" : "") },
       h("span", { class: "label" }, M.t("board.report.label", { ago: formatAgo(r.reported_at), verification: word(VERIFICATION_WORDS, r.verification) })),
       h("div", { class: "md report-summary" }, M.markdown(r.summary, M.ids.where(ctx), { mentions: r.mentions, field: "summary", hrefOf: (id) => ctx.link("team", id), ctx })),
@@ -333,13 +328,14 @@ window.Maity = window.Maity || {};
     const cut = w.ref.indexOf("#");
     const path = cut < 0 ? w.ref : w.ref.slice(0, cut);
     const id = cut < 0 ? "" : w.ref.slice(cut + 1);
-    const repo = M.ids.where(ctx).repository;
-    // Through safeUrl: a repository URL h() would refuse (a hidden character, a space) leaves the
-    // path as text, never a throw that takes the board with it. The address as built is asked
-    // again, so h() never gets one safeUrl refuses, whatever the trimming leaves of the URL.
-    const safe = safeUrl(repo) !== null && /^[0-9a-f]{40}$/.test(r.head || "")
-      && /^[A-Za-z0-9._\/-]+\.md$/.test(path) && !path.startsWith("/") && !path.split("/").includes("..");
-    const href = safe ? safeUrl(repo.replace(/\/+$/, "").replace(/\.git$/, "") + "/blob/" + r.head + "/" + path) : null;
+    // The file at the report's head on the forge, from the same table as every forge page
+    // (§6.23, §6.11, js/app.js M.forgePages); `other` keeps the path as text. Through safeUrl: a
+    // repository URL h() would refuse (a hidden character, a space) leaves the path as text, never
+    // a throw that takes the board with it; the address as built is asked again.
+    const repo = M.ids.where(ctx).repository ? ctx.project.repository : null;
+    const safe = /^[A-Za-z0-9._\/-]+\.md$/.test(path) && !path.startsWith("/") && !path.split("/").includes("..");
+    const built = safe && repo && M.forgePages ? M.forgePages.fileAt(repo, r.head || "", path) : null;
+    const href = built ? safeUrl(built) : null;
     return h("p", { class: "report-why" }, M.tn("board.why.ref", { file: href ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, path) : h("code", null, path) }),
       id ? h("span", { class: "muted" }, " #" + id) : null);
   }
@@ -368,7 +364,7 @@ window.Maity = window.Maity || {};
         h("td", null, safeUrl(pr.url) ? h("a", { href: safeUrl(pr.url), rel: "noopener noreferrer" }, "#" + pr.number) : "#" + pr.number,
           " " + (pr.title || ""), h("span", { class: "muted" }, " · " + (pr.task_id ? M.t("board.prs.source_by", { source: pr.source, card: pr.task_id }) : pr.source))),
         prState(pr),
-        h("td", { class: "checks-" + pr.checks }, pr.observed_at && pr.checks ? word(CHECK_WORDS, pr.checks) : "—"),
+        h("td", { class: "checks-" + pr.checks }, pr.observed_at && pr.checks ? checksWord(pr.checks) : "—"),
         h("td", null, pr.observed_at ? formatAgo(pr.observed_at) + (pr.head_sha ? " @ " + pr.head_sha : "") : M.t("board.pr.never"))))));
   }
 
@@ -740,12 +736,15 @@ window.Maity = window.Maity || {};
     // ahead of the cursor, and no later page returns it (review of #1536, delta 1). A pass that
     // followed a cursor is therefore followed by another from the first page, taking every card at
     // least as new as the newest the pass before saw; a pass of one page has no gap and ends it.
-    // After RECONCILE_PASSES passes that all paged (the board changing faster than it can be read),
-    // one list of every status in the window is read instead and replaces the cards.
+    // After RECONCILE_PASSES passes that all paged (the board changing faster than it can be read, or
+    // a page of cards tied at the newest time), the cards are kept, and every open card is read again
+    // in one list, then each closed column's first page (tsk-t104rfvhnsft, below).
     // The closed columns are read apart, done and cancelled each with its own first page: the hub
     // orders a closed list by column first (hub/context/persistence.md, 7bad4e04), so one page of
     // both would hold no cancelled card until every done card in the window had been read.
     const listPaths = LIST_GROUPS.map((g) => ctx.base + "/tasks?status=" + g);
+    // Every open status in one list, as the fallback reads it.
+    const openPath = ctx.base + "/tasks?status=" + LIST_GROUPS.join(",");
     const closedPath = (s, limit) => ctx.base + "/tasks?status=" + s + "&closed_after=" + encodeURIComponent(since) + "&limit=" + limit;
     // Each closed column's cursor to its next page, as the hub handed it out; null: none to read.
     let closedNext = {};
@@ -777,6 +776,12 @@ window.Maity = window.Maity || {};
       const cards = new Map();
       lists.forEach((r) => r.items.forEach((t) => { if (!cards.has(t.id)) cards.set(t.id, t); }));
       return cards;
+    };
+    // A card read again into cards (the fallback): the copy changed last stays; of two changed at the
+    // same time, the one read later.
+    const keepNewer = (cards, t) => {
+      const had = cards.get(t.id);
+      if (!had || (Date.parse(t.updated_at) || 0) >= (Date.parse(had.updated_at) || 0)) cards.set(t.id, t);
     };
     const asError = (err) => (err instanceof Error ? err : new Error(String(err)));
     // The open groups' reads (groupReads, in LIST_GROUPS' order) once the first draw is made from their
@@ -860,9 +865,19 @@ window.Maity = window.Maity || {};
           if (!paged) return { cards: [...cards.values()], next, openFailed: openReads.failed() };
           from = newest;
         }
-        // The one list of the whole window holds every closed card in it: no page is left to read,
-        // nor an open page that failed before.
-        return { cards: (await M.api.getAll(windowPath)).items, next: {}, openFailed: null };
+        // The fallback (tsk-t104rfvhnsft): the cards read so far stay. Every open card is read again
+        // in one list of the open statuses, all its pages, and after it each closed column's first
+        // page with the limit the load used, its cursor kept for Show more. Each card read replaces
+        // its copy when it is at least as new (keepNewer). In this order a card closed meanwhile is
+        // in the open list as it was or not at all, and in its closed page as it is now, the newer
+        // copy; a card reopened meanwhile can be missed by both until the next read. The open list
+        // holds every open card, so an open group's page that failed before is read now
+        // (openFailed: null); a failure here is the recheck's, as for a pass.
+        const openNow = await M.api.getAll(openPath);
+        const closedNow = await Promise.all(CLOSED_GROUPS.map((s) => M.api.get(closedPath(s, (limits && limits[s]) || CLOSED_PAGE))));
+        [openNow].concat(closedNow).forEach((r) => r.items.forEach((t) => keepNewer(cards, t)));
+        CLOSED_GROUPS.forEach((s, i) => { next[s] = closedNow[i].next_cursor || null; });
+        return { cards: [...cards.values()], next, openFailed: null };
       } catch (err) {
         throw await withOpen(err, { recheck: true });
       }
@@ -907,8 +922,10 @@ window.Maity = window.Maity || {};
     // The column filter (the maintainer's request): one column, or the
     // closed ones together; remembered per viewer and project in this
     // browser. A card asked for by the URL is shown whatever it says.
-    const COLUMN_GROUPS = [["", M.t("board.filter.every_column")], ["proposed", M.t("cards.column.proposed")], ["open", M.t("cards.column.open")], ["in_progress", M.t("cards.column.in_progress")],
-      ["blocked", M.t("cards.column.blocked")], ["review", M.t("cards.column.review")], ["closed", M.t("board.filter.closed")]];
+    // The columns' names are js/board-edit.js's (M.boardEdit.columnName); "every column" and "closed" are the filter's own.
+    const COLUMN_GROUPS = [["", M.t("board.filter.every_column")]]
+      .concat(["proposed", "open", "in_progress", "blocked", "review"].map((s) => [s, M.boardEdit.columnName(s)]))
+      .concat([["closed", M.t("board.filter.closed")]]);
     const inGroup = (group, status) => !group || (group === "closed" ? status === "done" || status === "cancelled" : status === group);
     const columnKey = "maity.board.column." + ctx.slug;
     let rememberedColumn = "";
@@ -1482,7 +1499,8 @@ window.Maity = window.Maity || {};
       };
     }
 
-    let byId = {};
+    // The cards by id, with no other keys: an id names a card only if it is one of them (tsk-4t267a0r0272).
+    let byId = Object.create(null);
     // The opened card's panel (js/card-panel.js), beside or above the columns.
     let panel = null;
     // The opened card as read: one closed outside the board's window is in no list.
@@ -1746,6 +1764,14 @@ window.Maity = window.Maity || {};
       searchStatus, formBox, status.el, intro, wantedNote, closedStatus, openStatus, boardBody);
     sayClosed();
     sayOpen();
+    // `?new` opens New card (the first steps' card step, js/first-steps.js), taken once: the
+    // address is the board's own again, so a redraw opens nothing.
+    const newAsked = M.route.current();
+    if (newAsked.query.has("new")) {
+      newAsked.query.delete("new");
+      M.route.go(newAsked.path + (newAsked.query.toString() ? "?" + newAsked.query.toString() : ""), { quiet: true });
+      if (newButton) newButton.click();
+    }
     let markedCard = draw();
     // The closed group in, while the rest of the view goes on: the board drawn again with it (a local
     // search filters it too; a hub search keeps its own results), and the focus put back on the
@@ -1840,9 +1866,11 @@ window.Maity = window.Maity || {};
     // A card opened or closed on this board is followed here: the panel changes and that card is
     // read, never the list, the members or the project again (tsk-d61rvjm6gteh: a full render per
     // card read all of them, so clicking through cards read the members every second). Any other
-    // address, another project's included, renders as before.
+    // address, another project's included, renders as before; so does ?new (New card opened by
+    // the first steps' Go, which the board drawn afresh takes, and the bar over it with it).
     ctx.followRoute((where) => {
       if (where.scope !== "project" || where.slug !== ctx.slug || (where.route !== "tasks" && where.route !== "board")) return false;
+      if (M.route.current().query.has("new")) return false;
       // A card the filters hide, or one outside the board's window, is a link from elsewhere: drawn
       // afresh as before (the check just below), which shows it whatever the filters say.
       const id = where.args[0] || null;

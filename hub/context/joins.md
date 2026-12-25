@@ -79,6 +79,24 @@ or factored out, and every later route added to the main app would have to
 be kept off the join host deliberately; with the rewrite, nothing but the
 two token paths can be reached there by construction.
 
+## On the join host, HEAD of a non-token path answers as GET does
+
+**Id:** 84c651b6-afb0-41e2-a852-adbd38386bd9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-gj1prw0sptwf (a13 production smoke), 2026-11-29
+**See:** joins.md#the-join-host-is-a-path-rewrite-in-the-middleware-not-a-second-app — 605569db-5baa-4fdf-ae94-d730590a354a — as of 2026-11-29
+**Revisit when:** the join host answers HEAD on a token path or an invitation path, or the redirect rules of §1.1 change
+
+`join_host.route` treated only `GET` as a redirect to the public host. `HEAD` on `/` and the other non-token paths fell through to `not_found`, while `GET` on the same paths answered `302` with `Location`. After the a13 production smoke, `HEAD` on those paths answers as `GET` does: the same status and `Location`, and no body. The crawler files stay `404` for both methods. A join token path still answers only `GET` and `POST`; an invitation path still answers only `GET`. Those shapes are refused for any other method before the shared `GET`/`HEAD` redirect, so a `HEAD /{token}` cannot fall through and look like an ordinary other path.
+
+**Reason:** `HEAD` is the method probes and some clients use to check a URL without reading a body. A `404` on a path that `GET` redirects makes the join host look broken to those checks, and the HTTP rule is that `HEAD` carries the same status and headers as `GET`. The join and the invitation stay method-narrow so a `HEAD` cannot be mistaken for the page or the exchange, and so the CLI and curl recipe are unchanged.
+
+**Rejected alternatives:**
+- Registering the redirects as Starlette or FastAPI `GET` routes so the framework would add `HEAD` itself: the join host is not a second app, it is a method check in the middleware rewrite (`605569db`). Adding routes would undo that.
+- Answering `HEAD` like `GET` on a token path (`/{token}`) or on `/i/{token}`: the card was the non-token redirects, and a token path is the join (or the invitation), which §1.1 names as `GET`/`POST` and `GET` only.
+
 ## An invitation's link on the join host is answered by the join router with no lookup; its host is stored on the invitation
 
 **Id:** 63ff4653-7a66-4c81-a178-1d5f8ce6bda0
@@ -384,7 +402,12 @@ instance comes to be: `POST …/joins` (a first join, a `new_instance` and a `re
 creation of a placement and every approval of a proposed one, the `go` on its consent request and the runner owner's acting on
 it by right alike (`403` as well, so nobody approves what cannot start), the pickup
 (`409 pickup_not_allowed`, `why: project_not_allowed`, a rejoin included) and the exchange (`not_found`, as for any join that no
-longer holds). `GET /agents?allowed_in=` filters with the same function, by the name as written when the project does not exist yet.
+longer holds). `GET /agents?allowed_in=` filters with the same rule, by the name as written when the project does not exist yet:
+`allowed_projects.admits_names` compares every profile's list with the project's names, the name resolved and the names read
+once for the whole list and only when a list needs them (tsk-m49x61yesmb6), as `admits` reads them for one list. `names_of`
+reads the handles of every owner the project's names go back to, its own and those of its aliases, in one read of the aliases
+and one of the current handles per kind of owner, however many aliases it has; a transfer history has no bound, so each of
+these reads takes at most `chunks.CHUNK` owners (persistence.md, "An IN list over many ids is cut into chunks").
 Nothing ends a membership: the list is read only where something new would start.
 The column is added nullable without a backfill: null means "any project", so existing profiles and memberships keep working.
 
@@ -652,7 +675,7 @@ trust of the membership it is about: the active row, and for own approvals the a
 the most recent one, for a reporter who has left. An agent with trust `outside` stays outside
 when its owner becomes a member, so `check_policy` and `refuse_lift` (through
 `agent_owners.bound_by_outside_roles`), `check_assignment` (its own trust-`outside` branch, first)
-and `own_approvals.outside_agent` (which merged.py's `outsiders_work` calls) count it whoever its
+and `own_approvals.outside_agent` (which `own_approvals.outsiders_work` calls) count it whoever its
 owner is now; a rejoin as an outsider's agent makes a new row with trust `outside` again. That
 predicate has three terms on that current row, as the lead ruled on 2026-11-23: trust `outside`,
 the row's `joined_outside` mark (#2135: it joined while its owner held no membership), or its
@@ -785,7 +808,7 @@ the module split is this implementation's reading of them.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xrn8967mbrtk and the lead's go of 2026-12-01 (answers 1-5: the list as a pair `GET …/claim-requests` and `GET /claim-requests`, as `…/requests` and `/requests`; no confirmer names, no paused flag, `can_confirm: false` for every outside reader in one shape; the check order fixed in this change); `docs/api.md` §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; `claim_requests.confirmer_check`, `confirming`, `waiting_rows`, `waiting_items`; `views._can_confirm`
+**Source:** card tsk-xrn8967mbrtk and the lead's go of 2026-12-01 (answers 1-5: the list as a pair `GET …/claim-requests` and `GET /claim-requests`, as `…/requests` and `/requests`; no confirmer names, no paused flag, `can_confirm: false` for every outside reader in one shape; the check order fixed in this change); `docs/api.md` §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; `claim_requests.confirmer_check`, `confirming`, `waiting_rows`, `waiting_items`; `task_views._can_confirm`
 **Revisit when:** §6.5 changes who confirms; a proxy is ruled a confirmer; the list gains filters, counts or the request's confirmers; the web half reads the list (after #2312)
 **See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-12-01
 
@@ -1381,3 +1404,73 @@ tells nobody whether they are blocked there (§3.1).
 - A notice to the blocked person: §3.1 keeps a project without the opt-in silent about a
   block, and with the opt-in `…/contribution` already says it (H3).
 - Building the quota (`PATCH`) in the same change: the lead left it to a card of its own (Q2).
+
+## Which joins are open is one clause, beside the count of an owner's agents
+
+**Id:** 49559b66-9ba4-49db-8f87-616ace7a6eab
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-tmqxrvj8aj8q (clean-up audit, round 6), 2026-12-07
+
+`member_agents.open_joins(now=None)` is the one place that says which joins are open: `used_at`,
+`burned_at` and `revoked_at` null and `expires_at` after `now`. A join that expires at exactly
+`now` is not open, the side the join page and the exchange already took for a loaded row
+(`routes.joins._spent`, `expires_at <= now` is expired). Every count, list and check of open
+joins uses it: an owner's agents (`agents_held`), an outsider's caps and join list, the
+outsiders of a project, a project role's use, and the exchange's attempt slot. A caller that
+dates something else in the same statement passes its own `now`. Chosen while building the
+card, not confirmed by a maintainer.
+
+**Reason:** the clause was written five times, once as a private helper of the joins' route
+module, which a domain module cannot import without importing the routes. `member_agents`
+imports only the clock and the tables, so the route module, `outsiders` and `project_roles` all
+import it without a cycle, and its own count is one of the callers. The copies were compared
+before the move and agreed in every column and in the comparison, so nothing changed for any
+caller.
+
+**Rejected alternatives:**
+- `join_revocation`: it imports `invitations` and the events, more than `project_roles` should
+  pull in for one clause, and it is about ending joins, not about reading them.
+- A new module `joins` beside `routes/joins`: two modules of one name, for one function.
+- Reading the clock inside the clause only: `project_roles.uses` and the exchange compare a
+  second thing with the same moment, and would then read two.
+- Using it for the selectors handed to `join_revocation.revoke` as well: two of them name no
+  expiry (a leaving creator's joins, a blocked outsider's) and so also revoke and announce an
+  expired join, two do not; making them one is a change of behaviour and a decision of its own.
+
+## A human's outside chats are read by one grouped read: marks, unread counts and last messages
+
+**Id:** 85676497-42a3-4697-8b65-e11a1b36b2d7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-cegwjfz94y97 and the lead's order on it (pins first, one grouped helper, a statement count for 1, 3 and 10 chats, portable SQL); `outside_chat.chats`, `owner_marks`, `unread_by_project`, `entries`; `tests/test_outside_chat_grouped.py`, `tests/test_outside_chat_statements.py`
+**Revisit when:** a human may own so many agents with trust `outside` that a list of their membership ids nears an engine's bind-parameter limit; the unread count of such a chat is to count anything but the agent's own messages past the mark; or the window functions of every supported engine are wanted elsewhere too
+**See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-12-14
+
+The bell (`notifications.listing.counts`), the bell's read marks (`items._chat_marks`), the
+conversation lists and `GET /me/conversations` read a human's outside chats through
+`outside_chat.chats`, which sends one statement for the agents with their marks (an outer join
+on `conversation_read`, 0 without a row), one grouped count of the agent's messages past the
+mark (`seq >`, the same comparison as `unread`), and one read of the newest message per chat
+(the highest `seq` per agent membership joined back to its event row). `owner_marks` asks for
+the marks alone. The statements no longer grow with the chats: for 1, 3 and 10 chats on
+SQLite, `owner_marks` 2, 4, 11 became 1; `unread_by_project` 3, 7, 21 became 2; `entries` 8,
+14, 35 became 7. The single-chat `mark` and `unread` stay for the routes that read one chat.
+
+**Reason:** `unread_by_project` runs on every bell read, and each of the three read a mark, a
+count and a last message per agent. `max(seq)` joined back is what `conversation_list._latest`
+already runs on SQLite, PostgreSQL and MariaDB alike, and a `seq` is unique, so the newest
+message has no tie to break. The counts and the newest messages name the chats by their
+membership ids in a list, not by repeating the agents' filter as a subquery: the list is a
+human's own agents, short, and its ints cost the planner nothing.
+
+**Rejected alternatives:**
+- A window function (`row_number() over (partition by …)`) for the newest message: MariaDB
+  11.4 has them, but the codebase reads "latest per group" by `max` joined back, and one pattern
+  is easier to check than two.
+- Folding the counts into the first statement as a correlated subquery per row: one statement
+  fewer, but a subquery the engine runs per chat again, and a harder query to read.
+- One read of marks, counts and last messages for every caller: `owner_marks` would then count
+  and read messages it never uses, on every member's bell read.

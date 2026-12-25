@@ -7,13 +7,14 @@ import logging
 import re
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from maity_hub import join_line
+from maity_hub import join_host, join_line
 from maity_hub.config import DEFAULT_CLI_INSTALL, ConfigError, Settings, parse_join_url
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -241,8 +242,15 @@ def test_a_dead_link_says_so(make_client: ClientFactory, owner: flow.Human) -> N
 def test_every_other_get_goes_to_the_public_start_page(
     make_client: ClientFactory, path: str
 ) -> None:
-    response = join_client(make_client).get(path, follow_redirects=False)
-    assert (response.status_code, response.headers["location"]) == (302, f"{PUBLIC}/")
+    client = join_client(make_client)
+    get = client.get(path, follow_redirects=False)
+    head = client.request("HEAD", path, follow_redirects=False)
+    assert (get.status_code, get.headers["location"]) == (302, f"{PUBLIC}/")
+    assert (head.status_code, head.headers["location"]) == (
+        get.status_code,
+        get.headers["location"],
+    )
+    assert head.content == b""
 
 
 @pytest.mark.parametrize(
@@ -329,6 +337,28 @@ def test_a_variant_of_the_join_host_is_the_join_host(
     assert login.status_code == 404 and "set-cookie" not in login.headers
     token = token_of(create(owner))
     assert client.get(f"/{token}", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("headers", "on_join_host"),
+    [
+        ([(b"host", b"join.example")], True),
+        # Only the header name as the ASGI server passes it, lower case, is read: a name in
+        # another case is no `Host` here, whatever it names.
+        ([(b"Host", b"join.example")], False),
+        ([(b"HOST", b"join.example")], False),
+        ([(b"Host", b"hub.example"), (b"host", b"join.example")], True),
+        # Of two lower-case lines the first decides.
+        ([(b"host", b"join.example"), (b"host", b"hub.example")], True),
+        ([(b"host", b"hub.example"), (b"host", b"join.example")], False),
+        ([], False),
+    ],
+)
+def test_the_join_host_is_chosen_by_the_first_lower_case_host_line(
+    settings: Settings, headers: list[tuple[bytes, bytes]], on_join_host: bool
+) -> None:
+    joined = replace(settings, join_url="https://join.example")
+    assert join_host.is_join_host({"headers": headers}, joined) is on_join_host
 
 
 def test_a_multi_line_install_line_stops_the_hub() -> None:
@@ -447,8 +477,15 @@ def test_the_invitation_redirect_ignores_cookies_and_credentials(
 def test_anything_else_under_i_is_an_ordinary_other_get(
     make_client: ClientFactory, path: str
 ) -> None:
-    response = join_client(make_client).get(path, follow_redirects=False)
-    assert (response.status_code, response.headers["location"]) == (302, f"{PUBLIC}/")
+    client = join_client(make_client)
+    get = client.get(path, follow_redirects=False)
+    head = client.request("HEAD", path, follow_redirects=False)
+    assert (get.status_code, get.headers["location"]) == (302, f"{PUBLIC}/")
+    assert (head.status_code, head.headers["location"]) == (
+        get.status_code,
+        get.headers["location"],
+    )
+    assert head.content == b""
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
@@ -630,7 +667,13 @@ def test_a_public_address_on_the_join_host_keeps_its_path(
         ("/a", f"{PUBLIC}/"),
     ):
         got = client.get(sent, follow_redirects=False)
+        head = client.request("HEAD", sent, follow_redirects=False)
         assert (got.status_code, got.headers["location"]) == (302, went), sent
+        assert (head.status_code, head.headers["location"]) == (
+            got.status_code,
+            got.headers["location"],
+        ), sent
+        assert head.content == b"", sent
 
 
 def test_the_contract_example_and_the_dashboard_fixture_are_the_lines_the_hub_makes() -> None:

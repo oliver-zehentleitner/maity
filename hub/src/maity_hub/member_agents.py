@@ -1,13 +1,33 @@
 """The agents one owner holds in a project, as `policy.member_agents_max` counts them (docs/api.md
 §3.1, §6.31): read by the joins, the outsiders' joins and the limits overview, so it lives
-beside them rather than in one of their route modules."""
+beside them rather than in one of their route modules. With them `open_joins`, the one answer
+to which joins are open now, for every count, list and check of open joins."""
 
 from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Connection, select
 
 from maity_hub import clock
 from maity_hub import tables as t
+
+
+def open_joins(now: datetime | None = None) -> tuple[Any, ...]:
+    """The joins open at `now` (the hub's clock when left out), as conditions on `join_link`:
+    neither used, burned nor revoked, and `expires_at` after `now`. A join that expires at
+    exactly `now` is not open, as the join page and the exchange refuse it (`expires_at <=
+    now`, `routes.joins._spent`). A caller that dates something else in the same statement
+    passes its own `now`, so both read one moment; its own filters (the project, the creator,
+    `placement_id`) stay with the caller."""
+    j = t.join_link.c
+    return (
+        j.used_at.is_(None),
+        j.burned_at.is_(None),
+        j.revoked_at.is_(None),
+        j.expires_at > (clock.now() if now is None else now),
+    )
 
 
 def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
@@ -22,17 +42,14 @@ def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
         )
     ).scalars()
     j = t.join_link.c
-    open_joins = conn.execute(
+    first_joins = conn.execute(
         select(j.agent_id).where(
             j.project_id == project_id,
             j.agent_id.in_(owned),
             j.new_instance.is_(False),
             j.replaces.is_(None),
             j.placement_id.is_(None),
-            j.used_at.is_(None),
-            j.burned_at.is_(None),
-            j.revoked_at.is_(None),
-            j.expires_at > clock.now(),
+            *open_joins(),
         )
     ).scalars()
     # An active placement that admits a profile not a member yet is its open first join
@@ -46,4 +63,4 @@ def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
             p.active.is_(True),
         )
     ).scalars()
-    return set(members) | set(open_joins) | set(admitting)
+    return set(members) | set(first_joins) | set(admitting)

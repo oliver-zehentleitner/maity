@@ -17,7 +17,6 @@ in the transaction that changed it, by `public_pages.touch`.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -28,18 +27,20 @@ from maity_hub import moderation, namespace, person_links, public_design, public
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.config import Settings
+from maity_hub.plain_text import plain
 
 KIND = "person"
 # Which agents the page lists (§16.9): those that have a page, or every one with a membership.
 PUBLIC_AGENTS = ("public_projects", "all")
 BIO_MAX = 280
-# Every C0 control character, and the bidirectional overrides and isolates (§16.9).
-_FORBIDDEN = re.compile("[\u0000-\u001f\u202a-\u202e\u2066-\u2069]")
 
 
 def bio_problem(value: str) -> str | None:
-    """`control_character` or `too_long` for a `public_bio` that may not be stored, else None."""
-    if _FORBIDDEN.search(value):
+    """`control_character` or `too_long` for a `public_bio` that may not be stored, else None.
+    The characters are the plain-text rule's with nothing kept (`plain_text.plain`, §1.7.1,
+    §16.9), named before the length. Only an edit asks it: a bio stored before the rule is
+    shown as it is stored."""
+    if not plain(value):
         return "control_character"
     if len(value) > BIO_MAX:
         return "too_long"

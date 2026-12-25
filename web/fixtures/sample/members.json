@@ -44,6 +44,7 @@
       },
       "last_seen_at": "2026-10-21T13:38:00Z",
       "presence": "online",
+      "last_delivered": { "at": "2026-10-21T13:12:04Z", "kind": "report" },
       "paused": null,
       "joined_at": "2026-10-21T08:30:00Z"
     },
@@ -67,6 +68,7 @@
       "session": null,
       "last_seen_at": "2026-10-21T12:00:00Z",
       "presence": "offline",
+      "last_delivered": null,
       "paused": null,
       "joined_at": "2026-10-21T11:00:00Z"
     }

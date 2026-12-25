@@ -180,6 +180,24 @@ def test_a_closed_record_lists_nothing_until_the_next_hour_writes_a_new_one(
     assert len(_bell(owner)) == 1
 
 
+def test_an_open_record_older_than_thirty_days_is_listed_and_counted(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The item of an open matter is not bound to the 30 days of the other items (§18.2)."""
+    agent = _agent(make_client, owner)
+    _episode(migrated, agent, timedelta(hours=2))
+    not_listening_digest.run(migrated)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.account_record)
+            .where(t.account_record.c.type == "agents_not_listening")
+            .values(at=clock.now() - timedelta(days=40))
+        )
+    [item] = _bell(owner)
+    assert item["read"] is False
+    assert owner.get("/me/notifications", params={"limit": 0}).json()["counts"]["inbox"] == 1
+
+
 def test_an_open_record_older_than_the_bell_reads_is_written_anew(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -365,26 +383,6 @@ def test_the_hub_withdraws_it_when_none_is_away(
     assert owner.get("/me/notifications", params={"limit": 0}).json()["counts"]["inbox"] == 0
 
 
-def test_a_request_from_before_the_stored_lines_is_withdrawn_when_none_is_away(
-    inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    """A digest filed before the migration stored no lines: with nobody away the hour's lines
-    are empty too, and the request must still go, as the migration says."""
-    owner = inbox_owner
-    agent = _agent(make_client, owner)
-    _episode(migrated, agent, timedelta(hours=2))
-    not_listening_digest.run(migrated)
-    [digest] = _digests(owner)
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.request).where(t.request.c.id == digest["id"]).values(not_listening=None)
-        )
-    _episode(migrated, agent, None)
-    not_listening_digest.run(migrated)
-    [digest] = _digests(owner)
-    assert digest["status"] == "withdrawn"
-
-
 def test_after_seen_only_a_later_episode_files_a_new_one(
     inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -425,31 +423,6 @@ def test_leaving_inbox_withdraws_the_digest_at_the_patch(
     assert [d["status"] for d in _digests(owner)] == ["withdrawn"]  # at the PATCH
     not_listening_digest.run(migrated)
     assert _digests(owner, "open") == []
-
-
-def test_a_new_owner_hears_of_the_instance_at_the_next_hour(
-    inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    from tests import factory
-
-    owner = inbox_owner
-    agent = _agent(make_client, owner)
-    _episode(migrated, agent, timedelta(hours=2))
-    not_listening_digest.run(migrated)
-    heir = factory.human(migrated, "heir")
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.agent_profile).where(t.agent_profile.c.id == agent.id).values(owner_id=heir)
-        )
-    not_listening_digest.run(migrated)
-    assert [d["status"] for d in _digests(owner)] == ["withdrawn"]
-    with migrated.connect() as conn:
-        theirs = conn.execute(
-            select(t.request.c.status).where(
-                t.request.c.to_human == heir, t.request.c.project_id.is_(None)
-            )
-        ).all()
-    assert [r.status for r in theirs] == ["open"]
 
 
 # --- stalled holders (§5.3: an instance that holds cards and has stopped calling) ---
@@ -719,11 +692,9 @@ def test_seen_silences_a_holder_until_it_calls_moving_its_cards_asks_nothing(
     assert again["title"] == "1 of your agent instances are away"
 
 
-def test_seen_is_the_answering_owners_a_new_owner_hears_of_it(
+def test_seen_is_the_answering_owners(
     inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    from tests import factory
-
     owner = inbox_owner
     agent = _agent(make_client, owner)
     _holding(owner, agent)
@@ -734,19 +705,6 @@ def test_seen_is_the_answering_owners_a_new_owner_hears_of_it(
     with migrated.connect() as conn:
         [record] = conn.execute(select(t.not_listening_seen)).all()
     assert (record.human_id, record.instance) == (owner.id, agent.instance)
-    heir = factory.human(migrated, "heir")
-    with migrated.begin() as conn:
-        conn.execute(
-            update(t.agent_profile).where(t.agent_profile.c.id == agent.id).values(owner_id=heir)
-        )
-    not_listening_digest.run(migrated)
-    with migrated.connect() as conn:
-        theirs = conn.execute(
-            select(t.request.c.status).where(
-                t.request.c.to_human == heir, t.request.c.project_id.is_(None)
-            )
-        ).all()
-    assert [r.status for r in theirs] == ["open"]
 
 
 def test_the_bell_counts_holders_and_takes_the_requests_title(
@@ -759,3 +717,75 @@ def test_the_bell_counts_holders_and_takes_the_requests_title(
     assert _records(migrated, owner) == [{"instances": 1, "holding": 1}]
     [item] = _bell(owner)
     assert item["title"] == "1 of your agent instances are away"
+
+
+def _chat_consent(engine: Engine, owner: flow.Human) -> str:
+    """An open chat-access consent to the owner, as `chat_request._insert` files it: personal,
+    filed by the hub, with neither project nor organisation nor report, and no lines; only its
+    class and its proposal tell it from a digest."""
+    request_id = "req-chat-consent-ctl"
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.request).values(
+                id=request_id,
+                project_id=None,
+                org_id=None,
+                **{"class": "consent"},
+                title="Chat access",
+                summary="-",
+                options=[{"id": "go", "label": "Allow"}, {"id": "no", "label": "Deny"}],
+                priority="normal",
+                to_kind="human",
+                to_human=owner.id,
+                personal=True,
+                filed_by="hub",
+                asked_by=None,
+                asked_by_human=None,
+                asked_session_id=None,
+                while_open="wait",
+                status="open",
+                humans_only=True,
+                proposal={"kind": "chat_access", "side": "in", "agents": [], "held": []},
+                created_at=clock.now(),
+            )
+        )
+    return request_id
+
+
+def _status(engine: Engine, request_id: str) -> str:
+    with engine.connect() as conn:
+        found: str = conn.execute(
+            select(t.request.c.status).where(t.request.c.id == request_id)
+        ).scalar_one()
+        return found
+
+
+def test_the_digest_pass_leaves_an_open_chat_access_consent_alone(
+    inbox_owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The digest is found by its own identity (class `info`, no proposal, no asker, stored
+    lines), so the owner's open chat-access consent is never compared, withdrawn or taken for
+    the digest: with nobody away, with an instance away, when it comes back, and when the
+    mode leaves `inbox`."""
+    owner = inbox_owner
+    # The agent first: its join syncs the owner's chat requests, which would withdraw a consent
+    # nothing waits for (`chat_request.sync`).
+    agent = _agent(make_client, owner)
+    consent = _chat_consent(migrated, owner)
+    not_listening_digest.run(migrated)  # nobody away
+    assert _status(migrated, consent) == "open"
+    _episode(migrated, agent, timedelta(hours=2))
+    not_listening_digest.run(migrated)
+    [digest] = [d for d in _digests(owner, "open") if d["id"] != consent]
+    assert _status(migrated, consent) == "open"
+    _episode(migrated, agent, None)
+    not_listening_digest.run(migrated)
+    assert _status(migrated, digest["id"]) == "withdrawn"
+    assert _status(migrated, consent) == "open"
+    _episode(migrated, agent, timedelta(hours=2))
+    not_listening_digest.run(migrated)
+    changed = owner.patch("/me/notification-settings", {"not_listening": {"mode": "bell"}})
+    assert changed.status_code == 200, changed.text
+    assert [d["id"] for d in _digests(owner, "open")] == [consent]
+    not_listening_digest.run(migrated)
+    assert _status(migrated, consent) == "open"

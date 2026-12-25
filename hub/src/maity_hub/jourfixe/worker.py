@@ -5,12 +5,11 @@ the hub was down is acted on when it is back."""
 from __future__ import annotations
 
 import logging
-import threading
 import time
 
 from sqlalchemy import Engine, select
 
-from maity_hub import clock, listening, maintenance, worker_runs
+from maity_hub import clock, listening, worker_runs
 from maity_hub import tables as t
 from maity_hub.events import transaction
 from maity_hub.jourfixe import redaction, rounds
@@ -51,46 +50,40 @@ def complete_redactions(
         return redaction.complete_all(engine, held)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
+    claim_name, thread_name, logger = "jour-fixe", "maity-jour-fixe", log
+    failed = "the jour fixe sweep failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval  # read now: tests set it
         self.redactions_interval = REDACTIONS_INTERVAL
         self.redactions_first = REDACTIONS_FIRST
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-jour-fixe", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+        self._redactions_due = 0.0
 
     def _run(self) -> None:
         # The first pass of the redactions a few minutes after the start, then one an interval.
         # Its claim still gives one pass an interval across pods, so of pods that start
         # together one runs it.
-        due = time.monotonic() + self.redactions_first
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "jour-fixe", self.interval) as held:
-                    if held is not None:
-                        sweep(self.engine)
-            except Exception:
-                log.exception("the jour fixe sweep failed")
-            if time.monotonic() < due:
-                continue
-            try:
-                ran = complete_redactions(self.engine, self.redactions_interval, stop=self._stop)
-            except Exception:
-                log.exception("the pass over the redactions failed")
-                ran = 0  # the next one an interval from now, as after a pass
-            # A refused claim is asked again at the next tick, not an interval later: this
-            # clock and the database's, which the claim compares, are not the same clock.
-            if ran is not None:
-                due = time.monotonic() + self.redactions_interval
+        self._redactions_due = time.monotonic() + self.redactions_first
+        super()._run()
+
+    def step(self, held: worker_runs.Claim) -> None:
+        sweep(self.engine)
+
+    def tick(self) -> bool:
+        if not super().tick():
+            return False  # a window skips the redactions' pass too
+        if time.monotonic() < self._redactions_due:
+            return True
+        try:
+            ran = complete_redactions(self.engine, self.redactions_interval, stop=self._stop)
+        except Exception:
+            log.exception("the pass over the redactions failed")
+            ran = 0  # the next one an interval from now, as after a pass
+        # A refused claim is asked again at the next tick, not an interval later: this
+        # clock and the database's, which the claim compares, are not the same clock.
+        if ran is not None:
+            self._redactions_due = time.monotonic() + self.redactions_interval
+        return True

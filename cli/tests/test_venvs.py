@@ -116,7 +116,7 @@ def test_the_lock_is_the_fetched_commits_never_the_work_trees(
         calls.append((git_dir, *args))
         return UV_LOCK if args[0] == "show" else ""
 
-    monkeypatch.setattr(skills, "_git", fake_git)
+    monkeypatch.setattr(skills, "git", fake_git)
     clone = tmp_path / "clone"
     (clone / "hub" / "requirements").mkdir(parents=True)
     (clone / "hub" / "requirements" / "dev.txt").write_text("-e .\n")  # the agent's own

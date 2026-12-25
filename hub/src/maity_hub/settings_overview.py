@@ -16,6 +16,7 @@ from maity_hub import limits, registration
 from maity_hub.config import (
     DEFAULT_BIND,
     DEFAULT_CLI_INSTALL,
+    DEFAULT_FORGE_HOSTS,
     EMPTY_IS_SET,
     KTW_SKILL_COMMIT,
     KTW_SKILL_GUIDE,
@@ -24,6 +25,7 @@ from maity_hub.config import (
 )
 from maity_hub.mail import settings as mail_settings
 from maity_hub.mail.environment import DEFAULT_PORTS
+from maity_hub.mail.kinds import KINDS
 
 # The groups in the order of the answer (§16.14).
 GROUPS = (
@@ -131,6 +133,13 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_SIGN_IN_EMAIL_LINK", "sign_in", "1", admin=SIGN_IN),
     Entry("MAITY_SIGN_IN_PASSWORD_RESET", "sign_in", "1", admin=SIGN_IN),
     Entry("MAITY_SIGN_IN_SECOND_FACTOR", "sign_in", "optional", admin=SIGN_IN),
+    # The sign-in providers (§2.11.1): the switch is the admin's too, the clients are not.
+    Entry("MAITY_SIGN_IN_GITHUB", "sign_in", "0", admin=SIGN_IN),
+    Entry("MAITY_SIGN_IN_GITHUB_CLIENT_ID", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITHUB_CLIENT_SECRET", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITLAB", "sign_in", "0", admin=SIGN_IN),
+    Entry("MAITY_SIGN_IN_GITLAB_CLIENT_ID", "sign_in", secret=True),
+    Entry("MAITY_SIGN_IN_GITLAB_CLIENT_SECRET", "sign_in", secret=True),
     # registration
     Entry("MAITY_REGISTRATION", "registration", "closed", admin=REGISTRATION),
     Entry("MAITY_REGISTRATION_DOMAINS", "registration", admin=REGISTRATION),
@@ -161,39 +170,8 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_SMTP_PASSWORD_FILE", "mail", secret=True, admin=MAIL),
     Entry("MAITY_SMTP_FROM", "mail", admin=MAIL),
     Entry("MAITY_SMTP_REPLY_TO", "mail", admin=MAIL),
-    Entry("MAITY_MAIL_MAX_PER_HOUR", "mail", _mail("max_per_hour"), admin=MAIL),
-    Entry("MAITY_MAIL_SECURITY_MAX_PER_HOUR", "mail", _mail("security_max_per_hour"), admin=MAIL),
-    Entry("MAITY_MAIL_SIGN_IN_MAX_PER_HOUR", "mail", _mail("sign_in_max_per_hour"), admin=MAIL),
-    Entry(
-        "MAITY_MAIL_PASSWORD_RESET_MAX_PER_HOUR",
-        "mail",
-        _mail("password_reset_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_REGISTRATION_MAX_PER_HOUR",
-        "mail",
-        _mail("registration_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_SECOND_FACTOR_MAX_PER_HOUR",
-        "mail",
-        _mail("second_factor_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_VERIFICATION_MAX_PER_HOUR",
-        "mail",
-        _mail("verification_max_per_hour"),
-        admin=MAIL,
-    ),
-    Entry(
-        "MAITY_MAIL_INVITATION_MAX_PER_HOUR",
-        "mail",
-        _mail("invitation_max_per_hour"),
-        admin=MAIL,
-    ),
+    # the budgets (`mail.kinds`); the answer orders them by name
+    *(Entry(k.env, "mail", _mail(k.field), admin=MAIL) for k in KINDS),
     Entry("MAITY_MAIL_ONLINE_GRACE_MINUTES", "mail", _mail("online_grace_minutes"), admin=MAIL),
     Entry("MAITY_MAIL_SIGNING_KEY", "mail", secret=True),
     # agents
@@ -204,6 +182,12 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_KTW_SKILL_GUIDE", "agents", KTW_SKILL_GUIDE),
     # limits
     Entry("MAITY_MAX_AGENTS_PER_HUMAN", "limits", _limit("max_agents_per_human"), admin=LIMITS),
+    Entry(
+        "MAITY_MAX_INSTANCES_PER_HUMAN",
+        "limits",
+        _limit(limits.INSTANCES_PER_HUMAN),
+        admin=LIMITS,
+    ),
     Entry("MAITY_MAX_ORGS_PER_HUMAN", "limits", _limit("max_orgs_per_human"), admin=LIMITS),
     Entry("MAITY_MAX_PROJECTS_PER_OWNER", "limits", _limit("max_projects_per_owner"), admin=LIMITS),
     Entry("MAITY_MAX_ALIASES", "limits", _limit(limits.ALIASES), admin=LIMITS),
@@ -242,6 +226,7 @@ ENTRIES: tuple[Entry, ...] = (
     # forge: the token, the App's client id and secret and its private key are secret
     Entry("MAITY_FORGE_GITHUB_TOKEN", "forge", secret=True, as_written=True),
     Entry("MAITY_FORGE_INSTANCE_NAMESPACES", "forge"),
+    Entry("MAITY_FORGE_HOSTS", "forge", DEFAULT_FORGE_HOSTS),
     Entry("MAITY_FORGE_GITHUB_APP_ID", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_SLUG", "forge"),
     Entry("MAITY_FORGE_GITHUB_APP_CLIENT_ID", "forge", secret=True),

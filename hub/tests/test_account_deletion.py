@@ -19,7 +19,7 @@ from maity_hub import tables as t
 from maity_hub.events import lock_project
 from maity_hub.middleware import _TOKEN_PATHS
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_address_step_up import confirm_link, enrol, given
 from tests.test_notification_address import S, mail_env, outbox_rows, signed_in
 from tests.test_orgs import add_member
@@ -149,13 +149,18 @@ def test_the_request_is_mailed_and_shown_while_pending(
     assert pat.get("/me").json()["deletion"] == deletion
     mail = outbox_rows(migrated)[-1]
     assert (mail.kind, mail.recipient) == ("security", "pat@example.org")
-    # The export link is the dashboard's account page, never the API route (§2.9).
-    assert "https://hub.example/account\n" in mail.body and "/api/v1/me/export" not in mail.body
+    # The export link is the dashboard's Security → Your data, never the API route (§2.9).
+    assert "Take your data with you first: https://hub.example/account/security/data\n" in (
+        mail.body
+    )
+    assert "/api/v1/me/export" not in mail.body
+    # The sessions link is the page's current address, not the one before its tabs.
+    assert mail.body.endswith("Your sessions: https://hub.example/account/security/sessions\n")
     token = token_of(migrated)
     shown = page(pat, token)
     assert shown.status_code == 200
     assert "Delete my account" in shown.text and "pat" in shown.text
-    assert 'href="https://hub.example/account"' in shown.text
+    assert 'href="https://hub.example/account/security/data"' in shown.text
     assert shown.headers["Referrer-Policy"] == "no-referrer"
     assert deleted_at(migrated, pat.id) is None  # a GET changes nothing
     # Signing in still works until the link is pressed.
@@ -178,6 +183,39 @@ def test_mail_and_a_verified_address_are_needed(
     no_address.handle = "pat"
     answer = ask_deletion(no_address)
     assert (answer.status_code, code(answer)) == (409, "address_unverified")
+
+
+@pytest.mark.parametrize(
+    ("status", "address", "pending_address", "expected"),
+    [
+        ("verified", "pat@example.org", None, "pat@example.org"),
+        ("disabled", "pat@example.org", None, None),  # receives nothing (§18.7)
+        ("pending", None, "pat@example.org", None),  # not confirmed yet
+        (None, None, None, None),  # no settings row at all
+    ],
+)
+def test_the_link_goes_only_to_a_verified_address(
+    migrated: Engine, status: Any, address: Any, pending_address: Any, expected: Any
+) -> None:
+    """Where the confirmation link may go (§2.9): the verified address, never a disabled
+    one, a pending one or none."""
+    pat = factory.human(migrated, "pat")
+    with migrated.begin() as conn:
+        if status is not None:
+            conn.execute(
+                insert(t.notification_settings).values(
+                    human_id=pat,
+                    preferences={},
+                    address=address,
+                    address_normalized=address,
+                    address_status=status,
+                    pending_address=pending_address,
+                    epoch=0,
+                    hard_failures=0,
+                    updated_at=clock.now(),
+                )
+            )
+        assert account_deletion._verified_address(conn, pat) == expected
 
 
 def test_a_human_asks_for_the_deletion_three_times_an_hour(
@@ -393,6 +431,38 @@ def test_the_stars_go_with_the_account(
     with migrated.connect() as conn:
         gone = conn.execute(select(t.human.c.starred).where(t.human.c.id == pat.id)).one()
     assert gone.starred is None
+
+
+def test_the_first_steps_go_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """Where the person's first steps stood is their own (§5.1 "First steps", §2.9): a
+    deleted account keeps none, not even a dismissal."""
+    admin_first(migrated, moment)
+    pat = person(make_client, migrated, moment)
+    assert pat.patch("/me", {"first_steps": {"dismissed": True}}).status_code == 200
+    with migrated.connect() as conn:
+        kept = conn.execute(select(t.human.c.first_steps).where(t.human.c.id == pat.id)).scalar()
+    assert kept is not None and kept["dismissed_at"] is not None
+    assert ask_deletion(pat).status_code == 202
+    assert press(pat, token_of(migrated)).status_code == 200
+    with migrated.connect() as conn:
+        gone = conn.execute(select(t.human.c.first_steps).where(t.human.c.id == pat.id)).one()
+    assert gone.first_steps is None
+
+
+def test_the_seen_release_goes_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """The newest release the person had seen is their own (§5.1 "Seen release", §2.9)."""
+    admin_first(migrated, moment)
+    pat = person(make_client, migrated, moment)
+    assert pat.patch("/me", {"seen_release": "0.1.3"}).status_code == 200
+    assert ask_deletion(pat).status_code == 202
+    assert press(pat, token_of(migrated)).status_code == 200
+    with migrated.connect() as conn:
+        gone = conn.execute(select(t.human.c.seen_release).where(t.human.c.id == pat.id)).one()
+    assert gone.seen_release is None
 
 
 def test_the_links_go_with_the_account(
@@ -1021,6 +1091,34 @@ def test_tombstoned_profiles_lose_git_identity_and_soul(
             assert not conn.execute(select(table).where(table.c.agent_id == agent_id)).first()
 
 
+def test_every_public_note_goes_with_the_account(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """§2.9, §6.3: the note of a live agent goes with its profile, and a note a tombstone
+    still held (written straight into the table here: no route leaves one) goes too."""
+    w = world(make_client, migrated, moment)
+    pat, agent = w["pat"], w["agent"]
+    written = agent.client.put(
+        "/api/v1/me/public-note", json={"text": "Mine."}, headers=agent.auth | agent.key()
+    )
+    assert written.status_code == 200, written.text
+    early = pat.post("/agents", {"handle": "early", "display_name": "Early"})
+    assert early.status_code == 201, early.text
+    early_id = early.json()["id"]
+    gone = pat.client.delete(f"/api/v1/agents/{early_id}", headers={"X-CSRF-Token": pat.csrf})
+    assert gone.status_code == 200, gone.text
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.public_note).values(
+                agent_id=early_id, text="Left over.", by_kind="agent", by_id=early_id,
+                updated_at=moment.at,
+            )  # fmt: skip
+        )
+    assert press(pat, requested(pat, migrated)).status_code == 200
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.public_note)).all() == []
+
+
 def test_no_mail_row_keeps_the_address(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
@@ -1500,8 +1598,11 @@ def test_a_mail_link_pressed_second_waits_and_then_does_nothing(
 
 def paused(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> tuple[Any, Any]:
     """Stop `owner.name` at its call until `go` is set; `reached` says it got there. The
-    call runs on once `go` is set."""
+    call runs on once `go` is set. `owner` is a module or a class, or one object (a limiter),
+    whose method is then patched on its class for that object alone, so nothing of it stays on
+    the object."""
     import threading
+    from types import ModuleType
 
     from tests.concurrency import FINISH_WITHIN
 
@@ -1513,7 +1614,10 @@ def paused(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> tuple[Any,
         go.wait(FINISH_WITHIN)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(owner, name, held)
+    if isinstance(owner, (type, ModuleType)):
+        monkeypatch.setattr(owner, name, held)
+    else:
+        patch_method_of(monkeypatch, owner, name, held)
     return reached, go
 
 

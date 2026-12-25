@@ -28,22 +28,23 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
+from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, true, update
+from starlette.requests import Request
 
-from maity_hub import availability, clock, ids, read_limits, timing
+from maity_hub import availability, clock, ids, read_limits, request_stats, timing
 from maity_hub import tables as t
 from maity_hub.admin import instance_admin_id_query
 from maity_hub.auth import credentials, nonces, verifiers
 from maity_hub.auth.permitted import Calls
 from maity_hub.cards import open_claims
-from maity_hub.config import DEFAULT_CLI_INSTALL
-from maity_hub.errors import ApiError, unauthenticated
+from maity_hub.config import DEFAULT_CLI_INSTALL, Settings
+from maity_hub.errors import ApiError, hub_revoked_reason, unauthenticated
 from maity_hub.events import Actor
 from maity_hub.net import Origin
 from maity_hub.seen import SEEN_EVERY, latest_call
@@ -54,11 +55,24 @@ CSRF_HEADER = "x-csrf-token"
 SESSION_IDLE = timedelta(days=14)
 SESSION_ABSOLUTE = timedelta(days=30)
 UNSAFE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+NO_RAW_PATH = "the server passed no raw request path"
+
+
+def raw_path_of(scope: Mapping[str, Any]) -> bytes:
+    """The request path as sent (the ASGI `raw_path`): what a signature covers (§2.2), the
+    isolation gate compares and the shell splits. A server that passes none, or an empty one,
+    is refused with a `500` naming the cause, never served from the decoded path, where
+    `%2F` is a slash and `/api/v1/m%65` is `/me` (fails closed)."""
+    raw = scope.get("raw_path")
+    if not isinstance(raw, bytes) or not raw:
+        raise ApiError(500, "internal", NO_RAW_PATH)
+    return raw
 
 
 @dataclass(frozen=True)
 class RequestFacts:
-    """What authentication needs from a request, independent of the framework."""
+    """What authentication needs from a request; the checks read only these fields, and
+    `from_scope` is the one place they are taken from the ASGI scope."""
 
     method: str
     raw_path: bytes  # as sent: what a signature covers and the isolation gate compares
@@ -83,6 +97,34 @@ class RequestFacts:
     # and the route's pattern for the read limit's log line (§1.7 "Reads per credential").
     max_reads_env: int | str | None = None
     route: str = "-"
+
+    @classmethod
+    def from_scope(
+        cls, scope: MutableMapping[str, Any], settings: Settings, *, body: bytes = b""
+    ) -> RequestFacts:
+        """The facts of the request `scope` describes, built the same way wherever they are
+        needed: the middleware's pre-check before the body is read (`body` empty there) and
+        every route's authentication after it. `raw_path` as sent (`raw_path_of`, refused when
+        missing); `raw_query` the query as sent, the bytes the middleware keeps in
+        `state["raw_query"]` before it encodes a `+` in `query_string` for the parser, or
+        `query_string` itself before that, so both read the same bytes (§2.2). `route` is the
+        matched route's pattern, `-` before the router has run."""
+        request = Request(scope)
+        state = scope.get("state", {})
+        return cls(
+            method=scope.get("method", ""),
+            raw_path=raw_path_of(scope),
+            path=scope.get("path", ""),
+            raw_query=state.get("raw_query", scope.get("query_string", b"")),
+            headers={k.lower(): v for k, v in request.headers.items()},
+            cookies=dict(request.cookies),
+            body=body,
+            origin=state["origin"],
+            allow_plain_http=settings.allow_plain_http,
+            cli_install=settings.cli_install,
+            max_reads_env=settings.max_reads_per_minute,
+            route=request_stats.route_of(scope),
+        )
 
 
 @dataclass(frozen=True)
@@ -131,6 +173,12 @@ class Caller:
     project_id: str | None = None
     harness: str | None = None
     model: str | None = None
+    # The agent session's `supervisor` (§15.11), read with the session by `_present`; set when
+    # the session opens and never changed, so the events wait takes it from here.
+    supervisor: str | None = None
+    # The session's stored call for events (`events_at`, §5.3), read with it by `_present`, so
+    # a call for events writes it only when it is due (`not_listening.called`).
+    events_at: datetime | None = field(default=None, compare=False)
     runner_id: str | None = None
     bridge: Bridged | None = None  # a bridge calling as this agent (`Maity-For`, §2.3)
     on_request: OnRequest | None = None  # a proxy's go for this call, signed (§2.3)
@@ -264,6 +312,32 @@ def session_id_hash(session_id: str) -> str:
     return hashlib.sha256(session_id.encode("ascii")).hexdigest()
 
 
+def presented_hash(value: str | None) -> str | None:
+    """The `id_hash` a presented session cookie value names, or None when it names no
+    session: absent, empty, or not ASCII (`session_id_hash` encodes ASCII only). Every read
+    of a value a browser presented takes its hash here, not from `session_id_hash`, so the
+    guard is written once."""
+    if not value or not value.isascii():
+        return None
+    return session_id_hash(value)
+
+
+def live_session_row(conn: Connection, value: str | None) -> Any:
+    """The `human_session` row a presented cookie value names while it is not ended and
+    `session_alive` now, or None. It reads only the session: whether its human's account is
+    deleted is for the caller to ask (`has_live_session` does). `email_sign_in._anonymous`
+    does not use it: it asks the same of the row, but only after it gave the connection back,
+    as it did before the helper, and it returns before any connection when the value names no
+    session (`presented_hash`)."""
+    id_hash = presented_hash(value)
+    if id_hash is None:
+        return None
+    row = conn.execute(select(t.human_session).where(t.human_session.c.id_hash == id_hash)).first()
+    if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+        return None
+    return row
+
+
 def authenticate(
     conn: Connection,
     facts: RequestFacts,
@@ -321,22 +395,35 @@ def require_secure_transport(origin: Origin, allow_plain_http: bool) -> None:
         raise ApiError(403, "insecure_transport", "credentials and cookies travel over TLS only")
 
 
-# The one call a cookie session may make from another site (§2.1): the forge sends the
-# browser back to the App's setup (§11.4), and there its single-use `state`, bound to the
-# session, stands in for the check. Read on the raw request path, as `ISOLATED_MAY` is, so
-# only the path the forge's redirect sends matches (hub/context/auth.md e3a7c1d5).
-CROSS_SITE_NAVIGATIONS = Calls(("GET", "/forge/github/setup"))
+# The calls a cookie may come with from another site (§2.1): the forge sends the browser back
+# to the App's setup (§11.4), and there its single-use `state`, bound to the session, stands in
+# for the check; a sign-in provider sends it back to the callback (§2.11.2), where the `state`
+# and the flow's own cookie do. Read on the raw request path, as `ISOLATED_MAY` is, so only the
+# path the redirect sends matches (hub/context/auth.md e3a7c1d5).
+CROSS_SITE_NAVIGATIONS = Calls(
+    ("GET", "/forge/github/setup"),
+    ("GET", "/auth/oauth/{provider}/callback"),  # a provider the hub has not is `not_found`
+)
+
+
+def cross_site_navigation(method: str, raw_path: str, headers: Any) -> bool:
+    """Whether a request is one of `CROSS_SITE_NAVIGATIONS` as the browser's top-level
+    navigation: never a `fetch`, a form's `POST`, a frame or a `HEAD`. A raw path with a `%` is
+    no such call: a template's parameter matches `[^/]+`, which a percent-encoded spelling
+    (`git%68ub`) passes, and no redirect of a forge or provider sends one (§2.1)."""
+    return (
+        "%" not in raw_path
+        and CROSS_SITE_NAVIGATIONS.admits_api(method, raw_path)
+        and headers.get("sec-fetch-mode") == "navigate"
+        and headers.get("sec-fetch-dest") == "document"
+    )
 
 
 def _cross_site_allowed(facts: RequestFacts) -> bool:
     """Whether a `cross-site` request may still use the cookie: a call of
     `CROSS_SITE_NAVIGATIONS` and the browser's top-level navigation, never a `fetch`, a
     form's `POST`, a frame or a `HEAD`."""
-    return (
-        CROSS_SITE_NAVIGATIONS.admits_api(facts.method, facts.raw_path.decode("latin-1"))
-        and facts.headers.get("sec-fetch-mode") == "navigate"
-        and facts.headers.get("sec-fetch-dest") == "document"
-    )
+    return cross_site_navigation(facts.method, facts.raw_path.decode("latin-1"), facts.headers)
 
 
 def _cookie_headers(facts: RequestFacts) -> None:
@@ -350,10 +437,9 @@ def _cookie(
 ) -> Caller:
     _cookie_headers(facts)
     now = clock.now()
-    presented = facts.cookies[SESSION_COOKIE]
-    if not presented.isascii():  # names no session; `session_id_hash` encodes ASCII only
+    id_hash = presented_hash(facts.cookies[SESSION_COOKIE])
+    if id_hash is None:  # names no session
         raise unauthenticated("the session has ended or expired")
-    id_hash = session_id_hash(presented)
     # The session is checked before anything is written (§2.4): an ended or expired session,
     # or one of a deleted account, sends no presence write at all, and neither does a read
     # past the limit per credential (§1.7), counted once the session is known to be live.
@@ -457,13 +543,8 @@ def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
 def has_live_session(conn: Connection, cookies: Mapping[str, str]) -> bool:
     """Whether a `maity_session` cookie names a session that is alive: the test of §16.7 for
     "a visitor without a session". It reads, it renews nothing, and it never raises."""
-    value = cookies.get(SESSION_COOKIE)
-    if not value or not value.isascii():
-        return False
-    row = conn.execute(
-        select(t.human_session).where(t.human_session.c.id_hash == session_id_hash(value))
-    ).first()
-    if row is None or row.ended_at is not None or not session_alive(row, clock.now()):
+    row = live_session_row(conn, cookies.get(SESSION_COOKIE))
+    if row is None:
         return False
     deleted = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == row.human_id))
     return deleted.scalar() is None
@@ -486,6 +567,31 @@ def live_session_clause(now: datetime) -> ColumnElement[bool]:
         session.expires_at > now,
         session.last_seen_at > now - SESSION_IDLE - SEEN_EVERY,  # latest_call() + SESSION_IDLE
     )
+
+
+def still_holds(caller: Caller) -> ColumnElement[bool]:
+    """The caller's agent credential (if it has one) not revoked and its dashboard session (if
+    it has one) not ended, as one SQL boolean: a missing row holds nothing. A bridge's is its
+    own credential. For an agent credential or a dashboard session only: a runner's credential
+    lives in `runner_credential` and would never hold. No expiry, `revoke_due_at` or
+    `agent_session.live`, unlike `live_session_clause`: a held wait ends with a revoke or a
+    sign-out, never at the session's expiry."""
+    held: list[ColumnElement[bool]] = []
+    if caller.credential_id is not None:
+        credential = t.credential.c
+        held.append(
+            select(credential.id)
+            .where(credential.id == caller.credential_id, credential.revoked_at.is_(None))
+            .exists()
+        )
+    if caller.human_session is not None:
+        session = t.human_session.c
+        held.append(
+            select(session.id_hash)
+            .where(session.id_hash == caller.human_session, session.ended_at.is_(None))
+            .exists()
+        )
+    return and_(true(), *held)
 
 
 def session_expires_at(row: Any) -> datetime:
@@ -601,8 +707,8 @@ def _signed(conn: Connection, facts: RequestFacts, credential_id: str) -> Caller
         timestamp,
         nonce,
         facts.body,
-        facts.headers.get("maity-for"),
-        facts.headers.get("maity-on-request"),
+        on_request=facts.headers.get("maity-on-request"),
+        for_member=facts.headers.get("maity-for"),
     )
     verifier = _verifier(row)
     if verifier is None or not credentials.signature_matches(verifier, canonical, signature):
@@ -714,6 +820,7 @@ def _credential(conn: Connection, credential_id: str, epoch: bool = False) -> An
             t.credential.c.id,
             t.credential.c.verifier,
             t.credential.c.revoked_at,
+            t.credential.c.revoked_by,
             t.credential.c.revoked_reason,
             t.credential.c.revoke_due_at,
             t.credential.c.revoke_due_by,
@@ -753,6 +860,8 @@ def _refuse_revoked(row: Any) -> None:
             "credential_revoked",
             "this credential was revoked",
             {"reason": row.revoked_reason, **told},
+            # Logged only where the hub revoked, never a person's text (`hub_revoked_reason`).
+            log_reason=hub_revoked_reason(row.revoked_by, row.revoked_reason),
         )
     if getattr(row, "runner_removed_at", None) is not None:
         # Removing a runner revokes its credential in the same transaction; this holds
@@ -762,6 +871,7 @@ def _refuse_revoked(row: Any) -> None:
             "credential_revoked",
             "this runner was removed",
             {"reason": "runner_removed", **told},
+            log_reason="runner_removed",  # the hub's own word, not a stored one
         )
     if runner_revoke.due(row):  # its grace after a runner's stop has passed (§15.3)
         raise runner_revoke.RevocationDue(row.id, row.revoke_due_by)
@@ -1034,6 +1144,8 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
             t.agent_session.c.harness,
             t.agent_session.c.model,
             t.agent_session.c.last_seen_at,
+            t.agent_session.c.supervisor,
+            t.agent_session.c.events_at,
         ).where(
             t.agent_session.c.credential_id == credential_id,
             t.agent_session.c.live.is_(True),
@@ -1112,6 +1224,8 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
         session_id=session.id if session else None,
         harness=session.harness if session else None,
         model=session.model if session else None,
+        supervisor=session.supervisor if session else None,
+        events_at=session.events_at if session else None,
     )
 
 
@@ -1124,6 +1238,7 @@ def _runner_credential(conn: Connection, credential_id: str) -> Any:
             t.runner_credential.c.id,
             t.runner_credential.c.verifier,
             t.runner_credential.c.revoked_at,
+            t.runner_credential.c.revoked_by,
             t.runner_credential.c.revoked_reason,
             t.runner_credential.c.runner_id,
             t.runner_credential.c.stopped,

@@ -31,9 +31,6 @@ window.Maity = window.Maity || {};
     ["required_admins", () => M.t("admin_sign_in.policy.required_admins")],
     ["email", () => M.t("admin_sign_in.policy.email")],
   ];
-  const SOURCES = { default: () => M.t("limits.source.default"), admin: () => M.t("limits.source.admin") };
-  const sourceWords = (v) => (v.source === "env" ? M.t("limits.locked")
-    : M.t("limits.source", { source: Object.hasOwn(SOURCES, v.source) ? SOURCES[v.source]() : v.source }));
   const REASONS = {
     invalid: () => M.t("admin_sign_in.error.invalid"),
     set_by_environment: () => M.t("limits.error.env"),
@@ -57,7 +54,10 @@ window.Maity = window.Maity || {};
     const stepSlot = h("div", { class: "step-up-slot" });
     stepSlot.hidden = true;
     append(root, h("h2", null, M.t("admin_sign_in.title")), h("p", { class: "muted" }, M.t("admin_sign_in.intro")), status.el, stepSlot, body);
-    let current = await M.api.get(PATH);
+    const sf = M.settingsForm({ path: PATH, label: () => M.t("admin.section.sign_in"), status,
+      words: { stepUp: () => M.t("admin_sign_in.step_up"), failed: () => M.t("admin_sign_in.not_saved") } });
+    let current = await sf.read();
+    if (!current) return;
 
     // What the hub answered with 202: the code it mailed is the only way on.
     function askCode(expiresIn) {
@@ -137,7 +137,7 @@ window.Maity = window.Maity || {};
         const why = f.missing && v.value ? f.missing(current).filter((k) => Object.hasOwn(MISSING, k) && MISSING[k]).map((k) => MISSING[k]()) : [];
         return { key: f.key, v, box, error, locked, nodes: h("div", { class: "field-stack" },
           h("label", { for: id }, box, " ", f.label()),
-          h("p", { class: "hint", id: id + "-hint" }, f.hint() + " " + sourceWords(v)),
+          h("p", { class: "hint", id: id + "-hint" }, f.hint() + " " + M.settingsForm.sourceWords(v)),
           why.length ? h("p", { class: "hint admin-sign-in-not-offered", id: id + "-missing" }, M.t("admin_sign_in.password_reset.not_offered", { reasons: why.join(" ") })) : null,
           error) };
       });
@@ -162,20 +162,20 @@ window.Maity = window.Maity || {};
       const save = h("button", { type: "submit" }, M.t("admin_sign_in.save"));
       append(body, h("form", {
         class: "inline-form admin-sign-in",
-        onsubmit: async (e) => {
-          e.preventDefault();
-          const patch = {};
-          switches.forEach((s) => {
-            s.error.textContent = "";
-            if (!s.locked && s.box.checked !== !!s.v.value) patch[s.key] = s.box.checked;
-          });
-          policyError.textContent = "";
-          if (!locked && select.value !== policy.value) patch.second_factor = select.value;
-          if (!Object.keys(patch).length) { formStatus.ok(M.t("limits.unchanged")); return; }
-          save.disabled = true;
-          formStatus.busy(M.t("limits.saving"));
-          try {
-            const answer = await M.stepUp.run(() => M.api.patch(PATH, patch), stepSlot, M.t("admin_sign_in.step_up"));
+        onsubmit: sf.submit({
+          button: save, line: formStatus, slot: stepSlot,
+          collect: () => {
+            const patch = {};
+            switches.forEach((s) => {
+              s.error.textContent = "";
+              if (!s.locked && s.box.checked !== !!s.v.value) patch[s.key] = s.box.checked;
+            });
+            policyError.textContent = "";
+            if (!locked && select.value !== policy.value) patch.second_factor = select.value;
+            return { patch };
+          },
+          refused: (err) => M.settingsForm.atFields(err, { reasons: REASONS, at: Object.fromEntries([...switches.map((s) => [s.key, s.error]), ["second_factor", policyError]]) }),
+          saved: (answer, patch) => {
             if (patch.second_factor === "email") {
               // The rest of the form is saved; only this value waits for the code.
               askCode(answer.expires_in);
@@ -183,21 +183,15 @@ window.Maity = window.Maity || {};
               return;
             }
             current = answer;
-            draw(M.t("limits.saved"));
-          } catch (err) {
-            save.disabled = false;
-            if (err.code === "cancelled") { formStatus.done(); return; }
-            const said = M.fieldRefusal(err, { reasons: REASONS, at: Object.fromEntries([...switches.map((s) => [s.key, s.error]), ["second_factor", policyError]]) });
-            if (said && said.at.length) { formStatus.done(); return; }
-            formStatus.fail(M.t("admin_sign_in.not_saved"), err);
-          }
-        },
+            draw(M.t("settings.saved"));
+          },
+        }),
       },
       h("p", { class: "hint" }, M.t("admin_sign_in.password")),
       switches.map((s) => s.nodes),
       h("div", { class: "field-stack" },
         h("label", { for: "admin-sign-in-second_factor" }, M.t("admin_sign_in.policy.label")), select,
-        h("p", { class: "hint", id: "admin-sign-in-second_factor-hint" }, sourceWords(policy)),
+        h("p", { class: "hint", id: "admin-sign-in-second_factor-hint" }, M.settingsForm.sourceWords(policy)),
         note, policyError),
       notes.length ? h("ul", { class: "hint admin-sign-in-missing" }, notes.map((n) => h("li", null, n))) : null,
       save, formStatus.el));

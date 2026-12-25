@@ -19,15 +19,25 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy import Connection, and_, func, insert, select, update
 
-from maity_hub import clock, events, idempotency, namespace, project_roles, proposals
+from maity_hub import (
+    agent_owners,
+    clock,
+    events,
+    idempotency,
+    namespace,
+    principal_locks,
+    project_roles,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership, owns_agent
 from maity_hub.auth.caller import Caller
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, forbidden, invalid, not_found
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
+from maity_hub.principals import handles_of, member_id
 from maity_hub.scopes import OUTSIDE, in_admin_team
-from maity_hub.views import handles_of, ts
 
 # §1.7: in bytes of UTF-8, so that a cap means the same in every script.
 ENTRY_MAX = 2048
@@ -78,9 +88,10 @@ class SoulAuthor:
     session_id: str | None = None
 
 
-def _by(conn: Connection, row: Any) -> dict[str, Any] | None:
+def by_view(conn: Connection, row: Any) -> dict[str, Any] | None:
     """`by` of a soul row: `{kind, id, handle}`, and for an agent also `member_id`,
-    `instance`, `project` (its full name) and `session_id` (§19.1), null where unknown."""
+    `instance`, `project` (its full name) and `session_id` (§19.1), null where unknown. A
+    public note's row has the same columns and the same `by` (§6.3, `public_note`)."""
     found = who(conn, row.by_kind, row.by_id)
     if found is None or row.by_kind != "agent":
         return found
@@ -94,7 +105,7 @@ def _soul_fields(conn: Connection, row: Any) -> dict[str, Any]:
     return {
         "markdown": row.markdown,
         "version": row.version,
-        "by": _by(conn, row),
+        "by": by_view(conn, row),
         "confirmed_by": who(conn, "human", row.confirmed_by),
         "rollback_of": row.rollback_of,
     }
@@ -188,9 +199,7 @@ def write_soul(
     # The profile row, not the soul's: a first write has no soul row to lock, and two of
     # them (a PUT and a proposal's go) would both insert. It also keeps the base_version
     # check and the owner's notice in one order with every other write of this soul.
-    conn.execute(
-        select(t.agent_profile.c.id).where(t.agent_profile.c.id == agent.id).with_for_update()
-    )
+    principal_locks.lock_row(conn, t.agent_profile, agent.id)
     now = clock.now()
     before = conn.execute(
         select(t.soul.c.version, t.soul.c.markdown).where(t.soul.c.agent_id == agent.id)
@@ -268,7 +277,6 @@ def _notify_owner(
     for row in conn.execute(
         select(t.request).where(
             t.request.c.to_profile == agent.id,
-            # The owner now: a notice left with an earlier owner stays theirs (`file_personal`).
             t.request.c.to_human == agent.owner_id,
             t.request.c.personal.is_(True),
             t.request.c.filed_by == "hub",
@@ -455,8 +463,8 @@ def member(conn: Connection, membership_id: int | None) -> Any:
 
 def entry_views(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
     """The views of several entries in a fixed number of queries: the memberships they
-    name, then the handles of each kind (as `views.principal_ids` does for lists), so a
-    packet or a page does not cost several queries per entry."""
+    name, then the handles of each kind (as `principals.principal_ids` does for lists), so
+    a packet or a page does not cost several queries per entry."""
     wanted = {
         i
         for r in rows
@@ -476,8 +484,7 @@ def entry_views(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
             raise LookupError(f"membership rows {sorted(missing)} do not exist")
 
     def principal(membership_id: int) -> str:
-        m = members[membership_id]
-        return str(m.agent_id or m.human_id)
+        return str(member_id(members[membership_id]))
 
     ids: set[str] = set()
     for r in rows:
@@ -563,19 +570,14 @@ idempotency.register(
 )
 
 
-def owner_of(conn: Connection, team: Any) -> str | None:
-    owner: str | None = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == team.agent_id)
-    ).scalar()
-    return owner
-
-
 def reads_team(conn: Connection, mine: Membership, team: Any) -> bool:
     """A team's memory is read by the team, the agent's owner and humans with
     `members:admin` (§19.2) — not by the project's owner or admins as such."""
     if mine.kind == "agent":
         return bool(team.id == mine.id)
-    return mine.may("members:admin") or owner_of(conn, team) == mine.principal_id
+    return (
+        mine.may("members:admin") or agent_owners.owner_of(conn, team.agent_id) == mine.principal_id
+    )
 
 
 def readable_teams(mine: Membership) -> Any:
@@ -664,7 +666,7 @@ def _audience(conn: Connection, row: Any) -> list[str]:
     if row.store == "role":
         return [f"role:{row.role}"]
     team = member(conn, row.team_membership)
-    owner = owner_of(conn, team)
+    owner = agent_owners.owner_of(conn, team.agent_id)
     audience = [f"member:{team.agent_id}"]
     if owner is not None and owner_membership(conn, row.project_id, owner) is not None:
         audience.append(f"member:{owner}")
@@ -701,8 +703,7 @@ class Writer:
 
     @property
     def principal(self) -> str:
-        principal: str = self.membership.agent_id or self.membership.human_id
-        return principal
+        return member_id(self.membership)
 
     @classmethod
     def of(cls, mine: Membership, caller: Caller) -> Writer:
@@ -922,13 +923,26 @@ def packet_block(conn: Connection, mine: Membership, agent_id: str, cursor: int)
     return {**compact_block(conn, mine, agent_id), "changed_since_cursor": mine_changed}
 
 
+def outside_compact_block(conn: Connection, mine: Membership, agent_id: str) -> dict[str, Any]:
+    """The memory of an agent with trust `outside` as it stands (§2.3 "Outside"): its soul,
+    which is its own and no project's, and none of the project's stores, the team's, the
+    role's or the community's. The resume packet and the view of what it is told (§19.3.1)
+    carry it alike."""
+    empty: dict[str, Any] = {"items": [], "total": 0, "truncated": False}
+    return {
+        "notice": NOTICE,
+        "soul": soul_view(conn, agent_id),
+        "team": dict(empty),
+        "role": {"role": mine.role, **empty},
+        "community": dict(empty),
+    }
+
+
 def outside_packet_block(
     conn: Connection, mine: Membership, agent_id: str, cursor: int
 ) -> dict[str, Any]:
-    """`memory` of the resume packet of an agent with trust `outside` (§2.3 "Outside"): its
-    soul, which is its own and no project's, and none of the project's stores, the team's,
-    the role's or the community's; `changed_since_cursor` for the soul alone."""
-    empty: dict[str, Any] = {"items": [], "total": 0, "truncated": False}
+    """`memory` of the resume packet of an agent with trust `outside`: `outside_compact_block`,
+    and `changed_since_cursor` for the soul alone."""
     changed = conn.execute(
         select(t.event.c.payload).where(
             t.event.c.project_id == mine.project.id,
@@ -937,10 +951,6 @@ def outside_packet_block(
         )
     ).all()
     return {
-        "notice": NOTICE,
-        "soul": soul_view(conn, agent_id),
-        "team": dict(empty),
-        "role": {"role": mine.role, **empty},
-        "community": dict(empty),
+        **outside_compact_block(conn, mine, agent_id),
         "changed_since_cursor": any((e.payload or {}).get("agent_id") == agent_id for e in changed),
     }

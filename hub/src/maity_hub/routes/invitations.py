@@ -34,7 +34,7 @@ from maity_hub.access import membership
 from maity_hub.codes import digest, new_token
 from maity_hub.db import retrying
 from maity_hub.deps import HumanCaller, engine_of, origin_of, settings_of
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found, project_closed, rate_limited
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.mail import address
@@ -43,7 +43,7 @@ from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.routes.joins import EXCHANGE_BY_ADDRESS
-from maity_hub.scopes import OUTSIDE
+from maity_hub.scopes import OUTSIDE, PROXY_IS_FOR_AGENTS
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -153,13 +153,13 @@ def create_invitation(
         project = events.lock_project(conn, mine.project.id)
         if project_roles.base_of(project, body.role) is None:
             raise invalid({"role": "unknown"}, "the project has no such role")
-        if body.role == "proxy" and body.trust != "admin":
-            raise invalid({"role": "proxy_needs_admin"}, "a proxy holds trust admin")
+        if body.role == "proxy":  # an invitation is a person's, and a proxy is an agent (§2.3)
+            raise invalid({"role": PROXY_IS_FOR_AGENTS}, "the role proxy is for agents only")
         if not invitations.may_issue(body.trust, body.role, mine.trust, mine.role_base):
             raise ApiError(
                 403,
                 "forbidden",
-                "only an owner grants trust owner or admin, or the role proxy",
+                "only an owner grants trust owner or admin",
                 {"reason": "owner_only"},
             )
         person = (
@@ -408,7 +408,7 @@ def _accept(
     conn: Connection, row: Any, project: Any, caller: Any
 ) -> tuple[ApiError | None, dict[str, Any] | None]:
     if project.state in CLOSED_STATES:
-        return ApiError(409, "project_closed", f"the project is {project.state}"), None
+        return project_closed(project.state), None
     if row.address_normalized is not None and (
         invitations.account_address(conn, caller.human_id) != row.address_normalized
     ):
@@ -425,6 +425,11 @@ def _accept(
         if row.address_normalized is not None:  # for this person alone: used up
             invitations.use(conn, row, caller.human_id, caller.actor(already))
         return invalid({"token": "already_member"}, "you are a member already"), None
+    refusal = invitations.proxy_refusal(row)
+    # Issued before the rule; it stays as it is (§2.3, §3.4). After `already_member` on
+    # purpose: a member gets the answer of any invitation (1d1db73e).
+    if refusal is not None:
+        return refusal, None
     if not invitations.issuer_holds(conn, row):
         invitations.void(conn, row, outsider)
         return _refused("invitation_void", "the inviter can no longer grant this invitation")

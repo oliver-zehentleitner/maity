@@ -475,3 +475,58 @@ gets a new picture, nor this one again from the hub. `docs/api.md`
   in `v` stays `no-cache`.
 - Keeping `no-cache` everywhere: a warm load would still send every
   avatar request and wait for its `304`.
+
+## Who may read a picture is one rule in a set form; `may_read` is one id of it
+
+**Id:** bfafc5c9-6c23-441a-9316-750904c6efa0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Verification:** corroborated
+**Source:** card tsk-m49x61yesmb6 (hub read slow paths), item 3, PR C of the split the lead approved, 2026-12-17; `hub/tests/test_avatar_sets.py`
+**Revisit when:** §6.10 "Who may read an image" changes, a list shows pictures of more than one page at a time, or an agent's public picture is wanted on a list of many agents
+**See:** public-pages.md — 4423561d-6f8e-4ad5-8729-0b896fb37e3c — as of 2026-12-17
+
+`avatars.readable(conn, caller, ids)` answers which of these pictures the
+caller may read (§6.10), and `avatars.may_read` is `readable` for one id:
+the image route and every list decide by the same code. `avatars.shown`
+gives a page's `avatar_url`s from it: one `urls` read for what the caller
+reads, one `public_urls` read for the public pictures among the rest
+(`public_ids`: the people's rows and holds at once; an agent one at a
+time, by its owner's listed agents), null otherwise. A readable person
+without a picture stays null; the public address is only for a caller
+who may not read the picture. The contact lists, an organisation's page
+and a person's listed agents use it.
+
+Each branch reads all its ids in one statement per `chunks.CHUNK` ids:
+the organisations (membership, then a project it owns), the agents'
+owners (`agent_owners.owners_of`), the instance admin once, a shared
+project, and an admin of a project where the human's agent is a member.
+The last two, and an agent caller's shared project, read the caller's
+memberships in the statement that reads the target's (a join), and
+decide on the rows that statement returned.
+
+What this guarantees, and no more: the caller's and the target's
+memberships a branch compares come from one statement's snapshot. A
+membership that ends after that statement, while the page is still being
+built or sent, is not seen by this answer; the next read sees it, and
+the image itself is decided again when it is fetched (`GET
+/avatars/{id}`, `may_read`). The rule asked one id at a time was no
+stronger: it read the caller's facts again for every id, but the
+caller's and the target's memberships in two statements even for one id.
+
+**Reason:** a list paid the whole rule per row: 7 statements a contact
+(9 and 37 for 1 and 5 contacts, 8 and 8 now). The rule had to stay one:
+a second copy for lists would drift from the image route's. Reading the
+caller's memberships once at the start of the page and comparing them
+with the targets' later would pair facts from two moments, further apart
+for the later ids of a page; the join pairs facts from one.
+
+**Rejected alternatives:**
+- A batch helper beside `may_read`, the route keeping the old one: two
+  rules for one question.
+- The caller's memberships read once at the start of the page: cheaper
+  by nothing (one statement either way), and it pairs the caller's
+  memberships with targets' read later.
+- Batching an agent's public picture too: no page lists many agents by
+  that path (a person's page takes the picture from its listed agents).

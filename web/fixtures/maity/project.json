@@ -47,6 +47,7 @@
     "outside_roles": ["coder"],
     "own_approvals": 1,
     "own_agents": "members",
+    "head_approvals": 0,
     "looking_for_coders": "per_card",
     "outside_claims": "human",
     "outside_claims_max": null,
@@ -76,6 +77,7 @@
       "check_in_with": "coordinator"
     },
     "restricted_access": null,
+    "repository_forge": null,
     "why_merge_children": true,
     "ticker": {
       "enabled": true,

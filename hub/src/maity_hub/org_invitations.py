@@ -18,7 +18,6 @@ invited human's own `no` and withdrawal.
 from __future__ import annotations
 
 import logging
-import threading
 from datetime import timedelta
 from typing import Any
 
@@ -28,17 +27,16 @@ from maity_hub import (
     clock,
     handles,
     invitations,
-    maintenance,
     orgs,
     proposals,
     ratelimit,
     worker_runs,
 )
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import plain_line
-from maity_hub.views import ts
 
 log = logging.getLogger(__name__)
 
@@ -378,7 +376,8 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         if invitation.role == "owner":  # the hub makes them an owner of the projects (§6.26)
             from maity_hub import org_projects
 
-            org_projects.keep_in_all(conn, org.id, human_id)
+            # Its sender raised them: the projects' other owners are told (§18.1).
+            org_projects.keep_in_all(conn, org.id, human_id, raised_by=invitation.invited_by)
     # Every other open invitation of this organisation whose request went to this human is
     # withdrawn now, so a later `go` finds nothing open (two names, two invitations).
     others = conn.execute(
@@ -411,31 +410,16 @@ def sweep(engine: Engine) -> None:
         expire(conn)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Withdraws the invitations that expired, every minute (§6.26)."""
 
+    claim_name, thread_name, logger = "org-invitations", "maity-org-invitations", log
+    failed = "the sweep of expired organisation invitations failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-org-invitations", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "org-invitations", self.interval) as held:
-                    if held is not None:
-                        sweep(self.engine)
-            except Exception:
-                log.exception("the sweep of expired organisation invitations failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        sweep(self.engine)

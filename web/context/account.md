@@ -180,9 +180,9 @@ silence of a request that is dropped, a dead end for everyone.
 The account's Profile tab (`/account`; `/account/picture` leads there) sets the human's own picture. An
 agent's picture is set where the agent is managed: in its row on
 Members, under **Details** or **Manage**, for its owner only, as §6.10
-allows. The picture is read from one's agent profiles (`GET /agents`)
-when the first such row opens, since the member list carries no
-`avatar_source`. The account still lists, under **Agents in other
+allows. The picture is read from the agent's profile (`GET /agents/{id}`,
+since tsk-7q3epb5b70ww; the profile list before) when its row first
+opens, since the member list carries no `avatar_source`. The account still lists, under **Agents in other
 projects**, the owner's agents that are in no project the owner can
 open, and only those. `/account/picture/<agent id>` for an agent that
 Members reaches leads to `/<owner>/<slug>/team/<agent id>/picture`,
@@ -421,7 +421,8 @@ hub it never read the answer at all, and the fixture's flat answer hid it.
 A token is never shown, only that one is set, its login and its status.
 `/settings/forge`, the path the hub's setup redirect lands on, shows
 that same tab at its own address. Its `?error=<reason>` is said
-in words and dropped from the address. A project's settings say which
+in words and dropped from the address; a reason the page has no words for gets a general
+sentence of its own. A project's settings say which
 grant reads its repository (`probe_via` in words) and whether the
 namespace owner confirmed it, with **Confirm this repository for my
 grants** for the namespace owner (for an organisation's project any of
@@ -440,6 +441,8 @@ so the confirmation stands next to the grant it unlocks.
 - Redirecting `/settings/forge` to `/account/forge`: the contract names
   `/settings/forge` (§16.11), and a redirect would add a hop to the
   setup's return.
+- Showing an unknown `?error=` as the address carries it (the first version): the page would say text it has no
+  words for; now it says a general sentence in its own words (tsk-4t267a0r0272).
 - Showing the probe's `details.reason` on the settings: it comes from a
   failed read, not from the project view, and the view's `probe_via`
   with the confirmation already says what is missing.
@@ -587,7 +590,7 @@ the same list as the tabs, followed by Sign out.
 | Tab | Address | What it holds |
 |---|---|---|
 | Profile | `/account` | name, handle, picture, meat proxy, public profile |
-| Settings | `/account/settings` | preferences, the site's and the personal language, theme |
+| Settings | `/account/settings` | preferences, the site's and the personal language, the time zone, theme |
 | Notifications | `/account/notifications` | mail, when mail goes out, agents that stop listening, browser notifications; a line leads to the language under Settings |
 | Security | `/account/security` | its own tabs: Sign-in (second factor, then password), Sessions (`/sessions`), Another device (`/device`), Forge access (`/forge`), Your data (`/data`) |
 | Organisations | `/account/orgs` | `js/orgs.js`, as before |
@@ -755,3 +758,168 @@ took the keyboard focus off its link (third review of #1716).
   the change, and a page left open kept the claim.
 - Replacing the banner at every refresh (the third version): the same
   sentence drawn anew, and the focus on its link lost to the page.
+
+
+## A held address change is never left out unsaid: a failed read of the settings is a line in its place
+
+**Id:** b3452d2c-144c-495b-836c-226981ddbbb6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit card for the web account (tsk-eed6xxgbssxn, item 57), and the lead's go for it as a bug fix of its own, 2026-12-14
+**Revisit when:** the hub carries the held address change on a read the section already makes (the sessions list or the notifications read), so that no read of the settings is needed
+**See:** account.md#sessions-say-what-this-session-may-not-do-and-a-sign-in-is-confirmed-by-its-own-call — 0d50b2d4-2841-4510-a204-90d3aa574927 — as of 2026-12-14
+
+The Sessions section reads the sessions, the unread security alerts and
+the notification settings together, in one round, on every draw and
+after every action. The held address change (§2.6.3) is in the settings,
+under `email.address_change`. When that one read fails, the place of the
+block holds a line that says the page could not check whether an address
+change is waiting, with the hub's reason. It is no button and no retry of
+its own: the next draw reads again, and shows the block if there is one.
+When the sessions or the alerts cannot be read, the section still says
+so as before and shows nothing else.
+When both of them fail, the sessions' reason is the one said, whichever
+of the two fails first.
+A failed sessions or alerts read is said as soon as it is known, even
+while the settings read is still waiting for its answer.
+
+**Reason:** approving or rejecting a held change is a security decision
+(§2.6.3), and the section is the one place to make it. A failed read
+used to return nothing for the block, so it looked the same as "no
+change is waiting": a person with a change held for them was told
+nothing and could not tell the page had not looked. A line in the same
+place, drawn by the same code, cannot be missed the way a status
+message elsewhere on the page can, and costs no extra read. The three
+reads do not depend on each other, so they run together; the settings
+read is the only one whose failure is kept apart, since the sessions and
+alerts are what the whole section stands on.
+
+Reading them together changed which failure a person sees when the
+sessions and the alerts both fail: a combined wait reports whichever
+fails first, and the serial reads had always read the sessions first, so
+their reason was the one said. Each outcome is now kept apart from the
+moment its read starts, and the sessions' failure is chosen before the
+alerts' is looked at, so the text a person sees does not depend on which
+answer arrives first. Keeping each outcome apart from the start also
+means a read that fails while another is still pending is never left
+without a handler.
+
+Waiting for all three answers together had a second cost: a failure of
+the sessions or of the alerts was known, yet the page kept loading until
+the settings answered too, and a settings read that never answered left
+the page loading with no message. The three reads are still started
+together, but their outcomes are awaited and checked one after another,
+sessions, then alerts, then settings, the order the reads had before.
+A failure of the sessions or the alerts is therefore said as soon as it
+is known, and the settings are waited for only when both succeeded, as
+when the reads were made one after another. The outcome of each read is
+told apart by an explicit flag, not by whether its error is truthy, so a
+rejection that carries nothing is still a failure.
+
+**Rejected alternatives:**
+- Keeping the block out on a failed read (the first version): the page
+  said "none" where it meant "unknown".
+- Failing the whole section when the settings cannot be read: the
+  sessions, End and This was me are still useful, and a person may need
+  them most when something else is not answering.
+- A message in the status line at the bottom: it goes with the next
+  action and is not where the block would have been.
+- Letting the first failure decide when the sessions and the alerts both
+  fail (the combined wait as first written): the order the hub answers in
+  is not something a person can see, and the same page could say a
+  different reason for the same two failures.
+- Waiting for all three answers together and then choosing which failure
+  to say (the second version): the choice was right, but a known failure
+  waited for the settings read, which the page does not need once the
+  sessions or the alerts have failed.
+- A retry on a timer or a button: the section already redraws after every
+  action and each minute where it needs to; a second path to the same read
+  adds a state to test for no gain.
+
+
+## Mark read is one call and the current session one read; each place says a skipped id in its own words
+
+**Id:** f2b20150-c48f-4a3a-a813-6678974b769b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's finding #55 (card tsk-eed6xxgbssxn); the lead's go for it, with each place keeping its wording and the ended sessions dropped where only the current one is needed, 2026-12-14
+**Revisit when:** the hub answers a mark read with the refusal in words, or the notifications read carries the current session
+**See:** account.md#a-held-address-change-is-never-left-out-unsaid-a-failed-read-of-the-settings-is-a-line-in-its-place — b3452d2c-144c-495b-836c-226981ddbbb6 — as of 2026-12-15
+
+The section's Mark read, the bell's pinned alert and the notifications page
+each posted `/me/notifications/read` and looked in `skipped` for the ids they
+asked. `M.sessions.markRead(body)` is that call, and it hands on the hub's
+answer as it came. Each place reads `skipped` from it as it did (the section
+and the bell throw, the bell with the hub's reason in words and the section
+with its own line, and the page puts it in its status line and keeps the row
+unread). The first version of the helper answered the left entry itself and
+took an answer with no body (204, a JSON null) for "nothing skipped"; the
+section and the bell read `skipped` from the answer itself, so such an answer
+was a failure there, while the page read it through `answer &&`, so it was
+taken as marked. Handing on the answer keeps both as they were.
+`M.sessions.current()` reads `/auth/sessions` without the ended ones and answers
+the current session: the bell and the notifications page only judge an alert
+against it, and the ended sessions of 30 days were sixteen kilobytes more for
+nothing. The section itself still reads them, to show them. The two exports
+that nothing outside the file used (`mayConfirm`, `confirm`) are gone.
+
+**Reason:** the three copies already differed in small ways (one tolerated a
+missing answer, two did not), which is how a fourth would have differed again.
+The current session is in the active list by definition, so the same alert is
+judged by the same session.
+
+**Rejected alternatives:**
+- The helper answering the left entry and the callers telling an answer with
+  no body apart by a marker: a second kind of answer for one rare case, where
+  handing on the hub's answer is what each place read before.
+- Treating an answer with no body the same everywhere: that changes what one
+  of the places says, and a clean-up changes nothing a person sees.
+- The helper throwing for the skipped id: the places do not word it the same,
+  and the page does not throw at all.
+- One shared sentence for a skipped id: it would change a text in ten languages.
+- A new endpoint or a field for the current session: the list already has it,
+  and the hub is not part of a clean-up of the page.
+
+## The Notifications file is split by what it holds: the account's forms stay, a project's Mine tab and the languages have files of their own
+
+**Id:** 3a5f32ce-c63c-45f1-8efc-1c2af6ab7336
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the clean-up audit's finding #50 (card tsk-eed6xxgbssxn, part 3 of 3); the lead's go for it as a clean-up, with the fallback for the leave key kept, 2026-12-14
+**Revisit when:** one of the three files grows past what it holds today, or the leave dialog gains a second place that opens it
+
+`js/notify-settings.js` held four things under the name of one: the account's forms (mail address,
+when mail goes out, time zone, personal language, agents that stop listening, browser notifications),
+a project's Settings → Mine (own minutes, start tab, leaving the project, with the confirmation and
+the rule it states), and the language helpers that every page uses. It was 981 lines. The Mine tab
+and the leave dialog are now `js/project-mine.js`, the language helpers `js/languages.js`; both load
+right after `notify-settings.js` in `index.html`, and `shell-budget.json` counts two files more. Every
+cross-file call happens when a view is drawn, not when a script loads, so the order among the three
+does not matter at load time; the Mine tab reads the minutes' limits and their words through
+`M.notListening`, which now carries `range` beside `MINUTES` and `minutesOk`, so the sentence "10 to
+1440" is still written in one place. Nothing the page draws is different: ids, classes, words and
+order are the same, and `M.mySettings`, `M.languages`, `M.interfacePicker`, `M.languageName`,
+`M.writeLanguageName` and `M.languagePicker` keep their names, so no caller changed.
+
+The key of an attempt to leave (`freshKey`) keeps its fallback. It uses `Math.random` only where
+`crypto.randomUUID` is missing, which is outside a secure context. The key is for the hub's retry
+rule and is not a secret, but dropping the fallback would make the leave button fail there, a change
+a clean-up does not make.
+
+**Reason:** a file named for one tab that also held a project's settings and the helpers of every page
+was found by nobody who looked for them; a change to the account's forms meant reading the leave
+dialog first. The split follows what each part belongs to, and the pieces that move together stay together.
+
+**Rejected alternatives:**
+- Splitting the account's forms further (mail, zone, language, not listening) as well: they share the
+  limits, the status line and the same read of the settings, so each file would need most of the
+  others; nothing asked for it.
+- Putting the language helpers into `i18n.js`: that file loads before the DOM helpers and the hub's
+  call, and the pickers need both.
+- Dropping the `Math.random` fallback of the leave key with the split: it changes what happens in a
+  browser outside a secure context, and the audit asked for a split.
+- Leaving the leave dialog in `notify-settings.js` and moving only the languages: the dialog is the
+  larger part of what does not belong there.

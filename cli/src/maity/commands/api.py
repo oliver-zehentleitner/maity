@@ -15,6 +15,7 @@ from maity import (
 )
 from maity.commands.common import (
     _read_bytes,
+    _whole,
 )
 from maity.session import (
     EXIT_OK,
@@ -90,17 +91,7 @@ def cmd_help(args: argparse.Namespace) -> int:
 
 
 UUID_MAX = 1000
-
-
-def _uuid_count(value: str) -> int:
-    """N for `maity uuid -n`: a whole number from 1 to UUID_MAX."""
-    try:
-        count = int(value, 10)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"{value!r} is not a whole number") from None
-    if not 1 <= count <= UUID_MAX:
-        raise argparse.ArgumentTypeError(f"must be 1 to {UUID_MAX}, not {count}")
-    return count
+_uuid_count = _whole(1, UUID_MAX, "_uuid_count")  # N for `maity uuid -n`
 
 
 def cmd_uuid(args: argparse.Namespace) -> int:

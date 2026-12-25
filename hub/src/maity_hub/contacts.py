@@ -15,9 +15,9 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import clock, handles, write_guard
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, not_found
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import ts
 
 PER_DAY = 100
 DAY = 24 * 3600

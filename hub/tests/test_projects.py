@@ -89,6 +89,7 @@ def test_a_created_project_has_the_contract_shape(owner: flow.Human) -> None:
         "max_placements": 8,
         "coordinator": "trust:admin",
         "coordinator_substitute": None,
+        "review_lead": None,
         "on_runner_revoke": "inherit",  # the instance setting decides (§15.3)
         "badge": "off",
         "subtasks": "proposed",
@@ -102,6 +103,7 @@ def test_a_created_project_has_the_contract_shape(owner: flow.Human) -> None:
         "outside_roles": ["coder"],
         "own_approvals": 1,  # §6.1, §2.3 "Own approvals": every preset fills 1
         "own_agents": "members",
+        "head_approvals": 0,  # §6.1, §2.3 "Approved head": off, every preset fills 0
         # §6.1, an outsider's claim: every preset fills these
         "looking_for_coders": "per_card",
         "outside_claims": "human",
@@ -356,6 +358,7 @@ def test_settings_carry_the_release_checklist(owner: flow.Human) -> None:
         "onboarding": {"check_in_with": "coordinator"},
         "restricted_access": None,
         "why_merge_children": True,
+        "repository_forge": None,
     }
     unknown = owner.patch("/projects/maintainer/maity", {"settings": {"other": 1}})
     assert unknown.headers["Maity-Error"] == "invalid"

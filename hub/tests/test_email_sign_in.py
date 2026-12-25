@@ -308,9 +308,10 @@ def test_opt_out_then_back_in_does_not_revive_link(
     factory.login_handle(client, "ada")
     csrf = client.get("/api/v1/auth/session").json()["csrf_token"]
     for on in (False, True):
+        # Ada has no second factor: back on takes the current password (§18.4).
         result = client.patch(
             "/api/v1/me/notification-settings",
-            json={"email": {"sign_in_link": on}},
+            json={"email": {"sign_in_link": on}, "current_password": factory.PASSWORD},
             headers={"x-csrf-token": csrf},
         )
         assert result.status_code == 200, result.text

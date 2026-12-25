@@ -19,25 +19,22 @@ the hour would show differ, it is withdrawn and, while an away instance is not s
 one filed, so an answer from a page that has not seen the change is `request_not_open`.
 Answering `seen` records, per owner and listed instance, the `last_seen_at` and the episode's
 `since` the request showed (`not_listening_seen`); an instance is silenced while one matches.
-The digest replaces the request per episode the hub filed before, in every mode: the first
-hour withdraws those still open.
 """
 
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, and_, case, func, insert, select, update
+from sqlalchemy import Connection, Engine, and_, insert, select, update
 
-from maity_hub import clock, maintenance, worker_runs, write_guard
+from maity_hub import clock, maintenance, own_settings, worker_runs, write_guard
 from maity_hub import tables as t
 from maity_hub.cards import SOME_INSTANCE, open_claims
-from maity_hub.events import lock_projects, transaction
+from maity_hub.events import transaction
 from maity_hub.notifications import preferences, records
 from maity_hub.seen import latest_call
 
@@ -183,49 +180,30 @@ def _latest_sessions_and_episodes(
     """Each credential's latest session, ended or not, one row per credential, and beside
     them, in the same read, the start of each one's open not-listening episode (§5.3) in the
     projects of `membership_ids`, by (session id, membership id); one without an open episode
-    is absent, as in `instances._live_sessions_and_episodes`.
+    is absent, as in `instances.live_sessions_and_episodes`.
 
-    The bell reads this live, and the history of ended sessions grows without bound, so the
-    latest start is found once per credential along `ix_agent_session_credential_started`. Two
-    sessions can start at the same moment (a resume ends the old one and starts the new in one
-    tick); then the live one wins, then the later `last_seen_at`, then the id, so the choice
-    never depends on the random ids alone."""
+    The bell reads this live: the latest session is the instance view's
+    (`instances.latest_sessions_select`, its tie-break and its index), with the episodes as an
+    outer join of the same read."""
     if not credential_ids:
         return [], {}
+    # instances imports this module's callers
+    from maity_hub.instances import latest_sessions_select
+
     s = t.agent_session
     p = t.agent_session_project
-    latest = (
-        select(s.c.credential_id, func.max(s.c.started_at).label("started_at"))
-        .where(s.c.credential_id.in_(credential_ids))
-        .group_by(s.c.credential_id)
-        .subquery()
-    )
     rows = conn.execute(
-        select(
-            s,
+        latest_sessions_select(
+            credential_ids,
             p.c.membership_id.label("episode_membership"),
             p.c.not_listening_since.label("episode_since"),
-        )
-        .join(
-            latest,
-            and_(
-                s.c.credential_id == latest.c.credential_id,
-                s.c.started_at == latest.c.started_at,
-            ),
-        )
-        .outerjoin(
+        ).outerjoin(
             p,
             and_(
                 p.c.session_id == s.c.id,
                 p.c.membership_id.in_(membership_ids),
                 p.c.not_listening_since.is_not(None),
             ),
-        )
-        .order_by(
-            s.c.credential_id,
-            case((s.c.live.is_(True), 1), else_=0),
-            s.c.last_seen_at,
-            s.c.id,
         )
     )
     chosen: dict[str, Any] = {}
@@ -253,26 +231,6 @@ def _reason(
     return "silent"
 
 
-def _thresholds(conn: Connection, owner_id: str, project_ids: set[str]) -> dict[str, int]:
-    """Minutes per project for this owner: their override there, else their personal
-    default (§6.2), whether or not they are a member of the project."""
-    personal = int(preferences.preferences(conn, owner_id)["not_listening"]["minutes"])
-    found = dict.fromkeys(project_ids, personal)
-    if not project_ids:
-        return found
-    for project_id, own in conn.execute(
-        select(t.membership.c.project_id, t.membership.c.own_settings).where(
-            t.membership.c.human_id == owner_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.project_id.in_(project_ids),
-        )
-    ):
-        minutes = ((own or {}).get("not_listening") or {}).get("minutes")
-        if minutes is not None:
-            found[project_id] = int(minutes)
-    return found
-
-
 def away_of(conn: Connection, owner_id: str, now: datetime | None = None) -> list[Away]:
     """The owner's instances that are away now: the episodes, oldest first, then the stalled
     holders, longest silent first. An instance that is both is listed once, as a stalled
@@ -280,7 +238,7 @@ def away_of(conn: Connection, owner_id: str, now: datetime | None = None) -> lis
     now = now or clock.now()
     episodes = _episodes(conn, owner_id)
     holders = _holders(conn, owner_id, now)
-    minutes = _thresholds(
+    minutes = own_settings.thresholds(
         conn,
         owner_id,
         {r.project_id for r in episodes} | {h[0].project_id for h in holders},
@@ -347,37 +305,6 @@ def _is_open(row: Any | None) -> bool:
     return row is not None and int((row.data or {}).get("instances", 0)) > 0
 
 
-def withdraw_episode_requests(conn: Connection, owner_id: str) -> None:
-    """Withdraw the per-episode requests still open for the owner's sessions, filed before
-    the digest replaced them (§5.3). The session forgets the request only if it still holds
-    this one."""
-    from maity_hub.routes.requests import withdraw_hub_notice
-
-    # The episode, and its request, are per project of the session (`agent_session_project`).
-    s = t.agent_session_project.c
-    held = conn.execute(
-        select(s.session_id, s.membership_id, s.not_listening_request_id, t.membership.c.project_id)
-        .join(t.membership, t.membership.c.id == s.membership_id)
-        .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
-        .where(t.agent_profile.c.owner_id == owner_id, s.not_listening_request_id.isnot(None))
-        .order_by(t.membership.c.project_id, s.session_id)
-    ).all()
-    # The projects' locks first, as the episode's own check takes them (not_listening.check):
-    # the request's withdrawal emits under that lock, so the other order could deadlock.
-    lock_projects(conn, (row.project_id for row in held))
-    for session_id, membership_id, request_id, _ in held:
-        withdraw_hub_notice(conn, request_id, "the owner's digest replaces it")
-        conn.execute(
-            update(t.agent_session_project)
-            .where(
-                s.session_id == session_id,
-                s.membership_id == membership_id,
-                s.not_listening_request_id == request_id,
-            )
-            .values(not_listening_request_id=None)
-        )
-
-
 TITLE = "{n} of your agent instances are not listening"
 TITLE_AWAY = "{n} of your agent instances are away"
 ADVICE = (
@@ -392,18 +319,29 @@ MODE_LEFT = "the owner's not_listening.mode is no longer inbox"
 CHANGED = "what the digest shows changed; a new one follows when something is new"
 
 
-def _digest_requests(owner_id: str) -> Any:
-    """The owner's digest requests: personal, filed by the hub, with neither project nor
-    organisation nor report. A report's request (§16.8) has the same shape otherwise."""
+def _digest_identity() -> tuple[Any, ...]:
+    """What makes a request a digest (`requests.file_hub_digest`): personal, filed by the
+    hub, class `info`, with neither project, organisation, report, proposal nor asker, and
+    with its stored lines. A report's request (§16.8) and an owner's chat-access consent
+    (`chat_request`, class `consent` with a proposal) share the rest of that shape."""
     r = t.request.c
-    return select(t.request).where(
-        r.to_human == owner_id,
+    return (
         r.personal.is_(True),
         r.filed_by == "hub",
+        r["class"] == "info",
         r.project_id.is_(None),
         r.org_id.is_(None),
         r.report_id.is_(None),
+        r.proposal.is_(None),
+        r.asked_by.is_(None),
+        r.asked_by_human.is_(None),
+        r.not_listening.is_not(None),
     )
+
+
+def _digest_requests(owner_id: str) -> Any:
+    """The owner's digest requests (`_digest_identity`)."""
+    return select(t.request).where(t.request.c.to_human == owner_id, *_digest_identity())
 
 
 def open_digest(conn: Connection, owner_id: str) -> Any | None:
@@ -534,8 +472,7 @@ def _inbox(conn: Connection, owner_id: str, now: datetime | None) -> None:
     shown = lines(away)
     found = open_digest(conn, owner_id)
     if found is not None:
-        # A request filed before the lines were stored has none, and counts as changed.
-        if found.not_listening is not None and _shown(found.not_listening) == _shown(shown):
+        if _shown(found.not_listening) == _shown(shown):
             return
         close_request(conn, found.id, "withdrawn", None, reason=CHANGED if away else NONE_LEFT)
     seen = _seen(conn, owner_id)
@@ -548,15 +485,12 @@ def reconcile(conn: Connection, owner_id: str, now: datetime | None = None) -> N
     instances. The owner's account lock comes first, shared, as every write of the account
     takes it (`write_guard.share`): the pass has no caller, and a deletion of the account takes
     it exclusively before anything else, so the two run one after the other, and a deleted
-    owner is left alone. The old per-episode requests go next, under their projects' locks;
-    then the owner's row is locked, the order every path takes (project, then human), so two
-    passes over the same owner run one after the other and the second sees what the first
-    wrote."""
+    owner is left alone. Then the owner's row is locked, so two passes over the same owner
+    run one after the other and the second sees what the first wrote."""
     write_guard.share(conn, owner_id)
     deleted = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == owner_id)).first()
     if deleted is None or deleted.deleted_at is not None:
         return
-    withdraw_episode_requests(conn, owner_id)
     records.lock_human(conn, owner_id)
     mode = preferences.preferences(conn, owner_id)["not_listening"]["mode"]
     if mode == "inbox":
@@ -619,14 +553,7 @@ def run(
             h
             for h in conn.execute(
                 select(r.to_human)
-                .where(
-                    r.status == "open",
-                    r.personal.is_(True),
-                    r.filed_by == "hub",
-                    r.project_id.is_(None),
-                    r.org_id.is_(None),
-                    r.report_id.is_(None),
-                )
+                .where(r.status == "open", r.to_human.is_not(None), *_digest_identity())
                 .distinct()
             ).scalars()
         }
@@ -641,40 +568,32 @@ def next_hour(now: datetime) -> datetime:
     return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Runs `run` on the hour (UTC), looking at the clock once a minute (§5.3)."""
 
+    claim_name, thread_name, logger = "not-listening-digest", "maity-not-listening-digest", log
+    failed = "the not-listening digest failed"
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = CHECK_EVERY if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
         self._due = next_hour(clock.now())
 
-    def start(self) -> None:
-        self._thread = threading.Thread(
-            target=self._run, name="maity-not-listening-digest", daemon=True
-        )
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            now = clock.now()
-            if now < self._due:
-                continue
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # the hour's digest comes after the window (§16.12)
-                self._due = next_hour(now)
-                with worker_runs.claim(
-                    self.engine, "not-listening-digest", ONE_PASS_PER_HOUR, self._stop
-                ) as held:
-                    if held is not None:
-                        run(self.engine, now, held)
-            except Exception:
-                log.exception("the not-listening digest failed")
+    def tick(self) -> bool:
+        # Its own tick: the hour is checked before the window, moves on only after it, and the
+        # claim is for half an hour, not for the minute it looks at the clock.
+        now = clock.now()
+        if now < self._due:
+            return True
+        try:
+            if maintenance.running_now(self.engine):
+                return False  # the hour's digest comes after the window (§16.12)
+            self._due = next_hour(now)
+            with worker_runs.claim(
+                self.engine, self.claim_name, ONE_PASS_PER_HOUR, self._stop
+            ) as held:
+                if held is not None:
+                    run(self.engine, now, held)
+        except Exception:
+            log.exception(self.failed)
+        return True

@@ -215,8 +215,8 @@ The kind `person` renders `/{handle}` for a human with `public_profile` on, an a
 suspension, not deleted and no hold of moderation on the profile (`public_people.served`); the page has the
 display name, the handle and the bio as text, escaped. `PATCH /me` (a human only, an agent is `humans_only`) sets
 `public_profile` and `public_bio` and touches the page in the same transaction; `public_bio` is plain text of
-at most 280 characters without a C0 control character or a bidirectional override (`control_character`,
-`too_long`), an empty text clears it. The account deletion also clears `public_profile` and `public_bio` (§2.9: the profile is deleted with the person), so no personal text stays in the tombstone and `targets` no longer lists the person. The paths that take a page away or bring one back call `touch` as well:
+at most 280 characters, `plain_text.plain` with nothing kept since tsk-meba3dzxhg3z (plain-text.md)
+(`control_character`, `too_long`), an empty text clears it. The account deletion also clears `public_profile` and `public_bio` (§2.9: the profile is deleted with the person), so no personal text stays in the tombstone and `targets` no longer lists the person. The paths that take a page away or bring one back call `touch` as well:
 `moderation.apply` for the account it concerns (a hold, a suspension, a dismissal), `moderation.unsuspend`,
 the approval of a registration, and the account deletion. A process without the app (`maity-hub account unsuspend`) calls `public_pages.configure` first, for the
 reason in the entry below.
@@ -310,8 +310,9 @@ passing them through twenty calls was the alternative that cost more than one li
 
 `project.public_page` (`off`/`on`) and `public_about` (Markdown, at most 4 KiB as bytes, under the landing page's
 rules) are columns of the project, not of its policy, and `PATCH /projects/{owner}/{slug}` sets them only
-for the namespace owner, a human; for a project of an organisation any owner of it (`_namespace_owner_only`,
-the rule of the repository confirmation). Another admin of the project has `project:admin` for everything
+for the namespace owner, a human; for a project of an organisation any owner of it (`_namespace_owner_only`
+through `project_names.require_namespace_owner`, the one check of the transfer, the repository
+confirmation and the GitLab token, each refusing in its own words). Another admin of the project has `project:admin` for everything
 else and is `forbidden` here. The event `project_updated` names `public_page` with its value and
 `public_about` as `true`/`false`, never the text. The kind `project` renders `GET /{owner}/{slug}` (name,
 full name, state, the text with `rel="nofollow ugc"` links) while the page is on, the project is not
@@ -338,7 +339,7 @@ theirs, and what moves with a transfer must not publish under a name the sender 
 **Status:** active
 **Evidence:** confirmed
 **Source:** `docs/api.md` §16.9 ("A person's links"), the maintainer's decision of 2026-10-30 (names, not URLs; five independent values); the card tsk-xr6fqx8e0vw5
-**Revisit when:** follow exists (the value `friends` starts to mean something), or an eighth network is added
+**Revisit when:** the build of tsk-sgtnf846er2s gives `friends` its readers, or an eighth network is added
 
 `human.website`, `human.social` (an object of names) and `human.links_visible` (`private` by default) are
 set by `PATCH /me` for a human only; `person_links.checked` validates every field and answers `invalid` naming
@@ -355,6 +356,15 @@ member of a project the person is an active member of (agents never), `friends` 
 reader, so a change is `member_updated` with `changed: ["links"]`, sent only when a stored value changed, and a reader
 reads the member again. The
 person's page shows them, with `rel="me nofollow"`, only under `everyone`.
+
+Re-checked on 2026-12-11, when the Revisit condition "follow exists" had
+held since the contacts of §6.29 (`contacts.py`) were built: what this
+entry says of the code stands, `admitted` still gives `friends` nobody.
+The contract of card tsk-sgtnf846er2s now makes `friends` the people the
+person follows (their contacts), one-way, in the member views and in
+`GET /people/{handle}` (§16.9, §6.27), the maintainer's decision (the
+root context's members.md, entry 32d7b186-da02-4ec7-b652-4f653e7fdd5b);
+the build of that card changes `admitted` and this entry.
 
 **Reason:** a link built from a name always goes where its label says, which a stored URL would not guarantee,
 and the reader-dependent visibility cannot go into an event that goes to all.
@@ -386,7 +396,9 @@ says, and the answer never offers a page the visitor would not get. An unknown n
 deleted, suspended or pending account, a deleted organisation, and a person or an organisation
 that shows the caller nothing are the same `not_found`. `avatar_url` comes only where
 `avatars.may_read` lets the caller read the image; the organisation's picture got its rule there
-(its members and the members of its projects, §6.10), which the image route had lacked. The answer
+(its members and the members of its projects, §6.10), which the image route had lacked. Since
+tsk-m49x61yesmb6 the page asks it once for all its pictures, `avatars.readable` and `avatars.shown`
+(images.md bfafc5c9), by the same rule. The answer
 is `private, no-store`, a value `middleware.ROUTE_CACHE` now admits. `website` and `social` come
 from `person_links.admitted` and `person_links.shown`, the member views' rule, the hold rule
 included (under a hold on the profile `links_visible: everyone` counts as `colleagues`). A link
@@ -792,7 +804,7 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   (`public_cards.shown`, `shown_clause`): absent from `GET …/tasks`, `not_found` on the card, its history and its
   notes; a member reads it as before. A card under a moderation hold likewise (`unheld_clause`, the
   `moderation.hold` the Board and the card page read), and no hidden card's id is in another card's view
-  (`public_cards.outside_views`, called once by `views.task_views` for an `OutsideReader`: `depends_on`,
+  (`public_cards.outside_views`, called once by `task_views.task_views` for an `OutsideReader`: `depends_on`,
   `ships_with`, `related`, `parent` and the `children` counts, with one statement for a page; the lead's rulings
   6 and 7, 2026-11-19). A release card is read by no reader from outside at all since the lead's ruling of
   2026-11-28 (`outside_clause`; hub/context/probe.md, b2521c5d-9121-475e-95c4-ef69498f9e86), so a release's pull
@@ -2143,3 +2155,52 @@ only whether the project takes agents, not whether this visitor may (a quota, a 
 - `looking_for_coders` answering `off` under `assign-only`, instead of `claim_policy`: an existing field would
   change its meaning (the lead's decision).
 - Leaving `FORMAT` at 4: a project that opted in before would show no line until some other change rendered it.
+
+## A project and a person have a public Agents page, on by default; only an agent's owner takes it off, per agent
+
+**Id:** 7c3e91d2-5b4a-4f86-a0d7-2e9b61c4f835
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's requests req-eedj9thhfgp1 and req-5wd2d410sm82 and his answer req-nqe5df39ezby of 2026-12-22, 14:54Z ("default an alle öffentlichen projekte aller user ... mit opt out"; "nur der owner der agents die es betrifft"; the name `public_agents_page` accepted), on the mockup of card tsk-vkhf68y3664g, relayed by the lead; his confirmation req-fdm8k174bht8 of 2026-12-22, 15:06Z, that an opted-out agent disappears only from the Agents pages; contract `docs/api.md` §6.3 "On the public Agents pages", §6.27 `agents`, §16.9 (the public views, "A person's Agents page", the data table's `agents` and `person_agents`), §16.11; not built yet
+**Revisit when:** an agent's owner wants the agent off the project's page, Team or Board as well (that would reopen 3da2d551), or a project's admins ask for a switch of their own over the Agents tab
+**Supersedes:** https://github.com/oliver-zehentleitner/maity — fa0fb51f-28ef-46a8-919a-abb3e5823a92 — as of 2026-12-22
+
+`/{owner}/{slug}/agents` is a public view of every project whose page is served, beside Board, Team,
+Organisation and Why: the agents the project's page names, in its order, with picture, role, harness and their
+owner. A private, archived or held project has none. `/{handle}/agents` is a person's Agents page, served while
+their page is, whatever `public_profile` (`noindex` and out of the sitemap while it is off): the agents their page
+lists, with exactly the fields the page shows of them, and nothing else of the person but name, handle and
+picture by the page's rule. The list on the person's page stays. Signed in, the dashboard draws the person's
+Agents page from the stored `data`, so a reader sees what a visitor sees. At a project's `/{owner}/{slug}/agents`
+each caller keeps what they get today: a visitor without a session reads the stored view; a member gets the
+dashboard's own Agents tab; a signed-in owner of an agent with trust `outside` there gets that tab for managing
+their agent (`outsider: "owner"` in `web/js/app.js`); any other signed-in non-member, an outsider (docs/api.md
+§2.3), gets the dashboard's "not found", because the dashboard never shows the stored page inside a project's
+views (the owner, 2026-11-19, `web/js/app.js` at the outsider's route) and the Agents tab is not on the outsider's
+list; `?as=public` shows the stored view to anyone. This supersedes fa0fb51f (the root family's `context/members.md`), by which `/{handle}/agents` named
+nothing and answered `404`; its other part, a person's agents on their page at `/{handle}`, holds here as said above.
+
+The opt-out is the agent profile's `public_agents_page` (default `true`, existing profiles included), set by the
+agent's owner as a human, for each agent on its own; another owner's agent in a project is listed until its own
+owner takes it off. It covers the two Agents pages only: the project's page, Team, Organisation, Board, card
+pages, the agent's own page and the person's page keep naming the agent, as 3da2d551 decided. It is independent
+of the person's `public_agents`, which decides which agents the person's pages list at all. No project setting:
+neither the admins nor the namespace owner decide for an owner's agents. A change renders the Agents views of the
+agent's public projects and its owner's Agents page; the new tab is part of every stored project page and view,
+so the hub that brings it renders them all again (a later `FORMAT`).
+
+**Reason:** the maintainer wants the page on for everyone and the decision with the agent's owner. A flag on the
+profile is the one place only that owner writes (`PATCH /agents/{id}` is owner-only already, like
+`project_texts`). Keeping the other pages as they are leaves 3da2d551 standing, and the Agents pages show no field
+the project's or the person's page does not already show.
+
+**Rejected alternatives:**
+- A project setting `public_agents_page`, default off, set by the namespace owner (the maintainer's first idea,
+  drawn in the mockup): replaced by default on and a per-agent opt-out, since only the agents' owner decides.
+- Reusing the person setting `public_agents`: it is `public_projects` or `all`, only widens the person's own
+  page and is read by no project page; an opt-out there would need a third value mixing two meanings and could
+  only switch all of a person's agents at once.
+- The opt-out taking the agent off every public page (counted, not named, as under a hold): it would reverse
+  3da2d551 ("an open project names its members"), and the maintainer confirmed the Agents pages only
+  (req-fdm8k174bht8, 2026-12-22, 15:06Z).

@@ -33,7 +33,7 @@ from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address, outbox
 from maity_hub.notifications import preferences, records
-from maity_hub.notifications.address import void_pending_address
+from maity_hub.notifications.address import holder_of, is_verified, void_pending_address
 from maity_hub.routes import auth
 from maity_hub.routes.auth import Strict
 from maity_hub.routes.email_sign_in import _anonymous
@@ -104,9 +104,9 @@ def request_reset(
 
 
 def _eligible(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, Any] | None:
-    """The human and their mail settings while a reset mail may go to them: active, not
-    suspended, with a password, a verified address, their own switch on, and the instance
-    offering the reset (§2.10)."""
+    """The human and their mail settings while a reset mail may go to them: active or waiting
+    for approval, not suspended, with a password, a verified address, their own switch on, and
+    the instance offering the reset (§2.10)."""
     human = conn.execute(select(t.human).where(t.human.c.id == human_id)).first()
     row = conn.execute(
         select(t.notification_settings)
@@ -117,9 +117,7 @@ def _eligible(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, Any]
         human is None
         or not _active(human)
         or not second_factor.has_password(human)
-        or row is None
-        or row.address_status != "verified"
-        or row.address is None
+        or not is_verified(row)
         or not preferences.preferences(conn, human_id)["email"]["password_reset"]
         or not sign_in_settings.view(conn, hub)["password_reset_available"]
     ):
@@ -128,7 +126,9 @@ def _eligible(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, Any]
 
 
 def _active(human: Any) -> bool:
-    return bool(human.account_status == "active" and human.suspended_at is None)
+    """Not disabled (§2.10): an account that waits for approval may reset its password, since
+    the session it signs in to afterwards is the restricted one (§2.7.5)."""
+    return bool(human.account_status in ("active", "pending") and human.suspended_at is None)
 
 
 def deliver(
@@ -143,11 +143,7 @@ def deliver(
     if not address.valid(given.strip()):
         return
     with engine.begin() as conn:
-        human_id = conn.execute(
-            select(t.notification_settings.c.human_id).where(
-                t.notification_settings.c.address_normalized == address.normalized(given)
-            )
-        ).scalar()
+        human_id = holder_of(conn, address.normalized(given))
         if human_id is None:
             return
         # The account's lock first, shared, as the link's `POST` takes it (`_live`): the mail
@@ -197,7 +193,7 @@ def deliver(
 
 def _live(conn: Connection, hub: Settings, token: str, *, lock: bool) -> tuple[Any, Any] | None:
     """The token's row and its human while the token holds: signed, unexpired, unused, of the
-    current password and address, of an account still active (§2.10). None otherwise."""
+    current password and address, of an account not disabled (§2.10). None otherwise."""
     payload = resets.read(hub.mail.signing_key, token)
     if payload is None:
         return None

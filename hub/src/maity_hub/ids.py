@@ -7,6 +7,8 @@ instance; the primary key catches the impossible case.
 
 from __future__ import annotations
 
+import hashlib
+import re
 import secrets
 
 CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -55,6 +57,7 @@ PREFIXES = {
     "maintenance_window": "mnt",
     "maintenance_change": "mnc",
     "claim_request": "clr",  # an outsider's claim request (§6.5; the lead's ruling Q18)
+    "sign_in_identity": "idn",  # a sign-in provider's identity linked to an account (§2.11.5)
 }
 
 
@@ -63,6 +66,15 @@ RANDOM_LENGTH = 12
 
 def new_id(entity: str) -> str:
     return f"{PREFIXES[entity]}-{''.join(secrets.choice(CROCKFORD) for _ in range(RANDOM_LENGTH))}"
+
+
+def derived_id(entity: str, seed: bytes) -> str:
+    """An id of `new_id`'s form that `seed` decides: each of the first 12 bytes of its SHA-256
+    picks one Crockford character (byte mod 32). Two transactions that derive from the same
+    seed get the same id and collide on the key instead of writing two rows."""
+    digest = hashlib.sha256(seed).digest()
+    tail = "".join(CROCKFORD[b % len(CROCKFORD)] for b in digest[:RANDOM_LENGTH])
+    return f"{PREFIXES[entity]}-{tail}"
 
 
 def has_shape(entity: str, value: str) -> bool:
@@ -82,6 +94,11 @@ def has_shape(entity: str, value: str) -> bool:
 # aloud and types without doubt. Four characters now; the pattern takes five.
 INSTANCE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
 INSTANCE_LENGTH = 4
+# The one pattern of an instance id in the hub: INSTANCE_ALPHABET as a class, four or five long.
+# `INSTANCE_RE` for a pattern that embeds it (a mention's `#<instance>`), `INSTANCE_PATTERN` to
+# match one alone. The CLI keeps its own copy (`maity.commands.join`), another package.
+INSTANCE_RE = r"[2-9a-hjkmnp-z]{4,5}"
+INSTANCE_PATTERN = re.compile(INSTANCE_RE)
 
 
 def new_instance_id(taken: set[str]) -> str:

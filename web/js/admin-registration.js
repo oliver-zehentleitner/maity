@@ -67,7 +67,9 @@ window.Maity = window.Maity || {};
     append(root, h("h2", null, M.t("reg.title")),
       h("p", { class: "hint" }, M.t("reg.intro")),
       status.el, body);
-    let current = await M.api.get(SETTINGS);
+    const sf = M.settingsForm({ path: SETTINGS, label: () => M.t("admin.section.registration"), status, words: { stepUp: () => M.t("reg.step_up") } });
+    let current = await sf.read();
+    if (!current) return;
     const stepSlot = h("div", { class: "step-up-slot" });
     // What the hub does now, what is missing and the counts: redrawn on their
     // own after a decision, so the form keeps what is typed and not saved.
@@ -147,41 +149,33 @@ window.Maity = window.Maity || {};
       const form = h("form", {
         class: "project-form reg-form",
         novalidate: true,
-        onsubmit: async (e) => {
-          e.preventDefault();
-          if (save.disabled) return;
-          Object.values(errors).forEach((x) => { x.textContent = ""; });
-          const patch = {};
-          if (!fromEnv("mode") && mode.value !== v("mode")) patch.mode = mode.value;
-          const d = listOf(domains.value), a = listOf(addresses.value);
-          if (!fromEnv("domains") && JSON.stringify(d) !== JSON.stringify(v("domains") || [])) patch.domains = d;
-          if (!fromEnv("addresses") && JSON.stringify(a) !== JSON.stringify(v("addresses") || [])) patch.addresses = a;
-          if (!fromEnv("approval") && approval.value !== v("approval")) patch.approval = approval.value;
-          if (!termsOff) {
-            const url = termsUrl.value.trim(), version = termsVersion.value.trim();
-            if (!!url !== !!version) { errors.terms.textContent = M.t("reg.terms.both"); (url ? termsVersion : termsUrl).focus(); return; }
-            if (url && !M.dom.safeUrl(url)) { errors.terms.textContent = M.t("reg.terms.https"); termsUrl.focus(); return; }
-            if (/\s/.test(version)) { errors.terms.textContent = M.t("reg.terms.no_spaces"); termsVersion.focus(); return; }
-            const now = url ? { url, version } : null;
-            if (JSON.stringify(now) !== JSON.stringify(terms || null)) patch.terms = now;
-          }
-          if (!fromEnv("max_new_accounts_per_hour")) {
-            const n = Number(max.value);
-            if (!Number.isInteger(n) || n < 1) { errors.max.textContent = M.t("reg.max.invalid"); max.focus(); return; }
-            if (n !== v("max_new_accounts_per_hour")) patch.max_new_accounts_per_hour = n;
-          }
-          if (!Object.keys(patch).length) { formStatus.ok(M.t("reg.unchanged")); return; }
-          save.disabled = true;
-          formStatus.busy(M.t("reg.saving"));
-          try {
-            // A settings change asks for the password or a code where the hub requires it (§2.8.4).
-            current = await M.stepUp.run(() => M.api.patch(SETTINGS, patch), stepSlot, M.t("reg.step_up"));
-            loaded = {};
-            draw(M.t("reg.saved"));
-            return;
-          } catch (err) {
-            save.disabled = false;
-            if (err.code === "cancelled") { formStatus.done(); return; }
+        onsubmit: sf.submit({
+          button: save, line: formStatus, slot: stepSlot,
+          collect: () => {
+            Object.values(errors).forEach((x) => { x.textContent = ""; });
+            const patch = {};
+            if (!fromEnv("mode") && mode.value !== v("mode")) patch.mode = mode.value;
+            const d = listOf(domains.value), a = listOf(addresses.value);
+            if (!fromEnv("domains") && JSON.stringify(d) !== JSON.stringify(v("domains") || [])) patch.domains = d;
+            if (!fromEnv("addresses") && JSON.stringify(a) !== JSON.stringify(v("addresses") || [])) patch.addresses = a;
+            if (!fromEnv("approval") && approval.value !== v("approval")) patch.approval = approval.value;
+            if (!termsOff) {
+              const url = termsUrl.value.trim(), version = termsVersion.value.trim();
+              if (!!url !== !!version) { errors.terms.textContent = M.t("reg.terms.both"); return { bad: url ? termsVersion : termsUrl }; }
+              if (url && !M.dom.safeUrl(url)) { errors.terms.textContent = M.t("reg.terms.https"); return { bad: termsUrl }; }
+              if (/\s/.test(version)) { errors.terms.textContent = M.t("reg.terms.no_spaces"); return { bad: termsVersion }; }
+              const now = url ? { url, version } : null;
+              if (JSON.stringify(now) !== JSON.stringify(terms || null)) patch.terms = now;
+            }
+            if (!fromEnv("max_new_accounts_per_hour")) {
+              const n = Number(max.value);
+              if (!Number.isInteger(n) || n < 1) { errors.max.textContent = M.t("reg.max.invalid"); return { bad: max }; }
+              if (n !== v("max_new_accounts_per_hour")) patch.max_new_accounts_per_hour = n;
+            }
+            return { patch };
+          },
+          // Each refusal at its field; the status line says them all as well.
+          refused: (err) => {
             const fields = M.dom.invalidFields(err);
             if (fields) {
               if (fields.mode) errors.mode.textContent = reason(fields.mode);
@@ -193,9 +187,11 @@ window.Maity = window.Maity || {};
               if (fields.terms) errors.terms.textContent = reason(fields.terms);
               if (fields.max_new_accounts_per_hour) errors.max.textContent = reason(fields.max_new_accounts_per_hour);
             }
-            formStatus.fail(M.t("reg.not_saved"), said(err));
-          }
-        },
+            return false;
+          },
+          shown: said,
+          saved: (answer) => { current = answer; loaded = {}; draw(M.t("settings.saved")); },
+        }),
       },
       h("label", { for: id("mode") }, M.t("reg.field.mode"), source("mode")), mode, errors.mode,
       h("label", { for: id("domains") }, M.t("reg.field.domains"), source("domains")), domains,

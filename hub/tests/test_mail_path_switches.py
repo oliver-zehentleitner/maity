@@ -1,17 +1,26 @@
 """The account's two mail path switches, `email.sign_in_link` and `email.password_reset`
 (docs/api.md §18.4, §2.8.4): turning one off is free; turning one back on needs a session in
-good standing and the second factor within the last ten minutes, and the account records it."""
+good standing and the second factor within the last ten minutes, or for a human without a
+second factor the current password (for one with neither, a session at least 24 hours old),
+and the account records it."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Connection, Engine, select, update
 
+from maity_hub import clock
 from maity_hub import tables as t
-from maity_hub.notifications import mailer
-from tests import flow
+from maity_hub.auth import password_limits, second_factor
+from maity_hub.errors import ApiError
+from maity_hub.notifications import mailer, preferences
+from maity_hub.notifications.address import APPROVER_AGE
+from maity_hub.ratelimit import Attempt
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_address_step_up import given, person
 from tests.test_email_sign_in import setup
@@ -104,15 +113,83 @@ def test_turning_a_mail_path_back_on_needs_a_recent_factor_and_is_recorded(
     assert item["kind"] == "security"
 
 
-def test_a_human_without_a_second_factor_turns_a_mail_path_back_on_from_good_standing(
-    make_client: ClientFactory, migrated: Engine
+@pytest.mark.parametrize("key", PATHS)
+def test_a_human_without_a_second_factor_turns_a_mail_path_back_on_with_the_password(
+    make_client: ClientFactory, migrated: Engine, key: str
 ) -> None:
-    """Nobody is asked for a factor they do not have (§2.8.4); the record is still written."""
+    """Nobody is asked for a factor they do not have (§2.8.4); a human with a password gives
+    it in the same request instead, as for the address (§18.4). The record is still written."""
     human = plain(make_client, migrated)
-    assert switch(human, "password_reset", False).status_code == 200
-    assert switch(human, "password_reset", True).status_code == 200
-    assert stored(human, "password_reset") is True
-    assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
+    assert switch(human, key, False).status_code == 200  # off asks for nothing
+    missing = human.patch(S, {"email": {key: True, "daily_at": "06:30"}})
+    assert missing.status_code == 400, missing.text
+    assert missing.json()["error"]["code"] == "invalid"
+    assert missing.json()["error"]["details"]["fields"] == {"current_password": "required"}
+    wrong = human.patch(S, {"email": {key: True}, "current_password": "not it at all"})
+    assert wrong.status_code == 400, wrong.text
+    assert wrong.json()["error"]["details"]["fields"] == {"current_password": "mismatch"}
+    email = human.get(S).json()["email"]
+    assert email[key] is False and email["daily_at"] == "08:00"  # nothing else changed
+    assert recorded(migrated) == []
+    on = human.patch(S, {"email": {key: True}, "current_password": factory.PASSWORD})
+    assert on.status_code == 200, on.text
+    assert stored(human, key) is True
+    assert [r.data["path"] for r in recorded(migrated)] == [key]
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_a_human_with_a_second_factor_is_not_let_in_by_the_password_alone(
+    make_client: ClientFactory, migrated: Engine, moment: Clock, key: str  # noqa: F811
+) -> None:
+    """The password does not stand in for an owed factor; the factor alone turns it back on
+    (`test_turning_a_mail_path_back_on_needs_a_recent_factor_and_is_recorded`)."""
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, key, False).status_code == 200
+    refused = human.patch(S, {"email": {key: True}, "current_password": factory.PASSWORD})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    assert stored(human, key) is False
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_a_human_without_a_second_factor_turns_a_mail_path_off_without_the_password(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    off = switch(human, key, False)
+    assert off.status_code == 200, off.text
+    assert off.json()["email"][key] is False
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_the_proof_is_chosen_once_per_request(
+    make_client: ClientFactory,
+    migrated: Engine,
+    moment: Clock,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    """Whether the human is asked for a factor is read once: a request that was told the
+    factor applies needs it fresh, even when a later reading would say it no longer does."""
+    human, _ = person(make_client, migrated, moment)  # enrolled, the factor long ago
+    assert switch(human, key, False).status_code == 200
+    readings: list[bool] = []
+
+    def asks_once(*_args: Any, **_kwargs: Any) -> bool:
+        readings.append(not readings)
+        return readings[-1]  # True the first time, False after
+
+    real = second_factor.asks
+    monkeypatch.setattr(second_factor, "asks", asks_once)
+    refused = switch(human, key, True)
+    monkeypatch.setattr(second_factor, "asks", real)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["reason"] == "step_up_required"
+    assert readings == [True]
+    assert stored(human, key) is False
+    assert recorded(migrated) == []
 
 
 def test_both_mail_paths_turned_back_on_in_one_call_are_recorded_each(
@@ -121,7 +198,13 @@ def test_both_mail_paths_turned_back_on_in_one_call_are_recorded_each(
     human = plain(make_client, migrated)
     off = human.patch(S, {"email": {"sign_in_link": False, "password_reset": False}})
     assert off.status_code == 200, off.text
-    on = human.patch(S, {"email": {"sign_in_link": True, "password_reset": True}})
+    on = human.patch(
+        S,
+        {
+            "email": {"sign_in_link": True, "password_reset": True},
+            "current_password": factory.PASSWORD,
+        },
+    )
     assert on.status_code == 200, on.text
     assert sorted(r.data["path"] for r in recorded(migrated)) == ["password_reset", "sign_in_link"]
 
@@ -162,7 +245,8 @@ def test_turning_a_mail_path_back_on_queues_no_mail_of_its_own(
     assert switch(ada, "password_reset", False).status_code == 200
     mailer.run(migrated, hub.mail, None, PUBLIC)  # what the sign-in itself may mail goes first
     before = len(outbox_rows(migrated))
-    assert switch(ada, "password_reset", True).status_code == 200
+    on = ada.patch(S, {"email": {"password_reset": True}, "current_password": factory.PASSWORD})
+    assert on.status_code == 200, on.text
     assert [r.data["path"] for r in recorded(migrated)] == ["password_reset"]
     mailer.run(migrated, hub.mail, None, PUBLIC)
     assert len(outbox_rows(migrated)) == before
@@ -177,7 +261,8 @@ def test_the_account_export_carries_the_record_of_a_mail_path_turned_back_on(
 ) -> None:
     human = plain(make_client, migrated)
     assert switch(human, "sign_in_link", False).status_code == 200
-    assert switch(human, "sign_in_link", True).status_code == 200
+    on = human.patch(S, {"email": {"sign_in_link": True}, "current_password": factory.PASSWORD})
+    assert on.status_code == 200, on.text
     export = human.get("/me/export")
     assert export.status_code == 200, export.text
     [shown] = [r for r in export.json()["account_records"] if r["type"] == RECORD]
@@ -208,3 +293,85 @@ def test_a_refused_mail_path_changes_nothing_else_in_the_same_call(
     assert refused.status_code == 403, refused.text
     email = human.get(S).json()["email"]
     assert email["sign_in_link"] is False and email["daily_at"] == "08:00"
+
+
+# --- a human with neither a password nor a second factor ------------------------------
+# No account has no password yet (the accounts design adds them); the rule is there for when
+# one does, and is driven here directly, as `test_notification_address` drives the address's.
+
+
+def _without_password(conn: Connection, human: flow.Human) -> tuple[Any, Any]:
+    """The human as one with neither a password nor a second factor, and their session, in
+    good standing (signed in by password)."""
+    session = conn.execute(
+        select(t.human_session).where(t.human_session.c.human_id == human.id)
+    ).one()
+    bare = SimpleNamespace(
+        id=human.id, handle="maintainer", password_hash=None, account_status="active"
+    )
+    return bare, session
+
+
+def _patch(conn: Connection, bare: Any, session: Any, email: dict[str, Any]) -> int:
+    hub = mail_env()
+    return preferences.patch(
+        conn,
+        human=bare,
+        session=session,
+        body={"email": email},
+        signing_key=hub.mail.signing_key,
+        public_url="https://hub.example",
+        mail_ready=True,
+        password_attempt=lambda: Attempt(password_limits.ADDRESS_CHANGE, bare.id),
+        step_up=lambda: None,
+        keeps_factor=lambda: None,
+        step_up_if_asked=lambda: False,
+    )
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_without_password_or_factor_a_session_under_24_hours_is_refused(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    """The age the approval of a held address change needs (§18.4): refused, not held."""
+    human = plain(make_client, migrated)
+    with migrated.begin() as conn:
+        bare, session = _without_password(conn, human)
+        assert _patch(conn, bare, session, {key: False}) == 200
+        young = session.created_at + APPROVER_AGE - timedelta(seconds=1)
+        clock.set_source(lambda: young)
+        with pytest.raises(ApiError) as refused:
+            _patch(conn, bare, session, {key: True, "daily_at": "06:30"})
+        assert (refused.value.status, refused.value.code) == (403, "forbidden")
+        assert refused.value.details == {"reason": "session_too_new"}
+        email = preferences.view(conn, human.id, True)["email"]
+        assert email[key] is False and email["daily_at"] == "08:00"
+        assert "address_change" not in email  # nothing is held
+    assert recorded(migrated) == []
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_without_password_or_factor_a_session_of_24_hours_turns_it_back_on(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    with migrated.begin() as conn:
+        bare, session = _without_password(conn, human)
+        assert _patch(conn, bare, session, {key: False}) == 200
+        old = session.created_at + APPROVER_AGE
+        clock.set_source(lambda: old)
+        assert _patch(conn, bare, session, {key: True}) == 200
+        assert preferences.view(conn, human.id, True)["email"][key] is True
+    assert [r.data["path"] for r in recorded(migrated)] == [key]
+
+
+@pytest.mark.parametrize("key", PATHS)
+def test_without_password_or_factor_a_young_session_turns_it_off(
+    make_client: ClientFactory, migrated: Engine, key: str
+) -> None:
+    human = plain(make_client, migrated)
+    with migrated.begin() as conn:
+        bare, session = _without_password(conn, human)
+        assert _patch(conn, bare, session, {key: False}) == 200
+        assert preferences.view(conn, human.id, True)["email"][key] is False
+    assert recorded(migrated) == []

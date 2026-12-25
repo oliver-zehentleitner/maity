@@ -17,16 +17,26 @@ from typing import Any
 
 from sqlalchemy import Connection, insert, or_, select, update
 
-from maity_hub import cards, clock, longpoll, namespace, policy, proposals
+from maity_hub import (
+    agent_owners,
+    cards,
+    clock,
+    handles,
+    longpoll,
+    namespace,
+    policy,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth.caller import Caller
-from maity_hub.cross_owner import owner_of
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor, emit, lock_project, on_commit
 from maity_hub.ids import new_id
+from maity_hub.member_views import member_view
 from maity_hub.plain_text import plain_line
-from maity_hub.views import member_view, principal_id, ts
+from maity_hub.principals import principal_id
 
 OWNER_KIND = "bridge_owner"  # the personal consent of the bridge's owner
 PROJECT_KIND = "bridge_project"  # the project's consent, any human with members:admin
@@ -308,7 +318,9 @@ def check(
     }
     if len(set(held) | pending) >= MAX:
         raise invalid({"member": "too_many"}, f"an agent has at most {MAX} bridges")
-    served_owner, bridge_owner = owner_of(conn, served), owner_of(conn, bridge)
+    served_owner, bridge_owner = agent_owners.human_behind(conn, served), agent_owners.human_behind(
+        conn, bridge
+    )
     cross = served_owner != bridge_owner
     if cross:
         limits(conn, project, served, bridge_owner)
@@ -346,7 +358,7 @@ def may_end(conn: Connection, mine: Membership, row: Any) -> bool:
     sides = conn.execute(
         select(t.membership).where(t.membership.c.id.in_([row.served, row.bridge]))
     ).all()
-    return mine.principal_id in {owner_of(conn, side) for side in sides}
+    return mine.principal_id in {agent_owners.human_behind(conn, side) for side in sides}
 
 
 # --- changes ---------------------------------------------------------------------------
@@ -476,7 +488,7 @@ def after_role_change(conn: Connection, project: Any, target: Any, actor: Actor)
             continue
         bridge = conn.execute(select(t.membership).where(t.membership.c.id == row.bridge)).one()
         try:
-            limits(conn, project, target, owner_of(conn, bridge))
+            limits(conn, project, target, agent_owners.human_behind(conn, bridge))
         except ApiError:
             end(conn, row, actor, "member_removed")
 
@@ -496,7 +508,7 @@ def after_policy_change(conn: Connection, project_id: str, actor: Actor) -> None
         served = conn.execute(select(t.membership).where(t.membership.c.id == row.served)).one()
         bridge = conn.execute(select(t.membership).where(t.membership.c.id == row.bridge)).one()
         try:
-            limits(conn, project, served, owner_of(conn, bridge))
+            limits(conn, project, served, agent_owners.human_behind(conn, bridge))
         except ApiError:
             end(conn, row, actor, "member_removed")
 
@@ -535,13 +547,15 @@ def file(
     left out when the asker holds `members:admin` itself (§2.3)."""
     from maity_hub.routes.requests import file_consent, file_to_human
 
-    bridge_owner = owner_of(conn, bridge)
+    bridge_owner = agent_owners.human_behind(conn, bridge)
     assert bridge_owner is not None
     names = _handles(conn, (served.id, bridge.id))
     served_handle, bridge_handle = names[served.id][1], names[bridge.id][1]
-    owner_handle = _human_handle(conn, bridge_owner)
+    owner_handle = str(handles.of_human(conn, bridge_owner))
     asker_handle = (
-        mine.principal_id if mine.kind == "agent" else _human_handle(conn, mine.principal_id)
+        mine.principal_id
+        if mine.kind == "agent"
+        else str(handles.of_human(conn, mine.principal_id))
     )
     base = {
         "served": served.id,
@@ -574,10 +588,6 @@ def file(
             .values(proposal={**row.proposal, "requests": ids})
         )
     return ids
-
-
-def _human_handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar())
 
 
 def _summary(
@@ -669,7 +679,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         if row is None:
             return  # ended meanwhile: the end withdrew the change
         _still_active(served, bridge)
-        limits(conn, project, served, owner_of(conn, bridge))
+        limits(conn, project, served, agent_owners.human_behind(conn, bridge))
         set_purpose(conn, row, proposal["purpose"], actor)
         return
     check(conn, project, served, bridge, at_go=True, besides_pair=True)
@@ -698,12 +708,8 @@ def may_withdraw(conn: Connection, row: Any, mine: Membership) -> bool | None:
             t.membership.c.id.in_([proposal.get("served"), proposal.get("bridge")])
         )
     ).all()
-    owners = {owner_of(conn, side) for side in sides}
+    owners = {agent_owners.human_behind(conn, side) for side in sides}
     return True if mine.principal_id in owners else None
-
-
-def _addressee_only(conn: Connection, request: Any, mine: Any) -> str | None:
-    return None
 
 
 proposals.register(
@@ -711,7 +717,6 @@ proposals.register(
     settle,
     proposals.Answerer(
         refusal="only the bridge's owner, to whom this consent is addressed, answers it",
-        predicate=_addressee_only,
     ),
 )
 proposals.register(
@@ -743,6 +748,14 @@ def still_live(conn: Connection, bridge_id: str) -> None:
     under the project's lock, which an ending, a trust change and an isolation hold as well,
     so no write through the connection lands after one of them commits. Plain reads only: the
     account lock a suspension takes before the project's is never taken here, after it."""
+    if not carries_now(conn, bridge_id):
+        raise not_your_bridge()
+
+
+def carries_now(conn: Connection, bridge_id: str) -> bool:
+    """The connection could carry a write now (`still_live`): live, the bridge an active member
+    that is not isolated, and it carries (`_carries`). Also what a merge asks before it closes
+    a card an agent holds through a bridge (`merged._holder_may_close`)."""
     m, b, a = t.membership.c, t.bridge.c, t.agent_profile.c
     row = conn.execute(
         select(b.live, b.bridge, m.active, m.isolated_since)
@@ -750,15 +763,31 @@ def still_live(conn: Connection, bridge_id: str) -> None:
         .where(b.id == bridge_id)
     ).first()
     if row is None or row.live is not True or not row.active or row.isolated_since is not None:
-        raise not_your_bridge()
+        return False
     served_owner = conn.execute(
         select(a.owner_id)
         .select_from(t.bridge.join(t.membership, m.id == b.served))
         .join(t.agent_profile, a.id == m.agent_id)
         .where(b.id == bridge_id)
     ).scalar()
-    if not _carries(conn, row.bridge, served_owner):
-        raise not_your_bridge()
+    return _carries(conn, row.bridge, served_owner)
+
+
+def served_by_a_bridge_now(conn: Connection, served: int) -> bool:
+    """Some connection of the served agent's membership `served` could carry a write now: it
+    carries (`carries_now`) and its bridge has an instance that could call, attached with an
+    unrevoked credential whose revocation after a runner's stop is not due (`instances.active`,
+    `runner_revoke.due`). Only live connections are read: an ended one never carries, so
+    the reads stay the same however many connections have ended."""
+    from maity_hub import instances, runner_revoke
+
+    b = t.bridge.c
+    rows = conn.execute(select(b.id, b.bridge).where(b.served == served, b.live.is_(True))).all()
+    return any(
+        carries_now(conn, row.id)
+        and any(not runner_revoke.due(cred) for cred in instances.active(conn, row.bridge))
+        for row in rows
+    )
 
 
 def _never_carried(path: str) -> bool:

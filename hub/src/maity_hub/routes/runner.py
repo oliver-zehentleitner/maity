@@ -17,7 +17,14 @@ from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import (
+    Field,
+    StringConstraints,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy import Connection, insert, select, update
 from starlette.concurrency import run_in_threadpool
 
@@ -35,17 +42,20 @@ from maity_hub import (
     longpoll,
     namespace,
     outsiders,
+    owner_instances,
     wakeups,
 )
 from maity_hub import placements as pl
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.codes import digest, new_code, new_token, normalise_code
+from maity_hub.config import Settings
 from maity_hub.db import retrying
 from maity_hub.deps import RunnerCaller, engine_of, settings_of, wait_of
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import ApiError, hub_revoked_reason, invalid, not_found
+from maity_hub.event_views import event_views
 from maity_hub.ids import new_id
-from maity_hub.models import Effort, Strict
+from maity_hub.models import Effort, Strict, Timestamp
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
 from maity_hub.routes.joins import admission_holds, join_link, outside_origin
 from maity_hub.runners import (
@@ -56,7 +66,6 @@ from maity_hub.runners import (
     repository_for,
 )
 from maity_hub.scopes import OUTSIDE
-from maity_hub.views import event_views
 
 router = APIRouter()
 
@@ -94,7 +103,8 @@ class Target(Strict):
     max_agents: int = Field(ge=0, le=10_000)
     running: int = Field(ge=0, le=10_000)
     reachable: bool
-    unreachable_since: AwareDatetime | None = None
+    # Stored and served as the runner sent it, as every capability is (§15.3).
+    unreachable_since: Timestamp | None = None
     isolation: Isolation
 
 
@@ -153,8 +163,8 @@ class Tool(Strict):
     latest: Text | None = None
     state: ToolState
     reason: ToolReason | None = None
-    checked_at: AwareDatetime | None = None
-    updated_at: AwareDatetime | None = None
+    checked_at: Timestamp | None = None
+    updated_at: Timestamp | None = None
     sessions_on_older: int = Field(ge=0, le=10_000)
     # The request's `requested_at` exactly as the runner read it: a string, never parsed,
     # so no clock of the runner's is compared with the hub's.
@@ -258,8 +268,11 @@ def _settle_requests(conn: Connection, runner_id: str, capabilities: Capabilitie
         )
 
 
-def _projects(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
-    """The projects a runner reads: attached, or with an active placement of it (§15.8)."""
+def _projects(
+    conn: Connection, runner_id: str, forge_hosts: tuple[tuple[str, str], ...]
+) -> list[dict[str, Any]]:
+    """The projects a runner reads: attached, or with an active placement of it (§15.8), each
+    with the kind the operator's read list gives its repository (`pl.runner_forge_kind`)."""
     ids = pl.reading_projects(conn, runner_id)
     owner_id = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
     rows = conn.execute(
@@ -276,25 +289,31 @@ def _projects(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
         .where(t.project.c.id.in_(ids))
         .order_by(t.project.c.slug)
     ).all()
-    return [
-        {
-            "slug": r.slug,
-            "full_name": f"{r.handle}/{r.slug}",
-            "name": r.name,
-            # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
-            "repository": repository_for(conn, r, owner_id),
-        }
-        for r in rows
-    ]
+    found = []
+    for r in rows:
+        # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
+        repository = repository_for(conn, r, owner_id)
+        found.append(
+            {
+                "slug": r.slug,
+                "full_name": f"{r.handle}/{r.slug}",
+                "name": r.name,
+                "repository": repository,
+                "forge_kind": pl.runner_forge_kind(repository, forge_hosts),
+            }
+        )
+    return found
 
 
 def _refuse_revoked(conn: Connection, caller: Caller) -> None:
     """The long-poll outlives the call that authenticated it: a revocation in the
     meantime ends it on its next pass (§15.3)."""
     revoked = conn.execute(
-        select(t.runner_credential.c.revoked_at, t.runner_credential.c.revoked_reason).where(
-            t.runner_credential.c.id == caller.credential_id
-        )
+        select(
+            t.runner_credential.c.revoked_at,
+            t.runner_credential.c.revoked_by,
+            t.runner_credential.c.revoked_reason,
+        ).where(t.runner_credential.c.id == caller.credential_id)
     ).one()
     if revoked.revoked_at is not None:
         raise ApiError(
@@ -302,6 +321,7 @@ def _refuse_revoked(conn: Connection, caller: Caller) -> None:
             "credential_revoked",
             "this credential was revoked",
             {"reason": revoked.revoked_reason},
+            log_reason=hub_revoked_reason(revoked.revoked_by, revoked.revoked_reason),
         )
 
 
@@ -311,7 +331,9 @@ def hello(body: Hello, request: Request, caller: RunnerCaller) -> JSONResponse:
     `resume` (§15.8)."""
     runner_id = caller.runner_id
     assert runner_id is not None
-    skill = ktw_skill.for_runner(settings_of(request))
+    settings = settings_of(request)
+    skill = ktw_skill.for_runner(settings)
+    hosts = settings.forge_hosts
 
     def run() -> dict[str, Any]:
         with events.transaction(engine_of(request)) as conn:
@@ -359,8 +381,10 @@ def hello(body: Hello, request: Request, caller: RunnerCaller) -> JSONResponse:
             packet = {
                 "server_time": clock.rfc3339(now),
                 "runner": {"id": runner_id, "name": name, "session_id": session_id},
-                "projects": _projects(conn, runner_id),
-                "placements": [pl.for_runner(conn, p, skill, sessions) for p in rows],
+                "projects": _projects(conn, runner_id, hosts),
+                "placements": [
+                    pl.for_runner(conn, p, skill, sessions, forge_hosts=hosts) for p in rows
+                ],
                 "cursor": events.highest_for_runner(
                     conn, event_project_ids(conn, runner_id), runner_id
                 ),
@@ -495,6 +519,13 @@ class Quota(Strict):
         return self
 
 
+class NudgeOutcome(Strict):
+    """What came of the placement's latest nudge (§15.7, §15.14)."""
+
+    id: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[\x21-\x7e]+$")]
+    outcome: Literal["woken", "resumed", "left_running"]
+
+
 class Status(Strict):
     seq: int = Field(ge=1, le=2**31 - 1)
     observed_generation: int = Field(ge=0, le=2**31 - 1)
@@ -505,18 +536,33 @@ class Status(Strict):
     restarts: int = Field(ge=0, le=2**31 - 1)
     # Fresh sessions of the generation (§15.7); a runner from before it sends none.
     sessions: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    retry_at: AwareDatetime | None = None
+    retry_at: Timestamp | None = None
     crash_count: int | None = Field(default=None, ge=0, le=2**31 - 1)
     crash_window_seconds: int | None = Field(default=None, ge=0, le=2**31 - 1)
-    deadline_at: AwareDatetime | None = None
+    deadline_at: Timestamp | None = None
     target: Name
-    since: AwareDatetime
+    # Required: `null` is `datetime_type`, as for a field without `null`.
+    since: Timestamp
     session_hint: Text | None = None
     # With `capacity` only; a runner from before it sends none (§15.7).
     quota: Quota | None = None
     # What the runner's watch found (§15.7), checked by `pl.check_finding` so that a refusal
     # names the contract's codes; a runner from before it sends none.
     finding: Any = None
+    # Placement health (§15.7, §15.14); a runner from before it sends none of them.
+    last_activity_at: Timestamp | None = None
+    run: Literal["open", "waiting"] | None = None
+    nudge: NudgeOutcome | None = None
+
+    @field_validator("run", "nudge", mode="before")
+    @classmethod
+    def _value_or_absent(cls, value: Any, info: ValidationInfo) -> Any:
+        """`run` and `nudge` are one of their values or absent, never `null` (§15.7); the
+        refusal is the one a field without `null` gets."""
+        if value is None:
+            kind = "literal_error" if info.field_name == "run" else "model_type"
+            raise PydanticCustomError(kind, "absent or one of its values, not null")
+        return value
 
 
 def _check_codes(body: Status) -> None:
@@ -531,6 +577,8 @@ def _check_codes(body: Status) -> None:
         errors["reason"] = "not_with_state"
     if body.quota is not None and body.reason != "capacity":
         errors["quota"] = "only_with_capacity"
+    if body.run is not None and body.state != "running":
+        errors["run"] = "only_with_running"  # a report not `running` carries no run (§15.7)
     if body.reason == "join_failed" and body.detail is not None:
         # Any hub error code (§15.7), also one that names a detail of another reason.
         if not pl.JOIN_DETAIL_CODE.fullmatch(body.detail):
@@ -568,10 +616,11 @@ def _own_placement(conn: Connection, runner_id: str, placement_id: str) -> Any:
     return found
 
 
-def _runner_answer(conn: Connection, placement: Any, skill: dict[str, str]) -> dict[str, Any]:
+def _runner_answer(conn: Connection, placement: Any, settings: Settings) -> dict[str, Any]:
     """The runner gets its own finding back with its log lines (§15.7)."""
+    skill = ktw_skill.for_runner(settings)
     return {
-        **pl.for_runner(conn, placement, skill),
+        **pl.for_runner(conn, placement, skill, forge_hosts=settings.forge_hosts),
         "active": placement.active is True,
         "reported": pl.shown_report(placement.reported, logs=True),
     }
@@ -583,14 +632,16 @@ def runner_placements(request: Request, caller: RunnerCaller, closed: bool = Fal
     has not reported removed, wherever they are (§15.5, §15.8)."""
     runner_id = caller.runner_id
     assert runner_id is not None
-    skill = ktw_skill.for_runner(settings_of(request))
+    settings = settings_of(request)
+    skill = ktw_skill.for_runner(settings)
+    hosts = settings.forge_hosts
     with engine_of(request).begin() as conn:
         if closed:
             rows = pl.runner_reads_closed(conn, runner_id)
             sessions = pl.runner_sessions(conn, rows)
             items = [
                 {
-                    **pl.for_runner(conn, p, skill, sessions),
+                    **pl.for_runner(conn, p, skill, sessions, forge_hosts=hosts),
                     "active": False,
                     "closed_reason": p.closed_reason,
                 }
@@ -599,7 +650,7 @@ def runner_placements(request: Request, caller: RunnerCaller, closed: bool = Fal
         else:
             rows = pl.runner_reads(conn, runner_id)
             sessions = pl.runner_sessions(conn, rows)
-            items = [pl.for_runner(conn, p, skill, sessions) for p in rows]
+            items = [pl.for_runner(conn, p, skill, sessions, forge_hosts=hosts) for p in rows]
         return JSONResponse({"items": items, "next_cursor": None})
 
 
@@ -616,12 +667,15 @@ def report_status(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
-        try:
-            after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
-        except pl.Refusal as refusal:
-            raise ApiError(refusal.status, refusal.code, refusal.message, refusal.details) from None
-        skill = ktw_skill.for_runner(settings_of(request))
-        return JSONResponse(_runner_answer(conn, after, skill))
+        if (
+            body.run is not None
+            and placement.mode != "supervised"
+            and body.observed_generation == placement.generation
+        ):
+            # Supervised only (§15.7); a report of an older generation may predate a mode change.
+            raise invalid({"run": "only_supervised"})
+        after = pl.report(conn, placement, body.model_dump(), caller.runner_actor())
+        return JSONResponse(_runner_answer(conn, after, settings_of(request)))
 
 
 class WorkspaceReport(Strict):
@@ -630,8 +684,8 @@ class WorkspaceReport(Strict):
     reason: str | None = None
     unsaved: int | None = Field(default=None, ge=0, le=2**31 - 1)
     size_bytes: int | None = Field(default=None, ge=0, le=2**63 - 1)
-    removes_at: AwareDatetime | None = None
-    remove_requested_at: AwareDatetime | None = None
+    removes_at: Timestamp | None = None
+    remove_requested_at: Timestamp | None = None
 
 
 def _check_workspace(body: WorkspaceReport) -> None:
@@ -668,13 +722,10 @@ def report_workspace(
         placement = _own_placement(conn, runner_id, placement_id)
         events.lock_project(conn, placement.project_id)
         placement = pl.row(conn, placement.id)  # as it is under the lock
-        try:
-            after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
-        except pl.Refusal as refusal:
-            raise ApiError(refusal.status, refusal.code, refusal.message, refusal.details) from None
+        after = pl.workspace_report(conn, placement, body.model_dump(), caller.runner_actor())
         return JSONResponse(
             {
-                **_runner_answer(conn, after, ktw_skill.for_runner(settings_of(request))),
+                **_runner_answer(conn, after, settings_of(request)),
                 "workspace_outcome": pl.workspace_outcome(after),
             }
         )
@@ -734,16 +785,12 @@ def pick_up(
         if len(earlier) >= PICKUPS_PER_GENERATION:
             raise ApiError(409, "pickup_used", "this generation's pickups are used up")
         now = clock.now()
-        conn.execute(  # never more than one live code per placement
-            update(t.join_link)
-            .where(
-                j.placement_id == placement.id,
-                j.used_at.is_(None),
-                j.revoked_at.is_(None),
-            )
-            .values(revoked_at=now)
-        )
+        # never more than one live code per placement
+        pl.revoke_unused_joins(conn, j.placement_id == placement.id, now=now)
         values, binds = _join_fields(conn, placement)  # the instance rules refuse here
+        # Then the owner's value (§15.9, §16.5): the placement is counted already, so a
+        # pickup adds nothing and is refused only above a value lowered since its creation.
+        owner_instances.refuse(conn, settings, pl.profile_owner(conn, placement), adding=0)
         token, code = new_token(), new_code()
         via = "join" if settings.join_url else "public"
         join_id = new_id("join")
@@ -786,6 +833,16 @@ def pick_up(
             },
             status_code=201,
         )
+
+
+# A placed profile's trust and role when its stored fields name none.
+NEW_PROFILE_DEFAULTS = {"trust": "member", "role": "coder"}
+
+
+def _standing(profile: dict[str, Any]) -> dict[str, str]:
+    """The trust and role a placement's stored profile gives, `NEW_PROFILE_DEFAULTS` for a
+    missing or empty one."""
+    return {key: profile.get(key) or default for key, default in NEW_PROFILE_DEFAULTS.items()}
 
 
 def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]:
@@ -860,11 +917,9 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
     if handles.holder(conn, placement.created_by, placement.new_handle) not in (None, "placement"):
         # the exchange would refuse it: no code that can never work
         raise _pickup_refused("handle_taken")
+    standing = _standing(profile)
     creator = SimpleNamespace(
-        project_id=placement.project_id,
-        created_by=placement.created_by,
-        trust=profile.get("trust") or "member",
-        role=profile.get("role") or "coder",
+        project_id=placement.project_id, created_by=placement.created_by, **standing
     )
     if not invitations.issuer_holds(conn, creator):
         # The profile is what its creator may give now, as an invitation's (§3.4): one
@@ -873,8 +928,7 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
     return {
         "new_agent_handle": placement.new_handle,
         "new_agent_display_name": profile.get("display_name") or placement.new_handle,
-        "trust": profile.get("trust") or "member",
-        "role": profile.get("role") or "coder",
+        **standing,
         "reports_to": profile.get("reports_to"),
         "areas": profile.get("areas") or [],
         "capabilities": profile.get("capabilities") or [],
@@ -894,8 +948,7 @@ def _admission_fields(
     member's is."""
     fields = {
         "agent_id": placement.agent_id,
-        "trust": profile.get("trust") or "member",
-        "role": profile.get("role") or "coder",
+        **_standing(profile),
         "reports_to": profile.get("reports_to"),
         "areas": profile.get("areas") or [],
         "capabilities": profile.get("capabilities") or [],

@@ -20,9 +20,9 @@ from maity_hub.deps import AnyCaller, engine_of, presence_caller, settings_of
 from maity_hub.errors import forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.mail import address as addresses
 from maity_hub.mail import settings as mail_settings
+from maity_hub.member_views import member_view
 from maity_hub.notifications import address, preferences, presence
 from maity_hub.ratelimit import Attempt
-from maity_hub.views import member_view
 
 router = APIRouter()
 
@@ -106,6 +106,7 @@ def patch_settings(
                 password_attempt=password_attempt,
                 step_up=lambda: second_factor.require_step_up(conn, hub, caller),  # §2.8.4
                 keeps_factor=lambda: second_factor.refuse_losing_the_address(conn, hub, human.id),
+                step_up_if_asked=lambda: second_factor.step_up_if_asked(conn, hub, caller),
             )
             if preferences.preferences(conn, human.id)["email"]["language"] != before:
                 _announce_language(conn, human.id)

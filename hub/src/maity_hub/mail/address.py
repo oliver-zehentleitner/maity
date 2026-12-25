@@ -14,11 +14,10 @@ import hmac
 import re
 from typing import Any
 
-from sqlalchemy import Engine, delete, insert, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import Engine, delete, select
 
+from maity_hub import db, secretbox
 from maity_hub import instance_settings as store
-from maity_hub import secretbox
 from maity_hub import tables as t
 
 MAX_ADDRESS = 254
@@ -143,15 +142,4 @@ def take_lock(conn: Any, table: Any, key: str) -> None:
     remove the row between the insert that found it and the lock (`forget_locks`); the
     lock then finds nothing under READ COMMITTED, so the pair runs once more, and a second
     empty read fails loudly rather than going on unlocked."""
-    for _attempt in range(2):
-        try:
-            with conn.begin_nested():
-                conn.execute(insert(table).values(digest=key))
-        except IntegrityError:
-            pass  # it exists; lock it below
-        found = conn.execute(
-            select(table.c.digest).where(table.c.digest == key).with_for_update()
-        ).first()
-        if found is not None:
-            return
-    raise RuntimeError(f"the lock row in {table.name} vanished twice")
+    db.ensure_row(conn, table, {"digest": key})

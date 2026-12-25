@@ -19,7 +19,20 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge, forge_access, github_app, namespace, probe, secretbox
+from maity_hub import (
+    clock,
+    errors,
+    events,
+    forge,
+    forge_access,
+    forge_links,
+    github_app,
+    ktw,
+    namespace,
+    probe,
+    secretbox,
+    wakeups,
+)
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import factory, flow
@@ -70,13 +83,13 @@ class FakeForge:
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     fg = FakeForge()
     monkeypatch.setattr(
-        forge.Forge, "_send", lambda self, path, query=None: fg.send(self, path, query)
+        forge.Forge, "_send", lambda self, path, query=None, **_: fg.send(self, path, query)
     )
     monkeypatch.setattr(github_app.GitHubApp, "installation_of", lambda _app, repo: fg.installation)
     monkeypatch.setattr(
         github_app.GitHubApp, "token", lambda _app, i, keep=True: fg.token(_app, i, keep)
     )
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)  # the tests read themselves
     return fg
@@ -231,6 +244,64 @@ def test_an_installation_of_another_human_is_never_tried(
     assert raised.value.reason == "private_without_grant"
 
 
+def test_refs_the_forge_does_not_have_keep_the_chosen_reader(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A ref that is not there is an answer: the choice stays, and no lookup of the App runs
+    again for it. Only the repository itself missing chooses again."""
+    _link(migrated, owner.id)
+    _confirm(owner)
+    lookups: list[str] = []
+
+    def installation_of(_app: Any, repo: str) -> int | None:
+        lookups.append(repo)
+        return fake.installation
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
+    real_send = fake.send
+    gone = [False]  # the repository itself is no longer there for the grant
+
+    def send(fg: forge.Forge, path: str, query: Any = None) -> Any:
+        if gone[0] or "/branches/nobody-" in path:
+            fake.sent.append((fg.token, path))
+            return None
+        return real_send(fg, path, query)
+
+    monkeypatch.setattr(forge.Forge, "_send", lambda self, path, query=None, **_: send(self, path))
+    base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
+    project_id = _project_id(migrated)
+    for n in range(20):
+        reader = base.for_project(project_id)
+        assert reader.via == "app"
+        assert reader.branch(REPO, f"nobody-{n}")["found"] is False
+    assert lookups == [REPO], "one choice for every ref that is not there"
+    assert fake.sent.count(("ghs_installation_7", f"/repos/{REPO}")) == 1  # asked once, kept
+    gone[0] = True
+    monkeypatch.setattr(forge, "_seen", {})  # the repository is asked about again
+    with pytest.raises(forge.ForgeUnavailableError):
+        base.for_project(project_id).branch(REPO, "nobody-gone")
+    base.for_project(project_id)
+    assert lookups == [REPO, REPO], "the repository itself missing chooses again"
+
+
+def test_a_reader_is_still_chosen_only_while_its_facts_stand(
+    owner: flow.Human, migrated: Engine, fake: FakeForge
+) -> None:
+    """`still_chosen` asks the database alone: the kept reader is the choice while nothing it
+    rests on changed; a new grant of the owner (here a token stored) makes it no longer so,
+    and nothing is asked of the forge for the answer."""
+    _link(migrated, owner.id)
+    _confirm(owner)
+    base = forge.Forge(OPERATOR, access=forge_access.ForgeAccess(migrated, APP, KEY, OWN))
+    project_id = _project_id(migrated)
+    reader = base.for_project(project_id)
+    sent = len(fake.sent)
+    assert base.still_chosen(project_id, reader) is True
+    _token(migrated, owner.id)
+    assert base.still_chosen(project_id, reader) is False
+    assert len(fake.sent) == sent and fake.mints == 1, "asked nothing of the forge"
+
+
 # --- a repository that turns private, a grant that goes away ------------------------------
 
 
@@ -242,7 +313,7 @@ def test_a_repository_that_turns_private_falls_back_and_is_no_longer_read(
     assert reader.via == "instance"
     assert reader.branch(REPO, "main")["found"] is True
     fake.private = True
-    forge._public.clear()  # the next check is due (10 minutes, or a refusal)
+    forge._seen.clear()  # the next check is due (10 minutes, or a refusal)
     reads_before = len(fake.sent)
     with pytest.raises(forge.NotCoveredError) as raised:
         _reader(migrated).branch(REPO, "main")
@@ -415,6 +486,38 @@ def test_a_suspended_link_on_a_user_account_is_retried_every_10_minutes(
     assert fake.mints == 1
     with migrated.connect() as conn:
         assert conn.execute(select(t.forge_link.c.status)).scalar_one() == "active"
+
+
+def test_a_read_that_brings_a_suspended_link_back_tells_every_process(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read's mint that succeeds on a suspended link sets it `active` again, a status change
+    as any other: a refused mint another hub process kept for the installation is dropped
+    there too (the notice, which PostgreSQL sends at commit, in the transaction that writes
+    the status; recorded here), so that process does not answer from it and set the link
+    back to `suspended`."""
+    assert settings.github_app is not None
+    key = (settings.github_app.app_id, 7)
+    notices: list[tuple[str, bool]] = []
+
+    def announce(conn: Any, what: str) -> None:
+        notices.append((what, events.in_transaction(conn)))
+
+    monkeypatch.setattr(wakeups, "announce_forget", announce)
+    _link(migrated, owner.id, status="suspended", checked=timedelta(minutes=10))
+    _confirm(owner)
+    notices.clear()
+    assert _reader(migrated).via == "app"
+    assert notices == [(f"refusal:{key[0]}:7", True)], "in the status write's transaction"
+    # The other process: a refusal it kept from before, then the notice reaches it.
+    github_app._refuse(key, github_app._generation(key), "suspended", 403)
+    for what, _ in notices:
+        wakeups.forgotten(what)
+    assert key not in github_app._refused
 
 
 def test_a_new_url_takes_the_grant_away_at_once(
@@ -637,3 +740,374 @@ def test_fully_local_reads_are_not_charged(
         assert _read(owner, card).status_code == 200
     assert len(contracts.sent) == sent
     assert owner.get("/projects/maintainer/maity/contract").status_code == 429  # a cold read
+
+
+# --- the App's own budget is spent (§11.4, `forge.request`) ------------------------------------
+#
+# A choice that is not kept looks the installation up with the App's JWT, which has a budget of
+# its own (`GitHubApp.source`). While that is spent the lookup raises a rate-limited
+# `ForgeUnavailableError`; the installation this process found for the repository last stands in
+# for it. The transport side, a held JWT budget holding no probe read of a bound reader, is
+# `test_forge_transport.py::test_a_spent_jwt_budget_holds_no_probe_read`.
+
+
+def _spent_lookup(fake: FakeForge, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    """`installation_of` answers as `fake` says until `state["spent"]`, then raises as the
+    transport does for a source whose budget is spent."""
+    state = {"spent": False}
+
+    def installation_of(_app: Any, repo: str) -> int | None:
+        if state["spent"]:
+            raise forge.ForgeUnavailableError("spent", rate_limited=True)
+        return fake.installation
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
+    return state
+
+
+def _access(engine: Engine) -> forge_access.ForgeAccess:
+    return forge_access.ForgeAccess(engine, APP, KEY, OWN)
+
+
+def _cold(access: forge_access.ForgeAccess, engine: Engine) -> forge.Forge:
+    """The reader of a project whose choice is not kept."""
+    access._chosen.clear()
+    return forge.Forge(OPERATOR, access=access).for_project(_project_id(engine))
+
+
+def test_a_spent_app_budget_does_not_stop_a_known_installation(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"  # found, and remembered
+    state["spent"] = True
+    reader = _cold(access, migrated)  # a cold choice, the lookup refused
+    assert (reader.granted, reader.via) == ("app", "app")
+    assert reader.branch(REPO, "main")["found"] is True
+    assert fake.sent[-1] == ("ghs_installation_7", f"/repos/{REPO}/branches/main")
+
+
+def test_a_spent_app_budget_with_no_installation_known_reads_without_a_token(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit: a process that never found the installation cannot name it while the App's
+    budget is spent. The choice is not kept; no token of the owner's or the operator's is
+    tried in its place, and the next read chooses again."""
+    state = _spent_lookup(fake, monkeypatch)
+    state["spent"] = True
+    _link(migrated, owner.id)
+    _token(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    reader = _cold(access, migrated)
+    assert (reader.token, reader.granted) == (None, None)
+    assert access._chosen == {}
+    state["spent"] = False
+    assert _cold(access, migrated).via == "app"
+
+
+def test_a_known_installation_stands_in_for_an_hour_at_most(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - forge_access.INSTALLATION_KEPT - 1, found)
+    assert _cold(access, migrated).token is None
+
+
+def test_a_stand_in_installation_is_checked_like_a_fresh_one(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link must name it, and its status counts: grant validation is the same."""
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+    state["spent"] = True
+    with migrated.begin() as conn:  # the link is for another installation now
+        conn.execute(update(t.forge_link).values(installation_id=8))
+    reader = _cold(access, migrated)
+    assert reader.granted is None and reader.via == "instance"
+    with migrated.begin() as conn:  # and removed
+        conn.execute(update(t.forge_link).values(installation_id=7, status="removed"))
+    reader = _cold(access, migrated)
+    assert reader.granted is None
+    assert reader.owner_reason == "installation_removed"
+
+
+def test_a_lookup_that_found_no_installation_forgets_the_known_one(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+    fake.installation = None  # the repository left the installation
+    assert _cold(access, migrated).granted is None
+    assert REPO not in access._installations
+    state["spent"] = True
+    assert _cold(access, migrated).token is None
+
+
+def test_only_a_spent_budget_lets_a_known_installation_stand_in(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forge that did not answer for any other reason is no budget: the old behaviour."""
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"
+
+    def down(_app: Any, repo: str) -> int | None:
+        raise forge.ForgeUnavailableError("the forge answered 502", 502)
+
+    monkeypatch.setattr(github_app.GitHubApp, "installation_of", down)
+    assert state["spent"] is False
+    assert _cold(access, migrated).token is None
+
+
+def _org_link(engine: Engine, human_id: str, *, checked: timedelta, ok: timedelta) -> str:
+    """A link on the forge organisation `acme`, last checked `checked` ago, its last
+    successful owner check `ok` ago."""
+    now = clock.now()
+    link_id = f"fgl-{human_id[-6:]}org"
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.forge_link).values(
+                id=link_id,
+                human_id=human_id,
+                forge="github",
+                installation_id=7,
+                account_id=9,
+                account_login="acme",
+                account_type="Organization",
+                repository_selection="all",
+                status="active",
+                linked_at=now - max(checked, ok),
+                checked_at=now - checked,
+                forge_user_id=42,
+                owner_ok_at=now - ok,
+            )
+        )
+    return link_id
+
+
+def _checked_at(engine: Engine) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(select(t.forge_link.c.checked_at)).scalar_one()
+
+
+def _hold_app_budget() -> None:
+    forge._budgets[APP.source] = forge._Budget(until=time.time() + 600)
+
+
+@pytest.fixture
+def refreshed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The owner checks that are due and run (`forge_links.refresh`); each finds the link
+    removed. One that is not due is the real one."""
+    ran: list[str] = []
+    real = forge_links.refresh
+
+    def refresh(engine: Engine, app: Any, link: Any) -> Any:
+        if not forge_links.due(link):
+            return real(engine, app, link)
+        ran.append(link.id)
+        return None
+
+    monkeypatch.setattr(forge_links, "refresh", refresh)
+    return ran
+
+
+def test_a_due_owner_check_is_not_claimed_while_the_app_budget_is_spent(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    refreshed: list[str],
+) -> None:
+    """The check starts with the App's own calls, which a spent budget refuses: claiming it
+    would burn the cadence of every replica for a check that cannot be made, and its "no
+    answer" must not send the choice on to the owner's token."""
+    _org_link(migrated, owner.id, checked=timedelta(minutes=30), ok=timedelta(minutes=30))
+    _token(migrated, owner.id)
+    _confirm(owner)
+    before = _checked_at(migrated)
+    _hold_app_budget()  # the lookup was answered meanwhile: the budget turned spent after it
+    access = _access(migrated)
+    reader = _cold(access, migrated)
+    assert (reader.token, reader.granted) == (None, None)
+    assert reader.owner_reason == errors.ORG_UNANSWERED
+    assert refreshed == [] and _checked_at(migrated) == before, "nothing was claimed"
+    assert OWNER_TOKEN not in [token for token, _ in fake.sent], "no other grant was tried"
+    assert access._chosen == {}, "kept for nothing"
+    forge._budgets.clear()  # the budget is back: the check is made, once
+    _cold(access, migrated)
+    assert refreshed == [f"fgl-{owner.id[-6:]}org"]
+
+
+def test_a_stand_in_installation_does_not_burn_the_cadence_of_a_due_owner_check(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+    refreshed: list[str],
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    link_id = _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _token(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    assert _cold(access, migrated).via == "app"  # found and remembered; the link serves
+    with migrated.begin() as conn:  # ten minutes later its check is due
+        conn.execute(
+            update(t.forge_link).values(
+                checked_at=clock.now() - timedelta(minutes=30),
+                owner_ok_at=clock.now() - timedelta(minutes=30),
+            )
+        )
+    before = _checked_at(migrated)
+    state["spent"] = True
+    _hold_app_budget()
+    reader = _cold(access, migrated)  # the installation stands in; the check cannot be made
+    assert (reader.token, reader.granted) == (None, None)
+    assert reader.owner_reason == errors.ORG_UNANSWERED
+    assert refreshed == [] and _checked_at(migrated) == before
+    assert OWNER_TOKEN not in [token for token, _ in fake.sent]
+    state["spent"] = False
+    forge._budgets.clear()
+    _cold(access, migrated)
+    assert refreshed == [link_id], "made when the budget is back"
+
+
+def test_a_fresh_owner_check_serves_while_the_app_budget_is_spent(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, refreshed: list[str]
+) -> None:
+    """Nothing is due: no check is made, so the spent budget is no reason to refuse it."""
+    _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    _hold_app_budget()
+    reader = _cold(_access(migrated), migrated)
+    assert (reader.granted, reader.via) == ("app", "app")
+    assert refreshed == []
+
+
+def test_a_stand_in_deadline_is_kept_by_the_reader_cache(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a stand-in installation chose is kept, and what it read answered, no longer than
+    it stands in: a personal link, which has no deadline of its own, included."""
+    state = _spent_lookup(fake, monkeypatch)
+    _link(migrated, owner.id)
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    fresh = access.reader(project_id, base)
+    assert fresh.via == "app" and fresh.serves_until is None
+    assert access._chosen[project_id][3] is None, "a fresh answer has no deadline but the cache's"
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    standing = access.reader(project_id, base)
+    assert standing.via == "app"
+    deadline = access._chosen[project_id][3]
+    assert deadline is not None and standing.serves_until == deadline
+    assert 25 <= (deadline - clock.now()).total_seconds() <= 35
+    assert access.reader(project_id, base) is standing  # kept while it stands in
+    real = clock.now
+    monkeypatch.setattr(clock, "now", lambda: real() + timedelta(seconds=40))
+    access._installations[REPO] = (when - forge_access.INSTALLATION_KEPT - 1, found)  # and aged
+    after = access.reader(project_id, base)
+    assert after is not standing and after.token is None, "not served from the cache past it"
+
+
+def test_a_stand_in_deadline_bounds_an_organisation_links_deadline_too(
+    owner: flow.Human, migrated: Engine, fake: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = _spent_lookup(fake, monkeypatch)
+    _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    own = access.reader(project_id, base).serves_until
+    assert own is not None  # its owner check's: 10 minutes from the last success
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    reader = access.reader(project_id, base)
+    assert reader.serves_until is not None and reader.serves_until < own
+    assert 25 <= (reader.serves_until - clock.now()).total_seconds() <= 35
+
+
+@pytest.mark.parametrize("link", ["personal", "organisation"])
+def test_a_fresh_read_that_crosses_the_stand_in_deadline_is_not_answered(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+    link: str,
+) -> None:
+    """What a stand-in installation chose is answered no longer than it stands in: a read that
+    starts before the deadline and ends after it is answered to its own call as unavailable,
+    with none of what it read, and kept for no other (a personal link has no callback to ask
+    whether it serves still, an organisation's does and says yes)."""
+    state = _spent_lookup(fake, monkeypatch)
+    if link == "personal":
+        _link(migrated, owner.id)
+    else:
+        _org_link(migrated, owner.id, checked=timedelta(minutes=1), ok=timedelta(minutes=1))
+    _confirm(owner)
+    access = _access(migrated)
+    project_id = _project_id(migrated)
+    base = forge.Forge(OPERATOR, access=access)
+    access.reader(project_id, base)  # the installation is found
+    access._chosen.clear()
+    state["spent"] = True
+    when, found = access._installations[REPO]
+    access._installations[REPO] = (when - (forge_access.INSTALLATION_KEPT - 30), found)
+    reader = access.reader(project_id, base)
+    assert reader.serves_until is not None
+    assert (reader.still_serves is None) == (link == "personal")
+    assert reader.still_serves is None or reader.still_serves()
+    summary = {
+        "status": dict.fromkeys((*ktw.STATUSES, "other"), 0),
+        "findings": {"errors": 0, "warnings": 0},
+        "entries": 0,
+        "attention": 0,
+    }
+    offset = [timedelta(0)]
+    real = clock.now
+    monkeypatch.setattr(clock, "now", lambda: real() + offset[0])
+    reads: list[int] = []
+
+    def walk(_reader: forge.Forge, repository: str, deadline: float | None = None) -> Any:
+        reads.append(1)
+        if len(reads) == 1:
+            offset[0] = timedelta(seconds=40)  # the stand-in ends while this read is made
+        member = ktw.Member(path=".", name="secret-plan", id="sid", read=ktw.Read(summary, [], 0))
+        return ktw.Family([member], False)
+
+    monkeypatch.setattr(ktw, "walk", walk)
+    cache = ktw.Cache(bind=False)
+    entry, fresh = cache.get(reader, project_id, URL, 0)
+    assert fresh and not entry.keep and entry.snapshot is not None
+    assert entry.snapshot.members == [] and entry.snapshot.error is not None
+    assert entry.snapshot.error["reason"] == "forge_unavailable"
+    assert cache.cached(project_id) is None and cache.last_good == {}
+    offset[0] = timedelta(0)  # a read that ends before the deadline is answered and kept
+    entry, fresh = cache.get(reader, project_id, URL, 0)
+    assert fresh and entry.keep and [m.name for m in entry.snapshot.members] == ["secret-plan"]  # type: ignore[union-attr]
+    assert cache.cached(project_id) is not None and len(reads) == 2

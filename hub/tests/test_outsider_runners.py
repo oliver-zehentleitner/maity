@@ -204,10 +204,18 @@ def test_a_repository_not_found_public_refuses_the_placement_and_is_withheld(
     refused = _place(world, agent_id)
     assert _error(refused) == (403, "forbidden", {"reason": "repository_not_public"})
     [project] = hello(world.client, world.runner).json()["projects"]
-    assert project["repository"] is None
+    assert project["repository"] is None and project["forge_kind"] is None
     _set_project(world.engine, repository_public=True)
     [project] = hello(world.client, world.runner).json()["projects"]
     assert project["repository"] == REPOSITORY
+    # The kind of a listed host is withheld with the URL: it would name the host (card 2b).
+    gitlab = "https://gitlab.com/team/app"
+    _set_project(world.engine, repository_url=gitlab)
+    [project] = hello(world.client, world.runner).json()["projects"]
+    assert (project["repository"], project["forge_kind"]) == (gitlab, "gitlab")
+    _set_project(world.engine, repository_public=False)
+    [project] = hello(world.client, world.runner).json()["projects"]
+    assert (project["repository"], project["forge_kind"]) == (None, None)
 
 
 def test_an_outsider_places_only_their_own_profile_by_id(

@@ -2,9 +2,9 @@
 who hears of it.
 
 An invitation is for one person, one project, one trust and one role; it is used once and it
-expires. Whether it still admits — open, its project not closed, its issuer still
-holding the authority it needs — is one predicate, used by the page, by accepting and by
-registration (§2.7.1), so the three never disagree.
+expires. Whether it still admits — open, its project not closed, no role `proxy` (an
+agent's alone, §2.3), its issuer still holding the authority it needs — is one predicate,
+used by the page, by accepting and by registration (§2.7.1), so the three never disagree.
 
 An invitation by handle is bound to one account at issue and has no link: the hub files a
 personal `consent` request to that person (§7), the `invitation` proposal kind, and their `go`
@@ -19,23 +19,22 @@ from __future__ import annotations
 
 import logging
 import math
-import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, Engine, and_, insert, select, update
 
-from maity_hub import clock, maintenance, proposals, worker_runs
+from maity_hub import clock, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.auth import sessions
-from maity_hub.auth.caller import account_status_of
-from maity_hub.errors import ApiError, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, invalid, not_found, rate_limited, require_open
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.plain_text import plain_line
 from maity_hub.policy import CLOSED_STATES
+from maity_hub.principals import handles_of
 from maity_hub.ratelimit import Limiter
-from maity_hub.scopes import has_scope, joined_expert_fields
+from maity_hub.scopes import PROXY_IS_FOR_AGENTS, has_scope, joined_expert_fields
 
 log = logging.getLogger(__name__)
 
@@ -123,8 +122,6 @@ def view(
 
 def handles_now(conn: Connection, rows: Sequence[Any]) -> dict[str, str]:
     """Per invitation by handle, the bound account's current handle: a rename shows."""
-    from maity_hub.views import handles_of
-
     current = handles_of(conn, (row.invitee_id for row in rows))
     return {row.id: current[row.invitee_id] for row in rows if row.invitee_id in current}
 
@@ -153,10 +150,28 @@ def issuer_holds(conn: Connection, row: Any) -> bool:
     return issuer is not None and may_issue(row.trust, row.role, issuer.trust, issuer.role_base)
 
 
+def proxy_refusal(row: Any) -> ApiError | None:
+    """An invitation that names the role `proxy`, issued before a proxy was an agent only
+    (§2.3, the maintainer's decision of 2026-12-22), admits nobody: its accept is `forbidden`
+    with `proxy_is_for_agents`. None for any other."""
+    if row.role != "proxy":
+        return None
+    return ApiError(
+        403,
+        "forbidden",
+        "the role proxy is for agents only: ask the inviter for an invitation with another role",
+        {"reason": PROXY_IS_FOR_AGENTS},
+    )
+
+
 def admits(conn: Connection, row: Any, project: Any, now: datetime | None = None) -> bool:
-    """§3.4's predicate: open, its project not closed, its issuer with authority."""
+    """§3.4's predicate: open, its project not closed, its issuer with authority, and no
+    role `proxy` (`proxy_refusal`)."""
     return (
-        state(row, now) == "open" and project.state not in CLOSED_STATES and issuer_holds(conn, row)
+        state(row, now) == "open"
+        and project.state not in CLOSED_STATES
+        and row.role != "proxy"
+        and issuer_holds(conn, row)
     )
 
 
@@ -189,7 +204,7 @@ def admits_address(conn: Connection, normalized: str, *, lock: bool = False) -> 
         state = conn.execute(
             select(t.project.c.state).where(t.project.c.id == row.project_id)
         ).scalar()
-        if state not in CLOSED_STATES and issuer_holds(conn, row):
+        if state not in CLOSED_STATES and row.role != "proxy" and issuer_holds(conn, row):
             return True
     return False
 
@@ -297,7 +312,7 @@ def admit(
     (§3.4). Their other open invitations by handle to this project end with it. Returns the
     new member's view."""
     from maity_hub import project_roles, restricted, start_tabs
-    from maity_hub.views import member_view
+    from maity_hub.member_views import member_view
 
     now = clock.now()
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
@@ -341,6 +356,11 @@ def admit(
     restricted.entered(
         conn, row.project_id, in_set_before, "joined", restricted.person(conn, membership_id), actor
     )
+    # An invitation with trust admin or owner is told to the project's other owners, never to
+    # the inviter or the person who accepted it (§18.1).
+    from maity_hub.notifications import security_events
+
+    security_events.trust_raised(conn, row.project_id, new, None, [row.created_by])
     return found
 
 
@@ -536,23 +556,10 @@ def standing_refusal(conn: Connection, caller: Any) -> ApiError | None:
     token and by a `go` on the request of one by handle alike, and so is an organisation's
     (§6.26, `org_invitations.settle`); the refusal, or None. A caller
     without a session (none answers here today) is refused as well."""
-    session_hash = getattr(caller, "human_session", None)
-    session = (
-        None
-        if session_hash is None
-        else conn.execute(
-            select(t.human_session).where(t.human_session.c.id_hash == session_hash)
-        ).first()
-    )
-    if session is not None and sessions.good_standing(
-        session, account_status=account_status_of(conn, caller)
-    ):
+    if sessions.caller_in_good_standing(conn, caller):
         return None
-    return ApiError(
-        403,
-        "forbidden",
-        "confirm this session's sign-in, or sign in with your password, to accept",
-        {"reason": "not_in_good_standing"},
+    return sessions.not_in_good_standing(
+        "confirm this session's sign-in, or sign in with your password, to accept"
     )
 
 
@@ -606,14 +613,16 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
             announce(conn, "invitation_declined", after, Actor(None, human_id=human_id))
         return
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-    if project.state in CLOSED_STATES:  # the request stays open with the invitation
-        raise ApiError(409, "project_closed", f"the project is {project.state}")
+    require_open(project.state)  # the request stays open with the invitation
     if member is not None:
         raise _stale(
             s.request.id,
             invalid({"request": "already_member"}, "you are a member already"),
             "already_member",
         )
+    refusal = proxy_refusal(row)
+    if refusal is not None:  # the withdrawal declines it: no go can ever accept it
+        raise _stale(s.request.id, refusal, PROXY_IS_FOR_AGENTS)
     if not holds:
         error = ApiError(
             403,
@@ -685,31 +694,16 @@ def sweep(engine: Engine) -> None:
         expire(conn)
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Withdraws the requests of expired invitations by handle, every minute (§3.4)."""
 
+    claim_name, thread_name, logger = "invitations", "maity-invitations", log
+    failed = "the sweep of expired invitations by handle failed"
+    skip_in_window = True
+
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
-        self.engine = engine
+        super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-invitations", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
-
-    def _run(self) -> None:
-        while not self._stop.wait(self.interval):
-            try:
-                if maintenance.running_now(self.engine):
-                    continue  # nobody can answer during a window; it decides after (§16.12)
-                with worker_runs.claim(self.engine, "invitations", self.interval) as held:
-                    if held is not None:
-                        sweep(self.engine)
-            except Exception:
-                log.exception("the sweep of expired invitations by handle failed")
+    def step(self, held: worker_runs.Claim) -> None:
+        sweep(self.engine)

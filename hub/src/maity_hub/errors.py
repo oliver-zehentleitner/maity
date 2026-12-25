@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -18,9 +19,20 @@ from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from maity_hub import clock
+from maity_hub.policy import CLOSED_STATES
+
 ERROR_HEADER = "Maity-Error"
 
 log = logging.getLogger(__name__)
+
+
+def hub_revoked_reason(revoked_by: str | None, reason: str | None) -> str | None:
+    """The reason of a credential's revocation as the log may show it: the stored one when
+    the hub revoked on its own (no `revoked_by`: a leak, a suspension, a runner's pickups),
+    None when a person did, whose reason is free text. Who revoked decides, never how the
+    reason is spelled (`auth.revocation.revoke`, `placements.undone_by_anyone`)."""
+    return reason if revoked_by is None else None
 
 
 class ApiError(Exception):
@@ -31,8 +43,14 @@ class ApiError(Exception):
         message: str,
         details: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
+        log_reason: str | None = None,
     ) -> None:
         super().__init__(message)
+        # The `reason` the request log and `stats_refused` may show for this refusal where
+        # the emitter vouches that the hub wrote it: never part of the answer (`middleware`
+        # reads it from the request's state). `credential_revoked` is the one code whose
+        # `details.reason` can be a person's text, and logs it only through this.
+        self.log_reason = log_reason
         self.status = status
         self.code = code
         self.message = message
@@ -91,8 +109,47 @@ def humans_only(message: str) -> ApiError:
     return ApiError(403, "forbidden", message, {"reason": "humans_only"})
 
 
+def agents_only(message: str) -> ApiError:
+    """A call only an agent makes, from a human (§1.3): its own public note (§6.3)."""
+    return ApiError(403, "forbidden", message, {"reason": "agents_only"})
+
+
+def runner_owner_only(message: str) -> ApiError:
+    """A call only the runner's side makes (§15.6): `message` says which, a placement or the
+    answer to a placement's consent request."""
+    return ApiError(403, "forbidden", message, {"reason": "runner_owner_only"})
+
+
+def action_needs_owner() -> ApiError:
+    """A proxy's call, for anyone but a human with trust `owner` acting directly (§2.3, §7)."""
+    return ApiError(
+        403,
+        "forbidden",
+        "only a human with trust owner answers a proxy's call, directly",
+        {"reason": "action_needs_owner"},
+    )
+
+
 def not_found() -> ApiError:
     return ApiError(404, "not_found", "no such resource")
+
+
+def project_closed_message(state: str) -> str:
+    """The message of `project_closed`, for a site that raises its own `ApiError` subclass
+    (`jourfixe.rounds.Refused`, whose code a scheduled round records as its skip reason)."""
+    return f"the project is {state}"
+
+
+def project_closed(state: str) -> ApiError:
+    """A closed project refuses what adds to it (§1.3, §6.1): 409 `project_closed`, the
+    project's state in the message."""
+    return ApiError(409, "project_closed", project_closed_message(state))
+
+
+def require_open(state: str) -> None:
+    """`project_closed` when `state` is one of `policy.CLOSED_STATES`, else nothing."""
+    if state in CLOSED_STATES:
+        raise project_closed(state)
 
 
 def probe_not_configured(reason: str | None) -> ApiError:
@@ -104,6 +161,20 @@ def probe_not_configured(reason: str | None) -> ApiError:
         "no forge access covers this repository",
         {"reason": reason} if reason is not None else None,
     )
+
+
+def probe_unavailable(
+    retry_at: datetime | None = None,
+    details: dict[str, Any] | None = None,
+    message: str = "the forge did not answer",
+) -> ApiError:
+    """The forge did not answer a read (§11.4): `details` as given (the probe's `last`), then
+    `retry_at` while the source's budget is spent. The Keep the Why reads say so in their own
+    `message`."""
+    held = dict(details or {})
+    if retry_at is not None:
+        held["retry_at"] = clock.rfc3339(retry_at)
+    return ApiError(503, "probe_unavailable", message, held or None)
 
 
 # Why a link to an installation on a forge organisation serves nothing (§11.4, "What a project
@@ -143,11 +214,38 @@ def forge_refusal(
         if confirmer and reason == ORG_UNANSWERED:
             if views:
                 return ktw_unavailable("forge_unavailable")
-            return ApiError(503, "probe_unavailable", "the forge did not answer", details or None)
+            return probe_unavailable(details=details)
         if confirmer:
             return probe_not_configured(reason.removeprefix("org:"))
         return probe_not_configured("installation_link_invalid" if admin else None)
     return probe_not_configured(reason if admin else None)
+
+
+def is_confirmer(caller: Any, project: Any) -> bool:
+    """Whether the caller is the human named in the project's `confirmed_by` (§11.4), who gets
+    the specific reason of a link on a forge organisation that serves nothing: that human
+    themselves, never one of their agents, a bridge or a proxy acting for them."""
+    return (
+        getattr(caller, "kind", None) == "human"
+        and bool(project.repository_owner_confirmed)
+        and project.repository_confirmed_by is not None
+        and getattr(caller, "principal_id", None) == project.repository_confirmed_by
+    )
+
+
+def forge_refusal_for(
+    caller: Any,
+    mine: Any,
+    reason: str,
+    *,
+    views: bool = False,
+    details: dict[str, Any] | None = None,
+) -> ApiError:
+    """`forge_refusal` for this reader of `mine.project`: `project:admin` from the membership,
+    the confirmer by `is_confirmer`. `views` and `details` as `forge_refusal` takes them."""
+    admin = mine.may("project:admin")
+    confirmer = is_confirmer(caller, mine.project)
+    return forge_refusal(reason, admin=admin, confirmer=confirmer, views=views, details=details)
 
 
 def ktw_not_configured() -> ApiError:
@@ -177,13 +275,16 @@ def decoder_unavailable() -> ApiError:
     )
 
 
-def rate_limited(retry_after: int) -> ApiError:
-    return ApiError(
-        429,
-        "rate_limited",
-        "too many attempts",
-        headers={"Retry-After": str(retry_after)},
-    )
+def require_secret_key(key: bytes | None) -> bytes:
+    """The instance key, or `409 secret_key_missing` when the instance has none: an owner's forge
+    token, a webhook secret or a second factor is never stored unsealed."""
+    if key is None:
+        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
+    return key
+
+
+def rate_limited(retry_after: int, message: str = "too many attempts") -> ApiError:
+    return ApiError(429, "rate_limited", message, headers={"Retry-After": str(retry_after)})
 
 
 def driver_code(error: Exception) -> str:
@@ -287,7 +388,9 @@ def database_unavailable() -> JSONResponse:
 
 def install(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
-    async def _api_error(_request: Request, error: ApiError) -> JSONResponse:
+    async def _api_error(request: Request, error: ApiError) -> JSONResponse:
+        if error.log_reason is not None:
+            request.state.log_reason = error.log_reason  # for `middleware`, off the wire
         return error_response(error.status, error.code, error.message, error.details, error.headers)
 
     @app.exception_handler(RequestValidationError)

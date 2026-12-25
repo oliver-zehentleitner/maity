@@ -10,6 +10,7 @@ from pathlib import Path
 
 import fakehub
 import pytest
+from maity_runner import adapters as _adapters
 from maity_runner import capabilities as _capabilities
 
 from maity import winacl
@@ -17,6 +18,7 @@ from maity import winacl
 GIT = shutil.which("git")
 REAL_SOCKET_PROBE = _capabilities.claude_socket_probe
 REAL_AGY_SANDBOX = _capabilities.agy_sandbox
+REAL_ANSWERS_ANONYMOUSLY = _adapters.answers_anonymously
 GITHUB_URL = "https://github.com/acme/widget"
 
 # The runner does not run on Windows (context/credentials.md).
@@ -27,22 +29,32 @@ collect_ignore = (
         "test_antigravity.py",
         "test_availability.py",
         "test_claude_sandbox_probe.py",
+        "test_codex_config_values.py",
         "test_codex_daemon.py",
         "test_confinement.py",
         "test_gitignore_placeholders.py",
+        "test_harness_probe.py",
+        "test_health_activity.py",
         "test_operate.py",
+        "test_procstat.py",
+        "test_pushkey.py",
+        "test_pushkey_push.py",
         "test_python_tools.py",
         "test_runner.py",
         "test_runner_install.py",
         "test_runner_installers.py",
         "test_runner_keeper.py",
+        "test_runner_small_helpers.py",
         "test_runner_tools.py",
         "test_serve.py",
         "test_ssh.py",
         "test_supervisor.py",
+        "test_supervisor_flapping.py",
         "test_supervisor_notes.py",
         "test_supervisor_pickup.py",
+        "test_supervisor_twice.py",
         "test_supervisor_watch.py",
+        "test_uuid_hint.py",
         "test_venvs.py",
         "test_watch.py",
     ]
@@ -203,6 +215,9 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Nor the host's own unshare and AppArmor profiles from an agy start or check (the review
     # of #2119); the probe's own tests take the function from `REAL_AGY_SANDBOX`.
     monkeypatch.setattr(capabilities, "agy_sandbox", lambda *args: capabilities.AGY_STARTS)
+    # Nor a real forge from a Claude Code start (adapters.answers_anonymously): every repository
+    # reads as private; its own tests take the function from `REAL_ANSWERS_ANONYMOUSLY`.
+    monkeypatch.setattr(_adapters, "answers_anonymously", lambda *args: False)
 
 
 @pytest.fixture(autouse=True)
@@ -283,6 +298,26 @@ def clone(tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Ite
 @pytest.fixture
 def fake() -> Iterator[fakehub.FakeHub]:
     yield from fakehub.serve()
+
+
+@pytest.fixture
+def answered(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """The refusals the client built from the hub's answers (`hub._error_from`), in order: a
+    test that moves its clock once the first answer is in keys off this, not `fake.seen`,
+    which the fake hub fills before it writes the answer, so the clock would move while the
+    answer is still being read, inside the call's one deadline."""
+    from maity import hub
+
+    made: list[object] = []
+    real = hub._error_from
+
+    def record(*args: object, **kwargs: object) -> hub.HubError:
+        err = real(*args, **kwargs)  # type: ignore[arg-type]
+        made.append(err)
+        return err
+
+    monkeypatch.setattr(hub, "_error_from", record)
+    return made
 
 
 @pytest.fixture

@@ -90,7 +90,8 @@ def test_area_routing_skips_the_steward(owner: flow.Human, steward: flow.Agent) 
     """§2.3, §6.2: the steward owns `context/` here and is still never a card's routed owner."""
     created = _card(owner, area="context/trust.md")
     assert created.status_code == 201, created.text
-    assert created.json()["assigned_to"] == owner.id  # "/" is the owner's
+    # Not the steward's; "/" is the owner's, a human, whom routing does not assign (§6.2).
+    assert created.json()["assigned_to"] is None
 
 
 def test_no_card_needs_the_steward(owner: flow.Human) -> None:

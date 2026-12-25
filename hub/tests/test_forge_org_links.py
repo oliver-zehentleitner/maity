@@ -13,13 +13,10 @@ from __future__ import annotations
 
 import base64
 import contextvars
-import io
 import itertools
 import json
 import threading
 import time
-import urllib.error
-import urllib.request
 from collections import OrderedDict
 from collections.abc import Iterator
 from dataclasses import replace
@@ -48,6 +45,7 @@ from maity_hub.config import Settings
 from maity_hub.db import make_engine
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.forge_fakes import FakeOpener, install
 from tests.test_account_deletion import deleted_at, person, press, requested
 from tests.test_forge_links import DONE, start
 from tests.test_forge_links import setup as link_setup
@@ -211,7 +209,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
     monkeypatch.setattr(github_app.GitHubApp, "installation_of", installation_of)
     monkeypatch.setattr(github_app.GitHubApp, "repositories", repositories)
     monkeypatch.setattr(github_app, "_tokens", {})
-    monkeypatch.setattr(forge, "_public", {})
+    monkeypatch.setattr(forge, "_seen", {})
     monkeypatch.setattr(forge_access, "_last_via", OrderedDict())
     monkeypatch.setattr(probe.Worker, "start", lambda self: None)  # the tests read themselves
     return fake
@@ -221,7 +219,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
 def repo(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     fake = FakeForge()
     monkeypatch.setattr(
-        forge.Forge, "_send", lambda self, path, query=None: fake.send(self, path, query)
+        forge.Forge, "_send", lambda self, path, query=None, **_: fake.send(self, path, query)
     )
     return fake
 
@@ -817,7 +815,7 @@ def test_a_link_that_serves_nothing_falls_through_to_the_instance_where_it_may_s
     assert (reader.via, reader.token) == ("instance", OPERATOR)
     assert reader.branch(REPO, "main")["found"] is True
     repo.private = True
-    forge._public.clear()  # the visibility kept for 10 minutes: asked again
+    forge._seen.clear()  # the visibility kept for 10 minutes: asked again
     with pytest.raises(forge.NotCoveredError) as raised:
         _reader(migrated, own=frozenset({"maintainer"})).branch(REPO, "main")
     assert raised.value.reason == errors.ORG_UNANSWERED  # the owner's reason says more
@@ -2420,25 +2418,9 @@ def test_a_replacement_of_a_link_on_a_user_account_stays_refused(
 # --- the App's own reads, against a fake opener -------------------------------------------------
 
 
-class FakeOpener:
-    def __init__(self) -> None:
-        self.answers: dict[str, Any] = {}
-        self.requests: list[urllib.request.Request] = []
-
-    def open(self, request: urllib.request.Request, timeout: float) -> Any:
-        self.requests.append(request)
-        answer = self.answers.get(request.full_url.split("?")[0])
-        if isinstance(answer, int):
-            raise urllib.error.HTTPError(request.full_url, answer, "error", {}, None)  # type: ignore[arg-type]
-        if answer is None:
-            raise urllib.error.HTTPError(request.full_url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
-        return io.BytesIO(json.dumps(answer).encode())
-
-
 @pytest.fixture
 def opener(monkeypatch: pytest.MonkeyPatch) -> FakeOpener:
-    fake = FakeOpener()
-    monkeypatch.setattr(forge, "_opener", fake)
+    fake = install(monkeypatch)
     return fake
 
 

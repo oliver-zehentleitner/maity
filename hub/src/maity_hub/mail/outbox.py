@@ -15,37 +15,29 @@ is not sent: its items go back to the mailer, which builds a new mail (`notifica
 from __future__ import annotations
 
 import logging
-import threading
 import time
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, Engine, delete, func, insert, select, update
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 
-from maity_hub import clock, worker_runs, write_guard
+from maity_hub import clock, db, worker_runs, write_guard
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.mail import headers, settings, smtp
 from maity_hub.mail.environment import MailEnvironment
+from maity_hub.mail.kinds import KINDS
 from maity_hub.notifications import quotes, records, retention
 
 log = logging.getLogger(__name__)
 
 INTERVAL = 5.0  # seconds between looks at the outbox
 RETRY_FOR = timedelta(hours=24)
-BUDGETS = {
-    "notification": "max_per_hour",
-    "security": "security_max_per_hour",
-    "verification": "verification_max_per_hour",
-    "invitation": "invitation_max_per_hour",
-    "sign_in": "sign_in_max_per_hour",
-    "second_factor": "second_factor_max_per_hour",
-    "password_reset": "password_reset_max_per_hour",
-    "registration": "registration_max_per_hour",
-}
+BUDGETS = {k.kind: k.field for k in KINDS}
 # Answers to an anonymous request: over their budget they are dropped, never held; a late
 # link is useless (§16.2).
-DROPPED_OVER_BUDGET = ("sign_in", "second_factor", "password_reset", "registration")
+DROPPED_OVER_BUDGET = tuple(k.kind for k in KINDS if k.dropped)
 # A failure here is the instance's setting, not the recipient's address (§18.7).
 SETTING_STAGES = ("resolve", "connect", "tls", "auth", "timeout")
 
@@ -156,8 +148,10 @@ def _deliver(
         row.human_id is not None and quotes.QUOTES_MARK in marks and marks[quotes.QUOTES_MARK] != ""
     )
     old = quotes.legacy(row)
+    # Its records' items are looked at again below, and may go back to the mailer.
+    recorded = row.human_id is not None and bool(_record_numbers(marks))
     with engine.begin() as conn:
-        if quoting or old:
+        if quoting or old or recorded:
             # The human's account lock first, shared, before the claim: a give-back writes the
             # human's rows, and a deletion takes this lock exclusively before it empties the
             # outbox rows, so taken after the claim the two could wait for each other.
@@ -172,6 +166,14 @@ def _deliver(
         if _membership_ended(conn, row):
             # It carries a project they left (§18.5); its subject may name that project's text.
             _finish(conn, row.id, "dropped", forget_subject=True)
+            return 0
+        if recorded and _records_ended(conn, row.human_id, marks):
+            # A record it carries is gone (`retention`), or a security event of a project it
+            # carries no longer reaches the human (demoted, or no longer the agent's owner,
+            # §18.1), as the bell no longer lists it: the items go back to the mailer, which
+            # mails the others again without it.
+            _finish(conn, row.id, "dropped", forget_subject=True)
+            quotes.give_back(conn, row.human_id, marks)
             return 0
         if quoting and quotes.changed(conn, marks):
             # What it quotes was redacted or rewritten since it was built: the items go back
@@ -281,18 +283,9 @@ def _admit(conn: Connection, kind: str, budget: int) -> bool:
     admitted, not when it is sent: one that then fails for good keeps its place, which is
     the strict side of a budget against abuse."""
     now = clock.now()
-    row = conn.execute(
-        select(t.mail_budget).where(t.mail_budget.c.kind == kind).with_for_update()
-    ).first()
-    if row is None:
-        try:
-            with conn.begin_nested():
-                conn.execute(insert(t.mail_budget).values(kind=kind, window_start=now, admitted=0))
-        except IntegrityError:
-            pass  # another worker made it at the same moment
-        row = conn.execute(
-            select(t.mail_budget).where(t.mail_budget.c.kind == kind).with_for_update()
-        ).one()
+    row = db.ensure_row(
+        conn, t.mail_budget, {"kind": kind}, {"window_start": now, "admitted": 0}, read_first=True
+    )
     admitted = row.admitted
     window = row.window_start
     if now - window >= timedelta(hours=1):
@@ -355,6 +348,42 @@ def _membership_ended(conn: Connection, row: Any) -> bool:
         )
     ).scalar_one()
     return int(active) != len(ids)
+
+
+def _record_numbers(marks: dict[str, Any]) -> set[int]:
+    """The account records whose items a notification mail carries (`quotes.ITEMS_MARK`)."""
+    keys = str(marks.get(quotes.ITEMS_MARK) or "").split()
+    return {int(k[2:]) for k in keys if k.startswith("r:") and k[2:].isdigit()}
+
+
+def _records_ended(conn: Connection, human_id: str, marks: dict[str, Any]) -> bool:
+    """Whether a record the mail carries is gone, or is a security event of a project whose
+    human is no longer what made them its recipient (`security_events.still_for`), read as the
+    bell reads it. Every record the mail names must still be the human's: one deleted since
+    (`retention`, while the mail waited for its budget) is evidence missing, and fails closed
+    as a quote whose rows are gone does (`quotes.changed`), whatever the other records."""
+    from maity_hub.notifications import security_events
+
+    c = t.account_record.c
+    expected = _record_numbers(marks)
+    rows = [
+        row
+        for part in chunks(sorted(expected))
+        for row in conn.execute(
+            select(c.n, c.type, c.data).where(c.human_id == human_id, c.n.in_(part))
+        )
+    ]
+    if {int(row.n) for row in rows} != expected:
+        return True
+    found = [
+        (row.type, row.data if isinstance(row.data, dict) else {})
+        for row in rows
+        if row.type in records.PROJECT_SECURITY
+    ]
+    if not found:
+        return False
+    recipients = security_events.Recipients(conn, human_id, found)
+    return not all(recipients.still_for(kind, data) for kind, data in found)
 
 
 def _release(conn: Connection, row_id: int, not_before: datetime) -> None:
@@ -563,9 +592,14 @@ def forget_old(conn: Connection) -> None:
     )
 
 
-class Worker:
+class Worker(worker_runs.SweepWorker):
     """Sends the outbox in the background, one mail at a time, and once an hour deletes what
     the account records and the mail's bookkeeping no longer keep (`retention`)."""
+
+    claim_name, thread_name, logger = "mail", "maity-mail", log
+    failed = "mail: a pass over the outbox failed"  # one bad pass must not stop the sender
+    pass_stop = True
+    join_timeout = 25.0
 
     def __init__(
         self,
@@ -575,34 +609,26 @@ class Worker:
         interval: float = INTERVAL,
         prune_every: float = retention.EVERY,
     ) -> None:
-        self.engine, self.env, self.secret_key, self.interval = engine, env, secret_key, interval
+        super().__init__(engine)
+        self.env, self.secret_key, self.interval = env, secret_key, interval
         self.prune_every = prune_every
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        self._thread = threading.Thread(target=self._run, name="maity-mail", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=25)
+        self._prune_at = 0.0
 
     def _run(self) -> None:
-        prune_at = time.monotonic() + self.prune_every
-        while not self._stop.wait(self.interval):
-            try:
-                with worker_runs.claim(self.engine, "mail", self.interval, self._stop) as held:
-                    if held is not None:
-                        send_due(self.engine, self.env, self.secret_key, held)
-                        with self.engine.begin() as conn:
-                            forget_old(conn)
-            except Exception:  # one bad pass must not stop the sender
-                log.exception("mail: a pass over the outbox failed")
-            if time.monotonic() >= prune_at:
-                prune_at = time.monotonic() + self.prune_every
-                self._prune()
+        self._prune_at = time.monotonic() + self.prune_every
+        super()._run()
+
+    def step(self, held: worker_runs.Claim) -> None:
+        send_due(self.engine, self.env, self.secret_key, held)
+        with self.engine.begin() as conn:
+            forget_old(conn)
+
+    def tick(self) -> bool:
+        super().tick()
+        if time.monotonic() >= self._prune_at:
+            self._prune_at = time.monotonic() + self.prune_every
+            self._prune()
+        return True
 
     def _prune(self) -> None:
         """One sweep of `retention`, by one pod per hour (`worker_runs`)."""

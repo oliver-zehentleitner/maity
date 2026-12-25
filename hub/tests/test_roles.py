@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import events, merged, scopes
+from maity_hub import cards, events, scopes
 from maity_hub import tables as t
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 
@@ -98,13 +98,14 @@ def test_the_derived_lists() -> None:
     }
 
 
-@pytest.mark.parametrize("role", CONTRACT_ROLES)
+@pytest.mark.parametrize("role", [r for r in CONTRACT_ROLES if r != "proxy"])
 def test_an_invitation_names_each_role(
     make_client: ClientFactory, migrated: Engine, role: str
 ) -> None:
+    """Every role but `proxy`, an agent's (§2.3; `test_invitations.py`)."""
     owner = flow.human(make_client, migrated)
     flow.project(owner)
-    trust = "admin" if role == "proxy" else "member"
+    trust = "member"
     made = owner.post("/projects/maintainer/maity/invitations", {"role": role, "trust": trust})
     assert made.status_code == 201, made.text
     assert (made.json()["trust"], made.json()["role"]) == (trust, role)
@@ -177,7 +178,7 @@ def test_a_merge_and_a_report_reach_the_security_team_built_on_the_role(
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY[authority],
+            cards.done_role_tokens(authority),
             {"done_authority": authority, "closed": False},
         )
         events.emit(

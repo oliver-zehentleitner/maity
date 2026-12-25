@@ -16,14 +16,14 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, TypeGuard
 
 from sqlalchemy import Connection, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import admin, catalog, clock
+from maity_hub import admin, catalog, clock, db
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, passwords, sessions
 from maity_hub.auth.single_use import recipient_over
@@ -31,6 +31,7 @@ from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
 from maity_hub.notifications import records, tokens
+from maity_hub.notifications.seen import seen
 from maity_hub.ratelimit import Attempt, Limiter
 from maity_hub.text_language import text_language
 
@@ -73,27 +74,51 @@ NO_PENDING_ORIGIN: dict[str, Any] = {
 def row_of(conn: Connection, human_id: str, *, lock: bool = False) -> Any:
     """The human's settings row. A read of a human who never changed anything finds none
     and sees the defaults; the row is made by the first write (`lock=True`)."""
-    query = select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
-    found = conn.execute(query.with_for_update() if lock else query).first()
-    if found is not None:
-        return found
     if not lock:
-        return _NONE
-    try:
-        with conn.begin_nested():
-            conn.execute(
-                insert(t.notification_settings).values(
-                    human_id=human_id,
-                    preferences={},
-                    address_status="none",
-                    epoch=0,
-                    hard_failures=0,
-                    updated_at=clock.now(),
-                )
-            )
-    except IntegrityError:  # a first write of the same human committed between our read and insert
-        pass
-    return conn.execute(query.with_for_update()).one()
+        found = conn.execute(
+            select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
+        ).first()
+        return _NONE if found is None else found
+    # Read and locked first, the insert only when missing: the row almost always exists
+    # (hub/context/notifications.md 7caa2c14).
+    return db.ensure_row(
+        conn,
+        t.notification_settings,
+        {"human_id": human_id},
+        {
+            "preferences": {},
+            "address_status": "none",
+            "epoch": 0,
+            "hard_failures": 0,
+            "updated_at": clock.now(),
+        },
+        read_first=True,
+    )
+
+
+def is_verified(row: Any) -> TypeGuard[Any]:
+    """Whether a settings row (None for a human without one) has a verified address in use:
+    mail goes to it, and it signs in and confirms. A disabled address receives nothing
+    (§18.7). True also tells the type checker that the row is not None."""
+    return row is not None and row.address_status == "verified" and row.address is not None
+
+
+def holds_address(row: Any) -> bool:
+    """Whether the settings row holds its address, verified or disabled: the address stays
+    the account's, and changing or removing it is a change of the verified address (§18.4,
+    §18.7)."""
+    return row.address_status in ("verified", "disabled") and row.address is not None
+
+
+def holder_of(conn: Connection, normalized: str) -> str | None:
+    """The human whose settings row holds `normalized` as its address, else None. One
+    account per address: `address_normalized` is unique (§18.4)."""
+    found: str | None = conn.execute(
+        select(t.notification_settings.c.human_id).where(
+            t.notification_settings.c.address_normalized == normalized
+        )
+    ).scalar()
+    return found
 
 
 def verified_row(conn: Connection, human_id: str) -> Any:
@@ -101,9 +126,7 @@ def verified_row(conn: Connection, human_id: str) -> Any:
     row = conn.execute(
         select(t.notification_settings).where(t.notification_settings.c.human_id == human_id)
     ).first()
-    if row is None or row.address_status != "verified" or row.address is None:
-        return None
-    return row
+    return row if is_verified(row) else None
 
 
 _NONE = SimpleNamespace(
@@ -123,7 +146,7 @@ def held(row: Any) -> dict[str, Any] | None:
     change = row.address_change
     if not change:
         return None
-    requested = datetime.fromisoformat(change["requested_at"].replace("Z", "+00:00"))
+    requested = clock.parse_rfc3339(change["requested_at"])
     if clock.now() - requested >= HELD_FOR:
         return None  # a held change lapses after 7 days
     return dict(change)
@@ -151,7 +174,7 @@ def change_address(
     held for approval."""
     if wanted is not None and not mail_ready:
         raise ApiError(409, "mail_not_configured", "the instance cannot send mail")
-    verified = row.address_status in ("verified", "disabled") and row.address is not None
+    verified = holds_address(row)
     moves = verified and wanted != row.address
     if moves and wanted is None:
         _keeps_admin_address(conn, human.id)
@@ -160,19 +183,13 @@ def change_address(
         if wanted is None and row.address_status == "verified":
             keeps_factor()  # under `email` it may be the account's second factor (§2.8.8)
         if human.password_hash is not None:
-            if not isinstance(given_password, str) or not given_password:
-                raise invalid({"current_password": "required"})
-            # Wrong passwords count here too, in a bucket of their own, before the compare (§2.1).
-            with password_attempt() as attempt:
-                if not passwords.verify_password(given_password, human.password_hash):
-                    attempt.wrong()
-                    raise invalid({"current_password": "mismatch"})
+            require_current_password(human, given_password, password_attempt)
         else:
             pending = held(row)
             standing = sessions.good_standing(session, account_status=human.account_status)
             if not standing and pending is not None:
-                raise session_forbidden("not_in_good_standing")
-            if not standing or clock.now() - session.created_at < APPROVER_AGE:
+                raise sessions.not_in_good_standing(MAY_NOT_DECIDE)
+            if not standing or not old_enough(session):
                 change = {
                     "id": f"adc-{secrets.token_hex(6)}",
                     "address": wanted,
@@ -190,6 +207,37 @@ def change_address(
         public_url=public_url, session=session,
     )  # fmt: skip
     return 200
+
+
+def require_current_password(
+    human: Any, given_password: Any, password_attempt: Callable[[], Attempt]
+) -> None:
+    """The human's current password, given as `current_password` in the same request: a
+    change of the verified address asks for it, and so does turning a mail path back on for a
+    human without a second factor (§18.4). Missing is `invalid` `current_password: required`,
+    wrong is `mismatch`; `human` has a password."""
+    if not isinstance(given_password, str) or not given_password:
+        raise invalid({"current_password": "required"})
+    # Wrong passwords count here too, in a bucket of their own, before the compare (§2.1).
+    with password_attempt() as attempt:
+        if not passwords.verify_password(given_password, human.password_hash):
+            attempt.wrong()
+            raise invalid({"current_password": "mismatch"})
+
+
+def old_enough(session: Any) -> bool:
+    """Whether the session is at least 24 hours old (`APPROVER_AGE`), the age that confirms
+    for a human without a password (§18.4)."""
+    age: timedelta = clock.now() - session.created_at
+    return age >= APPROVER_AGE
+
+
+def require_old_enough(session: Any) -> None:
+    """A session at least 24 hours old, else `forbidden` with `session_too_new`: approving a
+    held address change asks for it, and so does turning a mail path back on for a human with
+    neither a password nor a second factor (§18.4). Nothing is held."""
+    if not old_enough(session):
+        raise session_forbidden("session_too_new")
 
 
 def apply_address(
@@ -210,7 +258,7 @@ def apply_address(
     from maity_hub import account_deletion
 
     now = clock.now()
-    verified = row.address is not None and row.address_status in ("verified", "disabled")
+    verified = holds_address(row)
     if verified and wanted != row.address:
         account_deletion.withdraw(conn, human_id, "address")
     if wanted is None:
@@ -232,7 +280,7 @@ def apply_address(
             )
         )
         _epoch_moved(conn, human_id)
-        if row.address is not None and row.address_status in ("verified", "disabled"):
+        if verified:
             _tell_old_address(conn, human_id, row.address, None, session, public_url)
         return
     # The human's own limits are told (`rate_limited`); nothing is changed then.
@@ -344,15 +392,9 @@ def verify(
     # an address another account verified meanwhile is a dead link, never why.
     claimed = addresses.normalized(row.pending_address)
     addresses.lock(conn, secret_key, claimed)
-    taken = conn.execute(
-        select(t.notification_settings.c.human_id).where(
-            t.notification_settings.c.address_normalized == claimed,
-            t.notification_settings.c.human_id != owner,
-        )
-    ).first()
-    if taken is not None:
+    if holder_of(conn, claimed) not in (None, owner):
         return False
-    previous = row.address if row.address_status in ("verified", "disabled") else None
+    previous = row.address if holds_address(row) else None
     # Where the change was asked from; none for a request older than the hub's keeping it
     # (migration 20261115000000_address_where), whose notice leaves the line out.
     kept = (row.pending_browser, row.pending_os, row.pending_ip)
@@ -398,12 +440,7 @@ def claim_verified(
     does (§2.7.1, §18.4), under the per-address lock: False when another account holds
     it. The human has no settings yet; the defaults apply."""
     addresses.lock(conn, secret_key, normalized)
-    taken = conn.execute(
-        select(t.notification_settings.c.human_id).where(
-            t.notification_settings.c.address_normalized == normalized
-        )
-    ).first()
-    if taken is not None:
+    if has_verified_address(conn, normalized):
         return False
     now = clock.now()
     try:
@@ -429,14 +466,7 @@ def claim_verified(
 
 def has_verified_address(conn: Connection, normalized: str) -> bool:
     """Whether an account holds `normalized` as its verified address (§18.4)."""
-    return (
-        conn.execute(
-            select(t.notification_settings.c.human_id).where(
-                t.notification_settings.c.address_normalized == normalized
-            )
-        ).first()
-        is not None
-    )
+    return holder_of(conn, normalized) is not None
 
 
 def decide_held(
@@ -457,7 +487,7 @@ def decide_held(
     row = row_of(conn, human.id, lock=True)
     pending = held(row)
     if not sessions.good_standing(session, account_status=human.account_status):
-        raise session_forbidden("not_in_good_standing")
+        raise sessions.not_in_good_standing(MAY_NOT_DECIDE)
     if pending is None or pending["id"] != change_id or pending["address"] != address:
         raise ApiError(409, "conflict", "no held change with that id and address")
     if not approve:
@@ -472,8 +502,7 @@ def decide_held(
     step_up()
     if pending["address"] is None and row.address_status == "verified":
         keeps_factor()  # the policy may have come to `email` since it was held (§2.8.8)
-    if clock.now() - session.created_at < APPROVER_AGE:
-        raise session_forbidden("session_too_new")
+    require_old_enough(session)
     apply_address(
         conn, row=row, human_id=human.id, wanted=pending["address"], signing_key=signing_key,
         public_url=public_url, session=session,
@@ -491,8 +520,11 @@ def _keeps_admin_address(conn: Connection, human_id: str) -> None:
         )
 
 
+MAY_NOT_DECIDE = "this session may not decide that"
+
+
 def session_forbidden(reason: str) -> ApiError:
-    return ApiError(403, "forbidden", "this session may not decide that", {"reason": reason})
+    return ApiError(403, "forbidden", MAY_NOT_DECIDE, {"reason": reason})
 
 
 def _tell_old_address(
@@ -515,20 +547,18 @@ def _tell_old_address(
         conn, human_id, "email_address_changed", {"masked": masked, "removed": new is None}
     )
     language = text_language(conn, human_id)
-    words, unknown = catalog.section("mail", language), catalog.section("notify", language)
+    words = catalog.section("mail", language)
     where = ""
     if session is not None:
         where = "\n" + words["address_from"].format(
-            browser=session.browser or unknown["a_browser"],
-            os=session.os or unknown["unknown_os"],
-            ip=session.ip or words["unknown_ip"],
+            **seen(language, session.browser, session.os, session.ip)
         )
     body = words["address_changed_body" if masked else "address_removed_body"].format(
         url=public_url,
         masked=masked,
         time=clock.rfc3339(clock.now()),
         where=where,
-        sessions=f"{public_url}/account/sessions",
+        sessions=f"{public_url}/account/security/sessions",
     )
     outbox.enqueue(
         conn,

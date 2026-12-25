@@ -3567,9 +3567,26 @@ def password_reset_round(run: Run, browser, work: Path, artifacts: Path) -> None
         assert not [m for m in catcher.mails[seen:] if MAIL_ADDRESS in m[0]], "a reset mail although the human switched it off"
         context.close()
         signed.reload()
+        # Back on takes the current password from a human without a second factor (§18.4):
+        # missing and wrong are said at the field, and the switch stays off until it is right.
+        expect(signed.locator("#mail-paths-password")).to_be_hidden()
         signed.locator("#mail-password-reset").check()
-        signed.locator("form.mail-modes-form").get_by_role("button", name="Save", exact=True).click()
+        expect(signed.locator("#mail-paths-password")).to_be_visible()
+        save = signed.locator("form.mail-modes-form").get_by_role("button", name="Save", exact=True)
+        save.click()
+        expect(signed.locator("#mail-paths-password-error")).to_have_text(
+            "Enter your password to turn a sign-in link or a password reset by mail back on."
+        )
+        signed.locator("#mail-paths-password").fill("not the password")
+        save.click()
+        expect(signed.locator("#mail-paths-password-error")).to_have_text("The password is wrong.")
+        assert signed.evaluate("""() => window.Maity.api.get("/me/notification-settings")""")["email"]["password_reset"] is False
+        run.problems = [p for p in run.problems if "/me/notification-settings answered 400" not in p]
+        signed.locator("#mail-paths-password").fill(new_password)
+        save.click()
         expect(signed.locator("section.mail-modes")).to_contain_text("Saved.")
+        expect(signed.locator("#mail-paths-password")).to_be_hidden()
+        assert signed.evaluate("""() => window.Maity.api.get("/me/notification-settings")""")["email"]["password_reset"] is True
         no_problems(run, "password reset: the human's switch")
 
         run.step("password reset: with an authenticator app the page asks for its code; a wrong one is said")
@@ -5427,11 +5444,13 @@ def account_tabs_layout(run: Run, browser) -> None:
             page.go_back()
             expect(page.locator("main h3", has_text="Your data")).to_be_visible()
             assert page.url.endswith("#/account/security/data"), f"back at {width}: {page.url}"
-            # The profile menu, folded and opened: the tabs, Linked accounts to come, then Sign out.
+            # The profile menu, folded and opened: the tabs, Linked accounts to come, then Sign out; below
+            # 400 px the help menu's entries before Sign out, as "?" leaves the row (tsk-42dgb3myqgmq).
             menu = page.locator("#header .profile-menu")
             menu.click()
             items = page.locator("#header ul.menu:visible .menu-item")
-            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", "Sign out"])
+            narrow = ["Start first steps", "What's new", "Docs"] if width <= 400 else []
+            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", *narrow, "Sign out"])
             m = page.evaluate(LINES_MEASURE, "#header ul.menu:not([hidden])")
             assert not m["problems"] and not errors, f"the profile menu at {width}: {m['problems'] + errors}"
             run.shot(page, f"fixtures-account-menu-{width}")
@@ -5825,6 +5844,9 @@ def runners_step(run: Run, page: Page) -> None:
     project_runners_step(run, page, "e2e-renamed")
     page.goto(f"{run.base}/runners")
     card = page.locator("article.runner", has=page.get_by_role("heading", name="e2e-renamed"))
+    # The card's list of running agents (tsk-aftskyej45ma) reads on its own: the shot waits for it.
+    card.locator("section.runner-placements").wait_for()
+    run.shot(page, "runners")
     card.get_by_role("button", name="Re-pair", exact=True).click()
     expect(page.locator(".pair-steps")).to_contain_text("Keep your existing configuration")
     # A re-pair offers the service's way first: pair again as maity-runner with install's file.
@@ -7661,6 +7683,7 @@ def agents_page_tabs(run: Run, page: Page) -> None:
     expect(page.get_by_role("heading", name="Managed agents", exact=True, level=2)).to_be_visible()
     expect(page.locator("main section.placements").first).to_be_visible()
     expect(page.locator("main button.placement-new-open")).to_have_count(0)
+    run.shot(page, "agents-placements")
     run.a11y(page, "agents, managed agents")
     tabs.get_by_role("link", name="Maintenance notices", exact=True).click()
     expect(page).to_have_url(re.compile(r"/agents/maintenance$"))
@@ -7760,11 +7783,25 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
     expect(page.locator("main section.view-inbox")).to_be_visible()
     bell = page.locator("header button.bell")
     # The header's right block (the maintainer, 2026-10-31, 2026-11-01): the Lead button where there
-    # is a lead to reach, Chat, "+", the gear, Notifications, the profile, in one row also on a phone.
+    # is a lead to reach, Chat, "+", the gear, the help menu "?" (tsk-42dgb3myqgmq), Notifications, the
+    # profile, in one row also on a phone.
     order = page.evaluate("Array.from(document.querySelectorAll('header .me > *')).map((e) => e.className + (e.querySelector('.add-menu') ? ' add' : '') + (e.querySelector('.profile-menu') ? ' profile' : ''))")
     lead = 1 if "lead-button" in order[0] else 0
-    assert (len(order) == 5 + lead and "chat-button" in order[lead] and "add" in order[1 + lead]
-            and "bell-box" in order[3 + lead] and "profile" in order[4 + lead]), f"header order: {order}"
+    assert (len(order) == 6 + lead and "chat-button" in order[lead] and "add" in order[1 + lead]
+            and "help-box" in order[3 + lead] and "bell-box" in order[4 + lead] and "profile" in order[5 + lead]), f"header order: {order}"
+    # "?" holds First steps (a human's), What's new and Docs, in that order; Escape closes it onto "?".
+    help_button = page.locator("header button.help-menu")
+    expect(help_button).to_have_attribute("aria-label", re.compile(r"^Help"))
+    help_button.click()
+    help_list = page.locator("header .help-box ul.menu")
+    expect(help_list).to_be_visible()
+    keys = help_list.locator(".menu-item").evaluate_all("(els) => els.map((e) => e.getAttribute('data-key'))")
+    assert keys == ["first-steps", "whats-new", "docs"], f"the help menu's entries: {keys}"
+    expect(help_list.locator("[data-key=docs]")).to_have_attribute("href", "https://maity.dev/docs/")
+    expect(help_list.locator("[data-key=whats-new]")).to_have_attribute("href", "/all/whats-new")
+    page.keyboard.press("Escape")
+    expect(help_list).to_be_hidden()
+    expect(help_button).to_be_focused()
     # One row with the logo: every shown button's vertical middle within the others' height and the
     # logo's (a pixel of alignment is no wrap). The Lead is hidden there; the Chats page carries it
     # (the maintainer, tsk-m9ew7v609fq0). 360 px as well, where a wrap shows whatever the fonts
@@ -7775,6 +7812,15 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
         middles = [(top + bottom) / 2 for top, bottom in boxes]
         assert all(top <= m <= bottom for top, bottom in boxes for m in middles), f"the header's buttons wrap under the logo at {phone_width} px: {boxes}"
         assert page.evaluate("!Array.from(document.querySelectorAll('header .me > *')).some((e) => e.offsetParent && /lead-button/.test(e.className))"), f"the Lead is hidden in the header at {phone_width} px"
+        # Below 400 px "?" leaves the row; its entries stand in the profile menu, above Sign out.
+        expect(page.locator("header .help-box")).to_be_hidden()
+        page.locator("header button.profile-menu").click()
+        profile_list = page.locator("header .menu-box:has(> button.profile-menu) ul.menu")
+        expect(profile_list).to_be_visible()
+        keys = profile_list.locator(".menu-item").evaluate_all("(els) => els.map((e) => e.getAttribute('data-key') || e.textContent)")
+        assert keys[-4:] == ["first-steps", "whats-new", "docs", "Sign out"], f"the profile menu at {phone_width} px: {keys}"
+        page.keyboard.press("Escape")
+        expect(profile_list).to_be_hidden()
     page.set_viewport_size({"width": 1280, "height": 900})
     run.step("chats: the Chat button opens every chat across the projects")
     page.locator("header a.chat-button").click()
@@ -9594,6 +9640,70 @@ def forge_access_step(run: Run, page: Page) -> None:
     expect(page.locator("header .project")).to_have_text("Everything waiting for you")
 
 
+@SCENARIO.step(4750)
+def gitlab_token_step(run: Run, page: Page) -> None:
+    """A GitLab project's token and the webhook's GitLab steps (docs/api.md §17.4.1) in Project
+    settings, against the real hub. The e2e project has no repository, so the project's read is
+    answered with a gitlab.com one for this step alone, as project_links_step does for GitHub. The
+    token's state is the hub's own answer; a token sent with the URL shown is refused by the hub
+    as `repository_changed` with no URL, since the project has none, and the page says so. Nothing
+    is stored and GitLab is never called."""
+    run.step("gitlab: the token panel and the webhook's GitLab steps; a token for a repository the project lacks is refused")
+    project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
+
+    def repo_on(body) -> None:
+        body["repository"] = {
+            "url": "https://gitlab.com/owner/e2e-alpha", "default_branch": "main", "required_check": None,
+            "forge": "gitlab", "probe_configured": False, "probe_via": None, "owner_confirmed": False, "confirmed_by": None,
+        }
+
+    def with_repo(route) -> None:
+        if route.request.method != "GET":
+            route.fallback()
+            return
+        body = route.fetch().json()
+        repo_on(body)
+        route.fulfill(json=body)
+
+    repo_in_bundle = bundled("project", repo_on)
+    page.route(project_read, with_repo)
+    page.route(BOOTSTRAP, repo_in_bundle)
+    try:
+        page.goto(f"{run.base}/owner/e2e-alpha/settings")
+        box = page.locator("section.gitlab-token")
+        expect(box).to_contain_text("Only a project access token is taken")
+        expect(box).to_contain_text("the merges it announces in the ticker")
+        expect(box).not_to_contain_text("Not built yet")
+        expect(box).to_contain_text("No token is set")
+        hook = page.locator("section.webhook")
+        expect(hook).to_contain_text("X-Gitlab-Token")
+        expect(hook).to_contain_text("A successful deploy reaches the ticker only through this webhook")
+        expect(hook).to_contain_text("read again when it is merged, closed or gets new commits")
+        expect(hook).not_to_contain_text("Not built yet")
+        expect(hook).to_contain_text("Admin → Settings → Network → Outbound requests")
+        expect(hook).to_contain_text("Requests to the local network are not allowed")
+        page.locator("#gitlab-token").fill("glpat-e2e-not-a-real-token")
+        box.get_by_role("button", name="Store the token", exact=True).click()
+        expect(box.locator(".send-status")).to_have_text(
+            "Storing the token failed: the project's repository was removed, so the new token was not stored"
+        )
+        # That refusal is the hub's answer to a project without a repository, the expected one here.
+        refused = "PUT /api/v1/projects/owner/e2e-alpha/forge/token answered 409"
+        run.problems = [p for p in run.problems if p != refused]
+        stored = page.request.get(f"{run.base}/api/v1/projects/owner/e2e-alpha/forge/token")
+        assert stored.status == 200, (stored.status, stored.text())
+        assert stored.json() == {
+            "configured": False, "url": None, "set_at": None, "set_by": None,
+            "expires_at": None, "scopes": None, "last_result": None,
+        }, stored.json()
+        run.shot(page, "gitlab-token")
+        run.a11y(page, "gitlab token")
+        no_problems(run, "gitlab token")
+    finally:
+        page.unroute(project_read, with_repo)
+        page.unroute(BOOTSTRAP, repo_in_bundle)
+
+
 @SCENARIO.step(5600)
 def join_expiry_step(run: Run, page: Page) -> None:
     """A join that expires while Agents is open leaves the seats for the record, without Revoke."""
@@ -10369,7 +10479,7 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
                 run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
                 page.keyboard.press("Escape")
                 expect(menu).to_be_hidden()
-            for name in ("add-menu", "settings-menu", "profile-menu"):
+            for name in ("add-menu", "settings-menu", "help-menu", "profile-menu"):
                 header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
                 if width >= 1280:
                     # Required at desktop width: a renamed control fails here instead of skipping the check.
@@ -10393,7 +10503,7 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a
 # heading on another tab, or one not listed here, fails the step, so a moved section is caught.
 SETTINGS_SECTIONS = {
-    "General": ["Project language", "Project state", "Repository", "Links", "Project name", "Public page",
+    "General": ["Project language", "Project state", "Repository", "Forge kind", "Links", "Project name", "Public page",
                 "README badge", "Change ticker", "Forge webhook", "Logo and banner"],
     "Members and agents": ["Members' own agents", "Agents on runners", "Agents of owners who are not members", "Onboarding",
                            "Restricted access", "Agent signing", "Roles"],

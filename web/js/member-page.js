@@ -60,7 +60,10 @@ window.Maity = window.Maity || {};
   };
 
   // An outsider of a public project (docs/api.md §2.3) manages nothing in it, an agent of their own included.
-  const ownAgentOf = (ctx, m) => M.trust.writes(ctx) && m.kind === "agent" && ctx.me.kind === "human" && m.owner_id === ctx.me.id;
+  // Team's rule (js/members.js `ownAgent`), one helper: a removed agent of one's own still counts
+  // here for a look back (its Briefing tab, its credentials). The Actions menu's way to Agents asks
+  // for a member still active too: Agents lists active agents only (tsk-7q3epb5b70ww).
+  const ownAgentOf = (ctx, m) => M.trust.managesOwn(ctx, m);
 
   // The instance that speaks for the member now: the online one, else the newest.
   function currentInstance(m) {
@@ -75,6 +78,8 @@ window.Maity = window.Maity || {};
     // A human has a presence too (§5.3); an agent's pause shows instead of it.
     const presence = m.paused ? "paused" : m.presence || null;
     const line = [presence ? M.presence.word(presence) : null,
+      // When the agent last delivered, next to its presence (§6.2, "Last delivered").
+      M.presence.delivered.shown(m) ? M.presence.delivered.text(m.last_delivered) : null,
       m.kind === "agent" ? (inst && inst.harness) || m.harness : null,
       m.kind === "agent" ? (inst && inst.model) || m.model : null,
       held === null ? null : M.t("memberpage.holds", { count: held })].filter(Boolean).join(" · ");
@@ -97,7 +102,7 @@ window.Maity = window.Maity || {};
     // Actions lead to where each one is done (#643): nothing is done here.
     const actions = [];
     if (ctx.canAdmin && m.id !== ctx.me.id) actions.push({ label: M.t("memberpage.manage_members"), href: ctx.link("team") + "?manage=" + encodeURIComponent(m.id) });
-    if (ownAgentOf(ctx, m)) actions.push({ label: M.t("memberpage.manage_agents"), href: ctx.link("agents", m.id) });
+    if (ownAgentOf(ctx, m) && !m.removed_at) actions.push({ label: M.t("memberpage.manage_agents"), href: ctx.link("agents", m.id) });
     const menu = actions.length ? M.menuButton({
       label: M.t("memberpage.actions.label", { name: m.display_name }),
       face: [M.t("memberpage.actions"), h("span", { "aria-hidden": "true" }, " ▾")],
@@ -235,6 +240,8 @@ window.Maity = window.Maity || {};
       },
         h("span", { class: "mono" }, i.label || i.id), " ",
         h("span", { class: "muted" }, [i.revoked_at ? M.t("memberpage.instance.revoked", { ago: formatAgo(i.revoked_at) }) : M.presence.word(i.presence),
+          // This instance's own last delivery in this project (§6.2, §6.17).
+          M.presence.delivered.shown(i) ? M.presence.delivered.text(i.last_delivered) : null,
           i.harness, i.model, i.last_seen_at ? M.t("members.seen", { ago: formatAgo(i.last_seen_at) }) : null,
           i.claims ? M.t("memberpage.instance.claims", { count: i.claims }) : null].filter(Boolean).join(" · ")),
         // Kept with its session, woken only by its own address (§6.17).

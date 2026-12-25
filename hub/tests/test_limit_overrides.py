@@ -13,8 +13,8 @@ from sqlalchemy import Engine, event, insert, select, update
 
 from maity_hub import chunks, clock, limit_overrides
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.ids import new_id
-from maity_hub.views import ts
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory

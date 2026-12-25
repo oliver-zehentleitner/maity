@@ -124,8 +124,11 @@ jobs:
     # pull_request or push trigger; the clock and ci's start test the head of main, and decide refuses a hand
     # start's commit outside main. The pull request run is hub-mariadb-pr.yml, hosted only.
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' maria ')) && fromJSON(format('["self-hosted","{0}-maria"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
-    # A hang fails after 90 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts).
-    timeout-minutes: 90
+    # A hang fails after 150 minutes instead of GitHub's 6 hours (context/process.md, the entry on job timeouts). 150, not
+    # the 90 before 2026-12-09: the suite in this one job took about 86 minutes at 5271becb and was cancelled at 90 at 94 %
+    # at 184eafa7 (run 48241223819), so about 96 for a whole run; 150 is about 1.5 times that. hub-mariadb-pr.yml's shards
+    # carry the same number, since its test holds the timeout equal to this one.
+    timeout-minutes: 150
     services:
       mariadb:
         image: mariadb:11.4@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620 # pinned: a local tag cannot replace it
@@ -148,7 +151,7 @@ jobs:
         with:
           ref: ${{ needs.decide.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: make install
@@ -188,7 +191,7 @@ jobs:
         with:
           ref: ${{ needs.decide.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: make install
@@ -197,7 +200,8 @@ jobs:
           tests/test_notifications.py tests/test_notification_retention.py"
 
   # Red: one issue labelled ci-red names the range; more red runs comment on it. A green
-  # automatic run closes it. A hand run for a deploy candidate never closes the issue of main.
+  # automatic run closes it. A hand run for a deploy candidate never closes the issue of main. The issue is locked,
+  # and the close reads only what the workflow wrote there.
   report:
     needs: [decide, hub-mariadb, hub-mariadb-11-8]
     if: always() && needs.decide.outputs.run == 'true' && (needs.hub-mariadb.result != 'skipped' || needs.hub-mariadb-11-8.result != 'skipped')
@@ -231,8 +235,16 @@ jobs:
           if [ "$RESULT" = success ]; then
             if [ "$HAND" = false ] && [ -n "$num" ]; then
               # Close only when this green commit contains every commit the issue names as red: a hand run on a newer
-              # commit may have opened it, and an older green commit says nothing about that one.
-              txt="$(gh issue view "$num" --repo "$GITHUB_REPOSITORY" --json body,comments --jq '[.body, (.comments[].body)] | join("\n")')"
+              # commit may have opened it, and an older green commit says nothing about that one. Only the text this
+              # workflow wrote counts: the body when its token opened the issue and its own comments, not what anyone
+              # else wrote there (an issue someone else opened with the label counts by the workflow's comments only).
+              # The workflow's token writes as github-actions[bot], REST user id 41898282 of type Bot (the id in its
+              # noreply address 41898282+github-actions[bot]@users.noreply.github.com, which ktw-vendor.yml commits as).
+              # The REST API is read, not `gh issue view`: it gives every author's id and type, where gh's JSON gives a
+              # comment's author by login only. --paginate reads every page of comments.
+              body="$(gh api "repos/$GITHUB_REPOSITORY/issues/$num" --jq 'select(.user.id == 41898282 and .user.type == "Bot") | .body // ""')"
+              comments="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$num/comments" --jq '.[] | select(.user.id == 41898282 and .user.type == "Bot") | .body // ""')"
+              txt="$(printf '%s\n%s' "$body" "$comments")"
               reds="$(printf '%s' "$txt" | grep -o 'red at [0-9a-f]\{40\}' | cut -d' ' -f3 | sort -u || true)"
               notin=""
               for r in $reds; do
@@ -247,12 +259,17 @@ jobs:
           # cancelled is red too: nothing here cancels a running job (cancel-in-progress is false), so it is the
           # job's timeout or a cancel by hand, and either must not end silently.
           elif [ "$RESULT" = failure ] || [ "$RESULT" = cancelled ]; then
-            how=""; [ "$RESULT" = cancelled ] && how=" (cancelled: a job's timeout, 90 minutes on 11.4 and 30 on 11.8, or a cancel by hand)"
+            how=""; [ "$RESULT" = cancelled ] && how=" (cancelled: a job's timeout, 150 minutes on 11.4 and 30 on 11.8, or a cancel by hand)"
             text="hub-mariadb is red at $SHA$how ($RUN_URL). Last green run was at $BASE; the change is in $BASE..$SHA."
             if [ -n "$num" ]; then
               gh issue comment "$num" --repo "$GITHUB_REPOSITORY" --body "$text"
             else
               gh label create ci-red --repo "$GITHUB_REPOSITORY" --color B60205 --description "the MariaDB run on main is red" 2>/dev/null || true
-              gh issue create --repo "$GITHUB_REPOSITORY" --label ci-red --title "hub-mariadb is red on main" --body "$text"
+              num="$(gh issue create --repo "$GITHUB_REPOSITORY" --label ci-red --title "hub-mariadb is red on main" --body "$text")"
+              num="${num##*/}"  # gh prints the new issue's URL
             fi
+            # Locked, so accounts outside the repository cannot comment; the workflow and collaborators with write access
+            # still can. Also on an issue that was already open: one opened before the lock came, or by someone else with
+            # the label. Locking a locked issue changes nothing.
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/issues/$num/lock" --silent
           fi

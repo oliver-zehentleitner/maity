@@ -34,6 +34,7 @@ from maity_hub import (
     chat_access_history,
     clock,
     contacts,
+    forge_project_tokens,
     invitations,
     namespace,
     orgs,
@@ -49,14 +50,15 @@ from maity_hub.admin import is_instance_admin
 from maity_hub.auth import second_factor, sessions
 from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
+from maity_hub.deleted_accounts import DELETED_NAME  # stored in the row, as a view shows one
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.events import Actor, lock_project
 from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
 from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import tokens
+from maity_hub.notifications.address import verified_row
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import DELETED_NAME  # stored in the row, as views shows a deleted person
 
 PURPOSE = "account_deletion"
 VALID_FOR = timedelta(hours=24)
@@ -201,7 +203,8 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
     namespace's, those the removal of the human's runners locks (`runner_revoke.projects_to_lock`),
     those of the placements and invitations the human made, of the decisions their memberships
     hold, of their agents' memberships, of the transfers they started, of their own memberships,
-    of the repositories they confirmed, of the invitations by handle to them and of the personal
+    of the repositories they confirmed, of the forge project tokens they set
+    (`forge_project_tokens.set_by_human`), of the invitations by handle to them and of the personal
     requests to them. Each part matches the query of the step that locks it."""
     found = set(_ids(conn, select(t.project.c.id).where(t.project.c.owner_id == human_id)))
     for runner_id in _ids(
@@ -254,6 +257,7 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
     found.update(
         _ids(conn, select(t.project.c.id).where(t.project.c.repository_confirmed_by == human_id))
     )
+    found.update(forge_project_tokens.set_by_human(conn, human_id))
     found.update(
         _ids(
             conn,
@@ -275,14 +279,9 @@ def _projects_to_lock(conn: Connection, human_id: str) -> list[str]:
 
 
 def _verified_address(conn: Connection, human_id: str) -> str | None:
-    row = conn.execute(
-        select(t.notification_settings.c.address, t.notification_settings.c.address_status).where(
-            t.notification_settings.c.human_id == human_id
-        )
-    ).first()
-    if row is None or row.address is None or row.address_status != "verified":
-        return None  # a disabled address receives nothing (§18.7): no way to confirm
-    return str(row.address)
+    # A disabled address receives nothing (§18.7): no way to confirm.
+    row = verified_row(conn, human_id)
+    return None if row is None else str(row.address)
 
 
 def request(conn: Connection, hub: Settings, caller: Caller, confirm: str) -> dict[str, Any]:
@@ -336,9 +335,9 @@ def _digest(nonce: str) -> str:
 
 
 def export_url(public_url: str) -> str:
-    """The dashboard's account page, which signs in and asks for the step-up before the
-    export: never the API route (§2.9)."""
-    return f"{public_url}/account"
+    """The dashboard's Security → Your data, which signs in and asks for the step-up before
+    the export: never the API route (§2.9)."""
+    return f"{public_url}/account/security/data"
 
 
 def _mail(conn: Connection, public_url: str, human: Any, address: str, token: str) -> None:
@@ -363,7 +362,7 @@ def _mail(conn: Connection, public_url: str, human: Any, address: str, token: st
             f"Confirm the deletion: {public_url}/mail/account-deletion/{token}\n\n"
             "The link is valid for 24 hours and works once. Nothing changes until you "
             "confirm. If this was not you, change your password: that withdraws the "
-            f"request. Your sessions: {public_url}/account/sessions\n"
+            f"request. Your sessions: {public_url}/account/security/sessions\n"
         ),
     )
 
@@ -538,6 +537,9 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
         conn.execute(delete(t.soul_version).where(t.soul_version.c.agent_id.in_(owned)))
         conn.execute(delete(t.soul).where(t.soul.c.agent_id.in_(owned)))
         _forget_soul_texts(conn, owned)
+        # Every profile's public note goes too (§2.9); `delete_profile` above dropped those of
+        # the live profiles already, and a tombstone keeps none (§6.3).
+        conn.execute(delete(t.public_note).where(t.public_note.c.agent_id.in_(owned)))
     # Its memberships in organisations end (§2.9, §6.26); the check that it is nobody's last
     # owner is `blocker`, made under the organisations' locks. Before the project memberships
     # end: the `member_updated` of a seat the hub kept must not say `org_owner`.
@@ -702,6 +704,20 @@ def _forget_confirmations(conn: Connection, human_id: str) -> None:
             .values(repository_owner_confirmed=False, repository_confirmed_by=None)
         )
         wakeups.forget_repository_everywhere(conn, project_id)
+    # The GitLab tokens it set go with it (§2.9, §17.4.1): a credential the account gave, which
+    # no read may use any more, as a token counts only for the human named in `confirmed_by`.
+    for project_id in forge_project_tokens.set_by_human(conn, human_id):
+        lock_project(conn, project_id)
+        gone = conn.execute(
+            delete(t.forge_project_token).where(
+                t.forge_project_token.c.project_id == project_id,
+                t.forge_project_token.c.set_by == human_id,
+            )
+        ).rowcount
+        if gone:  # as `remove`: an event only for a row this deletion removed
+            # `by: null`, as every event the deletion writes names no actor (`HUB`): the hub's
+            # own change, never a pointer at the deleted account.
+            forge_project_tokens.changed(conn, project_id, "removed", HUB, None)
 
 
 def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
@@ -722,6 +738,8 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
         for installation_id in installations:
             wakeups.forget_token_everywhere(conn, hub.github_app, installation_id)
     conn.execute(delete(t.email_sign_in).where(t.email_sign_in.c.human_id == human_id))
+    # Its identity links go: the provider accounts stay untouched at the provider (§2.11.4).
+    conn.execute(delete(t.sign_in_identity).where(t.sign_in_identity.c.human_id == human_id))
     # The instance admin's limits for this account (§16.5.1) go with it; who set a limit on
     # another account or a project stays, as with an instance setting.
     conn.execute(delete(t.limit_override).where(t.limit_override.c.human_id == human_id))
@@ -781,8 +799,8 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
     the account's own records and its declared limit; the row stays with `deleted_at`,
     its handle taken for good (§2.9). The row is written last: ordinary work locks it
     after project locks (account records), and so does the deletion; what the removals
-    wrote into events before it is shaped when read (`views.shape_deleted`). The public profile
-    goes with the row's other personal text and its page with `touch` after it (§16.9). Its
+    wrote into events before it is shaped when read (`deleted_accounts.shape_deleted`). The public
+    profile goes with the row's other personal text and its page with `touch` after it (§16.9). Its
     aliases (§6.24) stay with the row, as its handle does: both stay taken."""
     known = _addresses(conn, human_id)
     _forget_mail(conn, human_id, known)  # its pending registrations go here too
@@ -840,6 +858,8 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
             interface_language=None,
             start_tabs=None,  # project ids only, but the person's choice (§5.1)
             starred=None,  # the public projects the person kept (§5.1 "Stars", §2.9)
+            first_steps=None,  # where the person's first steps stood (§5.1 "First steps")
+            seen_release=None,  # the newest release the person had seen (§5.1 "Seen release")
             experiment_notice_understood_at=None,  # the person's own confirmation (§5.1)
             broadcasts=None,  # the owner's choice of hub broadcasts (§16.12)
             discuss_first=False,  # the person's "discuss first" switch (§19.4), its default

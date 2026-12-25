@@ -185,21 +185,25 @@ def not_in_clone(base: Path) -> str:
             f"directory each: {shown}{f', … {more} more' if more > 0 else ''}. Set this agent's "
             f"own for every maity command, e.g. {state_dir_use(found[0])}"
         )
-    sep = "\\" if sys.platform == "win32" else "/"
+    layout = ("<hub host>", "<agent-handle>")
     return (
         f"{lead}Run maity from the clone the agent works in. Without one, `maity join` keeps "
-        f"the identity in {_state_home() / 'maity'}{sep}<hub host>{sep}<agent-handle> and "
+        f"the identity in {_state_home().joinpath('maity', *layout)} and "
         "prints the line that sets it for every later command; no agent has joined outside a "
         f"clone on this machine yet. A directory of your choosing is set the same way, e.g. "
-        f"`{state_dir_example(f'<hub host>{sep}<agent-handle>')}` (one directory per agent "
-        "identity, never shared)"
+        f"`{state_dir_example(*layout)}` (one directory per agent identity, never shared)"
     )
+
+
+# Every character PowerShell reads as a single quote: the ASCII one and U+2018, U+2019,
+# U+201A, U+201B. Each ends a single-quoted string, and doubled stands for itself.
+POWERSHELL_SINGLE_QUOTES = "'‘’‚‛"
 
 
 def state_dir_line(directory: Path) -> str:
     """The line that sets `directory` as the state directory, in the shell of this system."""
     if sys.platform == "win32":
-        quoted = str(directory).replace("'", "''")
+        quoted = "".join(ch * 2 if ch in POWERSHELL_SINGLE_QUOTES else ch for ch in str(directory))
         return f"$env:{STATE_DIR_ENV} = '{quoted}'"
     return f"export {STATE_DIR_ENV}={shlex.quote(str(directory))}"
 
@@ -298,11 +302,10 @@ def _subdirs(directory: Path) -> list[Path]:
     return [e for e in entries if not e.is_symlink() and e.is_dir()]
 
 
-def state_dir_example(name: str) -> str:
-    """The line that sets a state directory of an agent's own, in the shell of this system."""
-    if sys.platform == "win32":
-        return f'$env:{STATE_DIR_ENV} = "$env:LOCALAPPDATA\\maity\\{name}"'
-    return f"export {STATE_DIR_ENV}=~/.local/state/maity/{name}"
+def state_dir_example(*names: str) -> str:
+    """The line that sets a state directory of an agent's own below the state home's `maity`,
+    by `state_dir_line`: one root and one quoting rule for every directory a message names."""
+    return state_dir_line(_state_home().joinpath("maity", *names))
 
 
 def identity_dir(hub_host: str, handle: str) -> Path:
@@ -904,7 +907,49 @@ def load_state(state_dir: Path, name: str = STATE_FILE) -> dict[str, Any]:
     return data
 
 
+def state_text(data: dict[str, Any]) -> str:
+    """The exact text `save_state` writes for `data`."""
+    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+
+
+def holds_state_text(state_dir: Path, text: str, name: str = STATE_FILE) -> bool:
+    """Whether the state file `name` holds exactly `text` now, byte for byte, as `save_state`
+    writes it. Opened without following a link (where the system can) and without waiting,
+    then checked through that descriptor, as `credential_fingerprint` does: a regular file with
+    one link, of this user's, that group and others cannot reach (what `load_state` asks of
+    it). False on any doubt (missing, a link, no regular file, another size, a failed read), so
+    a caller that skips a write on True writes in every other case."""
+    path = state_dir / name
+    want = text.encode("utf-8")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        if path.is_symlink():
+            return False
+        fd = os.open(path, flags)
+    except OSError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != len(want):
+            return False
+        if sys.platform != "win32" and (
+            info.st_uid != os.getuid() or info.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
+        ):
+            return False
+        chunks: list[bytes] = []
+        while chunk := os.read(fd, len(want) + 1 - sum(map(len, chunks))):
+            chunks.append(chunk)
+            if sum(map(len, chunks)) > len(want):
+                return False
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return b"".join(chunks) == want
+
+
 def save_state(state_dir: Path, data: dict[str, Any], name: str = STATE_FILE) -> Path:
     path = state_dir / name
-    _atomic_write(path, json.dumps(data, indent=2, sort_keys=True) + "\n")
+    _atomic_write(path, state_text(data))
     return path

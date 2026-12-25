@@ -22,9 +22,10 @@ from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import chat_access_history, clock, namespace, write_guard
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.views import ts
+from maity_hub.principals import handles_of
 
 MAX_ENTRIES = 1000  # allow and deny together, per human
 TEXT_MAX = 1000  # characters of `allowed` and `denied`
@@ -221,6 +222,7 @@ def _one_subject(body: dict[str, Any], allowed: Iterable[str]) -> str:
 # Writes --------------------------------------------------------------------------------------
 
 
+@chat_access_history.flushes
 def create_allow(conn: Connection, me: str, body: dict[str, Any]) -> str:
     """`POST /me/chat-access/allow` (§9.6): a new allow entry of `me`, its id."""
     _lock(conn, me)
@@ -260,6 +262,7 @@ def create_allow(conn: Connection, me: str, body: dict[str, Any]) -> str:
     return str(values["id"])
 
 
+@chat_access_history.flushes
 def patch_allow(conn: Connection, me: str, entry_id: str, body: dict[str, Any]) -> None:
     """`PATCH /me/chat-access/allow/{id}` (§9.6). A `duration` sent starts the time again from
     now; one not sent keeps `until`. `their_agents` and `their_human` only on a side's entry."""
@@ -307,6 +310,7 @@ def patch_allow(conn: Connection, me: str, entry_id: str, body: dict[str, Any]) 
     chat_access_history.after(conn, was)
 
 
+@chat_access_history.flushes
 def create_deny(conn: Connection, me: str, body: dict[str, Any]) -> str:
     """`POST /me/chat-access/deny` (§9.6): a new deny entry, its id. It removes the caller's
     allow entries for the same agents and subject: a side's or a project's. An allow for all
@@ -376,6 +380,7 @@ def _narrow(conn: Connection, allows: Sequence[Any], agents_all: bool, agents: l
     _prune(conn, [entry.id for entry in allows])
 
 
+@chat_access_history.flushes
 def delete_entry(conn: Connection, me: str, kind: str, entry_id: str) -> None:
     """`DELETE /me/chat-access/{allow|deny}/{id}`: also when the entry was not there."""
     _lock(conn, me)
@@ -451,6 +456,7 @@ def _prune(conn: Connection, entry_ids: list[str]) -> None:
 # Cleanup when what an entry names goes ------------------------------------------------------
 
 
+@chat_access_history.flushes
 def forget_human(conn: Connection, human_id: str) -> None:
     """A deleted account (§2.9): its own entries, and every entry naming it as a side or as the
     human of a deny, go. Its agents are taken out of every entry by `forget_agent`, which the
@@ -470,6 +476,7 @@ def forget_human(conn: Connection, human_id: str) -> None:
         _drop(conn, gone)
 
 
+@chat_access_history.flushes
 def forget_agent(conn: Connection, agent_id: str) -> None:
     """A deleted agent profile (§6.3): taken out of every entry; a deny of it goes.
 
@@ -556,7 +563,10 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         ):
             agents.setdefault((a.entry_id, a.side), []).append(a.agent_id)
     humans = {r.owner_id for r in rows} | {r.subject_human_id for r in rows}
-    handles = _handles(conn, {h for h in humans if h is not None})
+    # One statement up to `chunks.CHUNK` (500) distinct humans; above that, on purpose, one
+    # per 500 ids, which keeps each IN list far below the databases' bound-parameter limits.
+    # The handles are the same as one statement's.
+    handles = handles_of(conn, humans)
     projects = {r.project_id for r in rows if r.project_id is not None}
     names = namespace.full_names(conn, projects) if projects else {}
     out = []
@@ -595,16 +605,6 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         view.update(by=r.by, since=ts(r.since))
         out.append(view)
     return out
-
-
-def _handles(conn: Connection, human_ids: set[str]) -> dict[str, str]:
-    if not human_ids:
-        return {}
-    h = t.human.c
-    return {
-        row.id: row.handle
-        for row in conn.execute(select(h.id, h.handle).where(h.id.in_(human_ids)))
-    }
 
 
 def exported(conn: Connection, human_id: str) -> dict[str, list[dict[str, Any]]]:

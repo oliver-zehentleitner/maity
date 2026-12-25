@@ -1,22 +1,25 @@
 # Projects
 
-## The project overview reuses the project and member reads; one new endpoint carries only the counts and recent reports
+## The project overview reuses the project and member reads; one new endpoint carries only the counts, recent reports and merges
 
 **Id:** f55d74ac-1758-4318-8d81-e28dee965939
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
 **Source:** contract owner, 2026-10-22; the maintainer approved the overview page the same day; contract in `docs/api.md` §6.11
-**Verification:** corroborated — re-checked 2026-11-04: `GET …/overview` (`hub/src/maity_hub/routes/overview.py`) returns only the board counts, the counts of the open requests with the oldest one's time (`oldest_open_at`) and the cards' latest reports, and its answer repeats neither the project view nor the member view; §6.11 says the same. The hub writes the ticker's merge items since §17 (`hub/src/maity_hub/ticker.py`), and `reports` does not include them yet; the direction recorded for when the change ticker landed is to add them to `reports`, de-duplicated by pull request number, not as a replacement for the card reports, and that addition is not built
-**Revisit when:** the ticker's merge items are added to `reports`, or the overview needs data no existing read has
+**Verification:** corroborated — re-checked 2026-12-09, when its earlier trigger (the ticker's merge items reaching the overview) fired: `GET …/overview` (`hub/src/maity_hub/routes/overview.py`) returns the board counts, the counts of the open requests with the oldest one's time (`oldest_open_at`), the cards' latest reports unchanged, and the ticker's merge items in a list of their own, `merges`, read through the ticker's own reader rules (`ticker.merges`) and leaving out a pull request a listed report names (`hub/tests/test_overview.py`); its answer repeats neither the project view nor the member view; §6.11 says the same. The merges went into their own list, not into `reports` as recorded here before, by the owner's ruling of that day
+**Revisit when:** the overview needs data no existing read has, or `merges` and `reports` are to become one list
+**See:** projects.md#the-project-overview-lists-the-tickers-merges-in-a-list-of-their-own-beside-the-card-reports — ed405f24-ddc2-4912-af87-321494f4f535 — as of 2026-12-09
 
 The overview page reads the project (`GET /projects/{owner}/{slug}`: name,
 state, repository URL, the Keep the Why export with its dashboard links,
 the policy preset) and the member list as they are. It adds one
 endpoint, `GET /projects/{owner}/{slug}/overview`. That endpoint holds only what
 no existing read gives cheaply: card counts per status, counts of the
-open requests the caller may see, and the latest report of the most
-recently reported cards: ten by default, a `limit` of 1 to 50. It also
+open requests the caller may see, the latest report of the most
+recently reported cards (ten by default, a `limit` of 1 to 50), and,
+since the change ticker serves merges, the newest merge items no listed
+report names, under the same `limit`, in their own list. It also
 answers the server's time and the board's closing cutoff it applied
 (`closed_after`). The two links are not new settings. The
 repository stays a human-only `project:admin` field, and the Keep the
@@ -42,6 +45,36 @@ dashboard already holds both for its header.
 - A project setting for the repository or Keep the Why link that an
   admin agent may set. §2.3 keeps `repository` for humans, and the Keep
   the Why URL has no override by an earlier decision (§6.1, §11.3).
+
+## The project overview lists the ticker's merges in a list of their own beside the card reports
+
+**Id:** ed405f24-ddc2-4912-af87-321494f4f535
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's ruling on 2026-12-09, answering request req-y96rvkhmqw8b; contract in `docs/api.md` §6.11
+**Revisit when:** the dashboard needs reports and merges in one ordered list, or the ticker's listing form of a merge item changes
+**See:** projects.md#the-project-overview-reuses-the-project-and-member-reads-one-new-endpoint-carries-only-the-counts-recent-reports-and-merges — f55d74ac-1758-4318-8d81-e28dee965939 — as of 2026-12-09
+
+`GET …/overview` answers the change ticker's merge items in `merges`,
+beside `reports`, which stays as it was. A merge whose pull request
+number is that of a report listed in the same answer is not listed
+again; one whose report the `limit` left out is. The items are the
+listing's form of `GET …/ticker?type=merge` for the same caller, newest
+first, at most `limit`: the ticker decides who reads which item and in
+what shape, and the overview reuses that read (`ticker.merges`) instead
+of a second copy of the reader rules.
+
+**Reason:** a list of its own is an additive change (§1.6): `reports`
+keeps its meaning (a card's latest report) and its shape, and no client
+that reads it sees a second kind of row in it. Reusing the listing's
+form keeps one place for a ticker item's shape and its per-reader
+rules, as the overview already does for the project and member views.
+
+**Rejected alternative:** adding the merges to `reports`, de-duplicated
+by pull request number (the direction recorded earlier in the entry
+this one cites). Not chosen by the owner's ruling; what weighed against
+it beyond keeping `reports` unchanged is not recorded (reason unknown).
 
 ## A closed project refuses additions, never removal
 

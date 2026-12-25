@@ -27,14 +27,13 @@ from maity_hub import (
     moderation,
     paths,
     registration,
-    shared_counts,
     wakeups,
 )
 from maity_hub.auth import anonymous, device_codes, second_factor, sessions, sign_in_settings
 from maity_hub.auth.caller import SESSION_COOKIE, Caller, require_secure_transport
 from maity_hub.deps import AnyCaller, engine_of, origin_of, settings_of, wait_of
 from maity_hub.errors import ApiError, forbidden, humans_only, not_found, rate_limited
-from maity_hub.ratelimit import Limiter
+from maity_hub.ratelimit import Breaker, Limiter
 from maity_hub.routes.auth import end_presented, member_of, pending_answer, set_session_cookies
 
 router = APIRouter(prefix="/auth")
@@ -51,10 +50,9 @@ REDEEM_BY_ADDRESS = Limiter(10, 60, name="routes.device_codes.REDEEM_BY_ADDRESS"
 # not to be "fixed" into a per-source limit (§2.6.4).
 WRONG_CODES = Limiter(60, 60, name="routes.device_codes.WRONG_CODES")
 BREAKER_SECONDS = 60
-_breaker = {"until": 0.0}  # monotonic time until which every redemption is refused
-
-# The one long-poll per session or pending cookie; a newer one supersedes it.
-_holding: dict[str, object] = {}
+# Every redemption refused while it is shut; across replicas on PostgreSQL, where a trip on
+# one shuts all of them (replicas.md 2bd65fec).
+BREAKER = Breaker("routes.device_codes.breaker", BREAKER_SECONDS)
 
 
 class Strict(BaseModel):
@@ -94,37 +92,38 @@ async def _hold(
     first = await run_in_threadpool(read)
     if wait == 0 or first["status"] in ("used", "denied", "expired"):
         return first
-    token = object()
-    _holding[key] = token  # held before the announcement, which may supersede it at once
+    # One long-poll per session or pending cookie: a newer one supersedes it (`wakeups.held`).
     # The code's writers ring the key (`ring_code`); expiry, which nothing writes, is the
     # fallback's to see.
-    hold = wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
-
-    def taken_over() -> None:  # a newer wait of the key on another replica (`wakeups`)
-        if _holding.get(key) is token:
-            del _holding[key]
-        hold.wake()
-
-    closed: Callable[[], None] | None = None
     deadline = time.monotonic() + wait
+    hold = await wakeups.held(engine, "device", wait_key=key, ring_key=key, poll=POLL)
     current = first
     try:
-        closed = await wakeups.opened(engine, "device", key, taken_over)
         # A stopping hub answers with what it has; the client simply waits again (§8.3).
         while time.monotonic() < deadline and not longpoll.stopping.is_set():
+            # Before every pause: a wait that was superseded is not woken to end a pause, and a
+            # superseded wait does not sleep (the fallback, 2 s on PostgreSQL, or the poll).
+            if hold.superseded:
+                break
             await hold.pause(deadline - time.monotonic())
-            if _holding.get(key) is not token:
-                return {**current, "superseded": True}
+            # Right after the pause, before the read: a displaced pending wait whose sign-in
+            # completed meanwhile no longer finds its row (the pending hash is cleared), and the
+            # read would answer 404 before the decision below.
+            if hold.superseded:
+                break
             current = await run_in_threadpool(read)
             if current["status"] != first["status"]:
                 break
+        # The one place a held wait answers superseded, however the loop ended: after the
+        # registration (which can use up the budget, so the loop does not run), after a pause,
+        # after the read (a replacement can register during it), at the deadline, when the hub
+        # stops. A superseded wait answers superseded even when its read found the status
+        # changed: the wait that took over owns what came in (§8.3), as the events waits do.
+        if hold.superseded:
+            return {**current, "superseded": True}
         return current
     finally:
         hold.close()
-        if closed is not None:
-            closed()
-        if _holding.get(key) is token:
-            del _holding[key]
 
 
 # --- the signed-in device (A) --------------------------------------------------------
@@ -219,30 +218,13 @@ def _creator_answer(request: Request, code_id: str, session_hash: str) -> JSONRe
 # --- the new device (B) --------------------------------------------------------------
 
 
-def _breaker_shut_for() -> float:
-    """Seconds the instance-wide breaker still refuses every redemption; across replicas on
-    PostgreSQL, where a trip on one shuts all of them (replicas.md 2bd65fec)."""
-    if shared_counts.active():
-        return shared_counts.until("routes.device_codes.breaker", "instance") - time.time()
-    return _breaker["until"] - time.monotonic()
-
-
-def _trip_breaker() -> None:
-    if shared_counts.active():
-        shared_counts.set_until(
-            "routes.device_codes.breaker", "instance", time.time() + BREAKER_SECONDS
-        )
-        return
-    _breaker["until"] = time.monotonic() + BREAKER_SECONDS
-
-
 @router.post("/device-login")
 def redeem_code(body: Redeem, request: Request) -> JSONResponse:
     anonymous.entry(request)
     _require_enabled(request)
     origin = origin_of(request)
-    tripped = _breaker_shut_for()
-    if tripped > 0:
+    tripped = BREAKER.shut_for()
+    if tripped > 0:  # the seconds left, rounded up (registration's breaker adds one)
         raise rate_limited(max(1, int(tripped + 0.999)))
     wait = REDEEM_BY_ADDRESS.hit(origin.limit_key)
     if wait:
@@ -259,8 +241,9 @@ def redeem_code(body: Redeem, request: Request) -> JSONResponse:
     if redeemed is None:
         WRONG_CODES.hit("instance")
         if WRONG_CODES.blocked("instance"):
-            # 60 wrong codes within a minute: every redemption is refused for a minute.
-            _trip_breaker()
+            # 60 wrong codes within a minute: every redemption is refused for a minute. The
+            # 60th is counted by the limiter and still answered `code_invalid` itself.
+            BREAKER.trip()
         raise device_codes.code_invalid()
     row, pending = redeemed
     response = JSONResponse(
@@ -361,6 +344,7 @@ def methods(request: Request) -> JSONResponse:
         offered = sign_in_settings.view(conn, hub)
         email_link = offered["email_link_available"]
         password_reset = offered["password_reset_available"]
+        providers = sign_in_settings.offered_providers(conn, hub)  # §2.11.1
         env = hub.registration or registration.RegistrationEnvironment()
         resolved = registration.resolve(
             conn, env, registration.mail_ready(conn, hub), hub.public_url
@@ -379,5 +363,7 @@ def methods(request: Request) -> JSONResponse:
             and "allowlist" not in resolved.missing
             and not maintenance.running_now(engine_of(request)),
             "terms": terms if isinstance(terms, dict) else None,
+            # The sign-in providers on offer, in the order of §2.11.1; nothing about any account.
+            "providers": providers,
         }
     )

@@ -6,7 +6,7 @@
 **Type:** workaround
 **Status:** active
 **Evidence:** confirmed
-**Source:** the delta review of #748 (the fixture's `/people` route), 2026-10-30; `hub/src/maity_hub/routes/people.py` (`page_served` read from the store)
+**Source:** the delta review of #748 (the fixture's `/people` route), 2026-10-30; `hub/src/maity_hub/routes/people.py` (`page_served` read from the store); the card tsk-qakd8fczebba, 2026-12-07 (the fixture's rule compared with the hub's, the hold added)
 **See:** https://github.com/oliver-zehentleitner/maity — 4423561d-6f8e-4ad5-8729-0b896fb37e3c — as of 2026-10-31
 **Revisit when:** the fixture's switch no longer answers as the hub does; the first trigger, the hub rendering an organisation's page kind, has happened (`public_orgs.render_org`)
 
@@ -17,6 +17,11 @@ page (`public_orgs.render_org`) and answers `page_served: true` for an
 organisation whose page is in the store and not on hold. The person
 view's **View public page** branch for an organisation is drawn against
 the real hub too.
+
+Since 2026-12-07 (card tsk-qakd8fczebba) the fixture answers
+`page_served` for an organisation when its switch is on and no
+moderation hold stands, as the hub's rule asks; no fixture state that
+can be reached changes its answer.
 
 **Reason:** with the hub's answer of the time the branch would never
 have been drawn in smoke, and would have broken unseen when the hub

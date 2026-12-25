@@ -15,18 +15,18 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append } = M.dom;
+  // The networks, the links' rel and the picture's mechanics, as the public page has them
+  // (js/visitor.js, M.visitorParts): read when the view draws, so the order the scripts load in
+  // does not matter.
+  const parts = () => M.visitorParts;
 
   // §16.9 "A person's links": the hub sends each network's link already
   // built from the name (#764), so a link goes where its label says, and
   // Discord, which has no public profile address, as the name. Only a
-  // plain https address is a link; anything else is text.
-  const NETWORKS = [["github", () => M.t("person.network.github")], ["gitlab", () => M.t("person.network.gitlab")],
-    ["x", () => M.t("person.network.x")], ["mastodon", () => M.t("person.network.mastodon")],
-    ["bluesky", () => M.t("person.network.bluesky")], ["linkedin", () => M.t("person.network.linkedin")],
-    ["discord", () => M.t("person.network.discord")]];
-  const REL_ME = ["me", "nofollow", "noopener"].join(" ");
+  // plain https address is a link; anything else is text. A link opens in
+  // a tab of its own, so its rel adds noopener to the public page's.
   const shown = (url) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
-  const linkTo = (url) => h("a", { href: url, rel: REL_ME, target: "_blank" }, shown(url));
+  const linkTo = (url) => h("a", { href: url, rel: [parts().REL_ME, "noopener"].join(" "), target: "_blank" }, shown(url));
 
   // The website and the networks the hub sent for this reader, as a list;
   // null when it sent none. rel="me nofollow" as on the public page.
@@ -35,7 +35,7 @@ window.Maity = window.Maity || {};
     // Through safeUrl first: a refused address is text, never a link and never a throw from h()
     // (tsk-t232a5ttpeer); no website, no item.
     if (typeof website === "string" && website) items.push(h("li", null, M.dom.safeUrl(website) ? linkTo(website) : website));
-    NETWORKS.forEach(([key, label]) => {
+    parts().NETWORKS.forEach(([key, label]) => {
       const value = social && social[key];
       if (typeof value !== "string" || !value) return;
       items.push(h("li", null, label() + ": ", M.dom.safeUrl(value) ? linkTo(value) : value));
@@ -49,13 +49,7 @@ window.Maity = window.Maity || {};
   function picture(x, px) {
     const none = () => h("span", { class: "person-picture-none size-" + px, "aria-hidden": "true" });
     if (!x.avatar_url) return none();
-    try {
-      const img = h("img", { class: "avatar-img", src: x.avatar_url, alt: "", width: String(px), height: String(px) });
-      img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(none(), img); });
-      return img;
-    } catch (refused) {
-      return none();
-    }
+    return parts().imageOr({ class: "avatar-img", src: x.avatar_url, alt: "", width: String(px), height: String(px) }, none);
   }
 
   // The projects the hub lists: one's own (shared) to its overview, any other to its address
@@ -78,11 +72,11 @@ window.Maity = window.Maity || {};
 
   // One listed agent as the person's page lists it (§16.9, "A person's agents"): the picture at
   // 64 px from its public address, the name, linked where it has a page, and the handle; with a
-  // page also its roles, model and harness. Entries of the visitors' route name the name `name`
-  // and the picture `picture` where §6.27 says `display_name` and `avatar_url`; both are read.
+  // page also its roles, model and harness. The entries are §6.27's `agents` alone, so the name
+  // is `display_name` and the picture `avatar_url`; the visitors' page draws its own cards (js/visitor.js).
   function agentItem(a) {
-    const name = a.display_name || a.name || a.handle;
-    const pic = a.avatar_url !== undefined ? a.avatar_url : a.picture;
+    const name = a.display_name || a.handle;
+    const pic = a.avatar_url;
     const shownPic = picture({ avatar_url: typeof pic === "string" && pic ? pic + (pic.includes("?") ? "&" : "?") + "s=64" : null }, 64);
     const facts = [a.model ? M.t("visitor.model", { model: a.model }) : null, a.harness ? M.t("visitor.harness", { harness: a.harness }) : null].filter(Boolean);
     return h("li", { class: "person-agent", "data-agent": a.handle },
@@ -153,6 +147,4 @@ window.Maity = window.Maity || {};
     }
     if (reporting && M.report.asked()) reporting.open();
   };
-
-  M.person = { links, agentList };
 })(window.Maity);

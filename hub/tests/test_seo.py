@@ -152,10 +152,16 @@ def test_the_shell_is_noindex_and_the_landing_page_at_the_root_is_not(
 
 def test_the_join_host_has_neither_file(make_client: ClientFactory) -> None:
     client = make_client(join_url="https://join.example")
+    headers = {"host": "join.example"}
     for path in ("/robots.txt", "/sitemap.xml"):
-        answer = client.get(path, headers={"host": "join.example"}, follow_redirects=False)
+        answer = client.get(path, headers=headers, follow_redirects=False)
+        head = client.request("HEAD", path, headers=headers, follow_redirects=False)
         assert answer.status_code == 404, path
         assert answer.json()["error"]["code"] == "not_found"
+        assert head.status_code == 404, path
+        assert head.headers["Maity-Error"] == "not_found"
+        assert head.content == b""
+        assert "location" not in head.headers
 
 
 def test_the_exception_for_the_files_is_the_files_own(settings: Settings) -> None:

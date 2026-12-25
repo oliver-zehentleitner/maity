@@ -18,6 +18,7 @@ from sqlalchemy import Connection, case, select
 
 from maity_hub import agent_owners, cards, policy, scopes
 from maity_hub import tables as t
+from maity_hub.db import indexed_by
 from maity_hub.errors import ApiError
 
 REASON = "own_approvals"
@@ -43,9 +44,7 @@ def outside_agent(conn: Connection, project: Any, agent_id: str) -> bool:
     The membership is the active row, else the most recent (a reporter who has left). Trust
     and mark belong to their row: §2.3's one way out of `outside` is removal and a member's
     fresh join, which makes a new row without either (the lead's ruling of 2026-11-23)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, agent_id)
     if owner is None:
         return True
     row = conn.execute(
@@ -62,7 +61,7 @@ def outside_agent(conn: Connection, project: Any, agent_id: str) -> bool:
         return True
     # An owner whose account is suspended or deleted makes no agent the project's own (the
     # lead's ruling of 2026-11-23): its agent's work is gated, failing closed.
-    return not agent_owners.owner_is_member(conn, project.id, str(owner)) or not _live_account(
+    return not agent_owners.owner_is_member(conn, project.id, str(owner)) or not live_account(
         conn, str(owner)
     )
 
@@ -93,15 +92,13 @@ def _excluded_owners(conn: Connection, card: Any) -> set[str]:
     agents = _workers(conn, card)
     if not agents:
         return set()
-    rows = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id.in_(agents))
-    ).scalars()
-    return {str(owner) for owner in rows if owner is not None}
+    return set(agent_owners.owners_of(conn, agents).values())
 
 
-def _live_account(conn: Connection, human_id: str) -> bool:
+def live_account(conn: Connection, human_id: str) -> bool:
     """An active account, neither suspended nor deleted: only such a human approves, or makes
-    its agents the project's own (the lead's ruling of 2026-11-23)."""
+    its agents the project's own (the lead's ruling of 2026-11-23), or holds a card a merge
+    may close (`merged._holder_may_close`)."""
     row = conn.execute(
         select(t.human.c.account_status, t.human.c.suspended_at, t.human.c.deleted_at).where(
             t.human.c.id == human_id
@@ -115,6 +112,34 @@ def _live_account(conn: Connection, human_id: str) -> bool:
     )
 
 
+def _signs(trust: str, role_base: str, kind: str) -> bool:
+    """Whether trust and role give the standing a signature needs (§6.4): `tasks:review` or
+    `tasks:test`, or for a human trust `owner`, which gives a human every scope."""
+    return (kind == "human" and trust == "owner") or any(
+        scopes.has_scope(trust, role_base, kind, scope) for scope in SIGNING_SCOPES
+    )
+
+
+def _standing_row(
+    conn: Connection, project: Any, principal: str, kind: str | None, isolated: bool = False
+) -> Any:
+    """The principal's membership row in the project that is active and not removed, and
+    unless `isolated` not isolated either; None without one. `kind` says where the principal
+    is read: `human` its `human_id`, `agent` its `agent_id`, None either column. A NULL
+    `active` (a removed row) never stands."""
+    m = t.membership.c
+    if kind == "human":
+        who = m.human_id == principal
+    elif kind == "agent":
+        who = m.agent_id == principal
+    else:
+        who = (m.agent_id == principal) | (m.human_id == principal)
+    where = [m.project_id == project.id, who, m.active.is_(True), m.removed_at.is_(None)]
+    if not isolated:
+        where.append(m.isolated_since.is_(None))
+    return conn.execute(select(m.id, m.trust, m.role_base).where(*where)).first()
+
+
 def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) -> bool:
     """What the hub records on a `review_result` when it stores it (`event.review_signer`):
     whether its author stood as a signer at that moment, on the membership `row` it posted
@@ -126,42 +151,27 @@ def signer_when_posted(conn: Connection, project: Any, row: Any, bridged: bool) 
     if row.active is not True:
         return False
     kind = "human" if row.human_id is not None else "agent"
-    if not (
-        (kind == "human" and row.trust == "owner")
-        or any(scopes.has_scope(row.trust, row.role_base, kind, s) for s in SIGNING_SCOPES)
-    ):
+    if not _signs(row.trust, row.role_base, kind):
         return False
     if kind == "human":
-        return _live_account(conn, str(row.human_id))
+        return live_account(conn, str(row.human_id))
     if row.trust == scopes.OUTSIDE or row.joined_outside:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     return (
         owner is not None
         and agent_owners.owner_is_member(conn, project.id, str(owner))
-        and _live_account(conn, str(owner))
+        and live_account(conn, str(owner))
     )
 
 
 def _human_of_the_project(conn: Connection, project: Any, human_id: str) -> bool:
     """A human member, not isolated, whose trust and role give `tasks:review` or `tasks:test`
     (trust `owner` gives every scope), the standing a signature in `approvals` needs (§6.4)."""
-    row = conn.execute(
-        select(t.membership.c.trust, t.membership.c.role_base).where(
-            t.membership.c.project_id == project.id,
-            t.membership.c.human_id == human_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.removed_at.is_(None),
-            t.membership.c.isolated_since.is_(None),
-        )
-    ).first()
-    if row is None or not _live_account(conn, human_id):
+    row = _standing_row(conn, project, human_id, "human")
+    if row is None or not live_account(conn, human_id):
         return False
-    return row.trust == "owner" or any(
-        scopes.has_scope(row.trust, row.role_base, "human", scope) for scope in SIGNING_SCOPES
-    )
+    return _signs(row.trust, row.role_base, "human")
 
 
 def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]) -> bool:
@@ -171,24 +181,11 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
     picked by the setting."""
     if outside_agent(conn, project, agent_id):
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    if owner is None or str(owner) in excluded:
+    owner = agent_owners.owner_of(conn, agent_id)
+    if owner is None or owner in excluded:
         return False
-    standing = conn.execute(
-        select(t.membership.c.trust, t.membership.c.role_base).where(
-            t.membership.c.project_id == project.id,
-            t.membership.c.agent_id == agent_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.removed_at.is_(None),
-            t.membership.c.isolated_since.is_(None),
-        )
-    ).first()
-    if standing is None or not any(
-        scopes.has_scope(standing.trust, standing.role_base, "agent", scope)
-        for scope in SIGNING_SCOPES
-    ):
+    standing = _standing_row(conn, project, agent_id, "agent")
+    if standing is None or not _signs(standing.trust, standing.role_base, "agent"):
         return False
     setting = policy.own_agents(project)
     owner_row = conn.execute(
@@ -198,7 +195,7 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
             t.membership.c.active.is_(True),
         )
     ).first()
-    if owner_row is None or not _live_account(conn, str(owner)):
+    if owner_row is None or not live_account(conn, str(owner)):
         return False
     if setting == "owners":
         return bool(owner_row.trust == "owner")
@@ -208,23 +205,30 @@ def _own_agent(conn: Connection, project: Any, agent_id: str, excluded: set[str]
 
 
 def _current_row(conn: Connection, project: Any, principal: str) -> int | None:
-    """The principal's active membership row in the project, if any."""
-    m = t.membership.c
-    found = conn.execute(
-        select(m.id).where(
-            m.project_id == project.id,
-            (m.agent_id == principal) | (m.human_id == principal),
-            m.active.is_(True),
-            m.removed_at.is_(None),
-        )
-    ).scalar()
-    return int(found) if found is not None else None
+    """The principal's active membership row in the project, if any, isolated or not: an
+    isolated author's `approve` is refused by its standing, not here."""
+    found = _standing_row(conn, project, principal, None, isolated=True)
+    return int(found.id) if found is not None else None
 
 
 def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> dict[str, str]:
     """The principals whose latest review result for the card is an `approve` on exactly
-    `head` that may count, by principal with `agent` or `human` (the lead's ruling of
-    2026-11-23). A card's results are those tied to it by `task_id` and those whose subject
+    `head` that may count, by principal with `agent` or `human` (`latest_approves`, the one
+    reading of a card's review results)."""
+    return {
+        principal: kind
+        for principal, (kind, approved, _seq) in latest_approves(conn, card, project).items()
+        if approved == head
+    }
+
+
+def latest_approves(conn: Connection, card: Any, project: Any) -> dict[str, tuple[str, str, int]]:
+    """The principals whose latest review result for the card is an `approve` that may count,
+    each with `agent` or `human`, the head it approves and the result's seq (the lead's ruling
+    of 2026-11-23). Own approvals take those on the reported head (`_review_approvers`), the
+    approved head those on any head (`approved_head`, §2.3): one reading for both.
+
+    A card's results are those tied to it by `task_id` and those whose subject
     names only its current pull request (§8.4) while the forge shows that pull request as the
     card's own (`cards.pr_names_card`, §2.3), read through the event's own columns: the read
     is bounded by the card's results, never the project's chat.
@@ -256,16 +260,30 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
     )
     # Two reads, each on its own index, merged by seq: tied to the card (`ix_event_subject`,
     # its type named so the index is sought) and named by its pull request alone
-    # (`ix_event_review_pr`). One `OR` would leave neither index usable.
+    # (`ix_event_review_pr`). One `OR` would leave neither index usable. The second does not
+    # name `subject_id IS NULL`: with SQLite's statistics that term let the planner skip-scan
+    # `ix_event_subject` through every message of the project, since `review_pr` is null on
+    # nearly all rows and its average looks large. The rows tied to a card are left out below.
+    # For the same reason SQLite is told to read it through `ix_event_review_pr` (`indexed_by`):
+    # with few distinct pull requests that average also made the planner prefer every message
+    # of the project by kind. The rows are the same on every engine.
     rows = list(
         conn.execute(
             select(*columns).where(*results, e.subject_type == "task", e.subject_id == card.id)
         ).all()
     )
     if pr is not None:
-        rows += conn.execute(
-            select(*columns).where(*results, e.review_pr == pr, e.subject_id.is_(None))
-        ).all()
+        rows += [
+            row
+            for row in conn.execute(
+                indexed_by(
+                    select(*columns).where(*results, e.review_pr == pr),
+                    t.event,
+                    "ix_event_review_pr",
+                )
+            ).all()
+            if row.subject_id is None
+        ]
     rows.sort(key=lambda row: int(row.seq))
     # Every row named by its pull request alone names `pr` (the second read): whether `#pr` is
     # this card's is one answer for all of them, asked only when there is such a row. The
@@ -292,20 +310,22 @@ def _review_approvers(conn: Connection, card: Any, project: Any, head: str) -> d
         principal = member.agent_id if member.agent_id is not None else member.human_id
         if principal is not None:
             latest[str(principal)] = (row, member)
-    approvers: dict[str, str] = {}
+    approvers: dict[str, tuple[str, str, int]] = {}
     for principal, (row, member) in latest.items():
         # A redacted row withdraws whatever it was, and has no verdict to approve with.
         review = {} if row.redacted else ((row.payload or {}).get("review") or {})
+        head = review.get("head")
         if (
             row.redacted
             or review.get("verdict") != "approve"
-            or review.get("head") != head
+            or not isinstance(head, str)
             or row.actor_bridge is not None
             or row.review_signer is not True
             or _current_row(conn, project, principal) != int(row.actor_membership)
         ):
             continue
-        approvers[principal] = "agent" if member.agent_id is not None else "human"
+        kind = "agent" if member.agent_id is not None else "human"
+        approvers[principal] = (kind, head, int(row.seq))
     return approvers
 
 

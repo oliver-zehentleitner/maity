@@ -92,6 +92,8 @@ window.Maity = window.Maity || {};
       : d.reason === "member_join_limit" ? { message: M.t("join.failed.member_limit", {
         field: Object.hasOwn(LIMIT_WORDS, d.field) ? LIMIT_WORDS[d.field] : d.field || M.t("join.limit.a_field") }) }
       : d.reason === "member_agents_max" ? { message: M.t("join.failed.member_max", { max: d.max }) }
+      // The owner's instances across all their agents and projects (§6.31): no rulebook raises it.
+      : err.code === "instance_quota" && d.scope === "human" ? { message: M.t("quota.instances_per_human", { count: d.count, max: d.limit }) }
       // No members:admin and the member's way closed (§3.1): say which right is missing.
       : err.code === "forbidden" && !d.reason && d.scope === "members:admin" ? { message: M.t("join.failed.no_admin") }
       : null;
@@ -434,6 +436,7 @@ window.Maity = window.Maity || {};
     // The project's members read again, for the instances a choice offers.
     // An outsider's list gives an outsider's keys, no instances: their agents from outside are read
     // by id, as the Agents page reads them (review A2925); a failed read keeps the list's row.
+    // An outsider site: its own check, as js/agents-page.js `outsideOwned` (tsk-kgph82yystd8).
     const byIdOutside = (items) => (outside ? Promise.all(items.map((m) => (m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside"
       ? M.api.get(ctx.base + "/members/" + encodeURIComponent(m.id)).catch(() => m) : m))) : Promise.resolve(items));
     async function rereadMembers() {
@@ -442,12 +445,14 @@ window.Maity = window.Maity || {};
 
     // An agent never holds trust owner; admin and the role proxy only from an
     // owner, proxy only with trust admin (§3.1, owner_only §2.3).
-    const trusts = outside ? ["outside"] : own ? M.trust.MEMBER_TRUSTS : ctx.isOwner ? ["member", "guest", "admin"] : ["member", "guest"];
+    // In the join's own order, member first and so chosen (M.trust.offeredTrusts `adminLast`).
+    const trustsFor = (current) => M.trust.offeredTrusts(ctx, "agent", { outside: !!outside, member: own, adminLast: true, current });
+    const trusts = trustsFor(null);
     const trust = h("select", { id: "join-trust" });
     // The trusts offered, and a membership's own where it is shown (showMembership).
     const fillTrust = () => {
       const wanted = shownMember ? shownMember.trust : trust.value;
-      const list = shownMember && wanted && !trusts.includes(wanted) ? trusts.concat([wanted]) : trusts;
+      const list = trustsFor(shownMember);
       append(clear(trust), list.map((r) => h("option", { value: r }, M.trust.trustWord(r))));
       trust.value = list.includes(wanted) ? wanted : trusts[0];
     };
@@ -465,8 +470,7 @@ window.Maity = window.Maity || {};
     const fillRoles = () => {
       const wanted = shownMember ? shownMember.role : role.value || fallback;
       const offered = outside ? outside.roles.slice()
-        : M.trust.offered(ctx, own ? M.trust.MEMBER_ROLES : M.trust.ROLES.filter((r) => r !== "proxy" || (ctx.isOwner && trust.value === "admin")))
-          .concat(ownRoles.map((x) => x.name));
+        : M.trust.offeredRoles(ctx, trust.value, { member: own }).concat(ownRoles.map((x) => x.name));
       // A membership's role shown although this form would not give it.
       if (shownMember && wanted && !offered.includes(wanted)) offered.push(wanted);
       M.trust.fillRoles(role, offered, wanted, fallback, ownRoles);
@@ -537,7 +541,7 @@ window.Maity = window.Maity || {};
     // A manager by the literal role, as the hub checks it: not a project role based on manager.
     const bosses = () => {
       const list = ctx.members.filter((x) => !x.removed_at && !M.trust.guest(x)
-        && (!own || x.id === ctx.me.id || (x.kind === "agent" && x.owner_id === ctx.me.id && x.role === "manager")));
+        && (!own || x.id === ctx.me.id || (M.trust.ownAgent(ctx, x) && x.role === "manager")));
       return own && !list.some((x) => x.id === ctx.me.id) ? [ctx.me].concat(list) : list;
     };
     const reportsTo = h("select", { id: "join-reports" });
@@ -582,7 +586,7 @@ window.Maity = window.Maity || {};
     // (one's own agents for a member's join, §3.1), and its hand-over.
     const takesOver = h("select", { id: "join-takes-over", "aria-describedby": "join-takes-over-hint" });
     const takeable = () => ctx.members.filter((m) => m.kind === "agent" && !m.removed_at && m.id !== agentSelect.value
-      && (!own || m.owner_id === ctx.me.id));
+      && (!own || M.trust.ownAgent(ctx, m)));
     const takeOverOptions = () => {
       const kept = takesOver.value;
       const list = takeable();
@@ -946,7 +950,8 @@ window.Maity = window.Maity || {};
           // The limit is the agent owner's rulebook, on its card on Agents (§6.18).
           if (takeover || d.field === "takes_over") (takeover === "handover" ? handover : takesOver).focus();
           // An outsider sets no rulebook in the project's views (js/members.js `ownAgent`): no link.
-          if (err.code === "instance_quota" && agent.id && !outside) {
+          // The owner's limit across projects (`scope: human`) is the operator's: no rulebook link.
+          if (err.code === "instance_quota" && agent.id && !outside && d.scope !== "human") {
             append(status.el, " ", h("a", { class: "join-quota-link", href: ctx.link("agents", agent.id, "rulebook") },
               M.t("join.quota.raise")));
           }

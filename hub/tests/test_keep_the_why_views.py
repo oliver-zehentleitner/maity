@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
+import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine
 
 from maity_hub import forge, ktw, ktw_reads, outbound
+from maity_hub.keyed_locks import KeyedLocks
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_keep_the_why import BASE, REPO, Fake, entry, export, kfile
@@ -76,7 +81,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
             refused=found.refused,  # type: ignore[attr-defined]
         )
 
-    def require_public(self: forge.Forge, repository: str) -> None:
+    def require_public(self: forge.Forge, repository: str, **_: Any) -> None:
         if found.own_private:  # type: ignore[attr-defined]
             raise forge.NotCoveredError("private_without_grant")
 
@@ -702,20 +707,27 @@ def test_the_visibility_is_read_again_within_600_seconds_whatever_max_age(
     assert gone.status_code == 404 and gone.json()["error"]["details"]["reason"] == "not_public"
 
 
-class _Reader:
-    """A forge reader whose `_get` answers as told (§11.5's `_visibility` against it)."""
+def _answering(monkeypatch: pytest.MonkeyPatch, answer: Any) -> list[tuple[Any, ...]]:
+    """`Forge._get` and `Forge._send` answer as told (§11.5's `_visibility` against
+    `Forge.visibility`); the list records what was asked, and how."""
+    asked: list[tuple[Any, ...]] = []
 
-    token = "instance"
+    def answered() -> Any:
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
 
-    def __init__(self, answer: Any) -> None:
-        self.answer = answer
-        self.asked: list[tuple[str, bool]] = []
+    def get(_self: Any, path: str, *, uncached: bool = False, raw_cap: Any = None) -> Any:
+        asked.append(("get", path, uncached))
+        return answered()
 
-    def _get(self, path: str, *, uncached: bool = False) -> Any:
-        self.asked.append((path, uncached))
-        if isinstance(self.answer, BaseException):
-            raise self.answer
-        return self.answer
+    def send(_self: Any, path: str, query: Any = None, *, raw_cap: Any = None) -> Any:
+        asked.append(("send", path))
+        return answered()
+
+    monkeypatch.setattr(forge.Forge, "_get", get)
+    monkeypatch.setattr(forge.Forge, "_send", send)
+    return asked
 
 
 @pytest.mark.parametrize(
@@ -734,28 +746,176 @@ class _Reader:
         (forge.ForgeUnavailableError("down"), "not_public"),
     ],
 )
-def test_the_real_visibility_check(answer: Any, expected: str | None) -> None:
-    reader = _Reader(answer)
-    assert ktw_reads._visibility(reader, "acme/other") == expected  # type: ignore[arg-type]
-    assert reader.asked == [("/repos/acme/other", True)], "asks the forge itself, by the name"
+def test_the_real_visibility_check(
+    monkeypatch: pytest.MonkeyPatch, answer: Any, expected: str | None
+) -> None:
+    asked = _answering(monkeypatch, answer)
+    assert ktw_reads._visibility(forge.Forge("instance"), "acme/other") == expected
+    assert asked == [("get", "/repos/acme/other", True)], "asks the forge itself, by the name"
 
 
-def test_the_visibility_check_passes_a_spent_budget_on() -> None:
+def test_the_visibility_check_passes_a_spent_budget_on(monkeypatch: pytest.MonkeyPatch) -> None:
     from datetime import UTC, datetime
 
     spent = forge.ForgeUnavailableError("rate limited")
     spent.retry_at = datetime(2099, 11, 3, 12, 0, tzinfo=UTC)
+    _answering(monkeypatch, spent)
     with pytest.raises(forge.ForgeUnavailableError):
-        ktw_reads._visibility(_Reader(spent), "acme/other")  # type: ignore[arg-type]
+        ktw_reads._visibility(forge.Forge("instance"), "acme/other")
 
 
-def test_the_project_slots_stay_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ktw_reads, "SLOTS_KEPT", 3)
-    with ktw_reads._permits("busy"):  # a read in flight: its slot is in use
-        busy = ktw_reads._slots["busy"]
-        for n in range(10):
-            ktw_reads._free(ktw_reads._slot(f"p{n}"))  # each forgotten once it is idle
-        assert len(ktw_reads._slots) <= 4 and ktw_reads._slots["busy"] is busy
+def test_the_project_permits_go_with_their_last_caller() -> None:
+    """An idle project's permits are dropped by its last caller, one in use is shared by every
+    caller of the project, and a project's permits made afresh are as many as an idle one's."""
+    for n in range(10):
+        with ktw_reads._permits(f"p{n}"):
+            assert f"p{n}" in ktw_reads._slots
+        assert f"p{n}" not in ktw_reads._slots, "an idle project keeps no permits"
+    with ktw_reads._permits("busy"):  # a read in flight: its permits are in use
+        busy = ktw_reads._slots._held["busy"].lock
+        with ktw_reads._permits("busy"):
+            assert ktw_reads._slots._held["busy"].lock is busy, "one semaphore per project"
+    assert len(ktw_reads._slots) == 0
+    with contextlib.ExitStack() as stack:
+        taken = [
+            stack.enter_context(ktw_reads._slots.hold("fresh", blocking=False))
+            for _ in range(ktw.IN_FLIGHT + 1)
+        ]
+        assert taken == [True] * ktw.IN_FLIGHT + [False], "ktw.IN_FLIGHT permits, as before"
+
+
+class _AskedPermits(threading.BoundedSemaphore):
+    """A project's permits that tell when a call waits for one (`_permits`' acquire, with a
+    deadline), before it waits."""
+
+    def __init__(self) -> None:
+        super().__init__(ktw.IN_FLIGHT)
+        self.waiting = threading.Event()
+
+    def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+        if blocking and timeout is not None:
+            self.waiting.set()
+        return super().acquire(blocking, timeout)
+
+
+def test_a_waiter_for_a_projects_permits_keeps_them_and_gets_one_of_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every permit taken and a call waiting: the waiter is counted before it waits, so the
+    holders leaving drop nothing; it gets a permit of the same semaphore, and the last one
+    out drops it."""
+    slots: KeyedLocks[str, _AskedPermits] = KeyedLocks(_AskedPermits)
+    monkeypatch.setattr(ktw_reads, "_slots", slots)
+    seen: list[object] = []
+
+    def wait() -> None:
+        with ktw_reads._permits("p1", time.monotonic() + 10):
+            seen.append(slots._held["p1"].lock)
+
+    with contextlib.ExitStack() as holders:
+        assert all(
+            holders.enter_context(slots.hold("p1", blocking=False)) for _ in range(ktw.IN_FLIGHT)
+        )
+        permits = slots._held["p1"].lock
+        waiter = threading.Thread(target=wait)
+        waiter.start()
+        assert permits.waiting.wait(5)
+        assert slots._held["p1"].lock is permits
+        assert slots._held["p1"].users == ktw.IN_FLIGHT + 1, "counted before it waits"
+    waiter.join(timeout=10)
+    assert not waiter.is_alive() and seen == [permits], "no second semaphore for p1"
+    assert "p1" not in slots
+
+
+class _Timed:
+    """A lock that records each wait it is given and takes `takes` of the fake clock."""
+
+    def __init__(self, now: list[float], got: bool, takes: float = 0.0) -> None:
+        self.now, self.got, self.takes = now, got, takes
+        self.waits: list[float | None] = []
+        self.released = 0
+
+    def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
+        self.waits.append(timeout)
+        self.now[0] += self.takes
+        return self.got
+
+    def release(self) -> None:
+        self.released += 1
+
+
+@pytest.mark.parametrize("refused", [None, "project", "hub"])
+def test_the_permits_share_one_deadline(
+    monkeypatch: pytest.MonkeyPatch, refused: str | None
+) -> None:
+    """One deadline of ktw.LOCK_WAIT: the project's permit gets what is left once its entry is
+    made (here 0.4 s of a 1 s deadline go on making it), the hub's only what the project's wait
+    left, never a new full wait; either one not freed in time is `NoPermit`, and what was got
+    is given back."""
+    monkeypatch.setattr(ktw, "LOCK_WAIT", 1.0)
+    now = [100.0]
+    monkeypatch.setattr(ktw_reads, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    project_permits = _Timed(now, refused != "project", takes=0.4)
+    hub_permits = _Timed(now, refused != "hub")
+
+    def slow_to_make() -> _Timed:
+        now[0] += 0.4
+        return project_permits
+
+    monkeypatch.setattr(ktw_reads, "_slots", KeyedLocks(slow_to_make))
+    monkeypatch.setattr(ktw_reads, "_all", hub_permits)
+    if refused is None:
+        with ktw_reads._permits("p1"):
+            pass
+    else:
+        with pytest.raises(ktw_reads.NoPermit), ktw_reads._permits("p1"):
+            raise AssertionError("read without a permit")
+    assert project_permits.waits == [pytest.approx(0.6)], "what is left after the entry is made"
+    expected = [] if refused == "project" else [pytest.approx(0.2)]
+    assert hub_permits.waits == expected, "the rest of the deadline, not a fresh wait"
+    assert project_permits.released == (0 if refused == "project" else 1)
+    assert hub_permits.released == (1 if refused is None else 0)
+    assert len(ktw_reads._slots) == 0
+
+
+def test_a_files_one_read_waits_only_what_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [100.0]
+    monkeypatch.setattr(ktw_reads, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    flight = _Timed(now, False)
+
+    def slow_to_make() -> _Timed:
+        now[0] += 0.1
+        return flight
+
+    monkeypatch.setattr(ktw_reads, "_flights", KeyedLocks(slow_to_make))
+    with ktw_reads._one_read(("bodies", "u"), 100.3) as mine:
+        assert not mine, "a read under way past the deadline: False, no raise"
+    assert flight.waits == [pytest.approx(0.2)], "what is left after the entry is made"
+    assert flight.released == 0
+    assert len(ktw_reads._flights) == 0
+
+
+def test_a_named_family_under_way_answers_the_kept_one_or_busy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A read of the named repository under way past ktw.LOCK_WAIT: the family kept, not
+    fresh, else `ktw.Busy`; nothing read by the waiting call, no lock left behind."""
+    monkeypatch.setattr(ktw, "LOCK_WAIT", 0.05)
+    cache = ktw_reads.ForeignCache()
+
+    def locked(*args: Any) -> Any:
+        raise AssertionError("read while another read is under way")
+
+    monkeypatch.setattr(cache, "_locked", locked)
+    reader, key = forge.Forge(None), ("p1", "acme/other")
+    with cache.locks.hold(key) as under_way:
+        assert under_way
+        with pytest.raises(ktw.Busy):
+            cache.get(reader, *key, 600)
+        kept = ktw_reads._Foreign(None, "not_public", ktw.now())
+        cache.entries[key] = kept
+        assert cache.get(reader, *key, 600) == (kept, False)
+    assert len(cache.locks) == 0
 
 
 # --- be2n's review and the ruling on named repositories ---------------------------------------
@@ -902,28 +1062,15 @@ def test_a_stale_file_whose_refresh_failed_is_not_read_again_within_30_seconds(
     assert len(fake.state_reads) > reads
 
 
-class _Anonymous:
-    """A reader without a token: `_visibility` asks the forge anonymously (`_send`)."""
-
-    token = None
-
-    def __init__(self, answer: Any) -> None:
-        self.answer = answer
-        self.sent: list[str] = []
-
-    def _get(self, path: str, *, uncached: bool = False) -> Any:
-        raise AssertionError("_get needs a token")
-
-    def _send(self, path: str) -> Any:
-        self.sent.append(path)
-        return self.answer
-
-
-def test_the_visibility_is_read_anonymously_without_a_token() -> None:
-    reader = _Anonymous({"private": False})
-    assert ktw_reads._visibility(reader, "acme/other") is None  # type: ignore[arg-type]
-    assert reader.sent == ["/repos/acme/other"]
-    assert ktw_reads._visibility(_Anonymous({"private": True}), "acme/other") == "not_public"  # type: ignore[arg-type]
+def test_the_visibility_is_read_anonymously_without_a_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader without a token asks the forge anonymously (`_send`; `_get` needs a token)."""
+    asked = _answering(monkeypatch, {"private": False})
+    assert ktw_reads._visibility(forge.Forge(None), "acme/other") is None
+    assert asked == [("send", "/repos/acme/other")]
+    _answering(monkeypatch, {"private": True})
+    assert ktw_reads._visibility(forge.Forge(None), "acme/other") == "not_public"
 
 
 def test_the_named_reader_is_the_instance_token_only_where_it_serves_the_project() -> None:
@@ -1025,10 +1172,10 @@ def test_the_visibility_verdict_is_dropped_whatever_the_case_of_the_name(
     monkeypatch.setattr(forge.Forge, "_send", asked)
     reader = forge.Forge("instance")
     key = (forge.hashlib.sha256(b"instance").hexdigest(), "acme/widget")  # type: ignore[attr-defined]
-    forge._public[key] = (forge.time.monotonic(), None)  # type: ignore[attr-defined]
+    forge._seen[key] = (forge.time.monotonic(), forge.PUBLIC)  # type: ignore[attr-defined]
     reader.require_covered("Acme/Widget")  # the verdict found under its lower-case key
     reader.forget_visibility("Acme/Widget")
-    assert key not in forge._public
+    assert key not in forge._seen
 
 
 def test_an_owners_reason_is_given_and_the_project_told(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1038,7 +1185,7 @@ def test_an_owners_reason_is_given_and_the_project_told(monkeypatch: pytest.Monk
         def not_covered(self, project_id: str) -> None:
             told.append(project_id)
 
-    def refuse(self: forge.Forge, repository: str) -> None:
+    def refuse(self: forge.Forge, repository: str, **_: Any) -> None:
         raise forge.NotCoveredError("private_without_grant")
 
     monkeypatch.setattr(forge.Forge, "_require_public", refuse)
@@ -1152,7 +1299,7 @@ def test_a_named_familys_reads_wait_for_the_permits(
     assert answer.json()["error"]["code"] == "ktw_unavailable"
     assert "acme/other" not in fake.public_asked, "nothing read without a permit"  # type: ignore[attr-defined]
     assert not any(r.startswith("acme/other:") for r in fake.file_reads)
-    assert ktw_reads.FOREIGN.locks == {}, "a permit timeout leaves no lock behind"
+    assert len(ktw_reads.FOREIGN.locks) == 0, "a permit timeout leaves no lock behind"
 
 
 def test_two_calls_for_one_file_make_one_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1167,9 +1314,6 @@ def test_two_calls_for_one_file_make_one_read(monkeypatch: pytest.MonkeyPatch) -
         return ktw.RAW.put(kind, at, {"a": {"text": "t"}})
 
     monkeypatch.setattr(ktw_reads, "_read", read)
-    slot = ktw_reads._slot("p1")
-    held = [slot.permits.acquire(blocking=False) for _ in range(ktw.IN_FLIGHT)]  # both calls queue
-    assert all(held)
     answers: list[Any] = []
 
     def call() -> None:
@@ -1177,11 +1321,15 @@ def test_two_calls_for_one_file_make_one_read(monkeypatch: pytest.MonkeyPatch) -
         answers.append(ktw_reads._file("p1", "bodies", url, 1024, 600, start))
 
     threads = [threading.Thread(target=call) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    time.sleep(0.1)  # both wait, inside ktw.LOCK_WAIT
-    for _ in held:
-        slot.permits.release()
+    with contextlib.ExitStack() as permits:
+        held = [
+            permits.enter_context(ktw_reads._slots.hold("p1", blocking=False))
+            for _ in range(ktw.IN_FLIGHT)
+        ]  # both calls queue
+        assert all(held)
+        for thread in threads:
+            thread.start()
+        time.sleep(0.1)  # both wait, inside ktw.LOCK_WAIT
     for thread in threads:
         thread.join(timeout=10)
     assert len(answers) == 2 and reads == [url]
@@ -1231,16 +1379,15 @@ def test_a_call_past_the_wait_answers_the_file_it_holds(monkeypatch: pytest.Monk
     now[0] += 700  # past max_age and the hold
     reads: list[str] = []
     monkeypatch.setattr(ktw_reads, "_read", lambda kind, at, cap: reads.append(at))
-    slot = ktw_reads._slot("p1")
-    held = [slot.permits.acquire(blocking=False) for _ in range(ktw.IN_FLIGHT)]
-    assert all(held)
-    try:
+    with contextlib.ExitStack() as permits:
+        held = [
+            permits.enter_context(ktw_reads._slots.hold("p1", blocking=False))
+            for _ in range(ktw.IN_FLIGHT)
+        ]
+        assert all(held)
         began = time.monotonic()
         answer = ktw_reads._file("p1", "bodies", url, 1024, 600, ktw.now())
         took = time.monotonic() - began
-    finally:
-        for _ in held:
-            slot.permits.release()
     assert answer == (kept, False) and reads == []
     assert took < ktw.LOCK_WAIT + 1.0, took
 
@@ -1286,7 +1433,7 @@ def test_a_read_under_way_keeps_a_second_call_waiting_at_most_the_lock_wait(
         first.join(10)
     assert reads == [url], "the second call read nothing"
     assert ktw.LOCK_WAIT <= took < ktw.LOCK_WAIT + 1.0, took
-    assert ktw_reads._flights == {}
+    assert len(ktw_reads._flights) == 0
 
 
 def test_an_export_the_summary_read_is_held_after_a_drop(

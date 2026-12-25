@@ -16,9 +16,12 @@ from sqlalchemy import Connection, delete, insert, select, update
 
 from maity_hub import (
     account_deletion,
+    agent_owners,
     attachment_store,
     clock,
     events,
+    principal_locks,
+    public_note,
     public_pages,
     public_projects,
     runner_revoke,
@@ -26,13 +29,14 @@ from maity_hub import (
     write_guard,
 )
 from maity_hub import tables as t
-from maity_hub.auth import email_links, revocation, sessions
+from maity_hub.auth import email_links, password_resets, revocation, sessions
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, lock_project
 from maity_hub.forge import Forge
 from maity_hub.notifications import records
+from maity_hub.principals import principal_id
 from maity_hub.runners import live_credential_id
-from maity_hub.views import principal_id, ts
 
 HOLDING = ("hide", "remove")
 ENDED_BY = REVOKED_REASON = "suspended"
@@ -144,24 +148,12 @@ def refuse_suspended(conn: Connection, human_id: str | None) -> None:
         raise account_suspended()
 
 
-def owner_account(conn: Connection, principal: str | None) -> str | None:
-    """The account behind a principal: a human itself, an agent's owner."""
-    if principal is None:
-        return None
-    if principal.startswith("agt-"):
-        found = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == principal)
-        ).scalar()
-        return str(found) if found is not None else None
-    return principal
-
-
 def suspension_of(conn: Connection, membership: Any) -> dict[str, Any] | None:
     """A suspended account's membership acts as paused (§16.8, §5.3): the `paused` shape,
     or None. `suspensions` for this one membership, its agent's owner read here."""
     owner_of: dict[str, str] = {}
     if membership.agent_id:
-        owner = owner_account(conn, membership.agent_id)
+        owner = agent_owners.owner_behind(conn, membership.agent_id)
         if owner is None:
             return None
         owner_of[membership.agent_id] = owner
@@ -274,6 +266,7 @@ def suspend(conn: Connection, human_id: str, report_id: str) -> None:
             runner_routes.record_applied(conn, runner_id, applied)
     sessions.end_where(conn, t.human_session.c.human_id == human_id, ENDED_BY)
     email_links.void_human(conn, human_id)  # a mailed sign-in link or code dies too
+    password_resets.void_human(conn, human_id)  # and a mailed reset link, for good (§2.10)
     conn.execute(
         update(t.human)
         .where(t.human.c.id == human_id, t.human.c.suspended_at.is_(None))
@@ -331,7 +324,7 @@ def account_of(conn: Connection, report: Any) -> str | None:
     message's or card's author as the copy recorded them; a project's namespace owner at
     the time of the report. None when that account no longer exists."""
     author = report.target_id if report.target_type == "profile" else _author(conn, report)
-    account = owner_account(conn, author)
+    account = agent_owners.owner_behind(conn, author)
     if account is None:
         return None
     gone = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == account)).first()
@@ -409,9 +402,7 @@ def _hide(conn: Connection, report: Any, note: str | None) -> None:
         # The lock first: held until `apply` writes the hold, so a writer reads that hold.
         # No project lock is held yet here (a project hide locks its project above and takes
         # no profile row), so the order stays account, then project, then this row.
-        from maity_hub import avatars
-
-        avatars.lock_owner(conn, report.target_id)
+        principal_locks.lock_principal(conn, report.target_id)
 
 
 def _reset_profile(conn: Connection, report: Any) -> None:
@@ -421,7 +412,7 @@ def _reset_profile(conn: Connection, report: Any) -> None:
     table = t.agent_profile if owner.startswith("agt-") else t.human
     # The lock first: the name and the handle are read under it, so a name committed
     # after this reset started is reset too, and the hold is written after that.
-    avatars.lock_owner(conn, owner)
+    principal_locks.lock_principal(conn, owner)
     row = conn.execute(select(table).where(table.c.id == owner)).first()
     if row is None:
         return
@@ -429,6 +420,7 @@ def _reset_profile(conn: Connection, report: Any) -> None:
     avatars.remove_upload(conn, owner)
     if owner.startswith("agt-"):  # its motif goes too: the generated picture shows (§16.8)
         avatars.clear_motif(conn, owner)
+        public_note.clear(conn, owner)  # and its public note (§6.3, §16.8)
     avatars.announce(conn, owner, before, actor(report.id))
     if row.display_name != row.handle:
         conn.execute(update(table).where(table.c.id == owner).values(display_name=row.handle))
@@ -448,6 +440,12 @@ def _remove(
     if report.target_type == "message":
         from maity_hub.routes.events import tombstone
 
+        # The project's lock before the event's row, as a chat's own redaction takes it
+        # (`routes.events._redact_in_group`): a statement's removal goes on to its round, its
+        # requests and its cards (§20.8), each written under that lock. After the report's
+        # row, as every removal here takes it (`reports.resolve`).
+        if report.project_id is not None:
+            lock_project(conn, report.project_id)
         row = conn.execute(
             select(t.event).where(
                 t.event.c.seq == int(report.target_id),

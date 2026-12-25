@@ -117,7 +117,10 @@ the runner's owner (`human:<id>`), answered only by that human directly
 under `/requests/{id}/answer`; `policy.spawn_consent_by` is kept and no
 longer read for placements. Creating, changing the spec of, moving onto,
 starting, restarting and nudging a placement is refused off the runner's
-side with `forbidden`, `details.reason: runner_owner_only`.
+side with `forbidden`, `details.reason: runner_owner_only`. Who is on the
+runner's side is the caller's relation to the runner
+(`placement_access.Relation.on_side`, see the entry on the relation and its
+table below); the routes no longer carry predicates of their own for it.
 
 **Reason:** the project-wide rule that only a runner's owner places agents
 on it (see the root entry); a project request answered by
@@ -276,10 +279,13 @@ every call, and the credential is the row each call already writes first.
 **Source:** the clean-up survey of the card tsk-wgg2t8ngx9xg and its review; `test_runner_revoke.py`
 **Revisit when:** a runner credential gets its own check of a due revocation, or `revoke_due_at` moves to a table both kinds share
 
-`runner_revoke.due(row)` is called with an agent credential's row (`revoke_agent`'s path) and with a
-runner credential's row (`auth/caller.py`, on every call a runner makes). Only the first has the
-column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for an old schema
-and is not dead defensive code; it is the one way the two callers share the check.
+`runner_revoke.due(row)` is called with agent credential rows (`auth/caller.py`, `revoke_due`,
+`not_listening.py`, `bridges.py`, `review_wake.py`, `merged.py`) and with a runner credential's row
+(`auth/caller.py`, on every call a runner makes); `revoke_agent` itself never calls it. Only the
+first has the column `revoke_due_at`, so `getattr(row, "revoke_due_at", None)` is not a fallback for
+an old schema and is not dead defensive code; it is the one way the two callers share the check.
+Since the card tsk-mdjps8xhj7qv the `getattr` is written in `runner_revoke.effective_revoked_at`,
+which `due` asks and which `member_views.py` reads for the credential list and counts.
 
 **Reason:** a survey for leftovers of older schemas found the `getattr`, and a first attempt to read the
 attribute directly broke the runner's hello with a 500, which `test_runner_revoke.py` caught.
@@ -403,7 +409,7 @@ database aborts such a deadlock and `idempotency.run` runs the loser again.
 
 A second cycle runs through the owner's `human` row, not the project's.
 While `max_agents_per_human` caps the owner (the default does),
-`create_profile` locks that row for its count (`_refuse_over_agents`)
+`create_profile` locks that row for its count (`limits.refuse_over`)
 before it takes the handle's lock, on every path that gives a new profile
 other than the exchange: `POST /agents` and join creation alike. The
 placement's `INSERT INTO placement` takes the foreign key's shared lock on
@@ -521,7 +527,8 @@ text. It never grants a right, changes a scope or skips a check.
 **Status:** active
 **Evidence:** inferred
 **Source:** docs/api.md §15.7 ("The owner is asked when an agent stops", contract #409); implementation session, 2026-10-26
-**Revisit when:** a placement can have more than one outage at a time, or the hub gains a transfer of a profile's owner (the refiling to the new owner needs a trigger then)
+**Revisit when:** a placement can have more than one outage at a time
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 The placement row keeps `outage_since` and `outage_request_id`. A
 current report of `failed`, or of `exited` with `quota`, opens an
@@ -547,9 +554,6 @@ not follow until the agent has run again.
   placement: wrong as soon as the owner answers `seen`.
 - A table of outages: a placement has at most one open outage, and the
   contract asks for no history of them beyond the requests.
-
-The refiling to a new owner during an outage has no trigger: the hub has
-no transfer of a profile's owner yet.
 
 ## `join_failed` takes any hub error code as its detail
 
@@ -934,8 +938,9 @@ placement and clone, where the owner wants the same clone and branches.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-swrhej87tp0c; the owner's decision req-emyp23q0fhmz (only the owner decides where their agent joins); the approved contract req-dbwaaxf20w1q (docs/api.md §15.6 "A profile that is not a member yet", §15.9, §6.2); the contract's ruling on `member_agents` and the added instance (§3.1, §15.9, commit cd3a12da); the lead's rulings on review A1796 (deletion, `PATCH`, isolation); the lead's and the review lead's ruling on review A1826 (the stored `reports_to`, the profile lock first); the review lead's ruling on review A1833 (the lock only on the caller's own profiles); `hub/tests/test_join_pickup.py`: `test_a_members_placement_reports_only_to_a_manager_still_theirs`, `test_an_admitting_placement_locks_the_profile_before_the_project`, `test_a_placement_naming_another_owners_profile_takes_no_lock_on_it`
-**Revisit when:** placements take `takes_over` or `handover`, an agent may admit a profile, the new-instance rule of §3.1 changes, a member's own join starts re-checking `reports_to` at its exchange, a profile's deletion stops taking the profile's lock before any project's, or a profile's owner can change
+**Revisit when:** placements take `takes_over` or `handover`, an agent may admit a profile, the new-instance rule of §3.1 changes, a member's own join starts re-checking `reports_to` at its exchange, a profile's deletion stops taking the profile's lock before any project's
 **See:** placements.md#a-new-profiles-placement-re-checks-its-creator-at-the-pickup-and-the-exchange — ac153895-7fbe-49a5-adad-6e5403d4fd6f — as of 2026-11-20
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 A human who owns a profile with no active membership in the project
 places it by `{"agent":{"id"}}`, with the right they would need to create
@@ -1180,3 +1185,681 @@ and reaches nothing.
 - "`set_aside` follows the same owner rule as revoke" (the first text):
   undefined, since the report comes with a runner credential, not a
   member's; replaced by the rule above (A2497).
+
+## Flapping counts restarts in a table of its own, a clearing starts a new window, an agent below trust admin or owner is refused, and the owner is asked while the placement is to run
+
+**Id:** c3f1a7d2-6b84-4e19-9a5c-2d7f80b4e631
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** card tsk-z23zf1bb41qy (placement health, part 1b); the plan's gaps G1 to G7 and the lead's ruling on them, seq 296585 (G1 to G3 for the count, G4 to G7 for the refusals, the request and the clearing); the maintainer's answer req-8epn4jg083hy (only starts after `network` are exempt); the hub's part in PR 2550 (A1: record, count, flag, clearing) and PR 2552 (A2: refusals, event, request), with the PR body of PR 2552; the two reviews of PR 2552's first head (seq 297016, 297345) and the lead's fix order (seq 297347); `placements._flagged`, `withdraw_flapping_request`, `refuse_flapping`, `clears_flapping`, `routes/placements.py` (`patch_placement`, `restart_placement`); docs/api.md §15.6, §15.7, §15.14 ("Flapping")
+**Revisit when:** the runner reports which exit a start followed, or a nudge (`resumed`) or a replacement starts counting; the "keeps losing its provider" request (deferred to a later PR) is built; the outage request starts to be filed for a profile before its first membership too (today `outage_reported` opens an outage only for a placement with a membership), so the two requests would no longer differ there
+
+Six restarts of a placement within an hour set `flapping_since`. Each
+restart that may count is a row of `placement_restart` (`source`
+`runner`, `restart`, later `nudge`; `reason` the exit a start followed).
+Rows older than the hour go when the next one is written. The hub learns
+of a runner's start from the step in a current report's `restarts` over
+the stored report of the same generation, from 0 in a new one. Only a
+single step after a stored `exited` or `rate_limited` report knows its
+exit's reason. A start after `network` is kept and not counted. Starts
+after a provider limit (`rate_limited`) and after `updated` count: only
+`network` is exempt, by the maintainer's answer req-8epn4jg083hy, and the
+lead held to it (G2). A restart (§15.6) is a row too. A restart or a
+change of the spec by a human, or by an agent with trust `admin` or
+`owner`, clears the flag and drops every row. The clearing restart is
+then the first row of a new window (G1). A human's `go` on an agent's
+proposed change clears it as the human's own change.
+
+**Refusals.** While flagged, any other agent's restart (a reset too) or
+change of the spec, proposed or direct, gets `409 placement_flapping`
+with `details.flapping_since`, and changes nothing, also when the
+`PATCH` carries `workspace_retention` beside a spec field. A `PATCH` of
+`workspace_retention` or `desired` alone is taken and does not clear,
+as §15.6 lists them apart from the spec (G4, §15.14 now says so). Trust
+`owner` counts as `admin` does (G6). The route's own refusals come
+first, all before any write: `forbidden` (proposals `off` too, for a
+change), `runner_owner_only`, `invalid_transition` and, while a consent
+request is open, `approval_pending`.
+
+**The event and the owner's request.** Setting the flag emits
+`placement_flapping` once, with the reasons of the last six counted
+restarts (`null` where the hub saw none). While `desired` is `running`,
+it also files a personal request to the agent profile's owner, as an
+outage does (§15.7): "keeps restarting", class `info`, option `seen`,
+the reasons in its summary (`unknown` for a `null`). A late sixth start
+after a stop, or while the placement closes, sets the flag and emits the
+event but files nothing. A profile the placement admits before its
+first membership has its owner asked too, with `asked_by` `null`; only a
+profile still to be made, which the request could not name, gets none.
+The request is withdrawn on a clearing, a stop and a close, as an
+outage's is; a stop keeps the flag (G5). One the owner already marked
+`seen` stays answered, and seeing it clears nothing: the flag is beside
+`health.state`, and only the clearing acts of §15.14 clear it (today a
+restart or a change of the spec by someone allowed).
+
+**Reason:** without the reset, the runner's next start after a person
+cleared the flag would find six rows and set it again at once, so the
+clearing would not hold. A table keeps the reasons of the counted
+restarts for the event's `reasons` and the request's summary, and lets
+the hour slide without a sweep.
+
+The refusals keep a caller's answer as it was without the flag: a
+caller the route would refuse anyway gets that same refusal. §15.6 is the
+more specific row for what a change of the spec is, so §15.14 follows
+it (G4). The request asks the owner only while there is something to
+act on: a stopped or closing placement needs no one to look, and a
+request filed then would stay open, since a repeated stop returns
+before any withdrawal. The withdrawals follow the outage request's, so
+the two requests behave alike (G5). A profile admitted before its first
+membership already has an owner the placement names, so skipping it on
+the missing membership left that owner unasked. Why trust `owner` is
+counted with `admin` (G6) is not recorded beyond the ruling's "yes".
+
+**Evidence by part:** the entry is graded `unknown` for that one part,
+the reason for G6. Everything else in it (the count, the window and
+its clearing, G1 to G5 and G7, the refusals and their order, the event,
+the request and its filing and withdrawal rules, the known limit) is
+confirmed by the ruling, the maintainer's answer and the reviews named
+in Source. G6 itself, trust `owner` counted as `admin`, is confirmed
+as a decision; only its reason is unknown.
+
+**Known limit (G3):** reports the runner coalesced while the hub was
+unreachable show a jump in `restarts` and none of the exits between. Those
+starts count without a reason, after a `network` exit too. Telling them
+apart would need a report field, a contract change the lead did not
+want. A jump counts at most six rows, all a flag needs.
+
+**Rejected alternatives:**
+- A JSON list of times on the placement row: no reasons to query, and
+  a column rewritten at every start.
+- Counting only starts whose exit the hub saw: a runner that lost the
+  hub for a while would never flag.
+- Keeping the rows at a clearing: the flag would come back with the
+  next start (above).
+- Refusing a `PATCH` of `workspace_retention` alone, as §15.14's earlier
+  wording ("anything but `desired`") read (G4): §15.6, the more specific
+  row, keeps retention apart from the spec.
+- `placement_flapping` before the route's own refusals (the first form
+  of PR 2552): proposals `off` and an open consent request answered
+  `placement_flapping` instead of `forbidden` and `approval_pending`, so
+  the flag changed the answer of a caller refused anyway.
+- Filing the request whenever the flag is set (the first form): a late
+  report after a stop or during a close filed an open request that
+  nothing withdrew.
+- Skipping the request for every placement without a membership (the
+  first form): it missed the owner of a profile admitted before its
+  first membership.
+- Other withdrawal rules for the request than the outage request's
+  (G5): alternatives unknown; the plan proposed the outage's rules and
+  the ruling took them.
+
+## A status report keeps the runner's own `since` beside the clamped one and never serves it, stores `run` without opening a run, and refuses an explicit `null` for `run` and `nudge`
+
+**Id:** 4128b8dd-188e-4a95-84b0-b5b3e8f49af6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z23zf1bb41qy (placement health, the hub side before 1b), PR 2548: the plan's questions Q1 to Q3 and the lead's go (seq 295891, 295894); the two reviews of the first head and the lead's fix order (seq 296125, 296137, 296138); the review of the round-1 head (seq 296185); the PR body ("Contract mapping", "Noticed, not changed", rounds 1 and 2); `placements.py` (`SINCE_REPORTED`, `_activity_only`, `clamp_since`, `shown_report`), `routes/runner.py` (`Status`, `_value_or_absent`); docs/api.md §15.7, §15.14 ("Activity"), §15.15; the runner's side is cli/context/runner.md, entry 1ff24eba
+**Revisit when:** the usage PR opens runs and keeps `open_run` (§15.15); the hub's check-in measures silence from `last_activity_at`; a runner sends `run` or `nudge` as `null`
+
+A runner's status report takes `last_activity_at`, `run` and `nudge`
+(§15.7), each optional, so an older runner's reports are taken as
+before.
+
+**The runner's own `since`.** The stored report keeps the `since` the
+runner sent, in UTC and unclamped, as `since_reported`, beside the
+`since` the hub serves, which stays clamped into [the previous report's
+`reported_at`, hub time]. `since_reported` is never served: not in the
+placement view, the status answer or the `placement_reported` payload.
+A report is activity only (it moves `reported` and `seq` and writes no
+event, §15.14) when it is a current `running` report whose
+`last_activity_at` differs from the stored one, equal to the stored one
+apart from `last_activity_at` and `reported_at`, with the same
+`session_hint` and the same `since_reported`, raw against raw; a stored
+report from before the field compares with its `since`. Such a report
+keeps the stored `since`, since the clamp would otherwise move it
+forward every minute. A report that repeats the stored
+`last_activity_at` is not activity only: it takes the whole path and
+writes its `placement_reported` event, even when nothing else changed.
+Another `since` is the state entered again: stored, with its event. A
+repeated report of any other state takes the whole path, outage and
+close included.
+
+**`run` is stored, no run is opened.** The hub stores the reported `run`
+in `reported` as sent, refuses it with a `state` other than `running`
+(`only_with_running`) and on an interactive placement of the current
+generation (`only_supervised`, §15.7's "supervised only"), and issues no
+run id and keeps no `open_run`. Those come with the usage PR, which
+§15.15 describes as the first hub release that opens runs, so a run
+already going at that upgrade has no `open_run`, as §15.15 says.
+§15.15's sentence that the hub stores no `run` before that release is
+inexact since then: the reported `run` is in `reported`. The plan named
+this and held that what that release does is unchanged (a stored `open`
+followed by `open` opens nothing); the sentence was left as it is.
+
+**An explicit `null`.** `run` takes `open` or `waiting`, `nudge` its
+object; each may be left out, and an explicit `null` is `invalid` with
+the code a field without `null` gets (`run: literal_error`, `nudge:
+model_type`). `last_activity_at` takes RFC 3339 text or an explicit
+`null`, which the runner sends on `starting` and for interactive
+placements; a number is `datetime_type`. Before refusing `null`, the
+runner on main was checked: it sends `run` only with a value and
+`state: running`, and no `nudge` key.
+
+**Reason:** comparing the incoming `since` with the stored, clamped one
+let the hub's own clamp decide what the runner reported: after a clamp
+up, a real state entry was taken as activity only and lost its event;
+after a clamp down, a repeated future `since` made a spurious event. The
+served `since` stays clamped, as the contract asks, so the raw value is
+kept only for the comparison. Opening runs needs a run id that is never
+issued again and `open_run` on the placement, a migration the usage PR
+brings; keeping that out here leaves §15.15's account of the first
+release that opens runs true. §15.7 lists `run` and `nudge` as a value
+"or absent" and `last_activity_at` as "timestamp or `null`", and the
+refusals take exactly that.
+
+**Rejected alternatives:**
+- Leaving `since` out of the comparison altogether (the first head): a
+  report whose `since` really moved, together with new activity, was
+  taken as activity only, the old `since` restored and no event written.
+- Comparing the incoming `since` with the stored, clamped one (round 1):
+  the clamp in either direction hid a state entry or made one (above).
+- Issuing the run id and keeping `open_run` in this PR (Q2): a migration
+  and a counter that §15.15 places in the usage PR.
+- Taking an explicit `null` for `run` and `nudge` as absent (the first
+  head): outside the wire contract; the reviewer's signed reports with
+  `null` were answered 200.
+- Ignoring `run` on an interactive placement instead of refusing it
+  (Q3): the plan proposed the refusal as the strict form, the ruling
+  took it, and the runner sends `run` only for supervised placements.
+
+**Open question (the clamp floor):** §15.7 clamps `last_activity_at`
+"like `since`", so never before the previous report's `reported_at`: an
+activity time older than the last report is stored as that report's
+time. The hub follows the contract as written. Whether that floor suits
+activity is open, for whoever builds the check-in, where silence is
+measured from this time; no one has answered it yet.
+
+## A runner's typed timestamps are RFC 3339 text and a time in the years 1 to 9999 once in UTC, checked by one shared type; the other time inputs share its range check after their own zone check
+
+**Id:** 6875bfbc-e3af-4882-8a99-97ba69753d37
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-abr1bpa64717 (the follow-up of the review of PR #2549, which had added the text check to `Status` after PR #2548); the plan and the lead's rulings on it, seq 297009; card tsk-jcm3p17vza9v (the follow-ups: `closed_after`, an absence's `until`, the ticker's `since`) and the lead's ruling on its plan, seq 297396, and its review (a date-only ticker `since`), seq 297476 and 297544; `models.Timestamp`, `models.InRange`, `models.in_utc`; docs/api.md §1.1, §1.3, §6.1, §6.4, §6.11, §15.7, §15.8, §15.16, §17.9
+**Verification:** corroborated — hub-mariadb on main at 0b0acb81 (run 48147040883) passed the full suite on MariaDB 11.4 (12612 passed), the year-500 workspace test included, so the year-1000 bound named under the rejected alternatives is not needed; MariaDB 11.8 ran only a subset (reserved words, migrations, schema, notifications, retention) without that test
+**Revisit when:** a runner's capability timestamps are served in UTC rather than as sent, or the hub stores a time outside the database's documented range (MariaDB `DATETIME` from year 1000) and an engine refuses it
+
+Nine timestamps a runner sends are a `models.Timestamp`: `Status`
+(`since`, `retry_at`, `deadline_at`, `last_activity_at`), a target's
+`unreachable_since`, a tool's `checked_at` and `updated_at`, and the
+workspace report's `removes_at` and `remove_requested_at`. Its text is
+checked before pydantic reads it: anything but a string is
+`datetime_type`, text that is not RFC 3339 with an offset is `format`.
+A date the calendar does not have (`2026-02-31T00:00:00Z`) passes that lexical
+check and keeps pydantic's reason, `datetime_from_date_parsing`. After
+the read, a time that does not convert to UTC is `out_of_range`. The rule
+covers these nine typed inputs only: a finding's times (`finding.seen_at`,
+its `log[].at`) keep their own check, UTC with `Z` and whole seconds
+(`placements._timestamp`), and stay `invalid` there.
+`null` and omission stay as each field had them. The same helper
+(`in_utc`) checks the range of `POST /me/limit`'s `until`, the
+`closed_after` query of the task list and the overview, a project
+absence's `until` and the ticker's `since`, each refused `out_of_range`
+under its own key (`until`, `closed_after`, `absence`, `since`) and after
+its existing checks, whose codes stay: `needs_a_zone` for a
+`closed_after` without an offset, `too_far` for an absence more than 90
+days ahead (the year 9999 end included), `invalid` ("since needs an
+offset") for a `since` without a zone. The ticker's `since` is read with
+`fromisoformat`, not the full RFC 3339 pattern, so a time without seconds
+(`2026-10-22T10:00Z`) is still taken; a date with an offset-like suffix
+(`2026-10-22Z`, `2026-10-22+02:00`) reads as a time without a zone and is
+refused `invalid` before `in_utc`, which takes aware times only. An
+absence `until` without an offset is refused `needs_a_zone` too; before,
+comparing it with the hub's clock raised `TypeError`. The
+maintenance window's `from` and `until` take the range check only
+(`InRange`). The value is
+kept as sent: `Status` and the workspace report store it in UTC as
+before, a target's and a tool's are stored and served as the runner sent
+them.
+
+**Reason:** pydantic reads a number or a numeric string such as `"42"`
+as seconds since 1970, and the hub then stored 1970-01-01T00:00:42Z. A
+time such as `0001-01-01T00:00:00+02:00` or `9999-12-31T23:59:59-02:00`
+is in range as written, passes the pattern and `AwareDatetime`, and
+raises `OverflowError` where the hub first converts it: in
+`clock.rfc3339` for a status report, in the database column for a
+workspace date and a maintenance window, in `parse_until` for a limit,
+in the SQL bind for `closed_after`, in `clock.rfc3339` for an absence
+(its low end only: the high end is `too_far` first). That was a 500,
+which tells the caller nothing. A full timestamp out of range as the
+ticker's `since` was taken (it is only compared in Python, which does
+not overflow); it takes the check so that every time input refuses the
+same values the same way. A date-only `since` was read without a zone,
+and comparing it with an item's time raised `TypeError`, a 500. The check calls the same
+`astimezone` that failed, so the bound is exact. One type keeps the rule
+in one place for every model that takes a time. Every runner sender, on
+main and in the released 0.1.0 and 0.1.1, formats through
+`maity.stamp.stamp` (`YYYY-MM-DDTHH:MM:SSZ`) or sends `null`, so none is
+refused. Taking the years 1 to 999 meant serving them: `clock.rfc3339`
+formats with `isoformat`, since glibc's `strftime("%Y")` writes year 500
+as `500`, which the year-500 test found.
+
+**Rejected alternatives:**
+- Catching `OverflowError` in `clock.rfc3339`: too late, and the
+  database column's conversion fails apart from it.
+- A narrower range, from year 1000, to fit MariaDB's documented
+  `DATETIME`: the lead kept the years 1 to 9999. A test stores a
+  workspace date in year 500 and reads it back on every engine; MariaDB
+  runs it on main after the merge (hub-mariadb tests only commits of
+  main), and if it fails there, workspace dates get a bound at year 1000
+  with `out_of_range` as an immediate follow-up.
+- The text check on the maintenance window too: it would change what an
+  admin route took before (a number), which the card did not ask.
+- Normalising a target's and a tool's times to UTC: a change of the
+  served shape; every sender already sends `Z`.
+- Mapping a calendar error to `format` as well: a second parse in the
+  shared type, and a change of the reason #2549 already served; the
+  contract names the parser's reason instead (§1.1).
+- Checking the ticker's `since` with the shared `RFC3339` full match: it
+  requires seconds, so a `since` such as `2026-10-22T10:00Z`, taken
+  before, would become `invalid`; a zone check after the parse closes the
+  date-only path with no change of what is taken.
+- Making `in_utc` take a naive time too (refusing it as `out_of_range`,
+  or catching `ValueError`): a time without a zone is a different fault
+  with its own reason at each input, so every caller checks the zone
+  first and `in_utc` says it takes aware times only.
+
+## One rule for when a placement may start, one close for what ends it from outside
+
+**Id:** 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-j0vqtv3zhacw (the clean-up audit of runners and placements, items 4 to 9); the lead's go on its plan with the answers to its four questions, seq 295650
+**See:** placements.md#every-runner-credential-revocation-carries-its-consequences-a-re-pair-keeps-what-is-closing — e0dcc15d-55a3-4503-b3bc-8707d12c1bc4 — as of 2026-12-08
+**Revisit when:** `errors.install` stops answering a subclass of `ApiError` like `ApiError`, or mypy accepts a `Literal` built from a tuple
+
+No behaviour changed; the code that decided the same thing in two places
+decides it once.
+
+- `placements.Refusal` is an `ApiError`, and the app's handler answers a
+  subclass with its status, code, message and details. The routes no longer
+  catch a `Refusal` to build an equal `ApiError` (six places and the
+  `_refused` helper); one raised in `placements` reaches the answer as it is.
+  A new `Refusal` that sets `headers` or `log_reason` reaches it too, which
+  the rebuilt `ApiError` would have dropped.
+- A start's rules are in `placements`: `require_live` (a runner with a live
+  credential), `require_open` (the project is not accepted or archived) and
+  `require_allowed` (the agent's owner still allows the project). The routes
+  and `_still_allowed`, the check of a `go`, call them, so the code and the
+  message of a refused start are one for a new placement, a restart, a
+  `desired: running` and an answer, for the two rules every start has
+  (`require_live`, `require_open`). The owner's allowance is not one of them:
+  it gates the creation or proposal of a placement (`allowed_projects.refuse`)
+  and the approval of an open proposal (`require_allowed`, from a `go` and from
+  the runner owner's settling by right). Restarting or running an
+  already-approved placement does not check it again, so an owner who
+  withdraws a project's allowance after the approval stops neither; that
+  was so before this change, and it is left as it was (a reading still open,
+  not a decision).
+- `close_for` is the one way a person's or the hub's ending of a placement
+  from outside closes it: withdraw its open request, then close the uniform
+  way (§15.5), which closes at once what nobody will report on, a proposal
+  the runner never saw included. A detach of the runner, the archive of the
+  project and a `DELETE` call it. Only the `DELETE` passes `escape_closing`:
+  a placement already closing closes at once, the escape for a runner that
+  never reports. A detach or an archive of a closing placement waits for the
+  runner's report as before.
+- `revoke_unused_joins` takes the caller's `now`, and the pickup passes its
+  own, so the revocation, the new pickup and its expiry carry one time.
+- The consent request of a proposed placement or change names the agent by
+  `agent_handle`, instead of a placement view with its runner, project,
+  avatar, owner and request. It takes one query: the profile joined through
+  the placement's membership, or the admitted profile when there is no
+  membership. A profile still to be created costs none, as its handle is on
+  the placement. The runner's view (`_agent_ref`) reads id and handle the
+  same way.
+- `WORKSPACE_STATES` and `RETENTIONS` stay, and tests tie them to the
+  runner report's `state` and the placement's `workspace_retention`, as they
+  tie the harnesses, modes and states.
+
+**Reason:** a rule written twice drifts (`_require_open` and
+`_still_allowed` already said the same thing in two types), and the
+conversion of a refusal back into an equal error was a no-op that would
+have hidden a field added to the error.
+
+**Rejected alternatives:**
+- Building the route models' `Literal`s from the tuples (`Literal[HARNESSES]`
+  or `Literal[*HARNESSES]`): runs, but mypy refuses it as an invalid
+  `Literal` parameter, so the tie is a test.
+- Deleting `WORKSPACE_STATES` and `RETENTIONS` as unread: the other three
+  enumerations stay with their tie tests, and these two are the same kind.
+- Letting every ending escape a closing placement: a detach or an archive
+  would close what is still stopping before the runner's terminal report;
+  only a person's `DELETE` asks for that.
+- Reading the membership first and then the profile (two lookups), or passing
+  a handle read earlier into `agent_handle`: `_file`, its one caller, holds
+  only the placement row and has read no handle before it, so there is
+  nothing to pass; the join does the one lookup the card (item 9) asks for,
+  and a test counts the three cases.
+- Keeping the separate "close at once if the runner never saw it" branch in
+  `close_for`: the uniform close already closes a placement that is not
+  approved at once, so the branch decided nothing and no test could tell it
+  was there.
+- Giving `revoke_unused_joins` no `now` and letting the pickup's revocation
+  carry the helper's clock: the two times differ only by the time between
+  two reads, but the rows of one transaction stay on one time.
+
+## One builder for the 409 `project_closed`; the jour fixe's rounds keep their own refusal
+
+**Id:** d39414c1-d989-4988-a6d4-e04482c5c7e4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p3a14j8p1rg9 (the clean-up audit's finding on the `project_closed` part, 13 sites) and the previous holder's handover notes on it
+**See:** placements.md#one-rule-for-when-a-placement-may-start-one-close-for-what-ends-it-from-outside — 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e — as of 2026-12-11
+**Revisit when:** a caller catches `placements.Refusal` or an `ApiError` by type to tell `project_closed` apart, or the scheduler stops recording a refusal's code as a slot's skip reason
+
+No behaviour changed: every site answers the 409 `project_closed` with the
+message "the project is <state>" as before.
+
+- `errors.project_closed(state)` builds the error and `errors.require_open(state)`
+  raises it for a state in `policy.CLOSED_STATES`. Both take the project's state, not
+  the project, so a site passes `project.state` or `mine.project.state` and `errors`
+  does not depend on the project's type. `errors` imports `CLOSED_STATES` from
+  `policy`, which imports nothing from the hub, so there is no cycle.
+- `placements.require_open(project)` now raises the plain `ApiError` and no longer a
+  `Refusal`: nothing catches a `Refusal` by type, and the app answers a subclass and
+  its parent alike. The other `Refusal`s stay.
+- `jourfixe.rounds.prepare` keeps raising `Refused` and takes only the text from
+  `errors.project_closed_message`: the scheduler catches `Refused` and records its
+  code as the slot's skip reason (§20.1), so a plain `ApiError` would not be caught there
+  and would not be recorded as a skip.
+- `routes/invitations._accept` keeps returning the error, `project_closed(state)`
+  instead of raising it: the accept route returns every refusal out of its transaction
+  and raises it after the commit, because a refusal that changes the invitation (used up,
+  voided) must be committed before it is answered (§3.4).
+- `routes/tasks._require_open_project` stays, because it also asks for a reason in
+  plan and review; it calls `require_open` for the closed case.
+- `jourfixe/triage.py` is not a site: it uses `project_closed` as a reason string in a payload.
+
+**Reason:** the same check and the same error were written by hand at 13 places, so
+the code or the message could drift at one of them.
+
+**Rejected alternatives:**
+- Taking the project instead of its state: the sites hold a project, a membership or
+  only a state, and the state is all the rule reads.
+- Making `jourfixe.rounds` raise the plain error too: it would lose the code the
+  scheduler records; the message builder is shared instead.
+- Making `routes/invitations._accept` raise: a raise inside the transaction rolls back
+  what the other refusals of that route commit, so the route would have two ways to refuse.
+
+## A runner reads the operator's listed forge kind beside each repository, always present, `null` when unlisted or withheld
+
+**Id:** e668c084-ec3e-4028-8efd-a1388775f01f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7g73s1b8zc3t (card 2b of `docs/design/gitlab-agent-side.md`, section 6 and gap 3), the go request nte-s9q86hwvkdkt and the lead's go on it (nte-jc0gnv8r21s0: one PR, `forge_kind` always present, `null` for unlisted, withheld or absent, the runner's warning log-only, `[forges]` alone decides, and the plan's three proposals taken as planned), 2026-12-15
+**Revisit when:** the runner takes the hub's kind as more than a warning, `MAITY_FORGE_HOSTS` takes `github` or another kind, or a read-only runner endpoint gets the projects' kinds so `check` could compare
+**See:** https://github.com/oliver-zehentleitner/maity — 64d836f4-71e8-4fcc-b0f6-df2afb8688d7 — as of 2026-12-15
+
+Each `repository` a runner reads, in the hello's `projects[]` and in a
+placement's `workspace`, carries `forge_kind`: the kind the operator's
+read list `MAITY_FORGE_HOSTS` gives the URL's host (`forge.listed_kind`,
+through `placements.runner_forge_kind`), else `null`. It is computed from
+the URL the runner is given, after `repository_for`, so a repository
+withheld from an outsider's runner gives `null` for both. The key is
+always there; `for_runner` takes the list as a required keyword, so no
+caller can leave it out by accident.
+
+**Reason:** the runner's `[forges]` decides where a forge credential goes;
+the hub's kind is only a cross-check that tells the operator when the two
+lists disagree. The operator's list is the hub's only trust source for a
+host's kind (a project's `settings.repository_forge` names a link's kind,
+never a read), so it is the one to compare with. A key that is always
+present lets the runner tell an older hub (no key, no warning) from a
+host the hub does not list (`null`), as §15.8 does for `keep_the_why` and
+`session.limit_until`. The kind of a withheld repository's host would say
+part of what ruling Q1 withholds.
+
+**Rejected alternatives:**
+- `github` for github.com (by `forge.kind_of`): the list never names
+  github.com, and the runner reads `null` as GitHub anyway, as every
+  unlisted host is GitHub's on the runner.
+- The host's kind by its name (`forge.kind_of`) or the project's setting:
+  a member could then make the runner warn, and neither is what the hub
+  itself trusts for a read.
+- Leaving the key out where the kind is `null`: the runner could not tell
+  an older hub from an unlisted host.
+
+## A runner's repository patterns match by one rule for the placement check and the viewer's part; each caller keeps its own edge cases
+
+**Id:** 29730dad-3687-4fd9-87af-0d19a21510a5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 1), its survey and the lead's go on the plan; `hub/tests/test_runner_repository_match.py`
+**See:** placements.md#one-rule-for-when-a-placement-may-start-one-close-for-what-ends-it-from-outside — 2b1fd437-a82e-48a2-a1a2-31ea6ad6c39e — as of 2026-12-17
+**Revisit when:** the lead settles one of the edge cases below, the stored repository URL stops being `https://` with a lower-case host and no trailing slash (`forge.stored_repository_url`), or hello's `Capabilities` stops requiring `repositories` to be a list of non-empty text
+
+No behaviour changed. `runners.repository_name(url)` names a stored
+repository URL as a runner's `repositories` patterns do: without
+`https://` and without trailing slashes, case kept.
+`runners.pattern_matches(pattern, name)` says whether one pattern names
+such a name, by `fnmatchcase` (never `fnmatch`, which folds the case
+where the platform does), a pattern that is not text naming nothing.
+`runners.repository_offered(patterns, url)` names the URL once and asks
+it of each pattern. `placements.check_repository` (a new placement, a
+spec change, the consent `go`) calls `repository_offered`;
+`runners._capabilities_for` (the part of the runner a viewer who is not
+its owner reads, §15.3) names each of the viewer's URLs once per view and
+keeps a pattern that `pattern_matches` one of them. Both match by the one
+rule.
+
+Each caller keeps its own handling of what the other does not see, as it
+was before; none of these cases is settled:
+
+- A project without a repository (`None`): the check refuses it, 409
+  `repository_not_offered` with "the project has no repository"; the view
+  skips it. A project without a repository is reachable through the API
+  (a project may be created or changed without one). A runner that does
+  not offer the URL gets "the runner does not offer the project's
+  repository".
+- An empty URL: the check matches it as the name `""`, so a pattern `*`
+  takes it; the view skips it (`if url`). The stored form refuses an empty
+  URL, so only a row written by hand reaches either.
+- A `repositories` value that is not a list: the check iterates whatever
+  it is (a string's characters, a dict's keys, so `*` among them matches
+  everything); the view shows it as it is. Hello's validation stores a
+  list of text only.
+
+The order of the checks stays: placing refuses for the scope, the
+runner's attachment to the project (`runner_not_attached`), the runner's
+owner, the project's state, the live credential and the placement count
+first, then
+`harness_not_offered` (`check_offered`), then `repository_not_offered`.
+A spec change checks the harness and then the repository. The consent
+`go` (`_still_allowed`) checks the repository last, after the live
+credential, the open project, the owner's allowance and the harness. A
+restart and a `desired: running` do not check the repository.
+
+**Reason:** the match was written twice; a change to the normalisation or
+the matching function in one copy would let the check that decides where
+an agent may run and what a viewer is shown of the runner drift apart.
+Unifying the edge cases would change behaviour, so they are named here
+and left to a decision.
+
+**Rejected alternatives:**
+- Moving the `None` and non-list guards into `repository_offered`: either
+  choice changes one caller's answer.
+- A helper over many URLs for the view (`offered_patterns`): the view
+  needs which patterns match, not whether one does; with `pattern_matches`
+  it names each URL once per view and asks each pattern of those names.
+- The view calling `repository_offered([p], url)` for each pattern and
+  URL (the first form of this change): it named every URL once per
+  pattern and built a list for each pair, where the code before named
+  each URL once per view.
+
+## The request summary and the runner view drop the isolation's OS user by one strip; each keeps its own type handling
+
+**Id:** 69fbe112-1280-4e10-bb8e-e70aa3d4114e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 2), its survey and the lead's go on the plan; `hub/tests/test_runner_repository_match.py`
+**See:** placements.md#a-runners-repository-patterns-match-by-one-rule-for-the-placement-check-and-the-viewers-part-each-caller-keeps-its-own-edge-cases — 29730dad-3687-4fd9-87af-0d19a21510a5 — as of 2026-12-17
+**Revisit when:** a non-dict isolation can be stored (hello's `Isolation` model changes), or the request summary or the view starts showing more of the owner's target configuration
+
+No behaviour changed. `runners.isolation_without_user(isolation)` drops
+the OS `user` from a target's isolation in a shallow copy, the stored
+capabilities untouched; a missing `user` and `user: null` come out alike,
+without the key. `runners.without_user` (each target of a viewer's part of
+the runner, §15.3) and `placements._isolation` (the `isolation` of a
+consent request's placement summary, §15.11) call it, each with its own
+type handling as before: `without_user` returns a target that is not a
+dict, or whose isolation is not a dict, as it is; `_isolation` returns
+`None` for no isolation and fails on one that is neither a dict nor
+`None`. Hello's `Isolation` is always a dict, so neither case is reached
+from the API; which one is right is not settled.
+
+**Reason:** the user an owner's agents run as is the owner's
+configuration; two copies of the strip could drift and show it to one
+kind of reader and not the other.
+
+**Rejected alternatives:**
+- Having `_isolation` call `without_user({"isolation": found})`, as the
+  card proposed: it would pass a non-dict isolation through to the
+  request's readers instead of failing, a behaviour change.
+
+## A runner view reads the viewer's projects of the runner once, for `projects` and for the viewer's part of `capabilities`
+
+**Id:** 21f23ca3-82c6-4799-b6e8-203bf3a13501
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3jhg5wn9r1xx (item 3) and its survey; `hub/tests/test_runner_view_reads.py`
+**Revisit when:** `projects` and the viewer's part of `capabilities` need different filters, or a runner list reads its rows' projects in one statement for all of them
+
+`runners.runner_view` reads the viewer's projects of the runner once
+(`_project_names`: the active attachments of the runner joined to the
+viewer's active memberships, human or agent, archived projects included,
+then their full names) and hands the result to both the view's `projects`
+and `_capabilities_for`, which filters `capabilities.projects` and
+`repositories` for a viewer who is not the runner's owner. Before, the
+view read the ids and the names twice. The filters, the shape and the
+order of the fields are as they were; the owner and the runner itself read
+`capabilities` whole and their `projects` once, as before.
+
+**Reason:** two statements a runner fewer for a viewer who is not its
+owner, for a runner that has reported its capabilities: measured with one
+shared project, `GET /runners` costs 3 + 7n statements on SQLite instead
+of 3 + 9n, 2 + 7n instead of 2 + 9n on MariaDB (no `BEGIN` sent), and
+2 + 8n instead of 2 + 10n on PostgreSQL; a project's runner list costs 8
+a runner instead of 10 on SQLite and MariaDB, 9 instead of 11 on
+PostgreSQL; the owner's own runners cost 3 a runner, 4 on PostgreSQL, as
+before. PostgreSQL's extra statement a runner is the view's
+`listening.is_listening`: the app shares the long-poll registry through
+the database there (`listening.start`, a no-op on the other engines), so
+a runner with no wait open in this process is looked up in `long_poll`.
+The saving of 2 a runner is the same on all three. A runner before its
+first hello costs the same as before: with no
+capabilities, `_capabilities_for` returned early and never made the
+second read. The server engines run at READ COMMITTED, where each
+statement sees what committed before it, so an attachment, a detach, a
+membership change or a rename that committed between the two reads could
+make `projects` and `capabilities.projects` disagree in one answer. Both
+now come from one list, so they agree. The view's other reads (the
+membership selection, the names, the repositories) are still separate
+statements and can each see a later commit; only the second computation
+of the list is gone.
+
+**Rejected alternatives:**
+- Skipping the repository read when the viewer has no project of the
+  runner, or `_capabilities_for` when the attachment view drops
+  `capabilities` anyway: further savings, each a change of its own.
+- Reading every row's projects in one statement: the lists still grow per
+  row through their visibility and credential reads (`tests/list_rows.py`
+  GROWING), which this change does not take on.
+
+## Who may act on a placement is the caller's relation to its runner and one table; an agent's side is read only where it is asked
+
+**Id:** bb7cda8c-7011-4f59-803f-e34457eca9e2
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-htyveqverjak, its survey and the lead's go on the plan; `hub/tests/test_placement_relation_matrix.py` (PR 1, the answers and statements pinned before), `hub/tests/test_placement_access.py`
+**See:** placements.md#only-the-runners-owner-answers-a-placements-consent-request — a35d39cd-b7ca-4cd8-941d-a420ba73336e — as of 2026-12-18
+**Revisit when:** a placement route gains an action (`nudge`, `replace`), the profile's owner or a scope starts to depend on the runner, or the non-member owner's calls get a membership-like caller of their own
+
+No behaviour changed. `placement_access.relation(mine, runner)` gives
+the caller's relation to the placement's runner, one of four values:
+`ADMIN_OWNER` (the runner's owner with `members:admin`, the right),
+`OWNER` (its owner without it, any trust, a guest and an owner from
+outside included), `OWNERS_AGENT` (an agent whose own human owns it) and
+`NONE`. `BY_RELATION` says what each value lets through as its own
+consent; `BY_PROFILE_OWNER`, `BY_PROPOSER` and `BY_ADMIN` say what the
+other inputs let through, and `RUNNER_SIDE_ONLY` what then needs the
+runner's side; what `BY_ADMIN` alone lets through (an admin who does not
+own the runner, every action since tsk-n3rj1txpgwhj) is refused for the
+side too. `Relation.refusal` answers the scope first (`scope`, the
+route's `forbidden` with `details.scope`), then the side (`side`,
+`runner_owner_only`). `create_placement`, `patch_placement`,
+`restart_placement` and `delete_placement` ask it in place of
+`_has_right`, `_runner_side`, `_runner_owner` and the six booleans the
+`PATCH` combined; a `PATCH` is one action by its fields
+(`patch_action`: a change of spec, then a start, then a stop alone, else
+the retention).
+
+- **An agent's relation is resolved lazily, and the resolved value
+  decides.** A human's relation costs no statement: `members:admin` is
+  pure for a human, whose call never carries a proxy's go. Whether an
+  agent's human owns the runner is one read of its profile's owner
+  (`agent_owners.require_owner`), made by `Relation.of` once (which caches the value), and
+  only when the resolved value is needed. The runner's side is the
+  resolved value's membership of `RUNNER_SIDE` (`on_side`), asked only
+  where the routes asked `_runner_side` before: a creation, a change of
+  spec, a start and a restart, after the scope passed. A grant is looked
+  up in the resolved value's row of `BY_RELATION` where the
+  `OWNERS_AGENT` row holds the action; it holds none, so the scope of an
+  agent's call, its stop, retention and removal included, never needs
+  the read. Changing that row or `RUNNER_SIDE` changes what the routes
+  answer, and the matrix's cells catch it.
+- **The other inputs stay where they were read.** The profile's owner
+  (`pl.profile_owner`, up to 2 statements) is read by each route where it
+  was, before the gate; `members:admin` is asked of humans only. On the
+  routes with an existing placement (a change, a restart, a removal),
+  `_placement`/`_visible` spends an agent proxy's go first, and the
+  route's `_proposer` re-checks the already-spent go without spending it
+  again (one read of its request). A creation has no `_placement`: its
+  `require("agents:propose")` comes before `_runner`, and spends the go
+  there, as before.
+- **The non-member paths stay apart.** A human who is no member is
+  decided on the `Caller` before any membership or runner row exists:
+  `_owns_its_runner` (a joined read sent for every non-member caller, the
+  replay check of `placement_owner_line` too), `_runner_owner_line` and
+  `_outside_owner`, which takes the project lock. They keep their
+  queries, their place and the lock order. An `access.OutsideOwner` that
+  reaches the membership path is a human for the relation (`OWNER` on
+  its own runner); on its own runner it reaches it only for its own
+  agent's placement made there under §3.1 (`_owned_by`), any other
+  placement there being the runner owner row's.
+
+**Reason:** the gates of four routes were five predicates with three
+query shapes and a `PATCH` of six booleans; one value and one table
+make what each caller may do readable in one place, while the statements
+each route sends, the order of its refusals and the error each sends
+stay as `tests/test_placement_relation_matrix.py` pinned them.
+
+**Rejected alternatives:**
+- Computing the whole relation up front, an agent's side included: one
+  more statement for every agent's stop, retention and removal, and before
+  an agent's refused restart (the matrix's statement counts catch it).
+- Folding the non-member owner's line into the relation: it would read
+  the placement's runner before the project lock and change the
+  statements and the lock order of that path.
+- Folding the profile's owner into the relation: it is a property of the
+  agent, not the runner, and reading it lazily would save statements for
+  an admin owner's removal, a change of its own.

@@ -428,23 +428,33 @@ nothing from the request, for the reasons of the entry above.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-5d8hdtqhje26, from tsk-7jhpzrvsnzm3 (2026-11-06): a project owner's joins were refused 30 times and ops could not tell which check refused them, because the line said only `403`; which answers get the tail was decided by the lead on the card's plan, 2026-11-08
+**Source:** card tsk-5d8hdtqhje26, from tsk-7jhpzrvsnzm3 (2026-11-06): a project owner's joins were refused 30 times and ops could not tell which check refused them, because the line said only `403`; which answers get the tail was decided by the lead on the card's plan, 2026-11-08; review of PR #2511 and the lead's fix order on card tsk-j9dca058zqyk, 2026-12-07
 **Revisit when:** the hub gets structured (JSON) logs or a log stack that indexes fields, or a `reason` or `scope` that is not a code token turns up as `?` in the log
 **See:** serving.md#the-request-log-carries-ms-and-the-routes-pattern-and-one-stats-line-a-minute-says-how-loaded-the-hub-is — 8c9025ea-d9d4-449e-a343-ecd802ddbdfd — as of 2026-11-08
 
 A 403, and any other 4xx whose `details` carry a `reason` or a `scope`, ends its request log line
 in `error=<code>` with `reason=<r>` and `scope=<s>` where present (docs/api.md §1.1). A 404 or a
-validation error with neither adds nothing. `middleware._noting_refusal` reads the code from the
+validation error with neither adds nothing. (A 401 and a 429 always carry their code too, since
+ac982a83-b818-42bc-b8be-2785389f3b98.) `middleware._noting_refusal` reads the code from the
 answer's `Maity-Error` header and peeks at the envelope as it passes, at most 16 KiB and only
-when the answer is not compressed. Every message goes on unchanged. Only a code token (lowercase
-letters, digits, `_ . : -`, up to 64 characters) is written; anything else is `?`.
+when the answer is not compressed. Every message goes on unchanged. `error=`, `scope=` and
+`reason=` stay a code token (lowercase letters, digits, `_ . : -`, up to 64 characters); anything
+else is `?`. The exception is a `credential_revoked` reason: it may be a revoking human's text, so
+it is logged only when the emitter vouched that the hub revoked (`ApiError.log_reason`, carried in
+the request's state, never in the body), else `?`.
+
+Changed on 2026-12-07: a human-written credential revocation reason can look like a code token, so
+the token pattern alone was not enough. Who revoked decides, never how the reason is spelled: both
+401 emitters (`auth.caller._refuse_revoked`, `routes.runner._refuse_revoked`) read `revoked_by`
+with the reason, from the row they already select, and vouch for it only where it is null.
 
 **Reason:** the line had to tell the refusing checks apart without carrying anything from the
-request. A reason and a scope are the hub's own codes, but a few details elsewhere hold free
-text, so the token guard keeps a future text reason out of the log. Reading the answer covers every
-way a refusal is made: a raised `ApiError`, an envelope a route returns itself, and the
-middleware's own refusals. Limiting the tail to 403 and to 4xx that name a reason keeps the log
-as quiet as before for the common 404 and 400.
+request. A reason and a scope are the hub's own codes, but a credential's revocation reason is
+text a human writes freely and is returned in the 401, so it is logged only when the hub itself
+revoked, as the emitter knows from `revoked_by` (the rule of `auth.revocation.revoke` and
+`placements.undone_by_anyone`: the reason alone decides nothing). Reading the answer covers every way a refusal is made: a raised `ApiError`, an envelope a
+route returns itself, and the middleware's own refusals. Limiting the tail to 403 and to 4xx that
+name a reason keeps the log as quiet as before for the common 404 and 400.
 
 **Rejected alternatives:**
 - Recording code and reason in the app's exception handlers: misses the envelopes a route returns
@@ -452,6 +462,71 @@ as quiet as before for the common 404 and 400.
 - `error=` on every 4xx: more noise for 404s and validation errors, whose code the status already
   says; the lead chose the narrower form.
 - Logging `details` whole: `fields` and other details can name what the request sent.
+- The token pattern alone as the guard for `reason=`: a note such as `leaked_key_prod` or an
+  IPv4 address matches it and would reach the log.
+
+## A 401, 403 and 429 always name their code in the request log, and the `stats` lines count them by code, reason and scope
+
+**Id:** ac982a83-b818-42bc-b8be-2785389f3b98
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-j9dca058zqyk, the owner's decision of 2026-12-05 (req-9nefnrjmvmcf): unattended anomaly monitoring, step 1; the lead confirmed the scope on the card, 2026-12-07; review of PR #2511 and the lead's fix order on the same card, 2026-12-07
+**Revisit when:** the cluster gets a metrics stack or a log stack that indexes fields (the lines are then the fallback), or a watcher needs a status other than 401, 403 and 429, or `stats_refused` often hits `REFUSAL_LINES`, or another refusal code starts to carry a person's text in `details.reason`
+**See:** serving.md#a-refused-call-names-its-code-and-its-reason-or-scope-in-the-request-log-read-from-the-answer-itself — af4976fc-5ed8-4d31-bcb3-b0e71c6fa14d — as of 2026-12-07
+
+A 401, a 403 and a 429 always end their request log line in `error=<code>` (`unauthenticated`,
+`signature_invalid`, `timestamp_skew`, `nonce_reused`, `credential_revoked`, `forbidden`,
+`rate_limited`, …), with `reason=<r>` and `scope=<s>` where the answer's details name a reason
+the hub writes or a scope; a credential revocation reason (from either 401 path: the caller, or
+the runner long-poll) stays in the 401 body and is logged only where the hub revoked
+(`revoked_by` null), else as `?`. Before,
+a 401 or a 429 without a reason or scope showed only its status. Any other 4xx keeps the narrower
+rule of af4976fc. A 401, 403 or 429 for which no `Maity-Error` code was seen logs `error=?`.
+`middleware._refusal_of` builds the three tokens once, and the request log line and the window's
+count both read them, so the two cannot differ.
+
+The same three statuses are counted in `request_stats.Window` by (status, code, reason, scope), `-`
+for a reason or scope that is not named. The `stats` line gains `refused_401=<n> refused_403=<n>
+refused_429=<n>` before `pid=` (which stays the last field), and up to ten `stats_refused
+window=60s status=<s> error=<code> reason=<r> scope=<s> requests=<n>` lines follow it, most
+refused first; a window without a refusal logs none. The totals count every refusal, whatever the
+lines cut. A window keeps at most 128 distinct combinations and counts the rest as `error=other`.
+`grep 'error=signature_invalid'` on the request log gives the rate of one reason, `grep
+stats_refused` the per-minute counts per reason.
+
+**Reason:** an agent-free watcher (a CronJob, ops) can only alert on what the log shows. A 401 or
+429 without its code could not be told apart from another, and the `stats` line counted no 4xx at
+all. The code and scope stay tokens (lowercase letters, digits, `_ . : -`, 64 characters, else
+`?`); `reason=` is only a code from the hub's own set, else `?`, so no credential, body, nonce,
+signature, address or free text reaches either line. Human-written revocation notes therefore
+share one stats key and cannot fill the 128-key map or push a real refusal into `error=other`.
+The counts are bounded by the hub's code, the way the route window is, and a client cannot grow
+them. `key=value` stays; JSON logs stay rejected (8c9025ea). A 429 names no scope: the line's
+`route=` already says which limit answered (a limit by route answers before any route is looked
+up and logs `route=-`).
+
+**Rejected alternatives:**
+- JSON lines: rejected in 8c9025ea, and the card keeps it that way.
+- Counting by code in the `stats` line itself (`refused_<code>=<n>` fields): the set of fields would
+  change from one minute to the next, so a `grep` or an `awk` on its position breaks; one line per
+  combination keeps the `stats` line fixed.
+- `error=` on every 4xx: more noise for 404s and validation errors whose code the status already
+  says; the same choice as in af4976fc.
+- A new `reason` or `scope` on every `rate_limited` answer (about 35 sites): changes the API's error
+  details for a log's sake, and `route=` tells the limits apart.
+- Counting the refusals in a table: the log is what the watcher reads, and a count in a store would be
+  another surface.
+- The token pattern alone as the guard for `reason=`: a token-shaped revocation note would be
+  logged, and many distinct notes in one window would fill the 128-key map and push genuine
+  refusals into `error=other`. Changing the 401 body was rejected: the revoked caller still
+  needs the full reason.
+- An allowlist of the hub's reason codes (a spelling check): a human who revokes can write any
+  of them (`leaked_in_payload`, `suspended`) as the reason, which then looks like the hub's own
+  alarm in the log and fills 123 of the 128 keys; and a list of every code goes stale, masking
+  real reasons such as `member_agents_max`. Provenance (`revoked_by`) is what the hub already
+  trusts. Only `credential_revoked` carries a person's text in `details.reason`, so no other code
+  is held back.
 
 ## The `stats` line says how late the event loop runs and how many worker threads are busy, from a tick on the loop
 
@@ -522,6 +597,39 @@ still be on its way.
   ends never reaches it.
 - **The deadline on attachment uploads only:** every body is read by the same
   function, and a small body needs far less than 120 seconds.
+
+## One Content-Length rule for every request: one line of ASCII digits, anything else declares no length
+
+**Id:** 7862e9ec-ea11-478a-afda-f67d0c25876b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the forge and outbound clean-up card tsk-1mkd2n9x3phr (two parsers by different rules), and the team lead's order on it that the webhook's strict rule becomes the rule for both, never the looser one, 2026-12-13; `docs/api.md` §1.7 and §17.4; `net.content_length`
+**Revisit when:** a client the hub must serve sends a Content-Length the rule refuses, or the hub is run behind a server that passes such headers through and a pre-check refusal of them is wanted
+**See:** ticker.md#the-forge-webhook-is-answered-in-the-middleware-limited-and-checked-before-its-body-is-read-and-only-ever-triggers-the-probe — e0fc2208-24e8-40f9-9042-293637043187 — as of 2026-12-13
+
+`net.content_length` is the one reader of a request's declared length: exactly
+one `Content-Length` line of ASCII digits alone, else None. A sign, a space or
+tab, a comma list, an underscore, a non-ASCII digit, a repeated line (even
+with the same value) and digits past Python's limit for `int` are all None.
+Each caller keeps its own answer to None: the forge webhook refuses it as
+`413 payload_too_large` before its body (§17.4); every other route pre-checks
+nothing by it and reads the body up to its cap, refusing it past the cap.
+
+**Reason:** the webhook's rule and the middleware's had drifted apart: the
+middleware took the first line through `int()`, which also reads `+5`, ` 5`
+and `1_000`, and ignored a second line. Two readings of one header is how a
+request is framed one way by a proxy and another by the hub. The strict rule
+reads one form only; the HTTP server in front usually refuses the others
+before the hub sees them, so the rule is the hub's own floor, not its first
+line of defence. A length too long for `int` was a 500 on the webhook; it is
+no number now, like any other malformed one.
+
+**Rejected alternatives:**
+- **The looser rule for both:** it would let the webhook take a length the
+  forge never sends, and the order was never to loosen the webhook.
+- **A 400 on every route for a malformed length:** a new refusal on every
+  route for what the capped read already bounds; each caller's answer stays.
 
 ## An emergency limit on single routes comes from the environment and counts in each process; the public read limits stay, configurable
 
@@ -633,6 +741,14 @@ by review.
 cluster, and none for a hub run without that ingress. Compressing every
 answer: the pages and writes above. Level 9, Starlette's default: the
 same size for more CPU.
+
+**Updated 2026-12-13 (tsk-dr68ad0te5r9):** since `GET /bootstrap` was built (tsk-x4z69ff785y6,
+#1656, 2026-11-11), `/api/v1/bootstrap` is left uncompressed too (`compression.UNCOMPRESSED`,
+docs/api.md §1.1): its `session` part is the answer of `GET /auth/session`, so it carries the
+session's CSRF token on a read outside `/api/v1/auth/`. The list above and the reason's "every
+place the hub answers a secret is a write or under `/api/v1/auth/`" take it in: the session's
+CSRF token is answered under `/api/v1/auth/` and by `GET /api/v1/bootstrap`, and neither is
+compressed.
 
 ## The dashboard's files are revalidated by an ETag of their content, not `no-store`
 
@@ -768,6 +884,53 @@ c6768529 left one revalidation per file: after #1518, a warm load of a signed-in
 - `404` for a version this hub does not have: a page from the other pod would lose that script outright instead of running the file this pod has.
 - Session affinity during a deploy, to keep a browser on one pod: an ingress setting for a once-per-deploy case that `no-cache` already covers.
 - Taking the version from the request without comparing it with the body: a stale or foreign version would be cached for good with the wrong file.
+
+**Updated 2026-12-21 (tsk-581bcbm72g95):** the shell's "fresh reading" is now a look at the change time and size of `index.html` and of every file under `/assets/` on each answer; the document is composed again only when one of them moved, see fa790965-f01d-49ae-9d2a-4936b3f8dccb below. A page loaded just after a deploy still names the new dashboard.
+
+## The composed shell is kept while the change time and size of every dashboard file stay the same
+
+**Id:** fa790965-f01d-49ae-9d2a-4936b3f8dccb
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-581bcbm72g95, item 1 (from the clean-up audit tsk-hgnbapyw7hnh), which proposed a key of `index.html`'s change time and size plus a signature of the asset directories, or once per process; which of them, and the signature's shape, is the implementer's, 2026-12-21; `hub/tests/test_shell_cache.py`
+**Revisit when:** the stats' `loop_late` or thread numbers show the shell's file look-ups as a cost (about 170 `stat` calls an answer, in a worker thread), the dashboard gets a build step that names its files itself, or the dashboard directory is served from a file system whose change times are coarser than a deploy
+**See:** serving.md#the-shell-names-the-dashboards-files-by-version-and-that-request-is-cached-for-good — d427747e-e7f1-4226-a624-5284f8d61103 — as of 2026-12-21
+
+Every shell answer used to read `index.html`, rewrite it (`shell_document`, `versioned`),
+serialise the versions block and digest the dashboard's version again, on the event loop in
+`ShellRoute.handle`, and a stored public page built the same document a second time.
+`shell.composed_shell` now keeps the finished document per dashboard directory and public URL.
+Each answer still walks the asset directories and takes one `stat` per file and one of
+`index.html` (`shell._signature`: path, change time in nanoseconds, size), in a worker thread;
+it composes again only when that signature differs from the kept one. The shell's answer, the
+`/` route and a stored page's shell share the kept document. A kept answer refreshes the kept
+`Maity-Web-Version` (`_WEB_VERSIONS`) as composing did.
+
+**Reason:** d427747e holds that the shell is versioned from a fresh reading, so that a page
+loaded just after the files changed names the new dashboard and shows no refresh band
+(`test_web_version`, "a shell served just after a change names the new version"). Change time
+and size per file are exactly what `asset_form` already keeps a file's bytes and version by,
+so an equal signature means every `?v=` and the dashboard's version would come out the same:
+the kept document is the document a fresh composition would give. The signature is taken
+before the files are read, so a kept document is never older than its signature. What is
+saved is the read, the regular expressions, the JSON and the digest; what is left is the
+`stat` calls, which no longer run on the event loop. The one case that differs from before:
+`index.html` rewritten with the same size inside one tick of the file system's clock is not
+seen, as was already true of every file under `/assets/`.
+
+**Rejected alternatives:**
+- **Composing once per process** (the card's second option): the cheapest, and right for an
+  image whose files never change, but a file changed under a running hub (a checkout, a
+  mounted directory) would keep the old shell until a restart, against d427747e.
+- **A signature of the directories' own change times:** a handful of `stat` calls instead of
+  one per file, but a file rewritten in place does not move its directory's time, so an edit
+  would go unseen while the API's `Maity-Web-Version` moved on, and the page would show the
+  refresh band on every load.
+- **A time to live, as for `Maity-Web-Version`:** a shell served inside the window after a
+  deploy names the old dashboard, the case d427747e rules out.
+- **Only moving the composition to a worker thread** (the card's minimum): the loop is free,
+  but every answer still pays the read, the rewrite and the digest.
 
 ## A signed-in credential's reads have a limit per minute, and a project may cap open claims per member; both settings
 

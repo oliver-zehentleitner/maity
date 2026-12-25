@@ -157,7 +157,7 @@ KIND = "restricted_changed"
 # human and project for the set, in 10 minutes; read only while the human reads the event.
 NOTICE = "restricted_changed"
 NOTICE_GAP = timedelta(minutes=10)
-CAUSES = ("setting", "joined", "trust_raised", "isolation_ended", "owner_changed")
+CAUSES = ("setting", "joined", "trust_raised", "isolation_ended")
 
 
 def people(conn: Connection, membership_ids: set[int]) -> dict[int, dict[str, Any]]:
@@ -385,58 +385,6 @@ def entered(
     if new:
         _set_changed(conn, project, "entered", new, after, cause, by, actor)
     return new
-
-
-def owner_changed(conn: Connection, agent_id: str, actor: Any) -> None:
-    """An agent profile's owner changed (§6.1 "An owner change under `nobody_except`"): its id
-    leaves `members` of every project whose setting is `nobody_except`, with `project_updated`
-    by the hub; where it was in the set before, one `restricted_changed` with `action: left`
-    and `cause: owner_changed`. Called in the owner change's own transaction, before its
-    other writes read the set. No route changes an owner yet (§6.3)."""
-    from maity_hub import events, namespace
-
-    rows = conn.execute(
-        select(t.membership.c.id, t.membership.c.project_id).where(
-            t.membership.c.agent_id == agent_id
-        )
-    ).all()
-    for project_id in sorted({row.project_id for row in rows}):
-        project = events.lock_project(conn, project_id)
-        setting = access(project)
-        if setting is None or setting["mode"] != "nobody_except":
-            continue
-        listed = list(setting.get("members") or [])
-        if agent_id not in listed:
-            continue
-        before = resolve(conn, project)
-        was_in = {row.id for row in rows if row.project_id == project_id} & before
-        stored = {"mode": "nobody_except", "members": [m for m in listed if m != agent_id]}
-        conn.execute(
-            t.project.update()
-            .where(t.project.c.id == project_id)
-            .values(settings={**(project.settings or {}), "restricted_access": stored})
-        )
-        events.emit(
-            conn,
-            project_id,
-            "project_updated",
-            ["all"],
-            {"fields": {"settings.restricted_access": stored}},
-            actor=actor,
-            subject=("project", namespace.full_name(conn, project)),
-        )
-        if was_in:
-            after = resolve(conn, _project(conn, project_id))
-            _set_changed(
-                conn,
-                _project(conn, project_id),
-                "left",
-                was_in,
-                after,
-                "owner_changed",
-                "hub",
-                actor,
-            )
 
 
 # --- who reads (§6.4 "Who reads it is decided again at every read") ------------------------

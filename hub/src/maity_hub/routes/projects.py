@@ -27,6 +27,7 @@ from maity_hub import (
     contract_text,
     forge,
     forge_access,
+    forge_project_tokens,
     handles,
     idempotency,
     images,
@@ -48,25 +49,28 @@ from maity_hub import (
     releases,
     restricted,
     rules,
+    seats,
     setup_cards,
     start_tabs,
     ticker,
     wakeups,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership
+from maity_hub.access import Membership, member_row_or_none, membership, membership_or_none
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.auth.caller import attachments as live_attachments
+from maity_hub.chunks import chunks
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
-from maity_hub.models import SLUG_PATTERN, Name, Strict, markdown, title
+from maity_hub.member_views import member_view
+from maity_hub.models import OUT_OF_RANGE, SLUG_PATTERN, Name, Strict, in_utc, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
+from maity_hub.project_views import confirmed_by_of, project_view
 from maity_hub.scopes import OUTSIDE, in_admin_team
-from maity_hub.views import confirmed_by_of, member_view, principal_id, project_view
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -102,6 +106,7 @@ class PolicyIn(Strict):
     max_placements: int | None = None
     coordinator: str | None = None
     coordinator_substitute: str | None = None
+    review_lead: str | None = None
     on_runner_revoke: str | None = None
     badge: str | None = None
     subtasks: str | None = None
@@ -117,6 +122,8 @@ class PolicyIn(Strict):
     # `{"owners_of": [handle, …]}`, checked in `_apply_policy` so each refusal is named.
     own_approvals: Any = None
     own_agents: Any = None
+    # §6.1: an integer from 0 (off) up, never null, checked in `_apply_policy` as the count above.
+    head_approvals: Any = None
     # §6.1, an outsider's claim: two choices, and `null` or an integer ≥ 1, checked in
     # `_apply_policy` so that a bool or a string is named `out_of_range` as for `own_approvals`.
     # The two choices take anything here, so that `null` and a value that is no string are
@@ -385,6 +392,30 @@ def _restricted_refusal(conn: Connection, project_id: str, member_id: str, mode:
     return None
 
 
+class RepositoryForgeIn(Strict):
+    """`settings.repository_forge` (§6.1): the forge kind of the project's own host, for its
+    links only. `host` as §6.1 stores one, in lower case, never `github.com`."""
+
+    host: str
+    kind: str
+
+    @field_validator("host", mode="before")
+    @classmethod
+    def a_host(cls, value: Any) -> Any:
+        if not isinstance(value, str) or not forge.dns_host(value):
+            raise PydanticCustomError("not_a_host", "a lower-case DNS name, no port, no scheme")
+        if value == "github.com":
+            raise PydanticCustomError("github_not_remapped", "github.com is always github")
+        return value
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def a_kind(cls, value: Any) -> Any:
+        if value not in forge.SET_KINDS:
+            raise PydanticCustomError("unknown_forge", "gitlab, gitea or bitbucket")
+        return value
+
+
 class SettingsIn(Strict):
     """Top-level keys (§6.1): a key named replaces its whole value, `null` removes it."""
 
@@ -400,6 +431,8 @@ class SettingsIn(Strict):
     # Whether the Why view shows the whole Keep the Why family in one view (§6.1, §11.5);
     # `null` restores the default `true`.
     why_merge_children: bool | None = None
+    # The forge kind of the project's own host, for the dashboard's links (§6.1).
+    repository_forge: RepositoryForgeIn | None = None
 
     @field_validator("language", mode="before")
     @classmethod
@@ -538,11 +571,14 @@ def _repository_columns(repository: RepositoryIn | None, current: Any = None) ->
         }
     try:
         url = forge.stored_repository_url(repository.url)
-    except forge.RepositoryURLError:
-        raise invalid(
-            {"repository.url": "not_a_repository_url"},
-            "the repository must be an https URL on a DNS host",
-        ) from None
+    except forge.RepositoryURLError as error:
+        fields = {"repository.url": "not_a_repository_url"}
+        if error.hint is not None:
+            # What to send instead, beside the field (§6.1, "A hint").
+            raise ApiError(
+                400, "invalid", forge.HINTS[error.hint], {"fields": fields, "hint": error.hint}
+            ) from None
+        raise invalid(fields, "the repository must be an https URL on a DNS host") from None
     required = repository.required_check
     if (
         "required_check" not in repository.model_fields_set
@@ -680,12 +716,12 @@ def _apply_policy(
         if not policy.LEASE_MIN <= change.lease_seconds <= policy.LEASE_MAX:
             errors["policy.lease_seconds"] = "out_of_range"
         proposed["lease_seconds"] = change.lease_seconds
-    # The project's row, read once for the checks that need it: the ceilings and the roles
-    # of outsiders' agents.
+    # The project's row, read once for the checks that need it: the ceilings, the roles of
+    # outsiders' agents and the stored `own_agents` list. Nothing below writes it.
     needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
     project = (
         conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if any(value is not None for value in needs_row)
+        if any(value is not None for value in needs_row) or "own_agents" in change.model_fields_set
         else None
     )
     ceiling_hit: list[int] = []
@@ -720,43 +756,36 @@ def _apply_policy(
         proposed["outside_roles"] = roles
     if "own_approvals" in change.model_fields_set:
         count = change.own_approvals
-        # An integer from 1 to the column's width; a bool is no number here (§6.1).
-        if (
-            isinstance(count, bool)
-            or not isinstance(count, int)
-            or not 1 <= count <= policy.OWN_APPROVALS_MAX
-        ):
+        # An integer from 1 to the column's width (§6.1).
+        if not _int_in(count, 1, policy.OWN_APPROVALS_MAX):
             errors["own_approvals"] = "out_of_range"  # named plain, as outside_roles (§6.1)
         else:
             proposed["own_approvals"] = count
     if "own_agents" in change.model_fields_set:
-        found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        checked = _checked_own_agents(conn, found, change.own_agents)
+        checked = _checked_own_agents(conn, project, change.own_agents)
         if isinstance(checked, str) and checked not in policy.OWN_AGENTS:
             errors["own_agents"] = checked
         else:
             proposed["own_agents"] = checked
+    if "head_approvals" in change.model_fields_set:
+        approvals = change.head_approvals
+        # An integer from 0, which is off, to the column's width; null is none (§6.1).
+        if not _int_in(approvals, 0, policy.HEAD_APPROVALS_MAX):
+            errors["head_approvals"] = "out_of_range"  # named plain, as own_approvals
+        else:
+            proposed["head_approvals"] = approvals
     if "outside_claims_max" in change.model_fields_set:
         cap = change.outside_claims_max
-        # `null` (no cap) or an integer from 1 to the column's width; a bool is no number (§6.1).
-        if cap is not None and (
-            isinstance(cap, bool)
-            or not isinstance(cap, int)
-            or not 1 <= cap <= policy.OUTSIDE_CLAIMS_MAX_MAX
-        ):
+        # `null` (no cap) or an integer from 1 to the column's width (§6.1).
+        if cap is not None and not _int_in(cap, 1, policy.OUTSIDE_CLAIMS_MAX_MAX):
             errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["outside_claims_max"] = cap
     if "outside_claim_requests_open_max" in change.model_fields_set:
         waiting = change.outside_claim_requests_open_max
-        # An integer from 1 to 100, never null; a bool is no number (§6.1).
-        if (
-            isinstance(waiting, bool)
-            or not isinstance(waiting, int)
-            or not policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN
-            <= waiting
-            <= policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
-        ):
+        # An integer from 1 to 100, never null (§6.1).
+        low, high = policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN, policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
+        if not _int_in(waiting, low, high):
             errors["outside_claim_requests_open_max"] = "out_of_range"  # plain, as the cap above
         else:
             proposed["outside_claim_requests_open_max"] = waiting
@@ -770,10 +799,12 @@ def _apply_policy(
         proposed["takeover_window_minutes"] = window
     if change.contract_arbiter is not None:
         arbiter = change.contract_arbiter
-        if arbiter != "trust:admin" and not _is_member(conn, project_id, arbiter):
-            errors["policy.contract_arbiter"] = "not_a_member"
-        elif arbiter != "trust:admin" and _is_guest(conn, project_id, arbiter):
-            errors["policy.contract_arbiter"] = "guest"
+        if arbiter != "trust:admin":
+            named = member_row_or_none(conn, project_id, arbiter)  # one read for both checks
+            if named is None:
+                errors["policy.contract_arbiter"] = "not_a_member"
+            elif named.trust == "guest":
+                errors["policy.contract_arbiter"] = "guest"
         proposed["contract_arbiter"] = arbiter
     if change.coordinator is not None:
         if (
@@ -787,11 +818,31 @@ def _apply_policy(
         if stand_in is not None and _agent_role(conn, project_id, stand_in) != "admin":
             errors["policy.coordinator_substitute"] = "not_an_agent_admin"
         proposed["coordinator_substitute"] = stand_in
+    if "review_lead" in change.model_fields_set:
+        # `seats.may_lead_review`, the one rule: an active reviewing agent with trust owner,
+        # admin or member, never outside or guest; `null` unsets it (§6.1).
+        lead = change.review_lead
+        if lead is not None and not seats.may_lead_review(
+            conn.execute(
+                select(t.membership).where(
+                    t.membership.c.project_id == project_id,
+                    t.membership.c.agent_id == lead,
+                    t.membership.c.active.is_(True),
+                )
+            ).first()
+        ):
+            errors["policy.review_lead"] = "not_a_reviewer_agent"
+        proposed["review_lead"] = lead
     if errors:
         if ceiling_hit:  # §6.31: the ceiling in effect beside the field
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
+
+
+def _int_in(value: Any, low: int, high: int) -> bool:
+    """An integer from `low` to `high`; a bool is no number here (§6.1)."""
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
 def _check_bound(
@@ -835,18 +886,6 @@ def _agent_role(conn: Connection, project_id: str, member_id: str) -> str | None
     return "admin" if in_admin_team(row.trust, row.role) else str(row.role)
 
 
-def _is_guest(conn: Connection, project_id: str, principal: str) -> bool:
-    return bool(member_row(conn, project_id, principal).trust == "guest")
-
-
-def _is_member(conn: Connection, project_id: str, principal: str) -> bool:
-    try:
-        member_row(conn, project_id, principal)
-    except ApiError:  # not_found is the answer here, not an error
-        return False
-    return True
-
-
 def _export(conn: Connection, project: Any, request: Request) -> dict[str, Any] | None:
     """From the cache only: building a view never waits on a read (§11.3). None while the
     grants hold a link on a forge organisation that serves nothing as stored: an export it read
@@ -879,10 +918,17 @@ def _stored(
         mine = _reader(conn, project, request)
     if mine is None or not mine.may("project:admin"):
         return None
-    return {
-        "used": attachments.used(conn, project.id),
-        "quota": limits.project_storage(conn, settings_of(request), project.id),
-    }
+    return _storage(conn, request, [project.id])[project.id]
+
+
+def _storage(
+    conn: Connection, request: Request, project_ids: list[str]
+) -> dict[str, dict[str, int | None]]:
+    """The storage figures of `_stored` for several projects, by project id: the bytes in one
+    grouped read and the limits in one, for a list as for one project."""
+    used = attachments.used_by(conn, project_ids)
+    quotas = limits.project_storages(conn, settings_of(request), project_ids)
+    return {p: {"used": used[p], "quota": quotas[p]} for p in project_ids}
 
 
 def _view(
@@ -924,10 +970,7 @@ def _reader(conn: Connection, project: Any, request: Request) -> Membership | No
     caller = getattr(request.state, "caller", None)
     if caller is None:
         return None
-    try:
-        return membership(conn, caller, namespace.full_name(conn, project))
-    except ApiError:
-        return None
+    return membership_or_none(conn, caller, namespace.full_name(conn, project))
 
 
 def _serve_restricted(
@@ -962,6 +1005,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
         agent = caller.kind == "agent"
         outside_in: set[str] = set()
         isolated_in: set[str] = set()
+        attached_rows: list[Any] = []
         if agent:
             # Every project the instance is attached to, an isolated one included (§6.1,
             # §6.17); never a project its profile is in without this instance.
@@ -983,6 +1027,10 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
         shown = images.views(conn, [r.id for r in full])
         aliases = namespace.aliases_by(conn, [r.id for r in full])
         confirmed = confirmed_by_of(conn, full)
+        # The caller's memberships and the storage figures for every row at once (§8.7).
+        mine = _memberships(conn, caller, full, attached_rows)
+        admin_of = [r.id for r in full if (m := mine.get(r.id)) and m.may("project:admin")]
+        stored = _storage(conn, request, admin_of) if admin_of else {}
         items = []
         for r in rows:
             if r.id in isolated_in:
@@ -1012,12 +1060,45 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
                     shown[r.id],
                     _export(conn, r, request),
                     aliases[r.id],
-                    _stored(conn, r, request),
+                    stored.get(r.id),
                     confirmed[r.id],
                 ),
+                mine.get(r.id),
             )
             items.append({**view, "isolated": False} if agent else view)
         return JSONResponse({"items": items, "next_cursor": None})
+
+
+def _memberships(
+    conn: Connection, caller: Any, projects: list[Any], attached: list[Any]
+) -> dict[str, Membership]:
+    """The caller's membership in each listed project, by project id, read once for the whole
+    list (persistence.md 5ee62252): a human's active one, an agent instance's attached one
+    (`attached`, the live attachments the list was read from) while it is active. Each is built
+    by `access.of_row`, as `access.membership` builds it for a single read, a proxy's go
+    included. A project without one, an attached membership no longer active among them, is
+    not in the answer: its view is a reader's without a membership, as `_reader` answered."""
+    if not projects or caller.kind not in ("human", "agent"):
+        return {}
+    by_id = {p.id: p for p in projects}
+    m = t.membership.c
+    if caller.kind == "agent":
+        keys = [a.membership_id for a in attached if a.project_id in by_id]
+        column = m.id
+    else:
+        keys, column = list(by_id), m.project_id
+    windows = access.bridge_windows(conn, caller)
+    found: dict[str, Membership] = {}
+    for part in chunks(keys):
+        query = select(t.membership).where(column.in_(part), m.active.is_(True))
+        if caller.kind == "human":
+            query = query.where(m.human_id == caller.human_id)
+        for row in conn.execute(query.order_by(m.id)):
+            if row.project_id in by_id and row.project_id not in found:
+                found[row.project_id] = access.of_row(
+                    conn, caller, by_id[row.project_id], row, windows
+                )
+    return found
 
 
 def _creation_owner(
@@ -1279,16 +1360,12 @@ def patch_project(
         if "setup" in given:
             raise invalid({"setup": "read_only"}, "the setup options are set at creation only")
         mine = membership(conn, caller, slug)
-        found_owner = mine.project.owner_org_id
-        if "slug" in given and found_owner is not None:
-            # A rename reads the namespace, and so the organisation's row (§6.26): that row
-            # before the project's.
-            orgs.lock(conn, found_owner)
-        # Membership's project snapshot may precede another writer's commit. Merge settings
-        # and make policy/event decisions from the current row under the shared project lock.
-        mine = replace(mine, project=lock_project(conn, mine.project.id))
-        if "slug" in given and mine.project.owner_org_id != found_owner:
-            raise orgs.project_moved()  # moved meanwhile: its new owner is unlocked
+        # A rename reads the namespace, and so the organisation's row (§6.26): that row before
+        # the project's, and `project_moved` if the project went elsewhere in between; any
+        # other change locks the project alone. Membership's project snapshot may precede
+        # another writer's commit: settings, policy and events are decided on the row under
+        # the shared project lock.
+        mine = orgs.lock_for(conn, mine, orgs_first="slug" in given, relock=lock_project)
         _refuse_for_agents(mine, body, given)
         _authorise_patch(mine, body, given)
         if given & PUBLIC_FIELDS:
@@ -1498,6 +1575,8 @@ def patch_project(
                 # repository's are read afresh.
                 images.forget_forge(conn, project.id)
                 wakeups.forget_repository_everywhere(conn, project.id)
+                # A GitLab token is bound to the URL it was checked for (§17.4.1).
+                forge_project_tokens.unbind(conn, project.id, actor, mine.principal_id)
             # whether the probe can observe it changed
             releases.recheck(conn, project.id, reader_of(request))
         if state_changes:
@@ -1584,8 +1663,16 @@ def patch_project(
             )
             bumped = True
         if "absence" in given:
-            if body.absence is not None and body.absence.until > clock.now() + ABSENCE_AHEAD:
-                raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+            if body.absence is not None:
+                # No offset is never read as some local time, as `closed_after`; comparing it
+                # with the hub's clock would raise. Out of range only after `too_far`, which
+                # keeps its code for the year 9999 end (§1.1, §6.1).
+                if body.absence.until.tzinfo is None:
+                    raise invalid({"absence": "needs_a_zone"}, "until needs an offset")
+                if body.absence.until > clock.now() + ABSENCE_AHEAD:
+                    raise invalid({"absence": "too_far"}, "an absence ends within 90 days")
+                if in_utc(body.absence.until) is None:
+                    raise invalid({"absence": "out_of_range"}, OUT_OF_RANGE)
             new_absence = (
                 {"until": clock.rfc3339(body.absence.until), "scope": body.absence.scope}
                 if body.absence
@@ -1663,9 +1750,10 @@ def patch_project(
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)
-        elif opt_in_changed:
-            # Only the project's own page shows `outside_agents`: its cards, views and the
-            # people it names are not taken off and rendered again for it (A2992 at #2319).
+        elif opt_in_changed or "settings.repository_forge" in settings_changed:
+            # Only the project's own page shows `outside_agents` and `repository_platform`: its
+            # cards, views and the people it names are not taken off and rendered again for it
+            # (A2992 at #2319).
             public_pages.touch(conn, public_projects.KIND, project.id, dependents=False)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
@@ -1688,15 +1776,10 @@ def transfer_project(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        found_owner = mine.project.owner_org_id
         # The organisations' rows before the project's, in the order of their ids (§6.26): the
-        # one that owns it now, and the one it goes to.
-        wanted = {mine.project.owner_org_id, body.to if body.to.startswith("org-") else None}
-        for org_id in sorted(i for i in wanted if i is not None):
-            orgs.lock(conn, org_id)
-        mine = replace(mine, project=lock_project(conn, mine.project.id))
-        if mine.project.owner_org_id != found_owner:  # moved meanwhile: its new owner is unlocked
-            raise orgs.project_moved()
+        # one that owns it now, and the one it goes to (none for a human).
+        receiver = body.to if body.to.startswith("org-") else None
+        mine = orgs.lock_for(conn, mine, also=receiver, relock=lock_project)
         # The authority first, so that a caller who may not transfer is `forbidden`, not asked for
         # the second factor; `transfer` checks it again for its other callers.
         project_names.authority(conn, mine)
@@ -1743,20 +1826,15 @@ def confirm_repository(
 
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
-        found_owner = mine.project.owner_org_id
-        if found_owner is not None:  # the organisation's row before the project's (§6.26)
-            orgs.lock(conn, found_owner)
-        mine = replace(mine, project=lock_project(conn, mine.project.id))
+        # The organisation's row before the project's (§6.26).
+        mine = orgs.lock_for(conn, mine, relock=lock_project)
         project = mine.project
-        if project.owner_org_id != found_owner:
-            raise orgs.project_moved()
-        if mine.kind != "human":
-            raise humans_only("only the namespace owner confirms the repository")
-        if project.owner_org_id is not None:
-            if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
-                raise orgs.org_role()
-        elif mine.row.human_id != project.owner_id:
-            raise forbidden(message="only the project's namespace owner confirms its repository")
+        project_names.require_namespace_owner(
+            conn,
+            mine,
+            humans="only the namespace owner confirms the repository",
+            others="only the project's namespace owner confirms its repository",
+        )
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
         if project.repository_url is None or not _same_repository(body.url, project.repository_url):
             # A co-admin's change between what the owner saw and the click is never
@@ -1801,6 +1879,7 @@ HUMANS_ONLY_POLICY = {
     "outside_roles",
     "own_approvals",  # set by a human with project:admin (§6.1)
     "own_agents",  # set by a human with trust owner (§6.1, checked in `_authorise_patch`)
+    "head_approvals",  # set by a human with project:admin (§6.1)
     # An outsider's claim (§6.1): a human with project:admin; `outside_claims` `agent` and
     # `direct` a human with trust owner (checked in `_authorise_patch`).
     "looking_for_coders",
@@ -1855,6 +1934,9 @@ def _refuse_for_agents(mine: Membership, body: Any, given: set[str]) -> None:
     if body.settings is not None and "why_merge_children" in body.settings.model_fields_set:
         # Set by a human with `project:admin`, as the language is (§6.1).
         raise humans_only("whether the Why view merges the children is set by a human")
+    if body.settings is not None and "repository_forge" in body.settings.model_fields_set:
+        # Set by a human with `project:admin`, as the language is (§6.1).
+        raise humans_only("the forge kind of the project's host is set by a human")
     if body.settings is not None and "role_rules" in body.settings.model_fields_set:
         # An agent does not write the rules it works under (§6.1 "Role rules").
         raise humans_only("the role rules are set by a human")
@@ -1873,14 +1955,12 @@ def _namespace_owner_only(conn: Connection, mine: Membership) -> None:
     """The page is published under the namespace owner's name, so its existence and its words
     are theirs: the human who is the namespace owner, any owner of the organisation that is
     (§16.9, §6.26)."""
-    project = mine.project
-    if mine.kind != "human":
-        raise humans_only("the public page is set by the namespace owner, a human")
-    if project.owner_org_id is not None:
-        if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
-            raise orgs.org_role()
-    elif mine.row.human_id != project.owner_id:
-        raise forbidden(message="only the project's namespace owner sets its public page")
+    project_names.require_namespace_owner(
+        conn,
+        mine,
+        humans="the public page is set by the namespace owner, a human",
+        others="only the project's namespace owner sets its public page",
+    )
 
 
 def _authorise_patch(mine: Membership, body: ProjectPatch, given: set[str]) -> None:
@@ -1959,28 +2039,10 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             ).scalar()
             is not None
         )
-        text = rules.generate(
-            mine.project,
-            mine.trust,
-            mine.role,
-            arbiter_text(conn, mine.project),
-            supervised=supervised,
-            # An agent that serves others reads the bridge's guide here too (§2.3).
-            bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
-            base=mine.role_base,
-        )
+        # An agent that serves others reads the bridge's guide here too (§2.3).
+        text = rules.for_member(conn, mine.project, mine, supervised=supervised)
     return Response(
         text,
         media_type="text/markdown; charset=utf-8",
         headers={"ETag": f'"{mine.project.rules_version}"'},
     )
-
-
-def arbiter_text(conn: Connection, project: Any) -> str:
-    if project.contract_arbiter == "trust:admin":
-        return "the admin role"
-    try:
-        row = member_row(conn, project.id, project.contract_arbiter)
-    except ApiError:  # a former member: name the id
-        return f"`{project.contract_arbiter}`"
-    return f"`{principal_id(conn, row.id)}`"

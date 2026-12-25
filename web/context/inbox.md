@@ -251,6 +251,31 @@ named in the digest can be resumed or ended only from one's agents.
   go quiet while the instances are still away, and the next hour's
   record would bring it back.
 
+## The hub's own label on a request is a badge, not the word Maity
+
+**Id:** fff3f6f5-e328-46b9-a939-8e38e9e22514
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, 2026-12-14; web/js/inbox.js `hubBadge`; web/tools/smoke.js ("inbox: a request the hub filed carries the hub badge")
+**Revisit when:** the hub sends a field that says a request is its own in a form the dashboard can show as such, or the hub reserves display names
+**See:** inbox.md#a-request-the-hub-files-itself-is-maitys-the-not-listening-digest-leads-to-ones-agents — 967ed0c0-9e46-42cc-bd45-4fbc4ceae370 — as of 2026-12-14
+
+The asker of a request the hub filed itself (`asked_by` null, `filed_by` "hub") is drawn as a badge
+(`span.badge.by-hub`, `role="img"`, `aria-label` "Maity, on its own") in the list row and in the facts. The row's badge reads
+"Maity", the facts' reads "Maity, on its own". A member's display name stays plain text, so a member called
+"Maity" or "Maity, on its own" reads the same words but is never a badge. Sorting by asker still compares the
+text.
+
+**Reason:** the hub's label is a distinct marker, not only a name: the badge has a class and an `aria-label` of its
+own, and a display name is always plain text. The card asks for a distinct marker; that a badge is the way to give it
+is this entry's reading of it.
+
+**Rejected alternatives:**
+- Another wording, e.g. "Maity (hub)": it would still be text alone, not a distinct marker.
+- A hub rule for display names: it would be a change of the contract, not of the page.
+- Marking the member instead (a "member" badge on every agent asker): it adds a mark to every other row.
+
 ## A personal request may carry no project
 
 **Id:** 5857ebb6-4ecb-47cc-8bb4-278c2c406abb

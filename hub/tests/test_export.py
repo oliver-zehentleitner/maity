@@ -162,6 +162,33 @@ def test_no_secret_in_it(owner: flow.Human, make_client: ClientFactory, migrated
     assert [m["project"] for m in profile["memberships"]] == ["maintainer/maity"]
 
 
+def test_a_gitlab_project_token_the_owner_set_stays_out(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A GitLab project's token is a credential (§17.4.1, §2.9): neither the token, its sealed
+    bytes nor its row reach the export of the human who set it."""
+    now = clock.now()
+    with migrated.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        conn.execute(
+            insert(t.forge_project_token).values(
+                project_id=project_id,
+                url="https://gitlab.example/acme/widget",
+                token_sealed=b"sealed-project-token-bytes",
+                set_by=owner.id,
+                set_at=now,
+                generation="b" * 32,
+                checked_at=now,
+                scopes=["read_api"],
+                last_result="ok",
+            )
+        )
+    body = export(owner).text
+    assert "sealed-project-token-bytes" not in body
+    assert "forge_project_token" not in body and "read_api" not in body
+    assert "gitlab.example" not in body  # the row's URL: the project has none of its own here
+
+
 def test_what_they_wrote(owner: flow.Human, colleague: flow.Human) -> None:
     mine = card(colleague, "Colleague's card", "Colleague's body")
     theirs = card(owner, "Owner's card", "Owner's secret plan")
@@ -750,13 +777,15 @@ def test_a_record_shows_only_the_fields_its_type_names(owner: flow.Human, migrat
 
 def test_the_export_reads_one_snapshot(owner: flow.Human, monkeypatch: pytest.MonkeyPatch) -> None:
     """§2.9: the memberships the export decides by and the records it decides on come from
-    one transaction at REPEATABLE READ (`db.snapshot`), not from two moments."""
+    one transaction that only reads one moment (`db.read_snapshot`: REPEATABLE READ on a
+    server engine, a read transaction on SQLite, `tests/test_sqlite_reads.py`), not from two
+    moments."""
     from contextlib import contextmanager
 
     from maity_hub import db
 
     used: list[Any] = []
-    real = db.snapshot
+    real = db.read_snapshot
 
     @contextmanager
     def watched(engine: Engine) -> Any:
@@ -764,7 +793,7 @@ def test_the_export_reads_one_snapshot(owner: flow.Human, monkeypatch: pytest.Mo
             used.append(conn)
             yield conn
 
-    monkeypatch.setattr(db, "snapshot", watched)
+    monkeypatch.setattr(db, "read_snapshot", watched)
     export(owner)
     assert len(used) == 1
 

@@ -5,11 +5,13 @@ the account's deletion."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Connection, Engine, create_engine, func, select, update
 
 from maity_hub import account_deletion, chat_access, chat_access_history, chat_gate, clock, events
 from maity_hub import tables as t
@@ -355,3 +357,169 @@ def test_the_export_carries_the_history_and_the_deletion_takes_it(
         account_deletion.delete_account(conn, settings, anna.id)
     assert rows(migrated, anna.id) == 0
     assert rows(migrated, ben.id) >= 1  # ben's own history stays
+
+
+# One trim per owner per write, before COMMIT (tsk-0erk8std8nsb) --------------------------------
+
+
+@contextmanager
+def trims(_engine: Engine) -> Iterator[list[str]]:
+    """The owners `_trim` is called for within. Counts the code path, not the compiled
+    SQL: MariaDB emits `LIMIT offset, count` with no OFFSET keyword, so a text match
+    on OFFSET counted none on CI's hub-mariadb jobs (#2507)."""
+    seen: list[str] = []
+    real = chat_access_history._trim
+
+    def wrapped(conn: Connection, owner: str) -> None:
+        seen.append(owner)
+        real(conn, owner)
+
+    chat_access_history._trim = wrapped
+    try:
+        yield seen
+    finally:
+        chat_access_history._trim = real
+
+
+def test_the_trim_scan_compiles_without_offset_on_mariadb() -> None:
+    """`_trim` scans with `offset(KEPT-1).limit(1)`. A `mariadb+pymysql` engine, as in
+    CI, compiles that to `LIMIT %(param_1)s, %(param_2)s` and not OFFSET. Counts go
+    through `_trim`, not this text."""
+    h = t.chat_access_history.c
+    scan = select(h.n).where(h.human_id == "x").order_by(h.n.desc()).offset(5).limit(1)
+    mariadb = create_engine("mariadb+pymysql://u:p@127.0.0.1/db")
+    postgres = create_engine("postgresql+psycopg://u:p@127.0.0.1/db")
+    try:
+        sql = str(scan.compile(mariadb))
+        limit = sql.upper().split("LIMIT", 1)[1]
+        assert "," in limit and "OFFSET" not in sql.upper(), sql
+        compiled = str(scan.compile(postgres))
+        assert "OFFSET" in compiled.upper(), compiled
+    finally:
+        mariadb.dispose()
+        postgres.dispose()
+
+
+def test_a_per_item_trim_fails_the_once_assertion(
+    anna: flow.Human, ben: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If each item trimmed as well as the end of the write, `len(seen) == 1` fails
+    on every engine: three items plus the outermost flush are four `_trim` calls."""
+    monkeypatch.setattr(chat_access_history, "KEPT", 10)
+    mine = profile(migrated, anna.id, "anna-a")
+    real_write = chat_access_history._write
+
+    def also_trim(conn: Connection, owner: str, kind: str, entry_id: str | None, data: Any) -> None:
+        real_write(conn, owner, kind, entry_id, data)
+        chat_access_history._trim(conn, owner)
+
+    monkeypatch.setattr(chat_access_history, "_write", also_trim)
+    with trims(migrated) as seen, migrated.begin() as conn, chat_access_history.flushing(conn):
+        for _ in range(3):
+            chat_access.create_allow(conn, anna.id, {"agents": [mine], "owner_id": ben.id})
+    assert len(seen) == 4
+
+
+def test_a_deny_narrowing_n_allows_trims_once(
+    anna: flow.Human, ben: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_access_history, "KEPT", 6)
+    mine = profile(migrated, anna.id, "anna-a")
+    made = [allow(anna, agents=[mine], owner_id=ben.id).json()["id"] for _ in range(5)]
+    assert rows(migrated, anna.id) == 5
+    with trims(migrated) as seen:
+        stop = deny(anna, agents=[mine], owner_id=ben.id).json()
+    assert len(seen) == 1  # one write, one owner: 1 trim, not 6 (one per item)
+    assert rows(migrated, anna.id) == 6  # 11 written, the newest 6 kept: the deny's own
+    kept = items(anna)
+    assert sorted(i["entry_id"] for i in kept) == sorted([*made, stop["id"]])
+    assert sorted(i["change"] for i in kept) == ["created"] + ["deleted"] * 5
+
+
+def test_an_expiry_pass_of_n_entries_trims_once(
+    anna: flow.Human, ben: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(chat_access_history, "KEPT", 4)
+    mine = profile(migrated, anna.id, "anna-a")
+    made = [
+        allow(anna, agents=[mine], owner_id=ben.id, duration="day").json()["id"] for _ in range(5)
+    ]
+    assert rows(migrated, anna.id) == 4
+    with migrated.begin() as conn:
+        conn.execute(update(t.chat_access).values(until=clock.now() - timedelta(minutes=1)))
+    with trims(migrated) as seen:
+        assert chat_gate.sweep(migrated) == 5  # one owner's pass, one transaction
+    assert len(seen) == 1  # 5 expired items, 1 trim
+    kept = items(anna)
+    assert len(kept) == 4 and all(i["change"] == "expired" for i in kept)
+    assert [i["entry_id"] for i in kept] == sorted(made)[:0:-1]  # written in id order
+
+
+def test_an_answer_with_k_agents_trims_once(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    other = other_human(make_client, migrated, "other")
+    theirs = [flow.agent(make_client, other).id for _ in range(3)]
+    mine = flow.agent(make_client, owner)
+    create(owner, *theirs, mine.id)
+    row = the_request(migrated, other.id)
+    monkeypatch.setattr(chat_access_history, "KEPT", 3)
+    with trims(migrated) as seen:
+        assert answer(other, row.id, reply_id="allow_day").status_code == 200
+    assert len(seen) == 1  # 3 entries and the answer, 1 trim
+    said, *made = items(other)  # 4 written, the newest 3 kept
+    assert said["kind"] == "answer" and len(said["entries"]) == 3
+    assert [i["change"] for i in made] == ["created"] * 2
+    assert {i["entry_id"] for i in made} < set(said["entries"])
+
+
+def test_an_item_outside_a_flushing_write_is_refused(anna: flow.Human, migrated: Engine) -> None:
+    """The guard: a write path that would return without trimming fails at its first item."""
+    with pytest.raises(RuntimeError, match="outside `flushing`"), migrated.begin() as conn:
+        chat_access_history.answered(
+            conn,
+            anna.id,
+            request_id="req-x",
+            side=anna.id,
+            reply_id="no",
+            withdrawn=False,
+            agents=[],
+            body={},
+            entries=[],
+        )
+    assert rows(migrated, anna.id) == 0
+
+
+def test_every_write_leaves_no_owner_untrimmed(
+    anna: flow.Human, ben: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nested writes trim once, at the outermost; none leaves its owners behind."""
+    monkeypatch.setattr(chat_access_history, "KEPT", 2)
+    mine = profile(migrated, anna.id, "anna-a")
+    with trims(migrated) as seen, migrated.begin() as conn:
+        with chat_access_history.flushing(conn):
+            for _ in range(3):
+                chat_access.create_allow(conn, anna.id, {"agents": [mine], "owner_id": ben.id})
+            assert rows_in(conn, anna.id) == 3  # not trimmed yet
+        assert "chat_access_history.trim" not in conn.info
+        assert rows_in(conn, anna.id) == 2  # before COMMIT
+    assert len(seen) == 1
+
+
+def test_a_chat_created_with_three_of_the_creators_agents_trims_once(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Review of #2507 (seq 291044): the creation's owner's yes for each of the creator's agents
+    is one write of the creator's lists, so one trim for their shared owner."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    other = other_human(make_client, migrated, "other")
+    mine = [flow.agent(make_client, owner).id for _ in range(3)]
+    with trims(migrated) as seen:
+        create(owner, *mine, other.id)
+    added = items(owner)
+    assert len(added) == 3 and all(i["cause"] == "chat_add" for i in added)
+    assert sorted(i["entry"]["agents"][0] for i in added) == sorted(mine)
+    assert len(seen) == 1  # 3 items, 1 trim (3 before)

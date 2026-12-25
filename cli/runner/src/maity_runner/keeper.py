@@ -178,8 +178,7 @@ class Keeper:
         tools_ok = capabilities.sandbox_available(
             harness, self.agent_path, self.as_user, self.cfg.tools_dir
         )
-        on = tools_ok and capabilities.sandbox_version_ok(harness.id, found.version)
-        held = capabilities.sandbox_held(harness.id, tools_ok, found.version)
+        on, held = capabilities.sandbox_state(harness.id, tools_ok, found.version)
         with self.guard:
             changed = self.probes.get(harness.id) != found or self.sandbox.get(harness.id) != on
             self.probes[harness.id] = found
@@ -268,7 +267,7 @@ class Keeper:
             known = self.probes.get(harness.id)
             moved = (str(current) if current else None) != (known and known.path)
             waiting = known is not None and known.reason == "login_needed"
-            # `maity runner tools rollback` on this machine, or a login asked for again
+            # `maity-runner tools rollback` on this machine, or a login asked for again
             if self.started and (moved or waiting) and self.refresh(harness):
                 self.publish()
             state = tools.load(self.cfg.tools_dir, harness.id)

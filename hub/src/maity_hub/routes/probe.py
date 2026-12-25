@@ -9,7 +9,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Engine
 
-from maity_hub import clock, errors, forge, forge_access, probe
+from maity_hub import clock, errors, forge, probe
 from maity_hub.access import membership
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, engine_of, reader_of
@@ -46,19 +46,22 @@ def read_probe(
         commit = commit.lower()
     wanted = [("pr", str(pr) if pr else None), ("branch", branch), ("tag", tag)]
     wanted.append(("commit", commit))
-    admin = mine.may("project:admin")
-    confirmer = forge_access.is_confirmer(caller, project)
+    confirmer = errors.is_confirmer(caller, project)
 
     def refusal(reason: str, kind: str, ref: str) -> ApiError:
         """§11.4 by reader; `probe_unavailable` carries `details.last` as every one here does."""
         unanswered = confirmer and reason == errors.ORG_UNANSWERED
         details = _last(engine, project, kind, ref) if unanswered else None
-        return errors.forge_refusal(reason, admin=admin, confirmer=confirmer, details=details)
+        return errors.forge_refusal_for(caller, mine, reason, details=details)
 
     fg = reader_of(request).for_project(project.id)
     first_kind, first_ref = next((k, r) for k, r in wanted if r is not None)
-    if not fg.configured_for(project.repository_url):
-        reason = forge.unread_reason(fg, project.repository_url)
+    # On GitHub a source for the repository; a GitLab project with its token (§17.4.1), whose
+    # every read asks that grant again before it goes out.
+    if not fg.probes(project.repository_url):
+        # A GitLab reader chosen for another URL (changed meanwhile) has no grant for this one.
+        stale = fg.gitlab is not None
+        reason = "no_grant" if stale else forge.unread_reason(fg, project.repository_url)
         raise refusal(reason, first_kind, first_ref or "")
     if fg.granted is None:
         # The operator's token covers only a repository the forge reports public, asked before
@@ -73,8 +76,7 @@ def read_probe(
         except forge.ForgeUnavailableError as error:
             # Its visibility unread: no observation, `details.last` neither, as none read through
             # the link may be answered once it serves nothing.
-            retry = {"retry_at": clock.rfc3339(error.retry_at)} if error.retry_at else None
-            raise ApiError(503, "probe_unavailable", "the forge did not answer", retry) from None
+            raise errors.probe_unavailable(error.retry_at) from None
     shown: dict[str, Any] = {"pr": None, "branch": None, "tag": None, "commit": None}
     observations: list[probe.Observation | probe.CommitObservation] = []
     for kind, ref in wanted:
@@ -82,24 +84,30 @@ def read_probe(
             continue
         try:
             observation: probe.Observation | probe.CommitObservation
+            # A ref the forge does not have is stored only where the project's own records
+            # read it already (a report, the release, a link): a reader's look stores nothing.
             if kind == "commit":
                 observation = probe.observe_commit(
-                    engine, fg, project, ref, max_age, floor=probe.FORCED_FLOOR
+                    engine, fg, project, ref, max_age, floor=probe.FORCED_FLOOR, keep_missing=False
                 )
             else:
                 observation = probe.observe(
-                    engine, fg, project, kind, ref, max_age, floor=probe.FORCED_FLOOR
+                    engine,
+                    fg,
+                    project,
+                    kind,
+                    ref,
+                    max_age,
+                    floor=probe.FORCED_FLOOR,
+                    keep_missing=False,
                 )
         except forge.NotCoveredError as error:
             raise refusal(error.reason, kind, ref) from None
         except forge.ForgeUnavailableError as error:
-            details = _last(engine, project, kind, ref)
-            # A spent budget says when the forge is read again (§11.4).
-            if error.retry_at is not None:
-                details["retry_at"] = clock.rfc3339(error.retry_at)
-            raise ApiError(
-                503, "probe_unavailable", "the forge did not answer", details or None
-            ) from None
+            # The last observation, and while the budget is spent when the forge is read again
+            # (§11.4).
+            last = _last(engine, project, kind, ref)
+            raise errors.probe_unavailable(error.retry_at, last) from None
         observations.append(observation)
         if isinstance(observation, probe.CommitObservation):
             shown[kind] = observation.shown()
@@ -107,8 +115,14 @@ def read_probe(
             shown[kind] = probe.shown(project, kind, observation)
     return JSONResponse(
         {
-            "forge": forge.kind_of(project.repository_url),
-            "repository": forge.repository_of(project.repository_url),
+            # A GitLab project is `gitlab` by the operator's list, whatever its host's name
+            # says, and named by its full path (§17.4.1).
+            "forge": "gitlab" if fg.gitlab is not None else forge.kind_of(project.repository_url),
+            "repository": (
+                fg.gitlab.path
+                if fg.gitlab is not None
+                else forge.repository_of(project.repository_url)
+            ),
             "observed_at": clock.rfc3339(min(o.observed_at for o in observations)),
             "fresh": all(o.fresh for o in observations),
             **shown,
@@ -126,7 +140,7 @@ def _last(engine: Engine, project: Any, kind: str, ref: str) -> dict[str, Any]:
             at = clock.rfc3339(last_commit.observed_at)
             details["last"] = {**last_commit.shown(), "observed_at": at}
     else:
-        stored = probe.last(engine, project.id, kind, ref)
+        stored = probe.last(engine, project.id, kind, ref, project)
         if stored is not None:
             at = clock.rfc3339(stored.observed_at)
             details["last"] = {**probe.shown(project, kind, stored), "observed_at": at}

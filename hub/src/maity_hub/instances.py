@@ -8,31 +8,40 @@ the instance; a member id alone addresses the team.
 
 from __future__ import annotations
 
-import re
-from collections.abc import Container, Iterable, Mapping, Sequence
+from collections.abc import Collection, Container, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import Field
-from sqlalchemy import ColumnElement, Connection, Join, Select, and_, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Join,
+    Select,
+    and_,
+    case,
+    func,
+    select,
+    update,
+)
 
-from maity_hub import cards, clock, commitment, namespace
+from maity_hub import cards, clock, commitment, delivered, errors, namespace
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership
+from maity_hub.access import Membership, member_row_or_none, membership, membership_or_none
 from maity_hub.auth.caller import Caller
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
-from maity_hub.ids import new_instance_id
+from maity_hub.ids import INSTANCE_PATTERN, new_instance_id
 from maity_hub.models import Strict
 from maity_hub.scopes import tokens_of
-from maity_hub.seen import ONLINE, latest_call, presence_by_age
+from maity_hub.seen import latest_call, presence_by_age
 
-INSTANCE_PATTERN = re.compile(r"[2-9a-hjkmnp-z]{4,5}")
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
 
 # What an instance has per project, on its `instance_attachment` row (§6.17): the
-# membership, its dormancy, the handover numbers, its Keep the Why commitment and its pause;
-# and `detached_at`, so a reader of a row can tell an attachment that ended.
+# membership, its dormancy, the handover numbers, its Keep the Why commitment, its pause and
+# its last delivery (§6.2); and `detached_at`, so a reader of a row can tell an attachment that
+# ended.
 ATTACHMENT_COLUMNS = (
     "membership_id",
     "detached_at",
@@ -51,6 +60,8 @@ ATTACHMENT_COLUMNS = (
     "paused_since",
     "paused_by",
     "paused_line",
+    "last_delivered_at",
+    "last_delivered_kind",
 )
 
 
@@ -278,13 +289,12 @@ def active_count(conn: Connection, membership_id: int) -> int:
 def max_instances_limit(conn: Connection, member: Any, project: Any | None = None) -> Any:
     """`max_instances` in effect for the agent membership `member` (§6.31): its stored value,
     or its ceiling when that is lower, the agent profile owner's account override counting."""
-    from maity_hub import ceilings
+    # agent_owners: member_views -> instances -> member_views
+    from maity_hub import agent_owners, ceilings
 
     if project is None:
         project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == member.agent_id)
-    ).scalar_one()
+    owner = agent_owners.require_owner(conn, member.agent_id)
     return ceilings.resolve(conn, "max_instances", project, member.max_instances, owner), owner
 
 
@@ -393,15 +403,18 @@ def resolve(
     raise invalid({field: "instance_required"}, "name the instance: the team has several")
 
 
-def presence(last_used_at: datetime | None, live: bool, listening: bool) -> str:
+def presence(
+    last_used_at: datetime | None, live: bool, listening: bool, *, now: datetime | None = None
+) -> str:
     """One instance's presence by the table of §5.3; the membership's pause is applied
     by the caller. `last_used_at` is written at most once every `SEEN_EVERY` (§2.4), so the
-    instance's latest call is read from `latest_call`: never away or offline early."""
+    instance's latest call is read from `latest_call`: never away or offline early. `now` is
+    the caller's one reading of the clock for all its rows, when it has one."""
     if listening:
         return "online"
     if not live or last_used_at is None:
         return "offline"
-    return presence_by_age(clock.now() - latest_call(last_used_at))
+    return presence_by_age((now or clock.now()) - latest_call(last_used_at))
 
 
 def views(
@@ -412,17 +425,19 @@ def views(
     details: bool | Container[int] = False,
     names: dict[str, str] | None = None,
     projects: dict[str, Any] | None = None,
+    now: datetime | None = None,
 ) -> dict[int, list[dict[str, Any]]]:
     """Per agent membership its active instances as the instance view (§6.17), oldest
     first. `details` adds `credential_id`, for the agent's owner and `members:admin`: for
     every membership, or for the membership ids it holds; `names` (agent id -> global
     name, §6.3) adds the instance's `name`. `projects` (id -> row) is the caller's read of
-    the members' projects, when it has made it."""
-    from maity_hub import listening  # the in-process registry of open long-polls
+    the members' projects, when it has made it. Every instance's presence is taken at one
+    `now`: the caller's, or one reading of the clock here."""
 
     rows = {m.id: m for m in members if m.agent_id is not None}
     if not rows:
         return {}
+    now = now or clock.now()
     wanted = {m.project_id for m in rows.values()}
     if projects is None or not wanted <= projects.keys():
         projects = {
@@ -433,10 +448,10 @@ def views(
         .where(t.instance_attachment.c.membership_id.in_(list(rows)), attached_now())
         .order_by(t.credential.c.created_at, t.credential.c.id)
     ).all()
-    sessions, episodes = _live_sessions_and_episodes(conn, [c.id for c in credentials], list(rows))
-    latest = _latest_sessions(conn, [c.id for c in credentials if c.id not in sessions])
+    sessions, episodes = live_sessions_and_episodes(conn, [c.id for c in credentials], list(rows))
+    latest = latest_sessions(conn, [c.id for c in credentials if c.id not in sessions])
     claims = _claim_counts(conn, list(rows))
-    heard = listening.which((s.id for s in sessions.values()), conn)  # one read for all
+    heard = _heard(conn, sessions)
     found: dict[int, list[dict[str, Any]]] = {m: [] for m in rows}
     for c in credentials:
         member = rows[c.membership_id]
@@ -473,9 +488,11 @@ def views(
                 "presence": (
                     "paused"
                     if member.paused_since is not None or c.paused_since is not None
-                    else presence(c.last_used_at, session is not None, is_listening)
+                    else presence(c.last_used_at, session is not None, is_listening, now=now)
                 ),
                 "last_seen_at": clock.rfc3339_or_none(c.last_used_at),
+                # This instance's own, in this project: on its attachment (§6.2, §6.17).
+                "last_delivered": delivered.view(c.last_delivered_at, c.last_delivered_kind),
                 "paused": paused_view(c),
                 "dormant": dormant_view(c),
                 "lead": member.lead_instance == c.instance,
@@ -524,18 +541,20 @@ def _shared_workspaces(
             ]
 
 
-def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[int, list[str]]:
+def unpaused_presences(
+    conn: Connection, membership_ids: Iterable[int], *, now: datetime | None = None
+) -> dict[int, list[str]]:
     """Per agent membership the presence of each active instance nobody paused (§5.3), for a
-    reader that needs no instance view; a membership without instances is absent."""
-    from maity_hub import listening  # the in-process registry of open long-polls
+    reader that needs no instance view; a membership without instances is absent, one whose
+    every instance is paused has `[]`. All at one `now`, as in `views`."""
 
+    now = now or clock.now()
     credentials = conn.execute(
         credential_rows().where(
             t.instance_attachment.c.membership_id.in_(list(membership_ids)), attached_now()
         )
     ).all()
-    sessions = _live_sessions(conn, [c.id for c in credentials])
-    heard = listening.which((s.id for s in sessions.values()), conn)  # one read for all
+    sessions, heard = _listening(conn, [c.id for c in credentials])
     found: dict[int, list[str]] = {}
     for c in credentials:
         shown = found.setdefault(c.membership_id, [])
@@ -547,6 +566,7 @@ def unpaused_presences(conn: Connection, membership_ids: Iterable[int]) -> dict[
                 c.last_used_at,
                 session is not None,
                 session is not None and session.id in heard,
+                now=now,
             )
         )
     return found
@@ -567,7 +587,22 @@ def _live_sessions(conn: Connection, credential_ids: list[str]) -> dict[str, Any
     }
 
 
-def _live_sessions_and_episodes(
+def _heard(conn: Connection, sessions: dict[str, Any]) -> set[str]:
+    """The ids of `sessions` (per credential, as `_live_sessions` gives them) that hold a
+    long-poll now (`listening.which`): one read for all."""
+    from maity_hub import listening  # the in-process registry of open long-polls
+
+    return listening.which((s.id for s in sessions.values()), conn)
+
+
+def _listening(conn: Connection, credential_ids: list[str]) -> tuple[dict[str, Any], set[str]]:
+    """Per credential its open session (`_live_sessions`), and those sessions that listen
+    (`_heard`)."""
+    sessions = _live_sessions(conn, credential_ids)
+    return sessions, _heard(conn, sessions)
+
+
+def live_sessions_and_episodes(
     conn: Connection, credential_ids: list[str], membership_ids: list[int]
 ) -> tuple[dict[str, Any], dict[tuple[str, int], datetime]]:
     """`_live_sessions`, and per (session, membership) of `membership_ids` the start of its
@@ -609,17 +644,51 @@ def _claim_counts(conn: Connection, membership_ids: list[int]) -> dict[tuple[int
     return claims
 
 
-def _latest_sessions(conn: Connection, credential_ids: list[str]) -> dict[str, Any]:
-    """Per credential its newest session, for the harness and model of one not open."""
+def latest_sessions_select(credential_ids: Collection[str], *columns: Any) -> Select[Any]:
+    """The sessions of `credential_ids` that started at their credential's latest start, ended
+    or not, with `columns` beside each, ordered so that the *last* row of each credential is
+    its latest session: the one read of "a credential's latest session" (§5.3, §6.17).
+
+    The history of ended sessions grows without bound, so the latest start is found once per
+    credential along `ix_agent_session_credential_started` and joined back; the rows read do
+    not grow with it. Two sessions can start at the same moment (a resume ends the old one and
+    starts the new in one tick); then the live one wins, then the later `last_seen_at`, then
+    the id, so the choice never depends on the random ids alone. A caller may add an outer
+    join for its `columns` (the digest's episodes); `latest_sessions` keeps the last row."""
+    s = t.agent_session
+    latest = (
+        select(s.c.credential_id, func.max(s.c.started_at).label("started_at"))
+        .where(s.c.credential_id.in_(credential_ids))
+        .group_by(s.c.credential_id)
+        .subquery()
+    )
+    return (
+        select(s, *columns)
+        .join(
+            latest,
+            and_(
+                s.c.credential_id == latest.c.credential_id,
+                s.c.started_at == latest.c.started_at,
+            ),
+        )
+        .order_by(
+            s.c.credential_id,
+            case((s.c.live.is_(True), 1), else_=0),
+            s.c.last_seen_at,
+            s.c.id,
+        )
+    )
+
+
+def latest_sessions(conn: Connection, credential_ids: Collection[str]) -> dict[str, Any]:
+    """Per credential its latest session (`latest_sessions_select`), in one read; a credential
+    without a session is absent. The instance view shows the harness and model of one not
+    open from it."""
     if not credential_ids:
         return {}
     latest: dict[str, Any] = {}
-    for s in conn.execute(
-        select(t.agent_session)
-        .where(t.agent_session.c.credential_id.in_(credential_ids))
-        .order_by(t.agent_session.c.started_at.desc(), t.agent_session.c.id.desc())
-    ):
-        latest.setdefault(s.credential_id, s)
+    for row in conn.execute(latest_sessions_select(credential_ids)):
+        latest[row.credential_id] = row  # the last of a tie is the one to keep
     return latest
 
 
@@ -652,7 +721,6 @@ def round_robin(conn: Connection, member: Any) -> str | None:
     """The next instance after the one last chosen, in order of `created_at`, skipping
     revoked and paused ones and preferring those online (§6.18); `None` when none is
     left, which leaves the card to the team. Remembers the choice."""
-    from maity_hub import listening  # the in-process registry of open long-polls
 
     if member.paused_since is not None:
         return None
@@ -678,16 +746,12 @@ def round_robin(conn: Connection, member: Any) -> str | None:
     # take turns.
     after = [c for c in candidates if last is not None and (c.created_at, c.id) > tuple(last)]
     order = after + [c for c in candidates if c not in after]
-    sessions = _live_sessions(conn, [c.id for c in order])
-    heard = listening.which((s.id for s in sessions.values()), conn)
-    now = clock.now()
+    sessions, heard = _listening(conn, [c.id for c in order])
 
     def online(c: Any) -> bool:
         session = sessions.get(c.id)
-        if session is not None and session.id in heard:
-            return True
-        seen = c.last_used_at
-        return session is not None and seen is not None and now - latest_call(seen) <= ONLINE
+        listens = session is not None and session.id in heard
+        return presence(c.last_used_at, session is not None, listens) == "online"
 
     chosen: str = next((c for c in order if online(c)), order[0]).instance
     conn.execute(
@@ -711,7 +775,6 @@ def team_wakes(
     lead, or the listening instance with the fewest claims (ties to the one idle longest); none
     when nobody of the team listens. `None` when no team was narrowed. The actor's own team is
     never woken by its own event, so it is left out."""
-    from maity_hub import listening  # the in-process registry of open long-polls
 
     teams = [
         m
@@ -737,8 +800,7 @@ def team_wakes(
             t.instance_attachment.c.membership_id.in_([m.id for m in teams]), attached_now()
         )
     ).all()
-    sessions = _live_sessions(conn, [c.id for c in credentials])
-    heard = listening.which((s.id for s in sessions.values()), conn)
+    sessions, heard = _listening(conn, [c.id for c in credentials])
     listening_now = [
         c
         for c in credentials
@@ -793,12 +855,7 @@ class TeamIn(Strict):
 
 
 def humans_only() -> ApiError:
-    return ApiError(
-        403,
-        "forbidden",
-        "only the human who owns the agent sets its team's rules",
-        {"reason": "humans_only"},
-    )
+    return errors.humans_only("only the human who owns the agent sets its team's rules")
 
 
 def patch_team(
@@ -822,32 +879,64 @@ def team_target(
     `owner_preferences`, §19.4), with the caller's own: its agent's owner may call
     without being a member; to anyone else who is no member the project does not exist
     (§2.3)."""
+    found = owner_or_member(conn, caller, slug, member_id)
+    if not found.owns:
+        _require_profile_owner(conn, caller, found.target)
+    return found.target, found.reader
+
+
+class OwnerOrMember(NamedTuple):
+    project: Any
+    target: Any  # the membership row of `member_id`
+    reader: Membership | None  # the caller's own; None for an owner outside the project
+    owns: bool  # the caller owns the target's agent
+
+
+def owner_or_member(conn: Connection, caller: Caller, slug: str, member_id: str) -> OwnerOrMember:
+    """Who calls on an agent membership that its owner may reach without being a member
+    (§6.17, §6.18, §19.4, §3.1 "Who changes it"): the human who owns the agent, member or not,
+    else a member of the project; the gate after this is the caller's. To anyone who is neither
+    the project does not exist (`not_found`, §2.3), and to a member a member id it does not
+    have. The reads in this order: the project, the member, its owner, the caller's membership.
+    The raising shape; `owned_target` is the one that falls through (hub/context/instances.md)."""
     project = namespace.resolve(conn, slug)
     if project is None or caller.kind == "runner":
         raise not_found()
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        target = None
+    target = member_row_or_none(conn, project.id, member_id)
     if target is not None and owns_agent(conn, caller, target):
-        try:
-            return target, membership(conn, caller, slug)
-        except ApiError:
-            return target, None
+        return OwnerOrMember(project, target, membership_or_none(conn, caller, slug), True)
     mine = membership(conn, caller, slug)  # not_found for a stranger
     if target is None:
         raise not_found()
-    _require_profile_owner(conn, caller, target)
-    return target, mine
+    return OwnerOrMember(project, target, mine, False)
+
+
+def owned_target(
+    conn: Connection, caller: Caller, slug: str, member_id: str
+) -> tuple[Any, Any] | None:
+    """The project and the agent membership `member_id` names when the caller owns that agent,
+    member of the project or not; None otherwise (no such project, no such member, another's
+    agent), and the call is then left to the ordinary rules, which answer it as they would.
+    The reads in this order: the project, the member, its owner; the caller's membership is
+    the caller's to read, where its own path needs it. The shape that falls through, for the
+    owner's own ways around `members:admin` in `PATCH …/members/{id}` (§2.3, §3.1);
+    `owner_or_member` is the one that raises (hub/context/instances.md)."""
+    project = namespace.resolve(conn, slug)
+    if project is None:
+        return None
+    target = member_row_or_none(conn, project.id, member_id)
+    if target is None or not owns_agent(conn, caller, target):
+        return None
+    return project, target
 
 
 def owns_agent(conn: Connection, caller: Caller, target: Any) -> bool:
     if caller.kind != "human" or target.agent_id is None:
         return False
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-    ).scalar()
-    return bool(owner == caller.human_id)
+    # member_views -> instances -> agent_owners -> member_views
+    from maity_hub import agent_owners
+
+    return agent_owners.owns(conn, caller.human_id, target.agent_id)
 
 
 def _require_profile_owner(conn: Connection, caller: Caller, target: Any) -> None:
@@ -864,7 +953,7 @@ def _require_profile_owner(conn: Connection, caller: Caller, target: Any) -> Non
 def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> None:
     """Apply a subset of the rulebook and emit `member_updated` with `changed: ["team"]`.
     Lowering `max_instances` below the count revokes nothing (§6.18)."""
-    from maity_hub import views  # views builds the instance views from this module
+    from maity_hub import member_views  # it builds the instance views from this module
 
     given = team.model_fields_set
     values: dict[str, Any] = {}
@@ -917,7 +1006,7 @@ def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> No
         row.project_id,
         "member_updated",
         ["all"],
-        {**views.member_view(conn, row), "changed": ["team"]},
+        {**member_views.member_view(conn, row), "changed": ["team"]},
         actor=_human_actor(conn, caller, row.project_id),
         subject=("member", row.agent_id),
     )
@@ -937,7 +1026,7 @@ def set_dormant(
     cannot rest (`dormant: lead`). `member_updated` with `changed: ["dormant"]` and the
     instance; when anyone but the instance itself made the change the event also carries
     the instance's own token, which wakes it, resting or waking alike."""
-    from maity_hub import availability, views
+    from maity_hub import availability, member_views
 
     if (credential.dormant_since is not None) == value:
         return False
@@ -960,7 +1049,11 @@ def set_dormant(
         row.project_id,
         "member_updated",
         audience,
-        {**views.member_view(conn, row), "changed": ["dormant"], "instance": credential.instance},
+        {
+            **member_views.member_view(conn, row),
+            "changed": ["dormant"],
+            "instance": credential.instance,
+        },
         actor=actor,
         subject=("member", row.agent_id),
     )
@@ -988,30 +1081,15 @@ def patch_dormant(
         raise invalid({"dormant": "required"})
     if instance is None:
         raise invalid({"instance": "required"})
-    project = namespace.resolve(conn, slug)
-    if project is None:
-        raise not_found()
-    try:
-        target = member_row(conn, project.id, member_id)
-    except ApiError:
-        target = None
-    reader: Membership | None
-    if target is not None and owns_agent(conn, caller, target):
-        try:
-            reader = membership(conn, caller, slug)
-        except ApiError:
-            reader = None
-    else:
-        reader = membership(conn, caller, slug)  # not_found for a stranger
-        if target is None:
-            raise not_found()
+    project, target, reader, owns = owner_or_member(conn, caller, slug, member_id)
+    if not owns:
+        assert reader is not None  # a member: `owner_or_member` refused anyone else
         reader.require("members:admin")
-    assert target is not None
     if target.agent_id is None:
         raise invalid({"dormant": "agents_only"}, "dormant is for agent instances")
     held = require_active(conn, target, instance, "instance")
     actor = _human_actor(conn, caller, target.project_id)
-    if reader is not None and not owns_agent(conn, caller, target):
+    if reader is not None and not owns:
         # Another owner's agent: the change waits for that owner (§6.2). What the change
         # itself refuses is refused now, not at the owner's `go`; one that changes nothing
         # asks nobody.

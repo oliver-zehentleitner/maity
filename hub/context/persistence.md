@@ -314,6 +314,41 @@ and the server time's milliseconds engine-dependent.
 PostgreSQL, but MySQL has no zone-aware type and SQLite stores text, so
 the three engines would hand back different kinds of values.
 
+## A written time is read through `clock.parse_rfc3339`, which keeps the `Z` replacement
+
+**Id:** 64760595-31a8-402b-911e-3c143ff80bcf
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** clean-up card tsk-kfpz2m8we8f1 and the lead's decision on it, 2026-12-13; a fuzz run against the code on main
+**Revisit when:** a reader is meant to accept or refuse other forms (then change that reader's pattern, not the helper)
+**See:** persistence.md#timestamps-aware-utc-in-python-naive-utc-with-microseconds-in-the-database — f6041871-9416-4565-b3dc-c5af45c4528b — as of 2026-12-13
+
+The hub reads a time someone wrote (a forge timestamp, a stored JSON
+value, `until` or `since` in a request) in one place:
+`clock.parse_rfc3339`, which is still
+`datetime.fromisoformat(value.replace("Z", "+00:00"))`, and
+`parse_rfc3339_or_none`. Ten modules each had their own copy of that
+expression before. A reader that wants strict RFC 3339 checks its own
+pattern first (`models.RFC3339`, `ktw._RFC3339`, the ticker's suffix
+check).
+
+**Reason:** the clean-up was to change no behaviour. On Python 3.11 and
+later `fromisoformat` reads a trailing `Z` itself, but a `Z` anywhere else
+it reads differently from the replacement. A fuzz over about 110,000
+strings built from date, time, offset and `Z` pieces found 230 inputs
+where the two disagree. Without the replacement `2026-12-13Z12` would be
+read (the `Z` taken as the separator), and `2026-12-13Z`, `2026-12-13ZZ`
+and `2026-12-13Z+02:00` would be refused. `tests/test_rfc3339_parse.py`
+pins each reader's outcome over 29 inputs, and five of its rows fail
+without the replacement.
+
+**Rejected alternative:** plain `datetime.fromisoformat(value)` at each
+site, as the card proposed. It reads more cleanly, but it would widen and
+narrow at once what the seven readers without a pattern accept. It would
+also turn `public_design.when(None)` into a `TypeError` where it used to
+show the value as given.
+
 ## Every PostgreSQL session of the hub runs in UTC, and a time in an SQL expression is typed as its column
 
 **Id:** 5bde7bae-2fc7-4157-a43d-e259a2a85906
@@ -412,6 +447,83 @@ between writers into a short wait instead of a 500.
 **Rejected alternative:** the default journal with retries in the
 application — more code in every write path for what SQLite offers as
 one pragma.
+
+## SQLite takes the planner's statistics after every migrate, so an index's width does not decide a read
+
+**Id:** 155e8aec-d393-4cc7-bad9-50eae05ae164
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** review of #2580 (card tsk-f5fw4f4y3pqj), measured in VM steps on SQLite 3.46; card tsk-0y9zaq7ezqye; review of #2589 (the sample's skew and the skip-scan of the pull request read)
+**Revisit when:** a SQLite hub's `maity-hub migrate` takes noticeably longer on its log, a SQLite read picks an index that statistics do not explain, or a hub runs from a database that is never migrated after it has grown
+
+`db.migrate` ends, on SQLite, with `ANALYZE`, read in full (`db.collect_statistics`), also when the
+database was at its revision already. The connection's own `analysis_limit` is read first, set to
+0 for the analysis and put back as it was in a `finally` (a connection that cannot put it back is
+dropped from the pool); a limit another part of the process set therefore neither samples this
+analysis nor is lost to the next user. A failure of any kind that SQLAlchemy raises, a
+`DatabaseError` included, is logged and does not fail the migrate. PostgreSQL and MariaDB are left
+to their own statistics.
+
+**Reason:** without a `sqlite_stat1` row SQLite rates an index by its leading equality columns
+alone. A later, wider index on `event` (`ix_event_project_kind_subject_seq`: project, kind,
+subject type, seq, subject id) has more of them than `ix_event_subject` (project, subject type,
+subject id, seq), so reads that name a kind and `subject_id IN (...)` went to it and walked
+every event of the kind: `swarm._durations` 147-659 → 14,092-22,350 steps at 500 closed cards,
+`export._withdrawn_by` 100 → 3,042 at 300 withdrawn requests, the jour fixe's `_redaction_line`
+23 → 817. With statistics the planner counts rows per equality and takes the subject index again.
+Every release runs `maity-hub migrate`, so the statistics are renewed when the schema changes,
+which is when a new index is likely to tip a plan.
+
+- **The analysis is not sampled.** `PRAGMA analysis_limit=1000` reads the first thousand entries
+  of each project in an index, and in `ix_event_subject` those are the messages with no subject
+  (null sorts first): any project with a thousand of them was rated by them alone, and the reads
+  stayed on the wide index, or moved to it from `ix_event_subject` where they had been right
+  without statistics (card results 129 → 306 steps, `probe._last_observed` 155 → 22,629,
+  the redaction's creation lookup 74 → 4,325, on 23,000 events with 2,000 such messages). Read in
+  full, the same reads take 4,346 (durations), 985 (withdrawn), 96, 95, 167 and 185 steps. A full
+  analysis of 2 million events (512 MB, four projects, half of them messages) took 1.3 s under the
+  write lock, against 0.12 s sampled.
+- **A statistic of `review_pr` is skewed the same way, and the read by it is told its index.**
+  The column is null on nearly every row, so with statistics the average rows per pull request is
+  the table's rows over the number of distinct pull requests plus one, and looks large. The read
+  of the results named by their pull request alone (`own_approvals._review_approvers`) was
+  skip-scanned through `ix_event_subject` for its `subject_id IS NULL` (74 → 18,374 steps at
+  2,000 messages without a subject); it no longer names that term in SQL and drops the rows
+  tied to a card in Python. That alone was not enough while the project had few distinct pull
+  requests: the planner then rated the project's messages by kind (`ix_event_project_kind_seq`)
+  cheaper than the pull request's own rows, 10,608 steps at seven pull requests and 50,632 at
+  two with 10,000 more messages, against 52 and 149 on `ix_event_review_pr`. The read is
+  built with `db.indexed_by`: on SQLite it renders `FROM event INDEXED BY ix_event_review_pr`, on
+  the other engines the plain table, the same statement and rows. `INDEXED BY` makes SQLite fail
+  when the index is missing; it exists from the revision that added `review_pr`, which the read
+  needs anyway. The plan test runs it with 20, 7 and 2 distinct pull requests and up to 11,500
+  messages without a subject, and the other reads of the test keep their index in each.
+- **A running hub keeps its old plans.** A connection that has the schema loaded does not see
+  statistics taken by another. A SQLite engine does not recycle its connections (`pool_recycle`
+  is set for the other engines only), so the hub is restarted after an upgrade, as it is for the
+  new schema; a hub not restarted keeps its plans until it is.
+- **A database that starts empty has none** until its next migrate: `ANALYZE` writes no row for
+  an empty table. The plans only differ once a log has grown, and a release comes by then.
+
+**Rejected alternatives:**
+- `PRAGMA analysis_limit`: see the first point. A larger limit only moves the cliff.
+- `PRAGMA optimize` (at hub start or after migrate): on the seeded log of this entry's
+  measurements, without statistics, it wrote the same rows as `ANALYZE` and had the same
+  skip-scan; on another table it may write other values, and it skips what it judges unchanged
+  later, so what it does depends on the statements run before it. The migrate is one fixed
+  moment that the operator already runs.
+- Hints in the three reads by subject (`INDEXED BY`, `+` on a column): SQLite-only syntax,
+  repeated at every read that will meet the next wide index; statistics settle those. The one
+  read whose statistic cannot be right, since `review_pr` is null on most rows, has the hint.
+- Editing `sqlite_stat1` by hand for `ix_event_review_pr` after the analysis: undone by the next
+  `ANALYZE` anyone runs, and invisible in the read that depends on it.
+- Dropping `project_id` and `kind` from the read, to leave the pull request's index the only
+  one with a usable term: moves the project's boundary of the approval path into Python.
+- A partial index on `review_pr IS NOT NULL`, to make its statistics honest: a migration and an
+  index MariaDB cannot have, for one read the statement above settles.
+- Dropping the wide index on SQLite: it serves the reads that name a kind and a subject type, and
+  the other engines need it.
 
 ## Concurrent writes touch rows in one order, and a deadlock is run again a few times
 
@@ -519,6 +631,83 @@ a read before it.
   `depends_on` changes stored a cycle, and a claim racing a cancel
   answered 500.
 
+## One `ensure_row` for "insert the row if absent, then lock it"; each caller keeps its order and lock
+
+**Id:** b719e05a-37e0-475d-bde4-24b6499b3f18
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the clean-up card tsk-dzpzpn5xrm5j (from the audit tsk-hgnbapyw7hnh), item 2; the copies on `main` at `faf9dbf1`; `tests/test_ensure_row.py`
+**See:** notifications.md#a-second-first-write-of-the-same-humans-settings-finds-the-row-the-first-made — 7caa2c14-307e-461c-95c8-34aedab837c8 — as of 2026-12-08
+**Revisit when:** a server engine runs at `REPEATABLE READ`, or a caller needs a shared lock (`FOR SHARE`) on a row it may have to make
+
+Seven callers made a row if it was missing and then locked it, each with its own savepoint,
+`except IntegrityError` and locking read: the address and registration locks
+(`mail.address.take_lock`), the handle lock, the landing and legal settings rows, the mail
+budget (`mail.outbox._admit`), the notification mail state and the notification settings row
+(`notifications.address.row_of`). They now call `db.ensure_row(conn, table, key, defaults, *,
+read_first, lock)`. The two choices the copies differed on are arguments, set per caller to what
+it did: `read_first` (the mail budget, the mail state and the settings row read first, since
+their row almost always exists; the lock rows and the two instance settings insert first) and
+`lock` (only the notification mail state reads without `FOR UPDATE`). A row that a sweep deletes
+between the insert and the read (`forget_locks`) is made once more and a second miss raises,
+which only the address lock did before; for the others such a miss was not possible in practice
+(their rows are not deleted while in use) and would have gone on unlocked or raised
+`NoResultFound`. The card's `write_guard.ensure_row` is gone since the account lock rows are made
+at account creation (tsk-447hj5cxcjvc), so it was not one of the callers.
+
+**Reason:** the pattern is subtle on MariaDB (next-key locks, the duplicate-key deadlock that the
+settings write retries) and on SQLite (no `FOR UPDATE`), so it is written and tested once, on all
+three engines; keeping each caller's order and lock mode keeps the change behaviour-neutral on the
+hot lock paths (registration, handles, the mail budget).
+
+**Rejected alternatives:**
+- **Read first everywhere, as the card sketched (`ensure_locked`, read, insert when missing, lock
+  again):** it would change the order of the four insert-first callers on hot lock paths, and a
+  read-first insert on MariaDB is what can end in a duplicate-key deadlock under three first
+  writers at once (notifications.md 7caa2c14); the order stays a per-caller argument instead.
+- **Insert first everywhere (`INSERT … ON CONFLICT DO NOTHING`, then lock):** a write for a row
+  that nearly always exists on the settings and budget paths, and `INSERT IGNORE` on MariaDB turns
+  other errors into warnings (`insert_ignoring_duplicates`).
+- **Also take the other savepoint inserts (contacts, avatars, campaigns, known sources and more):**
+  they insert and go on without locking the row, a different pattern; not this helper's.
+
+## `db.ensure_row` refuses an empty key; the MariaDB path rule counts a bare `ensure_row(` but not `_ensure_row(`
+
+**Id:** c7129728-8b78-4028-a13e-8b2b86f33520
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the follow-up card tsk-fb2157z46q9f, from the non-blocking P3s of the review of #2543 (merged as `ec97dd38`)
+**See:** persistence.md#one-ensure_row-for-insert-the-row-if-absent-then-lock-it-each-caller-keeps-its-order-and-lock — b719e05a-37e0-475d-bde4-24b6499b3f18 — as of 2026-12-08
+**See:** https://github.com/oliver-zehentleitner/maity — 273d7464-1bcc-42f3-ae9d-435ffa21d002 — as of 2026-12-08
+
+Two small follow-ups to `db.ensure_row`, and nothing else from that review:
+
+- **The MariaDB-on-PR lock rule** (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`) matched only
+  `db.ensure_row(`. It is now `(?<!\w)(?:db\.)?ensure_row\(`, so a caller that imports the helper
+  bare (`from maity_hub.db import ensure_row`, then `ensure_row(`) is counted too. The lookbehind
+  keeps `second_factor._ensure_row(` out: that is a private helper of the second factor that reads
+  and inserts without a lock. The stand-in sources of the pattern test have one case each way.
+  Today no hub source calls the helper bare, so the workflow's path list does not change.
+- **An empty key** makes `db.ensure_row` raise `ValueError` before any statement. Without a key the
+  read has no condition and would return the table's first row, locked, as "the" row. No caller
+  passes an empty key; the guard is for the next one.
+
+**Reason:** both are cheap guards against a later mistake (a new bare-import caller that MariaDB on
+a pull request would not see, a key built from nothing) and change no behaviour today.
+
+**Left as it was, from the same review:**
+- **The broad `except IntegrityError` around the savepoint insert:** a duplicate key means the row
+  exists, but another integrity error (a NOT NULL or CHECK violation) is swallowed the same way.
+  That error is not lost: the read then finds no row, the second attempt meets it again, and
+  "vanished twice" raises. It is not a regression of #2543 (the seven copies caught it the same
+  way) and it fails closed, so narrowing the catch was judged not worth changing.
+- **The landing lock reads the settings row twice:** `landing.lock` takes the row with a locked
+  read (through `db.ensure_row`, which inserts and then reads it locked), and the route then reads
+  the settings again through `landing.stored` after the lock. One more read of a one-row settings
+  table, not a regression, so it stays.
+
 ## A transaction that only reads takes no write lock on SQLite
 
 **Id:** 465ebcb0-2264-41e3-9370-ac9ff49fc9c6
@@ -550,6 +739,15 @@ of its own that writes presence and leases, so on SQLite each call still
 takes the write lock briefly before its route runs. Only the route's own
 read is freed. A route moved to `read_transaction` must not write in it,
 and `query_only` turns a mistake there into an error in the tests.
+
+**Updated 2026-12-24 (tsk-y28bbchxntt7):** a read whose parts must agree opens
+`db.read_snapshot` (#2838): `read_transaction` on SQLite, `db.snapshot` (REPEATABLE READ) on
+the server engines. `db.snapshot` alone begins SQLite's transaction as a writing one, with
+`BEGIN IMMEDIATE`. Besides the approved head of a pull request, the export (`GET /me/export`)
+and the bell's three snapshots read this way now. The export wrote nothing inside its
+snapshot. The bell wrote two position rows there, which now run after it
+(notifications.md 40b6f020). `tests/test_sqlite_reads.py` holds each of them to a plain
+`BEGIN`, `query_only` and a writer that commits while it reads.
 
 **Rejected alternatives:**
 - A plain `BEGIN` for every transaction, with the write lock taken by
@@ -931,9 +1129,11 @@ path only when a project is made mostly of such requests.
   row the page left out.
 - REPEATABLE READ for the listing's transaction on PostgreSQL, one snapshot for every
   statement: `read_transaction` takes the engine's isolation, READ COMMITTED, which `db.py`
-  `_engine_options` sets on every server engine. Only the notifications read
-  (`routes/notifications.py` `_snapshot`) asks for REPEATABLE READ, and a second such read for
-  one route is a second kind of read transaction to keep apart.
+  `_engine_options` sets on every server engine. When this was decided only the notifications
+  read (`routes/notifications.py` `_snapshot`) asked for REPEATABLE READ, and a second such
+  read for one route was a second kind of read transaction to keep apart. Since 2026-12-24 such
+  reads share one helper, `db.read_snapshot`, used by the notifications, the export and the
+  approved head (465ebcb0); the listing stays on `read_transaction`.
 
 
 ## Admin-set instance settings in one table with a registry in code, admin-set secrets sealed in a table of their own
@@ -1112,12 +1312,14 @@ bound is the driver's `read_timeout`; without it a hung statement on `alembic_ve
 the probe's thread for good.
 
 Every PostgreSQL connection sets `application_name` (`maity-hub` for the serving hub,
-`maity-hub-health` for the probe, `maity-hub-cli` for `migrate` and the other commands), so
-`pg_stat_activity` says who holds a connection. In the incident of 2026-10-26 the diagnosis was
-blocked and cost about 30 minutes (card tsk-ftnk7d1p5117); the name is the cheap half of that
-fix, the read access to the view is the operator's. MariaDB and SQLite set none. **Rejected
-alternative:** the pod name in the name now: the hub runs one pod until after the launch, and the
-name is one constant to extend when a second pod exists.
+`maity-hub-health` for the probe, `maity-hub-cli` for `migrate` and the other commands,
+`maity-hub-listener` for the wake-up listener, `maity-hub-shared` for the shared-counter pool), so
+`pg_stat_activity` says who holds a connection, and one `maity-hub%` filter covers all five pools.
+In the incident of 2026-10-26 the diagnosis was blocked and cost about 30 minutes (card
+tsk-ftnk7d1p5117); the name is the cheap half of that fix, the read access to the view is the
+operator's. MariaDB and SQLite set none. **Rejected alternative:** the pod name in the name: the
+name says the role, which pool a connection belongs to, and nothing more; there is no promise that
+it tells two replicas apart.
 
 An `application_name` the operator puts in `MAITY_DATABASE_URL` (`?application_name=...`) does not
 survive: SQLAlchemy lays `connect_args` over the URL's query, so the hub's own name wins on every
@@ -1520,6 +1722,63 @@ grows with the instance's history, where nobody measures it before the deploy.
 - An index on `created_by` / `subagents_by` for the loop: it makes the loop cheaper, not bounded, and keeps an index only
   this migration needs.
 
+## "Last delivered" lives in two pairs of columns and a card's last head in a column of its own; its fill reads the events once in Python
+
+**Id:** 8917fab9-b6d2-46ba-ac37-0b7da7bdb587
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-y4dvapb4yte2 (the build of docs/api.md §6.2, "Last delivered"); the contract review's note nte-atjd20rkaer8 on tsk-8m07zp90vpp5 (the fill seeds each card's head); `maity_hub.delivered`, migration `20261210113135_last_delivered`, `hub/tests/test_last_delivered.py`
+**Revisit when:** a backfill helper that carries a running value across rows on every supported engine exists; the events of the three kinds grow to where one ordered read of them is measured as too slow for a deploy; or the card's checkpoint becomes a table of its own rows
+**See:** https://github.com/oliver-zehentleitner/maity — 3b9d5cda-fd2f-4ff2-aca5-fe3b73b3bc0a — as of 2026-12-10
+**See:** persistence.md#a-migrations-backfill-is-a-fixed-number-of-set-based-statements-never-a-loop-over-humans — 319da070-d55d-4e2f-a59e-2b74e94423df — as of 2026-12-10
+
+The contract stores the value per (instance, membership) and per membership. So `instance_attachment` and `membership`
+each get `last_delivered_at` and `last_delivered_kind`. `delivered.record` writes both by key in the accepting write's
+transaction, the attachment first and then the membership, the order authentication writes them (308ec265). A bridge's
+call writes the membership only. A write never moves a stored value back, since two replicas' clocks may differ. The
+member's value is read from its own row and never taken as a maximum over the attachments at read time: a bridge's
+delivery has no attachment, and ended attachments would have to be read too.
+
+**Known limit:** on a substitute's first touch of a card it was handed (§6.12), `cover.touch` writes
+the card before `delivered.record` writes the attachment and the membership, in both the checkpoint
+and the report. That is the opposite of authentication's order (membership, then cards). Both
+routes hold the project lock, and a deadlock between them and a concurrent call's side effects is
+run again by `db.retrying` (308ec265). The order was left as it is after the review of #2585
+(maity-review-agy-004, P3), rather than moving the write. In the report, `cover.touch` stands before
+six refusals: the delivery would have to be written before those refusals and rely on the rollback
+to undo it. That is not a one-line move, and the case is rare.
+
+The card's last non-null checkpoint `head` is `card.checkpoint_head`, a column of its own. The `checkpoint` JSON is not
+the place: a checkpoint without a head overwrites it whole, and the card read serves it, while the contract wants the
+head shown in no view.
+
+The migration's fill does not follow 319da070's "set-based statements". It reads the unredacted `task_reported`,
+`task_checkpoint` and `message` events once, in `seq` order, a batch at a time. The messages are cut first by a
+`LIKE '%review_result%'` on the payload's text, and the payload's `type` decides. It computes the values in Python
+and writes them in at most three executemany calls by key (membership, attachment, card), each one keyed `UPDATE`
+per result row. Streaming bounds the fetch size, but the maps and parameter lists grow with the distinct members,
+instances and cards. The work grows with those events, read once, and with the rows written, each found by its key.
+The migration test counts the batched calls; it does not measure deploy time or peak memory. A card's seeded head is the `head` of its stored `checkpoint` where that has one: it is
+the card's own last checkpoint, which no redaction or retention touched. Otherwise it is the last non-null head among
+its kept checkpoint events.
+
+**Reason:** whether a checkpoint counts depends on a running value, the card's last non-null head before it. In SQL
+that is a window over a card's checkpoints that skips nulls (`LAG … IGNORE NULLS`), which SQLite and MariaDB do not
+have. The head also sits on a JSON path that every engine spells differently. 319da070's concern was work that grows
+with humans × rows. One ordered pass over the events and keyed writes do not grow that way.
+
+**Rejected alternatives:**
+- A set-based fill per engine (a recursive CTE, or a correlated subquery for the previous non-null head per event):
+  three dialects to keep and test, and the correlated form is quadratic in a card's checkpoints.
+- Seeding a card's head from the events alone: a redacted or no-longer-kept last checkpoint would leave an older head,
+  and the next checkpoint with the card's current head would count as new.
+- A `last_head` key inside `card.checkpoint`: it would be served with the card and lost to the next checkpoint
+  without a head.
+- The member's value as the maximum over its attachments at read time: a bridge's deliveries have no attachment.
+
+The evidence is the implementer's reading (inferred): the lead asked for the build, not for these choices.
+
 ## On PostgreSQL a migration run stays one transaction and is run again after a deadlock or a lock timeout
 
 **Id:** 3320d30f-9516-495a-8abb-11da2a93c0b0
@@ -1565,9 +1824,12 @@ would redo committed DDL (see "On MariaDB a migration run commits per step").
 **Evidence:** confirmed
 **Verification:** corroborated
 **Source:** the project lead's decision on #1548 (tsk-6srccd2r1h62); a PostgreSQL READ COMMITTED
-probe in its review; `hub/tests/test_project_read_statements.py`
+probe in its review; `hub/tests/test_project_read_statements.py`. The list `GET /projects` under
+the same rule: card tsk-m49x61yesmb6 (PR A of the split the lead approved, 2026-12-16);
+`hub/tests/test_project_list_statements.py`
 **Revisit when:** a field of the project view is to follow a membership change that commits while
-the view is built, or the read moves to a transaction that locks the membership
+the view is built, or the read moves to a transaction that locks the membership; for the list, when
+`restricted.served` is read for several projects at once (today once per project with the setting)
 
 `GET /projects/{owner}/{slug}` reads the caller's membership once, for the `project:read` check, and
 the view (`routes/projects._view`) makes its role checks on that same membership: `project:admin`
@@ -1583,6 +1845,25 @@ is no admin, so a change of the set that commits during the request can still ch
 the answer. A route that builds the view without the membership (create, patch, the repository
 confirm, a transfer that moves in the call, the idempotent replay) has `_view` read it once, and
 both fields use that read, a missing membership included.
+
+`GET /projects` follows the same rule for every entry. It used to resolve each listed project by
+its name again and read the caller's membership twice per entry (`_reader`, for the storage
+figures and for the restricted setting): 8 statements an entry for a human, 10 for an agent
+instance. Now `routes/projects._memberships` reads the caller's memberships of all listed
+projects in one statement, after the list itself: a human's active ones, an agent instance's
+attached ones while active. Each `Membership` is built by `access.of_row`, the same function
+`access.membership` ends in, so a proxy gets its go (`ProxyGo`) and a bridge its windows exactly
+as on a single read; the bridge's windows are read once for the list. The storage figures of the
+entries the caller administers are read once too (`_storage`: `attachments.used_by`,
+`limits.project_storages`). An attached membership no longer active stays listed, as before,
+with no membership: no storage figures, `included: false`. Under READ COMMITTED the role checks
+of an entry now follow the membership as this one read saw it, as on the single read: a
+demotion, a removal or a rename committing while the list is built used to be seen by the later
+per-entry reads (a renamed project then had no membership for that answer), and is now seen by
+the next request. Whether the caller is in a project's restricted set is still read live, per
+project with the setting. Measured on SQLite for 1 and 5 entries: 16 and 60 statements for an
+owner, 13 and 45 for a member, 16 and 56 for an agent instance before; 9, 6 and 7 after, the
+same for both.
 
 **Reason:** one read instead of three is 8 of a project read's 25 statements (25 → 17 on
 PostgreSQL). The role checks then match one moment of the caller's standing: the old reads could
@@ -1886,3 +2167,103 @@ after the UPDATE: it no longer does.
   `holder_stalled`).
 - Leaving revoked credentials out of `live_attachments`, as `attached_now()`
   does: the lead's end of a credential revoked already would find nothing.
+
+## One statement for the human, agent profile and organisation row lock; the table stays each caller's choice
+
+**Id:** 06bcc103-ca0e-48f9-a24c-9921a3829fb0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ca78d2xnvqkr (from the audit tsk-hgnbapyw7hnh, round 3b); the lead's go on its plan and the review lead's conditions on that go, 2026-12-22; the twelve sites read on `main` at `d95e52df1`; `tests/test_principal_locks.py`; the lead's order after review round 1 of the pull request (the path rule must not be passed by a direct or an aliased import, by resolving them or by one enforced spelling), 2026-12-22; the lead's go after review round 2 for a rule on the raw text in place of the token check, 2026-12-22
+**Revisit when:** a caller needs another lock mode on one of these rows, or `limits.lock_owner` and `namespace.taken` are given one mapping from id to table, or hub source needs to name the module in a comment or to call `principal_locks.table_of`
+**See:** orgs.md#an-organisations-picture-locks-the-organisations-row — 7bb0ac1e-8d8e-400c-b408-ac0bbcaba9df — as of 2026-12-22
+**See:** reports.md#a-profile-writer-takes-the-owners-row-before-it-reads-the-hold — d4ba888f-22ba-4a5c-b262-13dab0dedff8 — as of 2026-12-22
+**See:** persistence.md#dbensure_row-refuses-an-empty-key-the-mariadb-path-rule-counts-a-bare-ensure_row-but-not-_ensure_row — c7129728-8b78-4028-a13e-8b2b86f33520 — as of 2026-12-22
+**See:** https://github.com/oliver-zehentleitner/maity — 273d7464-1bcc-42f3-ae9d-435ffa21d002 — as of 2026-12-22
+
+`SELECT id FROM human|agent_profile|org WHERE id = :id FOR UPDATE`, with the result unused, was
+written inline in twelve places. It is now one statement in `principal_locks.py`, a module that
+imports only SQLAlchemy and the tables, with three entry points:
+
+- `lock_principal(conn, id)`: the table by the id's prefix, `org-` an organisation, `agt-` an agent
+  profile, anything else a human. Only the callers of the former `avatars.lock_owner`, which had
+  exactly this mapping, use it: a picture's change, a motif, the public profile switch, and
+  moderation's hide and reset of a profile.
+- `lock_human(conn, id)`: always `human`, for the callers that locked `human` whatever the id.
+- `lock_row(conn, table, id)`: the table given, for a caller with a mapping of its own.
+  `limits.lock_owner` keeps `hum-` a human and everything else an organisation; `namespace.taken`
+  keeps `org-` an organisation and everything else a human; the soul write (`memory.write_soul`)
+  locks `agent_profile` whatever its id looks like.
+
+`must_exist=True` ends the statement in `.one()`, as the two callers that raised on a missing human
+did (a single-use link, a cross-project chat's creation); every other caller ignores a missing row.
+Each call stands where the inline statement stood, so no lock order moved. `avatars.lock_owner` and
+`cross_chats.lock_owner` are gone; `limits.lock_owner`, `records.lock_human` and `lock_humans`,
+`single_use.lock_human` and `briefing_firewall.lock_humans` stay as callers of the module, since
+tests patch them and other entries name them.
+
+`chat_access._lock` is not one of them and keeps its own statement: it locks the human row
+`FOR NO KEY UPDATE` (`key_share=True`), so that two humans naming each other do not deadlock on
+PostgreSQL. Nor are the statements that read the locked row or add a condition to the id.
+
+The MariaDB-on-PR path rule (`LOCK_CALL` in `tools/test_mariadb_pr_workflow.py`) counts a call to
+`principal_locks.lock_principal(`, `.lock_human(` or `.lock_row(` as a lock, so the nine modules
+whose only `.with_for_update(` moved into the module stay in the run; the module itself, the three
+callers of the former `avatars.lock_owner` and the new test file joined the workflow's list.
+
+Hub source reaches a helper only as `principal_locks.<helper>(`, with the module under its own
+name. The path rule is a search of the source text, so a module that wrote
+`from maity_hub.principal_locks import lock_human` or `from maity_hub import principal_locks as pl`
+would take the lock and stay out of the list with the rule still green. The same tools test
+(`spelling_problems`) therefore holds the module's name to a rule on the source text, the text the
+path rule itself searches, with no tokenizer and no parser: in a hub source file (the migrations
+and the module itself aside) the characters `principal_locks` may stand only as a plain name in
+the list of `from maity_hub import …` and in a call written `principal_locks.lock_principal(`,
+`.lock_human(` or `.lock_row(`. Every other place is refused, whatever it is to Python: a direct,
+aliased, dotted or relative import, the module assigned or passed on, a helper taken without a
+call, `principal_locks.table_of` (no hub module uses it), a string, and a comment or a docstring.
+A line that names the module only after Unicode normalisation (NFKC, which Python applies to
+identifiers) is refused too, and so is a file that declares an encoding other than UTF-8 or is not
+UTF-8, since Python would then run other text than the test reads.
+
+The cost accepted: a comment or a docstring in hub source cannot name the module. It says "the row
+lock module", or names the helper's caller. None did when the rule came (the 31 lines that held
+the name in 14 files were import lines and calls), so no source file changed for it.
+
+It does not see a name put together from parts, at run time (`"principal_" + "locks"`, a computed
+key into `globals()` or `sys.modules`) or by the compiler (two string literals side by side, an
+escape inside a string); a module's own wrapper stays allowed, its callers not counted, as above.
+
+**Reason:** a lock moderation depends on lived in the picture module, and the copies ended three
+ways (`.one()`, `.first()`, no fetch), which read as differences in behaviour where only two sites
+differ. The table is not folded into one mapping because the copies did not agree on it: a single
+prefix dispatch would lock another table than today at `limits.lock_owner` and `namespace.taken`
+for an id outside their expected kinds, and "no such id arrives there" was not accepted as proof
+that nothing changes.
+
+**Rejected alternatives:**
+- **One `lock_principal` at every site, as the card proposed:** at the human-only sites and at the
+  two with their own mapping it would change which table is locked for an id of another kind.
+- **The statement in `write_guard.py`, next to the account lock:** that module is the
+  `account_lock`'s, and says why that lock is deliberately not the human row.
+- **Leaving the MariaDB path rule as it was:** the nine modules that now lock only through the
+  module would have dropped out of the MariaDB run on a pull request while still taking the lock.
+- **Counting every `lock_human(` or `lock_owner(` call, whichever module's:** callers of
+  `records.lock_human` were not in the list before either; the rule counts the module that takes
+  the lock, as it does for `ensure_row`.
+- **Resolving direct and aliased imports in the path rule itself, instead of one spelling:** the
+  rule would need a name resolution per file for this one module while its other patterns stay a
+  text search, and a bare `lock_human(` would then have to be told apart from a call to
+  `records.lock_human` or `single_use.lock_human` imported by name. One spelling keeps the rule a
+  search, and a reader finds every caller with the same search.
+- **Checking the spelling on the syntax tree (`ast`):** the first form of the check. The tool tests
+  run on Python 3.11 and the hub is written for 3.12, so `ast.parse` raised on the first
+  `def f[T](…)` and the check failed in CI for a reason that had nothing to do with a lock.
+- **Checking the spelling on the tokens (`tokenize`):** the second form. Python 3.11 and 3.12 cut
+  an f-string into tokens differently, so the check had to work out, in some hundreds of lines,
+  where the other interpreter would end each f-string. Review found two sources it got wrong (a
+  backslash before a brace, a comment inside the braces): on 3.11 the rest of such a file reads as
+  one string literal, and an import inside it was not seen. A look-alike of the name inside an
+  f-string's braces was not seen either. Both came from reading the source as code with another
+  interpreter than the one that runs it; the text rule reads no code, and pays for it with the
+  comments above.

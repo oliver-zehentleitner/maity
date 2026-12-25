@@ -195,6 +195,17 @@ def test_create_without_assign_sends_no_assignment(joined: Path, fake: fakehub.F
     assert "assigned_to" not in fake.signed()[-1].json()  # a member's path (§2.3)
 
 
+def test_create_with_an_area_and_without_assign_sends_no_assignment(
+    joined: Path, fake: fakehub.FakeHub
+) -> None:
+    """§6.2: with `--area` and without `--assign`, `assigned_to` stays out of the body, so
+    the hub's area routing decides; the CLI never names an assignee itself
+    (tsk-a0z48z2ddbxx)."""
+    fake.routes[("POST", TASKS)] = lambda s: (201, card("tsk-8"))
+    assert cli.main(["task", "create", "a card", "--area", "hub/"]) == session_module.EXIT_OK
+    assert fake.signed()[-1].json() == {"title": "a card", "area": "hub/"}
+
+
 @pytest.mark.parametrize(
     ("answer", "code", "hint"),
     [

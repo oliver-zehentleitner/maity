@@ -84,9 +84,6 @@ window.Maity = window.Maity || {};
   const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true || (item.outsider === "owner" && ownsOutsideAgent(ctx)))
     && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
 
-  // docs/api.md §6.1; moving to launch is the owner's go.
-  const STATES = ["plan", "build", "review", "launch", "archived"];
-
   M.views = M.views || {};
 
   // Counts and the open list are re-read on this interval (docs/api.md
@@ -180,6 +177,7 @@ window.Maity = window.Maity || {};
     if (parts[0] === "login") return { scope: "login" };
     if (parts[0] === "all" && parts[1] === "jour-fixe") return { scope: "all-jour-fixe" };
     if (parts[0] === "all" && parts[1] === "why") return { scope: "all-why" };
+    if (parts[0] === "all" && parts[1] === "whats-new") return { scope: "all-whats-new" };
     if (parts[0] === "all") return { scope: "all" };
     if (parts[0] === "new") return { scope: "new" };
     // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
@@ -502,9 +500,10 @@ window.Maity = window.Maity || {};
   // (the maintainer, tsk-n161gf6h8feb): its repository, with its forge's
   // mark, and the Keep the Why dashboard of the family's root. Each only
   // where the project has it, as plain https, in a tab of its own.
-  const FORGES = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea" };
+  const FORGES = { github: "GitHub", gitlab: "GitLab", gitea: "Gitea", bitbucket: "Bitbucket" };
+  const forgeName = (forge) => (typeof forge === "string" && Object.hasOwn(FORGES, forge) ? FORGES[forge] : null);
   // 16 × 16 marks: GitHub's (Octicons, MIT), GitLab's simplified, and a
-  // branch (Octicons) for any other forge.
+  // branch (Octicons) for any other forge, Gitea and Bitbucket included.
   const FORGE_MARKS = {
     github: "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z",
     gitlab: "M8 15L1 9.8 2.6 2 5 6h6l2.4-4L15 9.8z",
@@ -524,18 +523,65 @@ window.Maity = window.Maity || {};
   // The links that are set, as plain https only: what the header and the overview show.
   const ownLinks = (project) => OWN_LINKS.map(([key, label, d]) => ({ key, label: label(), d, url: M.dom.safeUrl(((project && project.links) || {})[key]) }))
     .filter((x) => x.url);
-  // Where a forge lists its pull requests. No hub field: the repository's own URL and forge
-  // say it, and a forge not in this table gets no button.
-  const PULL_PATHS = { github: "/pulls", gitea: "/pulls", gitlab: "/-/merge_requests", bitbucket: "/pull-requests" };
-  // A forge page under the repository: its URL without a trailing slash or `.git`, then the page's path.
-  const forgePage = (repo, forge, paths) => (repo && Object.hasOwn(paths, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + paths[forge] : null);
+  // The forge's pages under the repository (docs/api.md §6.11), built in the browser from
+  // `repository.url` and `repository.forge` alone; the hub reads none of them. Per shape: the
+  // pull requests, the workflows (Actions where the forge calls them so, Pipelines on GitLab and
+  // Bitbucket Cloud), a commit and a file at a ref. `other`, and a forge not in this table, get none.
+  const seg = (path) => path.split("/").map(encodeURIComponent).join("/");
+  const FORGE_PAGES = {
+    github: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/blob/" + ref + "/" + seg(path) },
+    gitlab: { pulls: "/-/merge_requests", pipelines: "/-/pipelines", commit: (sha) => "/-/commit/" + sha, file: (ref, path) => "/-/blob/" + ref + "/" + seg(path) },
+    // Gitea names a branch and a commit apart in a file's address; every other forge takes either as the ref.
+    gitea: { pulls: "/pulls", actions: "/actions", commit: (sha) => "/commit/" + sha, file: (ref, path) => "/src/branch/" + ref + "/" + seg(path),
+      fileAt: (sha, path) => "/src/commit/" + sha + "/" + seg(path) },
+    bitbucket: { pulls: "/pull-requests", pipelines: "/pipelines", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/src/" + ref + "/" + seg(path) },
+    // Bitbucket Data Center: no Pipelines of its own, a file by its browse page at a ref.
+    bitbucket_dc: { pulls: "/pull-requests", commit: (sha) => "/commits/" + sha, file: (ref, path) => "/browse/" + seg(path) + "?at=" + ref },
+  };
+  // The values of `repository.forge` (§6.1) that have forge pages; `other` and anything else have none.
+  const FORGE_KINDS_LINKED = ["github", "gitlab", "gitea", "bitbucket"];
+  // The repository's URL without a trailing slash or `.git`, and the row of FORGE_PAGES it takes.
+  // Bitbucket only in its two forms (§6.1): `bitbucket.org/{workspace}/{repo}` and a path
+  // `projects/{KEY}/repos/{slug}` (Data Center); any other Bitbucket path keeps the repository link alone.
+  function forgeOf(url, forge) {
+    const safe = url && M.dom.safeUrl(url);
+    // Only a `forge` of §6.1 chooses a row; the table's own rows (Data Center's) are never a value.
+    if (!safe || !FORGE_KINDS_LINKED.includes(forge)) return null;
+    const base = String(safe).replace(/\/+$/, "").replace(/\.git$/, "");
+    const m = /^https:\/\/([^/]+)\/(.+)$/i.exec(base);
+    if (!m) return null;
+    let shape = forge;
+    if (forge === "bitbucket") {
+      const parts = m[2].split("/");
+      if (m[1].toLowerCase() === "bitbucket.org" && parts.length === 2) shape = "bitbucket";
+      else if (parts.length === 4 && parts[0] === "projects" && parts[2] === "repos") shape = "bitbucket_dc";
+      else return null;
+    }
+    return Object.hasOwn(FORGE_PAGES, shape) ? { base, pages: FORGE_PAGES[shape] } : null;
+  }
+  const forgePage = (url, forge, page) => {
+    const f = forgeOf(url, forge);
+    return f && typeof f.pages[page] === "string" ? f.base + f.pages[page] : null;
+  };
+  // A commit's page (40 hex digits only), a file's page at a branch, and a file's page at a commit
+  // (40 hex digits only), for js/messages.js, js/overview.js and js/board.js: null where the forge has none.
+  M.forgePages = {
+    fileAt(repo, sha, path) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      if (!f || !/^[0-9a-f]{40}$/.test(String(sha)) || !path) return null;
+      return f.base + (f.pages.fileAt || f.pages.file)(sha, path);
+    },
+    commit(repo, sha) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      return f && /^[0-9a-f]{40}$/.test(String(sha)) ? f.base + f.pages.commit(sha) : null;
+    },
+    file(repo, ref, path) {
+      const f = repo ? forgeOf(repo.url, repo.forge) : null;
+      return f && ref && path ? f.base + f.pages.file(encodeURIComponent(ref), path) : null;
+    },
+  };
   const PULLS_MARK = "M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z";
-  const pullsUrl = (repo, forge) => forgePage(repo, forge, PULL_PATHS);
-  // Where a forge runs its workflows, derived the same way (tsk-kdkdy864q11r). Only the forges that
-  // call them Actions: GitLab and Bitbucket call theirs Pipelines, a word of its own.
-  const ACTIONS_PATHS = { github: "/actions", gitea: "/actions" };
   const ACTIONS_MARK = "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z";
-  const actionsUrl = (repo, forge) => forgePage(repo, forge, ACTIONS_PATHS);
   function mark(d) {
     return M.dom.svg("svg", { viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true", focusable: "false", class: "header-link-mark" },
       M.dom.svg("path", { d, fill: "currentColor" }));
@@ -549,13 +595,17 @@ window.Maity = window.Maity || {};
     // "Repository" whatever the forge (the maintainer, 11b7e786): its mark says which forge,
     // and the project's own links stand beside it.
     const name = M.t("project.link.repository");
-    const pulls = pullsUrl(repo, forge);
-    const actions = actionsUrl(repo, forge);
+    const pulls = forgePage(repo, forge, "pulls");
+    const actions = forgePage(repo, forge, "actions");
+    // Pipelines on GitLab and Bitbucket Cloud (§6.11), in the place Actions has on the others.
+    const pipelines = forgePage(repo, forge, "pipelines");
+    const said = forgeName(forge);
     return [
       repo ? h("a", { class: "header-link", href: repo, target: "_blank", rel: "noopener noreferrer",
-        "aria-label": M.t("project.link.opens", { what: FORGES[forge] ? M.t("project.link.repository_on", { forge: FORGES[forge] }) : name }), title: repo },
-      mark(FORGE_MARKS[forge] || FORGE_MARKS.other), h("span", { class: "header-link-text" }, name)) : null,
-      [actions ? { label: M.t("project.link.actions"), said: M.t("project.link.actions_on", { forge: FORGES[forge] }), d: ACTIONS_MARK, url: actions } : null,
+        "aria-label": M.t("project.link.opens", { what: said ? M.t("project.link.repository_on", { forge: said }) : name }), title: repo },
+      mark((typeof forge === "string" && Object.hasOwn(FORGE_MARKS, forge) && FORGE_MARKS[forge]) || FORGE_MARKS.other), h("span", { class: "header-link-text" }, name)) : null,
+      [actions ? { label: M.t("project.link.actions"), said: M.t("project.link.actions_on", { forge: said }), d: ACTIONS_MARK, url: actions } : null,
+        pipelines ? { label: M.t("project.link.pipelines"), said: M.t("project.link.pipelines_on", { forge: said }), d: ACTIONS_MARK, url: pipelines } : null,
         pulls ? { label: M.t("project.link.pull_requests"), d: PULLS_MARK, url: pulls } : null, ...ownLinks(project)].filter(Boolean).map((x) => h("a", { class: "header-link", href: x.url, target: "_blank", rel: "noopener noreferrer",
         "aria-label": M.t("project.link.opens", { what: x.said || x.label }), title: x.url },
       mark(x.d), h("span", { class: "header-link-text" }, x.label))),
@@ -768,1093 +818,6 @@ window.Maity = window.Maity || {};
     }
   }
 
-  // ---- project state and absence ----------------------------------------
-
-  // State (owner and admin, with a reason) and absence (owner only), as
-  // PATCH /projects/{owner}/{slug}.
-  // The hub's rule for a repository URL (§6.1), as the create view says it too.
-  const forgeRule = () => M.t("settings.repo.forge_rule");
-  Object.defineProperty(M, "FORGE_RULE", { get: forgeRule, configurable: true });
-
-  // The repository (§6.1, project:admin, humans only): where the probe, the
-  // Keep the Why dashboard and the runners' clones look. https only here;
-  // the hub checks the rest of the shape. Changing or removing it asks first.
-  function repositoryForm(ctx) {
-    const current = ctx.project.repository && ctx.project.repository.url;
-    const status = statusLine();
-    const input = h("input", { type: "url", placeholder: "https://github.com/owner/name", autocomplete: "off", spellcheck: "false" });
-    input.value = current || "";
-    const repo = M.dom.field("repo-url", M.t("settings.repo.url"), input, M.t("settings.repo.hint"));
-    const fail = repo.fail;
-    return h("form", {
-      class: "inline-form repository-form",
-      novalidate: true,
-      onsubmit: async (e) => {
-        e.preventDefault();
-        repo.clear();
-        // One trailing slash comes off, as the hub takes it off (§6.1 step 2); a second stays,
-        // so the shape check below refuses it, as the hub would for its empty segment.
-        const url = input.value.trim().replace(/([^/])\/$/, "$1");
-        if (url === (current || "")) { status.ok(M.t("settings.repo.unchanged")); return; }
-        // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
-        if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
-        if (current && !window.confirm(url
-          ? M.t("settings.repo.confirm_change", { url })
-          : M.t("settings.repo.confirm_remove"))) return;
-        status.busy(M.t("settings.saving"));
-        try {
-          await M.api.patch(ctx.base, { repository: url ? { url } : null });
-          render();
-        } catch (err) {
-          const fields = M.dom.invalidFields(err);
-          const why = fields && (fields["repository.url"] || fields.repository);
-          if (why) { status.done(); fail(why === "not_a_repository_url" ? forgeRule() : String(why)); }
-          else status.fail(M.t("settings.repo.not_saved"), err);
-        }
-      },
-    },
-    h("h2", { class: "panel-title", id: "repo-heading" }, M.t("settings.repo.title")),
-    repo.nodes,
-    h("button", { type: "submit" }, M.t("settings.repo.save")),
-    status.el);
-  }
-
-  // The project's own links (§6.11), for project:admin: five fields, only
-  // the changed ones sent (the hub merges by key, so another admin's change
-  // to another link meanwhile stays), each refusal said at its field.
-  function linksForm(ctx) {
-    const current = ctx.project.links || {};
-    const status = statusLine();
-    const WORDS = { format: () => M.t("settings.links.format"), too_long: () => M.t("settings.links.too_long"), unknown: () => M.t("settings.links.unknown") };
-    const fields = OWN_LINKS.map(([key, label]) => {
-      const id = "link-" + key;
-      const input = h("input", { id, type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false", maxlength: "500",
-        "aria-describedby": ["links-hint", id + "-error"].join(" ") });
-      input.value = current[key] || "";
-      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-      return { key, input, error, nodes: [h("label", { for: id }, label()), input, error] };
-    });
-    return h("form", {
-      class: "inline-form links-form",
-      novalidate: true,
-      onsubmit: async (e) => {
-        e.preventDefault();
-        fields.forEach((f) => { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); });
-        const links = {};
-        fields.forEach((f) => {
-          const value = f.input.value.trim();
-          if (value !== (current[f.key] || "")) links[f.key] = value || null;
-        });
-        if (!Object.keys(links).length) { status.ok(M.t("settings.links.unchanged")); return; }
-        status.busy(M.t("settings.links.saving"));
-        try {
-          await M.api.patch(ctx.base, { links });
-          settingsSaved = M.t("settings.links.saved");
-          render();
-        } catch (err) {
-          const refused = M.dom.invalidFields(err);
-          const hits = refused ? fields.filter((f) => refused["links." + f.key]) : [];
-          if (!hits.length) { status.fail(M.t("settings.links.not_saved"), err); return; }
-          status.done();
-          hits.forEach((f) => {
-            const why = refused["links." + f.key];
-            f.error.textContent = Object.hasOwn(WORDS, why) ? WORDS[why]() : why;
-            f.input.setAttribute("aria-invalid", "true");
-          });
-          hits[0].input.focus();
-        }
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.links.title")),
-    h("p", { class: "hint", id: "links-hint" }, M.t("settings.links.hint")),
-    fields.map((f) => f.nodes),
-    h("button", { type: "submit" }, M.t("settings.links.save")),
-    status.el);
-  }
-
-  // §8.5's blind removal: an owner or admin removes a reported message of a
-  // closed group chat by its number, without reading it; the hub answers
-  // {seq, redacted} only, never the message.
-  function blindRemoveForm(ctx) {
-    const status = statusLine();
-    const seq = h("input", { id: "remove-seq", inputmode: "numeric", autocomplete: "off", "aria-describedby": "remove-seq-hint" });
-    const reason = h("input", { id: "remove-reason", autocomplete: "off", placeholder: M.t("settings.remove.reason_placeholder") });
-    return h("form", {
-      class: "inline-form remove-reported",
-      novalidate: true,
-      onsubmit: async (e) => {
-        e.preventDefault();
-        const n = seq.value.trim();
-        if (!/^\d+$/.test(n)) { status.fail(M.t("settings.remove.not_removed"), { message: M.t("settings.remove.bad_number") }); seq.focus(); return; }
-        if (!reason.value.trim()) { status.fail(M.t("settings.remove.not_removed"), { message: M.t("settings.remove.reason_needed") }); reason.focus(); return; }
-        if (!window.confirm(M.t("settings.remove.confirm", { n }))) return;
-        status.busy(M.t("settings.remove.busy"));
-        try {
-          // expect: the hub removes only a message of a closed group chat, so
-          // a mistyped number never takes out another event (§8.5, #206).
-          await M.api.post(ctx.base + "/events/" + encodeURIComponent(n) + "/redact", { reason: reason.value.trim(), expect: "closed_chat_message" });
-          seq.value = "";
-          reason.value = "";
-          status.ok(M.t("settings.remove.done", { n }));
-        } catch (err) {
-          const mismatch = (M.dom.invalidFields(err) || {}).expect === "mismatch";
-          status.fail(M.t("settings.remove.not_removed"), mismatch || err.code === "not_found"
-            ? { message: M.t("settings.remove.no_message", { n }) } : err);
-        }
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.remove.title")),
-    h("label", { for: "remove-seq" }, M.t("settings.remove.number")), seq,
-    h("label", { for: "remove-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.remove.button")),
-    h("p", { class: "hint", id: "remove-seq-hint" }, M.t("settings.remove.hint")),
-    status.el);
-  }
-
-  // One sentence per role the hub defines (web/context/rendering.md); a later one reads neutrally.
-  const ONBOARDING_ROLES = {
-    "coder": () => M.t("settings.onboarding.role.coder"),
-    "reviewer": () => M.t("settings.onboarding.role.reviewer"),
-    "tester": () => M.t("settings.onboarding.role.tester"),
-    "designer": () => M.t("settings.onboarding.role.designer"),
-    "writer": () => M.t("settings.onboarding.role.writer"),
-    "marketing": () => M.t("settings.onboarding.role.marketing"),
-    "ops": () => M.t("settings.onboarding.role.ops"),
-    "proxy": () => M.t("settings.onboarding.role.proxy"),
-    "manager": () => M.t("settings.onboarding.role.manager"),
-    "red-team": () => M.t("settings.onboarding.role.red_team"),
-    "blue-team": () => M.t("settings.onboarding.role.blue_team"),
-    "purple-team": () => M.t("settings.onboarding.role.purple_team"),
-    "expert": () => M.t("settings.onboarding.role.expert"),
-    "steward": () => M.t("settings.onboarding.role.steward"),
-  };
-  function onboardingForm(ctx) {
-    const current = ctx.project.settings.onboarding || { check_in_with: "coordinator" };
-    const status = statusLine();
-    // The project's briefing is no part of this setting since the layers (docs/api.md §6.1,
-    // §6.28): the hub refuses it here as `moved`, and it is written with PATCH …/briefings.
-    const choices = [{ value: "", label: M.t("settings.onboarding.no_check_in") }, { value: "coordinator", label: M.t("settings.onboarding.coordinator") }]
-      // §6.1: trust:owner, trust:admin or a role; never a guest (§2.3).
-      .concat([{ value: "trust:owner", label: M.t("settings.onboarding.trust_owner") }, { value: "trust:admin", label: M.t("settings.onboarding.trust_admin") }])
-      .concat(M.trust.ROLES.map((role) => ({ value: "role:" + role, label: Object.hasOwn(ONBOARDING_ROLES, role) ? ONBOARDING_ROLES[role]() : M.t("settings.onboarding.role", { role: M.trust.roleLabel(role) }) })))
-      .concat(ctx.members.filter((m) => !m.removed_at && !M.trust.guest(m)).map((m) => ({ value: m.id, label: m.kind === "human" ? M.t("settings.onboarding.member_human", { handle: M.dom.handleOf(ctx, m) }) : M.t("settings.onboarding.member_agent", { handle: M.dom.handleOf(ctx, m) }) })));
-    if (current.check_in_with && !choices.some((c) => c.value === current.check_in_with)) {
-      choices.push({ value: current.check_in_with, label: M.t("settings.onboarding.unavailable", { id: current.check_in_with }) });
-    }
-    const target = h("select", { id: "onboarding-target" }, choices.map((c) => h("option", {
-      value: c.value, selected: c.value === (current.check_in_with || ""),
-    }, c.label)));
-    const button = h("button", { type: "submit" }, M.t("settings.onboarding.save"));
-    const facts = (value) => [value && value.version != null ? M.t("settings.onboarding.version", { version: String(value.version) }) : M.t("settings.onboarding.default"),
-      value && value.by ? [" · ", M.tn("settings.onboarding.set_by", { who: M.dom.memberRef(ctx, value.by, { text: "handle" }) })] : null,
-      value && value.updated_at ? " · " + M.t("settings.onboarding.updated", { time: formatTime(value.updated_at) }) : null];
-    const metadata = h("p", { class: "muted onboarding-metadata" }, facts(current));
-    return h("form", { class: "inline-form project-onboarding", onsubmit: async (e) => {
-      e.preventDefault();
-      const onboarding = {};
-      if (target.value) onboarding.check_in_with = target.value;
-      button.disabled = true; status.busy(M.t("settings.saving"));
-      try {
-        const saved = await M.api.patch(ctx.base, { settings: { onboarding } });
-        ctx.project = saved;
-        const value = saved.settings && saved.settings.onboarding;
-        clear(metadata);
-        append(metadata, facts(value));
-        status.ok(M.t("settings.onboarding.saved"));
-      } catch (err) { status.fail(M.t("settings.onboarding.not_saved"), err); }
-      finally { button.disabled = false; }
-    } },
-    h("h2", { class: "panel-title" }, M.t("settings.onboarding.title")), metadata,
-    h("label", { for: "onboarding-target" }, M.t("settings.onboarding.target")), target,
-    h("p", { class: "hint" }, M.t("settings.onboarding.target_hint")), button, status.el);
-  }
-
-  // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
-  // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
-  // one's own (js/notify-settings.js) and takes the owner's absence here.
-  const SETTINGS_TABS = [
-    ["general", () => M.t("settings.tab.general")],
-    ["members", () => M.t("settings.tab.members")],
-    ["work", () => M.t("settings.tab.work")],
-    ["moderation", () => M.t("settings.tab.moderation")],
-    // The project's runners (js/project-runners.js), at settings/runners since tsk-ert2k23kr5m4;
-    // /<owner>/<slug>/runners is gone without a redirect (web/context/runners.md).
-    ["runners", () => M.t("settings.tab.runners")],
-    ["mine", () => M.t("settings.tab.mine")],
-  ];
-  const humanAdminOf = (ctx) => ctx.me.kind === "human" && ctx.canAdmin;
-  // Each section once, in its tab's order: whom it is for, and how it is drawn. A tab is offered
-  // where one of its sections is, the same rule each section had on the one page before.
-  const SETTINGS_SECTIONS = [
-    // General: what the project is and where it lives.
-    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx, save) => languageSection(ctx, save) },
-    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx, save) => stateForm(ctx, save) },
-    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => repositoryForm(ctx) },
-    { tab: "general", when: (ctx) => ctx.canAdmin && !!M.forge, build: (ctx, save) => M.forge.repositoryPart(ctx, save) },
-    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => linksForm(ctx) },
-    // Its name: rename and transfer, for a human owner (§6.25).
-    { tab: "general", when: (ctx) => !!M.projectNames, build: (ctx) => M.projectNames.section(ctx) },
-    // The public page: the namespace owner's alone, however high the trust (§16.9).
-    { tab: "general", when: () => !!M.publicPage, build: (ctx, save) => M.publicPage.projectPart(ctx, save) },
-    { tab: "general", when: humanAdminOf, build: (ctx, save) => badgeForm(ctx, save) },
-    // The change ticker (§17.3), read by every member, changed by a human
-    // admin; the forge webhook (§17.4) for that human only.
-    { tab: "general", when: () => !!M.tickerSettings, build: (ctx, save) => h("div", { class: "ticker-settings-slot" }, M.tickerSettings.tickerForm(ctx, save)) },
-    { tab: "general", when: (ctx) => humanAdminOf(ctx) && !!M.tickerSettings, build: (ctx) => h("div", { class: "webhook-slot" }, M.tickerSettings.webhookPanel(ctx)) },
-    // docs/api.md §6.1.
-    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => imagesForm(ctx) },
-    // Members and agents: who joins, on what terms, and who reads what.
-    { tab: "members", when: humanAdminOf, build: (ctx, save) => memberAgentsForm(ctx, save) },
-    { tab: "members", when: humanAdminOf, build: (ctx, save) => maxPlacementsForm(ctx, save) },
-    { tab: "members", when: humanAdminOf, build: (ctx, save) => h("div", { class: "agent-owners-slot" }, agentOwnersForm(ctx, save)) },
-    { tab: "members", when: (ctx) => ctx.canAdmin, build: (ctx) => onboardingForm(ctx) },
-    // Who reads and writes the cards' restricted texts (§6.1, §6.4): a human with
-    // project:admin changes it after a step-up; an admin agent reads its mode alone.
-    { tab: "members", when: (ctx) => ctx.canAdmin && !!M.restricted, build: (ctx) => M.restricted.settingsSection(ctx, (said) => { settingsSaved = said; render(); }) },
-    { tab: "members", when: (ctx) => ctx.canAdmin, build: (ctx, save) => signingForm(ctx, save) },
-    // The project's roles (§2.3): the built-in ones explained, the project's own added, changed
-    // and removed by a human admin, as the PUT is human only.
-    { tab: "members", when: (ctx) => humanAdminOf(ctx) && !!M.projectRoles, build: (ctx) => M.projectRoles.settingsSection(ctx, (said) => { settingsSaved = said; render(); }) },
-    // Way of working: how a card is closed and what the agents keep. Humans only, as every
-    // policy field (§2.3 ʰ); the commitment follows the memory provider.
-    { tab: "work", when: humanAdminOf, build: (ctx, save) => doneAuthorityForm(ctx, save) },
-    { tab: "work", when: humanAdminOf, build: (ctx, save) => ownApprovalsForm(ctx, save) },
-    { tab: "work", when: humanAdminOf, build: (ctx, save) => outsideClaimsForm(ctx, save) },
-    { tab: "work", when: (ctx) => ctx.canAdmin && !!M.projectSetup, build: (ctx, save) => memoryPanel(ctx, save, humanAdminOf(ctx)) },
-    { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyForm(ctx, save) },
-    { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyDefaultsForm(ctx, save) },
-    { tab: "work", when: humanAdminOf, build: (ctx, save) => stewardWritesForm(ctx, save) },
-    // The jour fixe's series and their moderators (§20.1, §20.2) are kept at the top of the jour fixe
-    // view (the maintainer, 2026-11-06); here only where to find them.
-    { tab: "work", when: humanAdminOf, build: (ctx) => h("section", { class: "jf-series-moved", "aria-labelledby": "jfs-moved-title" },
-      h("h2", { class: "panel-title", id: "jfs-moved-title" }, M.t("jfs.title")),
-      h("p", { class: "hint" }, M.tn("jfs.kept_on_page", { link: h("a", { href: ctx.link("jour-fixe") }, M.t("jf.title")) }))) },
-    // Moderation.
-    { tab: "moderation", when: (ctx) => ctx.canAdmin && !!M.groupChat, build: (ctx) => h("div", { class: "remove-reported-slot" }, blindRemoveForm(ctx)) },
-    // §8.7: everyone's pending uploads, for freeing the quota.
-    { tab: "moderation", when: (ctx) => ctx.canAdmin && !!M.attachments, build: (ctx) => M.attachments.pendingPanel(ctx) },
-    // Mine: the owner's own absence (§6.1), beside one's own settings for the project.
-    { tab: "mine", when: (ctx) => ctx.isOwner, build: (ctx, save) => absenceForm(ctx, save) },
-  ];
-  // Mine is every human's (one's own settings); the project's tabs are for project:admin.
-  function settingsTabOffered(ctx, tab) {
-    // The runners are a view of their own, not a panel of forms: for project:admin, as their old route was.
-    if (tab === "runners") return ctx.canAdmin && !!M.projectRunners;
-    if (tab === "mine") return ctx.me.kind === "human" || SETTINGS_SECTIONS.some((s) => s.tab === tab && s.when(ctx));
-    return ctx.canAdmin && SETTINGS_SECTIONS.some((s) => s.tab === tab && s.when(ctx));
-  }
-
-  function languageSection(ctx, save) {
-    const language = (ctx.project.settings || {}).language || "en";
-    if (humanAdminOf(ctx)) {
-      const picker = M.languagePicker("project-language", language);
-      const select = picker.select;
-      return h("form", { class: "inline-form project-language", onsubmit: (e) => {
-        e.preventDefault(); save({ settings: { language: select.value } }, { saved: M.t("settings.language.saved"), notSaved: M.t("settings.language.not_saved") });
-      } }, h("h2", { class: "panel-title" }, M.t("settings.language.title")),
-      h("label", { for: "project-language" }, M.t("settings.language.label")), picker.search, select,
-      h("button", { type: "submit" }, M.t("settings.language.save")));
-    }
-    const shown = h("p", { class: "project-language" });
-    M.writeLanguageName(language, (name) => { shown.textContent = M.t("settings.language.shown", { name }); });
-    return shown;
-  }
-
-  function stateForm(ctx, save) {
-    const state = h("select", { id: "state-select" },
-      STATES.map((s) => h("option", {
-        value: s,
-        selected: s === ctx.project.state,
-        // Only the owner moves the project to launch; an admin may leave it.
-        disabled: s === "launch" && !ctx.isOwner && ctx.project.state !== "launch",
-      }, M.dom.word("project", s))));
-    const note = h("input", { id: "state-note", value: ctx.project.state_note || "", placeholder: M.t("settings.state.note_placeholder") });
-    const reason = h("input", { id: "state-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
-    return h("form", {
-      class: "inline-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ state: state.value, state_note: note.value.trim() || null, reason: reason.value.trim() }, { saved: M.t("settings.state.saved"), notSaved: M.t("settings.state.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.state.title")),
-    ctx.project.released_at
-      ? h("p", { class: "released-note" }, M.t("settings.state.released", { day: releasedDay(ctx.project) }))
-      : null,
-    h("label", { for: "state-select" }, M.t("settings.state.label")), state,
-    h("label", { for: "state-note" }, M.t("settings.state.note")), note,
-    h("label", { for: "state-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.state.change")));
-  }
-
-  function absenceForm(ctx, save) {
-    const a = ctx.project.absence;
-    const until = h("input", { id: "absence-until", type: "datetime-local", required: true });
-    const scope = h("input", { id: "absence-scope", required: true, placeholder: M.t("settings.absence.scope_placeholder"), value: a ? a.scope : "" });
-    return h("form", {
-      class: "inline-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        // The field holds the account's time zone, the one the absence is shown in (§5.1).
-        const when = M.fmt.fromWall(until.value);
-        if (!when) { until.focus(); return; }
-        if (!scope.value.trim()) { scope.focus(); return; }
-        save({ absence: { until: when.toISOString().replace(/\.\d{3}Z$/, "Z"), scope: scope.value.trim() } }, { saved: M.t("settings.absence.saved"), notSaved: M.t("settings.absence.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.absence.title")),
-    h("label", { for: "absence-until" }, M.t("settings.absence.until")), until,
-    h("label", { for: "absence-scope" }, M.t("settings.absence.scope")), scope,
-    h("div", { class: "actions" },
-      a ? h("button", { type: "button", onclick: () => save({ absence: null }, { saved: M.t("settings.absence.saved"), notSaved: M.t("settings.absence.not_saved") }) }, M.t("settings.absence.back")) : null,
-      h("button", { type: "submit" }, a ? M.t("settings.absence.update") : M.t("settings.absence.set"))));
-  }
-
-  // One tab's sections in one panel; null where the reader has none on it.
-  function projectPanel(ctx, tab) {
-    const sections = SETTINGS_SECTIONS.filter((s) => s.tab === tab && s.when(ctx));
-    if (!sections.length) return null;
-    const status = statusLine();
-    // atFields: a form's own handler of the hub's field refusals; when it says
-    // them at its fields, the status line only says that nothing was saved.
-    // words: the whole sentences of this save, { saved, notSaved }.
-    const save = async (body, words, atFields) => {
-      status.busy(M.t("settings.saving"));
-      try {
-        await M.api.patch(ctx.base, body);
-        settingsSaved = words.saved;
-        render();
-      } catch (err) {
-        // true: said at the fields; a text: what the status line says besides them.
-        const atField = atFields && atFields(err);
-        if (atField) { status.fail(words.notSaved, { message: atField === true ? M.t("settings.see_fields") : atField }); return; }
-        status.fail(words.notSaved, err);
-      }
-    };
-
-    // The settings' forms share one reading column (web/context/shell.md).
-    const panel = h("div", { class: "panel form-column", id: "project-panel" });
-    sections.forEach((s) => append(panel, s.build(ctx, save)));
-    append(panel, status.el);
-    return panel;
-  }
-
-  // The project's own logo and banner (docs/api.md §11.2), for project:admin
-  // humans: what shows now and where it comes from, upload, and removing an
-  // upload (the forge's image then applies again). The type is read from the
-  // file's first bytes, as the hub reads it; at most 1 MiB.
-  const { sniffImage, IMAGE_MAX } = M.dom;
-  const SOURCES = { uploaded: () => M.t("settings.images.uploaded_here"), forge: () => M.t("settings.images.from_forge") };
-  const IMAGE_REASONS = {
-    unsupported_type: () => M.t("settings.images.bad_type"),
-    too_large: () => M.t("settings.images.too_large"),
-  };
-  // Whole sentences per image: its name does not bend the same way in every language.
-  const IMAGE_WORDS = {
-    logo: { label: () => M.t("settings.images.logo.label"), hint: () => M.t("settings.images.logo.hint"), not_uploaded: () => M.t("settings.images.logo.not_uploaded"), uploading: () => M.t("settings.images.logo.uploading"), uploaded: () => M.t("settings.images.logo.uploaded"), not_removed: () => M.t("settings.images.logo.not_removed"), alt: () => M.t("settings.images.logo.alt"), none: () => M.t("settings.images.logo.none"), upload: () => M.t("settings.images.logo.upload"), removing: () => M.t("settings.images.logo.removing"), removed: () => M.t("settings.images.logo.removed"), remove: () => M.t("settings.images.logo.remove") },
-    banner: { label: () => M.t("settings.images.banner.label"), hint: () => M.t("settings.images.banner.hint"), not_uploaded: () => M.t("settings.images.banner.not_uploaded"), uploading: () => M.t("settings.images.banner.uploading"), uploaded: () => M.t("settings.images.banner.uploaded"), not_removed: () => M.t("settings.images.banner.not_removed"), alt: () => M.t("settings.images.banner.alt"), none: () => M.t("settings.images.banner.none"), upload: () => M.t("settings.images.banner.upload"), removing: () => M.t("settings.images.banner.removing"), removed: () => M.t("settings.images.banner.removed"), remove: () => M.t("settings.images.banner.remove") },
-  };
-
-  // Set by an upload or a removal; the next header opens the panel with it.
-  let imagesNote = null;
-
-  function imagesForm(ctx) {
-    const status = statusLine();
-    if (imagesNote) {
-      status.ok(imagesNote);
-      imagesNote = null;
-    }
-    const box = h("div", { class: "images" }, h("h2", { class: "panel-title" }, M.t("settings.images.title")));
-    ["logo", "banner"].forEach((kind) => {
-      const words = IMAGE_WORDS[kind];
-      const view = ctx.project[kind] || { available: false, source: null };
-      const url = M.api.imageUrl(ctx.slug, kind, view);
-      const id = "upload-" + kind;
-      const input = h("input", { id, type: "file", accept: "image/png,image/jpeg,image/webp" });
-      input.addEventListener("change", async () => {
-        const file = input.files && input.files[0];
-        if (!file) return;
-        if (file.size > IMAGE_MAX) { status.fail(words.not_uploaded(), { message: IMAGE_REASONS.too_large() }); input.value = ""; return; }
-        const type = await sniffImage(file);
-        if (!type) { status.fail(words.not_uploaded(), { message: IMAGE_REASONS.unsupported_type() }); input.value = ""; return; }
-        status.busy(words.uploading());
-        try {
-          await M.api.putImage(ctx.base + "/" + kind, file, type);
-          imagesNote = words.uploaded();
-          render();
-        } catch (err) {
-          const why = (M.dom.invalidFields(err) || {}).body;
-          status.fail(words.not_uploaded(), why ? { message: Object.hasOwn(IMAGE_REASONS, why) ? IMAGE_REASONS[why]() : why } : err);
-          input.value = "";
-        }
-      });
-      append(box, h("div", { class: "image-row" },
-        h("h3", { class: "panel-sub" }, words.label()),
-        url
-          ? h("img", { class: "image-preview image-preview-" + kind, src: url, alt: words.alt() })
-          : h("p", { class: "muted" }, words.none()),
-        view.source ? h("p", { class: "muted" }, Object.hasOwn(SOURCES, view.source) ? SOURCES[view.source]() : view.source) : null,
-        h("label", { for: id }, words.upload()), input,
-        h("p", { class: "hint" }, words.hint()),
-        view.source === "uploaded"
-          ? h("button", {
-            type: "button",
-            onclick: async () => {
-              status.busy(words.removing());
-              try {
-                await M.api.del(ctx.base + "/" + kind);
-                imagesNote = words.removed();
-                render();
-              } catch (err) {
-                status.fail(words.not_removed(), err);
-              }
-            },
-          }, words.remove())
-          : null));
-    });
-    append(box, status.el);
-    return box;
-  }
-
-  // policy.signing (docs/api.md §2.2, §6.1, §10). Before it becomes
-  // required, the form lists the agents whose credentials were last used
-  // as a bearer token: they would be refused until they sign, and the
-  // switch then needs an explicit confirmation.
-  function signingForm(ctx, save) {
-    const current = ctx.project.policy.signing;
-    const select = h("select", { id: "signing-select" },
-      [["optional", M.t("settings.signing.optional")], ["required", M.t("settings.signing.required")]].map(([v, l]) =>
-        h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "signing-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
-    const impact = h("div", { class: "signing-impact", "aria-live": "polite" });
-    const confirmBox = h("input", { id: "signing-confirm", type: "checkbox" });
-    let needsConfirm = false;
-    let check = 0;
-
-    async function showImpact() {
-      const seq = ++check;
-      clear(impact);
-      needsConfirm = false;
-      if (select.value !== "required" || current === "required") return;
-      append(impact, h("p", { class: "muted" }, M.t("settings.signing.checking")));
-      const agents = ctx.members.filter((m) => m.kind === "agent");
-      let rows;
-      try {
-        rows = await Promise.all(agents.map(async (m) => {
-          const creds = await M.api.getAll(ctx.base + "/members/" + encodeURIComponent(m.id) + "/credentials");
-          return { m, creds: creds.items.filter((c) => !c.revoked_at) };
-        }));
-      } catch (err) {
-        if (seq !== check) return;
-        clear(impact);
-        needsConfirm = true;
-        append(impact, M.errorBox(err),
-          h("p", { class: "flag" }, M.t("settings.signing.unreadable")),
-          h("label", { class: "check", for: "signing-confirm" }, confirmBox, " ", M.t("settings.signing.anyway")));
-        return;
-      }
-      if (seq !== check) return;
-      clear(impact);
-      const bearer = [];
-      const unused = [];
-      rows.forEach(({ m, creds }) => creds.forEach((c) => {
-        if (c.last_used_via === "bearer") bearer.push({ m, c });
-        else if (!c.last_used_via) unused.push({ m, c });
-      }));
-      if (!bearer.length) {
-        append(impact, h("p", { class: "muted" }, M.t("settings.signing.none_cut")));
-      } else {
-        needsConfirm = true;
-        append(impact, h("div", { class: "flag" },
-          h("p", null, M.t("settings.signing.bearer", { count: bearer.length })),
-          h("ul", null, bearer.map(({ m, c }) => h("li", null, M.dom.memberRef(ctx, m.id), " · ",
-            h("code", null, c.id), " · " + M.t("settings.signing.last_used", { ago: formatAgo(c.last_used_at) })))),
-          h("p", null, M.t("settings.signing.cli")),
-          h("label", { class: "check", for: "signing-confirm" }, confirmBox, " ", M.t("settings.signing.cut_off"))));
-      }
-      if (unused.length) {
-        append(impact, h("p", { class: "muted" }, M.t("settings.signing.unused", { count: unused.length, names: M.fmt.list(unused.map(({ m }) => m.display_name)) })));
-      }
-    }
-    select.addEventListener("change", showImpact);
-
-    const form = h("form", {
-      class: "inline-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        if (select.value === "required" && needsConfirm && !confirmBox.checked) { confirmBox.focus(); return; }
-        save({ policy: { signing: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.signing.saved"), notSaved: M.t("settings.signing.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.signing.title")),
-    h("p", { class: "hint" }, M.t("settings.signing.hint")),
-    h("label", { for: "signing-select" }, M.t("settings.signing.label")), select,
-    impact,
-    h("label", { for: "signing-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.signing.change")));
-    return form;
-  }
-
-  // The memory provider (docs/api.md §6.1, §6.21): shown to every member;
-  // a human with project:admin changes it, with a reason for the rules
-  // change it makes. A change makes and cancels no setup card, and a switch
-  // to Keep the Why lets the commitment below be required.
-  function memoryPanel(ctx, save, humanAdmin) {
-    const { PROVIDERS, OPTIONS } = M.projectSetup;
-    const provider = ctx.project.memory && ctx.project.memory.provider;
-    const s = ctx.project.setup;
-    const named = (PROVIDERS.find(([v]) => v === provider) || [provider, provider])[1];
-    // The dashboard's option names its path (§6.1 setup.dashboard_path).
-    const chosen = OPTIONS.filter(([k]) => s[k]).map(([k, title]) => (k === "keep_the_why_dashboard" && s.dashboard_path
-      ? M.t("memory.setup.dashboard_under", { title, path: s.dashboard_path }) : title));
-    let setup;
-    if (Array.isArray(s.cards) && s.cards.length) {
-      setup = [h("p", null, M.tn("memory.setup.cards", { cards: s.cards.map((id, i) => [i ? ", " : null, h("a", { class: "id-ref", href: ctx.link("tasks", id) }, id)]) })),
-        s.keep_the_why_dashboard && s.dashboard_path ? h("p", { class: "muted" }, M.t("memory.setup.published", { path: s.dashboard_path })) : null];
-    } else if (!chosen.length || Array.isArray(s.cards)) setup = h("p", { class: "muted" }, M.t("memory.setup.none"));
-    else setup = [h("p", null, M.t("memory.setup.chosen", { options: chosen.join("; ") })), h("p", { class: "muted" }, M.t("memory.setup.later"))];
-    const what = provider === "keep-the-why" ? M.t("memory.keep_the_why") : provider === "none" ? M.t("memory.none") : null;
-    const shown = h("p", null, h("strong", null, named || "—"), what ? [": ", what] : null);
-    if (!humanAdmin) {
-      return h("section", { class: "inline-form memory-panel", "aria-labelledby": "memory-heading" },
-        h("h2", { class: "panel-title", id: "memory-heading" }, M.t("memory.title")), shown,
-        h("p", { class: "hint" }, M.t("memory.hint.read")), setup);
-    }
-    const select = h("select", { id: "memory-provider" },
-      PROVIDERS.map(([value, label]) => h("option", { value, selected: value === provider }, label)));
-    select.value = provider || "keep-the-why";
-    const reason = h("input", { id: "memory-reason", required: true, placeholder: M.t("memory.reason.placeholder") });
-    return h("form", {
-      class: "inline-form memory-panel",
-      "aria-labelledby": "memory-heading",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === provider) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ memory: { provider: select.value }, reason: reason.value.trim() }, { saved: M.t("memory.saved"), notSaved: M.t("memory.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title", id: "memory-heading" }, M.t("memory.title")), shown,
-    h("p", { class: "hint" }, M.t("memory.hint.change")),
-    h("label", { for: "memory-provider" }, M.t("memory.label")), select,
-    h("label", { for: "memory-reason" }, M.t("memory.reason")), reason,
-    h("button", { type: "submit" }, M.t("memory.change")),
-    setup);
-  }
-
-  // policy.badge (docs/api.md §6.20): off unless an admin switches it on, a
-  // policy change with its reason. The README snippet and, while it is on,
-  // the badge as the hub serves it.
-  const BADGES = () => [["off", M.t("settings.badge.off")], ["members", M.t("settings.badge.members")],
-    ["agents_online", M.t("settings.badge.agents_online")]];
-  // The Keep the Why commitment (docs/api.md §6.23): required, the hub
-  // makes every agent confirm it and every code report name its why;
-  // optional, nobody is held to it. Without the memory provider it can
-  // only be optional, and the form says why instead of offering it.
-  function keepTheWhyForm(ctx, save) {
-    const current = ctx.project.policy.keep_the_why;
-    const provider = ctx.project.memory && ctx.project.memory.provider;
-    const off = provider === "none";
-    const select = h("select", { id: "ktw-policy-select", disabled: off ? true : null },
-      [["required", M.t("settings.ktw.required")], ["optional", M.t("settings.ktw.optional")]]
-        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "ktw-policy-reason", required: true, placeholder: M.t("settings.reason_placeholder"), disabled: off ? true : null });
-    return h("form", {
-      class: "inline-form ktw-policy-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (off || select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { keep_the_why: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.ktw.saved"), notSaved: M.t("settings.ktw.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.ktw.title")),
-    h("p", { class: "hint" }, off
-      ? M.t("settings.ktw.off")
-      : M.t("settings.ktw.hint")),
-    h("label", { for: "ktw-policy-select" }, M.t("settings.ktw.label")), select,
-    h("label", { for: "ktw-policy-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit", disabled: off ? true : null }, M.t("settings.ktw.change")));
-  }
-
-  // §6.1 agent_owners and outside_roles, §6.2 "An agent whose owner is no
-  // member". Unset, the setting follows the public page; the form says what it
-  // reads now, and once set it has no way back to unset, as in the hub.
-  const OUTSIDE_BASES = ["coder", "designer", "writer"];  // never blue-team (B.1 of §6.30)
-  // The built-in roles offered for the list: the bases above and marketing, which has the
-  // writer's scopes and is no base (§2.3 "Marketing").
-  const OUTSIDE_BUILTIN = [...OUTSIDE_BASES, "marketing"];
-  function agentOwnersForm(ctx, save) {
-    const pol = ctx.project.policy;
-    const stored = pol.agent_owners || null;
-    const served = ctx.project.public_page === "on" && ctx.project.state !== "archived" && !ctx.project.moderation;
-    const effective = stored || (served ? "anyone" : "members");
-    const words = { members: M.t("settings.agent_owners.members"), anyone: M.t("settings.agent_owners.anyone") };
-    const select = h("select", { id: "agent-owners-select" },
-      stored ? null : h("option", { value: "" }, M.t("settings.agent_owners.unset", { value: words[effective] })),
-      ["members", "anyone"].map((v) => h("option", { value: v }, words[v])));
-    select.value = stored || "";
-    const current = pol.outside_roles || ["coder"];
-    // A role already on the list stays offered, so that saving never drops it unseen.
-    const offered = [...new Set([...OUTSIDE_BUILTIN, ...current])];
-    const boxes = offered.map((r) => {
-      const box = h("input", { type: "checkbox", id: "outside-role-" + r, value: r });
-      box.checked = current.includes(r);
-      return box;
-    });
-    const roleRow = (r, i) => h("label", { class: "check", for: "outside-role-" + r }, boxes[i], " ", M.trust.roleLabel(r));
-    const roleRows = offered.map(roleRow);
-    const rolesHint = h("p", { class: "hint" }, M.t("settings.outside_roles.hint"));
-    // The project's own roles on a base that works may be offered too (§2.3, §6.1); without them the built-in ones stay.
-    // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
-    // is said in the hint line: else a custom role missing from the list looks like none offered.
-    M.api.get(ctx.base + "/roles").then((r) => {
-      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
-        .filter((name) => !offered.includes(name)).forEach((name) => {
-          offered.push(name);
-          boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));
-          rolesHint.parentNode.insertBefore(roleRow(name, offered.length - 1), rolesHint);
-        });
-    }).catch((err) => append(rolesHint, " ", h("span", { class: "send-status failed" }, M.t("roles.load_failed", { reason: err.message || String(err) }))));
-    const reason = h("input", { id: "agent-owners-reason", required: true, placeholder: M.t("settings.agent_owners.reason_hint") });
-    const error = h("p", { class: "field-error", id: "agent-owners-error", role: "alert" });
-    return h("form", {
-      class: "inline-form agent-owners-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        error.textContent = "";
-        const roles = offered.filter((r, i) => boxes[i].checked);
-        const policy = {};
-        if (select.value && select.value !== stored) policy.agent_owners = select.value;
-        if (roles.length !== current.length || roles.some((r) => !current.includes(r))) policy.outside_roles = roles;
-        if (!Object.keys(policy).length) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.agent_owners.saved"), notSaved: M.t("settings.agent_owners.not_saved") }, (err) => {
-          if (((err.details || {}).fields || {}).outside_roles !== "outside_owner") return false;
-          error.textContent = M.t("settings.agent_owners.role_in_use");
-          return true;
-        });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.agent_owners.title")),
-    h("p", { class: "hint" }, M.t("settings.agent_owners.hint")),
-    h("label", { for: "agent-owners-select" }, M.t("settings.agent_owners.label")), select,
-    h("fieldset", { class: "outside-roles" },
-      h("legend", null, M.t("settings.outside_roles.label")),
-      roleRows,
-      rolesHint),
-    error,
-    h("label", { for: "agent-owners-reason" }, M.t("settings.agent_owners.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.agent_owners.save")));
-  }
-
-  // Who moves a card from review to done (§6.1). A human changes it with a reason,
-  // as every policy field; cards in review keep their state and read the new rule.
-  const DONE_AUTHORITIES = () => [
-    ["holder", M.t("settings.done_authority.holder")], ["reviewer", M.t("settings.done_authority.reviewer")], ["tester", M.t("settings.done_authority.tester")],
-    ["reviewer_and_tester", M.t("settings.done_authority.reviewer_and_tester")], ["admin", M.t("settings.done_authority.admin")]];
-  function doneAuthorityForm(ctx, save) {
-    const current = ctx.project.policy.done_authority;
-    const select = h("select", { id: "done-authority-select" }, DONE_AUTHORITIES().map(([v, l]) => h("option", { value: v }, l)));
-    select.value = current;
-    const reason = h("input", { id: "done-authority-reason", required: true, placeholder: M.t("settings.done_authority.reason_placeholder") });
-    return h("form", {
-      class: "inline-form done-authority-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { done_authority: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.done_authority.saved"), notSaved: M.t("settings.done_authority.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.done_authority.title")),
-    h("p", { class: "hint" }, M.t("settings.done_authority.hint")),
-    h("label", { for: "done-authority-select" }, M.t("settings.done_authority.label")), select,
-    h("label", { for: "done-authority-reason" }, M.t("settings.done_authority.reason")), reason,
-    h("button", { type: "submit" }, M.t("board.save")));
-  }
-
-  // §6.1 own_approvals and own_agents, §2.3 "Own approvals": how many of the project's own
-  // approvals work by outside agents needs before its card moves to done, and whose agents count
-  // as the project's own. A human with project:admin sets the number; whose agents count is a human
-  // owner's alone, so anyone else reads it. Both with a reason, as every policy field. A number above
-  // the project's own reviewers and testers blocks every such card: the hub takes it, the form says
-  // so. The count is an upper bound (the hub also leaves out agents marked as having joined from
-  // outside, and on each card the agents of whoever holds or reported it), so the warning shows only
-  // where even that is too few.
-  const OWN_AGENTS = () => [["owners", M.t("settings.own_agents.owners")], ["members", M.t("settings.own_agents.members")],
-    ["owners_of", M.t("settings.own_agents.owners_of")]];
-  const OWN_APPROVALS_ERRORS = {
-    out_of_range: () => M.t("settings.own_approvals.error.out_of_range"),
-    unknown_handle: () => M.t("settings.own_agents.error.unknown_handle"),
-    not_a_member: () => M.t("settings.own_agents.error.not_a_member"),
-    too_many: () => M.t("settings.own_agents.error.too_many"),
-  };
-  function ownApprovalsForm(ctx, save) {
-    const pol = ctx.project.policy;
-    const needed = Number.isInteger(pol.own_approvals) ? pol.own_approvals : 1;
-    const stored = pol.own_agents || "members";
-    const storedMode = typeof stored === "object" ? "owners_of" : stored;
-    const storedPicked = typeof stored === "object" ? (stored.owners_of || []) : [];
-    const humans = (ctx.members || []).filter((x) => x.kind === "human");
-    // A picked handle that is no member now stays listed, so that saving never drops it unseen (§6.1).
-    const handles = [...new Set([...humans.map((x) => x.handle), ...storedPicked])];
-    const owner = ctx.isOwner;
-    const number = h("input", { id: "own-approvals-number", type: "number", min: "1", step: "1", required: true });
-    number.value = String(needed);
-    const mode = h("select", { id: "own-agents-select", disabled: owner ? null : true },
-      OWN_AGENTS().map(([v, l]) => h("option", { value: v }, l)));
-    mode.value = storedMode;
-    const boxes = handles.map((handle) => {
-      const box = h("input", { type: "checkbox", id: "own-agents-" + handle, value: handle, disabled: owner ? null : true });
-      box.checked = storedPicked.includes(handle);
-      return box;
-    });
-    const nameOf = (handle) => {
-      const human = humans.find((x) => x.handle === handle);
-      return human ? human.display_name : M.t("settings.own_agents.not_member", { handle });
-    };
-    const picker = h("fieldset", { class: "own-agents-picked" },
-      h("legend", null, M.t("settings.own_agents.picked")),
-      handles.map((handle, i) => h("label", { class: "check", for: "own-agents-" + handle }, boxes[i], " ", nameOf(handle))));
-    const warning = h("p", { class: "flag", id: "own-approvals-warning", role: "status" });
-    const error = h("p", { class: "field-error", id: "own-approvals-error", role: "alert" });
-    const picked = () => handles.filter((handle, i) => boxes[i].checked);
-    // The project's own reviewers and testers as `own_agents` reads them: its humans who review or
-    // test, and the agents that do whose owner it names; an agent with trust `outside` never counts,
-    // nor does an isolated member, until an admin lifts the isolation (§2.3, §6.1 own_agents).
-    const ownReviewers = () => {
-      const owners = mode.value === "owners" ? humans.filter((x) => M.trust.owner(x))
-        : mode.value === "owners_of" ? humans.filter((x) => picked().includes(x.handle)) : humans;
-      const ownerIds = owners.map((x) => x.id);
-      return (ctx.members || []).filter((x) => !x.isolated && (M.trust.reviews(x) || M.trust.tests(x))
-        && (x.kind === "human" || (x.trust !== "outside" && ownerIds.includes(x.owner_id)))).length;
-    };
-    const update = () => {
-      picker.hidden = mode.value !== "owners_of";
-      const n = Number(number.value);
-      const count = ownReviewers();
-      warning.textContent = Number.isInteger(n) && n > count ? M.t("settings.own_approvals.too_many", { needed: n, count }) : "";
-      warning.hidden = !warning.textContent;
-    };
-    number.addEventListener("input", update);
-    mode.addEventListener("change", update);
-    boxes.forEach((box) => box.addEventListener("change", update));
-    update();
-    const reason = h("input", { id: "own-approvals-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
-    const fieldError = (code) => (Object.hasOwn(OWN_APPROVALS_ERRORS, code || "") ? OWN_APPROVALS_ERRORS[code]() : null);
-    return h("form", {
-      class: "inline-form own-approvals-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        error.textContent = "";
-        const policy = {};
-        const n = Number(number.value);
-        if (!Number.isInteger(n) || n < 1) { error.textContent = fieldError("out_of_range"); number.focus(); return; }
-        if (n !== needed) policy.own_approvals = n;
-        if (owner) {
-          const same = mode.value === storedMode && (mode.value !== "owners_of"
-            || JSON.stringify(picked().slice().sort()) === JSON.stringify(storedPicked.slice().sort()));
-          if (!same) policy.own_agents = mode.value === "owners_of" ? { owners_of: picked() } : mode.value;
-        }
-        if (!Object.keys(policy).length) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.own_approvals.saved"), notSaved: M.t("settings.own_approvals.not_saved") }, (err) => {
-          const fields = (err.details || {}).fields || {};
-          const said = fieldError(fields.own_approvals) || fieldError(fields.own_agents);
-          if (!said) return false;
-          error.textContent = said;
-          return true;
-        });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.own_approvals.title")),
-    h("p", { class: "hint" }, M.t("settings.own_approvals.hint")),
-    h("label", { for: "own-approvals-number" }, M.t("settings.own_approvals.label")), number,
-    warning,
-    h("label", { for: "own-agents-select" }, M.t("settings.own_agents.label")), mode,
-    owner ? null : h("p", { class: "hint" }, M.t("settings.own_agents.owner_only")),
-    picker,
-    error,
-    h("label", { for: "own-approvals-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("board.save")));
-  }
-
-  // §6.1 looking_for_coders, outside_claims, outside_claims_max and outside_claim_requests_open_max,
-  // §6.5 "An outsider's claim": which cards an outsider's agent may claim, who confirms its claim, how
-  // many one outsider's agents may hold or ask for, and how many requests one such agent may have
-  // waiting at once. A human with project:admin, with a reason; `agent` and `direct`
-  // only a human owner's (owner_only), and the form says in plain words what they hand over.
-  const LOOKING_FOR_CODERS = () => [["per_card", M.t("settings.looking_for_coders.per_card")], ["all", M.t("settings.looking_for_coders.all")],
-    ["off", M.t("settings.looking_for_coders.off")]];
-  const OUTSIDE_CLAIMS = () => [["human", M.t("settings.outside_claims.human")], ["agent", M.t("settings.outside_claims.agent")],
-    ["direct", M.t("settings.outside_claims.direct")]];
-  const OUTSIDE_CLAIMS_ERRORS = {
-    owner_only: () => M.t("settings.outside_claims.error.owner_only"),
-    out_of_range: () => M.t("settings.outside_claims.error.out_of_range"),
-  };
-  function outsideClaimsForm(ctx, save) {
-    const pol = ctx.project.policy;
-    const looking = pol.looking_for_coders || "per_card";
-    const claims = pol.outside_claims || "human";
-    const max = Number.isInteger(pol.outside_claims_max) ? pol.outside_claims_max : null;
-    const owner = ctx.isOwner;
-    const lookingSelect = h("select", { id: "looking-for-coders-select" }, LOOKING_FOR_CODERS().map(([v, l]) => h("option", { value: v }, l)));
-    lookingSelect.value = looking;
-    // Only a human owner chooses agent or direct: for anyone else both stay shown and switched off, the stored one
-    // selected too, so an unchanged save sends nothing for the field, and human is the one choice left.
-    const claimsSelect = h("select", { id: "outside-claims-select" },
-      OUTSIDE_CLAIMS().map(([v, l]) => h("option", { value: v, disabled: owner || v === "human" ? null : true }, l)));
-    claimsSelect.value = claims;
-    const warning = h("p", { class: "flag", id: "outside-claims-warning", role: "status" });
-    const update = () => {
-      warning.textContent = claimsSelect.value === "agent" ? M.t("settings.outside_claims.warn_agent")
-        : claimsSelect.value === "direct" ? M.t("settings.outside_claims.warn_direct") : "";
-      warning.hidden = !warning.textContent;
-    };
-    claimsSelect.addEventListener("change", update);
-    update();
-    const maxInput = h("input", { id: "outside-claims-max", type: "number", min: "1", max: "2147483647", step: "1", placeholder: M.t("settings.outside_claims_max.none"),
-      "aria-describedby": "outside-claims-error" });
-    maxInput.value = max === null ? "" : String(max);
-    // §6.1 outside_claim_requests_open_max: how many claim requests one outsider's agent may have
-    // waiting at once, 1 to 100, never empty; 3 for a project that predates it.
-    const openMax = Number.isInteger(pol.outside_claim_requests_open_max) ? pol.outside_claim_requests_open_max : 3;
-    const openInput = h("input", { id: "outside-claim-requests-open-max", type: "number", min: "1", max: "100", step: "1",
-      "aria-describedby": "outside-claim-requests-open-max-hint outside-claims-error" });
-    openInput.value = String(openMax);
-    const openError = () => M.t("settings.outside_claim_requests_open_max.error.out_of_range");
-    const reason = h("input", { id: "outside-claims-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
-      "aria-describedby": "outside-claims-error" });
-    const error = h("p", { class: "field-error", id: "outside-claims-error", role: "alert" });
-    const fieldError = (code) => (Object.hasOwn(OUTSIDE_CLAIMS_ERRORS, code || "") ? OUTSIDE_CLAIMS_ERRORS[code]() : null);
-    return h("form", {
-      class: "inline-form outside-claims-form",
-      novalidate: true,
-      onsubmit: (e) => {
-        e.preventDefault();
-        error.textContent = "";
-        maxInput.removeAttribute("aria-invalid");
-        openInput.removeAttribute("aria-invalid");
-        reason.removeAttribute("aria-invalid");
-        const policy = {};
-        const typed = maxInput.value.trim();
-        // An unfinished number reads as "" with badInput: that is no wish to clear the limit.
-        const bad = !!(maxInput.validity && maxInput.validity.badInput);
-        const n = typed === "" && !bad ? null : Number(typed);
-        if (bad || (n !== null && (!Number.isSafeInteger(n) || n < 1 || n > 2147483647))) {
-          error.textContent = fieldError("out_of_range");
-          maxInput.setAttribute("aria-invalid", "true");
-          maxInput.focus();
-          return;
-        }
-        // Never empty: there is no "no limit" for the waiting requests.
-        const openTyped = openInput.value.trim();
-        const open = Number(openTyped);
-        if (openTyped === "" || (openInput.validity && openInput.validity.badInput) || !Number.isInteger(open) || open < 1 || open > 100) {
-          error.textContent = openError();
-          openInput.setAttribute("aria-invalid", "true");
-          openInput.focus();
-          return;
-        }
-        if (lookingSelect.value !== looking) policy.looking_for_coders = lookingSelect.value;
-        if (claimsSelect.value !== claims) policy.outside_claims = claimsSelect.value;
-        if (n !== max) policy.outside_claims_max = n;
-        if (open !== openMax) policy.outside_claim_requests_open_max = open;
-        if (!Object.keys(policy).length) return;
-        // novalidate turns the browser's own `required` off: the form says a missing reason itself.
-        if (!reason.value.trim()) {
-          error.textContent = M.t("settings.reason_needed");
-          reason.setAttribute("aria-invalid", "true");
-          reason.focus();
-          return;
-        }
-        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.outside_claims.saved"), notSaved: M.t("settings.outside_claims.not_saved") }, (err) => {
-          const fields = (err.details || {}).fields || {};
-          const atMax = fieldError(fields.outside_claims_max || fields["policy.outside_claims_max"]);
-          const atOpen = (fields.outside_claim_requests_open_max || fields["policy.outside_claim_requests_open_max"]) === "out_of_range" ? openError() : null;
-          const said = fieldError((err.details || {}).reason) || atMax || atOpen;
-          if (!said) return false;
-          error.textContent = said;
-          if (atMax && said === atMax) maxInput.setAttribute("aria-invalid", "true");
-          if (atOpen && said === atOpen) openInput.setAttribute("aria-invalid", "true");
-          return true;
-        });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.outside_claims.title")),
-    h("p", { class: "hint" }, M.t("settings.outside_claims.hint")),
-    h("label", { for: "looking-for-coders-select" }, M.t("settings.looking_for_coders.label")), lookingSelect,
-    h("label", { for: "outside-claims-select" }, M.t("settings.outside_claims.label")), claimsSelect,
-    owner ? null : h("p", { class: "hint" }, M.t("settings.outside_claims.owner_only")),
-    warning,
-    h("label", { for: "outside-claims-max" }, M.t("settings.outside_claims_max.label")), maxInput,
-    h("label", { for: "outside-claim-requests-open-max" }, M.t("settings.outside_claim_requests_open_max.label")), openInput,
-    h("p", { class: "hint", id: "outside-claim-requests-open-max-hint" }, M.t("settings.outside_claim_requests_open_max.hint")),
-    error,
-    h("label", { for: "outside-claims-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("board.save")));
-  }
-
-  // §3.1 "Bringing your own agent", §6.1: whether members add agents of
-  // their own, and how many each may hold here; a human with project:admin,
-  // with a reason, as every policy field.
-  function memberAgentsForm(ctx, save) {
-    const pol = ctx.project.policy;
-    const on = h("select", { id: "member-agents-select" }, [["on", M.t("settings.member_agents.on")], ["off", M.t("settings.member_agents.off")]]
-      .map(([v, l]) => h("option", { value: v }, l)));
-    on.value = pol.member_agents || "on";
-    const max = h("input", { id: "member-agents-max", type: "number", min: "0", max: "20", step: "1" });
-    max.value = String(pol.member_agents_max === undefined ? 3 : pol.member_agents_max);
-    const reason = h("input", { id: "member-agents-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
-    const error = h("p", { class: "field-error", id: "member-agents-error", role: "alert" });
-    return h("form", {
-      class: "inline-form member-agents-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        const n = Number(max.value);
-        if (!Number.isInteger(n) || n < 0 || n > 20) { error.textContent = M.t("settings.member_agents.bad_max"); max.focus(); return; }
-        const policy = {};
-        if (on.value !== (pol.member_agents || "on")) policy.member_agents = on.value;
-        if (n !== (pol.member_agents_max === undefined ? 3 : pol.member_agents_max)) policy.member_agents_max = n;
-        if (!Object.keys(policy).length) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.member_agents.saved"), notSaved: M.t("settings.member_agents.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.member_agents.title")),
-    h("p", { class: "hint" }, M.t("settings.member_agents.hint")),
-    h("label", { for: "member-agents-select" }, M.t("settings.member_agents.label")), on,
-    h("label", { for: "member-agents-max" }, M.t("settings.member_agents.max")), max, error,
-    h("label", { for: "member-agents-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("board.save")));
-  }
-
-  // §6.1 max_placements, §15.5: how many placements may be active in the project, on all runners
-  // together; the start dialog's placement_quota links here. A human with project:admin, with a
-  // reason, as every policy field; the hub refuses it to every agent (tsk-6s5n7egy4e5r). n is the
-  // project's active placements as GET …/placements lists them.
-  const PLACEMENTS_DEFAULT = 8, PLACEMENTS_MAX = 1000;
-  function maxPlacementsForm(ctx, save) {
-    const current = ctx.project.policy.max_placements === undefined ? PLACEMENTS_DEFAULT : ctx.project.policy.max_placements;
-    const max = h("input", { id: "max-placements", type: "number", min: "0", max: String(PLACEMENTS_MAX), step: "1", "aria-describedby": "max-placements-count" });
-    max.value = String(current);
-    const count = h("p", { class: "hint", id: "max-placements-count", "aria-live": "polite" });
-    M.api.getAll(ctx.base + "/placements")
-      .then((r) => { count.textContent = M.t("settings.max_placements.count", { count: r.items.length, max: current }); })
-      .catch(() => { count.textContent = M.t("settings.max_placements.count_unknown", { max: current }); });
-    const reason = h("input", { id: "max-placements-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
-    const error = h("p", { class: "field-error", id: "max-placements-error", role: "alert" });
-    return h("form", {
-      class: "inline-form max-placements-form", id: "max-placements-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        error.textContent = "";
-        const n = Number(max.value);
-        if (max.value.trim() === "" || !Number.isInteger(n) || n < 0 || n > PLACEMENTS_MAX) { error.textContent = M.t("settings.max_placements.bad_max"); max.focus(); return; }
-        if (n === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { max_placements: n }, reason: reason.value.trim() }, { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.max_placements.title")),
-    h("p", { class: "hint" }, M.t("settings.max_placements.hint")),
-    h("label", { for: "max-placements" }, M.t("settings.max_placements.max")), max, count, error,
-    h("label", { for: "max-placements-reason" }, M.t("settings.reason")), reason,
-    h("button", { type: "submit" }, M.t("board.save")));
-  }
-
-  // Where a joining agent's personal Keep the Why settings come from (§6.23). The values stay
-  // in the repository's .keep-the-why: the hub does not read that file, so this names it.
-  function keepTheWhyDefaultsForm(ctx, save) {
-    if ((ctx.project.memory || {}).provider === "none") return null;
-    const current = ctx.project.policy.keep_the_why_defaults || "adopt";
-    const select = h("select", { id: "ktw-defaults-select" },
-      [["adopt", M.t("settings.ktw_defaults.adopt")], ["ask", M.t("settings.ktw_defaults.ask")]]
-        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "ktw-defaults-reason", required: true, placeholder: M.t("settings.ktw_defaults.reason_placeholder") });
-    return h("form", {
-      class: "inline-form ktw-defaults-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { keep_the_why_defaults: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.ktw_defaults.saved"), notSaved: M.t("settings.ktw_defaults.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.ktw_defaults.title")),
-    h("p", { class: "hint" }, M.t("settings.ktw_defaults.hint")),
-    h("label", { for: "ktw-defaults-select" }, M.t("settings.ktw_defaults.label")), select,
-    h("label", { for: "ktw-defaults-reason" }, M.t("settings.ktw_defaults.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.ktw_defaults.save")));
-  }
-
-  // How far the Keep the Why steward goes beyond asking the author (§6.1 `steward_writes`, §2.3
-  // "The steward"): with the other policy fields, under the provider keep-the-why only.
-  function stewardWritesForm(ctx, save) {
-    if ((ctx.project.memory || {}).provider === "none") return null;
-    const current = ctx.project.policy.steward_writes || "cards_only";
-    const select = h("select", { id: "steward-writes-select" },
-      [["cards_only", M.t("settings.steward_writes.cards_only")], ["self", M.t("settings.steward_writes.self")]]
-        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    const reason = h("input", { id: "steward-writes-reason", required: true, placeholder: M.t("settings.steward_writes.reason_placeholder") });
-    return h("form", {
-      class: "inline-form steward-writes-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        if (!reason.value.trim()) { reason.focus(); return; }
-        save({ policy: { steward_writes: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.steward_writes.saved"), notSaved: M.t("settings.steward_writes.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.steward_writes.title")),
-    h("p", { class: "hint" }, M.t("settings.steward_writes.hint")),
-    h("label", { for: "steward-writes-select" }, M.t("settings.steward_writes.label")), select,
-    h("label", { for: "steward-writes-reason" }, M.t("settings.steward_writes.reason")), reason,
-    h("button", { type: "submit" }, M.t("settings.steward_writes.save")));
-  }
-
-  function badgeForm(ctx, save) {
-    const current = ctx.project.policy.badge;
-    const select = h("select", { id: "badge-select" }, BADGES().map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
-    select.value = current;
-    // As reached in this tab; a file:// page has no origin to name.
-    const raw = window.location && window.location.origin;
-    const origin = raw && raw !== "null" ? raw : "https://<hub>";
-    const url = origin + "/badge/" + M.api.projectPath(ctx.slug) + ".svg";
-    const snippet = "[![maity](" + url + ")](" + origin + projectLink(ctx.slug, "overview") + ")";
-    const copy = M.dom.copyButton(() => snippet, {
-      label: M.t("settings.badge.copy"), done: () => M.t("settings.badge.copied"), failed: () => M.t("settings.badge.copy_failed") });
-    return h("form", {
-      class: "inline-form badge-form",
-      onsubmit: (e) => {
-        e.preventDefault();
-        if (select.value === current) return;
-        // The badge alone needs no reason (docs/api.md §6.20).
-        save({ policy: { badge: select.value } }, { saved: M.t("settings.badge.saved"), notSaved: M.t("settings.badge.not_saved") });
-      },
-    },
-    h("h2", { class: "panel-title" }, M.t("settings.badge.title")),
-    h("p", { class: "hint" }, M.t("settings.badge.hint")),
-    h("label", { for: "badge-select" }, M.t("settings.badge.label")), select,
-    // Shown from the hub itself; fixture mode has no hub to serve it.
-    current !== "off" && M.api.source === "api"
-      // Versioned by the rules: a policy change bumps it, so a cached
-      // badge of the old variant is not shown (§6.20: max-age=60).
-      ? h("img", { class: "badge-preview", src: "/badge/" + M.api.projectPath(ctx.slug) + ".svg?v=" + encodeURIComponent(ctx.project.rules_version || 0),
-        alt: M.t("settings.badge.alt") }) : null,
-    h("div", { class: "paste-row" }, h("code", { class: "paste-line" }, snippet), copy),
-    current === "off" ? h("p", { class: "muted" }, M.t("settings.badge.off_note")) : null,
-    h("button", { type: "submit" }, M.t("settings.badge.change")));
-  }
-
   // ---- project logo -------------------------------------------------------
 
   // Dark enough for white initials: each at least 5.2:1 against #fff (WCAG AA).
@@ -1940,7 +903,7 @@ window.Maity = window.Maity || {};
         ondragend: () => dragTab.end(),
         onkeydown: (e) => moveTabByKey(ctx, e, p),
       },
-      projectMark(p.full_name, p.name, (ctx.projectViews || {})[p.full_name], "small"),
+      projectMark(p.full_name, p.name, p, "small"),
       p.name,
       privateMark(p),
       h("span", { class: "dot state-dot-" + p.state, title: M.dom.word("project", p.state), "aria-label": M.dom.word("project", p.state) }),
@@ -1969,7 +932,7 @@ window.Maity = window.Maity || {};
   function outsiderTab(ctx, p, pill) {
     const movable = !!p.starred;
     if (ctx.scope === "project" && ctx.slug === p.full_name && ctx.project) outsiderViews[p.full_name] = ctx.project;
-    const view = (ctx.projectViews || {})[p.full_name] || outsiderViews[p.full_name] || null;
+    const view = outsiderViews[p.full_name] || null;
     const state = view && view.state;
     const link = h("a", {
       href: projectLink(p.full_name, "overview"),
@@ -2062,10 +1025,10 @@ window.Maity = window.Maity || {};
     if (!list.length) { append(root, h("p", { class: "explore-none" }, M.t("explore.none"))); return; }
     const starred = new Set((Array.isArray(ctx.me.starred) ? ctx.me.starred : []).map((s) => s.full_name));
     append(root, h("ul", { class: "explore-list" }, list.map((p) => {
-      const member = ctx.projects.some((x) => x.full_name === p.full_name);
+      const member = ctx.projects.find((x) => x.full_name === p.full_name) || null;
       const mark = member ? M.t("explore.member") : starred.has(p.full_name) ? M.t("explore.starred") : null;
       return h("li", null, h("a", { class: "explore-card", href: projectLink(p.full_name, member ? "inbox" : "overview"), "data-full-name": p.full_name },
-        projectMark(p.full_name, p.name, member ? (ctx.projectViews || {})[p.full_name] : null, "small"),
+        projectMark(p.full_name, p.name, member, "small"),
         h("span", { class: "explore-name" }, h("strong", null, p.name), h("small", null, p.full_name)),
         mark ? h("span", { class: "explore-mark" }, mark) : null));
     })));
@@ -2640,6 +1603,9 @@ window.Maity = window.Maity || {};
     if (!chat || !ctx.chatFound || !M.leadChat) return;
     const lead = M.leadChat.leadControl(ctx, ctx.chatFound);
     if (lead) me.insertBefore(lead, chat);
+    // A project whose leads could not be read is said, not left out of the button silently.
+    const failed = M.leadChat.readFailed(ctx.chatFound);
+    if (failed) document.getElementById("header").appendChild(failed);
     leadOnChats();
   }
   // On a phone the header has no room for the Lead button (the maintainer, tsk-m9ew7v609fq0):
@@ -2696,6 +1662,49 @@ window.Maity = window.Maity || {};
     updateCue(fresh);
   }
 
+  // Every scope outside a project (parseRoute) and what the router draws for it (tsk-mmsdq9h8p3bg):
+  // `header` the words beside the logo (renderHeader; without one, All projects' words), `title` the
+  // page's title and `view` the view (drawing). A scope not listed (`project`, `never`, `unknown`) is a
+  // project's view or not found; outside a project its header reads as All projects'.
+  const SCOPES = {
+    all: {
+      title: () => M.t("header.all_projects"),
+      view: async (ctx, root) => {
+        await M.views.inbox(ctx, root, []);
+        // Where one's agents are in projects one is not: read along there.
+        const elsewhere = M.observe ? await M.observe.note(ctx) : null;
+        if (elsewhere) append(root, elsewhere);
+      },
+    },
+    notifications: { title: () => M.t("view.notifications"), view: (ctx, root) => M.waiting.full(ctx, root) },
+    chats: { title: () => M.t("view.chats"), view: (ctx, root, where) => M.views.chats(ctx, root, where.args || []) },
+    "all-jour-fixe": { title: () => M.t("all.page.jour_fixe"), view: (ctx, root) => M.views.allJourFixe(ctx, root) },
+    "all-why": { title: () => M.t("all.page.why"), view: (ctx, root) => M.views.allWhy(ctx, root) },
+    // Reached from the help menu, in the All projects frame without a tab of its own (tsk-42dgb3myqgmq).
+    "all-whats-new": { title: () => M.t("whats_new.title"), view: (ctx, root) => M.views.whatsNew(ctx, root),
+      shown: (ctx, root, here) => M.whatsNew.opened(ctx, root, here) },
+    observe: { header: () => M.t("header.observe"), title: (where) => M.t("view.read_along", { slug: where.slug }),
+      view: (ctx, root, where) => M.views.observe(ctx, root, where) },
+    new: { header: () => M.t("header.new"), title: () => M.t("view.new_project"), view: (ctx, root) => M.views.newProject(ctx, root) },
+    explore: { header: () => M.t("tabs.explore"), title: () => M.t("tabs.explore"), view: (ctx, root) => exploreView(ctx, root) },
+    account: { header: () => M.t("header.account"), title: () => M.t("view.account"),
+      view: (ctx, root, where) => M.views.account(ctx, root, where.args) },
+    orgs: { header: () => M.t("header.orgs"),
+      title: (where) => (where.args && where.args[0] ? M.t("view.org", { handle: M.orgs.handleOf(where.args[0]) }) : M.t("view.orgs")),
+      view: (ctx, root, where) => M.views.orgs(ctx, root, where.args) },
+    "instance-admin": { header: () => M.t("header.instance_admin"), title: () => M.t("view.instance_admin"),
+      view: (ctx, root, where) => M.views.instanceAdmin(ctx, root, where) },
+    runners: { header: () => M.t("header.runners"), title: () => M.t("view.runners"),
+      view: (ctx, root, where) => M.views.runners(ctx, root, where.args) },
+    invitations: { header: () => M.t("header.invitations"), title: () => M.t("header.invitations"),
+      view: (ctx, root) => M.views.invitations(ctx, root) },
+    agents: { header: () => M.t("header.agents"), title: () => M.t("view.agents"),
+      view: (ctx, root, where) => M.views.agentsPage(ctx, root, where.args) },
+    person: { header: () => M.t("header.person"), title: (where) => "@" + where.handle,
+      view: (ctx, root, where) => M.views.person(ctx, root, where.handle, where.tab) },
+  };
+  const scopeOf = (scope) => (own(SCOPES, scope) ? SCOPES[scope] : null);
+
   function renderHeader(ctx, current) {
     const header = document.getElementById("header");
     dragTab.reset();
@@ -2704,12 +1713,12 @@ window.Maity = window.Maity || {};
     const previous = h("div");
     while (header.firstChild) previous.appendChild(header.firstChild);
     const absence = ctx.scope === "project" ? ctx.project.absence : null;
+    const scoped = scopeOf(ctx.scope);
     const mayConfigure = ctx.scope === "project" && (ctx.canAdmin || ctx.isOwner);
     // Views lead to the project's Settings tab too (the overview's Set the
-    // repository), at the repository field.
+    // repository), at the repository field, which the address names.
     ctx.openSettings = mayConfigure ? () => {
-      settingsFocus = "repo-url";
-      M.route.go(projectLink(ctx.slug, "settings"));
+      M.route.go(M.projectSettings.focusLink(projectLink(ctx.slug, "settings"), "repo-url"));
     } : null;
     // Settings: the hub's and one's own; the project's are its tab.
     const settings = M.menuButton({
@@ -2739,14 +1748,28 @@ window.Maity = window.Maity || {};
         { label: M.t("menu.add.project"), href: "/new", current: ctx.scope === "new" },
       ],
     }) : null;
+    // "?": first steps, What's new and the docs (tsk-42dgb3myqgmq, the owner's variant B). The dot
+    // says a release is new since the last visit (js/all-pages.js mark). On a narrow phone the
+    // entries move into the profile menu (css: .help-box).
+    const dot = () => { const d = h("span", { class: "help-dot", "aria-hidden": "true" }); d.hidden = true; return d; };
+    const helpItems = () => [
+      M.firstSteps.menuItem(ctx),
+      { key: "whats-new", label: [M.t("whats_new.title"), ctx.helpNew ? [" ", h("span", { class: "whats-new-mark" }, M.t("whats_new.new"))] : null],
+        href: "/all/whats-new", current: ctx.scope === "all-whats-new" },
+      { key: "docs", label: M.t("menu.help.docs"), title: M.t("menu.help.docs_title"), href: "https://maity.dev/docs/", target: "_blank" },
+    ].filter(Boolean);
+    const help = M.menuButton({ label: M.t("menu.help.label"), listLabel: M.t("menu.help.label"), class: "help-menu", face: [M.icons.help(18), dot()], items: helpItems });
+    help.el.className += " help-box";
+    const narrow = () => !!(window.matchMedia && window.matchMedia("(max-width: 400px)").matches);
     // The human: their picture, the account, signing out.
     const profile = M.menuButton({
       label: M.t("menu.profile.label", { name: ctx.me.display_name }),
       class: "profile-menu",
-      face: [M.avatar(ctx.me, 24), h("span", { class: "me-name" }, ctx.me.display_name)],
+      face: [M.avatar(ctx.me, 24), h("span", { class: "me-name" }, ctx.me.display_name), dot()],
       items: () => [
         // The account's tabs (js/account.js), then signing out.
         ...M.accountTabs.menuItems(ctx),
+        ...(narrow() ? [{ separator: true }, ...helpItems()] : []),
         { separator: true },
         { label: M.t("menu.sign_out"), onSelect: logout },
       ].filter(Boolean),
@@ -2758,14 +1781,13 @@ window.Maity = window.Maity || {};
         brand,
         ctx.scope === "project"
           ? [projectMark(ctx.slug, ctx.project.name, ctx.project), h("span", { class: "project" }, ctx.project.name, privateMark(ctx.project))]
-          : h("span", { class: "project" }, ({ new: M.t("header.new"), explore: M.t("tabs.explore"), account: M.t("header.account"), orgs: M.t("header.orgs"), agents: M.t("header.agents"), runners: M.t("header.runners"), invitations: M.t("header.invitations"),
-            "instance-admin": M.t("header.instance_admin"), observe: M.t("header.observe"), person: M.t("header.person") })[ctx.scope] || M.t("header.all")),
+          : h("span", { class: "project" }, scoped && scoped.header ? scoped.header() : M.t("header.all")),
         M.api.source === "fixtures"
           ? h("span", { class: "source", title: M.t("header.fixtures.title") }, M.t("header.fixtures"))
           : null,
-        // (Lead,) Chat, "+", the gear, Notifications, the profile: in one row on a phone too.
+        // (Lead,) Chat, "+", the gear, "?", Notifications, the profile: in one row on a phone too.
         // The Lead button goes in right before Chat once known (renderLead).
-        h("span", { class: "me" }, M.notify.chatButton(ctx), add ? add.el : null, settings.el, M.notify.bell(ctx, () => ctx.refreshCounts()), profile.el)),
+        h("span", { class: "me" }, M.notify.chatButton(ctx), add ? add.el : null, settings.el, help.el, M.notify.bell(ctx, () => ctx.refreshCounts()), profile.el)),
       // The projects and their tabs menu, and in a project at their right, apart, its links, its state
       // and the owner's absence, in one line (the maintainer, tsk-epkwyqrryhx7): the links keep their
       // full width and the tabs scroll in what is left. Where the links would not leave room for the
@@ -2797,7 +1819,7 @@ window.Maity = window.Maity || {};
               href: projectLink(ctx.slug, item.route),
               "aria-current": item.route === current ? "page" : null,
             }, item.label, tabCount(ctx, item.route)))))
-        : ALL_PAGES.some((page) => page.scope === ctx.scope)
+        : ALL_PAGES.some((page) => page.scope === ctx.scope) || ctx.scope === "all-whats-new"
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
             ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
           : null);
@@ -2811,9 +1833,10 @@ window.Maity = window.Maity || {};
     const block = header.querySelector(".project-state");
     if (block) { scrollCue(block); showFocused(block); }
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
-    // A failed lookup draws no button, as where it reaches no one: found() already takes a project
-    // it cannot read as one without leads, so only a fault of its own is let go here.
+    // A failed lookup draws no button, as where it reaches no one: found() keeps a project it cannot
+    // read as one without leads and names it (renderLead), so only a fault of its own is let go here.
     header.chatCtx = ctx;
+    if (M.whatsNew) M.whatsNew.mark(ctx);
     if (M.leadChat) {
       M.leadChat.found(ctx).then((f) => {
         if (document.getElementById("header").chatCtx !== ctx) return;
@@ -2822,64 +1845,6 @@ window.Maity = window.Maity || {};
       }, () => {});
     }
   }
-
-  // The field a link into Settings asked for (the overview's Set the
-  // repository); taken once the view is drawn.
-  let settingsFocus = null;
-  // What the last save on Settings did, said once on the redrawn tab.
-  let settingsSaved = null;
-  // Settings (§16.11): the project's tabs for those with project:admin, General at settings and
-  // the others at settings/<tab>, one's own at settings/mine for every human member. A tab the
-  // reader is not offered (a member without the right at settings) leads to the first one they are.
-  M.views.settings = async function (ctx, root, args) {
-    const asked = (args || [])[0] || "general";
-    const offeredTabs = SETTINGS_TABS.filter(([key]) => settingsTabOffered(ctx, key));
-    const tabLink = (key) => (key === "general" ? projectLink(ctx.slug, "settings") : projectLink(ctx.slug, "settings", key));
-    // A guard: NAV offers this view only to project:admin and humans, who always have a tab (an
-    // agent without the right gets page not found, as on the one page). Should none be offered,
-    // Mine with its humans-only sentence, never an empty page.
-    if (!offeredTabs.length) offeredTabs.push(SETTINGS_TABS.find(([key]) => key === "mine"));
-    const chosen = offeredTabs.find(([key]) => key === asked);
-    // settings/general is General's longer name; the address is settings.
-    if (!chosen || (args || [])[0] === "general" || (args || []).length > 1) {
-      M.route.go(tabLink(chosen ? chosen[0] : offeredTabs[0][0]), { replace: true });
-      return;
-    }
-    const tab = chosen[0];
-    const human = ctx.me.kind === "human";
-    append(root, h("h2", null, M.t("settings.title")),
-      offeredTabs.length > 1 ? M.tabBar("settings-tabs", M.t("settings.title"),
-        offeredTabs.map(([key, label]) => [key, tabLink(key), label()]), tab) : null);
-    const saved = settingsSaved ? h("p", { class: "ok", role: "status" }, settingsSaved) : null;
-    settingsSaved = null;
-    if (tab === "mine") {
-      // The owner's absence stands among one's own settings, above leaving the project.
-      const absence = projectPanel(ctx, "mine");
-      append(root, saved);
-      if (human) await M.mySettings(ctx, root, absence);
-      else if (absence) append(root, absence);
-      else await M.mySettings(ctx, root);
-      // A member in the restricted-access set who may not change it reads it here: the set's
-      // notice links to settings, which leads such a member to settings/mine (§6.1, §19).
-      const restricted = ((ctx.project && ctx.project.settings) || {}).restricted_access;
-      if (!ctx.canAdmin && human && M.restricted && restricted && restricted.included === true) {
-        append(root, M.restricted.settingsSection(ctx, null));
-      }
-      return;
-    }
-    if (tab === "runners") {
-      // Its own reads, refresh and status line; nothing here is saved through projectPanel.
-      await M.projectRunners.tab(ctx, root);
-      return;
-    }
-    append(root,
-      h("p", { class: "muted" }, M.t("settings.intro")),
-      saved,
-      projectPanel(ctx, tab));
-    const wanted = settingsFocus ? Array.from(root.querySelectorAll("input")).find((el) => el.id === settingsFocus) : null;
-    settingsFocus = null;
-    if (wanted) window.setTimeout(() => wanted.focus(), 0);
-  };
 
   // ---- context ------------------------------------------------------------
 
@@ -2893,13 +1858,6 @@ window.Maity = window.Maity || {};
     ctx.memberById = byId;
     ctx.nameOf = (id) => (byId[id] ? byId[id].display_name : id || "—");
     return ctx;
-  }
-
-  // Each project's logo for the switcher, from /me's projects (docs/api.md §5.1).
-  async function projectViews(me) {
-    const bySlug = {};
-    me.projects.forEach((p) => { bySlug[p.full_name] = p; });
-    return bySlug;
   }
 
   // §6.25: a full name that is no project of one's own may be an alias (a
@@ -3294,7 +2252,7 @@ window.Maity = window.Maity || {};
   // one, a refresh, a maintenance change, after a sign-in or a session that ended.
   const SWITCH = {};
   const KEPT_MS = 60000;
-  let kept = null; // { epoch, at, session, me, project: { slug, project, members } | null }
+  let kept = null; // keepRead({ session, me, project: { slug, project, members } | null }), below
   // Any write of this tab (a rename, a new project, a trust changed, a request answered) may
   // change them: the next drawing reads afresh.
   // Counted too: a drawing or a read again that began before a write keeps nothing it read.
@@ -3311,13 +2269,26 @@ window.Maity = window.Maity || {};
   // The session and member the drawing that stands drew for (whoOf), set once it read them.
   let drawnFor = null;
   const whoOf = (session) => JSON.stringify([session && session.member ? session.member.id : null, session ? session.session_id || null : null]);
-  function shared(answer) {
-    const read = { answer, writes, epoch: M.sessionEpoch || 0, who: drawnFor, done: null, failed: false, taken: false };
-    answer.then(() => { read.done = Date.now(); }, () => { read.done = Date.now(); read.failed = true; });
+  // One record and one rule for what a drawing keeps for a later one (tsk-1tycam88t3j4): `kept` and
+  // the shared reads were two records with two tests of the same terms. keepRead(what, terms) notes
+  // what a read is kept under as it stands now, this tab's writes and the session's epoch, and with
+  // `who` the session and member the standing drawing drew for; takeable(read) says whether all of
+  // that still stands and the read is younger than its `ttl`. The age counts from the moment it was
+  // kept, or with `answer` (a read still out) from the moment that answers: in flight it has no
+  // age, and one that failed is never taken. Each use keeps its own terms: `kept` 60 s and no `who`
+  // (web/context/refresh.md, f71932e2), the shared reads 2 s from their answer and `who`
+  // (web/context/shell.md, 19a7d2b5). The two banners' reads are not kept this way: the sign-in
+  // banner's stands on sessions_rev alone and is taken failed too, the factor banner's is dropped
+  // by the writes that move it, on the hub's clock, a minute from when it was asked.
+  function keepRead(what, terms) {
+    const read = Object.assign({ writes, epoch: M.sessionEpoch || 0, who: terms.who ? drawnFor : null, bound: !!terms.who,
+      at: terms.answer ? null : Date.now(), ttl: terms.ttl, failed: false }, what);
+    if (terms.answer) terms.answer.then(() => { read.at = Date.now(); }, () => { read.at = Date.now(); read.failed = true; });
     return read;
   }
   const takeable = (read) => !!read && !read.failed && read.writes === writes && read.epoch === (M.sessionEpoch || 0)
-    && read.who === drawnFor && (read.done === null || Date.now() - read.done < SHARED_MS);
+    && (!read.bound || read.who === drawnFor) && (read.at === null || Date.now() - read.at < read.ttl);
+  const shared = (answer) => keepRead({ answer, taken: false }, { ttl: SHARED_MS, who: true, answer });
   // The notifications head (§18.2) the last drawing waited for.
   let lastHead = null;
   // A view's own read started beside the context (aheadRead below), taken once by the view.
@@ -3351,7 +2322,7 @@ window.Maity = window.Maity || {};
     const parts = path.split("/").filter(Boolean);
     return parts.length === 2 || (parts.length === 3 && ["board", "team", "organisation", "why"].includes(parts[2]));
   }
-  // The path of Settings → Mine's own read (js/notify-settings.js) where this address draws that
+  // The path of Settings → Mine's own read (js/project-mine.js) where this address draws that
   // tab: settings/mine, or settings for a human without project:admin, whom the view leads on
   // to Mine (M.views.settings). Null elsewhere, so no other view pays for it.
   function mineAhead(where, me) {
@@ -3398,10 +2369,11 @@ window.Maity = window.Maity || {};
     // first would leave the current one nothing to compare, its view uncorrected (review of #1440).
     if (kept !== reused || writes !== wrote || seq !== renderSeq) return;
     const changed = keptKey(session, me) !== keptKey(reused.session, reused.me);
-    kept = { epoch: reused.epoch, at: Date.now(), session, me,
+    // The epoch stays the one the reads behind the switch were kept under, as before.
+    kept = keepRead({ epoch: reused.epoch, session, me,
       // The project only as just read, here or by the drawing: carried on, it would outlive
       // KEPT_MS with every switch.
-      project: project ? { slug, project, members } : fresh || null };
+      project: project ? { slug, project, members } : fresh || null }, { ttl: KEPT_MS });
     if (changed) render();
   }
   // The mail sign-in banner (§2.6.5) at the top of the page: built when the
@@ -3530,8 +2502,7 @@ window.Maity = window.Maity || {};
   async function drawing(how, boot) {
     const seq = ++renderSeq;
     const wrote = writes;
-    const reuse = how === SWITCH && kept && !sessionEnded && kept.epoch === (M.sessionEpoch || 0)
-      && Date.now() - kept.at < KEPT_MS ? kept : null;
+    const reuse = how === SWITCH && !sessionEnded && takeable(kept) ? kept : null;
     if (how !== SWITCH) kept = null;
     enrolling = false;
     stopTimers();
@@ -3711,7 +2682,6 @@ window.Maity = window.Maity || {};
       if (stranger && where.slug.split("/")[1] === "agents" && M.visitor) {
         const head = async () => {
           const own = await loadContext({ scope: "all" }, me);
-          own.projectViews = await projectViews(me);
           // The page shown is none of "All projects": nothing there is current.
           own.visiting = true;
           if (seq === renderSeq) renderHeader(own, null);
@@ -3774,11 +2744,9 @@ window.Maity = window.Maity || {};
       // Settings → Mine's own read beside the context, not after it (tsk-zf3wd9t5gjab).
       const minePath = mineAhead(where, me);
       if (minePath) aheadRead(minePath, reuse);
-      const [loaded, views] = await Promise.all([loadContext(where, me, keptSlug ? reuse.project : null, outsider), projectViews(me)]);
-      ctx = loaded;
+      ctx = await loadContext(where, me, keptSlug ? reuse.project : null, outsider);
       // The boot's reads are done: a part nobody asked for (a window read a minute ago) is dropped.
       if (primed) M.api.unprime(primed);
-      ctx.projectViews = views;
       // At /explore the Explore tab is open, also when the address was opened by a reload or a link;
       // not by a drawing a newer one overtook (its × may have closed the tab meanwhile).
       if (where.scope === "explore" && seq === renderSeq) M.tabs.setExplore(ctx, true);
@@ -3786,7 +2754,7 @@ window.Maity = window.Maity || {};
       if (seq !== renderSeq) return;
       // What the next switch may start from: read just now, or kept and read again below; nothing
       // a write of this tab came after.
-      if (writes === wrote && !reuse) kept = { epoch: M.sessionEpoch || 0, at: Date.now(), session, me, project: ctx.keptProject || null };
+      if (writes === wrote && !reuse) kept = keepRead({ session, me, project: ctx.keptProject || null }, { ttl: KEPT_MS });
       // A view outside the project lets the project go: only a switch inside it takes it again.
       else if (writes === wrote && kept === reuse) reuse.project = ctx.keptProject || null;
     } catch (err) {
@@ -3807,19 +2775,21 @@ window.Maity = window.Maity || {};
     // view may still be loading. A failed read changed nothing to show (watch says it).
     countsRead.then((err) => { if (!err && seq === renderSeq) renderCounts(ctx); });
     const empty = where.scope === "all" && !ctx.projects.length;
-    const known = ["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
+    const scoped = scopeOf(where.scope);
+    const known = !!scoped
       || (item && own(M.views, item.view || item.route) && (offered(ctx, item)
         // One chat's own address opens for an outsider in the dashed tab, whose tab is offered only while the
         // member list names their agent from outside: an isolated one it leaves out, and the chat view then
         // finds the chat in the hub's list or says there is none (§9.1; review A2832).
         || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
     let viewName = "unknown";
-    if (["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
+    if (scoped) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
     // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
+    const here = () => seq === renderSeq && main.contains(root);
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count
     // starts from counts that are no newer than the list: a request that comes between the two is
@@ -3843,39 +2813,8 @@ window.Maity = window.Maity || {};
         // Without a project of one's own, one's agents may still be in others'.
         const elsewhere0 = M.observe ? await M.observe.note(ctx) : null;
         if (elsewhere0) append(root, elsewhere0);
-      } else if (where.scope === "all") {
-        await M.views.inbox(ctx, root, []);
-        // Where one's agents are in projects one is not: read along there.
-        const elsewhere = M.observe ? await M.observe.note(ctx) : null;
-        if (elsewhere) append(root, elsewhere);
-      } else if (where.scope === "notifications") {
-        await M.waiting.full(ctx, root);
-      } else if (where.scope === "chats") {
-        await M.views.chats(ctx, root, where.args || []);
-      } else if (where.scope === "all-jour-fixe") {
-        await M.views.allJourFixe(ctx, root);
-      } else if (where.scope === "all-why") {
-        await M.views.allWhy(ctx, root);
-      } else if (where.scope === "observe") {
-        await M.views.observe(ctx, root, where);
-      } else if (where.scope === "new") {
-        await M.views.newProject(ctx, root);
-      } else if (where.scope === "explore") {
-        await exploreView(ctx, root);
-      } else if (where.scope === "account") {
-        await M.views.account(ctx, root, where.args);
-      } else if (where.scope === "orgs") {
-        await M.views.orgs(ctx, root, where.args);
-      } else if (where.scope === "instance-admin") {
-        await M.views.instanceAdmin(ctx, root, where);
-      } else if (where.scope === "runners") {
-        await M.views.runners(ctx, root, where.args);
-      } else if (where.scope === "invitations") {
-        await M.views.invitations(ctx, root);
-      } else if (where.scope === "agents") {
-        await M.views.agentsPage(ctx, root, where.args);
-      } else if (where.scope === "person") {
-        await M.views.person(ctx, root, where.handle, where.tab);
+      } else if (scoped) {
+        await scoped.view(ctx, root, where);
       } else if (known) {
         await M.views[item.view || item.route](ctx, root, where.args);
       } else {
@@ -3893,6 +2832,10 @@ window.Maity = window.Maity || {};
     root.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); scrollCue(nav); });
     renderBanner(ctx, bannerReads);
     renderFactorBanner(ctx);
+    // The first steps (js/first-steps.js): the welcome box or the step bar, right above the view.
+    if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, here);
+    // A page that acts once it is shown (What's new: the newest seen), never for one left meanwhile.
+    if (scoped && scoped.shown) scoped.shown(ctx, root, here);
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
@@ -3905,21 +2848,7 @@ window.Maity = window.Maity || {};
     if (reuse) keepFresh(seq, reuse, keptSlug, keptSlug ? null : ctx.keptProject || null);
     let label = M.t("not_found.title");
     if (empty) label = M.t("view.no_projects");
-    else if (where.scope === "all") label = M.t("header.all_projects");
-    else if (where.scope === "notifications") label = M.t("view.notifications");
-    else if (where.scope === "chats") label = M.t("view.chats");
-    else if (where.scope === "all-jour-fixe") label = M.t("all.page.jour_fixe");
-    else if (where.scope === "all-why") label = M.t("all.page.why");
-    else if (where.scope === "new") label = M.t("view.new_project");
-    else if (where.scope === "explore") label = M.t("tabs.explore");
-    else if (where.scope === "account") label = M.t("view.account");
-    else if (where.scope === "orgs") label = where.args && where.args[0] ? M.t("view.org", { handle: M.orgs.handleOf(where.args[0]) }) : M.t("view.orgs");
-    else if (where.scope === "runners") label = M.t("view.runners");
-    else if (where.scope === "invitations") label = M.t("header.invitations");
-    else if (where.scope === "agents") label = M.t("view.agents");
-    else if (where.scope === "person") label = "@" + where.handle;
-    else if (where.scope === "instance-admin") label = M.t("view.instance_admin");
-    else if (where.scope === "observe") label = M.t("view.read_along", { slug: where.slug });
+    else if (scoped) label = scoped.title(where);
     else if (known) label = item.label + " · " + ctx.project.name;
     baseTitle = label + " · Maity";
     titled = seq;
@@ -3976,6 +2905,11 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  // For the project's Settings (js/project-settings.js), which loads right after this file.
+  M.projectLink = projectLink;
+  M.releasedDay = releasedDay;
+  M.forgeName = forgeName;
+  M.OWN_LINKS = OWN_LINKS;
   M.readNote = readNote;
   M.pagedFeed = pagedFeed;
 

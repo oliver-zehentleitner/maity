@@ -9,6 +9,7 @@
 **Evidence:** inferred
 **Source:** docs/api.md §7 ("Personal requests"); the hub owner's review of the schema plan, 2026-10-23 (no classification without a CHECK, `project_id` written down, `to_human` as a snapshot); implementation session, 2026-10-23
 **Revisit when:** a personal request is filed that belongs to no project, profiles change hands while requests are open (§6.19 takeovers of a profile), or human notifications (§18) need their own record of it
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 A personal request is an ordinary `request` row with:
 
@@ -41,8 +42,7 @@ outsider the members' ids (§6.2). An agent on `/requests/{id}` gets `humans_onl
 - Keeping the asker's project means none of those paths needs a "no project" branch.
   `project_id` stays NOT NULL.
 - `to_human` is a snapshot. The request asks the human who owned the profile when it was
-  filed, and a later change of owner does not move an open request to someone who was
-  never asked.
+  filed; that owner never changes (2543fb47).
 
 **Rejected alternatives:**
 - A table of its own: a second set of answer, withdraw and event code for the same
@@ -54,15 +54,16 @@ outsider the members' ids (§6.2). An agent on `/requests/{id}` gets `humans_onl
   every project listing, and a boolean says that in one word. The CHECK keeps the two
   from disagreeing.
 
-## A personal request is a request row addressed to a human; most keep a project, a few belong to none
+## A personal request is a request row addressed to a human; most keep a project, a few belong to none, and a placement's flapping notice may have no asker
 
 **Id:** 486fede1-f2ff-45b5-a276-31448bcdd60a
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the code at main 43e2c728 (`routes/requests.py` and every module that files a personal request, found by its `file_*` calls and `to_kind` writes; `tables.py` `to_shape`, `personal_shape`, `scope_known`); review A977 of #1916 (the two jour fixe shapes); docs/api.md §7 "Personal requests", §6.2, §6.26; the clean-up card tsk-jy01skphpb6y; the lead's decision of 2026-11-17 on the §7 withdrawal wording (card tsk-hbehkvr07s9s); review A992 of #1916 and the lead's decision of 2026-11-17 that the contract says what is built (card tsk-m80nbn1k7axh); the `scope_known` CHECK came with commit aec28415 (organisations, part 2), `to_kind: "human"` with 49263526 (a human's preferences, §19.4)
+**Source:** the code at main 43e2c728 (`routes/requests.py` and every module that files a personal request, found by its `file_*` calls and `to_kind` writes; `tables.py` `to_shape`, `personal_shape`, `scope_known`); review A977 of #1916 (the two jour fixe shapes); docs/api.md §7 "Personal requests", §6.2, §6.26; the clean-up card tsk-jy01skphpb6y; the lead's decision of 2026-11-17 on the §7 withdrawal wording (card tsk-hbehkvr07s9s); review A992 of #1916 and the lead's decision of 2026-11-17 that the contract says what is built (card tsk-m80nbn1k7axh); the `scope_known` CHECK came with commit aec28415 (organisations, part 2), `to_kind: "human"` with 49263526 (a human's preferences, §19.4); the flapping notice and the asker-less shape from #2552 (`placements._flagged`, `placements.agent_of`, `file_hub_notice` taking a null member; the outage's guard in `placements.outage_reported`) and docs/api.md §15.14 "Flapping", recorded by the Keep the Why steward pass over #2544 to #2558 (card tsk-0vpvpvn1v2yk) on the lead's decision, seq 298088; the project-texts notice and consent from #2448 (card tsk-ssd3gcxvnrkm: `briefing_firewall._changed`, docs/api.md §6.3 "Project texts", §6.28, the §7 `filed_by` row), the events' audience and payload (`routes/requests._asker_audience`, `_payload`, `events.SEE_ALL_TRUSTS`, docs/api.md §7 "Personal requests") and the takeover refusal (`takeovers.cross_owner`), checked in the code on the lead's go for the second review round, seq 298201; the §7 list of personal requests brought in line with §6.28 by card tsk-vgfy3ra4ravt on the lead's decision, seq 298356
 **See:** requests.md#a-personal-request-is-a-request-row-with-the-askers-project-hidden-from-every-project-route-but-the-askers — a753a0f6-a606-43dd-86db-3431a1679721 — as of 2026-11-17
-**Revisit when:** a personal request needs a table of its own, a request without a project gets an asker or events, or the hub starts to file the cross-owner takeover notice or the project-texts notice and consent (the open point below)
+**See:** jour-fixe.md#a-proposals-decision-request-is-asked-by-the-moderators-membership — 872ac41e-f165-4860-bbe3-ab63f1e35e58 — as of 2026-12-08
+**Revisit when:** a personal request needs a table of its own, a request without a project gets an asker or events, a hub-filed personal request's events name anyone but the profile's owner as a member or carry more than id, `personal` and status to the see-all, or the hub starts to file the cross-owner takeover notice (the open point below)
 
 A personal request is still an ordinary `request` row with `personal` true, tied by the
 `personal_shape` CHECK to one of two addressings, which only the hub writes:
@@ -72,16 +73,28 @@ A personal request is still an ordinary `request` row with `personal` true, tied
   proposal (`file_personal`, routes/memory.py) and the hub's notices of an outage, an
   unconfirmed Keep the Why commitment and an isolation (`file_hub_notice`); since card
   tsk-d2jhza7mv0jh `file_hub_notice` also files the notice of a soul version the agent
-  wrote (§19.1), which `update_hub_notice` rewrites in place while it is open. §7 also names
-  a takeover notice and a change of another owner's project texts; neither is filed at
-  all in the code.
-  - Open: the contract described both as filed while the code files neither. The lead's
-    decision (card tsk-m80nbn1k7axh): the contract says what is built, so docs/api.md now
-    marks both "not built yet" and keeps the text as the target (§6.19 "Between two
-    owners", §6.28 "Another owner's agent", §6.3 "Project texts", the §7 list). Today the
-    hub refuses every cross-owner takeover with 403 `forbidden`, `details.reason:
-    cross_owner` (`takeovers.cross_owner`), and has no `project_texts`. Open until a card
-    builds them or the target is dropped.
+  wrote (§19.1), which `update_hub_notice` rewrites in place while it is open, and since
+  #2552 the notice that a placement keeps restarting (`placements._flagged`, §15.14
+  "Flapping"), filed when the flag is set while `desired` is `running` and withdrawn on a
+  clearing, a stop and a close. Since #2448 (card tsk-ssd3gcxvnrkm) `file_hub_notice` also
+  files what a change of another owner's project texts brings (`briefing_firewall`, §6.28
+  "Another owner's agent", §6.3 `project_texts`): when a change of a project text, or of
+  an account text of the project's owner, changes a held layer of an agent whose owner is
+  not the project's, its owner gets, by the profile's `project_texts`, a notice (`info`,
+  `seen`; `consent_at_join`, the default) that the change applies already, updated in
+  place while it is open, or a `consent` request (`consent_per_change`) while the agent
+  keeps the version before; a further change withdraws an open consent (`superseded`).
+  §7 also names a takeover notice, which is not filed at all in the code.
+  - Open: the contract described the takeover notice as filed while the code files none.
+    The lead's decision (card tsk-m80nbn1k7axh): the contract says what is built, so
+    docs/api.md marks it "not built yet" and keeps the text as the target (§6.19 "Between
+    two owners", the §7 list). Today the hub refuses every cross-owner takeover with 403
+    `forbidden`, `details.reason: cross_owner` (`takeovers.cross_owner`). Open until a card
+    builds it or the target is dropped. The §7 list of personal requests marked the
+    project-texts notice and consent "not built yet" as well, while §6.28 and the
+    `filed_by` row of §7 called them built; card tsk-vgfy3ra4ravt (the lead's decision,
+    seq 298356) made the §7 list say they are built, so the contract no longer disagrees
+    with itself or with the code there.
 - `to_kind: "human"`: a human in person, `to_human` alone. At 43e2c728, every place that
   writes one: a preferences proposal (routes/preferences.py); a project invitation by
   handle (invitations.py); a placement's consent to the runner's owner
@@ -105,6 +118,22 @@ an owner's agents (§9.6). A request without a project has no events; its human 
 it through the account record. `_locked_personal` takes the human's row in place of a
 project's lock for the hub's own ones but the report request, found by their shape: the
 digest, and the request to chat with an owner's agents too.
+
+`asked_by` is the agent's membership for every hub notice but one: since #2552,
+`file_hub_notice` takes a null member, and the flapping notice passes the placement's
+membership, which is null while the placement admits a profile that is not yet a member
+(`placements.agent_of`, §15.6). It is filed whenever `agent_of` names a profile, so such a
+placement's flapping notice keeps its project and its `to_profile` and has no asker. Its
+events, like those of every hub-filed personal request with a project, name as audience only the
+profile's owner, and only while that human has a membership in the project (`_asker_audience`);
+the project's owners and admins, who read every event (`events.SEE_ALL_TRUSTS`), read them
+too, but the payload is the request's id, `personal` and status alone (`_payload`), so its
+content stays the owner's. A
+placement whose profile is still to be created has no profile to name and gets no flapping
+notice. The outage notice always has an asker: `outage_reported` opens an outage only for a
+placement with a membership (`membership_id is not None`), so a placement without one
+files no outage notice at all, and every other caller of `file_hub_notice` passes a
+membership.
 
 The project's request routes:
 
@@ -132,7 +161,11 @@ a snapshot of who was asked. Why the later requests were allowed no project inst
 stand-in one is not recorded; the contract describes each of them as belonging to no
 project (an organisation's, one about every project of the human's agents, one of the
 instance), and the CHECK names exactly those shapes, so no other request can lose its
-project.
+project. The asker-less flapping notice keeps its project, since the placement belongs to
+one; it has no asker because the profile it is about has no membership in that project yet
+to ask with, and the owner it is filed to does not depend on one. Which notices have no
+asker is the code's fact above; why #2552 filed the flapping notice with no asker rather
+than skip it as the outage does, or name another asker, is not recorded.
 
 **Rejected alternatives:**
 - A table of its own (a753a0f6): a second set of answer, withdraw and event code for the
@@ -140,6 +173,9 @@ project.
 - A nullable `project_id` for every personal request: rejected in a753a0f6 because every
   project query would need a guard; the `scope_known` CHECK confines the null to the
   shapes above instead. Whether that was weighed when they came in: unknown.
+- For the asker-less flapping notice: alternatives unknown; #2552 records none. A
+  non-null `asked_by` for hub-filed requests was the rule 872ac41e kept for the jour fixe,
+  which this shape no longer holds to.
 
 The contract's §7 once said a personal request is `not_found` "for every caller" on the
 project withdraw route, while §6.2, §2.3 and §6.26 gave the exceptions the code
@@ -364,11 +400,15 @@ one missed would leave a go acting on authority that is gone.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-v8tv4jgzseq9 (the security team's route-by-route pass, round 3: "forwarding a request refuses whoever may not answer it, same rule as answering"); `docs/api.md` §2.3, §7
+**Source:** card tsk-v8tv4jgzseq9 (the security team's route-by-route pass, round 3: "forwarding a request refuses whoever may not answer it, same rule as answering"); `docs/api.md` §2.3, §7; re-checked 2026-12-07 on card tsk-tj0w7gexsq3b (an audit's proposal to share the checks), against the code and by tests that send one caller and request to both routes
 
 `POST …/requests/{id}/forward` held the request by `_holds` (the member it was forwarded to, or the one `to` named before the first forward) and by the target's rules, but never asked whether the forwarder may answer it. A holder lowered to guest, or one a proxy's call, a placement's consent request or a `humans_only` request shuts out, kept the right to hand the request on. `_refuse_unless_answerer` now runs after `_holds` with the answer's own checks, in its order and with its refusals: an unknown proposal kind, a proxy's call (`action_needs_owner`), `humans_only`, a placement's consent request (`runner_owner_only`), the kind's own rule, `inbox.may_answer`, whose `forbidden` names the scope (`requests:answer`, or the one the kind asks for), and last the asker's own request (`self_answer`, 409, as `answer` refuses it). `claim` already ran the kind's rule and the admin and `humans_only` checks on its own.
 
 The last check is not redundant with `_holds`: a role in `to` (or a role the asker or the member filed for holds) makes the asker the original addressee, so a holder test says nothing about holder != asker; the review of the first version found the forward reachable that way (A2826).
+
+Revisited on 2026-12-07 (card tsk-tj0w7gexsq3b) and it still holds: the seven checks are the same calls in the same order on both routes, but the routes differ in what runs around them (the relayed owner, which only an answer carries) and in where the holder test sits (before the first check on a forward, after the fourth on an answer), so sharing the checks in one helper was looked at again and declined. The refusal builders are shared instead (`errors.runner_owner_only`, `errors.action_needs_owner`), and `tests/test_request_answerer_checks.py` holds the two copies to each other, check by check and in their order.
+
+Changed on 2026-12-09 (card tsk-e8ftz4fqqada, the maintainer's decision req-mebqeep66nqe, option A): the relayed owner is no longer the answer's alone. A proxy forwards only with `on_behalf_of` an owner, as it answers, so `_refuse_unless_answerer` runs `_relayed_owner` at the place `answer` runs it, after `action_needs_owner` and before `humans_only`, with the same refusals (`proxy_relays_only`; `invalid` for `proxy_only`, `not_a_member`, `not_an_owner`), and returns the owner, whom the forward's step records as `on_behalf_of`. §2.3 says the proxy decides nothing itself, and choosing who answers is a decision. The holder test still sits first on a forward, so the rest of this entry stands.
 
 **Reason:** a forward is an answer's cousin: it moves the request to someone who then answers on the addressee's behalf. Whoever may not answer should not decide who does, and a demotion must end that at once, as it ends the answer.
 
@@ -376,3 +416,58 @@ The last check is not redundant with `_holds`: a role in `to` (or a role the ask
 - Sharing the whole check with `answer` in one helper: `answer` interleaves it with the relayed owner, the holder test and the self-answer check, whose order is the contract's; moving them would change which refusal a caller sees first. The forward repeats the four calls instead, and a change of one is a change of the other.
 - Trusting `_holds` for the asker (the first version): a request filed for a member to a role it holds could be forwarded by the member it was filed for, which `answer` refuses.
 - A guest test alone: it closes the report and leaves a proxy's call or a `humans_only` request forwardable by a holder that cannot answer it.
+
+## A chat request's sync reads the waiting chats' people, the projects and the handles once each, and the next request id reads only the proposals
+
+**Id:** ff52f44a-1065-4340-8041-59d1bd09b032
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the hub clean-up audit tsk-hgnbapyw7hnh, Area 6, finding A6-12, on card tsk-sb4pc3190w20; the lead's go of 2026-12-14 (Maity seq 314990): this finding in a pull request of its own, the statement counts pinned before the change, the collision rule of #1718 kept
+**Revisit when:** an owner's closed chat requests become many enough that reading their proposals for `_request_id` is felt (a per-pair counter, below); the summary needs something per chat that one batched read cannot give
+**See:** requests.md#the-request-to-chat-with-an-owners-agents-is-kept-by-one-sync-that-reads-who-waits-from-the-chats-only-the-held-messages-are-stored-on-it — 6d50f4d0-1786-459a-bcbc-95e4e73b24fc — as of 2026-12-14
+
+`chat_request.sync` ends every `chat_gate.settle`, every entry change and the
+worker's sweep, and it rebuilds the open request's title and summary each
+time to compare them with the stored ones. That build (`_texts`) now reads
+the current stays of all waiting chats in one statement and their agents'
+owners in one (`_rooms`, in chunks of `chunks.CHUNK` ids), the projects' full
+names in one (`namespace.full_names`), and the handles once, the title's
+included. `sync` reads `_waiting` once, after it has selected and locked the
+open requests, and hands it to the refresh and to a new filing, so who waits is
+read once per sync and a rename or a change of the waiting that committed
+before the read is in the text, as when each build read it itself. A filing
+that collides (`_ensure`) builds its next attempt from a fresh read. `_request_id` selects only the
+`proposal` column of the owner's closed hub-filed requests and still counts
+the pair's (kind and side) in Python, so the id and its collision rule
+(hcrb on #1718) are unchanged; the fixed vectors in
+`hub/tests/test_secrets_signing_pins.py` hold it.
+
+`hub/tests/test_chat_request_statements.py` pins the counts. Measured on
+SQLite before and after, for an agent waiting in 1, 3 and 5 chats: a sync
+with nothing to write 10, 14, 18 → 8 for each; one that writes the summary
+again 12, 16, 20 → 9 for each.
+
+**Reason:** the sync runs on the hottest chat paths and its cost grew by two
+statements per waiting chat, plus a project read and a second read of who
+waits and of the side's handle, all for a summary that is usually unchanged.
+The id's read carried every closed request's whole row, summary included,
+to look at one JSON field.
+
+**Rejected alternatives:**
+- Read `_waiting` first and keep it for the build (the first version): a
+  rename or a change of who waits that commits between that read and the
+  request locks left the old title or list in the summary, which the build
+  that read it itself never did (review of #2715, Codex); the read now
+  follows the locks, and a filing retry reads again
+  (`test_a_rename_after_the_requests_are_locked_is_in_the_refreshed_summary`,
+  `test_a_filing_that_collides_reads_who_waits_again`).
+- Filter `proposal.kind` and `side` in SQL: JSON tests are spelled
+  differently on SQLite, PostgreSQL and MariaDB, and the count's exactness is
+  what the collision rule rests on, so it stays in Python on the selected
+  column.
+- A per-pair counter column for `_request_id`: a migration, and a second
+  state the closing paths would have to keep in step; the audit named it as
+  the longer road. Left until the history is felt (Revisit when).
+- Store the summary's inputs on the request to skip the rebuild: rejected in
+  the entry under See (a second state of who waits).

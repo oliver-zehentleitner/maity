@@ -3,7 +3,7 @@ instance store."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -196,13 +196,19 @@ PROJECT = "/projects/maintainer/maity"
 
 def project_used_of(monkeypatch: pytest.MonkeyPatch, extra: int) -> None:
     """The project's own total is raised by `extra` bytes, so that a limit of 1 MiB or more
-    is reached without uploading a MiB."""
+    is reached without uploading a MiB: where an upload checks it (`used`) and where the
+    project's view shows it (`used_by`, which reads it for a list as for one project)."""
     real = attachments.used
+    real_by = attachments.used_by
 
     def used(conn: Connection, project_id: str | None = None) -> int:
         return real(conn, project_id) + (extra if project_id is not None else 0)
 
+    def used_by(conn: Connection, project_ids: Sequence[str]) -> dict[str, int]:
+        return {p: n + extra for p, n in real_by(conn, project_ids).items()}
+
     monkeypatch.setattr(attachments, "used", used)
+    monkeypatch.setattr(attachments, "used_by", used_by)
 
 
 def test_the_project_limit_defaults_to_one_gib_and_the_admin_sets_it(admin: flow.Human) -> None:

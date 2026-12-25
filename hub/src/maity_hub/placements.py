@@ -14,31 +14,42 @@ live credential to report with.
 
 from __future__ import annotations
 
-import fnmatch
 import re
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
-from sqlalchemy import Connection, and_, func, insert, not_, or_, select, update
+from sqlalchemy import Connection, and_, delete, func, insert, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import allowed_projects, availability, avatars, clock, events, mentions, namespace
+from maity_hub import (
+    allowed_projects,
+    availability,
+    avatars,
+    clock,
+    events,
+    forge,
+    mentions,
+    namespace,
+)
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import require_open as require_project_open
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
-from maity_hub.policy import CLOSED_STATES
+from maity_hub.principals import principal_id
 from maity_hub.runners import (
     attached_project_ids,
     human_actor,
+    isolation_without_user,
     live_credential_id,
     repository_for,
+    repository_offered,
 )
 from maity_hub.runners import audience as runner_audience
-from maity_hub.views import principal_id, ts
 
 HARNESSES = (
     "claude-code", "codex", "opencode", "antigravity", "pi", "hermes", "kimi", "cline", "omp",
@@ -242,14 +253,31 @@ def _agent(conn: Connection, placement: Any) -> dict[str, Any]:
 
 def _agent_ref(conn: Connection, placement: Any) -> tuple[str | None, str]:
     """The agent's id and handle alone, as its runner reads them (§15.8): the runner gets no
-    name, display name or picture, so none is read on a route every runner polls."""
-    if placement.membership_id is not None or placement.agent_id is not None:
-        profile = t.agent_profile.c
+    name, display name or picture, so none is read on a route every runner polls. One query
+    for a placement with a membership (the profile joined through it) or with an admitted
+    profile (the profile itself); none for a profile still to be created, whose handle the
+    placement already holds."""
+    profile = t.agent_profile.c
+    if placement.membership_id is not None:
         found = conn.execute(
-            select(profile.id, profile.handle).where(profile.id == agent_of(conn, placement))
+            select(profile.id, profile.handle)
+            .select_from(t.membership.join(t.agent_profile, t.membership.c.agent_id == profile.id))
+            .where(t.membership.c.id == placement.membership_id)
+        ).one()
+        return found.id, found.handle
+    if placement.agent_id is not None:
+        found = conn.execute(
+            select(profile.id, profile.handle).where(profile.id == placement.agent_id)
         ).one()
         return found.id, found.handle
     return None, placement.new_handle
+
+
+def agent_handle(conn: Connection, placement: Any) -> str:
+    """The agent's handle alone, no name, picture or owner: one query (the profile joined
+    through the placement's membership, or the admitted profile itself), and none for a
+    profile still to be created, whose handle the placement already holds."""
+    return _agent_ref(conn, placement)[1]
 
 
 def _name(conn: Connection, placement: Any, handle: str) -> str:
@@ -277,10 +305,10 @@ def profile_owner(conn: Connection, placement: Any) -> str:
     if agent_id is None:
         creator: str = placement.created_by
         return creator
-    owner: str = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar_one()
-    return owner
+    # agent_owners -> public_projects -> ... -> deps -> runner_revoke: a module-level import cycles
+    from maity_hub import agent_owners
+
+    return agent_owners.require_owner(conn, agent_id)
 
 
 def _runner(conn: Connection, runner_id: str) -> Any:
@@ -327,6 +355,32 @@ def _principal(conn: Connection, membership_id: int | None) -> str | None:
 def fresh_session(placement: Any) -> bool:
     """Whether the current generation is a reset's (§15.6): it starts on a fresh session."""
     return bool(placement.fresh_session_generation == placement.generation)
+
+
+# The settings that apply to a placement (§15.14), in minutes. The owner's `agent_health` and a
+# profile's `health` are not built yet, so the contract's defaults always apply.
+HEALTH_DEFAULTS = {
+    "hang_after_minutes": 30,
+    "reply_within_minutes": 10,
+    "tool_call_max_minutes": 120,
+}
+
+
+def health(placement: Any, *, runner: bool) -> dict[str, Any]:
+    """`health` on a placement (§15.5, §15.14). The hub asks no check-in yet, so `state` is
+    always `ok`; `flapping` is the placement's own (`restarted`). The runner reads only
+    `flapping` and `settings` (§15.8)."""
+    flapping = placement.flapping_since is not None
+    if runner:
+        return {"flapping": flapping, "settings": dict(HEALTH_DEFAULTS)}
+    return {
+        "state": "ok",
+        "asked_at": None,
+        "reply_by": None,
+        "flapping": flapping,
+        "flapping_since": ts(placement.flapping_since),
+        "settings": dict(HEALTH_DEFAULTS),
+    }
 
 
 def view(
@@ -381,6 +435,8 @@ def view(
         "updated_by": placement.updated_by,
         "updated_at": ts(placement.updated_at),
         "reported": shown_report(placement.reported, logs=logs),
+        "health": health(placement, runner=False),
+        "nudge": None,  # no nudge route yet (§15.14)
     }
     if placement.membership_id is None and briefing:
         found["briefing"] = (placement.new_profile or {}).get("briefing")
@@ -436,11 +492,16 @@ def held(placement: Any) -> bool:
     return stopped_or_closed(placement) and placement.workspace_state in HELD
 
 
+# The runner's own `since` in a stored report (`report`): the hub's, never served.
+SINCE_REPORTED = "since_reported"
+
+
 def shown_report(report: dict[str, Any] | None, *, logs: bool) -> dict[str, Any] | None:
     """`reported` as a reader sees it; without `logs` a finding comes without its `log`."""
     if report is None:
         return None
-    shown = {k: v for k, v in report.items() if k not in ("seq", "session_hint")}
+    hidden = ("seq", "session_hint", SINCE_REPORTED)
+    shown = {k: v for k, v in report.items() if k not in hidden}
     if not logs and shown.get("finding") is not None:
         shown["finding"] = without_log(shown["finding"])
     return shown
@@ -582,17 +643,29 @@ def runner_sessions(conn: Connection, placements: list[Any]) -> dict[str, dict[s
     return found
 
 
+def runner_forge_kind(repository: str | None, forge_hosts: Iterable[tuple[str, str]]) -> str | None:
+    """`forge_kind` beside a `repository` a runner reads (§15.8): the kind the operator's read
+    list `MAITY_FORGE_HOSTS` gives its host (`forge.listed_kind`), `null` for a host the list
+    does not name (github.com, which it never names, included) and wherever `repository` is
+    `null`, withheld or absent, so the kind never says more than the URL would. Only a
+    cross-check for the runner, whose own `[forges]` decides (hub/context/placements.md)."""
+    return forge.listed_kind(repository, forge_hosts)
+
+
 def for_runner(
     conn: Connection,
     placement: Any,
     skill: dict[str, str],
     sessions: dict[str, dict[str, Any] | None] | None = None,
+    *,
+    forge_hosts: Iterable[tuple[str, str]],
 ) -> dict[str, Any]:
     """A placement as its runner reads it (§15.8): never the briefing, the approval or
     who created it. `skill` is the Keep the Why skill the instance names
     (ktw_skill.for_runner), given only for a project that uses Keep the Why. `sessions` is
     `runner_sessions` of the page the placement is read in; without it the placement's own
-    is computed."""
+    is computed. `forge_hosts` is the operator's read list `MAITY_FORGE_HOSTS`, whose kind
+    for the repository's host the workspace carries as `forge_kind` (`runner_forge_kind`)."""
     if sessions is None or placement.id not in sessions:
         sessions = runner_sessions(conn, [placement])
     project = conn.execute(
@@ -607,6 +680,7 @@ def for_runner(
         select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
     ).scalar()
     agent_id, handle = _agent_ref(conn, placement)
+    repository = repository_for(conn, project, runner_owner)
     found: dict[str, Any] = {
         "id": placement.id,
         # The full name, the fixed id the runner keys the clone on, and the earlier full
@@ -632,7 +706,8 @@ def for_runner(
             "clone": placement.clone,
             "branch": placement.branch,
             # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
-            "repository": repository_for(conn, project, runner_owner),
+            "repository": repository,
+            "forge_kind": runner_forge_kind(repository, forge_hosts),
         },
         "rejoin": placement.rejoin,
         "fresh_session": fresh_session(placement),
@@ -643,6 +718,9 @@ def for_runner(
         "workspace_epoch": placement.workspace_epoch,
         # What the hub knows of the agent behind it, for the runner's watch (§15.8, §15.14).
         "session": sessions[placement.id],
+        # Its presence tells the runner the hub takes `run` and `last_activity_at` (§15.14).
+        "health": health(placement, runner=True),
+        "nudge": None,
         "seq": placement.reported_seq,
     }
     if stopped_or_closed(placement):
@@ -734,9 +812,11 @@ def request_summary(conn: Connection, placement_id: str | None) -> dict[str, Any
 def _isolation(capabilities: dict[str, Any] | None, target: str | None) -> dict[str, Any] | None:
     """The chosen target's `isolation` without the OS `user`: the request is read by the
     agent's owner and the project's admins, and the user is the runner owner's configuration
-    (§15.3, as `runners.without_user` keeps it from them in the runner view)."""
+    (§15.3, as `runners.without_user` keeps it from them in the runner view, by the same
+    `runners.isolation_without_user`). An isolation that is not a dict fails here, as before;
+    the view passes one through."""
     found = _target_isolation(capabilities, target)
-    return None if found is None else {k: v for k, v in found.items() if k != "user"}
+    return None if found is None else isolation_without_user(found)
 
 
 def _target_isolation(
@@ -798,12 +878,14 @@ def default_mode(runner: Any, harness: str) -> str | None:
 
 
 def check_repository(runner: Any, repository_url: str | None) -> None:
-    """The project's repository must match one of the runner's advertised patterns."""
+    """The project's repository must match one of the runner's advertised patterns
+    (`runners.repository_offered`). A project without a repository is refused here, where
+    the view skips it; an empty URL is matched as its name `""`, and a `repositories`
+    value that is not a list is iterated as it is, both as before."""
     if repository_url is None:
         raise Refusal(409, "repository_not_offered", "the project has no repository")
-    name = repository_url.removeprefix("https://").rstrip("/")
     patterns = (runner.capabilities or {}).get("repositories") or []
-    if not any(fnmatch.fnmatchcase(name, p) for p in patterns if isinstance(p, str)):
+    if not repository_offered(patterns, repository_url):
         raise Refusal(
             409, "repository_not_offered", "the runner does not offer the project's repository"
         )
@@ -1073,6 +1155,7 @@ def set_desired(
     changed = _write(conn, placement.id, by, desired=desired, **cleared)
     if desired == "stopped":
         revoke_unused_joins(conn, t.join_link.c.placement_id == placement.id)
+        withdraw_flapping_request(conn, placement.id, "the agent was stopped")
         if terminal(placement.reported) and is_current(placement):
             end_outage(conn, changed, "the agent was stopped")  # nothing left to stop
     if desired == "stopped" and tell_agent:
@@ -1090,8 +1173,12 @@ def change_spec(
     by: str | None,
     reason: str | None = None,
 ) -> Any:
-    """Apply a change of the spec: a new generation, so a running agent restarts on it."""
+    """Apply a change of the spec: a new generation, so a running agent restarts on it. One
+    by a human or an agent with trust `admin` or `owner` clears flapping (§15.14)."""
     changed = _write(conn, placement.id, by, generation=placement.generation + 1, **change)
+    if placement.flapping_since is not None and clears_flapping(conn, placement, actor):
+        _clear_flapping(conn, placement.id)
+        changed = row(conn, placement.id)
     announce(conn, placement.id, "placement_updated", actor, reason)
     return changed
 
@@ -1131,6 +1218,11 @@ def restart(
         **fresh,
         **OUTCOME_CLEARED,
     )
+    # It counts toward flapping (§15.14); one that clears it is the first of a new window.
+    if placement.flapping_since is not None and clears_flapping(conn, placement, actor):
+        _clear_flapping(conn, placement.id)
+    restarted(conn, placement.id, "restart", [None])
+    changed = row(conn, placement.id)
     announce(conn, placement.id, "placement_updated", actor)
     if placement.desired != "running":
         availability.recompute_runner_limit(conn, placement.membership_id, actor)  # §6.12
@@ -1149,6 +1241,7 @@ def close_now(
     if placement.active is None:
         return placement
     end_outage(conn, placement, "the placement was closed")
+    withdraw_flapping_request(conn, placement.id, "the placement was closed")
     if placement.desired == "running" and closed_reason in STOP_TOLD:
         # Every change to `desired: stopped` tells the agent (§15.10), a close at once too.
         _stop_requested(conn, placement, actor, by)
@@ -1186,6 +1279,7 @@ def close_uniform(
         return close_now(conn, placement, closed_reason, actor, by)
     # Deleted, or its project archived (§15.7): over now, not when the runner reports.
     end_outage(conn, placement, "the placement is closing")
+    withdraw_flapping_request(conn, placement.id, "the placement is closing")
     stopping = placement.desired != "stopped"
     changed = _write(conn, placement.id, by, desired="stopped", closing=closed_reason)
     if stopping:
@@ -1320,18 +1414,37 @@ def profile_deleted(
         close_now(conn, row(conn, placement.id), "removed", actor, by)
 
 
-def runner_removed(conn: Connection, runner_id: str, by: str) -> list[str]:
-    """Close every placement of a removed runner at once; returns those whose last report
-    said they were still running (`still_running`, §15.3)."""
+def runner_removed(conn: Connection, runner_id: str, by: str) -> None:
+    """Close every placement of a removed runner at once. Those whose last report said they
+    were still running (`still_running`, §15.3) are read back from the closed rows by the
+    answer's loader (`routes/runners._load_removal`), which a replay needs too."""
     revoke_unused_joins(conn, t.join_link.c.runner_id == runner_id)
-    still = []
     for placement in active_rows(conn, t.placement.c.runner_id == runner_id):
-        if (placement.reported or {}).get("state") in RUNNING_STATES:
-            still.append(placement.id)
         actor = human_actor(conn, placement.project_id, by)
         withdraw_open_request(conn, placement, "the runner was removed", actor)
         close_now(conn, placement, "runner_removed", actor, by)
-    return still
+
+
+def close_for(
+    conn: Connection,
+    placement: Any,
+    closed_reason: str,
+    why: str,
+    actor: Actor | None,
+    by: str | None,
+    *,
+    escape_closing: bool = False,
+) -> Any:
+    """End a placement a person or the hub ends from outside (§15.5): withdraw its open
+    request (`why` is what the request says), then close the uniform way, which closes at
+    once what nobody will report on (a proposal not approved yet, never seen by the runner,
+    included). `escape_closing` is the `DELETE` escape, for a runner that never reports: a
+    placement already closing closes at once."""
+    withdraw_open_request(conn, placement, why, actor)
+    current = row(conn, placement.id)
+    if escape_closing and placement.closing is not None:
+        return close_now(conn, current, closed_reason, actor, by)
+    return close_uniform(conn, current, closed_reason, actor, by)
 
 
 def detached(
@@ -1340,33 +1453,26 @@ def detached(
     for placement in active_rows(
         conn, t.placement.c.project_id == project_id, t.placement.c.runner_id == runner_id
     ):
-        withdrawn = withdraw_open_request(conn, placement, "the runner was detached", actor)
-        if withdrawn and placement.approval_status != "approved":
-            close_now(conn, placement, "detached", actor, by)  # never seen by the runner
-            continue
-        close_uniform(conn, row(conn, placement.id), "detached", actor, by)
+        close_for(conn, placement, "detached", "the runner was detached", actor, by)
 
 
 def project_archived(
     conn: Connection, project_id: str, actor: Actor | None, by: str | None
 ) -> None:
     for placement in active_rows(conn, t.placement.c.project_id == project_id):
-        withdrawn = withdraw_open_request(conn, placement, "the project was archived", actor)
-        if withdrawn and placement.approval_status != "approved":
-            close_now(conn, placement, "project_archived", actor, by)  # never seen by the runner
-            continue
-        close_uniform(conn, row(conn, placement.id), "project_archived", actor, by)
+        close_for(conn, placement, "project_archived", "the project was archived", actor, by)
 
 
-def revoke_unused_joins(conn: Connection, *where: Any) -> None:
+def revoke_unused_joins(conn: Connection, *where: Any, now: datetime | None = None) -> None:
     """Revoke the runner pickups (§15.9) that `where` selects and nobody exchanged yet: a
     stopped or closed placement, or a runner without its credential, mints no agent. The
-    exchange checks the placement and the runner again under the lock as well."""
+    exchange checks the placement and the runner again under the lock as well. `now` is the
+    time the caller stamps its other rows with in the same transaction."""
     j = t.join_link.c
     conn.execute(
         update(t.join_link)
         .where(j.placement_id.is_not(None), j.used_at.is_(None), j.revoked_at.is_(None), *where)
-        .values(revoked_at=clock.now())
+        .values(revoked_at=clock.now() if now is None else now)
     )
 
 
@@ -1445,17 +1551,31 @@ def settle(
         close_now(conn, row(conn, placement.id), "refused", actor, by)
 
 
+def require_live(conn: Connection, runner_id: str) -> None:
+    """A start needs a runner with a live credential (§15.5)."""
+    if live_credential_id(conn, runner_id) is None:
+        raise Refusal(409, "runner_revoked", "the runner has no live credential")
+
+
+def require_open(project: Any) -> None:
+    """`desired: running` in an accepted or archived project is `project_closed` (§15.5)."""
+    require_project_open(project.state)
+
+
+def require_allowed(conn: Connection, placement: Any, project: Any) -> None:
+    """The agent's owner still allows the placement's project for its membership (§6.3)."""
+    if not allowed_projects.admits_membership(conn, placement.membership_id, project):
+        raise allowed_projects.not_allowed()
+
+
 def _still_allowed(conn: Connection, placement: Any) -> None:
     """A `go` approves what the rules allow now, not what they allowed when it was
     proposed: the runner still has a live credential and offers the spec, and the project
     is still open. Otherwise the answer is refused and the request stays open."""
-    if live_credential_id(conn, placement.runner_id) is None:
-        raise Refusal(409, "runner_revoked", "the runner has no live credential")
+    require_live(conn, placement.runner_id)
     project = conn.execute(select(t.project).where(t.project.c.id == placement.project_id)).one()
-    if project.state in CLOSED_STATES:
-        raise Refusal(409, "project_closed", f"the project is {project.state}")
-    if not allowed_projects.admits_membership(conn, placement.membership_id, project):
-        raise allowed_projects.not_allowed()  # nobody gives a go for what cannot start (§6.3)
+    require_open(project)
+    require_allowed(conn, placement, project)  # nobody gives a go for what cannot start (§6.3)
     spec = {**view_spec(placement), **(placement.pending_change or {})}
     runner = _runner(conn, placement.runner_id)
     check_offered(runner, spec)
@@ -1478,7 +1598,7 @@ def _one_line(value: Any) -> str:
 def clamp_since(since: datetime, previous: dict[str, Any] | None, now: datetime) -> datetime:
     floor = None
     if previous is not None and previous.get("reported_at"):
-        floor = datetime.fromisoformat(previous["reported_at"].replace("Z", "+00:00"))
+        floor = clock.parse_rfc3339(previous["reported_at"])
     if floor is not None and since < floor:
         return floor
     return min(since, now)
@@ -1682,11 +1802,14 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         "exit_code": body.get("exit_code"),
         "observed_generation": body["observed_generation"],
         "restarts": body["restarts"],
-        "retry_at": _stamp(body.get("retry_at")),
+        "retry_at": clock.rfc3339_or_none(body.get("retry_at")),
         "crash_count": body.get("crash_count"),
         "crash_window_seconds": body.get("crash_window_seconds"),
-        "deadline_at": _stamp(body.get("deadline_at")),
+        "deadline_at": clock.rfc3339_or_none(body.get("deadline_at")),
         "since": clock.rfc3339(clamp_since(body["since"], placement.reported, now)),
+        # The runner's own `since`, unclamped: kept only to tell a state entered again from the
+        # same one reported again (`_activity_only`), never served (`shown_report`).
+        SINCE_REPORTED: clock.rfc3339(body["since"]),
         "target": body["target"],
         # What the runner found (§15.7), stored as sent; `null` when the report has none.
         "finding": stored_finding(body.get("finding"), now),
@@ -1696,11 +1819,28 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         fields["sessions"] = body["sessions"]
     if body.get("quota") is not None:
         fields["quota"] = runner_quota(placement.runner_id, body["quota"])
+    if body.get("last_activity_at") is not None:
+        # Clamped like `since` (§15.7).
+        clamped = clamp_since(body["last_activity_at"], placement.reported, now)
+        fields["last_activity_at"] = clock.rfc3339(clamped)
+    if body.get("run") is not None:
+        # Stored as reported; the hub opens no run yet (`open_run` comes with §15.15).
+        fields["run"] = body["run"]
+    # A `nudge` outcome names the placement's current nudge or is ignored (§15.7); the hub
+    # has issued no nudge yet, so every one is ignored.
+    activity_only = current and _activity_only(placement, fields, body)
+    if activity_only:
+        # The state was not entered again: keep its `since`, which the clamp would move.
+        fields["since"] = placement.reported["since"]
     values: dict[str, Any] = {"reported_seq": body["seq"]}
     if current:
         values["reported"] = fields
         values["session_hint"] = body.get("session_hint")
     conn.execute(update(t.placement).where(t.placement.c.id == placement.id).values(**values))
+    if activity_only:
+        # It moves `reported` and writes no event, so a busy agent does not fill the
+        # history (§15.14, "Activity"); nothing else changed to act on.
+        return row(conn, placement.id)
     events.emit(
         conn,
         placement.project_id,
@@ -1726,6 +1866,18 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         actor=actor,
         subject=("placement", placement.id),
     )
+    if current and restarted(conn, placement.id, "runner", runner_starts(placement, fields)):
+        # The hub's own event, not the runner's: a runner never reads what it caused
+        # (`events.runner_reads`), and it is the runner that must read the flag.
+        announce(conn, placement.id, "placement_updated", None)
+    if current and fields["state"] == "running" and fields["detail"] == "sandbox_unavailable":
+        # The agent runs without its sandbox: its profile's owner is told once per placement
+        # and generation (§18.1), not the runner's owner, normally the same human.
+        from maity_hub.notifications import security_events
+
+        security_events.sandbox_unavailable(
+            conn, row(conn, placement.id), profile_owner(conn, placement), agent_of(conn, placement)
+        )
     if current:
         # A rate limit is the agent's limit (§6.12, §15.7); the next other report ends it.
         availability.runner_reported(conn, placement, body["state"], body.get("retry_at"), actor)
@@ -1736,6 +1888,29 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
     if current and after.closing is not None and terminal(fields):
         return close_now(conn, after, after.closing, actor, None)
     return after
+
+
+_NOT_COMPARED = ("last_activity_at", "since", SINCE_REPORTED, "reported_at")
+
+
+def _activity_only(placement: Any, fields: dict[str, Any], body: dict[str, Any]) -> bool:
+    """Whether a current `running` report changes nothing but `last_activity_at` (§15.14).
+    Only `running`: any other state repeated goes the whole way, outage and close included.
+    `since` is compared as the runner sent it, never as the hub clamped it, in either
+    direction: the same value is no new entry, another one is the state entered again. A
+    report stored before the runner's own value was kept compares with its `since`.
+    `reported_at` is the hub's own time."""
+    stored = placement.reported
+    if stored is None or fields["state"] != "running":
+        return False
+    if body.get("session_hint") != placement.session_hint:
+        return False
+    if fields.get("last_activity_at") == stored.get("last_activity_at"):
+        return False
+    if fields[SINCE_REPORTED] != stored.get(SINCE_REPORTED, stored["since"]):
+        return False
+    keys = (set(fields) | set(stored)) - set(_NOT_COMPARED)
+    return all(fields.get(k) == stored.get(k) for k in keys)
 
 
 # --- outages (§15.7) -------------------------------------------------------------------------
@@ -1765,17 +1940,23 @@ def outage_reported(conn: Connection, placement: Any, report: dict[str, Any]) ->
         _open_outage(conn, placement, report)
 
 
+def _agent_and_runner_name(conn: Connection, placement: Any) -> tuple[Any, str | None]:
+    """The placement's agent profile (`id`, `handle`), its membership's or the one it admits
+    (`agent_of`), and its runner's name, for a notice."""
+    profile = t.agent_profile.c
+    agent = conn.execute(
+        select(profile.id, profile.handle).where(profile.id == agent_of(conn, placement))
+    ).one()
+    runner_name: str | None = conn.execute(
+        select(t.runner.c.name).where(t.runner.c.id == placement.runner_id)
+    ).scalar()
+    return agent, runner_name
+
+
 def _open_outage(conn: Connection, placement: Any, report: dict[str, Any]) -> None:
     from maity_hub.routes.requests import file_hub_notice
 
-    agent = conn.execute(
-        select(t.agent_profile.c.id, t.agent_profile.c.handle)
-        .join(t.membership, t.membership.c.agent_id == t.agent_profile.c.id)
-        .where(t.membership.c.id == placement.membership_id)
-    ).one()
-    runner_name = conn.execute(
-        select(t.runner.c.name).where(t.runner.c.id == placement.runner_id)
-    ).scalar()
+    agent, runner_name = _agent_and_runner_name(conn, placement)
     reason = _one_line(report.get("reason"))
     why = reason if report.get("detail") is None else f"{reason}, {_one_line(report['detail'])}"
     runner_log = ""
@@ -1816,8 +1997,184 @@ def end_outage(conn: Connection, placement: Any, reason: str) -> None:
     )
 
 
-def _stamp(value: datetime | None) -> str | None:
-    return None if value is None else clock.rfc3339(value)
+# --- flapping (§15.14) -----------------------------------------------------------------------
+
+FLAPPING_RESTARTS = 6  # restarts of one placement within FLAPPING_WINDOW set the flag
+FLAPPING_WINDOW = timedelta(hours=1)
+# The stored report states that carry an exit reason: a single step over one counts with it.
+EXIT_STATES = ("exited", "rate_limited")
+NOT_COUNTED = "network"  # an outage of the provider says nothing about the agent
+
+
+def runner_starts(placement: Any, fields: dict[str, Any]) -> list[str | None]:
+    """The starts after an exit a current report makes known, each with the reason of the
+    exit it followed: the step in `restarts` over the stored report of the same generation
+    (from 0 in a new one). Only a single step after a stored exit has a known reason; the
+    starts of reports the runner coalesced count without one, at most FLAPPING_RESTARTS of
+    them, which is all a flag needs."""
+    stored = placement.reported
+    same = stored is not None and stored.get("observed_generation") == fields["observed_generation"]
+    steps = fields["restarts"] - (stored["restarts"] if same else 0)
+    if steps <= 0:
+        return []
+    if steps == 1 and same and stored["state"] in EXIT_STATES:
+        return [stored.get("reason")]
+    return [None] * min(steps, FLAPPING_RESTARTS)
+
+
+def restarted(conn: Connection, placement_id: str, source: str, reasons: list[str | None]) -> bool:
+    """Record restarts of the placement and set `flapping_since` once FLAPPING_RESTARTS of
+    them counted within FLAPPING_WINDOW. Rows older than the window go. True when this set
+    the flag, so the caller tells the runner."""
+    if not reasons:
+        return False
+    now = clock.now()
+    r = t.placement_restart.c
+    conn.execute(
+        delete(t.placement_restart).where(
+            r.placement_id == placement_id, r.at <= now - FLAPPING_WINDOW
+        )
+    )
+    conn.execute(
+        insert(t.placement_restart),
+        [
+            {"placement_id": placement_id, "at": now, "source": source, "reason": why}
+            for why in reasons
+        ],
+    )
+    counted = conn.execute(
+        select(func.count())
+        .select_from(t.placement_restart)
+        .where(
+            r.placement_id == placement_id,
+            or_(r.reason.is_(None), r.reason != NOT_COUNTED),
+        )
+    ).scalar_one()
+    if counted < FLAPPING_RESTARTS:
+        return False
+    flagged = conn.execute(
+        update(t.placement)
+        .where(t.placement.c.id == placement_id, t.placement.c.flapping_since.is_(None))
+        .values(flapping_since=now)
+    ).rowcount
+    if flagged:
+        _flagged(conn, row(conn, placement_id))
+    return bool(flagged)
+
+
+def _flagged(conn: Connection, placement: Any) -> None:
+    """The flag was set: `placement_flapping` to the runner, the agent and the profile's
+    owner, and the owner's personal request to look at why (§15.14)."""
+    r = t.placement_restart.c
+    last = conn.execute(
+        select(r.source, r.reason)
+        .where(r.placement_id == placement.id, or_(r.reason.is_(None), r.reason != NOT_COUNTED))
+        .order_by(r.n.desc())
+        .limit(FLAPPING_RESTARTS)
+    ).all()
+    reasons = [x.reason or ("restart" if x.source == "restart" else None) for x in reversed(last)]
+    agent_id = _principal(conn, placement.membership_id)
+    the_agent = [f"member:{agent_id}"] if agent_id else []
+    owner = f"member:{profile_owner(conn, placement)}"
+    events.emit(
+        conn,
+        placement.project_id,
+        "placement_flapping",
+        list(dict.fromkeys([runner_audience(placement.runner_id), *the_agent, owner])),
+        {
+            "placement_id": placement.id,
+            "flapping_since": clock.rfc3339_or_none(placement.flapping_since),
+            "reasons": reasons,
+        },
+        subject=("placement", placement.id),
+    )
+    # A late start after a stop, or while closing, asks no one, as an outage does (§15.7). A
+    # profile admitted before its first membership has an owner to ask; one still to be made
+    # has no profile the request could name.
+    if placement.desired != "running" or agent_of(conn, placement) is None:
+        return
+    from maity_hub.routes.requests import file_hub_notice
+
+    agent, runner_name = _agent_and_runner_name(conn, placement)
+    why = ", ".join(_one_line(reason or "unknown") for reason in reasons)
+    request_id = file_hub_notice(
+        conn,
+        placement.project_id,
+        placement.membership_id,
+        agent.id,
+        f"{agent.handle} on {runner_name or placement.id} keeps restarting",
+        f"Placement {placement.id} on runner {runner_name or '-'} restarted"
+        f" {FLAPPING_RESTARTS} times within an hour; last reasons: {why}.",
+    )
+    conn.execute(
+        update(t.placement)
+        .where(t.placement.c.id == placement.id)
+        .values(flapping_request_id=request_id)
+    )
+
+
+def withdraw_flapping_request(conn: Connection, placement_id: str, reason: str) -> None:
+    """Withdraw the owner's request for the flag while it is open: on a clearing, a stop
+    or a close, as for an outage (§15.7); a stop keeps the flag itself."""
+    request_id = conn.execute(
+        select(t.placement.c.flapping_request_id).where(t.placement.c.id == placement_id)
+    ).scalar()
+    if request_id is None:
+        return
+    from maity_hub.routes.requests import withdraw_hub_notice
+
+    withdraw_hub_notice(conn, request_id, reason)
+    conn.execute(
+        update(t.placement).where(t.placement.c.id == placement_id).values(flapping_request_id=None)
+    )
+
+
+def refuse_flapping(conn: Connection, placement: Any, actor: Actor | None) -> None:
+    """An agent's restart or change of spec, a proposed one too, while the placement is
+    flapping: refused unless the agent's trust is `admin` or `owner` (§15.14). The caller
+    never asks this for a human, whose own action is never refused."""
+    if placement.flapping_since is None or clears_flapping(conn, placement, actor):
+        return
+    raise Refusal(
+        409,
+        "placement_flapping",
+        "the placement keeps restarting: a human or an agent with trust admin or owner looks"
+        " first",
+        {"flapping_since": clock.rfc3339_or_none(placement.flapping_since)},
+    )
+
+
+def clears_flapping(conn: Connection, placement: Any, actor: Actor | None) -> bool:
+    """Whether the action clears flapping (§15.14): a human's, or an agent's with trust
+    `admin` or `owner` in the placement's project. Any other agent's does not, nor one
+    bridged for a served member, nor a membership inactive or of another project."""
+    if actor is None or actor.bridge is not None:
+        return False
+    if actor.human_id is not None:
+        return True  # a human who is no member of the project
+    if actor.membership_id is None:
+        return False
+    member = conn.execute(
+        select(t.membership.c.human_id, t.membership.c.trust).where(
+            t.membership.c.id == actor.membership_id,
+            t.membership.c.project_id == placement.project_id,
+            t.membership.c.active.is_(True),
+        )
+    ).first()
+    return member is not None and (
+        member.human_id is not None or member.trust in ("owner", "admin")
+    )
+
+
+def _clear_flapping(conn: Connection, placement_id: str) -> None:
+    """The flag goes, and with it every restart recorded: the next window starts afresh."""
+    withdraw_flapping_request(conn, placement_id, "someone with the right restarted or changed it")
+    conn.execute(
+        update(t.placement).where(t.placement.c.id == placement_id).values(flapping_since=None)
+    )
+    conn.execute(
+        delete(t.placement_restart).where(t.placement_restart.c.placement_id == placement_id)
+    )
 
 
 def recently_closed() -> datetime:
@@ -1912,17 +2269,28 @@ def _removed(conn: Connection, placement: Any, epoch: int, now: datetime, actor:
     return current
 
 
-def owner_only_revocation(conn: Connection, placement: Any) -> bool:
-    """The credential the placement names is revoked, and only the agent profile's owner
-    may undo that revocation (`undone_by_anyone`)."""
+def revocation_of(conn: Connection, placement: Any) -> Any:
+    """The revocation of the credential the placement names (`revoked_at`, `revoked_by`,
+    `revoked_reason`); None where it names no credential or one that is not revoked. The one
+    read behind the removal's stop (`owner_only_revocation`) and the check of every start
+    (`routes/placements._check_rejoin`), so both decide on the same row."""
     if placement.credential_id is None:
-        return False
+        return None
     revoked = conn.execute(
         select(
             t.credential.c.revoked_at, t.credential.c.revoked_by, t.credential.c.revoked_reason
         ).where(t.credential.c.id == placement.credential_id)
     ).first()
     if revoked is None or revoked.revoked_at is None:
+        return None
+    return revoked
+
+
+def owner_only_revocation(conn: Connection, placement: Any) -> bool:
+    """The credential the placement names is revoked, and only the agent profile's owner
+    may undo that revocation (`undone_by_anyone`)."""
+    revoked = revocation_of(conn, placement)
+    if revoked is None:
         return False
     runner = conn.execute(
         select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
@@ -1989,28 +2357,23 @@ def _named_elsewhere(conn: Connection, placement: Any) -> bool:
 def _revoke_removed(conn: Connection, placement: Any, actor: Actor) -> None:
     """`revoked_reason: workspace_removed` (§10), told like any revocation (§15.10). The
     placement is not stopped by it: a start that came in meanwhile joins anew (`rejoin`)."""
-    from maity_hub.auth.revocation import revoke
+    from maity_hub.auth.revocation import revoke_and_tell
 
-    if not revoke(conn, placement.credential_id, "workspace_removed", None, stops_placements=False):
-        return
-    # Told in the project of the instance's attachment to the placement's membership (§6.17).
-    a = t.instance_attachment
-    member = conn.execute(
-        select(t.membership.c.project_id, t.membership.c.agent_id)
-        .join(a, a.c.membership_id == t.membership.c.id)
-        .where(
-            a.c.credential_id == placement.credential_id,
-            a.c.membership_id == placement.membership_id,
-        )
-    ).one()
-    events.emit(
-        conn,
-        member.project_id,
-        "credential_revoked",
-        [f"member:{member.agent_id}", "trust:owner"],
-        {"credential_id": placement.credential_id, "reason": "workspace_removed"},
-        actor=actor,
-        subject=("credential", placement.credential_id),
+    def told() -> list[tuple[str, str, Actor | None]]:
+        # In the project of the instance's attachment to the placement's membership (§6.17).
+        a = t.instance_attachment
+        member = conn.execute(
+            select(t.membership.c.project_id, t.membership.c.agent_id)
+            .join(a, a.c.membership_id == t.membership.c.id)
+            .where(
+                a.c.credential_id == placement.credential_id,
+                a.c.membership_id == placement.membership_id,
+            )
+        ).one()
+        return [(member.project_id, member.agent_id, actor)]
+
+    revoke_and_tell(
+        conn, placement.credential_id, "workspace_removed", None, told, stops_placements=False
     )
 
 

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock
+from maity_hub import clock, scopes
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -97,6 +97,7 @@ def test_the_member_view_has_the_contract_shape(
         "subagents_by",
         "team",  # the team's rulebook and its instances (§6.17, §6.18)
         "instances",
+        "last_delivered",  # agents only, null while none is on record (§6.2)
         "keep_the_why_unconfirmed",  # §6.1: set while the commitment is open
     }
     assert (view["cross_owner"], view["line_consent"]) == (False, False)
@@ -109,6 +110,7 @@ def test_the_member_view_has_the_contract_shape(
     assert set(view["session"]) == {"id", "harness", "model", "client", "started_at", "listening"}
     human = owner.get(f"/projects/maintainer/maity/members/{owner.id}").json()
     assert "owner_id" not in human and "session" not in human and "harness" not in human
+    assert "last_delivered" not in human  # a human's view carries none (§6.2)
 
 
 def test_members_are_listed_humans_first_then_by_handle(
@@ -127,8 +129,12 @@ def test_presence_is_computed_from_the_last_call(
     assert (
         owner.get(f"/projects/maintainer/maity/members/{agent.id}").json()["presence"] == "offline"
     )  # no session
-    agent.resume()
+    # The clock stands still from before the resume, so the last use it stores is `start`
+    # itself: read after it on the real clock, a slow machine's second between the two
+    # turned 179 s into 180 s and more (tsk-y3jwc49858hj).
     start = clock.now()
+    clock.set_source(lambda: start)
+    agent.resume()
     # An instance's last use is written at most once a minute, so its presence counts from
     # the latest call the stored time may stand for, 60 s after it (§2.4, §5.3).
     steps = ((60, "online"), (179, "online"), (181, "away"), (2 * 3600 + 61, "offline"))
@@ -210,6 +216,77 @@ def test_member_changes_are_checked(
     agent = flow.agent(make_client, owner)
     response = owner.patch(f"/projects/maintainer/maity/members/{agent.id}", body)
     assert response.json()["error"]["details"]["fields"] == fields
+
+
+def test_a_proxy_is_kept_at_a_trust_a_proxy_holds(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3: a PATCH that leaves a proxy at a trust outside `scopes.PROXY_TRUSTS` is `invalid`
+    (`proxy_needs_admin`), the fact `GET …/roles` reads for `proxy_adds` (tsk-dt17w52jpepm).
+    A proxy is an agent: a trust only a human holds is `humans_only` first."""
+    agent = flow.agent(make_client, owner)
+    path = f"/projects/maintainer/maity/members/{agent.id}"
+    agent_trusts = [trust for trust in scopes.TRUSTS if trust not in scopes.HUMAN_TRUSTS]
+    for trust in agent_trusts:
+        if trust in scopes.PROXY_TRUSTS:
+            continue
+        refused = owner.patch(path, {"trust": trust, "role": "proxy"})
+        assert refused.status_code == 400, (trust, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_needs_admin"}
+    [held] = scopes.PROXY_TRUSTS
+    made = owner.patch(path, {"trust": held, "role": "proxy"})
+    assert (made.status_code, made.json()["role"]) == (200, "proxy"), made.text
+    for trust in agent_trusts:
+        if trust not in scopes.PROXY_TRUSTS:
+            left = owner.patch(path, {"trust": trust})
+            assert left.json()["error"]["details"]["fields"] == {"role": "proxy_needs_admin"}
+    again = owner.patch(path, {"trust": held, "role": "proxy", "areas": ["hub/"]})
+    assert (again.status_code, again.json()["areas"]) == (200, ["hub/"]), again.text
+
+
+def test_no_patch_makes_a_human_a_proxy(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3, §6.2: a proxy is an agent (the maintainer's decision of 2026-12-22), at every
+    trust, the one a proxy holds included."""
+    human = flow.human(make_client, migrated, "deputy")
+    factory.membership(migrated, _project_id(migrated), "coder", human_id=human.id)
+    path = f"/projects/maintainer/maity/members/{human.id}"
+    for trust in scopes.TRUSTS:
+        refused = owner.patch(path, {"trust": trust, "role": "proxy"})
+        assert refused.status_code == 400, (trust, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_is_for_agents"}
+    refused = owner.patch(path, {"role": "proxy"})
+    assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_is_for_agents"}
+    shown = owner.get(path).json()
+    assert (shown["trust"], shown["role"]) == ("member", "coder")
+
+
+def test_a_human_proxy_from_before_moves_off_proxy_at_the_next_change(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3, §6.2: a human who is a proxy from before the rule stays one until a change names
+    their trust or role; that change gives another role, or is refused and changes nothing.
+    A change of neither leaves them as they are."""
+    human = flow.human(make_client, migrated, "deputy")
+    factory.membership(migrated, _project_id(migrated), "proxy", human_id=human.id)
+    path = f"/projects/maintainer/maity/members/{human.id}"
+    for body in ({"trust": "admin"}, {"role": "proxy"}, {"trust": "admin", "role": "proxy"}):
+        refused = owner.patch(path, {**body, "areas": ["hub/"]})
+        assert refused.status_code == 400, (body, refused.text)
+        assert refused.json()["error"]["details"]["fields"] == {"role": "proxy_is_for_agents"}
+    shown = owner.get(path).json()
+    assert (shown["trust"], shown["role"], shown["areas"]) == ("admin", "proxy", ["/"])
+    kept = owner.patch(path, {"areas": ["web/"]})
+    assert (kept.status_code, kept.json()["role"]) == (200, "proxy"), kept.text
+    moved = owner.patch(path, {"role": "coder"})
+    assert moved.status_code == 200, moved.text
+    assert (moved.json()["trust"], moved.json()["role"], moved.json()["role_base"]) == (
+        "admin",
+        "coder",
+        "coder",
+    )
+    assert _last(migrated, "member_updated").payload["changed"] == ["role", "role_base"]
 
 
 def test_the_last_owner_stays(owner: flow.Human) -> None:
@@ -366,6 +443,11 @@ def test_profiles_belong_to_their_human(
         "git_identity",
         "allowed_projects",
         "project_texts",  # how another owner's project texts reach it (§6.3)
+        "public_note",  # the agent's own line and its owner's switch (§6.3)
+        "public_note_by",
+        "public_note_confirmed_by",
+        "public_note_updated_at",
+        "public_note_visible",
         "memberships",
         "created_at",
         "deleted_at",  # null until its owner deletes it (§6.3)

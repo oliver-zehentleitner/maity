@@ -46,7 +46,7 @@ The runner (`maity-runner`) does not run there: use WSL. So far this was run in 
 been tried against a real hub on a Windows machine.
 
 `maity --version` prints the release version and build revision:
-`maity 0.1.0 (build <revision>)`. A `-dirty` suffix means the CLI
+`maity 0.1.3 (build <revision>)`. A `-dirty` suffix means the CLI
 source had uncommitted changes. Wheels carry a stamp made from the
 source repository; a source distribution preserves it when rebuilt
 without Git. Source and editable checkouts show their current revision.
@@ -213,6 +213,28 @@ was started, and not to poll on a timer; stdout stays the JSON alone.
 Under a runner (`MAITY_SUPERVISOR` set, which starts the next run itself)
 and with `--keep-cursor` (the runner's own wait) that line is left out, as
 on every other exit.
+
+The hub lets one wait per credential run: a second one ends the first
+with exit 6. So a wait that finds another one of its credential still
+running on this machine warns before it starts, as its first line on
+stderr, and starts anyway:
+`maity: a wait is already running for this credential, PID 4711: the hub lets only one wait per credential run, so starting this one ends that one with exit 6`.
+It is a warning, not a lock: nothing is refused or delayed, stdout and
+the exit codes are as before, and the wait it names ends with exit 6 as
+it always did. A wait writes `wait.json` beside the state when it starts
+(its PID, its process's start time, the time by which it must have ended
+and the credential's fingerprint; mode 0600), over the marker of the
+wait before it, and never removes it: the file of a wait that has ended
+stays until the next wait overwrites it. A marker whose process is
+gone, is another process by its start time, or belongs to another
+credential warns nothing, and neither does one that cannot be read; a
+state directory that cannot be written gets no marker, and the wait runs
+as before. Where the system names no start time of a process (macOS), a
+running PID counts only until the time the marker's wait must have ended
+by, so there the warning can be wrong: a PID given to another process
+before that time is taken for a wait that has already ended. Two waits
+started in the same instant, or on different machines or in different
+containers, are not seen.
 
 `--related` keeps a message or request, a project state, policy or rules
 change, an event that mentions you or is about you (its `subject` or
@@ -578,13 +600,13 @@ transferred project needs no new join.
 | `maity say --chat <conversation> "…"` | `POST …/conversations/{id}/messages` (§9): a group chat, or the agent's own member id (the same as `say human`); no `--type`, no `--task` |
 | `maity say … --attach FILE` | each file first `POST …/attachments` (§8.7), at most 10; then the message names them. Any form of `say`. See [Chats and files](#chats-and-files) |
 | `@handle` in a message, note or report | a mention (§8.6). When two members share a short handle, the hub refuses it (`ambiguous_mention`); the CLI prints the global names it could mean, so you write `@owner/handle`. Where the hub sends a member's global name (the member list behind `maity messages`, placements, notes, check-in), a shared short handle is shown as `owner/handle` (§6.3); your own is built from the packet. Peers in the resume packet and chat participants show a namesake agent as `owner/handle` too; a human keeps its handle when only agents share it |
-| `maity request forward <request> --to MEMBER\|trust:admin [--reason R] [--json]` | `POST …/requests/{id}/forward` (§7) with the resolved member id or `trust:admin` and optional reason; prints `forwarded <request>`. The hub checks the current holder, target and request state |
+| `maity request forward <request> --to MEMBER\|trust:admin [--reason R] [--on-behalf-of MEMBER] [--json]` | `POST …/requests/{id}/forward` (§7) with the resolved member id or `trust:admin` and optional reason; prints `forwarded <request>`. `--on-behalf-of` (id or handle) is a proxy relaying its owner's forward, sent as `on_behalf_of` (§2.3), and only when given. The hub checks the current holder, target and request state, and its refusals (`proxy_relays_only`, `proxy_only`, `not_a_member`, `not_an_owner`) are printed as they come, as for `answer` |
 | `maity request claim <request> [--json]` | `POST …/requests/{id}/claim` (§7) with `{}`; prints `claimed <request>`. The first eligible admin claims a request in the admin pool; the hub's `request_claimed`, rights and humans-only refusals pass through |
 | `maity request withdraw <request> [--reason R] [--json]` | `POST …/requests/{id}/withdraw` (§7) with the optional reason; prints `withdrawn <request>`. The asker or a holder of `requests:answer` may withdraw a non-personal project request; the hub checks rights and request state, and its refusals are printed as they come |
 | `maity answer <request> [--reply ID] [--text T] [--on-behalf-of MEMBER]` | `POST …/requests/{id}/answer` (§7); `--on-behalf-of` (id or handle) is a proxy relaying its owner's answer, sent as `on_behalf_of` (§2.3) |
 | `maity ask "…" --to T --class C --task ID [--wait]` | `POST …/requests` with `task_id` (§7). Without `--wait` the CLI sends no `while_open`, and the hub takes the class's default: `wait` for a `consent`, `proceed_provisionally` for the rest, which leaves the card as it is. `--wait` sends `while_open: wait`: a card the asker holds is `blocked` until the request is answered or withdrawn |
 | `maity ask "…" --to owner --class decision\|consent --action "METHOD PATH[?QUERY]" [--action-body FILE\|-]` | `POST …/requests` with `action: {method, path, query, body}` (§2.3, §7): a proxy asking its owner's go for one call. The query is put in the order `maity api --query` sends it, the body is the file's text as it is; then `maity api METHOD PATH --json FILE --on-request <request>` |
-| a handle as an argument | `say <to>`, `ask --to`, `request forward --to`, `takeover --to`, `answer --on-behalf-of` and the placement commands read `GET …/members` and send the member id (§6.24): a current handle, a former one (`aliases`), or a global name `owner/handle` with either part former. Several candidates are refused with their names, unless exactly one is a human whose current handle it is. A name nobody has goes to the hub as given, except for `--on-behalf-of`, which refuses it. The placement commands resolve the name against the member list before they look at the placements, so two members sharing a name are refused and never settled by which one happens to be placed; only a name no member has is matched against the placements' own handles |
+| a handle as an argument | `say <to>`, `ask --to`, `request forward --to`, `takeover --to`, `answer --on-behalf-of`, `request forward --on-behalf-of` and the placement commands read `GET …/members` and send the member id (§6.24): a current handle, a former one (`aliases`), or a global name `owner/handle` with either part former. Several candidates are refused with their names, unless exactly one is a human whose current handle it is. A name nobody has goes to the hub as given, except for `--on-behalf-of`, which refuses it. The placement commands resolve the name against the member list before they look at the placements, so two members sharing a name are refused and never settled by which one happens to be placed; only a name no member has is matched against the placements' own handles |
 | `maity release list` | `GET …/tasks?kind=release&status=all`, every page |
 | `maity release show [card]` | `GET …/tasks/{card}`; without a card, the release in flight |
 | `maity release tick <item> [--release card] [--undo]` | `POST …/tasks/{card}/checklist/{item}` (§6.7) |
@@ -879,8 +901,11 @@ unless told otherwise. A note's text is printed with terminal control
 sequences removed.
 
 `link add` sends a GitHub issue or pull request URL as a forge link,
-which the hub observes (§6.13), and any other https URL, another forge's
-issue included, as a plain link it never fetches. `--plain` keeps a forge URL plain, for
+which the hub observes (§6.13), and so a GitLab merge request URL
+(`https://<host>/<group>[/<subgroup>…]/<project>/-/merge_requests/<n>`,
+a path of 2 to 22 segments, on any host: whether the hub reads that host
+is its call, §17.4.1). Any other https URL, another forge's issue
+included (a GitLab issue too), goes as a plain link it never fetches. `--plain` keeps a forge URL plain, for
 an issue of another repository. Whether a forge URL belongs to the
 project's repository is the hub's call. `link list` shows each link
 with the state and title the hub last observed.
@@ -1104,7 +1129,8 @@ empty placeholders Claude Code's sandbox leaves in a clone are in
 
 What stays in `maity` is the runner's agents' side: the internal
 `maity runner loop`, `stub`, `logcap`, `plaincall`, `limitread`,
-`scratchop`, `skillop`, `trust`, `codexd` and `worktree-prune`, which
+`scratchop`, `skillop`, `trust`, `codexd`, `worktree-prune` and
+`git-leftovers`, which
 the runner starts as the agents' user, in a session or on an ssh host
 through that host's own `maity`. They are not listed in `maity --help`,
 and an ssh host needs only `maity`. `runner` is taken only as the first
@@ -1115,8 +1141,8 @@ options.
 
 ## `maity gh`
 
-A placed agent's pull requests, on its own clone's repository only: the
-repository the runner recorded for the clone, never one the command line or
+A placed agent's pull requests and CI runs, on its own clone's repository
+only: the repository the runner recorded for the clone, never one the command line or
 the environment names. gh itself does not run in a placed session; `maity
 gh` runs it outside the sandbox, in an empty directory, and takes only
 these shapes (`maity gh --help`):
@@ -1125,23 +1151,90 @@ these shapes (`maity gh --help`):
 maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]
 maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]
 maity gh pr list [--limit <n, at most 1000>] [--json]
-maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>)
-maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>)
-maity gh pr ready [<number> | <branch>]
+maity gh pr edit <number> --body-file <file in this clone or the scratch>
 maity gh run list --commit <sha>
 maity gh run view <run id> [--job <job id>] [--log-failed]
+maity gh pr merge <number> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>)
+maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>)
+maity gh pr ready [<number> | <branch>]
 ```
 
 `pr list` prints the open pull requests, one line each as `<number>
 <head commit> <true|false> <head branch>` (`true`: the head is on a fork),
 or with `--json` the same four fields as a JSON array. With more open than
-`--limit` (200 by default) it lists none and exits 1. Every command needs
-`pull_requests = true` in the repository's grant on the runner; `pr
-merge`, `pr edit`, `pr ready` and `run list|view` are the lead commands,
+`--limit` (200 by default) it lists none and exits 1. `pr edit <number>
+--body-file <file>` sets the body only, of your own pull request: its
+head is the clone's current branch on the clone's repository (not a
+fork). The body passes the checks `pr create` makes, no attribution line
+(`Generated with`, `Generated by`, `Co-Authored-By:` or `Claude-Session:`
+at a line's start) among them. `run list --commit <sha>` prints the CI
+runs of a commit (the full sha) as JSON, and `run view <run id>` a run
+with its jobs and their ids; with `--log-failed` it prints the failed
+steps' log, its last 400 lines, and says when it cut it. With several
+failed jobs, give `--job <job id>` to get one job's failed steps. Both
+only read, and only the runs of the clone's repository. Every command
+needs `pull_requests = true` in the repository's grant on the runner; `pr
+merge`, `pr ready` and the wider `pr edit` (any pull request of the
+repository, its title too, by number or branch) are the lead commands,
 which also need `lead = true` there and a member whose role the hub names
-`manager` (or a project role built on it).
+`manager` (or a project role built on it). `pr merge` asks the hub which
+head it may merge. While the project asks for no approved head
+(`policy.head_approvals` is 0, the default, or the hub does not know the
+setting yet), it merges the head you name, and `--match-head-commit` is
+required. Once the project asks for one (`head_approvals` above 0), it
+merges only the head the hub names as approved, pinned to exactly that
+commit: `--match-head-commit` may be left out, and one that names another
+head is refused. Without an approved head, or when the hub's answer does
+not say, nothing is merged: the command prints `maity: not merged: …`
+with the reason and exits 4.
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
-has the details.
+has the details. On a repository the runner lists as GitLab (its
+`[forges]`, gitlab.com built in), `maity gh` refuses and says so; maity
+has no GitLab merge request commands yet.
+
+## `maity git push`
+
+A placed agent's push, to its own clone's repository only: the repository
+the runner recorded for the clone, never one the command line, the
+clone's configuration or the environment names. It takes one shape
+(`maity git push --help`):
+
+```
+maity git push [origin] [<branch>] [--force-with-lease <sha>]
+```
+
+The branch (the current one if left out) goes to the same name on that
+repository. A URL, another remote, `src:dst`, `+`, a delete, a tag, a
+full ref and the default branch are refused before anything is sent; the
+only force is `--force-with-lease` with the full sha of the remote head
+you read. The default branch is read from the repository at each call,
+and when it cannot be read nothing is pushed. It runs only in a session a
+runner placed, and only where the runner keeps its records outside the
+clone (not under Codex). Which sessions the runner sets it up for, and
+where `git push` itself is denied, is in
+[`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session).
+
+How the push is made follows the runner's `push` record:
+
+- **GitHub** (two lines): over https, with gh's login as the only
+  credential helper and no redirect followed.
+- **GitLab** (a first line `gitlab`): over ssh, and only where the runner
+  also wrote a `push_ssh` record, which names the ssh program, the socket
+  of an ssh agent that holds the repository's push key, the port and the
+  host's keys
+  ([the record](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push_ssh-record)).
+  maity reads no key and no key file. ssh is started with a fixed
+  argument list: no configuration file (`-F none`, so neither
+  `~/.ssh/config` nor the system's), no identity file, no agent but the
+  record's, the record's host keys only and checked strictly, no prompt,
+  no proxy or jump host, no forwarding. Before git starts, maity looks
+  whether the agent's socket takes a connection from where it runs, and
+  says so in words when it does not (a sandbox that blocks Unix sockets,
+  or an agent that has ended). Without a `push_ssh` record the push is
+  refused in words. The runner writes that record where the repository
+  has a push key and the placement is a sandboxed Claude Code one on the
+  local backend; every other GitLab placement is refused this way. Not
+  on Windows.
 
 ## Exit codes
 

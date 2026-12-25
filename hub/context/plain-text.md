@@ -1,12 +1,33 @@
 # Plain text
 
+## A group chat's and a cross-project chat's title is one line of plain text, as a name
+
+**Id:** 8a328938-f790-4a86-a60a-f220d27536f6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the review of #2710 (PR B of card tsk-4t267a0r0272, item 4), 2026-12-14; hub/src/maity_hub/routes/conversations.py (GroupIn, GroupPatch); hub/src/maity_hub/routes/cross_chats.py (CreateIn, PatchIn); hub/tests/test_plain_text.py (test_no_group_or_cross_chat_title_takes_a_bidi_control)
+**Revisit when:** a chat title is set by another route, or a title stored before this rule needs to be read by an agent as text
+
+The title of a group chat and of a cross-project chat is a Name: when a chat is made or renamed, a title with a
+character plain_name refuses (a control, a bidi control, a zero-width character) is control_character, as a display name
+is. null still clears a title. The rule holds for what is written; a title stored before it is kept as it is, and the
+dashboard draws it without bidi controls (web/context/chat.md, the entry on names and bidi controls).
+
+**Reason:** a title stands beside other text in the chat list and the chat's heading, as a member's name does, so it follows
+the same rule.
+
+**Rejected alternatives:**
+- Checking the title in the route body instead of the model: the model's Name is the one check every name field uses.
+- Cleaning a stored title on read: the hub keeps what was stored, and the dashboard cleans what it draws.
+
 ## Names and short texts follow one rule, by Unicode category, kept in `plain_text.plain`; values stored before it are folded where they are written into text, not migrated
 
 **Id:** 893c6bee-9785-4e29-ae44-c8e6c71947df
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-zadkerpebgd5 (one plain-text rule for names, notes, URLs and subjects), 2026-11-14; `plain_text.py` `NOT_PLAIN`, `plain`, `plain_line`, which tsk-kpaye5hmyz39 started for a bridge's purpose; card tsk-381tbxvqydg3 (a checklist item and a restricted text take the rule), 2026-11-24
+**Source:** card tsk-zadkerpebgd5 (one plain-text rule for names, notes, URLs and subjects), 2026-11-14; `plain_text.py` `NOT_PLAIN`, `plain`, `plain_line`, which tsk-kpaye5hmyz39 started for a bridge's purpose; card tsk-381tbxvqydg3 (a checklist item and a restricted text take the rule), 2026-11-24; card tsk-meba3dzxhg3z (a public bio takes the rule, the owner's option A: `plain`, not `plain_name`), 2026-12-22
 **Revisit when:** Python's `unicodedata` gains Extended_Pictographic, an emoji sequence people use is refused in a name (one whose joiner stands after a symbol outside the emoji blocks, or one newer than the Python's Unicode data, whose code points are Cn there), or a field needs a character of the set (a name that must keep U+200D, a note that must keep a carriage return), or a migration touches the tables that hold these values anyway; also when names that look alike become a problem: the rule does not compare names, so a name of letters and spaces that reads as blank in some font, or one of Cyrillic letters that look Latin, passes; and when a ZWJ emoji in a display name shows split in a folded title (a notification title, the join page, the rules heading), which a name-aware fold would keep whole
 **See:** mail.md#one-row-never-stops-the-outbox-a-mail-that-cannot-be-built-is-failed-before-it-is-admitted-and-rows-left-in-sending-need-no-migration — 34e5cd71-12cb-4484-b03c-2c4309665605 — as of 2026-11-14
 
@@ -18,7 +39,12 @@ field the rule covers calls it: a project's name and every display name (`models
 project's links (`person_links.website_problem`), a review's subject, and a human's preferences
 (`preferences.check`); a bridge's purpose through `is_plain_line`, the same rule; a role
 rule's checklist item (`routes/projects.py` `_checklist_error`) and a card's restricted text
-(`routes/restricted.py` `_text`, keeping line feed and tab) since tsk-381tbxvqydg3. The answer keeps each field's existing reason (`control_character`,
+(`routes/restricted.py` `_text`, keeping line feed and tab) since tsk-381tbxvqydg3; a person's
+public bio (`public_people.bio_problem`, nothing kept) since tsk-meba3dzxhg3z. The bio had a set of
+its own before (C0 and the nine bidi overrides and isolates); the owner chose `plain` over
+`plain_name` for it, so an emoji ZWJ sequence is refused in a bio edit while a bio of spaces
+only stays accepted, and a bio stored before is shown unchanged and checked only when a
+`PATCH /me` sends `public_bio`. The answer keeps each field's existing reason (`control_character`,
 `not_a_url`, `format`, `multiline` for a checklist item, and `invalid` for a display name at registration and an organisation's), so a client that knew a field's reasons meets no new one there, except
 the invitation note, whose character refusal now says `control_character` rather than
 `invalid`.
@@ -106,3 +132,32 @@ stored today.
   exception below.
 - A new reason such as `format_character`: clients would need a new branch for what is one
   refusal to the person typing.
+
+## A DNS name is checked in `forge.dns_name`, which a person's links import, not in a module of its own
+
+**Id:** 8afe504a-8302-4f12-8834-2897f6d72f92
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-e37zwpg18j81 (one segment rule and one DNS-host check), 2026-12-10; `tests/test_forge_kinds.py` `checks_run`; `net.py`'s imports
+**Verification:** corroborated
+**Revisit when:** `test_forge_kinds.py` stops patching `forge._DNS_HOST` and `forge._SEGMENT` by name, a third module needs the DNS-name check, or `net.py` no longer imports `config`
+
+A repository URL's host (`forge.dns_host`, §6.1) and a person's website, Mastodon and Bluesky
+hosts (`person_links`, §16.9) were one check written twice (`forge._dns_host`,
+`person_links._dns`). It is now `forge.dns_name`, with its pattern as text in `forge.DNS_NAME`
+for the name forms that embed it; `person_links` imports both. `forge.dns_host` is `dns_name`
+plus the refusal of `localhost` and the names under it, which only a repository URL has. A
+repository path's segment (`forge.valid_segment`, one `_SEGMENT`) stays in `forge` with it.
+
+**Reason:** the long-value tests of the URL check (`checks_run` in `test_forge_kinds.py`) count
+the uses of `forge._DNS_HOST` and `forge._SEGMENT` by patching those names in `forge`; a check
+moved elsewhere would bypass the patch, and the tests that pin the refusal's cost would read 0
+for an ordinary URL and fail. Keeping both in `forge` left every existing test unchanged.
+
+**Rejected alternatives:**
+- `net.py`, which the card proposed: it imports `config` at the top (and `config` imports `forge`
+  inside a function), so a DNS check there would pull the settings into `forge` and
+  `person_links`, and the counting tests would need new patch targets.
+- `plain_text.py`, also proposed: it holds the plain-text rule by Unicode category; a DNS name is
+  another rule, and the same patch targets would move.
