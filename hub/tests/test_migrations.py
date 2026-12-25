@@ -3750,7 +3750,7 @@ def test_head_approvals_reads_0_for_a_project_from_before_it_and_its_downgrade_d
 def test_review_settings_read_as_no_requirement_for_a_project_from_before_them(
     engine: Engine,
 ) -> None:
-    """20261225201715 (§6.1, §6.35, the review requirement): a project made before the revision
+    """20261225201715 (§6.1, §6.36, the review requirement): a project made before the revision
     reads no requirement, no cap, empty lists and no merge role, in its row's reading and in
     the policy the hub serves; the downgrade drops the seven columns, set values included, and
     the upgrade adds them again at their defaults."""
@@ -3790,7 +3790,7 @@ def test_review_settings_read_as_no_requirement_for_a_project_from_before_them(
                 update(t.project).values(
                     review_approvals=2,
                     review_outside_max=1,
-                    review_outside_allow=[{"id": "hum-0000000000aa", "owner": None}],
+                    review_outside_allow=["hum-0000000000aa"],
                     review_outside_deny=["hum-0000000000bb"],
                     review_merge_role="manager",
                 )

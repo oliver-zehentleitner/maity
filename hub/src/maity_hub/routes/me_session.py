@@ -781,7 +781,7 @@ def _packet(
                 confirmed_by_of(conn, [project])[project.id],
             ),
             # `own_agents` by handle; the review lists as counts, since only a human with
-            # `project:admin` reads their entries (§6.1, §6.35).
+            # `project:admin` reads their entries (§6.1, §6.36).
             "policy": review_lists.served(
                 conn,
                 policy_shown(conn, policy_of(project)),

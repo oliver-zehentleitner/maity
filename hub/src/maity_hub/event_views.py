@@ -367,7 +367,7 @@ def shaped_restricted(row: Any, payload: Any, reads: _RestrictedReads) -> Any:
 
 
 def shaped_review_lists(conn: Connection, payload: Any, full: bool) -> Any:
-    """A `policy_changed` served per reader at read (§6.1, §6.35 "Who reads the lists"): the
+    """A `policy_changed` served per reader at read (§6.1, §6.36 "Who reads the lists"): the
     stored payload keeps the lists' ids, `old` and `new` show them as `review_lists.served`
     does, and where they differ on either list the `reason`, which may name a person, is
     `null` for a reader of counts. A payload without the lists (a role change, or one stored

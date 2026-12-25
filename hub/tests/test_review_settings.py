@@ -1,8 +1,9 @@
-"""docs/api.md §6.1 and §6.35 (#2506), the review requirement's settings (tsk-340jwya09az9,
+"""docs/api.md §6.1 and §6.36 (#2506), the review requirement's settings (tsk-340jwya09az9,
 part 1 of the build): the seven `review_*` policy fields, who writes them, their checks, how
-the two lists of outside reviewers are stored, and how they are served per reader in the
-project view, the resume packet and `policy_changed`. What the fields count is not built
-here."""
+the two lists of outside reviewers are stored, how they are served per reader in the project
+view, the resume packet, `policy_changed` and the data export, and what a role's removal does
+to `review_merge_role` (the lead's rulings on the build, 2026-12-25). What the fields count is
+not built here."""
 
 from __future__ import annotations
 
@@ -275,12 +276,13 @@ def test_entries_resolve_to_ids_merge_and_read_back(
     assert shown[ALLOW] == [ada.id, agent]  # merged in the place of the first
     assert shown[DENY] == [bob.id]
     assert shown[NAMES] == {
-        ada.id: {"handle": "ada", "name": None, "deleted": False, "stale": False},
-        agent: {"handle": "reviewer", "name": "bob/reviewer", "deleted": False, "stale": False},
-        bob.id: {"handle": "bob", "name": None, "deleted": False, "stale": False},
+        ada.id: {"handle": "ada", "name": None, "deleted": False},
+        agent: {"handle": "reviewer", "name": "bob/reviewer", "deleted": False},
+        bob.id: {"handle": "bob", "name": None, "deleted": False},
     }
+    # Stored as ids, no owner with an agent's entry (§6.36, "An agent's entry and its owner").
     allow, deny = _stored(migrated)
-    assert allow == [{"id": ada.id, "owner": None}, {"id": agent, "owner": bob.id}]
+    assert allow == [ada.id, agent]
     assert deny == [bob.id]
     # One person on both lists is accepted (the deny list wins when counted), and a list read
     # and sent back passes.
@@ -325,6 +327,9 @@ def test_the_checks_of_a_new_entry(
             assert _fields(_one(owner, name, value)) == {name: "unknown"}, value
         # 201 as sent, before they merge into one.
         assert _fields(_one(owner, name, ["live"] * 201)) == {name: "too_many"}
+        # A list that is no list of strings is `unknown` before it is counted (the lead's
+        # ruling 4 of 2026-12-25: invalid before too_many).
+        assert _fields(_one(owner, name, ["live"] * 200 + [3])) == {name: "unknown"}
         done = _one(owner, name, ["live"] * 200)
         assert done.status_code == 200 and done.json()["policy"][name] == [live.id]
 
@@ -333,7 +338,7 @@ def test_a_held_entry_stays_whatever_becomes_of_it(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """An entry the stored list holds is accepted as it is, and one whose account or profile
-    is deleted stays, read as deleted (§6.35, "An entry whose person or agent goes")."""
+    is deleted stays, read as deleted (§6.36, "An entry whose person or agent goes")."""
     eve = flow.human(make_client, migrated, "eve")
     zed = flow.human(make_client, migrated, "zed")
     agent = _profile(migrated, zed.id, "helper")
@@ -346,7 +351,7 @@ def test_a_held_entry_stays_whatever_becomes_of_it(
             .values(deleted_at=clock.now(), live=None)
         )
     shown = _policy(owner)
-    gone = {"handle": None, "name": None, "deleted": True, "stale": False}
+    gone = {"handle": None, "name": None, "deleted": True}
     assert shown[ALLOW] == [eve.id, agent]
     assert shown[NAMES] == {eve.id: gone, agent: gone}
     sent_back = _set(owner, review_outside_allow=[*shown[ALLOW], "zed"])
@@ -354,54 +359,25 @@ def test_a_held_entry_stays_whatever_becomes_of_it(
     assert sent_back.json()["policy"][ALLOW] == [eve.id, agent, zed.id]
 
 
-def test_a_stale_allow_entry_stays_stale_until_it_is_removed_and_added_again(
+def test_a_list_sent_back_emits_nothing_and_a_removed_entry_is_new_again(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """§6.35, "An owner change": the stored owner decides; a write that keeps the entry keeps
-    it stale and emits nothing for it; removing and adding again are two list changes."""
-    first = flow.human(make_client, migrated, "first")
-    second = flow.human(make_client, migrated, "second")
-    agent = _profile(migrated, first.id, "moved")
+    """A list read and sent back changes nothing and emits nothing; an entry removed and
+    added again later is checked as every new entry is (§6.36, "The write")."""
+    zoe = flow.human(make_client, migrated, "zoe")
+    agent = _profile(migrated, zoe.id, "helper")
     assert _set(owner, review_outside_allow=[agent], review_outside_deny=[agent]).status_code == 200
-
-    def move_to(human_id: str) -> None:
-        with migrated.begin() as conn:
-            conn.execute(
-                update(t.agent_profile)
-                .where(t.agent_profile.c.id == agent)
-                .values(owner_id=human_id)
-            )
-
-    move_to(second.id)
-    names = _policy(owner)[NAMES]
-    assert names[agent] == {
-        "handle": "moved",
-        "name": "second/moved",
-        "deleted": False,
-        "stale": True,
-    }
     before = len(_stored_events(migrated))
-    kept = _set(owner, review_outside_allow=[agent])  # read and sent back
+    kept = _set(owner, review_outside_allow=[agent], review_outside_deny=[agent])
     assert kept.status_code == 200, kept.text
-    assert kept.json()["policy"][NAMES][agent]["stale"] is True
-    assert _stored(migrated)[0] == [{"id": agent, "owner": first.id}]
     assert len(_stored_events(migrated)) == before  # nothing changed, nothing emitted
-    move_to(first.id)  # a transfer back: it matches again
-    assert _policy(owner)[NAMES][agent]["stale"] is False
-    move_to(second.id)
-    assert _set(owner, review_outside_allow=[]).status_code == 200
-    renewed = _set(owner, review_outside_allow=[agent])
-    assert renewed.status_code == 200, renewed.text
-    assert renewed.json()["policy"][NAMES][agent]["stale"] is False
-    assert _stored(migrated)[0] == [{"id": agent, "owner": second.id}]
-    assert len(_stored_events(migrated)) == before + 2
-    # The re-add is a new entry: the new owner's account is checked.
-    assert _set(owner, review_outside_allow=[]).status_code == 200
     with migrated.begin() as conn:
-        conn.execute(
-            update(t.human).where(t.human.c.id == second.id).values(suspended_at=clock.now())
-        )
+        conn.execute(update(t.human).where(t.human.c.id == zoe.id).values(suspended_at=clock.now()))
+    # Held, the suspended owner's agent stays matched as before (§6.36).
+    assert _set(owner, review_outside_allow=[agent]).status_code == 200
+    assert _set(owner, review_outside_allow=[]).status_code == 200
     assert _fields(_set(owner, review_outside_allow=[agent])) == {ALLOW: "unknown_agent"}
+    assert _stored(migrated) == ([], [agent])
 
 
 # --- who reads the lists ---------------------------------------------------------------------
@@ -451,7 +427,7 @@ def test_policy_changed_keeps_the_ids_and_is_served_per_reader(
     assert raised.status_code == 200, raised.text
     who: Any
     stored = _stored_events(migrated)[-2:]
-    assert stored[0]["new"][ALLOW] == [{"id": ada.id, "owner": None}]
+    assert stored[0]["new"][ALLOW] == [ada.id]
     assert stored[0]["old"][ALLOW] == []
     assert NAMES not in stored[0]["new"]
     for who in (owner, admin):
@@ -460,8 +436,10 @@ def test_policy_changed_keeps_the_ids_and_is_served_per_reader(
         assert changed["payload"]["new"][ALLOW] == [ada.id]
         assert changed["payload"]["old"][ALLOW] == []
         assert changed["payload"]["new"][NAMES] == {
-            ada.id: {"handle": "ada", "name": None, "deleted": False, "stale": False}
+            ada.id: {"handle": "ada", "name": None, "deleted": False}
         }
+        # Admins get `review_outside_names` in `old` as well (the lead's ruling 3).
+        assert changed["payload"]["old"][NAMES] == {}
         assert unchanged["payload"]["reason"] == "two now"
     for who in (member, lead):
         changed, unchanged = _policy_events(who)[-2:]
@@ -471,3 +449,102 @@ def test_policy_changed_keeps_the_ids_and_is_served_per_reader(
         assert NAMES not in changed["payload"]["new"]
         assert unchanged["payload"]["reason"] == "two now"
         assert unchanged["payload"]["new"][ALLOW] == {"count": 1}
+
+
+def test_every_read_of_policy_changed_is_projected_per_reader(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The lead's ruling 2 (2026-12-25): the stored payload keeps the ids, so every path that
+    serves it projects it: the feed (above), one event by its seq, and the resume packet's
+    events."""
+    ada = flow.human(make_client, migrated, "ada")
+    member = _member(make_client, migrated, "plain")
+    lead = flow.agent(make_client, owner, role="admin")
+    allowed = _change(owner, "allow ada", review_outside_allow=["ada"])
+    assert allowed.status_code == 200, allowed.text
+    seq = _policy_events(owner)[-1]["seq"]
+    full = owner.get(f"{PROJECT}/events/{seq}")
+    assert full.status_code == 200, full.text
+    assert full.json()["payload"]["new"][ALLOW] == [ada.id]
+    assert full.json()["payload"]["reason"] == "allow ada"
+    one = member.get(f"{PROJECT}/events/{seq}")
+    assert one.status_code == 200, one.text
+    assert one.json()["payload"]["new"][ALLOW] == {"count": 1}
+    assert one.json()["payload"]["reason"] is None
+    assert ada.id not in one.text and NAMES not in one.text
+    packet = lead.resume(cursor=0).json()
+    told = [e for e in packet["events"]["items"] if e["seq"] == seq]
+    assert len(told) == 1
+    assert told[0]["payload"]["new"][ALLOW] == {"count": 1}
+    assert told[0]["payload"]["reason"] is None
+    assert ada.id not in str(told[0])
+
+
+def test_the_export_shows_a_non_admin_no_entry(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The lead's ruling 2: the data export too (§2.9). It carries no `policy` object and no
+    `policy_changed` payload, only the names of the fields an agent changed (§18.1), so a
+    member without `project:admin` finds no entry of either list in it, nor the names."""
+    ada = flow.human(make_client, migrated, "ada")
+    member = _member(make_client, migrated, "plain")
+    assert _change(owner, "allow ada", review_outside_allow=["ada"]).status_code == 200
+    exported = member.get("/me/export")
+    assert exported.status_code == 200, exported.text
+    assert ada.id not in exported.text
+    assert NAMES not in exported.text and ALLOW not in exported.text
+    # Counter-check: the member reads the project's policy, and there only the count.
+    assert _policy(member)[ALLOW] == {"count": 1}
+
+
+# --- a role's removal and `review_merge_role` -----------------------------------------------
+
+
+def _rules_version(engine: Engine) -> int:
+    with engine.connect() as conn:
+        found: int = conn.execute(select(t.project.c.rules_version)).scalar_one()
+    return found
+
+
+def test_removing_the_merge_role_clears_it_and_tells_why(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The lead's ruling 1 (2026-12-25): the setting only names a role, so the role's removal
+    is not blocked; the setting goes back to `null` in the same transaction, with its own
+    `policy_changed` and reason, and the version moves once."""
+    member = _member(make_client, migrated, "plain")
+    roles = [{"name": "merger", "base": "coder"}, {"name": "legal", "base": "writer"}]
+    assert flow.put_roles(owner, PROJECT, roles).status_code == 200
+    assert _set(owner, review_merge_role="merger").status_code == 200
+    # Counter-check: removing another role keeps the setting and writes the roles' event alone.
+    before, version = len(_stored_events(migrated)), _rules_version(migrated)
+    assert flow.put_roles(owner, PROJECT, roles[:1]).status_code == 200
+    assert _policy(owner)["review_merge_role"] == "merger"
+    assert len(_stored_events(migrated)) == before + 1
+    assert _rules_version(migrated) == version + 1
+    # The named role goes: not refused, the setting cleared, two events, one version.
+    before, version = len(_stored_events(migrated)), _rules_version(migrated)
+    removed = flow.put_roles(owner, PROJECT, [])
+    assert removed.status_code == 200, removed.text
+    assert _policy(owner)["review_merge_role"] is None
+    roles_event, cleared = _stored_events(migrated)[before:]
+    assert roles_event["fields"] == ["roles"]
+    assert cleared["reason"] == "role_removed"
+    assert cleared["old"]["review_merge_role"] == "merger"
+    assert cleared["new"]["review_merge_role"] is None
+    assert cleared["rules_version"] == roles_event["rules_version"] == version + 1
+    assert _rules_version(migrated) == version + 1
+    # No list changed, so every reader reads the reason.
+    assert _policy_events(member)[-1]["payload"]["reason"] == "role_removed"
+
+
+def test_a_built_in_merge_role_stays_when_project_roles_go(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Counter-check of ruling 1: only a removed project role the setting names clears it."""
+    assert flow.put_roles(owner, PROJECT, [{"name": "merger", "base": "coder"}]).status_code == 200
+    assert _set(owner, review_merge_role="manager").status_code == 200
+    before = len(_stored_events(migrated))
+    assert flow.put_roles(owner, PROJECT, []).status_code == 200
+    assert _policy(owner)["review_merge_role"] == "manager"
+    assert len(_stored_events(migrated)) == before + 1  # the roles' event alone

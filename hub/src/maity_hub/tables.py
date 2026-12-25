@@ -780,10 +780,10 @@ project = Table(
     # How many approvals make a head of a card an approved head (§6.1, §2.3 "Approved head"):
     # 0 is off, the default of every project, the ones that predate it included.
     Column("head_approvals", Integer, nullable=False, server_default="0"),
-    # The review requirement (§6.1, §6.35): three counts from 0 to 100, 0 for none; the cap
-    # on outside approvals, null for none; the allow list as `[{id, owner}]` (the profile's
-    # owner kept with an `agt-` entry when it was added, null for a person) and the deny list
-    # as ids, both null for `[]`; and the role that merges, null for none.
+    # The review requirement (§6.1, §6.36): three counts from 0 to 100, 0 for none; the cap
+    # on outside approvals, null for none; the allow list and the deny list as the ids their
+    # entries resolved to, no owner with an agent's entry, both null for `[]`; and the role
+    # that merges, null for none.
     Column("review_approvals", Integer, nullable=False, server_default="0"),
     Column("review_distinct_vendors", Integer, nullable=False, server_default="0"),
     Column("review_outside_max", Integer),

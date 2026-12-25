@@ -53,7 +53,7 @@ LEASE_MIN, LEASE_MAX, LEASE_DEFAULT = 600, 86400, 7200
 MAX_PLACEMENTS_DEFAULT = 8  # within the ceiling of §6.31 (ceilings.py)
 WINDOW_MIN, WINDOW_MAX, WINDOW_DEFAULT = 5, 1440, 60  # takeover_window_minutes (§6.19)
 MEMBER_AGENTS_MAX_DEFAULT = 3  # member_agents_max (§3.1), within its ceiling (ceilings.py)
-# The review requirement (§6.1, §6.35): seven fields, set with every other policy key. The
+# The review requirement (§6.1, §6.36): seven fields, set with every other policy key. The
 # hub stores and serves them; what they count is read elsewhere, and nothing is gated by them.
 REVIEW_FIELDS = (
     "review_approvals",
@@ -184,7 +184,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "own_approvals": OWN_APPROVALS_DEFAULT,
         "own_agents": OWN_AGENTS_DEFAULT,
         "head_approvals": HEAD_APPROVALS_DEFAULT,  # off until a human sets it (§6.1)
-        # No review requirement until a human sets one (§6.1, §6.35): 0 is none.
+        # No review requirement until a human sets one (§6.1, §6.36): 0 is none.
         "review_approvals": 0,
         "review_distinct_vendors": 0,
         "review_outside_max": None,  # no cap
@@ -238,8 +238,8 @@ def of(project: Any) -> dict[str, Any]:
         "review_approvals": project.review_approvals,
         "review_distinct_vendors": project.review_distinct_vendors,
         "review_outside_max": project.review_outside_max,
-        # As stored, the owner kept with each allow entry: the hub compares, stores and puts
-        # into `policy_changed` this form, and `review_lists.served` shapes it per reader.
+        # As stored, the ids: the hub compares, stores and puts into `policy_changed` this
+        # form, and `review_lists.served` shapes it per reader (§6.36, "Who reads the lists").
         REVIEW_ALLOW: review_allow(project),
         REVIEW_DENY: review_deny(project),
         "review_own_min": project.review_own_min,
@@ -288,15 +288,15 @@ def head_approvals(project: Any) -> int:
     return HEAD_APPROVALS_DEFAULT if stored is None else int(stored)
 
 
-def review_allow(project: Any) -> list[dict[str, str | None]]:
-    """`policy.review_outside_allow` as stored (§6.1, §6.35): `[{id, owner}]`, the `hum-` or
-    `agt-` id each entry resolved to and, for an `agt-` entry, the profile's owner when the
-    entry was added (`null` for a person); `[]` for a project that predates it."""
-    return [{"id": e["id"], "owner": e.get("owner")} for e in project.review_outside_allow or []]
+def review_allow(project: Any) -> list[str]:
+    """`policy.review_outside_allow` as stored (§6.1, §6.36): the `hum-` or `agt-` id each
+    entry resolved to, no owner with it; `[]` for a project that predates it."""
+    return list(project.review_outside_allow or [])
 
 
 def review_deny(project: Any) -> list[str]:
-    """`policy.review_outside_deny` as stored: the ids, no owner (§6.1); `[]` when unset."""
+    """`policy.review_outside_deny` as stored: the ids, as the allow list (§6.1); `[]` when
+    unset."""
     return list(project.review_outside_deny or [])
 
 

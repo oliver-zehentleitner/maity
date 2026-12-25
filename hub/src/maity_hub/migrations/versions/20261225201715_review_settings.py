@@ -1,12 +1,12 @@
-"""The review requirement's seven policy fields (docs/api.md §6.1, §6.35).
+"""The review requirement's seven policy fields (docs/api.md §6.1, §6.36).
 
 - `project.review_approvals`, `project.review_distinct_vendors`, `project.review_own_min`:
   integers, not null, default 0. `review_approvals: 0` is no requirement, and it is what every
   existing project gets, so nothing changes for a project until a human sets the fields.
 - `project.review_outside_max`: integer, null for no cap.
-- `project.review_outside_allow`: JSON `[{id, owner}]`, the id an entry resolved to and, for
-  an agent profile's entry, the profile's owner when the entry was added; null reads `[]`.
-- `project.review_outside_deny`: JSON list of ids, no owner; null reads `[]`.
+- `project.review_outside_allow`, `project.review_outside_deny`: JSON lists of the ids the
+  entries resolved to, no owner with an agent's entry (§6.36, "An agent's entry and its
+  owner"); null reads `[]`.
 - `project.review_merge_role`: a role name, null for none.
 
 No backfill beyond the columns' defaults. The downgrade drops the columns; the code before

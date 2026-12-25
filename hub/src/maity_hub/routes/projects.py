@@ -126,7 +126,7 @@ class PolicyIn(Strict):
     own_agents: Any = None
     # §6.1: an integer from 0 (off) up, never null, checked in `_apply_policy` as the count above.
     head_approvals: Any = None
-    # §6.1, §6.35, the review requirement: each checked in `_apply_policy` so that every
+    # §6.1, §6.36, the review requirement: each checked in `_apply_policy` so that every
     # refusal is named under the field, as for the counts above. `review_outside_names` is
     # read-only and taken here only to be refused by name.
     review_approvals: Any = None
@@ -868,7 +868,7 @@ def _apply_review(
     proposed: dict[str, Any],
     errors: dict[str, str],
 ) -> None:
-    """The review requirement's fields of a `PATCH` (§6.1, §6.35), named plain as
+    """The review requirement's fields of a `PATCH` (§6.1, §6.36), named plain as
     `own_approvals` is. Who may write each is `_authorise_patch`'s; nothing here is refused
     for a value the project cannot meet, only for one outside the field's form."""
     named = change.model_fields_set
@@ -894,7 +894,7 @@ def _apply_review(
                 errors[name] = "above_approvals"
     for name in policy.REVIEW_LISTS:
         if name in named:
-            checked = review_lists.checked(conn, name, getattr(change, name), current[name])
+            checked = review_lists.checked(conn, getattr(change, name), current[name])
             if isinstance(checked, str):
                 errors[name] = checked
             else:
@@ -1054,7 +1054,7 @@ def _serve_restricted(
     reader = _reader(conn, project, request) if isinstance(mine, _Unread) else mine
     view["settings"]["restricted_access"] = restricted.served(conn, project, reader)
     # Every member read passes here: `own_agents` names the picked people by handle, and the
-    # review lists are read whole only by a human with `project:admin` (§6.1, §6.35).
+    # review lists are read whole only by a human with `project:admin` (§6.1, §6.36).
     view["policy"] = review_lists.served(
         conn, policy.shown(conn, view["policy"]), review_lists.reads_lists(reader)
     )
@@ -1960,7 +1960,7 @@ HUMANS_ONLY_POLICY = {
     "own_approvals",  # set by a human with project:admin (§6.1)
     "own_agents",  # set by a human with trust owner (§6.1, checked in `_authorise_patch`)
     "head_approvals",  # set by a human with project:admin (§6.1)
-    # The review requirement (§6.1, §6.35): a human with project:admin; the two lists a human
+    # The review requirement (§6.1, §6.36): a human with project:admin; the two lists a human
     # with trust owner (checked in `_authorise_patch`).
     "review_approvals",
     "review_distinct_vendors",
@@ -2070,7 +2070,7 @@ def _authorise_patch(mine: Membership, body: ProjectPatch, given: set[str]) -> N
     named = body.policy.model_fields_set if "policy" in given and body.policy else set()
     if "own_agents" in named and (mine.trust != "owner" or mine.kind != "human"):
         raise ApiError(403, "forbidden", "own_agents is set by an owner", {"reason": "owner_only"})
-    # And whose outside approvals count or never count, whatever the value sent (§6.1, §6.35).
+    # And whose outside approvals count or never count, whatever the value sent (§6.1, §6.36).
     lists = named & set(policy.REVIEW_LISTS)
     if lists and (mine.trust != "owner" or mine.kind != "human"):
         raise ApiError(
