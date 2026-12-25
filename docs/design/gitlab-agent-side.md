@@ -79,7 +79,12 @@ setting chooses between `machine_login` and `refuse`. For GitLab the draft
 takes a personal, project or group token with `write_repository`, and
 optionally `api` for merge requests. Going by the card's notes, the owner
 has not yet approved that draft's contract text. This proposal is built so
-that B fills the same record later (section 3, gap 2).
+that B fills the same record later (section 3, gap 2). Since 2026-12-25 the
+hub's side of B is contracted in `docs/api.md` §11.8 (tsk-jba3579ve828,
+not built yet): credentials owned by a human and assigned to that human's
+agents, for GitHub and GitLab together, coming after this work and beside
+its paths, not in their place; the runner fetches such a credential for an
+active placement and pushes and merges with it as a broker.
 
 **A GitLab fact that shapes everything below.** The runner's sandbox lets a
 session reach the repository's host (`supervisor.py` l.2918–2925:
