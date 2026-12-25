@@ -15,7 +15,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
-from maity_hub import forge, forge_credentials
+from maity_hub import forge, forge_credentials, principal_locks
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
@@ -28,7 +28,6 @@ from maity_hub.errors import (
     require_secret_key,
 )
 from maity_hub.models import Strict
-from maity_hub.principal_locks import lock_human
 
 router = APIRouter()
 
@@ -147,7 +146,7 @@ def change_credential(
         values["memo"] = forge_credentials.checked_memo(body.memo)
     settings = settings_of(request)
     with engine_of(request).begin() as conn:
-        lock_human(conn, human_id)
+        principal_locks.lock_human(conn, human_id)
         row = forge_credentials.own(conn, human_id, credential_id)
         if row is None:
             raise not_found()

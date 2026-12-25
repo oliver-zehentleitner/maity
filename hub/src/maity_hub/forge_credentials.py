@@ -22,12 +22,11 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, func, insert, select, update
 
-from maity_hub import clock, forge, gitlab, ids, secretbox
+from maity_hub import clock, forge, gitlab, ids, principal_locks, secretbox
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.notifications import records
 from maity_hub.plain_text import plain
-from maity_hub.principal_locks import lock_human
 
 GITHUB, GITLAB = "github", "gitlab"
 GITHUB_HOST = "github.com"
@@ -343,7 +342,7 @@ def create(
 ) -> Any:
     """Store a checked credential, under the owner's lock: the name and the count are read
     again there, as the check took its time without one."""
-    lock_human(conn, human_id)
+    principal_locks.lock_human(conn, human_id)
     require_room(conn, human_id)
     require_free_name(conn, human_id, name)
     credential_id = ids.new_id("forge_credential")
@@ -373,7 +372,7 @@ def replace_token(
     """Store a checked token in place of the credential's, with a new `generation` and
     `set_at` and the status the check gave (a `rejected` one is active again). The row and the
     login before; None when the credential went meanwhile."""
-    lock_human(conn, human_id)
+    principal_locks.lock_human(conn, human_id)
     before = own(conn, human_id, credential_id)
     if before is None:
         return None
@@ -401,7 +400,7 @@ def change(conn: Connection, row: Any, values: dict[str, Any]) -> Any:
 
 def remove(conn: Connection, human_id: str, credential_id: str) -> bool:
     """Delete the owner's credential, its token with it; False when there is none."""
-    lock_human(conn, human_id)
+    principal_locks.lock_human(conn, human_id)
     row = own(conn, human_id, credential_id)
     if row is None:
         return False
