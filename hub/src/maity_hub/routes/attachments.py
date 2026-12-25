@@ -36,7 +36,7 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
-from maity_hub.events import emit, lock_project, on_commit
+from maity_hub.events import bigint, emit, lock_project, on_commit
 from maity_hub.ids import new_id
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.conversations import Outsider, reader
@@ -571,10 +571,11 @@ def _files_cursor(row: Any, sort: str, bound: str) -> str:
 def _files_uncursor(text: str, sort: str, bound: str) -> tuple[Any, str]:
     if sort != "size":
         return paging.uncursor(text, bound)
-    size, _, row_id = paging.unafter(text, bound).partition(":")
-    if not size.isdigit() or not paging.id_shaped(row_id):
+    written, _, row_id = paging.unafter(text, bound).partition(":")
+    size = bigint(written)  # ASCII digits a `size` column holds, else no cursor of ours
+    if size is None or not paging.id_shaped(row_id):
         raise invalid({"cursor": "invalid"})
-    return int(size), row_id
+    return size, row_id
 
 
 def _list_files(

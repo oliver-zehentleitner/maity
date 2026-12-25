@@ -43,8 +43,8 @@ VOLUME = Limiter(1600, RATE_WINDOW, name="attachments.VOLUME")
 _TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$")
 # Pending uploads show another member's admin these fields only (§8.7).
 HIDDEN = ("name", "type", "kind", "sha256", "width", "height")
-# A row of the files view the caller may not read shows these as null too (§8.7.1): where
-# the message is says what chat it is in.
+# A row of the files view the caller may not read carries these as null (§8.7.1): where the
+# message is says what chat it is in. `reduced` builds that row from its own fields alone.
 UNREADABLE = (*HIDDEN, "message_seq", "conversation_id")
 
 
@@ -355,30 +355,56 @@ def readable_ids(conn: Connection, mine: Membership, rows: Sequence[Any]) -> set
         return shown
     seen = reader_row(mine)
     hidden = events.hidden_redactions(conn, list(messages.values()), seen)
+    carried = bool(getattr(mine, "bridged", False))  # a bridge's read for an agent (§2.3)
     for row in rows:
         message = messages.get(row.message_seq) if row.message_seq is not None else None
-        if message is not None and events.readable_by(message, seen, mine.principal_id, hidden):
+        if message is not None and events.readable_by(
+            message, seen, mine.principal_id, hidden, carried=carried
+        ):
             shown.add(row.id)
     return shown
+
+
+def reduced(row: Any, uploaded_by: str | None) -> dict[str, Any]:
+    """A row the caller may not read, as the files view lists it and as an owner's deletion of
+    it answers (§8.7.1): its id, uploader (`uploaded_by`, the principal), size and times,
+    `UNREADABLE` as null, `readable: false`, and `expires_at` while pending. Built from these
+    fields alone, never from the whole attachment."""
+    item: dict[str, Any] = {
+        "id": row.id,
+        "size": row.size,
+        "uploaded_by": uploaded_by,
+        "uploaded_at": ts(row.uploaded_at),
+        "deleted_at": ts(row.deleted_at),
+        **dict.fromkeys(UNREADABLE),
+        "readable": False,
+    }
+    if row.message_seq is None and row.deleted_at is None:
+        item["expires_at"] = expires_at(row)
+    return item
 
 
 def listed(conn: Connection, rows: list[Any], readable_ids: set[str]) -> list[dict[str, Any]]:
     """The rows of the files view (§8.7.1): the attachment of §8.7 with `conversation_id` (the
     chat its message was posted in, null for a project message or a pending upload) and
-    `readable`; a row whose id is not in `readable_ids` shows its size, uploader and times
-    only, `readable: false`."""
+    `readable`; a row whose id is not in `readable_ids` is `reduced`."""
+    whole = [r for r in rows if r.id in readable_ids]
     chats: dict[int, str | None] = {}
-    for part in chunks(r.message_seq for r in rows if r.message_seq is not None):
+    for part in chunks(r.message_seq for r in whole if r.message_seq is not None):
         found = conn.execute(
             select(t.event.c.seq, t.event.c.conversation_id).where(t.event.c.seq.in_(part))
         )
         chats.update((r.seq, r.conversation_id) for r in found)
+    views = dict(zip((r.id for r in whole), view(conn, whole), strict=True))
+    members = principal_ids(conn, (r.uploaded_by for r in rows if r.id not in views))
     shown = []
-    for row, item in zip(rows, view(conn, rows), strict=True):
+    for row in rows:
+        item = views.get(row.id)
+        if item is None:
+            shown.append(reduced(row, members.get(row.uploaded_by)))
+            continue
         item["conversation_id"] = chats.get(row.message_seq)
-        item["readable"] = row.id in readable_ids
-        if not item["readable"]:
-            item |= dict.fromkeys(UNREADABLE)
+        item["readable"] = True
         shown.append(item)
     return shown
 

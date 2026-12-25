@@ -10,13 +10,14 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import attachments
+from maity_hub import attachments, paging
 from maity_hub import tables as t
 from maity_hub.config import ConfigError, Settings
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_attachments import put
 from tests.test_attachments_sent import drop, events_of, send
+from tests.test_group_chats import admit
 from tests.test_limit_overrides import conn_project_id
 
 LIMITS = "/admin/settings/limits"
@@ -26,6 +27,24 @@ FILES = f"{PROJECT}/attachments"
 USAGE = f"{PROJECT}/attachments/usage"
 MIB = 1024**2
 PIB = 1024**5
+# What a row the caller may not read carries (§8.7.1): id, uploader, size and times, and
+# null for what the file is and where it was posted.
+REDUCED = {
+    "id",
+    "uploaded_by",
+    "size",
+    "uploaded_at",
+    "deleted_at",
+    "readable",
+    "name",
+    "type",
+    "kind",
+    "sha256",
+    "width",
+    "height",
+    "message_seq",
+    "conversation_id",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -255,9 +274,11 @@ def test_who_mine_lists_the_share_and_shows_what_the_owner_cannot_read_in_part(
     assert part["readable"] is False and (part["size"], part["uploaded_by"]) == (30, theirs.id)
     for key in ("name", "type", "kind", "sha256", "message_seq", "conversation_id"):
         assert part[key] is None, key
+    assert set(part) == REDUCED  # the contract's fields and no other
     assert items[own]["readable"] is True and items[own]["name"] == "own.txt"
     # The agent's pending upload is its own alone (§8.7): its owner sees it in part, too.
     assert items[pending]["readable"] is False and items[pending]["expires_at"]
+    assert set(items[pending]) == REDUCED | {"expires_at"}
     whole = owner.get(f"{FILES}?status=attached").json()["items"]  # the owner's own share: none
     assert whole == []
     every = owner.get(f"{FILES}?status=attached&who=all").json()["items"]
@@ -329,6 +350,24 @@ def test_the_list_sorts_pages_and_refuses_what_it_does_not_know(owner: flow.Huma
         assert field in bad.json()["error"]["details"]["fields"], query
 
 
+def test_a_size_cursor_takes_only_a_size_the_column_holds(owner: flow.Human) -> None:
+    for n, size in enumerate((30, 10)):
+        uploaded(owner, f"{n}.bin", size)
+    first = owner.get(f"{FILES}?status=pending&sort=size&limit=1").json()
+    tag, key, bound = paging.decode_cursor(first["next_cursor"])
+    row_id = key.partition(":")[2]
+    # A digit outside ASCII that `str.isdigit` takes and `int` does not (superscript two), a
+    # size past a BIGINT, and one beyond Python's digit limit for `int`.
+    for written in (chr(0xB2), str(2**63), "9" * 5000):
+        forged = paging.encode_cursor([tag, f"{written}:{row_id}", bound])
+        got = owner.get(f"{FILES}?status=pending&sort=size&limit=1&cursor={forged}")
+        assert got.status_code == 400, (written[:20], got.text)
+        assert got.json()["error"]["details"]["fields"] == {"cursor": "invalid"}
+    largest = paging.encode_cursor([tag, f"{2**63 - 1}:{row_id}", bound])  # holds: a page
+    got = owner.get(f"{FILES}?status=pending&sort=size&cursor={largest}")
+    assert got.status_code == 200 and len(got.json()["items"]) == 2, got.text
+
+
 # --- deleting ----------------------------------------------------------------------------------
 
 
@@ -344,13 +383,53 @@ def test_the_owner_of_an_agent_deletes_what_it_sent_also_where_they_cannot_read_
     assert gone.status_code == 200, gone.text
     body = gone.json()
     assert body["readable"] is False and body["name"] is None and body["message_seq"] is None
-    assert body["deleted_at"] and body["deleted_by"] == member.id
+    assert body["deleted_at"] and set(body) == REDUCED
     tombstone = owner.get(path)  # the project's owner reads the message
     assert tombstone.json()["deleted_reason"] == "deleted", tombstone.text
+    assert tombstone.json()["deleted_by"] == member.id
     [notice] = events_of(migrated, "attachment_deleted")
     assert notice.payload["by"] == member.id and notice.payload["message_seq"] == sent["seq"]
     again = member.delete(path)  # the tombstone, in part again
-    assert again.status_code == 200 and again.json()["name"] is None
+    assert again.status_code == 200 and again.json() == body
+
+
+def test_an_owner_deleting_what_another_removed_first_learns_nothing_of_them(
+    stored: ClientFactory, migrated: Engine, owner: flow.Human, member: flow.Human
+) -> None:
+    """A participant of a private group chat removes the agent's file first, by redacting its
+    message, and a human with `members:admin` deletes the agent's file in a project message the
+    owner does not read; the owner's deletion of either then answers with the reduced fields
+    alone (§8.7.1)."""
+    theirs, other = agent_of(stored, migrated, member), flow.agent(stored, owner)
+    admit(member, theirs.id, owner.id)
+    chat = owner.post(
+        f"{PROJECT}/conversations", {"title": "private", "participants": [theirs.id, other.id]}
+    )
+    assert chat.status_code == 201, chat.text
+    in_chat = uploaded(theirs, "private-name.txt", 30)
+    posted = theirs.post(
+        f"{PROJECT}/conversations/{chat.json()['id']}/messages",
+        {"body": "see", "attachments": [in_chat]},
+    )
+    assert posted.status_code == 201, posted.text
+    redacted = owner.post(f"{PROJECT}/events/{posted.json()['seq']}/redact", {"reason": "x"})
+    assert redacted.status_code == 200, redacted.text  # a participant, in the chat
+    in_message = uploaded(theirs, "other-name.txt", 20)
+    send(theirs, other.id, [in_message])
+    first = owner.delete(f"{FILES}/{in_message}")  # members:admin, a project message
+    assert first.status_code == 200 and first.json()["deleted_by"] == owner.id, first.text
+    notices = len(events_of(migrated, "attachment_deleted"))
+    for named, size in ((in_chat, 30), (in_message, 20)):
+        assert member.get(f"{FILES}/{named}").status_code == 404  # the owner does not read it
+        gone = member.delete(f"{FILES}/{named}")
+        assert gone.status_code == 200, gone.text
+        body = gone.json()
+        assert set(body) == REDUCED, body
+        assert (body["id"], body["size"], body["uploaded_by"]) == (named, size, theirs.id)
+        assert body["deleted_at"] and body["readable"] is False
+        assert owner.id not in body.values(), body
+        assert not {"deleted", "redacted"} & set(body.values()), body
+    assert len(events_of(migrated, "attachment_deleted")) == notices  # nothing deleted again
 
 
 def test_the_owner_of_an_agent_deletes_its_pending_upload_and_no_one_elses(
