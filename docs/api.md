@@ -4330,8 +4330,7 @@ The sensitive calls:
   /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
   none;
 - linking and unlinking a sign-in provider (`POST
-  /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11;
-  not built yet);
+  /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11);
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - a change of a project's `settings.restricted_access` (§6.1);
@@ -5053,14 +5052,14 @@ a reset is not the sign-in an admin needs to end the window, and
 
 ### 2.11 Human: sign-up and sign-in with GitHub or GitLab
 
-**Partly built** (card tsk-0w4vqp95bmfr). The owner's decisions of
-2026-12-11 (`context/sign-in.md`, 045bff96). Built: the settings
-(§2.11.1), the flow (§2.11.2) and the sign-in of an identity already
-linked to an account (§2.11.3, "A linked identity"), with the identities'
-table. Not built yet: the sign-up of an identity no account has (§2.11.3
-from "An identity no account has" on, `GET` and `POST
-/auth/oauth/signup`), unconfirmed accounts (§2.11.4), linking and
-unlinking (§2.11.5), and the identities in the export (§2.11.6). Until
+**Partly built** (cards tsk-0w4vqp95bmfr, tsk-442pn7s8vd3n). The owner's
+decisions of 2026-12-11 (`context/sign-in.md`, 045bff96). Built: the
+settings (§2.11.1), the flow (§2.11.2), the sign-in of an identity
+already linked to an account (§2.11.3, "A linked identity"), linking and
+unlinking (§2.11.5), and the identities and link/unlink records in the
+export (§2.11.6). Not built yet: the sign-up of an identity no account
+has (§2.11.3 from "An identity no account has" on, `GET` and `POST
+/auth/oauth/signup`), and unconfirmed accounts (§2.11.4). Until
 the sign-up is built, the callback for an identity no account has
 answers step 1's or step 2's page (§2.11.3) and stores nothing.
 
@@ -5737,7 +5736,7 @@ is complete. The expiry is the owner's decision.
 
 #### 2.11.5 Linking and unlinking
 
-Not built yet. Account → Sign-in lists the human's identities and offers "Link GitHub"
+Account → Sign-in lists the human's identities and offers "Link GitHub"
 and the like for each available provider:
 
 | Endpoint | Caller | Effect |
@@ -5788,19 +5787,19 @@ account's own address. A flow lives 10 minutes, a sign-up draft 30
 minutes, and a pending registration from a provider 24 hours, as in
 §2.7.1. Each is deleted when it expires (a flow by the next `start` or
 callback of any browser, which delete every expired flow first). The
-export (§2.9; not built yet) carries
+export (§2.9) carries
 `identities`: per identity `{provider, provider_user_id, login,
 linked_at, last_used_at}`, the human's own data. It also carries the
 account records `identity_linked`, `identity_unlinked`,
-`address_confirmed` and `address_taken` with the other account
-records. The identities go with the account. Nobody but the human reads
+`address_confirmed` and `address_taken` (the last two come with
+§2.11.4) with the other account records. The identities go with the account. Nobody but the human reads
 them: no other member, and no agent. Neither the profile page nor the
 instance admin's user list shows them.
 
 #### 2.11.7 Rate limits
 
-Built for `start` and the callback; the other rows come with what they
-limit.
+Built for `start`, the callback, and `POST /me/identities/{provider}/start`;
+the other rows come with what they limit.
 
 | What | Limit |
 |---|---|

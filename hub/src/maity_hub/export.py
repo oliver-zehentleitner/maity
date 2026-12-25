@@ -79,6 +79,8 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "exported_at": clock.rfc3339(now),
         "account": _account(conn, human),
         "sessions": _sessions(conn, human_id),
+        # Linked sign-in provider identities (§2.11.6): provider, provider_user_id, login, dates.
+        "identities": _identities(conn, human_id),
         # The state only, never the secret or a recovery code (§2.9, §2.8).
         "second_factor": {
             "enrolled": second_factor.enrolled(second_factor.factor_of(conn, human_id)),
@@ -399,6 +401,27 @@ def _pinned_conversations(conn: Connection, human_id: str) -> list[dict[str, Any
     ]
 
 
+def _identities(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The sign-in provider identities linked to this account (§2.11.6)."""
+    rows = conn.execute(
+        select(t.sign_in_identity)
+        .where(t.sign_in_identity.c.human_id == human_id)
+        .order_by(t.sign_in_identity.c.linked_at, t.sign_in_identity.c.id)
+    ).all()
+    return [
+        {
+            "provider": row.provider,
+            "provider_user_id": row.provider_user_id,
+            "login": row.login,
+            "linked_at": clock.rfc3339(row.linked_at),
+            "last_used_at": (
+                clock.rfc3339(row.last_used_at) if row.last_used_at is not None else None
+            ),
+        }
+        for row in rows
+    ]
+
+
 def _campaign_origin(conn: Connection, human_id: str) -> dict[str, Any] | None:
     row = conn.execute(
         select(t.campaign_origin).where(t.campaign_origin.c.human_id == human_id)
@@ -627,6 +650,8 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "second_factor_failed": ("method", *_DEVICE, "day", "unlocks", "password_generation"),
     "password_reset": _DEVICE,
     "password_changed": _DEVICE,
+    "identity_linked": ("provider", "login", *_DEVICE),
+    "identity_unlinked": ("provider", "login", *_DEVICE),
     "forge_access_changed": ("forge", "source", "change", "login"),
     "email_address_changed": ("masked", "removed"),
     # Which mail path was turned back on, and from where (notifications/preferences.py).

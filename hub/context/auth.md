@@ -1819,7 +1819,7 @@ deleted-account session and for an unknown, non-ASCII, empty and absent value.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-0w4vqp95bmfr, part 1 (the lead's go on the cut, 2026-12-12); docs/api.md §2.11.2, §2.11.6; `auth/oauth_flows.py`, `routes/oauth.py`; `hub/tests/test_oauth_sign_in.py`
-**Revisit when:** linking (§2.11.5) adds `link` flows, or several replicas show flows piling up between starts
+**Revisit when:** several replicas show flows piling up between starts, or a third flow purpose is added
 **See:** auth.md#the-forges-setup-callback-is-the-one-cross-site-cookie-call-and-only-as-a-top-level-navigation — e3a7c1d5-4b62-4f09-9a8e-2c6d1f7b5034 — as of 2026-12-12
 
 `oauth_flow` is keyed by the `sha256` of the flow cookie `maity_oauth`, so "one flow per
@@ -1831,8 +1831,11 @@ read and before the provider is asked; a row count of 1 is the only way past. Th
 also takes `CROSS_SITE_NAVIGATIONS` (one more entry, `GET /auth/oauth/{provider}/callback`),
 checked by the route itself, since it authenticates nobody; a raw path with a `%` is no
 navigation of that list, and the route takes only its own path spelled exactly (the second
-review of #2616: `git%68ub` matched the template's `[^/]+`). `consume` passes only `sign_in` flows, so a `link` flow, which no route
-makes yet, could not be used here before linking checks its session. Expired flows are deleted
+review of #2616: `git%68ub` matched the template's `[^/]+`). `consume` passes `sign_in` flows unconditionally and `link` flows only when
+`flow.session_hash` matches the presented live session cookie's hash, inside the same
+consuming conditional `UPDATE`, so a callback from another session or browser fails before the
+flow is used and leaves both the flow and its cookie untouched (card tsk-442pn7s8vd3n,
+2026-12-25). Expired flows are deleted
 by the next `start` or callback (one set-based `DELETE`), not by a sweep.
 
 **Reason:** one statement is the check and the consumption at once: of two callbacks with the
@@ -1930,3 +1933,39 @@ these pages before parts 2–4 are in.
 - The dead flow's page: it would tell a human whose provider sign-in worked to start again.
 
 The choice was the coder's; the lead decided on the card to keep it as built.
+
+## Unlinked identity ids are kept per human for idempotent DELETE, and unlink/sign-in check row counts
+
+**Id:** aef2b037-3cb8-4402-8a15-1506755c5b7d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-442pn7s8vd3n, sign-in part 3 (plan approved 2026-12-25); docs/api.md §2.11.5; part-1 review (Google P3-3); `auth/identities.py`, `routes/oauth.py`, `tables.py` (`sign_in_identity_unlinked`); `hub/tests/test_oauth_identities.py`
+**Revisit when:** identity rows become soft-deleted instead of deleted on unlink, or §2.11.5 drops the distinction between a caller's own unlinked id and an unknown id
+**See:** auth.md#a-providers-flow-is-a-row-keyed-by-its-cookies-hash-used-up-by-one-conditional-update-before-the-provider-is-asked — 759359dd-6421-484f-9062-7bcd477c8ff4 — as of 2026-12-25
+
+Unlinking (`DELETE /me/identities/{id}`) removes the row from `sign_in_identity` with a
+conditional `DELETE` by `(id, human_id)`, checks `rowcount == 1`, and in the same
+transaction records `(id, human_id, unlinked_at)` in `sign_in_identity_unlinked` before
+writing `identity_unlinked`. A repeated `DELETE` of a human's own unlinked id finds it in
+`sign_in_identity_unlinked` and answers `204` with no second record or mail; any unknown or
+foreign id (live or unlinked) answers `404 not_found`. The table is deleted with the account
+and omitted from the export as hub bookkeeping. On the sign-in callback (`routes/oauth.py`
+`_session_for`), the `UPDATE` that refreshes `sign_in_identity` likewise checks
+`rowcount == 1` before ending any presented session or issuing a new one.
+
+**Reason:** once an identity row is deleted, a repeated `DELETE` of the caller's own id cannot
+be distinguished from an unknown or another human's id without keeping a record of the
+unlinked id. Keeping only `(id, human_id, unlinked_at)` satisfies §2.11.5 ("idempotent for
+the caller's own ids, `not_found` for any other") without retaining provider credentials,
+logins, or user ids after unlink. Checking `rowcount == 1` on both the unlink `DELETE` and
+the sign-in `UPDATE` (part-1 review, Google P3-3) ensures that a row removed between read and
+write neither emits a duplicate `identity_unlinked` record nor completes a sign-in for an
+identity that was just unlinked.
+
+**Rejected alternatives:**
+- Answering `404 not_found` on a repeated `DELETE` of the caller's own unlinked id: violates
+  §2.11.5's explicit idempotency requirement for the caller's own ids.
+- Soft-deleting rows in `sign_in_identity` with an `unlinked_at` column: keeps provider user
+  ids and login names after unlink (against §2.11.6) and complicates the two unique
+  constraints `(provider, provider_user_id)` and `(human_id, provider)` when re-linking.

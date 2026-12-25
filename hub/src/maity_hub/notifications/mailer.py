@@ -64,7 +64,14 @@ NEVER_MAILED = ("registration_pending", "mail_disabled")
 SIGN_IN_ALERT = records.SIGN_IN
 # A takeover under way: a security mail of its own at once, whatever the mode, never held
 # by quiet hours, with no unsubscribe link (§18.4 "At once, whatever the mode", §2.8).
-AT_ONCE = ("second_factor_changed", "second_factor_failed", "password_reset", "password_changed")
+AT_ONCE = (
+    "second_factor_changed",
+    "second_factor_failed",
+    "password_reset",
+    "password_changed",
+    "identity_linked",
+    "identity_unlinked",
+)
 PASSWORD = ("password_reset", "password_changed")
 
 
