@@ -3138,8 +3138,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && tabNames.indexOf("Why") < tabNames.indexOf("Settings") && tabNames.indexOf("Why") > tabNames.indexOf("Runners"),
     "header: the project's Settings are its last tab, after Runners and Why " + JSON.stringify(tabNames));
   // The row as the maintainer set it (2026-10-31): Agents right after Team (the Members view until 2026-11-09), Jour fixe between Why and Settings.
-  expect(JSON.stringify(tabNames) === JSON.stringify(["Inbox", "Overview", "Board", "Team", "Agents", "Chat", "Messages", "Ticker", "Why", "Memory", "Jour fixe", "Settings"]),
-    "header: a human's project tabs in order, Agents beside Team, Jour fixe before Settings " + JSON.stringify(tabNames));
+  // Files (§8.7.1, tsk-yn7n6w9snsmm) after Ticker, with the views of what was said.
+  expect(JSON.stringify(tabNames) === JSON.stringify(["Inbox", "Overview", "Board", "Team", "Agents", "Chat", "Messages", "Ticker", "Files", "Why", "Memory", "Jour fixe", "Settings"]),
+    "header: a human's project tabs in order, Agents beside Team, Files after Ticker, Jour fixe before Settings " + JSON.stringify(tabNames));
   const usersLink = header.querySelectorAll("a.menu-item").find((a) => a.textContent === "Instance administration");
   expect(usersLink && usersLink.getAttribute("href") === "#/admin", "users: in the settings menu for the instance admin");
   gearButton().click(); await tick();
@@ -3293,6 +3294,69 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.post = urPost;
   btn(urForm(), "Close").click(); await tick();
   expect(!urForm(), "user reset: Close takes the form away");
+  // An account's own limit (§16.5.1, tsk-yn7n6w9snsmm A2): its attachment share per project, before the hub's
+  // value, in MiB here and bytes for the hub; the step-up, the field's refusal, back to the hub's value.
+  {
+    const ulForm = () => main.querySelector("section.user-limits");
+    const ulPatch = win.Maity.api.patch;
+    const ulCalls = [];
+    let ulAnswer = null;
+    win.Maity.api.patch = (p, b) => {
+      if (/^\/admin\/users\/[^/]+\/limits$/.test(p)) { ulCalls.push([p, b]); if (ulAnswer) return Promise.reject(ulAnswer); }
+      return ulPatch(p, b);
+    };
+    const ulSubmit = async () => { ulForm().querySelector("form.user-limits-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
+    const ulHead = main.querySelectorAll("table.users thead th").map((th) => th.textContent);
+    btn(urRow("Ops on call"), "Edit limits").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(ulHead[ulHead.length - 1] === "Limits" && ulForm() && text(ulForm()).includes("Limits of Ops on call")
+      && byId("user-limits-mode").value === "instance" && byId("user-limits-share").hidden
+      && text(ulForm()).includes("Applies now: 50 MiB. Set by: the default.") && btn(urRow("(you)"), "Edit limits"),
+      "user limits: every row opens its account's limits, the share at the hub's value with its source " + JSON.stringify(ulHead));
+    await ulSubmit();
+    expect(!ulCalls.length && text(ulForm()).includes("Nothing changed."), "user limits: the hub's value left as it was is not sent");
+    byId("user-limits-mode").value = "number"; byId("user-limits-mode").dispatch("change");
+    byId("user-limits-share").value = "0";
+    await ulSubmit();
+    expect(!ulCalls.length && !byId("user-limits-share").hidden && text(byId("user-limits-share-error")) === "A whole number of MiB from 1 to 1073741824.",
+      "user limits: a share out of range is said at its field and nothing is sent");
+    byId("user-limits-share").value = "64"; byId("user-limits-share").dispatch("input");
+    await ulSubmit();
+    expect(ulCalls.length === 1 && /^\/admin\/users\/[^/]+\/limits$/.test(ulCalls[0][0]) && JSON.stringify(ulCalls[0][1]) === JSON.stringify({ max_attachment_storage_per_human: 64 * 1024 ** 2 })
+      && text(ulForm()).includes("Saved.") && text(ulForm()).includes("Applies now: 64 MiB. Set for this account by @maintainer, ")
+      && byId("user-limits-mode").value === "number" && byId("user-limits-share").value === "64",
+      "user limits: the share goes in bytes, and the account's override is said with who set it " + JSON.stringify(ulCalls));
+    // The hub's own range check is said at the field too, not as a raw refusal.
+    ulAnswer = new win.Maity.api.ApiError("raw", 400, "/x", "invalid", { fields: { max_attachment_storage_per_human: "out_of_range" } });
+    byId("user-limits-share").value = "65"; byId("user-limits-share").dispatch("input");
+    await ulSubmit();
+    expect(text(byId("user-limits-share-error")) === "A whole number of MiB from 1 to 1073741824." && !text(ulForm()).includes("raw"),
+      "user limits: the hub's out_of_range is said at the field");
+    ulAnswer = null;
+    // A sensitive call: the step-up's question, then the call again.
+    let ulNeed = true;
+    const ulPost = win.Maity.api.post;
+    win.Maity.api.patch = (p, b) => {
+      if (/^\/admin\/users\/[^/]+\/limits$/.test(p)) { ulCalls.push([p, b]); if (ulNeed) return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "step_up_required" })); }
+      return ulPatch(p, b);
+    };
+    win.Maity.api.post = (p, b) => { if (p === "/auth/second-factor/verify") ulNeed = false; return ulPost(p, b); };
+    byId("user-limits-mode").value = "unlimited"; byId("user-limits-mode").dispatch("change");
+    await ulSubmit();
+    expect(byId("step-up-step_up_required") && text(ulForm()).includes("Changing the limits"), "user limits: the step-up says why");
+    byId("step-up-step_up_required").value = "123456"; ulForm().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    expect(!ulNeed && JSON.stringify(ulCalls[ulCalls.length - 1][1]) === JSON.stringify({ max_attachment_storage_per_human: "unlimited" })
+      && text(ulForm()).includes("Applies now: no limit."), "user limits: after the code no limit is sent as unlimited");
+    win.Maity.api.post = ulPost;
+    win.Maity.api.patch = (p, b) => { if (/^\/admin\/users\/[^/]+\/limits$/.test(p)) ulCalls.push([p, b]); return ulPatch(p, b); };
+    byId("user-limits-mode").value = "instance"; byId("user-limits-mode").dispatch("change");
+    await ulSubmit();
+    expect(JSON.stringify(ulCalls[ulCalls.length - 1][1]) === JSON.stringify({ max_attachment_storage_per_human: null })
+      && text(ulForm()).includes("Applies now: 50 MiB. Set by: the default."),
+      "user limits: the hub's value again is sent as null " + JSON.stringify(ulCalls));
+    win.Maity.api.patch = ulPatch;
+    btn(ulForm(), "Close").click(); await tick();
+    expect(!ulForm(), "user limits: Close takes the form away");
+  }
   await go("#/maintainer/maity/inbox");
   // Start an agent on a runner (tsk-dsp6htj4c686, §15.6), since tsk-hdczmsq2r431 the last part of the
   // one Join an agent form, before the runners below are detached and revoked: one's own runners
@@ -20343,6 +20407,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "instance" }));
   await atPick("chat-files", [atFile("full.png", PNG, 100, "image/png")]);
   expect(text(main).includes("Not attached: full.png: this hub's storage for files is full; ask its operator"), "attachments: the hub's storage full in words, no numbers");
+  // One's share in the project (§8.7.1, tsk-yn7n6w9snsmm A2): its numbers, whose value it is, and where to free it.
+  // Sizes read with a decimal mark, so not the host's language.
+  const atLocale = win.Maity.i18n.locale;
+  win.Maity.i18n.locale = "en";
+  win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "human", used: 49807360, quota: 52428800, source: "instance" }));
+  await atPick("chat-files", [atFile("share.png", PNG, 100, "image/png")]);
+  const atShare = text(main);
+  win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "human", used: 49807360, quota: 41943040, source: "account_override" }));
+  await atPick("chat-files", [atFile("mine.png", PNG, 100, "image/png")]);
+  const atShareOwn = text(main);
+  win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "human" }));
+  await atPick("chat-files", [atFile("bare.png", PNG, 100, "image/png")]);
+  expect(atShare.includes("Not attached: share.png: your storage share in this project is full (47.5 MB of 50.0 MB); delete files in the project's Files view first")
+    && atShareOwn.includes("Not attached: mine.png: your storage share in this project, set for your account, is full (47.5 MB of 40.0 MB)")
+    && text(main).includes("Not attached: bare.png: your storage share in this project is full; delete files in the project's Files view first"),
+    "attachments: one's share full in words, with its numbers, an account's own value said, and without numbers");
+  win.Maity.i18n.locale = atLocale;
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("d", 400, "/x", "invalid", { fields: { body: "dimensions" } }));
   await atPick("chat-files", [atFile("huge.png", PNG, 100, "image/png")]);
   expect(text(main).includes("the image is larger than 8192 pixels"), "attachments: an image too large in pixels in words");
@@ -22068,6 +22149,132 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && fvAgentAll.status === 403 && fvAgentAll.details.reason === "humans_only",
       "files fixture: an agent reads its owner's share and its own pending cap; who=all is refused as humans_only " + JSON.stringify([fvAgent.mine, fvAgentAll.details]));
     win.MAITY_FIXTURES = fvFixtures; win.location.search = fvSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  }
+
+  // The Files view (docs/api.md §8.7.1, tsk-yn7n6w9snsmm A2) on maintainer/sample, as its owner with members:admin:
+  // the share, the project and every human's storage at the top; the files with size, uploader, date and message;
+  // filters, paging by the hub's cursor, and a delete after a confirmation.
+  {
+    const flFixtures = win.MAITY_FIXTURES, flSearch = win.location.search, flLocale = win.Maity.i18n.locale;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "fixtures/fixtures.js"), "utf8"), ctx);
+    win.location.search = "";
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    win.Maity.i18n.locale = "en"; // sizes read with a decimal mark
+    const FL = "/projects/maintainer/sample/attachments";
+    const flGet0 = win.Maity.api.get, flDel0 = win.Maity.api.del;
+    const flAsked = [], flDeleted = [];
+    let flLimit = null, flUsage = null;
+    win.Maity.api.get = (p, ...r) => {
+      if (p.startsWith(FL)) flAsked.push(p);
+      if (flUsage && p === FL + "/usage") return flUsage();
+      return flGet0(flLimit && p.startsWith(FL + "?") ? p.replace("limit=50", "limit=" + flLimit) : p, ...r);
+    };
+    win.Maity.api.del = (p, ...r) => { flDeleted.push(p); return flDel0(p, ...r); };
+    const flOpen = async () => { await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/files"); for (let k = 0; k < 8; k++) await tick(); };
+    const flIds = () => main.querySelectorAll("table.files-table tbody tr").map((tr) => tr.getAttribute("data-attachment"));
+    const flRow = (id) => main.querySelectorAll("table.files-table tbody tr").find((tr) => tr.getAttribute("data-attachment") === id);
+    const flLists = () => flAsked.filter((p) => p.startsWith(FL + "?"));
+    const flUsages = () => flAsked.filter((p) => p === FL + "/usage").length;
+    const flIdsOf = (r) => r.items.map((x) => x.id);
+    await flOpen();
+    const flMine = await flGet0(FL + "?status=all&who=mine&sort=newest&limit=50");
+    const flHuman = (id) => main.querySelectorAll("tr").find((tr) => tr.getAttribute("data-human") === id);
+    expect(main.querySelector("h2") && text(main.querySelector("h2")) === "Files"
+      && text(main.querySelector(".files-share")) === "Your share in this project: 47.5 MB of 50.0 MB. The hub's value for every account."
+      && text(main.querySelector(".files-pending")) === "Your uploads waiting to be sent: 1 of 20 files, 2.0 MB of 100.0 MB."
+      && text(main.querySelector(".files-project")) === "The whole project: 99.5 MB of 200.0 MB."
+      && !main.querySelector(".files-full")
+      && text(flHuman("hum-anna").querySelector("th")) === "@anna" && text(flHuman("hum-anna")).includes("52.0 MB")
+      && text(flHuman("hum-maintainer").querySelector("th")) !== "hum-maintainer"
+      && !byId("files-who").parentNode.hidden,
+      "files view: one's share, pending uploads, the project's and every human's storage, a human who is no member by their agent's owner handle "
+      + JSON.stringify([text(main.querySelector(".files-share")), text(main.querySelector(".files-project")), flHuman("hum-anna") && text(flHuman("hum-anna"))]));
+    const flSent = flRow("att-s111");
+    const flWhere = flSent && flSent.querySelectorAll("td").find((td) => td.attrs["data-label"] === "Message");
+    const flLink = flWhere && flWhere.querySelector("a");
+    const flChecks = [JSON.stringify(flIds()) === JSON.stringify(flIdsOf(flMine)), flLists()[0] === FL + "?status=all&who=mine&sort=newest&limit=50",
+      // A seeded file has no bytes in fixture mode, so its name is text, not a download (api.attachmentUrl).
+      text(flSent.querySelector("th")) === "build.log",
+      !!flLink && flLink.getAttribute("href").endsWith("/events/7003"), text(flWhere) === "In the messages",
+      !!flLink && flLink.getAttribute("aria-label") === "Open the message with build.log",
+      flRow("att-s112").className === "unreadable", text(flRow("att-s112")).includes("Not readable for you"), !flRow("att-s112").querySelector("th").querySelector("a")
+        && text(flRow("att-s112").querySelectorAll("td").find((td) => td.attrs["data-label"] === "Message")) === "—",
+      text(flRow("att-s112")).includes("6.0 MB"), text(flRow("att-s113")).includes("Waiting to be sent, expires"),
+      text(main).includes("A file your agent sent where you do not read shows only its size, uploader and date"),
+      !btn(main, "Show more")];
+    expect(flChecks.every(Boolean),
+      "files view: one's and one's agents' files, newest first, each with its message, a row one cannot read reduced "
+      + JSON.stringify([flChecks, flLink && flLink.getAttribute("href"), text(flWhere), text(flRow("att-s113"))]));
+    // All one may read, by size: the filter asks the hub anew.
+    byId("files-who").value = "all"; byId("files-who").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    byId("files-sort").value = "size"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flAll = await flGet0(FL + "?status=all&who=all&sort=size&limit=50");
+    expect(flLists().slice(-2).join() === [FL + "?status=all&who=all&sort=newest&limit=50", FL + "?status=all&who=all&sort=size&limit=50"].join()
+      && JSON.stringify(flIds()) === JSON.stringify(flIdsOf(flAll)),
+      "files view: who=all and a sort ask the hub with the filter " + JSON.stringify(flLists().slice(-2)));
+    // Paged: Show more reads the next page by its cursor, with the filter it was read with; the focus on the first new row.
+    flLimit = 3;
+    const flProto = Object.getPrototypeOf(main);
+    const flFocus = flProto.focus;
+    flProto.focus = function () { document.activeElement = this; };
+    byId("files-who").value = "mine"; byId("files-status").value = "attached"; byId("files-sort").value = "oldest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flPage1 = flIds();
+    byId("files-sort").value = "size";
+    btn(main, "Show more").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(JSON.stringify(flPage1) === JSON.stringify(["att-s101", "att-s102", "att-s103"]) && JSON.stringify(flIds()) === JSON.stringify(["att-s101", "att-s102", "att-s103", "att-s105", "att-s111", "att-s112"])
+      && /status=attached&who=mine&sort=oldest&limit=50&cursor=./.test(flLists().slice(-1)[0]) && !btn(main, "Show more")
+      && document.activeElement === flRow("att-s105").querySelector("th"),
+      "files view: Show more appends the next page, asked with its own filter, the focus on its first row " + JSON.stringify([flIds(), flLists().slice(-1)]));
+    flProto.focus = flFocus; document.activeElement = undefined;
+    flLimit = null;
+    byId("files-status").value = "all"; byId("files-sort").value = "newest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    // Delete: asked first; cancelled nothing goes; then the row goes, the usage is read again.
+    const flConfirm = win.confirm;
+    let flQuestion = null, flYes = false;
+    win.confirm = (q) => { flQuestion = q; return flYes; };
+    btn(flRow("att-s111"), "Delete").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(flQuestion === "Delete build.log for everyone who can read its message? The message stays." && !flDeleted.length && flRow("att-s111"),
+      "files view: a delete is asked first, and cancelled nothing is deleted");
+    flYes = true;
+    const flUsageBefore = flUsages();
+    btn(flRow("att-s111"), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(flDeleted.join() === FL + "/att-s111" && !flRow("att-s111") && text(main.querySelector(".files-list").parentNode).includes("Deleted.")
+      && flUsages() === flUsageBefore + 1
+      && text(main.querySelector(".files-share")) === "Your share in this project: " + win.Maity.attachments.sizeOf(49807360 - flMine.items.find((x) => x.id === "att-s111").size) + " of 50.0 MB. The hub's value for every account.",
+      "files view: a deleted file leaves the list, said, and the share is read again " + JSON.stringify([flDeleted, text(main.querySelector(".files-share"))]));
+    const flS112 = flMine.items.find((x) => x.id === "att-s112");
+    btn(flRow("att-s112"), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(flQuestion === "Delete the file of 6.0 MB uploaded " + win.Maity.dom.formatTime(flS112.uploaded_at) + " for everyone who can read its message? You do not read it yourself; the message stays."
+      && flDeleted.slice(-1)[0] === FL + "/att-s112" && !flRow("att-s112"),
+      "files view: the owner deletes their agent's file they cannot read, asked by its size and date " + flQuestion);
+    btn(flRow("att-s113"), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(/^Delete your agent's file of 1\.0 MB uploaded .+\? It has not been sent yet\.$/.test(flQuestion) && !flRow("att-s113"),
+      "files view: their agent's pending file, said not sent yet " + flQuestion);
+    // A refusal is the hub's to say; the row stays.
+    win.Maity.api.del = (p) => { flDeleted.push(p); return Promise.reject(new win.Maity.api.ApiError("not a participant", 403, p, "forbidden")); };
+    const flLeft = flIds()[0];
+    btn(flRow(flLeft), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(flRow(flLeft) && !btn(flRow(flLeft), "Delete").disabled && text(main).includes("Not deleted: not a participant"),
+      "files view: a refused delete is said and the row stays");
+    win.Maity.api.del = (p, ...r) => { flDeleted.push(p); return flDel0(p, ...r); };
+    win.confirm = flConfirm;
+    // A member without members:admin: no who=all to choose, no project or totals; an account's own share, full, said so.
+    flUsage = async () => ({ mine: { used: 49807360, quota: 41943040, source: "account_override", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } }, project: null, by_human: null });
+    await flOpen();
+    expect(byId("files-who").parentNode.hidden && flLists().slice(-1)[0] === FL + "?status=all&who=mine&sort=newest&limit=50"
+      && text(main.querySelector(".files-share")) === "Your share in this project: 47.5 MB of 40.0 MB. An instance admin set it for your account."
+      && main.querySelector(".files-full") && !main.querySelector(".files-project") && !main.querySelector(".files-by-human") && !main.querySelector(".files-pending"),
+      "files view: a member sees their own share, full and set for their account, and no who=all, project or totals");
+    // Attachments not set up: said, no filters.
+    flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
+    await flOpen();
+    expect(main.querySelector("form.files-filter").hidden && !main.querySelector("table.files-table") && text(main).includes("Attachments are not set up on this instance."),
+      "files view: attachments not set up on this instance, no list and no filters");
+    flUsage = null;
+    win.Maity.api.get = flGet0; win.Maity.api.del = flDel0;
+    win.Maity.i18n.locale = flLocale;
+    win.MAITY_FIXTURES = flFixtures; win.location.search = flSearch;
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
 
@@ -32412,6 +32619,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(JSON.stringify(lmPatches.slice(11)) === JSON.stringify([{ max_attachment_storage_per_project: "unlimited" }, { max_attachment_storage_per_project: null }]),
     "limits: a project's storage takes no limit and the default " + JSON.stringify(lmPatches));
+  // Each human's share in each project (§8.7.1, §16.5, tsk-yn7n6w9snsmm A2): 50 MiB by default, in MiB here, bytes for the hub.
+  const lmShare = byId("limits-max_attachment_storage_per_human");
+  expect(lmShare && byId("limits-max_attachment_storage_per_human-mode").value === "default" && lmShare.value === "50"
+    && text(lmSection()).includes("Attachment storage per person in each project"),
+    "limits: the share per person in each project defaults to 50 MiB");
+  byId("limits-max_attachment_storage_per_human-mode").value = "number"; byId("limits-max_attachment_storage_per_human-mode").dispatch("change");
+  byId("limits-max_attachment_storage_per_human").value = "0";
+  await lmSubmit();
+  expect(lmPatches.length === 13 && text(byId("limits-max_attachment_storage_per_human-error")) === "A whole number of MiB from 1 to 1073741824.",
+    "limits: a share out of range is said at its field in MiB and nothing is sent " + JSON.stringify(lmPatches));
+  byId("limits-max_attachment_storage_per_human").value = "64";
+  await lmSubmit();
+  byId("limits-max_attachment_storage_per_human-mode").value = "default"; byId("limits-max_attachment_storage_per_human-mode").dispatch("change");
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches.slice(13)) === JSON.stringify([{ max_attachment_storage_per_human: 64 * 1024 ** 2 }, { max_attachment_storage_per_human: null }])
+    && byId("limits-max_attachment_storage_per_human").value === "50",
+    "limits: the share is sent in bytes, and the default as null " + JSON.stringify(lmPatches));
   // A refusal naming only a field this form does not show is said in the status line, not swallowed.
   win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/limits", "invalid", { fields: { max_bots: "extra_forbidden" } }));
   byId("limits-max_agents_per_human-mode").value = "unlimited"; byId("limits-max_agents_per_human-mode").dispatch("change");

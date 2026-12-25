@@ -4,7 +4,8 @@
 // or an organisation's) and on the earlier names of one id (a human, an organisation, an agent
 // profile or a project), with each value's source (§16.2) and how many humans, namespace
 // owners or ids are at or over it, the attachment storage of
-// each project (no count beside it: a project's own total is in its view, §6.1), and the
+// each project (no count beside it: a project's own total is in its view, §6.1), the share of
+// one human in each project (§8.7.1, in MiB as a project's; an account's override under Users), and the
 // attachment storage of the whole hub with what is stored now. A value is
 // a number (1–10000; earlier names 1–8, never no limit; a project's storage in MiB, the hub's in GiB,
 // both sent as bytes), no limit, or the
@@ -42,6 +43,11 @@ window.Maity = window.Maity || {};
       atWords: (n) => M.t("limits.aliases.at", { count: n }), unit: 1, max: 8, bounded: true, invalid: () => M.t("limits.error.invalid_aliases") },
     // Each project's alike, whoever owns it (§8.7): in MiB here, bytes for the hub, 1 MiB to 1 PiB.
     { key: "max_attachment_storage_per_project", label: () => M.t("limits.project_storage.label"), hint: () => M.t("limits.project_storage.hint"),
+      unit: MIB, max: 1024 * 1024 * 1024, invalid: () => M.t("limits.error.invalid_project_storage") },
+    // One human's share in each project, their agents' uploads counted to them (§8.7.1): as a
+    // project's, in MiB here, bytes for the hub, 1 MiB to 1 PiB; an account's own value is set
+    // under Users (js/admin-users.js, §16.5.1). No count beside it: a share is per project.
+    { key: "max_attachment_storage_per_human", label: () => M.t("limits.human_storage.label"), hint: () => M.t("limits.human_storage.hint"),
       unit: MIB, max: 1024 * 1024 * 1024, invalid: () => M.t("limits.error.invalid_project_storage") },
     // The whole hub's, not a person's (§8.7): in GiB here, bytes for the hub, 1 GiB to 1 PiB.
     { key: "max_attachment_storage", at: "attachment_storage_used", label: () => M.t("limits.storage.label"), hint: () => M.t("limits.storage.hint"),
