@@ -1711,6 +1711,10 @@ placement = Table(
     # request the hub filed to the profile's owner for it, until withdrawn.
     Column("flapping_since", UtcDateTime),
     Column("flapping_request_id", String(ID)),
+    # An unsandboxed episode (§15.7): since when it runs without a sandbox the runner
+    # confirmed, across generations, and the notice the hub filed to the profile's owner.
+    Column("unsandboxed_since", UtcDateTime),
+    Column("unsandboxed_request_id", String(ID)),
     Column("reported_seq", Integer, nullable=False),
     Column("session_hint", String(TITLE)),
     # Set when the placement closes the uniform way (§15.5): the reason it will close with.

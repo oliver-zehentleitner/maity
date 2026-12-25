@@ -2211,7 +2211,12 @@ listed only while the request is addressed to the human, who reads that status i
 **Evidence:** confirmed
 **Source:** the owner's decision of 2026-12-05 (req-9nefnrjmvmcf, step 1 of unattended anomaly monitoring) and the lead's go on the contract wording with its seven points, 2026-12-09, card tsk-zc7nv7c3faa9; contract `docs/api.md` §18.1 ("Security events of a project"), §16.2, §18.4, §18.5
 **See:** https://github.com/oliver-zehentleitner/maity — 0f0fb324-e995-42b3-88d3-33063e32918c — as of 2026-12-09
+**See:** notifications.md#an-agent-without-its-sandbox-is-one-episode-across-generations-an-inbox-notice-withdrawn-at-its-end-and-one-security-record — d9b32bb2-9cd4-4651-9a31-be6bb9bc0440 — as of 2026-12-25
 **Revisit when:** a second step of anomaly monitoring adds kinds, a runner's owner and its agents' owner differ in practice, or project owners ask to hear of leaks of agents they do not own
+
+Since 2026-12-25 the `sandbox_unavailable` record is written once per unsandboxed episode, which
+spans generations, beside an inbox notice, and the placement column rejected below is the chosen
+path (the linked entry); the rest of this entry stands.
 
 Four things that mostly happen with no human at hand become `security` items
 (`notifications/security_events.py`), each an account record written in the transaction of the
@@ -2287,3 +2292,49 @@ alone (pinned, `counts.security`).
 - Telling the human who raised a trust: §18.1, a human's own action never notifies them.
 - A placement column for the sandbox alert's generation: a migration for what the owner's few
   records answer.
+
+## An agent without its sandbox is one episode across generations: an inbox notice withdrawn at its end, and one security record
+
+**Id:** d9b32bb2-9cd4-4651-9a31-be6bb9bc0440
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-05 (req-9nefnrjmvmcf, "once per episode", withdrawn when the agent runs with a sandbox again); the lead's choice of plan A and its go on the contract wording, 2026-12-25, card tsk-bbs9gtf6y6mv; contract `docs/api.md` §15.7 ("The owner is told when an agent runs without its sandbox"), §18.1
+**See:** notifications.md#the-security-events-of-a-project-are-account-records-for-the-responsible-humans-mailed-by-the-security-mode-as-notification-mail — f37012c4-7cb6-4c8b-af18-e4086c51d2a2 — as of 2026-12-25
+**Revisit when:** opencode or another harness gains a sandbox the runner reports, owners answer the notice and leave the placement unsandboxed for good, or the runner reports the sandbox state apart from `detail`
+
+An **unsandboxed episode** of a placement opens at a current `running` report with `detail:
+sandbox_unavailable`, or at any current `running` report of an opencode placement, and is kept on
+the placement as `unsandboxed_since` and `unsandboxed_request_id` (`placements.unsandboxed_reported`,
+beside `outage_reported`). It spans generations and restarts. It ends with the next current
+`running` report that would not open one, with the stop carried out, and with a delete or the
+project archived (`end_unsandboxed`, called where `end_outage` is). An episode does two things
+once: it files the profile's owner an inbox hub notice, withdrawn when it ends, and it writes the
+`sandbox_unavailable` security record of f37012c4, which stays.
+
+**Reason:**
+- **Once per episode, across generations.** The owner asked to hear of it once per episode.
+  Under the per-generation rule every new generation that still ran without the sandbox alerted
+  again. An antigravity placement runs unsandboxed everywhere for now, so it alerted on every
+  restart or spec change.
+- **A column, not the owner's records.** An episode that outlives a generation cannot be read
+  from records keyed by generation. f37012c4 rejected this column only as long as the alert
+  followed the generation.
+- **The inbox notice beside the security record (plan A).** The owner asked for a notice that is
+  withdrawn when the agent runs with its sandbox again. A security record cannot be withdrawn.
+  It is also the lasting trace of a weakened confinement, so it stays, written once per episode;
+  the notice is what clears. The notice copies the outage notice, which is already filed and
+  withdrawn the same way.
+- **opencode counts as unsandboxed.** Its runner reports no sandbox state: opencode has none,
+  only an allowlist (§15.13). "A sandbox the runner confirmed" is then never given. Leaving it
+  out would keep the owner blind for exactly the harness with no sandbox at all.
+- **A profile still to be made** has no owner to tell. The episode opens all the same, so its end
+  stays one rule.
+
+**Rejected alternatives:**
+- **Only the inbox notice, retiring the sandbox security record (plan B):** one item instead of
+  two, but the bell's trace of the episode would be gone once it clears.
+- **Keeping the per-generation record and adding only the notice:** the owner would still get a
+  security item on every restart.
+- **Saying in the contract that opencode is never reported:** honest, but the owner learns
+  nothing about the one harness that runs with no sandbox.
