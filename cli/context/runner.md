@@ -9374,7 +9374,7 @@ placeholders missed, and the hub cannot tell such a value from text.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; docs/api.md §15.7 ("The diagnostic")
+**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d; docs/api.md §15.7 ("The diagnostic")
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
 **Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
 
@@ -9408,9 +9408,41 @@ it to named agents (`diagnose = false` turns it off).
 This narrows the owner's decision of 2026-11-20 that a finding carries
 no text of the session (docs/api.md §15.7, "Which lines" and "Only text
 the runner wrote"). The diagnostic is the one exception, on the lead's
-ruling for this card.
+ruling for this card, and the owner confirmed it through decision
+request req-q97vg25agedr: keep the session text, scrubbed and bounded.
+
+Every check runs on whole text before any cut. The first version cut
+each argument word at 60 characters before the scrub saw it, so a URL's
+userinfo whose `@` fell past the cut, or a key left shorter than its
+length gate, went out in part; it also read the pane without joining
+the lines tmux wraps at a detached session's 80 columns, so a credential
+split across two lines passed both the scrub and the hub's guard on
+each half. Now each whole argument word is checked (one in the hub's
+credential format is withheld whole), the kept words are scrubbed
+together and only then cut, and the pane is read with `capture-pane -J`,
+each joined line checked and scrubbed before its cut at 200 characters.
+
+**Residual risk, accepted by the owner (req-q97vg25agedr):** a secret
+with no form the runner can recognize still goes out: a random password
+as a plain positional argument within the words shown, a value printed
+alone on a pane line, a secret inside a box a program drew and broke at
+its own width (`-J` joins only tmux's own wraps), a token format the
+scrub does not know. Where it was cheap the runner narrows it: two
+argument words instead of four, an assignment `NAME=value` keeps its
+name only (in an argument, and on a pane line that holds nothing else),
+and the value of a flag named for a secret and of `-u`/`--user
+user:pass` is scrubbed.
 
 **Rejected alternatives:**
+- Option B, the runner's own facts only (process names, pids and run
+  times; no argument and no pane line): no session text at all, so
+  nothing to scrub and no residual risk. Rejected by the owner
+  (req-q97vg25agedr), who kept the session text for what it tells about
+  a silent session; it is kept on the branch
+  `claude003/runner-silence-diagnostic-option-b`.
+- Four argument words per process, the first version: a positional
+  value two words further on is just where an opaque password sits, and
+  the watch's own line already says where a `maity wait` runs.
 - A new `finding.diagnostic` field: a hub change, a new check and a
   reader rule of its own, where `log` already has the bounds, the
   scrub's place and the three readers.
@@ -9420,8 +9452,8 @@ ruling for this card.
 - A diagnostic at every look: a screen sent every minute while the
   session stays quiet.
 - The whole command line of each process, or the environment: tokens
-  and paths sit there; the program's base name and four words, each cut,
-  are enough to tell a stray `maity wait`, a test run or a proxy apart.
+  and paths sit there; the program's base name and two words, each
+  scrubbed and then cut, are enough to tell a test run or a proxy apart.
 - Gating on the role: the runner's read has none, and adding it is a
   contract change the lead held back for this report-only step.
 

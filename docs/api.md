@@ -27931,10 +27931,35 @@ skill.
   ends its `log` with lines that start `<placement id>: diagnostic`:
   the watch's counts and the session's activity in the runner's own
   words, then the session's process tree (the harness first, each
-  program's base name and at most 4 more words of its command line,
+  program's base name and at most 2 more words of its command line,
   each word at most 60 characters, at most 30 lines, never the
-  environment) and the last 40 lines of the pane, each line scrubbed
-  as below, written as printable ASCII and cut at 200 characters.
+  environment) and the last 40 lines of the pane, each line written as
+  printable ASCII and cut at 200 characters. Every check runs on the
+  whole text before any cut: on each whole argument word (a word in the
+  credential format of §2.2 is withheld whole as `<withheld>`, an
+  assignment `NAME=value` keeps its name only, `NAME=<withheld>`), on
+  the kept words together, and on each whole pane line, which the
+  runner reads with tmux's lines joined where tmux wrapped them at the
+  pane's width (`capture-pane -J`). A pane line in the credential format
+  is withheld whole (`<line withheld: a credential>`); a pane line that
+  holds nothing but an assignment (`NAME=value`, `export NAME=value`,
+  after a prompt's `$`, `#`, `>` or `%`) keeps the name only. The scrub
+  then replaces forge tokens and provider keys, the values of
+  `Authorization`, `Proxy-Authorization`, `X-Api-Key`, `PRIVATE-TOKEN`
+  and `Bearer`, a URL's userinfo (up to its last `@`), its query and
+  fragment and a Maity link's token (as the CLI masks a link it prints),
+  the value of a flag named for a secret (`--password`, `--token`,
+  `--…-secret`, `--api-key`, `--auth`, with `=` or a space) and of
+  `-u`/`--user user:pass`, and paths under a user's home.
+  **Residual risk, accepted by the owner** (req-q97vg25agedr,
+  2026-12-25): a secret that has no form the runner can recognize (a
+  random password as a plain positional argument within the first two
+  words, a value shown alone on a pane line, a secret inside a box a
+  program drew and broke at its own width, which `-J` does not join, or
+  a token format the scrub does not know) can still reach the readers
+  below. The runner narrows it as above and keeps the diagnostic to once
+  per quiet spell; the operator can turn it off or limit it to named
+  agents.
   Where the trigger holds while a process other than `maity wait` runs
   below the harness, which the watch counts as work until
   `tool_call_max_minutes` (§15.14), the runner files a finding for the
@@ -27944,8 +27969,9 @@ skill.
   it is for in the runner's configuration (`[limits.watch]`
   `diagnose`, `diagnose_agents`; docs/runners.md); the hub does not see
   that choice. The lines obey every rule here but "Only text the
-  runner wrote" and go to the same readers; no new field, no new
-  reader, and the hub's checks are unchanged.
+  runner wrote" (the exception the owner allowed, req-q97vg25agedr) and
+  go to the same readers; no new field, no new reader, and the hub's
+  checks are unchanged.
 - **Only text the runner wrote.** A line in `finding.log` holds only
   text of the runner's own: its fixed wording, codes, numbers,
   timestamps and the names it gave (placement id, harness, mode,

@@ -121,9 +121,11 @@ class Watch:
     join_within_minutes: int = 10  # 1 to 120
     auto_restarts: int = 1  # 0 to 3
     retry_window_minutes: int = 120  # 10 to 1440
-    # A diagnostic in the finding's log of a quiet interactive session: its process tree, the
-    # last lines of its pane (scrubbed), its activity and the watch's counts, once per quiet
-    # spell (cli/context/runner.md). Off: none. `diagnose_agents` names the agents' handles it
+    # A diagnostic in the finding's log of a quiet interactive session: its process tree (base
+    # names and 2 words each), the last lines of its pane, both scrubbed whole before any cut,
+    # its activity and the watch's counts, once per quiet spell (cli/context/runner.md). The
+    # session text is the owner's accepted exception (req-q97vg25agedr): an opaque secret no
+    # scrub recognizes can still show. Off: none. `diagnose_agents` names the agents' handles it
     # is for; empty: every placement of this runner.
     diagnose: bool = True
     diagnose_agents: tuple[str, ...] = ()
