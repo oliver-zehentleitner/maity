@@ -1204,7 +1204,7 @@ only force is `--force-with-lease` with the full sha of the remote head
 you read. The default branch is read from the repository at each call,
 and when it cannot be read nothing is pushed. It runs only in a session a
 runner placed, and only where the runner keeps its records outside the
-clone (not under Codex). Which sessions the runner sets it up for, and
+clone (under Codex it hands the push to the runner, below). Which sessions the runner sets it up for, and
 where `git push` itself is denied, is in
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session).
 
@@ -1229,6 +1229,20 @@ How the push is made follows the runner's `push` record:
   has a push key and the placement is a sandboxed Claude Code one on the
   local backend; every other GitLab placement is refused this way. Not
   on Windows.
+
+Under Codex, whose `maity` runs inside its sandbox with the runner's
+records in the clone, `maity git push` pushes nothing itself. Where the
+runner marks that it serves push requests for the placement (a record
+`push_requests` in `.git/maity`), it makes its local checks (the words,
+the branch's name, that the clone has the branch), writes the branch into
+`.git/maity/push-request`, and waits up to 605 seconds for the runner's
+answer in `.git/maity/push-answer`: the runner runs `maity git push`
+outside the sandbox, from its own records, and the answer carries that
+run's exit code and output, which this call prints and exits with. One
+request goes at a time, and `--force-with-lease` is refused there for
+now. Without the mark, `maity git push` under Codex refuses as before. No
+runner serves push requests yet: its side is the next step
+([the push request](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push-request-of-a-codex-placement)).
 
 ## Exit codes
 

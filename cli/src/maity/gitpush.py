@@ -14,6 +14,14 @@ ssh agent that holds the repository's push key, the port and the host's keys. ma
 nothing else about the key, so whoever fills the agent (a key file of the runner's today) can
 change without a change here. ssh gets a fixed argument list (`ssh_command`): no configuration
 file, no identity file, no other agent, the record's host keys only, no forwarding, no prompt.
+
+Codex's `maity` runs inside its sandbox, which has no network and no way to the ssh agent's
+socket, and its records lie in the clone. There `maity git push` pushes nothing itself: where
+the runner marks that it serves push requests for the placement (PUSH_REQUESTS), it makes
+the same local checks, writes the branch into a push request in the clone's `.git/maity`
+(REQUEST) and waits for the runner's answer (ANSWER), which the runner writes after it ran
+this very command outside the sandbox, from its own records. Without that mark it refuses
+as it always did.
 """
 
 from __future__ import annotations
@@ -23,17 +31,19 @@ import contextlib
 import errno
 import os
 import re
+import secrets
 import shlex
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from maity import clonecheck, ghpr, gitfacts, inclone, proc, repourl, textsafe
+from maity import clonecheck, fdwalk, ghpr, gitfacts, inclone, proc, repourl, textsafe
 from maity.redact import without_userinfo
 
 # What the runner writes for a Claude Code placement with a repository: the repository
@@ -82,6 +92,45 @@ _KEY_BLOB = re.compile(r"[A-Za-z0-9+/]{16,8192}={0,2}")
 SSH_USER = "git"  # the one account a forge's ssh takes git for; the key says who pushes
 SSH_CONNECT_TIMEOUT = 20  # seconds; below proc.TIMEOUT, so ssh says why before git is ended
 AGENT_TIMEOUT = 5.0  # seconds for the look at the agent's socket before git starts
+
+# The push request of a Codex placement (cli/context/runner.md, docs/runners.md "The push
+# request of a Codex placement"). All three files lie in the clone's `.git/maity`, which the
+# session can write: none of them is trusted for what is pushed where. The runner pushes from
+# its own records, outside the sandbox, by running this command there; the request only names
+# the branch, which the runner's run checks again as any `maity git push` does.
+#
+# PUSH_REQUESTS, the runner's mark that it serves the channel for this placement: empty or
+# missing, it does not, and `maity git push` refuses as before (NOT_HERE). Else exactly the
+# line `v1` and a LF; a later form is refused by its name.
+PUSH_REQUESTS = "push_requests"
+# REQUEST, written by this maity, read and removed by the runner: one line, UTF-8, at most
+# REQUEST_MAX bytes, `v1 <id> <branch>` and a LF, single spaces. `<id>` is 16 lowercase hex
+# characters this call drew (REQUEST_ID); `<branch>` a branch `check_branch` takes, which
+# holds no ASCII space or control character. Written to a temporary file beside it and renamed
+# into place, so it is read whole or not at all.
+REQUEST = "push-request"
+REQUEST_FORM = "v1"
+REQUEST_MAX = 1024
+REQUEST_ID = re.compile(r"[0-9a-f]{16}")
+# ANSWER, written by the runner (renamed into place), read and removed by this maity: a first
+# line `v1 <id> <code>` and a LF, `<id>` the request's, `<code>` the exit code of the runner's
+# run, 0 to 255 without a leading zero; then what that run printed, UTF-8, to the end. At most
+# ANSWER_MAX bytes in all (`answer_bytes` keeps the end of a longer output). An answer with
+# another id is a former request's and is dropped.
+ANSWER = "push-answer"
+ANSWER_MAX = 64 * 1024
+_ANSWER_CODE = re.compile(r"0|[1-9][0-9]{0,2}")
+# How long this maity waits for the answer: the push's own time and one tick of the runner's
+# supervisor (`maity_runner.supervisor.TICK`, which a test holds equal), which looks for a
+# request once per tick. Below Codex's `background_terminal_max_timeout` (660 s, the runner's
+# `codex_config`), so one poll of the agent's terminal covers the wait; a test holds that too.
+RUNNER_TICK = 5.0
+WAIT = TIMEOUT + RUNNER_TICK
+POLL = 0.5  # seconds between two looks for the answer
+NOT_HERE = (
+    "maity git push runs only where the runner keeps its records outside the clone"
+    " (not under Codex); push with git itself there"
+)
 
 
 class Refused(Exception):
@@ -146,10 +195,7 @@ def _push_lines(root: Path, dot_git: int | None) -> list[str]:
     says; Refused when there is none."""
     where = clonecheck.runner_dir(root)
     if where is None:
-        raise Refused(
-            "maity git push runs only where the runner keeps its records outside the clone"
-            " (not under Codex); push with git itself there"
-        )
+        raise Refused(NOT_HERE)
     try:
         ghpr.placement_layout(where)
     except ghpr.Refused as exc:
@@ -607,7 +653,11 @@ def run(args: argparse.Namespace) -> int:
     check_lease(args.lease)
     try:
         with clonecheck.opened_clone(root) as opened:
-            repository, how = route(root, None if opened is None else opened.git)
+            dot_git = None if opened is None else opened.git
+            if clonecheck.runner_dir(root) is None:
+                # Codex: its records lie in the clone and its maity runs inside its sandbox.
+                return through_runner(root, dot_git, args)
+            repository, how = route(root, dot_git)
     except clonecheck.Refused as exc:
         raise Refused(str(exc)) from None
     branch = branch_of(args.words, root)
@@ -667,3 +717,219 @@ def _show(done: subprocess.CompletedProcess[bytes]) -> None:
         if data:
             stream.write(textsafe.clean(without_userinfo(data)))
             stream.flush()
+
+
+def through_runner(root: Path, dot_git: int | None, args: argparse.Namespace) -> int:
+    """`maity git push` where the runner keeps its records in the clone (Codex): the push
+    handed to the runner through one push request, where the runner marks that it serves
+    them (`served`), and NOT_HERE, as always, where it does not. The local checks of every
+    push come first (the lease's form before this; the words, the branch's name, the local
+    branch); the runner's own run makes all of them again with the rest. The answer's text is
+    printed as the runner's run printed it, cleaned, and its exit code is this call's."""
+    if dot_git is None:  # no directory descriptors (Windows); Codex placements are POSIX
+        raise Refused(NOT_HERE)
+    served(root, dot_git)
+    if args.lease is not None:
+        raise Refused(
+            "--force-with-lease does not go through the runner's push request here (form"
+            f" {REQUEST_FORM} carries a branch only); push without it, or ask your lead"
+        )
+    branch = branch_of(args.words, root)
+    has_branch(root, branch)
+    request_id = secrets.token_hex(8)
+    try:
+        folder = fdwalk.open_at(dot_git, "maity")
+    except OSError:
+        raise Refused(f"the clone {root} has no .git/maity directory of maity's own") from None
+    try:
+        _put_request(folder, request_id, branch)
+        sys.stderr.write(
+            f"push request for {textsafe.inline(branch)} handed to the runner; waiting up to"
+            f" {int(WAIT)} s for its answer\n"
+        )
+        sys.stderr.flush()
+        answered = False
+        try:
+            code, text = _await_answer(folder, request_id)
+            answered = True
+        finally:
+            if not answered:  # a wait that ended without the answer takes its request back
+                _withdraw(folder, request_id)
+    finally:
+        fdwalk.release(folder)
+    if text:
+        stream = sys.stdout if code == 0 else sys.stderr
+        stream.write(textsafe.clean(without_userinfo(text)))
+        stream.flush()
+    return code
+
+
+def served(root: Path, dot_git: int) -> None:
+    """Refused unless the runner's PUSH_REQUESTS mark in the clone says it serves push
+    requests for this placement: NOT_HERE when it is empty or missing, by name a form this
+    maity does not know. The mark lies where the session can write it, so it only says
+    whether an answer is to be waited for; it opens nothing."""
+    try:
+        data = clonecheck.runner_record(root, dot_git, PUSH_REQUESTS, REQUEST_MAX)
+    except FileNotFoundError:
+        data = b""
+    except OSError:
+        raise Refused(f"the runner's record {PUSH_REQUESTS} is not one it writes") from None
+    if not data:
+        raise Refused(NOT_HERE)
+    if data == f"{REQUEST_FORM}\n".encode():
+        return
+    form = data[:-1].decode("ascii", "replace") if data.endswith(b"\n") else ""
+    if _SSH_FORM_ANY.fullmatch(form):
+        raise Refused(
+            f"the runner's record {PUSH_REQUESTS} has the form {form}, which this maity does not"
+            f" know (it reads {REQUEST_FORM}): update maity"
+        )
+    raise Refused(f"the runner's record {PUSH_REQUESTS} is not one it writes")
+
+
+def request_bytes(request_id: str, branch: str) -> bytes:
+    """A push request's bytes (REQUEST), checked with `request_fields`, the one reading rule."""
+    data = f"{REQUEST_FORM} {request_id} {branch}\n".encode("utf-8", "surrogatepass")
+    if request_fields(data) != (request_id, branch):
+        raise Refused(f"{_shown(branch)!r} does not fit a push request")
+    return data
+
+
+def request_fields(data: bytes) -> tuple[str, str]:
+    """The id and the branch of a push request's bytes (REQUEST), checked against its form;
+    Refused otherwise. The request's one reading rule, for this maity and for the runner,
+    which reads what the session wrote with it."""
+    bad = Refused(
+        f"the push request is not one maity writes (one line `{REQUEST_FORM} <id> <branch>`,"
+        f" at most {REQUEST_MAX} bytes)"
+    )
+    if not data or len(data) > REQUEST_MAX or data.count(b"\n") != 1 or data[-1:] != b"\n":
+        raise bad
+    try:
+        fields = data[:-1].decode("utf-8").split(" ")
+    except UnicodeDecodeError:
+        raise bad from None
+    if len(fields) != 3 or fields[0] != REQUEST_FORM or not REQUEST_ID.fullmatch(fields[1]):
+        raise bad
+    try:
+        check_branch(fields[2])
+    except Refused:
+        raise bad from None
+    return fields[1], fields[2]
+
+
+def answer_bytes(request_id: str, code: int, output: str) -> bytes:
+    """An answer's bytes (ANSWER) for the request `request_id`: the run's exit code and what it
+    printed, the output's end kept where the whole would be longer than ANSWER_MAX. For the
+    runner, which writes it; `answer_fields` reads it."""
+    if not REQUEST_ID.fullmatch(request_id) or not 0 <= code <= 255:
+        raise ValueError("an answer takes a request's id and an exit code from 0 to 255")
+    head = f"{REQUEST_FORM} {request_id} {code}\n".encode("ascii")
+    body = output.encode("utf-8", "replace")
+    room = ANSWER_MAX - len(head)
+    if len(body) > room:
+        mark = b"[the start of the output is cut]\n"
+        tail = body[len(body) - (room - len(mark)) :]
+        body = mark + tail.decode("utf-8", "ignore").encode("utf-8")
+    return head + body
+
+
+def answer_fields(data: bytes) -> tuple[str, int, str]:
+    """The request's id, the exit code and the text of an answer's bytes (ANSWER); Refused
+    when they are not of its form. The text is the run's output, someone else's text to the
+    reader: printed only cleaned."""
+    bad = Refused("the runner's answer to the push request is not one it writes")
+    head, newline, rest = data.partition(b"\n")
+    if len(data) > ANSWER_MAX or not newline:
+        raise bad
+    try:
+        fields = head.decode("ascii").split(" ")
+    except UnicodeDecodeError:
+        raise bad from None
+    if (
+        len(fields) != 3
+        or fields[0] != REQUEST_FORM
+        or not REQUEST_ID.fullmatch(fields[1])
+        or not _ANSWER_CODE.fullmatch(fields[2])
+        or int(fields[2]) > 255
+    ):
+        raise bad
+    return fields[1], int(fields[2]), rest.decode("utf-8", "replace")
+
+
+def _put_request(folder: int, request_id: str, branch: str) -> None:
+    """The request written into `.git/maity` (`folder`): refused while another one waits
+    there, one at a time; a former request's answer that nobody read removed first; written
+    to a file of this call's own and renamed into place."""
+    data = request_bytes(request_id, branch)
+    try:
+        os.stat(REQUEST, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        raise Refused(f"the push request's place cannot be looked at ({exc.strerror})") from None
+    else:
+        raise Refused(
+            f"a push request is waiting already (.git/maity/{REQUEST}): one goes at a time."
+            " Wait for its answer, then run maity git push again"
+        )
+    with contextlib.suppress(OSError):
+        os.unlink(ANSWER, dir_fd=folder)
+    own = f".{REQUEST}-{request_id}"
+    try:
+        handle = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL | fdwalk.NOFOLLOW, 0o600,
+                         dir_fd=folder)  # fmt: skip
+        with os.fdopen(handle, "wb") as file:
+            file.write(data)
+        os.rename(own, REQUEST, src_dir_fd=folder, dst_dir_fd=folder)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            os.unlink(own, dir_fd=folder)
+        raise Refused(f"the push request cannot be written ({exc.strerror or exc})") from None
+
+
+def _await_answer(folder: int, request_id: str) -> tuple[int, str]:
+    """The exit code and the text of the runner's answer to `request_id`, looked for every
+    POLL seconds for WAIT seconds; Refused after that, or for an answer not of its form. Each
+    answer found is first renamed to a name of this call's own, so one the runner renames into
+    place meanwhile is not removed unread; one to another request is dropped."""
+    deadline = time.monotonic() + WAIT
+    own = f".{ANSWER}-{request_id}"
+    while True:
+        try:
+            os.rename(ANSWER, own, src_dir_fd=folder, dst_dir_fd=folder)
+        except FileNotFoundError:
+            if time.monotonic() >= deadline:
+                raise Refused(
+                    f"the runner gave no answer to the push request within {int(WAIT)} s. If it"
+                    " took the request, the push may still end: run maity git push again to"
+                    " see where it stands, or ask your lead"
+                ) from None
+            time.sleep(POLL)
+            continue
+        except OSError as exc:
+            raise Refused(f"the runner's answer cannot be taken ({exc.strerror})") from None
+        try:
+            data = fdwalk.read_regular(folder, own, ANSWER_MAX)
+        except OSError:
+            raise Refused(
+                f"the runner's answer to the push request is not one it writes (a plain file of"
+                f" at most {ANSWER_MAX} bytes)"
+            ) from None
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(own, dir_fd=folder)
+        answered, code, text = answer_fields(data)
+        if answered == request_id:
+            return code, text
+
+
+def _withdraw(folder: int, request_id: str) -> None:
+    """This call's request removed while it still lies there, so a request whose wait ended
+    without an answer is not served later; another request, or none, is left as it is."""
+    try:
+        if request_fields(fdwalk.read_regular(folder, REQUEST, REQUEST_MAX))[0] == request_id:
+            os.unlink(REQUEST, dir_fd=folder)
+    except (OSError, Refused):
+        pass
