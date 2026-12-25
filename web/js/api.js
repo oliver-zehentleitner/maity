@@ -77,6 +77,8 @@ window.Maity = window.Maity || {};
     "PATCH /me/forge/credentials/{credential_id}",
     "PUT /me/forge/credentials/{credential_id}/token",
     "DELETE /me/forge/credentials/{credential_id}",
+    "PUT /agents/{agent_id}/forge-credentials",
+    "PUT /me/forge/credential-defaults",
     "POST /runners/enrollments",
     "DELETE /orgs/{org}",
     "PATCH /projects/{owner}/{slug}",
@@ -101,7 +103,9 @@ window.Maity = window.Maity || {};
   // Where the hub asks only in some cases: a change of restricted_access, of the address, a mail
   // path (sign_in_link, password_reset) that is off turned back on, a go (the hub on a project
   // transfer's go only), never on a reject, a forge write credential's repositories (§11.8; the
-  // hub asks only when they change, the fixture whenever they are sent).
+  // hub asks only when they change, the fixture whenever they are sent). An agent's forge
+  // assignments and the owner's defaults the hub asks for only when the set changes; the
+  // fixture asks for every PUT of them.
   const mailPathOn = (e) => ["sign_in_link", "password_reset"].some((k) => e[k] === true
     && fixtures()["notifications.json"].settings.email[k] === false);
   const STEP_UP_WHEN = {

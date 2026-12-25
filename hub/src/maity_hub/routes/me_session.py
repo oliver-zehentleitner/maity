@@ -27,6 +27,7 @@ from maity_hub import (
     environment,
     events,
     first_steps,
+    forge_identity,
     group_chats,
     handles,
     handover,
@@ -765,6 +766,8 @@ def _packet(
             # Who stands below it, as the member answers count it (§6.2): what a lead resumes to.
             "manages": instance_counts.manages(members, views, [mine.row.id])[mine.row.id],
             "placement": _placement_block(conn, mine.id, caller.credential_id),
+            # Its own resolved forge write credential here, never a memo or a token (§11.8).
+            "forge_identity": forge_identity.own_identity(conn, mine.row),
         },
         "team": siblings,
         "project": {

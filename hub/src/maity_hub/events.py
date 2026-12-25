@@ -1584,6 +1584,7 @@ NON_WAKING = frozenset(
         "jour_fixe_skipped",  # a skip and a series change wake nobody (§20.9)
         "jour_fixe_series_changed",
         "maintenance_cancelled",  # nothing to plan around any more (§16.12)
+        "forge_identity_changed",  # who pushes as whom, read at the next wake-up (§11.8)
         # A not-listening episode's start and end: its boss is woken only by
         # `member_not_listening_escalated`, 30 minutes on (§5.3).
         "member_not_listening",

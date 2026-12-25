@@ -524,12 +524,10 @@ def _forge_links(conn: Connection, human_id: str) -> list[dict[str, Any]]:
 
 def _forge_credentials(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     """The caller's forge write credentials (§11.8, §2.9): every field the owner reads, oldest
-    first, never the token."""
-    c = t.forge_credential.c
-    rows = conn.execute(
-        select(t.forge_credential).where(c.human_id == human_id).order_by(c.created_at, c.id)
-    ).all()
-    return [forge_credentials.view(row) for row in rows]
+    first, with their assignments and the defaults that name them, never the token. The
+    defaults table (`forge_default`) is the caller's own and is exported through them: a
+    default always names one of the caller's credentials."""
+    return forge_credentials.views(conn, human_id)
 
 
 def _runners(conn: Connection, human_id: str) -> list[dict[str, Any]]:

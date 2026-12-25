@@ -4,9 +4,9 @@ A credential is the owner's own, of no project: a token that can push and open o
 requests on GitHub or on a GitLab host the operator listed. The hub checks it with the forge
 before it is stored (`check`, with no connection held), seals it with `MAITY_SECRET_KEY` under
 `field(id)` and never answers it again: not in an answer, an event, a record, a log line or
-the export. The owner's assignments to agents, the defaults and the runner's pickup are
-built on top of this store (§11.8, "Assignments" onwards); until they are, every credential
-answers `assignments: []` and `defaults: []`.
+the export. The owner's assignments to agents, the defaults and the resolution are
+`maity_hub.forge_identity`, on top of this store; the runner's pickup is not built yet
+(§11.8, "The runner is the broker").
 
 The hub refuses no token type the forge accepts: what the check found is `token_type`,
 `scopes` and `expires_at`, for the owner to read (the owner's answer 2).
@@ -398,12 +398,22 @@ def change(conn: Connection, row: Any, values: dict[str, Any]) -> Any:
     return after
 
 
+def record_rejected(conn: Connection, credential_id: str) -> None:
+    """The owner's record of a token the daily check found refused (§11.8): `token_rejected`,
+    which is no notification (§18.1)."""
+    _changed(conn, _row(conn, credential_id), "token_rejected")
+
+
 def remove(conn: Connection, human_id: str, credential_id: str) -> bool:
-    """Delete the owner's credential, its token with it; False when there is none."""
+    """Delete the owner's credential, its token, its assignments and its defaults with it
+    (§11.8); False when there is none."""
+    from maity_hub import forge_identity  # it reads this store
+
     principal_locks.lock_human(conn, human_id)
     row = own(conn, human_id, credential_id)
     if row is None:
         return False
+    forge_identity.forget_credential(conn, row.id)
     conn.execute(delete(t.forge_credential).where(t.forge_credential.c.id == row.id))
     _changed(conn, row, "credential_deleted")
     return True
@@ -412,10 +422,16 @@ def remove(conn: Connection, human_id: str, credential_id: str) -> bool:
 # --- what is answered ------------------------------------------------------------------------
 
 
-def view(row: Any, *, login_before: str | None = None) -> dict[str, Any]:
+def view(
+    row: Any,
+    *,
+    login_before: str | None = None,
+    uses: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     """The credential as §11.8 shows it to its owner: everything but the token, its status as
     it reads now. `login_before` is the login a replaced token had, for the `login_changed`
-    warning on that one answer."""
+    warning on that one answer; `uses` its `assignments` and `defaults`
+    (`forge_identity.uses_of`), none for a credential just created."""
     warnings = []
     if row.token_type == "github_classic":
         warnings.append("all_repositories")
@@ -438,12 +454,23 @@ def view(row: Any, *, login_before: str | None = None) -> dict[str, Any]:
         "checked_at": clock.rfc3339(row.checked_at),
         "set_at": clock.rfc3339(row.set_at),
         "created_at": clock.rfc3339(row.created_at),
-        # The owner's assignments and defaults that name it: not built yet (§11.8).
-        "assignments": [],
-        "defaults": [],
+        # The owner's assignments and defaults that name it (§11.8).
+        "assignments": (uses or {}).get("assignments", []),
+        "defaults": (uses or {}).get("defaults", []),
     }
 
 
+def shown(conn: Connection, row: Any, *, login_before: str | None = None) -> dict[str, Any]:
+    """`view` with the credential's assignments and defaults read."""
+    from maity_hub import forge_identity  # it reads this store
+
+    uses = forge_identity.uses_of(conn, row.human_id).get(row.id)
+    return view(row, login_before=login_before, uses=uses)
+
+
 def views(conn: Connection, human_id: str) -> list[dict[str, Any]]:
-    """The owner's credentials, oldest first."""
-    return [view(row) for row in _live(conn, human_id)]
+    """The owner's credentials, oldest first, each with its assignments and defaults."""
+    from maity_hub import forge_identity  # it reads this store
+
+    uses = forge_identity.uses_of(conn, human_id)
+    return [view(row, uses=uses.get(row.id)) for row in _live(conn, human_id)]
