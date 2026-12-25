@@ -26143,12 +26143,16 @@ deletion (§6.3) deletes its assignments; the owner's account deletion
 - The owner's account record (§18.1) `forge_access_changed` with
   `source: "write_credential"`, `credential: {id, name}`, `login`, and
   `change` one of `credential_created`, `token_replaced`,
-  `credential_deleted`, `assigned`, `unassigned` (with `agent: {id,
-  handle}` and `project`, or `default: {project, role}` for a default)
-  and `token_rejected`. It is a `security` item for
-  `credential_created`, `token_replaced` and `assigned`, the changes that
-  give access, and no notification otherwise. A credential belongs to no
-  project, so none of these writes a project event.
+  `repositories_changed` (a `PATCH` that changes `repositories`, with
+  `repositories` as it is now), `credential_deleted`, `assigned`,
+  `unassigned` (with `agent: {id, handle}` and `project`, or `default:
+  {project, role}` for a default) and `token_rejected`. It is a
+  `security` item for every change a write with the step-up makes (all
+  but `token_rejected`): each can change which credential an agent acts
+  with, a removal or a narrowing included (above, "Endpoints"); none
+  for `token_rejected`. A rename or a memo writes no record. A
+  credential belongs to no project, so none of these writes a project
+  event.
 - `forge_identity_changed` (§8.2), in a project, when an agent member's
   resolved identity there changes (another credential or `source`, a
   new `login`, a `status` that changes): `{member, forge_identity}`, the
@@ -26259,11 +26263,21 @@ end a static token.
 *The merge authorization.* `POST
 /runner/placements/{id}/forge/merge-authorization` `{number, head?}`,
 runner credential, signed; the runner asks it before every merge it
-brokers, and merges only the head it answers. It answers `200`
+brokers, and merges only the head it answers. Another runner's
+placement is `not_found`, as on every runner route (§15.8). First the
+placement itself is checked as for the pickup, in this order, each a
+`409 conflict` with its `details.reason` from the pickup's table:
+`not_approved` (the placement's `approval.status` is `approved`),
+`not_running` (active, under `desired: running`), `isolated` (the
+agent's membership in the project is active and not isolated) and
+`owners_differ` (the agent profile's owner is the runner's owner). Then
+an agent with trust `outside` is `403 forbidden` (`details.reason:
+outside_trust`, §2.3): the approved-head read is `not_found` to it (§11.7) and the
+merge is a member's. It answers `200`
 `{number, head, needed}` (`needed` being `policy.head_approvals`) when
 the placement's agent may merge, as `maity gh pr merge` checks it today
-(§13: the role `manager` or a project role built on it, a membership
-not isolated; else `403 forbidden`), and:
+(§13: the role `manager` or a project role built on it; else `403
+forbidden`), and:
 
 - with `policy.head_approvals` `0`, `head` is required (`invalid`
   without it) and answered as sent: the lead names the head;
@@ -26281,7 +26295,8 @@ is made by the hub; the `gh` path keeps the client's check (§13).
 *Audit.* `POST /runner/placements/{id}/forge/operations` `{op, number?,
 branch?, sha?, result}`, runner credential, signed, `201`: `op` one of
 `push`, `pr_create`, `pr_edit`, `pr_ready`, `merge`; `result` `ok`,
-`refused` or `failed`; `sha` 40 hex. It emits `forge_operation` (§8.2).
+`refused` or `failed`; `sha` 40 hex. Another runner's placement is
+`not_found`, as on every runner route (§15.8). It emits `forge_operation` (§8.2).
 A fetch is not reported. Never a token, a body or the forge's error
 text.
 
@@ -29068,7 +29083,7 @@ Runner credential, signed (§15.1).
 | DELETE | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `204`; `{id}` is the new placement; its runner confirms it has opened the transcript, and the hub deletes it |
 | POST | `/runner/placements/{id}/usage` | `{run, started_at, ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost}` | `201` with the stored record, `200` for a repeat with the same body; supervised placements only, for the placement's open `run` (`run_closed` otherwise); no `Idempotency-Key`: the `run` is its key; §15.15 |
 | POST | `/runner/placements/{id}/forge-credential` (contracted, not built yet, §11.8) | `{generation}` | `200` `{token, credential_id, generation, login, forge, host}` with `Cache-Control: no-store`, only for an approved, active placement of this runner under `desired: running` whose agent's owner holds the credential and owns the runner, and only while the runner reports `forge_broker`; `409 conflict` with the reason of §11.8 otherwise. Emits `forge_credential_issued`. No `Idempotency-Key` |
-| POST | `/runner/placements/{id}/forge/merge-authorization` (contracted, not built yet, §11.8) | `{number, head?}` | `200` `{number, head, needed}`: the head the runner may merge, by the agent's role and `policy.head_approvals` (§11.7); `403` or `409` as §11.8 says. No `Idempotency-Key`: it changes nothing |
+| POST | `/runner/placements/{id}/forge/merge-authorization` (contracted, not built yet, §11.8) | `{number, head?}` | `200` `{number, head, needed}`: the head the runner may merge, by the agent's role and `policy.head_approvals` (§11.7), only for an approved, active placement of this runner under `desired: running` whose agent's membership is not isolated, whose agent profile's owner owns the runner and whose agent has no trust `outside`; `403` or `409` as §11.8 says. No `Idempotency-Key`: it changes nothing |
 | POST | `/runner/placements/{id}/forge/operations` (contracted, not built yet, §11.8) | `{op, number?, branch?, sha?, result}` | `201`; the audit of an operation the runner brokered; emits `forge_operation` |
 | PATCH | `/runner` | `{capabilities}` | `200`, the runner view; updates what it advertises (a configuration reload, a target becoming unreachable, a tool's version or state, §15.16). `Idempotency-Key` required |
 | GET | `/runner` | — | `200`, `{update_requests: [{tool, requested_at}]}`: the owner's open `Update now` requests (§15.16). Read by the runner's tool thread at most once a minute, while a tool is updated daily |
@@ -36189,8 +36204,10 @@ a new report through a personal request, §7); and with forge access per owner (
 for a link that went `not_admin`, and no notification
 otherwise, and with forge write credentials (§11.8; contracted, not
 built yet) the same record with `source: write_credential`, a
-`security` item for a credential created, a token replaced and an
-assignment, and no notification otherwise; and `outside_chat` `{project, agent_id, seq}`, written for
+`security` item for every change but `token_rejected` (a credential
+created, deleted, its token replaced or its repositories changed, an
+assignment or a default set or removed), and no notification for
+`token_rejected`; and `outside_chat` `{project, agent_id, seq}`, written for
 the owner of an agent with trust `outside` who is no member of its
 project, for each message the agent writes in their direct
 conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
@@ -36233,7 +36250,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and `change` `credential_created`, `token_replaced` or `assigned` (§11.8; contracted, not built yet); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; contracted, not built yet); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
