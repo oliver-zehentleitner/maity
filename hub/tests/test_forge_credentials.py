@@ -21,6 +21,7 @@ from maity_hub.routes import me
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.forge_fakes import FakeOpener, WithHeaders, install
+from tests.list_rows import flat_rows, rows_under, same_for_3_and_30
 from tests.test_gitlab_client import FakeGitLab, answer
 from tests.test_two_factor import Clock, code_now, enrol
 from tests.test_two_factor import moment as moment  # noqa: F401  (the clock fixture)
@@ -293,6 +294,30 @@ def test_fifty_credentials_and_no_more(
     assert refused.status_code == 400
     assert refused.json()["error"]["details"]["fields"] == {"credentials": "too_many"}
     assert github.requests == []
+
+
+@flat_rows("/me/forge/credentials")
+def test_the_credentials_cost_the_same_for_3_and_for_30(
+    human: flow.Human, migrated: Engine
+) -> None:
+    """The list sits under `credentials`; 30 rows stay inside the limit of 50 (§1.7)."""
+    count = [0]
+
+    def grow(n: int) -> None:
+        now = clock.now()
+        with migrated.begin() as conn:
+            for _ in range(n):
+                count[0] += 1
+                conn.execute(
+                    insert(t.forge_credential).values(
+                        id=ids.new_id("forge_credential"), human_id=human.id,
+                        name=f"c{count[0]}", forge="github", host="github.com", kind="token",
+                        token_type="unknown", login="x", status="active", token_sealed=b"s",
+                        generation="a" * 32, checked_at=now, set_at=now, created_at=now,
+                    )
+                )  # fmt: skip
+
+    same_for_3_and_30(migrated, PATH, lambda: human.get(PATH), grow, rows=rows_under("credentials"))
 
 
 def test_without_the_secret_key_nothing_is_checked_or_stored(
