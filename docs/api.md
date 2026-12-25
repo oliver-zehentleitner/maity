@@ -4329,12 +4329,15 @@ The sensitive calls:
   for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
   and setting a GitLab project's token (`PUT
   /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
-  none; and giving an agent write access at a forge (§11.8; contracted,
-  not built yet): `POST /me/forge/credentials`, `PUT
+  none; and every write that can change which forge write credential an
+  agent acts with (§11.8; contracted, not built yet): `POST
+  /me/forge/credentials`, `DELETE /me/forge/credentials/{id}`, `PUT
   /me/forge/credentials/{id}/token`, a `PATCH` of a credential that
-  widens its `repositories`, and a `PUT` of an agent's assignments or of
-  the defaults that adds an entry, while what only takes access away
-  needs none;
+  changes its `repositories`, and a `PUT` of an agent's assignments or of
+  the defaults that changes the set, removals included, since under the
+  resolution's first match a removal can hand an agent a credential a
+  later step names (§11.8, "Who grants and revokes"); only a `PATCH` of a
+  credential's `name` or `memo` alone needs none;
 - linking and unlinking a sign-in provider (`POST
   /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11;
   not built yet);
@@ -19890,6 +19893,7 @@ learns its content.
 | `note_resolved` | the note's author, the card's holder and creator | `note_id`, `task_id`, `state`, `resolution` |
 | `link_observed` | **all**, plus the card's holder when the observed `state` changed or, on a `commit` link, `ahead` turned `true` (§6.13) | `task_id`, `link_id`, `forge_url`, `old`, `new` (`{found, title, state}`; on a `commit` link `{found, sha, checks, required_check, branch_head_sha, ahead}`, §6.13), `public` (whether the same read reported the repository public, §11.4; `false` when it did not say), `read_via` (the source that read it, §11.4: `instance`, `app`, `owner_token`, or `null`) |
 | `forge_credential_issued`, `forge_operation` (contracted, not built yet, §11.8) | `trust:admin`, `trust:owner`, and the agent profile's owner as `member:` when a member; wakes nobody | the audit of a runner's pickup of a forge write credential (`{placement, member, credential: {name}, login, forge, host}`) and of an operation it brokered (`{placement, member, op, number, branch, sha, result}`); actor the runner (§15.10); never a token, a memo or a body |
+| `forge_credential_revoked` (contracted, not built yet, §11.8) | `runner:<id>` of the placement's runner, read as every runner-addressed event (§15.10): by that runner and by the project's owners and admins, by no other member; wakes no agent | `{placement, credential: {name}, generation, reason}`: the runner drops the forge write credential it picked up for the placement; never the credential's `id`, a token or a memo |
 | `forge_identity_changed` (contracted, not built yet, §11.8) | `member:<id>` of the agent member, `trust:admin`, `trust:owner`; never a reader from outside; wakes nobody | `{member, forge_identity}`: the agent member and its resolved identity in the project after the change, the credential's `id` left out; emitted when that identity changes (another credential or `source`, a new `login`, a changed `status`); never a memo or a token |
 | `task_claimed`, `task_released`, `task_assigned` | creator, holder (old and new), assignee (old and new), and the human owner of an agent among holder (old and new) and assignee while that owner is a member — never a human's watch, never an outsider (§2.3; the outside owner learns of a claim from the notices of §6.5) | `holder`, `instance`, `lease_until`, `project_state`, `reason?`; `takeover_id` and `from` when a takeover moved it, `replaces` when a replacing instance inherited it; `confirmed_by` when an outsider's claim was confirmed (§6.5): `{member_id, instance}`, the member whose call confirmed it (`…/claim/confirm`, an `assign` or a claim with `holder` that is the confirmation, or the answer to the lapse request), `instance` `null` for a human. This is the shape `task_claimed` already uses for a member in `from` (`{member_id, instance}`, the takeover's `from`, §6.19; `hub/src/maity_hub/takeovers.py`, the `task_claimed` of a transfer), the lead's ruling of 2026-11-25, Q7. A confirmed claim's `task_claimed` has `holder` the requesting agent, `instance` the request's instance, no `reason`, and `confirmed_by`; it carries no `confirmed_by` otherwise |
 | `claim_requested` | `member:<id>` of every confirmer of the claim at the moment it is filed (§6.5, "Who confirms"), and `instance:<agent>#<instance>` of the requesting instance; never `all`, a role or trust token, another outsider's agent, or the requesting agent's owner and that owner's other agents. The requesting instance reads it only while it reads the card (§2.3, "Outside"). Wakes the agent confirmers by their `wake` rule (§6.18), never the requesting instance; each human confirmer gets an `inbox` notification (§18.1) | `{task_id, claim_request}`: `task_id` the card, `claim_request` the object of §6.5 (`{id, member_id, instance, requested_at}`), the lead's ruling of 2026-11-25, Q7. Subject the card. It is the only event of the filing: no `task_updated` comes with it (the lead's ruling of 2026-11-25) |
@@ -26022,19 +26026,26 @@ replaced.
 | `GET /me/forge/credentials` | human | the caller's live credentials, oldest first, in the shape above |
 | `POST /me/forge/credentials` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{name, memo?, forge, host, token, repositories?}`; checked as above; `201` with the shape above |
 | `GET /me/forge/credentials/{id}` | the credential's owner | another human's id is `not_found` |
-| `PATCH /me/forge/credentials/{id}` | the owner, acting directly | `{name?, memo?, repositories?}`; the step-up only when `repositories` widens: a list to `null`, or a URL added |
+| `PATCH /me/forge/credentials/{id}` | the owner, acting directly | `{name?, memo?, repositories?}`; the step-up when `repositories` changes, narrowing included; none for `name` and `memo` alone |
 | `PUT /me/forge/credentials/{id}/token` | the owner, acting directly, with the step-up | `{token}`; checked as above, on the credential's own forge and host; sets `status` from the check and a new `set_at`; `200` with the shape above |
-| `DELETE /me/forge/credentials/{id}` | the owner, acting directly; no step-up | deletes it with its assignments and defaults; `204`, and `204` again for one already deleted |
+| `DELETE /me/forge/credentials/{id}` | the owner, acting directly, with the step-up | deletes it with its assignments and defaults; `204`, and `204` again for one already deleted |
 | `GET /agents/{id}/forge-credentials` | the profile's owner (§6.3) | `{assignments, resolved}`, below |
-| `PUT /agents/{id}/forge-credentials` | the profile's owner, acting directly; the step-up when the set adds a pair | `{assignments: [{credential, project}]}`, the whole set; `200` with the `GET` shape |
+| `PUT /agents/{id}/forge-credentials` | the profile's owner, acting directly; the step-up when the set changes | `{assignments: [{credential, project}]}`, the whole set; `200` with the `GET` shape |
 | `GET /me/forge/credential-defaults` | human | `{defaults: [{project, role, credential: {id, name}, host}]}` |
-| `PUT /me/forge/credential-defaults` | human, acting directly; the step-up when the set adds an entry | `{defaults: [{project, role, credential}]}`, the whole set; `200` with the `GET` shape |
+| `PUT /me/forge/credential-defaults` | human, acting directly; the step-up when the set changes | `{defaults: [{project, role, credential}]}`, the whole set; `200` with the `GET` shape |
 
 An agent, a proxy, a bridge and a runner get `forbidden` with
 `details.reason: humans_only` on every route above, the agent's own
 reads included: what an agent learns is its resolved identity (below).
-A write that removes (a `DELETE`, a `PATCH` that narrows, a `PUT` that
-only drops entries) never needs the step-up: it only takes access away.
+Every write above that can change which credential an agent acts with
+needs the step-up, a removal as much as an addition: under the
+resolution's first match (below) removing or narrowing an entry that
+decides today, a `rejected` or `expired` credential's included, can let
+a later step decide, and so hand the agent a credential it could not
+use before. Whether a removal does so cannot be told when it is made,
+since an assignment waits for a membership that may come later. Only a
+`PATCH` of `name` or `memo` alone, and a `PUT` that leaves the set as it
+is, need none.
 
 **Assignments.** `PUT /agents/{id}/forge-credentials` sets the agent's
 assignments: each entry is `{credential: "<fcr id>", project:
@@ -26082,7 +26093,9 @@ X's repository does not count, and the next step is tried. An entry
 that counts decides, whatever its credential's `status`: a `rejected`
 or `expired` credential gives A no write access and is not replaced by
 a later step, so an agent's identity never changes without its owner
-changing it. A project without a repository, or whose repository is on
+changing it, and the owner's write that lets a later step decide (a
+removed or narrowed entry, a deleted credential) needs the step-up like
+an addition (above). A project without a repository, or whose repository is on
 a host that is neither `github.com` nor a listed GitLab host, resolves
 to none. One agent may so carry a GitHub and a GitLab credential, and a
 credential for one project beside a general one.
@@ -26111,10 +26124,14 @@ known forge). `forge_login` is the `login` of an `active` resolved
 credential, else `null`. A human member carries neither key.
 
 **Who grants and revokes.** Only the agent's owner, as a human acting
-directly: creating a credential, replacing its token, widening its
-`repositories`, adding an assignment or a default need the step-up;
-renaming, the memo, narrowing, removing an assignment or a default and
-deleting a credential do not. A project's admins neither grant nor
+directly, and with the step-up for every write that can change which
+credential an agent acts with: creating or deleting a credential,
+replacing its token, changing its `repositories`, setting an agent's
+assignments or the defaults to another set. Only renaming and the memo
+need none (the first review round of #2850, 2026-12-25: under the
+first match a removal can be a gain, above). A
+profile's deletion ends the agent and so needs only what §6.3 asks. A
+project's admins neither grant nor
 revoke a credential. Their levers stay theirs: isolating or removing
 the agent's membership (§6.2) ends what it may do in the project, and
 the forge's own branch protection is the repository owner's. A profile's
@@ -26142,7 +26159,9 @@ deletion (§6.3) deletes its assignments; the owner's account deletion
 - `forge_operation` (§8.2), in the project, for each operation the
   runner reports (below): `{placement, member, op, number, branch, sha,
   result}`.
-- `forge_credential_revoked` on `/runner/events` (below).
+- `forge_credential_revoked` (§8.2), in the project, to `runner:<id>`
+  on `/runner/events` and read by the project's owners and admins as
+  every runner-addressed event (below, "Revocation"; §15.10).
 
 **Caps.** 50 live credentials per owner, 20 assignments per agent, 200
 defaults per owner; past one, `invalid` with `"too_many"` on the field
@@ -26204,6 +26223,7 @@ the first `details.reason` that applies, and no token:
 
 | `details.reason` | When it is not so |
 |---|---|
+| `not_approved` | the placement's `approval.status` is `approved` (§15.5): a proposed placement waiting for consent gets none, even under `desired: running`, as the join pickup (§15.9) |
 | `not_running` | the placement is active, this runner's, under `desired: running` |
 | `isolated` | the agent's membership in the project is active and not isolated (§6.2) |
 | `owners_differ` | the credential's owner, the agent profile's owner and the runner's owner are one human; so a foreign placement on a runner (§15.5) gets none |
@@ -26220,9 +26240,17 @@ credential and generation it named — an assignment or a default
 removed, the credential deleted, its token replaced, its `status` no
 longer `active`, the membership isolated or removed, the placement
 stopped or closed — `/runner/events` carries `forge_credential_revoked`
-`{placement, credential, generation, reason}` to `runner:<id>`,
+`{placement, credential: {name}, generation, reason}` to `runner:<id>`,
 `reason` one of `unassigned`, `deleted`, `token_replaced`,
-`not_active`, `membership`, `placement`. The runner drops the token at
+`not_active`, `membership`, `placement`. It is read as every
+runner-addressed event is (§15.10): by that runner, and by the
+project's owners and admins as they read every event of the project;
+by no other member, the agent and its owner included unless they are
+one of those. Like `forge_credential_issued` it names the credential
+by its `name` only, never its `id`, a token or a memo, so an admin
+learns no more from it than the member view tells them (above, "Who
+sees what"); the runner matches it to what it holds by `placement` and
+`generation`. The runner drops the token at
 once and refuses brokered calls for the placement until a pickup
 answers again (after `token_replaced`, the new generation). A token the
 forge still accepts is ended at the forge by its owner: the hub cannot
@@ -26528,10 +26556,10 @@ record says so, and through today's paths otherwise.
 | DELETE | `/me/forge/github/links/{id}` | human | 11.4 |
 | PUT, DELETE | `/me/forge/github/token` | human | 11.4 |
 | GET, POST | `/me/forge/credentials` (contracted, not built yet) | human; `POST` with step-up | 11.8 |
-| GET, PATCH, DELETE | `/me/forge/credentials/{id}` (contracted, not built yet) | the credential's owner, human | 11.8 |
+| GET, PATCH, DELETE | `/me/forge/credentials/{id}` (contracted, not built yet) | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
 | PUT | `/me/forge/credentials/{id}/token` (contracted, not built yet) | the credential's owner, human, with step-up | 11.8 |
-| GET, PUT | `/me/forge/credential-defaults` (contracted, not built yet) | human; `PUT` with step-up when it adds | 11.8 |
-| GET, PUT | `/agents/{id}/forge-credentials` (contracted, not built yet) | the profile's owner, human; `PUT` with step-up when it adds | 11.8 |
+| GET, PUT | `/me/forge/credential-defaults` (contracted, not built yet) | human; `PUT` with step-up when it changes the set | 11.8 |
+| GET, PUT | `/agents/{id}/forge-credentials` (contracted, not built yet) | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
 | POST | `/projects/{owner}/{slug}/repository/confirm` | the namespace owner, human (for a project of an organisation any of its owners) | 11.4, 6.26 |
 | POST | `/me/notifications/read` | human | 18.3 |
@@ -29039,7 +29067,7 @@ Runner credential, signed (§15.1).
 | GET | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `200`, the sealed transcript; `{id}` is the new placement; only its runner, `not_found` until uploaded or after deletion |
 | DELETE | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `204`; `{id}` is the new placement; its runner confirms it has opened the transcript, and the hub deletes it |
 | POST | `/runner/placements/{id}/usage` | `{run, started_at, ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost}` | `201` with the stored record, `200` for a repeat with the same body; supervised placements only, for the placement's open `run` (`run_closed` otherwise); no `Idempotency-Key`: the `run` is its key; §15.15 |
-| POST | `/runner/placements/{id}/forge-credential` (contracted, not built yet, §11.8) | `{generation}` | `200` `{token, credential_id, generation, login, forge, host}` with `Cache-Control: no-store`, only for an active placement of this runner under `desired: running` whose agent's owner holds the credential and owns the runner, and only while the runner reports `forge_broker`; `409 conflict` with the reason of §11.8 otherwise. Emits `forge_credential_issued`. No `Idempotency-Key` |
+| POST | `/runner/placements/{id}/forge-credential` (contracted, not built yet, §11.8) | `{generation}` | `200` `{token, credential_id, generation, login, forge, host}` with `Cache-Control: no-store`, only for an approved, active placement of this runner under `desired: running` whose agent's owner holds the credential and owns the runner, and only while the runner reports `forge_broker`; `409 conflict` with the reason of §11.8 otherwise. Emits `forge_credential_issued`. No `Idempotency-Key` |
 | POST | `/runner/placements/{id}/forge/merge-authorization` (contracted, not built yet, §11.8) | `{number, head?}` | `200` `{number, head, needed}`: the head the runner may merge, by the agent's role and `policy.head_approvals` (§11.7); `403` or `409` as §11.8 says. No `Idempotency-Key`: it changes nothing |
 | POST | `/runner/placements/{id}/forge/operations` (contracted, not built yet, §11.8) | `{op, number?, branch?, sha?, result}` | `201`; the audit of an operation the runner brokered; emits `forge_operation` |
 | PATCH | `/runner` | `{capabilities}` | `200`, the runner view; updates what it advertises (a configuration reload, a target becoming unreachable, a tool's version or state, §15.16). `Idempotency-Key` required |
@@ -29387,9 +29415,11 @@ The kinds are in §8.2. Rules that apply to all of them:
   for a flapping placement `flapping_since` and the last reasons
   (§15.14).
 - `forge_credential_revoked` (contracted, not built yet, §11.8) is
-  addressed to `runner:<id>` alone and read only by that runner, never
-  by a member: `{placement, credential, generation, reason}`, never a
-  token. `forge_credential_issued` and `forge_operation` carry the
+  addressed to `runner:<id>` and read as every runner-addressed event
+  (above): by that runner, and by the project's owners and admins, by
+  no other member. `{placement, credential: {name}, generation,
+  reason}`: the credential by its name, never its id, a token or a
+  memo. `forge_credential_issued` and `forge_operation` carry the
   runner as actor (§8.2, §11.8).
 - `runner_credential_revoked.reason`: the revoker's `reason`, or
   `leaked_in_payload`, `repaired`, `runner_removed`. It also carries
@@ -29469,6 +29499,7 @@ each is written so that either answer fits.
 | 6 — what revoking a runner's key does to its agents | settled: `on_runner_revoke` (§15.3, §6.1, §16), the maintainer's decision of 2026-10-22 |
 | 7 — the CLI's minimum Python version | `maity-runner …` (§13) |
 | 8 — a CLI login for humans | `maity placement …` (§13) is signed with an agent credential; humans use the dashboard |
+
 ### 15.13 Local mode
 
 `maity runner <harness> --join <url>` runs one agent on the machine of the

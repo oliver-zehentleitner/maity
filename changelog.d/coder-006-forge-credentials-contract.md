@@ -7,8 +7,9 @@
   (`/agents/{id}/forge-credentials`) and sets defaults per project and
   role (`/me/forge/credential-defaults`); a fixed resolution order; who
   sees an agent's forge identity; grant and revoke by the agent's owner
-  only; the runner as a broker that picks up a credential for an active
-  placement, asks the hub which head it may merge under
+  only, with the step-up for every write that can change which
+  credential an agent acts with; the runner as a broker that picks up a
+  credential for an approved, active placement, asks the hub which head it may merge under
   `policy.head_approvals`, and drops the token on
   `forge_credential_revoked`; the `single` layout warned, not refused;
   the hub's credentials beside the runner's existing paths. With it

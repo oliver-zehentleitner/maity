@@ -928,8 +928,8 @@ false, as a stopgap (G13 B), each for the reason above.
 **Revisit when:** the hub is to call the forge to write itself; a forge can mint narrowed short-lived tokens from what an owner stores
 
 The hub stores the write credentials owners give their own agents,
-sealed, and hands one only to the runner of an active placement of that
-owner's agent, when the credential's, the agent's and the runner's
+sealed, and hands one only to the runner of an approved, active
+placement of that owner's agent, when the credential's, the agent's and the runner's
 owner are one human. The runner keeps the token in its own process and
 does the pushes (a bundle of the branch through a mirror it owns), the
 fetches and the pull request and merge calls for the agent's `maity`,

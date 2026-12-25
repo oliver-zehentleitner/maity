@@ -17,6 +17,7 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # and path, its reason on the same line: a pull request adding or removing an entry touches only
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
+    ("DELETE", "/me/forge/credentials/{}"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("DELETE", "/me/identities/{}"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
@@ -24,9 +25,13 @@ NOT_ROUTED = {
     ("DELETE", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("DELETE", "/projects/{}/{}/tasks/{}/objection-hold"),  # no route yet: tsk-4xqfxezvz0dh
     ("DELETE", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
+    ("GET", "/agents/{}/forge-credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("GET", "/agents/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/auth/oauth/signup"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
+    ("GET", "/me/forge/credential-defaults"),  # no route yet: tsk-jba3579ve828
+    ("GET", "/me/forge/credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
+    ("GET", "/me/forge/credentials/{}"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
     ("GET", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
@@ -39,6 +44,7 @@ NOT_ROUTED = {
     ("GET", "/projects/{}/{}/pulls/watches"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("GET", "/projects/{}/{}/tasks/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
+    ("PATCH", "/me/forge/credentials/{}"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("PATCH", "/projects/{}/{}/conversations/{}/participants/{}"),  # no route yet: tsk-r97n4e6v4kaz
     ("PATCH", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
@@ -47,6 +53,7 @@ NOT_ROUTED = {
     ("POST", "/auth/oauth/signup"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/address-confirmation"),  # no route yet: tsk-0w4vqp95bmfr, unconfirmed accounts
     ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr
+    ("POST", "/me/forge/credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
     ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd
@@ -62,7 +69,13 @@ NOT_ROUTED = {
     ("POST", "/projects/{}/{}/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("POST", "/projects/{}/{}/placements/{}/nudge"),  # no route yet: tsk-j9e0yapj21wj
     ("POST", "/projects/{}/{}/placements/{}/replace"),  # no route yet: tsk-j9e0yapj21wj
+    ("POST", "/runner/placements/{}/forge-credential"),  # no route yet: tsk-jba3579ve828
+    ("POST", "/runner/placements/{}/forge/merge-authorization"),  # no route yet: tsk-jba3579ve828
+    ("POST", "/runner/placements/{}/forge/operations"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
+    ("PUT", "/agents/{}/forge-credentials"),  # no route yet: tsk-jba3579ve828, forge credentials
+    ("PUT", "/me/forge/credential-defaults"),  # no route yet: tsk-jba3579ve828
+    ("PUT", "/me/forge/credentials/{}/token"),  # no route yet: tsk-jba3579ve828
     ("PUT", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("PUT", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
 }

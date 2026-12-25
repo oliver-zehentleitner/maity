@@ -45,12 +45,10 @@ owner, the say over whose account the agent pushes as.
 **See:** forge-credentials.md#a-forge-write-credential-is-the-owners-own-object-assigned-to-their-agents-not-a-credential-per-project-and-role — f15d5d35-a53a-4a65-9208-8ee2f77b6478 — as of 2026-12-25
 **Revisit when:** a project needs to stop an agent's forge access without isolating or removing the agent
 
-Creating a credential, replacing its token, widening its repositories
-and adding an assignment or a default are the agent's owner's, as a
-human acting directly with the step-up; renaming, the memo, narrowing
-and every removal need no step-up, since they only take access away.
-Project admins neither grant nor revoke a credential: they isolate or
-remove the agent's membership, which stops the hand-out, and the
+Creating, changing and deleting credentials, assignments and defaults
+are the agent's owner's, as a human acting directly. Which of these
+writes need the step-up is the next entry. Project admins neither grant
+nor revoke a credential: they isolate or remove the agent's membership, which stops the hand-out, and the
 forge's branch protection stays the repository owner's. Admins see who
 an agent pushes as (name, login, host, status, source), never the memo;
 other members see the login only.
@@ -62,6 +60,39 @@ agents belong to that owner, and the owner decides for them.
 with step-up and revoking by any project admin (the first plan). It
 would let a project decide which human's account an agent acts as,
 while the credential and the agent are another human's.
+
+## Every write that can change which credential an agent acts with needs the step-up, removals included
+
+**Id:** 4b9f2a02-5460-4cb9-a71b-8589677e2673
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** first review round of the contract pull request #2850 (security finding on the step-up exemption for removals), and the lead's instruction for that round, 2026-12-25; contract `docs/api.md` §2.8.4, §11.8 ("Endpoints", "Resolution", "Who grants and revokes")
+**See:** forge-credentials.md#only-the-agents-owner-grants-and-revokes-a-write-credential-the-projects-admins-keep-their-membership-levers — 56ad6235-e8fe-4cb5-9de7-5a373925550b — as of 2026-12-25
+**Revisit when:** the resolution stops being a first match (a later step may then replace a rejected or expired entry), or the step-up turns out to slow down revoking a leaked token
+
+Creating, replacing a token, changing a credential's repositories,
+deleting a credential and any change of an agent's assignments or of the
+defaults need the step-up of §2.8.4; only a credential's name and memo
+change without it.
+
+**Reason:** the resolution takes the first entry that counts, whatever
+its credential's status, so an assignment for one project whose
+credential is rejected blocks a usable general one. Removing or
+narrowing such an entry, or deleting its credential, hands the agent
+write access it did not have. Whether a removal does so cannot be told
+when it is made: an assignment waits for a membership that may come
+later.
+
+**Rejected alternatives:**
+- No step-up for what removes or narrows (the first contract text): it
+  assumed a removal only takes access away, which the first match
+  disproves.
+- The step-up only for a removal that is a gain now: needs the
+  resolution of every project the agent may later join, so it cannot be
+  decided at the write.
+- A removal that keeps the denial (a removed blocking entry still
+  blocks): a hidden state the owner cannot see or clear.
 
 ## The hub accepts whatever token type the forge accepts; it reports the type and warns, the owner decides
 
