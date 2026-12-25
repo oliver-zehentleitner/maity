@@ -580,6 +580,44 @@ def test_the_daily_check_sets_an_expiry_passed_without_asking(
     assert len(github.requests) == asked
 
 
+def test_a_passed_expiry_is_one_event_at_the_daily_check_and_never_again(
+    human: flow.Human,
+    placed: flow.Agent,
+    migrated: Engine,
+    settings: Settings,
+    github: FakeOpener,
+    moment: Clock,
+) -> None:
+    github.answers["/user"] = WithHeaders(
+        USER, {"GitHub-Authentication-Token-Expiration": "2026-10-26 00:00:00 UTC"}
+    )
+    credential_id = credential(human, "coder bot")
+    assign(human, placed.id, (credential_id, PROJECT))
+    assigned = len(identity_events(migrated))
+    moment.move(days=2)
+    assert resolved(human, placed.id)["status"] == "expired"  # read at once, no event yet
+    assert len(identity_events(migrated)) == assigned
+    assert forge_recheck.run(migrated, settings) == 1
+    assert stored(migrated, credential_id).status == "expired"
+    [event] = identity_events(migrated)[assigned:]
+    assert event.audience == [f"member:{placed.id}", "trust:admin", "trust:owner"]
+    assert event.payload == {
+        "member": placed.id,
+        "forge_identity": {
+            "credential": {"name": "coder bot"},
+            "forge": "github",
+            "host": "github.com",
+            "login": "coder-bot",
+            "status": "expired",
+            "source": "agent",
+        },
+    }
+    assert forge_recheck.run(migrated, settings) == 0
+    moment.move(days=1, minutes=1)
+    assert forge_recheck.run(migrated, settings) == 0  # stored `expired`: not due again
+    assert len(identity_events(migrated)) == assigned + 1
+
+
 def test_a_check_lands_only_on_the_token_it_asked_about(
     human: flow.Human, migrated: Engine, settings: Settings, github: FakeOpener, moment: Clock
 ) -> None:

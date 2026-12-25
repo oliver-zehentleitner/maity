@@ -135,16 +135,18 @@ class Resolved:
         shown = self.identity(now)
         return shown["login"] if shown["status"] == "active" else None
 
-    def key(self, now: datetime) -> tuple[Any, ...]:
-        """What a change of the identity is judged by (§11.8, "Records and events")."""
+    def key(self, now: datetime, *, stored: bool = False) -> tuple[Any, ...]:
+        """What a change of the identity is judged by (§11.8, "Records and events"); with
+        `stored`, the credential's status as stored rather than as it reads at `now`."""
         shown = self.identity(now)
+        row = self.credential
         return (
-            self.credential.id if self.credential is not None else None,
+            row.id if row is not None else None,
             self.source,
             self.forge,
             self.host,
             shown["login"],
-            shown["status"],
+            row.status if stored and row is not None else shown["status"],
         )
 
 
@@ -643,12 +645,17 @@ def _owned_members(conn: Connection, owner_id: str) -> list[Any]:
     )
 
 
-def snapshot(conn: Connection, owner_id: str) -> Snapshot:
-    """Before a write that can change which credential the owner's agents act with."""
+def snapshot(conn: Connection, owner_id: str, *, stored: bool = False) -> Snapshot:
+    """Before a write that can change which credential the owner's agents act with. With
+    `stored`, each credential's status as stored, not as it reads now, for `emit_changes`
+    with `stored` too: the daily check that stores a passed expiry as `expired` compares with
+    the `active` it replaces, since nothing emitted the event when the expiry passed (§11.8,
+    "Records and events")."""
     rows = _owned_members(conn, owner_id)
     now = clock.now()
     return Snapshot(
-        {r.id: r for r in rows}, {i: r.key(now) for i, r in resolve_rows(conn, rows).items()}
+        {r.id: r for r in rows},
+        {i: r.key(now, stored=stored) for i, r in resolve_rows(conn, rows).items()},
     )
 
 
@@ -657,15 +664,18 @@ def emit_changes(
     owner_id: str,
     before: Snapshot,
     actor_in: Callable[[str], events.Actor | None],
+    *,
+    stored: bool = False,
 ) -> None:
     """`forge_identity_changed` (§8.2) in each project where an agent member's resolved
     identity differs from `before`: another credential or `source`, a new `login`, a
-    `status` that changed. To the agent member, the admins and the owners; wakes nobody; the
-    credential's `id` left out, never a memo or a token."""
+    `status` that changed (with `stored`, as stored, as `before` was taken). To the agent
+    member, the admins and the owners; wakes nobody; the credential's `id` left out, never a
+    memo or a token."""
     rows = [r for r in _owned_members(conn, owner_id) if r.id in before.keys]
     now = clock.now()
     after = resolve_rows(conn, rows)
-    changed = [r for r in rows if after[r.id].key(now) != before.keys[r.id]]
+    changed = [r for r in rows if after[r.id].key(now, stored=stored) != before.keys[r.id]]
     if not changed:
         return
     events.lock_projects(conn, (r.project_id for r in changed))

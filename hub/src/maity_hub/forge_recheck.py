@@ -63,13 +63,17 @@ def _apply(engine: Engine, row: Any, values: dict[str, Any], *, rejected: bool =
         ).first()
         if current is None or current.generation != row.generation:
             return  # deleted, or its token replaced while the forge was asked
-        before = forge_identity.snapshot(conn, row.human_id)
+        # Compared as stored: a passed expiry already reads `expired` (and so would the
+        # snapshot), but nothing emitted its event; it is emitted once, here, as it is stored.
+        before = forge_identity.snapshot(conn, row.human_id, stored=True)
         conn.execute(
             update(t.forge_credential).where(t.forge_credential.c.id == row.id).values(values)
         )
         if rejected:
             forge_credentials.record_rejected(conn, row.id)
-        forge_identity.emit_changes(conn, row.human_id, before, lambda _project_id: None)
+        forge_identity.emit_changes(
+            conn, row.human_id, before, lambda _project_id: None, stored=True
+        )
 
 
 def check_one(engine: Engine, settings: Settings, key: bytes, row: Any) -> None:
