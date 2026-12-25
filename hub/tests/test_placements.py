@@ -2004,6 +2004,14 @@ def test_a_new_profile_cannot_have_a_handle_that_speaks_for_the_hub(setup: Setup
     assert refused.json()["error"]["details"]["fields"] == {"handle": "reserved"}
 
 
+@pytest.mark.parametrize("handle", ["hum-0123456789ab", "agt-zyxwvtsrqpnm"])
+def test_a_new_profile_cannot_have_an_id_shaped_handle(setup: Setup, handle: str) -> None:
+    """A placement that creates a profile is held to the shape as every other path (§6.24)."""
+    refused = place(setup, agent={"handle": handle, "display_name": "Shaped"})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"handle": "reserved"}
+
+
 @pytest.mark.parametrize("caller", ["runner_owner", "proposing_agent"])
 def test_an_existing_member_of_another_owner_is_not_yours(
     setup: Setup, make_client: ClientFactory, caller: str
