@@ -65,11 +65,16 @@ def codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return records
 
 
-def answer_file(records: Path, data: bytes) -> None:
-    """An answer put into place as the runner puts it: written beside, then renamed."""
+def answer_file(records: Path, request_id: str, data: bytes) -> None:
+    """An answer put into the slot of `request_id` as the runner puts it: written beside, then
+    renamed."""
     beside = records / ".runner-answer"
     beside.write_bytes(data)
-    os.rename(beside, records / gitpush.ANSWER)
+    os.rename(beside, records / gitpush.answer_name(request_id))
+
+
+def slots(records: Path) -> list[str]:
+    return sorted(p.name for p in records.iterdir() if p.name.startswith(gitpush.ANSWER))
 
 
 @pytest.fixture
@@ -89,9 +94,10 @@ def runner(codex: Path) -> Iterator[Callable[..., dict[str, Any]]]:
             data = request.read_bytes()
             request.unlink()
             seen["id"], seen["branch"] = gitpush.request_fields(data)
+            slot = codex / gitpush.answer_name(seen["id"])
             for answer in answers(seen["id"]):
-                answer_file(codex, answer)
-                while (codex / gitpush.ANSWER).exists() and time.monotonic() < deadline:
+                answer_file(codex, seen["id"], answer)
+                while slot.exists() and time.monotonic() < deadline:
                     time.sleep(0.01)
 
         thread = threading.Thread(target=serve, daemon=True)
@@ -128,7 +134,9 @@ def test_the_push_goes_to_the_runner_and_its_answer_is_printed(
     assert seen["branch"] == BRANCH
     assert out == said
     assert f"push request for {BRANCH} handed to the runner" in err
-    assert not (codex / gitpush.REQUEST).exists() and not (codex / gitpush.ANSWER).exists()
+    # The code is said to be the runner's word, not a proof of the push (review of #2848).
+    assert "the runner's answer: exit code 0; it came through .git/maity" in err
+    assert not (codex / gitpush.REQUEST).exists() and slots(codex) == []
     assert sorted(p.name for p in codex.iterdir() if p.name.startswith(".")) == []
 
 
@@ -200,16 +208,101 @@ def test_no_answer_in_time_takes_the_request_back(
     assert not (codex / gitpush.REQUEST).exists()
 
 
-def test_a_former_answer_is_removed_and_one_to_another_request_dropped(
+def test_two_calls_never_both_place_a_request(
+    codex: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review of #2848: a second call that places its request after this call looked and
+    before it put its own in place keeps it; this call is refused, never overwrites it."""
+    other = gitpush.request_bytes(ID, "other")
+    sweep = gitpush._sweep_answers
+
+    def racing_sweep(folder: int) -> None:
+        sweep(folder)
+        (codex / gitpush.REQUEST).write_bytes(other)  # the other call, just in between
+
+    monkeypatch.setattr(gitpush, "_sweep_answers", racing_sweep)
+    assert "a push request is waiting already" in refused(["git", "push"], capsys)
+    assert (codex / gitpush.REQUEST).read_bytes() == other
+    assert sorted(p.name for p in codex.iterdir() if p.name.startswith(".")) == []
+
+
+def test_a_call_leaves_another_requests_answer_alone(
     codex: Path, runner: Callable[..., dict[str, Any]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A late answer to a request whose wait ended counts for no later request."""
-    answer_file(codex, gitpush.answer_bytes(ID, 0, "stale before\n"))
-    runner(lambda rid: [gitpush.answer_bytes(ID, 0, "stale while waiting\n"),
+    """Review of #2848: an answer the runner wrote for another call, still unread, survives a
+    later call, which reads only its own slot."""
+    theirs = gitpush.answer_bytes(ID, 0, "theirs\n")
+    answer_file(codex, ID, theirs)
+    runner(lambda rid: [gitpush.answer_bytes(rid, 3, "this one\n")])
+    assert cli.main(["git", "push"]) == 3
+    out, err = capsys.readouterr()
+    assert "theirs" not in out + err and "this one" in err
+    assert (codex / gitpush.answer_name(ID)).read_bytes() == theirs
+
+
+def test_an_answer_with_another_id_in_the_slot_is_dropped(
+    codex: Path, runner: Callable[..., dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner(lambda rid: [gitpush.answer_bytes(ID, 0, "not ours\n"),
                         gitpush.answer_bytes(rid, 3, "this one\n")])  # fmt: skip
     assert cli.main(["git", "push"]) == 3
     out, err = capsys.readouterr()
-    assert "stale" not in out + err and "this one" in err
+    assert "not ours" not in out + err and "this one" in err
+
+
+def test_answers_with_other_ids_do_not_hold_the_wait_past_its_end(
+    codex: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review of #2848: the deadline is checked on every look, also when each look finds an
+    answer with another id."""
+    monkeypatch.setattr(gitpush, "WAIT", 0.2)
+    end = time.monotonic() + 3
+
+    def always_foreign(folder: int, slot: str, own: str) -> tuple[str, int, str]:
+        if time.monotonic() > end:
+            raise AssertionError("still waiting long past the wait's end")
+        return "fedcba9876543210", 0, ""
+
+    monkeypatch.setattr(gitpush, "_take_answer", always_foreign)
+    assert "gave no answer to the push request within" in refused(["git", "push"], capsys)
+
+
+def test_a_slot_long_unread_is_removed_and_a_fresh_one_kept(
+    codex: Path, runner: Callable[..., dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A call killed after the runner took its request leaves its answer: the next request
+    removes it once it is older than STALE_FACTOR waits."""
+    old, fresh = "00000000000000aa", "00000000000000bb"
+    for rid in (old, fresh):
+        answer_file(codex, rid, gitpush.answer_bytes(rid, 0, ""))
+    long_ago = time.time() - gitpush.STALE_FACTOR * gitpush.WAIT - 60
+    os.utime(codex / gitpush.answer_name(old), (long_ago, long_ago))
+    runner(lambda rid: [gitpush.answer_bytes(rid, 0, "")])
+    assert cli.main(["git", "push"]) == 0
+    assert slots(codex) == [gitpush.answer_name(fresh)]
+
+
+def test_taking_a_request_back_leaves_another_calls_request(
+    codex: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The runner took this call's request and another call placed its own before this wait
+    ended: taking back finds that one and leaves it in place."""
+    monkeypatch.setattr(gitpush, "WAIT", 0.3)
+    other = gitpush.request_bytes(ID, "other")
+
+    def serve() -> None:
+        request = codex / gitpush.REQUEST
+        while not request.exists():
+            time.sleep(0.01)
+        request.unlink()
+        request.write_bytes(other)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    assert "gave no answer to the push request" in refused(["git", "push"], capsys)
+    thread.join(5)
+    assert (codex / gitpush.REQUEST).read_bytes() == other
+    assert sorted(p.name for p in codex.iterdir() if p.name.startswith(".")) == []
 
 
 @pytest.mark.parametrize("data", [b"garbage\n", b"v1 0123456789abcdef 01\n", b"v1 x 0\n"])

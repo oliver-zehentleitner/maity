@@ -11611,7 +11611,7 @@ is what the forge lets the key write: hence one key per repository.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the owner's decision of 2026-12-25 on request req-k421ae45mw90 (option A: the runner pushes for a Codex placement from outside the sandbox, as it does for Claude Code, one repository and one branch, the key never in the sandbox, GitLab first and GitHub where it fits), recorded on card tsk-jwjs3hsnjjsp; the live check on card tsk-5q42s9vjf25v (the Codex sandbox has no direct network and forbids the ssh agent's socket); the lead's answers of 2026-12-25 on the card's plan (no pinning to the card's branch; up to one tick of latency, no inotify; the wait capped at `gitpush.TIMEOUT` and one tick, under 660 s, the timeout unchanged; GitHub only after both pull requests and a live probe) (confirmed); the files' form, the mark `push_requests`, the request id and the answer's cut are this pull request's own (inferred); `cli/src/maity/gitpush.py` (`through_runner`, `served`, `request_fields`, `answer_bytes`, `answer_fields`); tests in `cli/tests/test_gitpush_codex.py`
+**Source:** the owner's decision of 2026-12-25 on request req-k421ae45mw90 (option A: the runner pushes for a Codex placement from outside the sandbox, as it does for Claude Code, one repository and one branch, the key never in the sandbox, GitLab first and GitHub where it fits), recorded on card tsk-jwjs3hsnjjsp; the live check on card tsk-5q42s9vjf25v (the Codex sandbox has no direct network and forbids the ssh agent's socket); the lead's answers of 2026-12-25 on the card's plan (no pinning to the card's branch; up to one tick of latency, no inotify; the wait capped at `gitpush.TIMEOUT` and one tick, under 660 s, the timeout unchanged; GitHub only after both pull requests and a live probe) (confirmed); the files' form, the mark `push_requests`, the request id and the answer's cut are this pull request's own (inferred); `cli/src/maity/gitpush.py` (`through_runner`, `served`, `request_fields`, `answer_bytes`, `answer_fields`, `answer_name`, `_put_request`, `_await_answer`, `_withdraw`); tests in `cli/tests/test_gitpush_codex.py`; the review of #2848 (maity-review-codex-012, seq 328758) and the lead's ruling on it (seq 328761), 2026-12-25
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-25
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-25
 **See:** runner.md#codex-starts-without-the-grant-parts-it-cannot-enforce — 79837674-493a-43dd-8670-e8b163309bca — as of 2026-12-25
@@ -11629,10 +11629,10 @@ is a file, and the runner does the push. The cli side, this pull
 request: under Codex (`MAITY_GIT_PRIVATE=clone`), where the runner's
 mark `push_requests` in `.git/maity` holds `v1`, `maity git push` makes
 its local checks (the words, the branch's name, the local branch),
-writes `.git/maity/push-request` (one line `v1 <id> <branch>`, renamed
-into place), and waits for `.git/maity/push-answer` (`v1 <id> <code>`,
-then the run's output), which it prints cleaned and whose code it exits
-with. One request at a time; an answer to another id is dropped; a wait
+writes `.git/maity/push-request` (one line `v1 <id> <branch>`, linked
+into place), and waits for `.git/maity/push-answer-<id>` (`v1 <id>
+<code>`, then the run's output), which it prints cleaned and whose code
+it exits with (see the amendment below for the slot and the link). One request at a time; an answer to another id is dropped; a wait
 that ends unanswered takes its own request back. The wait is
 `gitpush.TIMEOUT` (600 s) and one supervisor tick (5 s), 605 s, under
 the 660 s Codex's terminal waits; tests hold the tick equal to
@@ -11684,3 +11684,47 @@ non-default branch to the same name, as for Claude Code (the lead).
 - Gating the request on the clone's `push` record: that record is the
   session's to write, and a test holds that a `push` record in the clone
   is never read; a mark of its own says only whether to wait.
+- (2026-12-25, review of #2848) One shared `push-answer` file with a
+  reservation lock held from the request until the answer is read: a
+  lock left by a killed call would stop every later push until some
+  rule found it stale, and the runner would have to honour the lock
+  too. Per-request answer slots need no lock and no recovery beyond
+  removing old slots.
+- (2026-12-25, review of #2848) A trusted confirmation of the exit
+  code, such as a nonce or a signature the runner adds to its answer:
+  whatever the runner could put into the clone to bind the answer, the
+  session can read there, and the session can write the answer slot.
+  The lead (seq 328761): no trust machinery for this; document it.
+
+Amended on 2026-12-25 (review of #2848 by maity-review-codex-012, seq
+328758; the lead's ruling, seq 328761) (confirmed for the findings and
+the ruling; the shapes below are this pull request's own, inferred):
+- The request is written to a file of the call's own and hard-linked
+  into place (`os.link`, which fails where a request lies), no longer
+  looked at and then renamed over: two calls that look at the same
+  moment no longer overwrite each other's request; the second is
+  refused.
+- The answer goes to a slot of the request's own,
+  `.git/maity/push-answer-<id>` (`gitpush.answer_name`), not to one
+  shared `push-answer`: no call removes an answer another call has yet
+  to read. The runner's part 2 writes there. A slot whose last change
+  is more than two waits old (`STALE_FACTOR`) belonged to a call that
+  ended (killed, or its wait over before the runner answered) and is
+  removed by the next request. A request a killed call left is served
+  on the runner's next tick.
+- A wait that ends unanswered takes its request back by renaming it
+  aside first and linking it back when it is another call's, so a
+  request that came between a look and an unlink is not removed.
+- The deadline is checked on every look, also when the look found an
+  answer with another id, so foreign answers cannot hold the call past
+  605 s.
+- The exit code is the runner's word relayed through a file the
+  session can write: the session can forge a 0 for itself. It changes
+  only what the session tells itself; the remote is unchanged and the
+  runner keeps every remote write. `maity` says so on standard error
+  after each answer, and docs/runners.md states that the remote is the
+  truth: `git ls-remote` where the network reaches, and for `maity
+  report` from a Codex sandbox, where `git ls-remote` fails, the hub's
+  probe of the card's linked pull request (`commands/report.py`,
+  `_probed_pr`), which refuses a report whose head is not that pull
+  request's head.

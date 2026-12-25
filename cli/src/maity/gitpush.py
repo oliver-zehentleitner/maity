@@ -106,18 +106,24 @@ PUSH_REQUESTS = "push_requests"
 # REQUEST, written by this maity, read and removed by the runner: one line, UTF-8, at most
 # REQUEST_MAX bytes, `v1 <id> <branch>` and a LF, single spaces. `<id>` is 16 lowercase hex
 # characters this call drew (REQUEST_ID); `<branch>` a branch `check_branch` takes, which
-# holds no ASCII space or control character. Written to a temporary file beside it and renamed
-# into place, so it is read whole or not at all.
+# holds no ASCII space or control character. Written to a temporary file beside it and linked
+# into place, which fails where a request lies already: one request at a time, reserved
+# atomically, so two calls never overwrite each other's request.
 REQUEST = "push-request"
 REQUEST_FORM = "v1"
 REQUEST_MAX = 1024
 REQUEST_ID = re.compile(r"[0-9a-f]{16}")
-# ANSWER, written by the runner (renamed into place), read and removed by this maity: a first
+# The answer, written by the runner (renamed into place) to a slot of the request's own,
+# `push-answer-<id>` (`answer_name`), read and removed by the call that drew the id: a first
 # line `v1 <id> <code>` and a LF, `<id>` the request's, `<code>` the exit code of the runner's
 # run, 0 to 255 without a leading zero; then what that run printed, UTF-8, to the end. At most
-# ANSWER_MAX bytes in all (`answer_bytes` keeps the end of a longer output). An answer with
-# another id is a former request's and is dropped.
+# ANSWER_MAX bytes in all (`answer_bytes` keeps the end of a longer output). No call touches
+# another request's slot, save a slot older than STALE_FACTOR waits, whose call ended long ago; an
+# answer in the slot with another id is dropped. The code is the runner's word, relayed through
+# a file the session can write: it is no proof that the branch reached the remote, which the
+# remote itself (`git ls-remote`, the hub's probe that `maity report` asks) says.
 ANSWER = "push-answer"
+ANSWER_SLOT = re.compile(r"push-answer-[0-9a-f]{16}")
 ANSWER_MAX = 64 * 1024
 _ANSWER_CODE = re.compile(r"0|[1-9][0-9]{0,2}")
 # How long this maity waits for the answer: the push's own time and one tick of the runner's
@@ -127,6 +133,9 @@ _ANSWER_CODE = re.compile(r"0|[1-9][0-9]{0,2}")
 RUNNER_TICK = 5.0
 WAIT = TIMEOUT + RUNNER_TICK
 POLL = 0.5  # seconds between two looks for the answer
+# An answer slot this much older than now belongs to a call whose wait ended (a slot is written
+# after its request, and its call waits WAIT from the request): removed by the next request.
+STALE_FACTOR = 2
 NOT_HERE = (
     "maity git push runs only where the runner keeps its records outside the clone"
     " (not under Codex); push with git itself there"
@@ -725,7 +734,9 @@ def through_runner(root: Path, dot_git: int | None, args: argparse.Namespace) ->
     them (`served`), and NOT_HERE, as always, where it does not. The local checks of every
     push come first (the lease's form before this; the words, the branch's name, the local
     branch); the runner's own run makes all of them again with the rest. The answer's text is
-    printed as the runner's run printed it, cleaned, and its exit code is this call's."""
+    printed as the runner's run printed it, cleaned, and its exit code is this call's: the
+    runner's word through a file the session can write, so no proof that the branch reached
+    the remote (ANSWER)."""
     if dot_git is None:  # no directory descriptors (Windows); Codex placements are POSIX
         raise Refused(NOT_HERE)
     served(root, dot_git)
@@ -761,6 +772,12 @@ def through_runner(root: Path, dot_git: int | None, args: argparse.Namespace) ->
         stream = sys.stdout if code == 0 else sys.stderr
         stream.write(textsafe.clean(without_userinfo(text)))
         stream.flush()
+    # The code is the runner's word through a file the session can write, no proof of the push.
+    sys.stderr.write(
+        f"the runner's answer: exit code {code}; it came through .git/maity, so the remote's"
+        " branch (git ls-remote, or the hub's probe in maity report) is what shows the push\n"
+    )
+    sys.stderr.flush()
     return code
 
 
@@ -858,78 +875,115 @@ def answer_fields(data: bytes) -> tuple[str, int, str]:
     return fields[1], int(fields[2]), rest.decode("utf-8", "replace")
 
 
+def answer_name(request_id: str) -> str:
+    """The name of the answer slot of the request `request_id` in `.git/maity`, where the
+    runner renames its answer into place."""
+    if not REQUEST_ID.fullmatch(request_id):
+        raise ValueError("an answer slot takes a request's id")
+    return f"{ANSWER}-{request_id}"
+
+
 def _put_request(folder: int, request_id: str, branch: str) -> None:
-    """The request written into `.git/maity` (`folder`): refused while another one waits
-    there, one at a time; a former request's answer that nobody read removed first; written
-    to a file of this call's own and renamed into place."""
+    """The request written into `.git/maity` (`folder`): written to a file of this call's own
+    and linked into place, which fails while another request lies there (one at a time, and no
+    call overwrites another's); answer slots of calls long ended removed first."""
     data = request_bytes(request_id, branch)
-    try:
-        os.stat(REQUEST, dir_fd=folder, follow_symlinks=False)
-    except FileNotFoundError:
-        pass
-    except OSError as exc:
-        raise Refused(f"the push request's place cannot be looked at ({exc.strerror})") from None
-    else:
-        raise Refused(
-            f"a push request is waiting already (.git/maity/{REQUEST}): one goes at a time."
-            " Wait for its answer, then run maity git push again"
-        )
-    with contextlib.suppress(OSError):
-        os.unlink(ANSWER, dir_fd=folder)
+    _sweep_answers(folder)
     own = f".{REQUEST}-{request_id}"
     try:
         handle = os.open(own, os.O_WRONLY | os.O_CREAT | os.O_EXCL | fdwalk.NOFOLLOW, 0o600,
                          dir_fd=folder)  # fmt: skip
         with os.fdopen(handle, "wb") as file:
             file.write(data)
-        os.rename(own, REQUEST, src_dir_fd=folder, dst_dir_fd=folder)
+        os.link(own, REQUEST, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+    except FileExistsError:
+        raise Refused(
+            f"a push request is waiting already (.git/maity/{REQUEST}): one goes at a time."
+            " Wait for its answer, then run maity git push again"
+        ) from None
     except OSError as exc:
+        raise Refused(f"the push request cannot be written ({exc.strerror or exc})") from None
+    finally:
         with contextlib.suppress(OSError):
             os.unlink(own, dir_fd=folder)
-        raise Refused(f"the push request cannot be written ({exc.strerror or exc})") from None
+
+
+def _sweep_answers(folder: int) -> None:
+    """Answer slots older than STALE_FACTOR waits removed: their calls ended (killed, or their
+    wait over before the runner answered), and no later call reads them."""
+    stale = time.time() - STALE_FACTOR * WAIT
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:
+        for entry in entries:
+            if not ANSWER_SLOT.fullmatch(entry.name):
+                continue
+            with contextlib.suppress(OSError):
+                if entry.stat(follow_symlinks=False).st_mtime < stale:
+                    os.unlink(entry.name, dir_fd=folder)
 
 
 def _await_answer(folder: int, request_id: str) -> tuple[int, str]:
-    """The exit code and the text of the runner's answer to `request_id`, looked for every
-    POLL seconds for WAIT seconds; Refused after that, or for an answer not of its form. Each
-    answer found is first renamed to a name of this call's own, so one the runner renames into
-    place meanwhile is not removed unread; one to another request is dropped."""
+    """The exit code and the text of the runner's answer to `request_id`, looked for in its
+    own slot (`answer_name`) every POLL seconds for WAIT seconds, the deadline checked on every
+    look; Refused after that, or for an answer not of its form. An answer found is first renamed
+    to a name of this call's own, so one the runner renames into place meanwhile is not removed
+    unread; one with another id is dropped."""
     deadline = time.monotonic() + WAIT
-    own = f".{ANSWER}-{request_id}"
+    slot = answer_name(request_id)
+    own = f".{slot}"
     while True:
-        try:
-            os.rename(ANSWER, own, src_dir_fd=folder, dst_dir_fd=folder)
-        except FileNotFoundError:
-            if time.monotonic() >= deadline:
-                raise Refused(
-                    f"the runner gave no answer to the push request within {int(WAIT)} s. If it"
-                    " took the request, the push may still end: run maity git push again to"
-                    " see where it stands, or ask your lead"
-                ) from None
-            time.sleep(POLL)
-            continue
-        except OSError as exc:
-            raise Refused(f"the runner's answer cannot be taken ({exc.strerror})") from None
-        try:
-            data = fdwalk.read_regular(folder, own, ANSWER_MAX)
-        except OSError:
+        found = _take_answer(folder, slot, own)
+        if found is not None and found[0] == request_id:
+            return found[1], found[2]
+        # Every look, an answer with another id included, ends here: none waits past WAIT.
+        if time.monotonic() >= deadline:
             raise Refused(
-                f"the runner's answer to the push request is not one it writes (a plain file of"
-                f" at most {ANSWER_MAX} bytes)"
-            ) from None
-        finally:
-            with contextlib.suppress(OSError):
-                os.unlink(own, dir_fd=folder)
-        answered, code, text = answer_fields(data)
-        if answered == request_id:
-            return code, text
+                f"the runner gave no answer to the push request within {int(WAIT)} s. If it"
+                " took the request, the push may still end: run maity git push again to"
+                " see where it stands, or ask your lead"
+            )
+        time.sleep(POLL)
+
+
+def _take_answer(folder: int, slot: str, own: str) -> tuple[str, int, str] | None:
+    """The answer in `slot` (`answer_fields`), taken by a rename to `own` and removed; None
+    while there is none."""
+    try:
+        os.rename(slot, own, src_dir_fd=folder, dst_dir_fd=folder)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise Refused(f"the runner's answer cannot be taken ({exc.strerror})") from None
+    try:
+        data = fdwalk.read_regular(folder, own, ANSWER_MAX)
+    except OSError:
+        raise Refused(
+            f"the runner's answer to the push request is not one it writes (a plain file of"
+            f" at most {ANSWER_MAX} bytes)"
+        ) from None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(own, dir_fd=folder)
+    return answer_fields(data)
 
 
 def _withdraw(folder: int, request_id: str) -> None:
-    """This call's request removed while it still lies there, so a request whose wait ended
-    without an answer is not served later; another request, or none, is left as it is."""
+    """This call's request taken back while it still lies there, so a request whose wait ended
+    without an answer is not served later: the request is first renamed to a name of this
+    call's own, so no other call's request is removed by a look and an unlink that another
+    request came between; one that is not this call's is linked back (where none came since)."""
+    own = f".{REQUEST}-{request_id}"
     try:
-        if request_fields(fdwalk.read_regular(folder, REQUEST, REQUEST_MAX))[0] == request_id:
-            os.unlink(REQUEST, dir_fd=folder)
-    except (OSError, Refused):
-        pass
+        os.rename(REQUEST, own, src_dir_fd=folder, dst_dir_fd=folder)
+    except OSError:
+        return
+    try:
+        try:
+            mine = request_fields(fdwalk.read_regular(folder, own, REQUEST_MAX))[0] == request_id
+        except (OSError, Refused):
+            mine = False
+        if not mine:
+            with contextlib.suppress(OSError):
+                os.link(own, REQUEST, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(own, dir_fd=folder)
