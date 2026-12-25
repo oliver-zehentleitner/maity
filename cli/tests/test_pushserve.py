@@ -146,7 +146,9 @@ def test_the_exit_code_and_output_of_the_push_are_the_answers(tmp_path: Path) ->
         b"v1 " + ID.encode() + b" " + b"x" * gitpush.REQUEST_MAX + b"\n",  # too large
         b"",
     ],
-)
+    ids=["other-id", "refspec", "forced", "tag", "later-form", "space-in-branch", "too-long",
+         "empty"],
+)  # fmt: skip
 def test_a_request_not_of_maitys_form_is_answered_with_a_refusal_and_never_pushed(
     tmp_path: Path, data: bytes
 ) -> None:
@@ -269,8 +271,11 @@ def test_main_serves_and_prints_one_json_line(
     (folder / gitpush.PUSH_REQUESTS).write_text("v1\n")
     assert pushserve.main(["clear", *words, "--path", "/usr/bin"]) == 0
     assert json.loads(capsys.readouterr().out) == {"removed": 1, "skipped": None}
-    for wrong in ([], ["push", *words], ["serve", *words[:-2]], ["serve", *words, "--x", "y"],
-                  ["serve", *words[:3], "many", *words[4:]], ["serve", *words, "--path"]):  # fmt: skip
+    wrongs = [
+        [], ["push", *words], ["serve", *words[:-2]], ["serve", *words, "--x", "y"],
+        ["serve", *words[:3], "many", *words[4:]], ["serve", *words, "--path"],
+    ]  # fmt: skip
+    for wrong in wrongs:
         assert pushserve.main(wrong) == 2
 
 
@@ -322,7 +327,7 @@ def test_the_push_runs_maity_git_push_with_the_runners_records_only(
             seen["timeout"] = timeout
             return b"pushed\n", b""
 
-    monkeypatch.setattr(pushserve.subprocess, "Popen", Child)
+    monkeypatch.setattr(subprocess, "Popen", Child)
     monkeypatch.setenv("SSH_AUTH_SOCK", "/runner/own/agent")
     assert pushserve.run_push(channel, BRANCH) == (0, "pushed\n")
     assert seen["argv"] == [sys.executable, "-I", "-m", "maity", "git", "push", "origin", BRANCH]
@@ -357,8 +362,8 @@ def test_a_push_that_does_not_end_in_time_is_ended_and_said(
                 raise subprocess.TimeoutExpired("maity", timeout or 0)
             return b"", b""
 
-    monkeypatch.setattr(pushserve.subprocess, "Popen", Child)
-    monkeypatch.setattr(pushserve.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    monkeypatch.setattr(subprocess, "Popen", Child)
+    monkeypatch.setattr(os, "killpg", lambda pid, sig: killed.append((pid, sig)))
     code, text = pushserve.run_push(channel, BRANCH)
     assert code == 1 and "did not finish" in text and killed and killed[0][0] == 4242
 
@@ -454,6 +459,7 @@ def test_a_codex_start_with_a_key_writes_the_runners_records_outside_and_the_mar
 @pytest.mark.parametrize(
     "overrides",
     [{}, {"forge": ghpr.GITHUB}, {"forge": ghpr.GITHUB, "push_key": True}],
+    ids=["gitlab-no-key", "github-no-key", "github-key"],
 )
 def test_a_codex_start_without_a_key_has_no_mark_and_no_repository_outside(
     tmp_path: Path, overrides: dict[str, Any]
@@ -549,6 +555,7 @@ def test_the_tick_hands_a_push_to_a_worker_and_never_waits_for_it(
         (3, False, "unread"),  # its target's sessions were not read
         (3, False, "dead"),  # its session is gone, its agent still to be ended
     ],
+    ids=["starting", "no-agent", "ending", "unread", "gone"],
 )
 def test_the_tick_serves_only_a_live_session_with_a_settled_agent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: Any, ending: bool, snapshots: str
@@ -561,8 +568,12 @@ def test_the_tick_serves_only_a_live_session_with_a_settled_agent(
     if ending:
         sup.push_ending.add((PID, "local"))
     calls: list[str] = []
-    monkeypatch.setattr(AsUser, "push_requests",
-                        lambda self, op, given: calls.append(op) or {})  # fmt: skip
+
+    def push_requests(self: AsUser, op: str, given: pushserve.Channel) -> dict[str, Any]:
+        calls.append(op)
+        return {}
+
+    monkeypatch.setattr(AsUser, "push_requests", push_requests)
     given = {"live": live(), "dead": live(dead=True), "unread": {}}[snapshots]
     sup._serve_pushes(given)
     assert sup.push_serving == {} and calls == []
