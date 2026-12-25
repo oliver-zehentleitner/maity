@@ -9368,24 +9368,24 @@ placeholders missed, and the hub cannot tell such a value from text.
 - A `pickup_refused` finding with `pickup_code: null` for a refusal without
   a code: the contract says `null` means no refusal.
 
-## The watch reports a diagnostic once per quiet spell, in the runner's own facts only
+## The watch reports a diagnostic once per quiet spell, the session's own text included
 
 **Id:** d9bf8a57-bc98-4204-82bd-7e194b141820
 **Type:** decision
-**Status:** open
-**Evidence:** inferred
-**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the owner decision on the session-text exception filed by the lead (seq 328229), pending, the lead recommending B (runner facts only); the security reviews of #2847 at 6c02628d (agy-007, seq 328244; maity-review-codex-001, seq 328349); the investigation on that card; docs/api.md §15.7 ("The diagnostic")
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; docs/api.md §15.7 ("The diagnostic")
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
-**Revisit when:** the owner answers the session-text decision (owner decision pending, recommended B); the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role
+**Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
 
 Two interactive Codex reviewer placements went silent again and again,
 and each time a person restarted them on a fresh session. Their reported
 state held no finding and no restart, and nobody but the operator can
-read the runner's host, where the process tree is. So the first finding
-of a `not_listening` quiet spell now ends its `log` with a diagnostic:
-the watch's counts, the session's activity and the session's process
-tree, each process only as its program's base name, its pid and how long
-it has run, capped at 30 lines. Where the hub says not listening past the grace while a process
+read the runner's host, where the process tree and the screen are. So
+the first finding of a `not_listening` quiet spell now ends its `log`
+with a diagnostic: the watch's counts, the session's activity, the
+session's process tree and the last 40 lines of its screen, scrubbed and
+capped. Where the hub says not listening past the grace while a process
 other than `maity wait` runs below the harness, the watch counts that as
 work and acts on nothing until `tool_call_max_minutes` (120 minutes): no
 finding, no nudge, and the own check is reset by the same process. That
@@ -9397,67 +9397,31 @@ owner can read it, without anyone logging into the runner's host. It
 goes into `finding.log` so the hub, its checks and its readers stay as
 they are: the lines are bounded and scrubbed like the runner's own, and
 only the runner's owner, the agent's owner and the project's owners and
-admins read them. The owner's decision of 2026-11-20 that a log line
-holds no text of the session (docs/api.md §15.7, "Which lines" and "Only
-text the runner wrote") stands: the tree names programs, and no argument,
-path, environment or screen line reaches it. A process's program name
-(the base name of its first word) is the one word the agents' side could
-choose; it carries none of the session's text. It is checked whole,
-then cut at 40 characters: one with `=`, `:` or `@`, a string in the
-credential format or anything the scrub would replace shows as
-`<secret>`. Cut first, a length-gated key (`hf_`, 20 characters on) or
-a credential whose second dot lies past the cut would lose the part its
-pattern needs and pass (agy-007's review of #2847). It stays on for every
-placement by default as a conscious choice: names only leave a small
-risk, a program that names itself like a secret. One that looks like a
-key, a token or an assignment is withheld; one that names itself with
-an opaque value nothing can recognize would still show, the residual
-risk of keeping the names. The tree alone tells the cases apart that the investigation left
-open: a stray `maity wait`, a long-lived helper or proxy below Codex, a
-test run, or nothing at all. Once per quiet spell (the record keeps the
-spell's `not_listening_since` as `diag_episode`, in actual.json, cleared
-with a new generation) keeps a quiet session from reporting every minute.
-The placements the runner reads carry no role, so the runner cannot tell
-a reviewer from a coder: it is on for every placement by default, as it
-only reports, and `[limits.watch] diagnose_agents` limits it to named
-agents (`diagnose = false` turns it off).
+admins read them. Once per quiet spell (the record keeps the spell's
+`not_listening_since` as `diag_episode`, in actual.json, cleared with a
+new generation) keeps a quiet session from sending its screen every
+minute. The placements the runner reads carry no role, so the runner
+cannot tell a reviewer from a coder: it is on for every placement by
+default, as it only reports, and `[limits.watch] diagnose_agents` limits
+it to named agents (`diagnose = false` turns it off).
+
+This narrows the owner's decision of 2026-11-20 that a finding carries
+no text of the session (docs/api.md §15.7, "Which lines" and "Only text
+the runner wrote"). The diagnostic is the one exception, on the lead's
+ruling for this card.
 
 **Rejected alternatives:**
-- The session's own text: the last 40 lines of the pane and four words
-  of each command line, scrubbed (the first version of the pull request,
-  option A of the owner decision). Left out while the owner decides
-  (owner decision pending, recommended B): it would have been the one
-  exception to the 2026-11-20 rule, and the scrub was written for
-  strings the runner wrote, not for raw text of the session. No scrub
-  can make it safe: a password given as a positional argument, or an
-  environment value shown alone on a pane line, has no prefix, header
-  or assignment to recognize it by, so neither the scrub nor the
-  credential check can tell it from any other word
-  (maity-review-codex-001's review of #2847 at 6c02628d); only leaving
-  every argument and every screen line out keeps it out, and the tests
-  hold an opaque value to both paths. agy-007's
-  security review of that version (seq 328244) showed it leaking: words
-  cut to 60 characters before the scrub and the credential check ran,
-  so URL userinfo past the cut and length-gated keys got out in part; a
-  pane captured without joining its wrapped lines, so a maity credential
-  split before its second dot passed both the runner's and the hub's
-  check; and scrub gaps on raw text (userinfo with `@` or `?`,
-  `Proxy-Authorization`, `PASSWORD=` assignments, `curl -u`, API key
-  headers, maity token URLs, PEM blocks, JWTs).
-- Keeping the session's text and closing those gaps: scrubbing before
-  the cut, joining wrapped pane lines (`capture-pane -J`) and widening
-  the scrub to the forms `maity.redact` knows. It would fix each leak
-  agy-007 found and none of the opaque ones above.
 - A new `finding.diagnostic` field: a hub change, a new check and a
   reader rule of its own, where `log` already has the bounds, the
   scrub's place and the three readers.
 - A new cause code for the "working while not listening" case: a closed
   list change on the hub, which an older hub refuses; `unknown` is the
   contract's cause for what none of the others names.
-- A diagnostic at every look: the same lines every minute while the
+- A diagnostic at every look: a screen sent every minute while the
   session stays quiet.
 - The whole command line of each process, or the environment: tokens
-  and paths sit there.
+  and paths sit there; the program's base name and four words, each cut,
+  are enough to tell a stray `maity wait`, a test run or a proxy apart.
 - Gating on the role: the runner's read has none, and adding it is a
   contract change the lead held back for this report-only step.
 

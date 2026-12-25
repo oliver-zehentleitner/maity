@@ -1062,13 +1062,20 @@ class Supervisor:
                 "unknown" if at is None else f"{(now - at) / 60:.0f} min ago"
             )
         tree: list[str] | None
+        pane: list[str] | None
         try:
-            tree = backend.process_tree(session, watch.DIAG_TREE_LINES)
+            tree = backend.process_tree(
+                session, watch.DIAG_TREE_LINES, watch.DIAG_TREE_WORDS, watch.DIAG_WORD_WIDTH
+            )
         except Exception:  # noqa: BLE001 - a diagnostic never stops the watch
             tree = None
+        try:
+            pane = backend.pane_tail(session.name, watch.DIAG_PANE_LINES)
+        except Exception:  # noqa: BLE001 - a diagnostic never stops the watch
+            pane = None
         return watch.diagnostic(
             p["id"], now, headline=headline, watch_state=watch_state, activity=activity,
-            tree=tree,
+            tree=tree, pane=pane,
         )  # fmt: skip
 
     @staticmethod

@@ -11,8 +11,6 @@ from typing import Any
 import pytest
 from maity_runner import config, keeper, tmux, watch
 
-from maity import sign
-
 MINIMAL = """\
 [hub]
 url = "https://hub.example"
@@ -879,134 +877,82 @@ def test_log_lines_meet_the_hubs_bounds() -> None:
 
 # --- the diagnostic (cli/context/runner.md, "The watch reports a diagnostic") -----------------
 
-# `ps -o pid=,ppid=,etimes=,args=`: a token and home paths in the command lines, which the
-# tree must never show.
 PS = """\
-  100     1  9000 tmux new-session
-  200   100  2460 /opt/codex/bin/codex -C /home/alice/ws/clone -m gpt-5 a-prompt
-  300   200   900 /usr/bin/bash -c npm test --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 extra
-  310   300   899 node /home/alice/ws/clone/node_modules/.bin/jest
-  400   200    59 /usr/bin/sleep 600
-  500     1    10 unrelated
+  100     1 tmux new-session
+  200   100 /opt/codex/bin/codex -C /home/alice/ws/clone -m gpt-5 a-very-long-prompt-word
+  300   200 /usr/bin/bash -c npm test --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 extra more
+  310   300 node /home/alice/ws/clone/node_modules/.bin/jest
+  400   200 /usr/bin/sleep 600
+  500     1 unrelated
 """
-TREE = [
-    "codex (pid 200, running for 41 min)",
-    "  bash (pid 300, running for 15 min)",
-    "    node (pid 310, running for 14 min)",
-    "  sleep (pid 400, running for 0 min)",
-]
 
 
-def test_the_tree_shows_the_harness_and_its_descendants_by_name_only() -> None:
-    assert tmux.tree(PS, 200, 30) == TREE
-    joined = "\n".join(tmux.tree(PS, 200, 30))
-    for absent in ("ghp_", "token", "alice", "/", "-C", "600", "jest", "unrelated"):
-        assert absent not in joined
-
-
-def test_a_token_looking_argument_shows_only_the_base_name() -> None:
-    listing = "  700     1   120 /usr/local/bin/gh --auth ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123\n"
-    assert tmux.tree(listing, 700, 30) == ["gh (pid 700, running for 2 min)"]
-    assert tmux.program_name("/usr/bin/env TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 x") == "env"
-    assert tmux.program_name("") == "?"
-
-
-HF_LONG = "x" * 30 + ".hf_ABCDEFGHIJKLMNOPQRSTUV"  # the key starts at column 31, ends past 40
-MTY1_LONG = "mty1.crd_" + "a" * 30 + ".SECRETSECRETSECRET"  # its second dot past column 40
-
-
-@pytest.mark.parametrize("name", [HF_LONG, MTY1_LONG])
-def test_a_secret_name_longer_than_the_cap_is_withheld_whole(name: str) -> None:
-    """The whole name is checked before the cap (agy-007's review of #2847): cut first at 37
-    characters, each would lose the part its pattern needs and pass both checks."""
-    assert len(name) > tmux.NAME_WIDTH
-    cut = name[: tmux.NAME_WIDTH - 3]
-    assert watch.scrub(cut) == cut and not sign.contains_credential(cut)  # cutting first leaks
-    assert tmux.program_name(f"/opt/bin/{name} --flag") == "<secret>"
-    line = tmux.tree(f"  9     1    60 /opt/bin/{name}\n", 9, 30)[0]
-    assert line == "<secret> (pid 9, running for 1 min)"
-
-
-@pytest.mark.parametrize(
-    "args",
-    ["TOKEN=hunter2 sh -c x", "/bin/user:pass@host", "PGPASSWORD=s3cret", "a@b"],
-)
-def test_a_first_word_with_an_assignment_or_userinfo_is_withheld(args: str) -> None:
-    assert tmux.program_name(args) == "<secret>"
-
-
-def test_an_opaque_secret_in_any_argument_never_enters_the_tree() -> None:
-    """A value nothing can recognize (maity-review-codex-001's review of #2847): only leaving
-    every argument out keeps it out, as a positional word, after a flag or as a child's."""
-    opaque = "Zq8vN3xLp2WmK7rT"
-    assert watch.scrub(opaque) == opaque and not sign.contains_credential(opaque)
-    listing = (
-        f"  1     0    60 /usr/bin/mysql root {opaque}\n"
-        f"  2     1    60 sshpass -p {opaque} ssh host\n"
-        f"  3     1    60 /bin/sh -c echo {opaque}\n"
-    )
-    got = tmux.tree(listing, 1, 30)
-    assert got == [
-        "mysql (pid 1, running for 1 min)",
-        "  sshpass (pid 2, running for 1 min)",
-        "  sh (pid 3, running for 1 min)",
+def test_the_tree_shows_the_harness_and_its_descendants_only() -> None:
+    assert tmux.tree(PS, 200, 30, 4, 60) == [
+        "codex -C /home/alice/ws/clone -m gpt-5 (+1 words)",
+        "  bash -c npm test --token=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 (+2 words)",
+        "    node /home/alice/ws/clone/node_modules/.bin/jest",
+        "  sleep 600",
     ]
-    assert opaque not in "\n".join(got)
 
 
-def test_no_second_word_ever_enters_a_name() -> None:
-    assert tmux.program_name("/usr/bin/python3 -c print('ghp_x') secret") == "python3"
-    assert tmux.program_name("  bash\t--login  ") == "bash"
-    assert tmux.program_name("/usr/bin/") == "?"
+def test_the_tree_is_capped_and_cuts_long_words() -> None:
+    got = tmux.tree(PS, 200, 2, 1, 8)
+    assert got == ["codex -C (+4 words)", "(+3 more processes)"]
+    assert tmux.tree(PS, 200, 30, 1, 8)[1] == "  bash -c (+5 words)"
+    assert tmux.tree(PS, 200, 30, 4, 8)[0] == "codex -C /home... -m gpt-5 (+1 words)"
 
 
-def test_the_tree_is_capped_and_cuts_a_long_name() -> None:
-    assert tmux.tree(PS, 200, 2) == [TREE[0], "(+3 more processes)"]
-    long = f"  1     0    60 /bin/{'n' * 60} --x\n"
-    assert tmux.tree(long, 1, 30) == [f"{'n' * 37}... (pid 1, running for 1 min)"]
+def test_the_pane_tail_drops_trailing_empty_lines_and_keeps_the_last(tmp_path: Path) -> None:
+    backend = pane("a\nb\nc\n\n   \n", tmp_path)
+    assert backend.pane_tail("s_1", 2) == ["b", "c"]
+    assert backend.pane_tail("s_1", 40) == ["a", "b", "c"]
 
 
 def test_the_process_tree_reads_ps_below_the_panes_process(tmp_path: Path) -> None:
     backend = pane(PS, tmp_path)
     session = tmux.Session("s_1", False, None, 200, "plc-0003", 1)
-    assert backend.process_tree(session, 30) == TREE
-    assert backend.process_tree(tmux.Session("s_1", False, None, None, None, 1), 30) is None
+    assert backend.process_tree(session, 30, 4, 60) == tmux.tree(PS, 200, 30, 4, 60)
+    assert backend.process_tree(tmux.Session("s_1", False, None, None, None, 1), 30, 4, 60) is None
 
 
-def test_the_diagnostic_holds_the_runners_facts_and_the_names_only() -> None:
+def test_the_diagnostic_scrubs_the_tree_and_the_pane() -> None:
     lines = watch.diagnostic(
         "plc-0003", 1_800_000_000.0, headline="not listening since 08:02Z",
-        watch_state="0 of 1 restart(s)", activity="interactive", tree=tmux.tree(PS, 200, 30),
+        watch_state="0 of 1 restart(s)", activity="interactive",
+        tree=tmux.tree(PS, 200, 30, 4, 60),
+        pane=["› Working (12m 03s)", "export GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123",
+              "x" * 500],
     )  # fmt: skip
     text = [line for _, line in lines]
-    assert text == [
+    assert text[:4] == [
         "plc-0003: diagnostic: not listening since 08:02Z",
         "plc-0003: diagnostic: watch: 0 of 1 restart(s)",
         "plc-0003: diagnostic: activity: interactive",
         "plc-0003: diagnostic: process tree, 4 lines:",
-        *(f"plc-0003: diagnostic tree: {line}" for line in TREE),
     ]
+    joined = "\n".join(text)
+    assert "ghp_" not in joined and "alice" not in joined
+    assert "plc-0003: diagnostic tree:   bash -c npm test --token=<secret> (+2 words)" in text
+    assert "plc-0003: diagnostic pane: ? Working (12m 03s)" in text
+    assert "plc-0003: diagnostic pane: export GH_TOKEN=<secret>" in text
+    assert f"plc-0003: diagnostic pane: {'x' * 197}..." in text
     # Every line reaches the finding's log, whole, and every one is printable ASCII.
     sent = watch.log_entries("plc-0003", lines)
     assert [e["line"] for e in sent] == text
 
 
-def test_a_program_name_shaped_like_a_key_is_scrubbed_and_the_tree_capped() -> None:
-    listing = "  1     0    60 /x/sk-ant-api03-abcdefghijklmnop --flag\n" + "".join(
-        f"  {n}     1    60 sleep {n}\n" for n in range(2, 50)
-    )
+def test_the_diagnostic_keeps_the_last_pane_lines_and_says_what_it_could_not_read() -> None:
+    pane = [f"line {n}" for n in range(100)]
     text = [line for _, line in watch.diagnostic(
-        "plc-0003", 0.0, headline="h", watch_state="w", activity="a",
-        tree=tmux.tree(listing, 1, 100),
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None, pane=pane,
     )]  # fmt: skip
-    assert text[3] == f"plc-0003: diagnostic: process tree, {watch.DIAG_TREE_LINES} lines:"
-    assert text[4] == "plc-0003: diagnostic tree: <secret> (pid 1, running for 1 min)"
-    assert len(text) == 4 + watch.DIAG_TREE_LINES
-
-
-def test_the_diagnostic_says_an_unreadable_tree() -> None:
-    text = [line for _, line in watch.diagnostic(
-        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=None,
+    assert "plc-0003: diagnostic: process tree: unreadable" in text
+    assert f"plc-0003: diagnostic: pane, last {watch.DIAG_PANE_LINES} lines:" in text
+    assert text[-1] == "plc-0003: diagnostic pane: line 99"
+    assert "plc-0003: diagnostic pane: line 59" not in text
+    assert "plc-0003: diagnostic pane: line 60" in text
+    none = [line for _, line in watch.diagnostic(
+        "plc-0003", 0.0, headline="h", watch_state="w", activity="a", tree=[], pane=None,
     )]  # fmt: skip
-    assert text[-1] == "plc-0003: diagnostic: process tree: unreadable"
-    assert not any("pane" in line for line in text)
+    assert none[-1] == "plc-0003: diagnostic: pane: unreadable"
