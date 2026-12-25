@@ -144,7 +144,6 @@ def complete(
     source: str,
     secret_key: bytes | None,
     user_agent: str | None = None,
-    provider_on: Callable[[Connection, str], bool] | None = None,
 ) -> Completion:
     """§2.7.1 step 6, in its order. The caller has checked the link's signature and
     nonce (§18.6) and holds the transaction; this commits nothing itself. `resolve`
@@ -152,9 +151,10 @@ def complete(
     decided on is the one in force when the account is made.
 
     A registration made through a sign-in provider (§2.11.3) links its identity in the
-    transaction that claims the address, while `provider_on` says the provider is available;
-    one turned off meanwhile completes without the link (§2.11.1). An identity linked to
-    another account meanwhile makes the completion the claim's loser (`gone`)."""
+    transaction that claims the address, if it still carries one: turning the provider off
+    strips it (`oauth_signups.void_open`), and that completion makes the account without the
+    link (§2.11.1). An identity linked to another account meanwhile makes the completion the
+    claim's loser (`gone`)."""
     now = clock.now()
     found = conn.execute(
         select(t.pending_registration.c.address_normalized).where(
@@ -239,7 +239,7 @@ def complete(
         made.rollback()
         _void(conn, pending.id, now)  # a loser: as an expired link, never why (§2.7.1)
         return Completion("gone")
-    if not _link(conn, pending, human_id, now, provider_on):
+    if not _link(conn, pending, human_id, now):
         made.rollback()
         _void(conn, pending.id, now)  # the identity is another account's: the claim's loser
         return Completion("gone")
@@ -287,20 +287,13 @@ def complete(
     )
 
 
-def _link(
-    conn: Connection,
-    pending: Any,
-    human_id: str,
-    now: Any,
-    provider_on: Callable[[Connection, str], bool] | None,
-) -> bool:
-    """Link a provider registration's identity to the new account (§2.11.3); False when the
-    identity is linked to another account already. Nothing to link, or a provider that is off
-    now, is True: the account is made without the link (§2.11.1). The unique constraint on the
-    provider's user id is the guard, as the address's is for the claim."""
+def _link(conn: Connection, pending: Any, human_id: str, now: Any) -> bool:
+    """Link the identity the pending registration still carries to the new account
+    (§2.11.3); False when it is linked to another account already. Nothing to link (a
+    registration of §2.7.1, or one whose provider was turned off, which stripped it) is True:
+    the account is made without the link (§2.11.1). The unique constraint on the provider's user
+    id is the guard, as the address's is for the claim."""
     if pending.provider is None or pending.provider_user_id is None:
-        return True
-    if provider_on is None or not provider_on(conn, pending.provider):
         return True
     linking = conn.begin_nested()
     try:

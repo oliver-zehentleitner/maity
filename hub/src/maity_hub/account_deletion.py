@@ -900,8 +900,9 @@ def _forget_mail(conn: Connection, human_id: str, known: set[str]) -> None:
     row sent to one of its addresses (an invitation, a registration's link), loses its
     recipient, subject, text and headers, whatever its status; kind, status, times and
     attempts stay for the counters. `mail_delivery` holds no address. Pending
-    registrations of those addresses go, and so does the address on an invitation the
-    account used: it was bound to this person."""
+    registrations of those addresses go, and so do sign-up drafts (§2.11.3, which store the
+    address normalized), and so does the address on an invitation the account used: it was
+    bound to this person."""
     mine = t.mail_outbox.c.human_id == human_id
     if known:
         mine = mine | func.lower(func.trim(t.mail_outbox.c.recipient)).in_(known)
@@ -914,6 +915,7 @@ def _forget_mail(conn: Connection, human_id: str, known: set[str]) -> None:
                 t.pending_registration.c.address_normalized.in_(known)
             )
         )
+        conn.execute(delete(t.oauth_signup).where(t.oauth_signup.c.address.in_(known)))
     conn.execute(
         update(t.invitation)
         .where(t.invitation.c.used_by == human_id, t.invitation.c.address.is_not(None))

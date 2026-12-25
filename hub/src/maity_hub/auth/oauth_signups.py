@@ -120,5 +120,12 @@ def use(conn: Connection, cookie: str | None) -> bool:
 
 
 def void_open(conn: Connection, provider: str) -> None:
-    """A provider turned off voids its drafts at once, as it voids its flows (§2.11.1)."""
+    """A provider turned off voids its drafts at once, as it voids its flows, and strips the
+    identity from its pending registrations in the same transaction: they stay, and complete
+    without the link, also when the provider is on again by then (§2.11.1, §2.11.3)."""
     conn.execute(delete(t.oauth_signup).where(t.oauth_signup.c.provider == provider))
+    conn.execute(
+        update(t.pending_registration)
+        .where(t.pending_registration.c.provider == provider)
+        .values(provider=None, provider_user_id=None, provider_login=None)
+    )

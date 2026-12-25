@@ -34,7 +34,7 @@ from maity_hub import (
     visitor_language,
 )
 from maity_hub import tables as t
-from maity_hub.auth import sessions, sign_in_settings
+from maity_hub.auth import sessions
 from maity_hub.auth.caller import SESSION_COOKIE, require_secure_transport
 from maity_hub.codes import digest
 from maity_hub.deps import engine_of, origin_of, settings_of
@@ -69,9 +69,10 @@ ASKS_ALL = frozenset({"handle", "display_name", "terms"})
 def asks_of(row: Any, terms: dict[str, str] | None, handle_refused: bool = False) -> frozenset[str]:
     """What the form asks of this pending registration. A provider sign-up's page took the
     handle, the display name and the terms already (§2.11.3): its completion asks for the
-    password again, for the handle only when it was refused meanwhile, and for the terms only
-    when the instance's version is no longer the one that page accepted (§2.7.2)."""
-    if row.provider is None:
+    password again, for a new handle only when the chosen one is taken at completion, and for
+    the terms only when the instance's version is no longer the one that page accepted (§2.7.2).
+    Such a registration is told by its handle: its identity may have been stripped (§2.11.1)."""
+    if row.handle is None:
         return ASKS_ALL
     asks = {"handle"} if handle_refused else set()
     if terms is not None and terms["version"] != row.terms_version:
@@ -384,7 +385,7 @@ def _names(hub: Any, row: Any, payload: dict[str, Any], fields: dict[str, str]) 
     provider sign-up (§2.11.3) what its page took, unless this form asked again (`asks_of`)."""
     signed = fields.get("terms_seen", "")
     seen = _seen_terms(hub, str(payload["n"]), signed)
-    if row.provider is None:
+    if row.handle is None:
         return {
             "handle": fields.get("handle", "").strip(),
             "display_name": fields.get("display_name", "").strip(),
@@ -422,7 +423,6 @@ def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome |
             source=origin.address,
             secret_key=hub.secret_key,
             user_agent=request.headers.get("user-agent"),
-            provider_on=lambda c, p: sign_in_settings.provider_available(c, hub, p),
         )
         device = None
         if done.kind == "created":

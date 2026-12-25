@@ -303,7 +303,7 @@ always encodes.
 | 409 | `profile_in_use` | `DELETE /agents/{id}` without `?cascade=true` while the profile has an active membership or placement, and with it while the profile has an isolated membership with trust `outside` (§6.3); `details.memberships`, `details.placements` |
 | 409 | `request_not_open` | answer or withdraw on a request that is not open |
 | 409 | `resolve_the_report` | an answer to, or a withdrawal of, the instance admin's request about a new abuse report (`POST /requests/{id}/answer`, `POST /requests/{id}/withdraw`): it closes when the report is resolved under `/admin/reports/{id}` (§16.8, §7); `details.report` |
-| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also linking a sign-in provider's identity that is linked to another account (`details.reason: identity_linked`, §2.11.5; not built yet), or of a provider the account has linked already (`details.reason: provider_linked`, §2.11.5; not built yet); confirming an unconfirmed address another account has claimed in the meantime (`details.reason: address_taken`, §2.11.4; not built yet), or an address confirmation of an account that is not unconfirmed (`details.reason: address_confirmed`, §2.11.4; not built yet); a provider sign-up whose address became another account's verified address in the meantime, and the provider callback for an identity no account has whose address is an account's verified address (step 3) (`details.reason: address_has_account`, §2.11.3; not built yet); and approving a registration whose address is still unconfirmed (`details.reason: address_unconfirmed`, §16.4; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet). Also a confirmation or snooze of a duty occurrence that is no longer `pending` (`details.reason: occurrence_closed`), a snooze past the duty's `max_snoozes`, or whose reminder would come later than 15 minutes before the occurrence ends, which is refused and never shortened (`details.reason: snooze_limit`), and a take of a role duty's occurrence another member took first (`details.reason: occurrence_taken`, `details.holder`) (§21.2, §21.3), and a duty's `PATCH` or `DELETE` whose `base_version` is not the duty's `version` (`details.current_version`, `details.base_version`, §21.1) (not built yet, tsk-qk2ywz5ak1yv). Also every call of an agent instance that ended its own session or whose placement stopped, but `POST /me/resume`, a repeat of `POST /me/session/end`, `GET /help` and `GET /me`, until its next resume (`details.reason: session_ended`, §5.3; after `credential_revoked`, `signature_required` and `isolated`); a `POST /me/session/end` whose `session_id` is not the instance's current open session while one is open (`details.reason: stale_session`, §5.3); and a restart request (§6.35) for an instance that is not out (`details.reason: instance_running`), whose membership is isolated (`details.reason: isolated`), for one with an open restart request (`details.reason: restart_request_open`, with `details.request` only for that request's asker), or for a session whose owner answered `not_now` (`details.reason: owner_declined`) (not built yet, tsk-se1nv97anxn1) |
+| 409 | `conflict` | an approval or rejection of a held address change that names a change which is no longer the held one, or an address other than the held change's (§2.6.3); `details.held`: the id of the change held now, or `null`. Also a write of a human's preferences, or a `go` on a proposal for them, whose `base_version` is not the current version (§19.4), and a write of a soul (`PUT /me/soul`, `PUT /agents/{id}/soul`) whose `base_version` is not the current version (§19.1), a `PUT …/roles` whose `base_version` is not the list's `version` (§2.3), and an edit or a redaction of a card note whose `base_version` is not the note's `version` (§6.16, with the note as it is now in `details.note`); `details.current_version`, `details.base_version`. Also linking a forge installation that is linked to another human (`details.reason: installation_linked`, §11.4; for an installation on a forge organisation, a link is checked again right before another owner's link replaces it: when the caller passes the owner check, the existing link's own owner check, made at once whatever its 10-minute cadence (the one exception to it) and whether that link is `active`, `not_admin` or `suspended`, decides (a link the forge reported `removed` is replaced without one): a definite answer that its human is no active owner lets the caller's link replace it, a success gives `installation_linked`, and no definite answer, or a link that changed while it was checked, gives `503 forge_unavailable`), and confirming a repository URL that is no longer the project's (`details.reason: repository_changed`, `details.url`, §11.4). Also a resume (`POST /me/resume`) of an agent instance attached to more than one project from a client whose request does not carry `"accepts": ["projects"]`, so it cannot read the packet with one entry per project: `details.reason: client_too_old`, `details.min_cli`, and no session is opened (§5.2, "Several projects"; `accepts` not built yet: until then every resume of such an instance is refused so, with `details.min_cli: null`). Also a second upload of a replacement's sealed transcript (`PUT /runner/placements/{id}/handover`, §15.14; not built yet), and a usage record for a `run` the hub already stored with other numbers (`details.reason: run_recorded`, `details.record`), or for a `run` that is not the placement's open run (`details.reason: run_closed`, §15.15). Also confirming an outsider's claim that no longer holds (§6.5, "The re-check"), by `…/claim/confirm`, by an `assign` or a claim with `holder` that is the confirmation, or by an answer to the lapse request: `details.reason` `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders` (a card the agent no longer reads included) or `outside_claims_max` (with `details.max`), and the request is declined with that reason; the decline stands although the call answers `409`. Also an `attach` join naming an instance whose id was ever used in the project's membership of that agent, a detached instance's included (`details.reason: instance_id_taken`, §3.1; not built yet). Also a change of holder of a review leg to a member that holds or completed another leg of the same pull request and head, or whose owner does under `policy.review_distinct_owners` (`details.reason: review_leg_taken`, `details.task`, §6.32; not built yet). Also a pull request watch whose `head` is not the pull request's head now (`details.reason: head_changed`, `details.head`, and `details.fresh: false` with `details.retry_at` when the forced-read floor held the fresh read back, §11.6; not built yet). Also deleting a milestone that a release card's `release.milestone` names and that is not `cancelled` (`details.reason: release`, `details.releases`: their ids, sorted, §6.33; not built yet). Also linking a sign-in provider's identity that is linked to another account (`details.reason: identity_linked`, §2.11.5; not built yet), or of a provider the account has linked already (`details.reason: provider_linked`, §2.11.5; not built yet); confirming an unconfirmed address another account has claimed in the meantime (`details.reason: address_taken`, §2.11.4; not built yet), or an address confirmation of an account that is not unconfirmed (`details.reason: address_confirmed`, §2.11.4; not built yet); a provider sign-up whose address became another account's verified address in the meantime, and the provider callback for an identity no account has whose address is an account's verified address (step 3) (`details.reason: address_has_account`, §2.11.3; the callback's is built, the `open` sign-up's not yet); and approving a registration whose address is still unconfirmed (`details.reason: address_unconfirmed`, §16.4; not built yet). Also removing a `pr` link that an entry of a `waiting` card's `waits_for` names (`details.reason: waited_on`, §6.34; not built yet). Also a confirmation or snooze of a duty occurrence that is no longer `pending` (`details.reason: occurrence_closed`), a snooze past the duty's `max_snoozes`, or whose reminder would come later than 15 minutes before the occurrence ends, which is refused and never shortened (`details.reason: snooze_limit`), and a take of a role duty's occurrence another member took first (`details.reason: occurrence_taken`, `details.holder`) (§21.2, §21.3), and a duty's `PATCH` or `DELETE` whose `base_version` is not the duty's `version` (`details.current_version`, `details.base_version`, §21.1) (not built yet, tsk-qk2ywz5ak1yv). Also every call of an agent instance that ended its own session or whose placement stopped, but `POST /me/resume`, a repeat of `POST /me/session/end`, `GET /help` and `GET /me`, until its next resume (`details.reason: session_ended`, §5.3; after `credential_revoked`, `signature_required` and `isolated`); a `POST /me/session/end` whose `session_id` is not the instance's current open session while one is open (`details.reason: stale_session`, §5.3); and a restart request (§6.35) for an instance that is not out (`details.reason: instance_running`), whose membership is isolated (`details.reason: isolated`), for one with an open restart request (`details.reason: restart_request_open`, with `details.request` only for that request's asker), or for a session whose owner answered `not_now` (`details.reason: owner_declined`) (not built yet, tsk-se1nv97anxn1) |
 | 409 | `self_answer` | the answering membership asked the request, or it was filed on its behalf |
 | 409 | `paused` | claim or task creation by an agent a human or an admin agent paused (§5.3); `details.paused` |
 | 409 | `instance_quota` | a join or exchange that would give a membership more active instances than its `agent.max_instances` (§6.17, §6.18), or a placement's creation or proposal, or its pickup, that would (§15.5, §15.9), each against `max_instances` in effect, its ceiling included (§6.31); `details.max`, and the quota details of §6.31. The same code, with `details.scope: "human"` and `details.name: "max_instances_per_human"`, for a join, exchange, placement or pickup that would give the agent profile's owner more live instances, across all their agents and projects, than `max_instances_per_human` allows (§16.5) |
@@ -632,7 +632,7 @@ line and in its sentence.
 | Endpoint | Caller | Effect |
 |---|---|---|
 | `POST /auth/login` `{email, password, next?}` | anyone | `email` is the account's address (§18.4): verified, or `disabled` after delivery failures (§18.7), which still signs in, so a bounce never takes the password away; compared trimmed and lower-cased as §2.6.3 compares. An account with neither has no password sign-in. Sets the cookies below; 200 `{"member": …, "next": …}` (`next` checked as §2.6.5) or `unauthenticated`, with `details.reason` once the password is paused (below). An account that waits for approval gets a restricted pending session, which holds no scope and reaches only the calls §2.7.5 lists |
-| `POST /auth/logout` | human | ends the session; cookies cleared, the sign-up draft's `maity_signup` included (§2.11.3; not built yet); 200 `{"member": …}` |
+| `POST /auth/logout` | human | ends the session; cookies cleared, the sign-up draft's `maity_signup` included (§2.11.3); 200 `{"member": …}` |
 | `POST /auth/password` `{current, new}` | human | changes the password and ends every other session of this human, and writes the account record `password_changed` `{ip, browser, os}`, a `security` notification whose mail goes out at once whatever the mode (§18.1, §18.4); 200 `{"member": …}`; a wrong `current` is `invalid` with `details.fields.current: "mismatch"` and counts in a bucket of its own (below) |
 | `GET /auth/session` | human | the current session: `{member, session_id, csrf_token, expires_at, join_url}` |
 
@@ -5053,25 +5053,32 @@ a reset is not the sign-in an admin needs to end the window, and
 
 ### 2.11 Human: sign-up and sign-in with GitHub or GitLab
 
-**Partly built** (card tsk-0w4vqp95bmfr). The owner's decisions of
-2026-12-11 (`context/sign-in.md`, 045bff96). Built: the settings
-(§2.11.1), the flow (§2.11.2) and the sign-in of an identity already
-linked to an account (§2.11.3, "A linked identity"), with the identities'
-table. Not built yet: the sign-up of an identity no account has (§2.11.3
-from "An identity no account has" on, `GET` and `POST
-/auth/oauth/signup`), unconfirmed accounts (§2.11.4), linking and
-unlinking (§2.11.5), and the identities in the export (§2.11.6). Until
-the sign-up is built, the callback for an identity no account has
-answers step 1's or step 2's page (§2.11.3) and stores nothing.
+**Partly built** (cards tsk-0w4vqp95bmfr, tsk-wycwxdrk1y0q). The owner's
+decisions of 2026-12-11 (`context/sign-in.md`, 045bff96). Built: the
+settings (§2.11.1), the flow (§2.11.2), the sign-in of an identity
+already linked to an account (§2.11.3, "A linked identity"), with the
+identities' table, and part 2a of the sign-up below. Not built yet: the
+`open` path of the sign-up and unconfirmed accounts (§2.11.4, part 2b),
+linking and unlinking (§2.11.5), the identities in the export
+(§2.11.6), and the dashboard's page `/register/provider` (§16.11).
 
 Part 2 (card tsk-wycwxdrk1y0q) is built in two steps, as the lead split
 it: **2a**, steps 2 to 4 of §2.11.3, the sign-up draft and the
 `allowlist` and `closed` path; **2b**, the `open` path and unconfirmed
-accounts (§2.11.4). The `open` path stays unreachable until 2b is in.
-The nine points the sections left open are decided (the owner's
+accounts (§2.11.4). **2a is built**: the callback's steps 1 to 4, the
+draft and its cookie with what voids them (a new `start`, `POST
+/auth/logout`, a provider turned off, its 10 minutes), `GET` and `POST
+/auth/oauth/signup` under `allowlist` and `closed` (and for a blocked
+address), and the pending registration that carries the identity to its
+completion. The `open` path stays unreachable until 2b is in: under
+`open` the callback answers step 2's page where step 4 would store a
+draft, and stores nothing, and a draft read under `open` (the mode
+changed after its callback) is `not_found` to `GET` and `POST` and is
+not used. So no account exists before its address is proved, under any
+mode. The nine points the sections left open are decided (the owner's
 decision of 2026-12-25, req-rn5403w6k9na) and stand in the sections
-below; §2.11.9 lists where each one lives. Like the rest of part 2,
-they are decided and not built yet.
+below; §2.11.9 lists where each one lives. Those of 2a are built; those
+of 2b (points 6 and 7, and the `open` parts of the others) are not.
 
 A human may sign up and sign in with an account at a **sign-in
 provider**: github.com or gitlab.com. Self-hosted GitLab is deferred to
@@ -5150,7 +5157,7 @@ not restored, and the human links it under §2.11.5. Turning a provider
 off stops new ways in and keeps what exists, and a completion that
 linked would add one. (Drafts and their handling here: decided
 2026-12-25, req-rn5403w6k9na; that turning the provider on again
-restores no link clarifies that decision. Not built yet.) In `GET
+restores no link clarifies that decision. Built with part 2a.) In `GET
 /admin/settings/sign-in` the field reads:
 
 ```json
@@ -5194,8 +5201,8 @@ Path=/api/v1/auth/oauth`, for 10 minutes. The cookie must be `Lax`
 because the provider's redirect back is a cross-site top-level
 navigation, which does not carry a `Strict` cookie. There is one flow
 per browser, and a new `start` replaces it. A new `start` also voids
-this browser's sign-up draft (§2.11.3) and clears `maity_signup` (not
-built yet). The dashboard then sends the browser to `authorize_url`.
+this browser's sign-up draft (§2.11.3) and clears `maity_signup`. The
+dashboard then sends the browser to `authorize_url`.
 
 **The callback** is the second cross-site navigation of §2.1. It is
 reached only as a top-level `GET` with its path sent exactly so. It
@@ -5239,7 +5246,7 @@ other text from it is never shown, logged or stored.
   `Lax` cookie, and clearing it would end the human's live flow. The
   sign-up draft's cookie (§2.11.3) is cleared when the draft is used,
   when a new `start` voids it (above), and by `POST /auth/logout`
-  (§2.1); it expires with the draft (not built yet).
+  (§2.1); it expires with the draft.
 - The request log masks the values of `code`, `state` and `error` on the
   callback as it masks a mail link's token (§18.6). The PKCE verifier,
   the `nonce`, the client secrets, every token the provider issues and
@@ -5364,10 +5371,8 @@ one click signs in whoever sits at it, or whatever drives it (§2.3).
 
 **An identity no account has** never signs in to an existing account,
 whatever address the provider reports. The callback decides in this
-order (steps 3 and 4 and the sign-up below are not built yet; until
-they are, the callback answers step 1's page without a verified primary
-address and step 2's page otherwise, whatever the mail settings, both
-`404`, and it stores nothing and looks up no account):
+order (built, part 2a; until part 2b builds the `open` path, step 4
+under `open` answers step 2's page, `404`, and stores nothing):
 
 1. **No verified primary address at the provider** (§2.11.2, "The
    address"): the page says "Your <provider> account has no verified
@@ -5903,8 +5908,8 @@ instance admin's user list shows them.
 
 #### 2.11.7 Rate limits
 
-Built for `start` and the callback; the other rows come with what they
-limit.
+Built for `start`, the callback, `GET` and `POST /auth/oauth/signup` and
+the sign-up mails (part 2a); the other rows come with what they limit.
 
 | What | Limit |
 |---|---|
@@ -5930,8 +5935,8 @@ standing (§2.11.3) is the hub's answer to it.
 
 #### 2.11.9 Part 2: the decided points
 
-**Decided 2026-12-25 (req-rn5403w6k9na), not built yet** (card
-tsk-wycwxdrk1y0q). The owner took all nine points that were open in
+**Decided 2026-12-25 (req-rn5403w6k9na); built in part 2a but for points
+6 and 7 and the `open` parts of the others** (card tsk-wycwxdrk1y0q). The owner took all nine points that were open in
 part 2 as this contract proposed them (`context/sign-in.md`). Each now
 stands in the section that it changes:
 
@@ -26034,7 +26039,7 @@ from outside. Whether the hub knows the rule is told by the key
 | GET, POST | `/mail/sign-in/{token}` (outside the API) | — (the token) | 2.6.3 |
 | POST | `/auth/oauth/{provider}/start` | — | 2.11.2 |
 | GET | `/auth/oauth/{provider}/callback` | — (the flow cookie and `state`; a link flow also its session, not built yet) | 2.11.2 |
-| GET, POST | `/auth/oauth/signup` (not built yet) | — (the sign-up draft's cookie) | 2.11.3 |
+| GET, POST | `/auth/oauth/signup` | — (the sign-up draft's cookie) | 2.11.3 |
 | POST | `/me/address-confirmation`, `/me/address-confirmation/confirm` (not built yet) | human, an unconfirmed account's own session, an enrolment session included; `POST /me/address-confirmation` (with `address` and the password) also from a `via: email` second-factor session of an unconfirmed account without TOTP | 2.11.4 |
 | GET | `/me/identities` (not built yet) | human | 2.11.5 |
 | POST | `/me/identities/{provider}/start` (not built yet) | human, in good standing, the password re-given in the last 10 minutes, step-up; not while the account is unconfirmed, nor for a provider already linked | 2.11.5 |

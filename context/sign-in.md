@@ -832,6 +832,32 @@ what the human types is never changed.
 **Rejected alternative:** a free variant such as `ada-2`: it needs a
 lookup at every page view and offers a name the human did not choose.
 
+## Until part 2b, the sign-up under `open` ends at the callback with step 2's page
+
+**Id:** 4bdf2811-48fa-4952-9850-5619a3f4d057
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's split of card tsk-wycwxdrk1y0q into 2a and 2b ("the `open` path stays unreachable until 2b is in"); `docs/api.md` §2.11; `hub/src/maity_hub/routes/oauth.py` (`_before_the_draft`, `_usable_draft`)
+**Revisit when:** part 2b builds the `open` path; this entry is then superseded
+
+- Under `open` the callback runs steps 1 to 3 as under the other modes,
+  then answers step 2's page (`404`) where step 4 would store a draft,
+  and stores nothing.
+- A draft read when the mode is `open` (it changed after the callback)
+  is `not_found` to `GET` and `POST /auth/oauth/signup` and is not used.
+
+**Reason:** under `open` the contract makes the account at once, before
+the hub's mail proves the address (§2.11.4, part 2b). Ending at the
+callback keeps that path closed without building half of it: no draft
+exists that 2b would have to honour, and steps 1 to 3 already answer as
+the contract says.
+
+**Rejected alternatives:** sending `open` through the `allowlist` mail
+path: it would build an answer the contract does not have, which 2b
+would then change. Storing the draft and refusing only at the `POST`:
+the human fills in a page that cannot succeed.
+
 ## Every write that verifies an address voids another account's unconfirmed copy of it; the hourly count is of accounts made
 
 **Id:** 7ff0f265-78c2-4ade-9f02-7388ce968cfa

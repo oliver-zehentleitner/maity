@@ -9,7 +9,6 @@ test run with that guard removed, which fails for the reason the test states."""
 
 from __future__ import annotations
 
-import base64
 import re
 from datetime import timedelta
 from typing import Any
@@ -313,14 +312,20 @@ def test_the_sign_up_page_has_a_limit_of_its_own(browser: Any, github: GitHub) -
 
 
 def test_a_draft_lives_10_minutes(
-    browser: Any, migrated: Engine, github: GitHub, monkeypatch: pytest.MonkeyPatch
+    browser: Any,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     arrive(browser, github)
     later = clock.now() + timedelta(minutes=10, seconds=1)
     monkeypatch.setattr(clock, "now", lambda: later)
     assert browser.get(SIGNUP).status_code == 404
     assert browser.post(SIGNUP, json=BODY).status_code == 404
-    assert drafts(migrated) == []  # deleted once expired
+    assert len(drafts(migrated)) == 1
+    start(make_client(**ON), "gitlab")  # any browser's next start deletes what has expired
+    assert drafts(migrated) == []
 
 
 def test_a_new_start_voids_the_browsers_draft(
@@ -473,7 +478,7 @@ def test_an_address_that_got_an_account_meanwhile_gets_the_owners_mail(
     assert answer.status_code == 202 and answer.json() == {"expires_in": 86400}
     assert pending(migrated) == []
     [mail] = outbox(migrated)
-    assert mail.to_address == "ada@example.org" and "/mail/register/" not in mail.body
+    assert mail.recipient == "ada@example.org" and "/mail/register/" not in mail.body
 
 
 def test_the_pending_registration_carries_the_identity(
@@ -589,7 +594,7 @@ def test_the_completion_asks_the_password_again_and_links_the_identity(
     sign-up page; it claims the address and links the identity in one transaction, and its
     session is `method: register`."""
     link_path = _signed_up(browser, migrated, github)
-    mailbox = make_client()  # the link works on any device
+    mailbox = browser_of(make_client, hub())  # the link works on any device
     page = mailbox.get(link_path)
     assert page.status_code == 200 and 'name="password"' in page.text
     assert 'name="handle"' not in page.text and 'name="display_name"' not in page.text
@@ -620,13 +625,20 @@ def test_the_completion_asks_the_password_again_and_links_the_identity(
 def test_a_provider_turned_off_meanwhile_completes_without_the_link(
     browser: Any, make_client: ClientFactory, migrated: Engine, github: GitHub
 ) -> None:
-    """§2.11.1: a pending registration from a provider turned off stays; its completion makes
-    the account without the link. Guard: `provider_on` in `registration_accounts._link`."""
+    """§2.11.1, §2.11.3: turning a provider off strips the identity from its pending
+    registrations at once; they stay, and their completion makes the account without the link,
+    also when the provider is on again by then. Guard: the `pending_registration` update in
+    `oauth_signups.void_open`."""
     link_path = _signed_up(browser, migrated, github)
     settings = hub()
-    off = make_client(mail=settings.mail, registration=settings.registration)  # no provider on
-    page = off.get(link_path)
-    done = off.post(
+    make_client(mail=settings.mail, registration=settings.registration)  # a hub with none on
+    [row] = pending(migrated)
+    assert (row.provider, row.provider_user_id, row.voided_at) == (None, None, None)
+    assert row.handle == "adalove"  # the rest of what the sign-up page took stays
+    on_again = browser_of(make_client, settings)
+    page = on_again.get(link_path)
+    assert 'name="handle"' not in page.text
+    done = on_again.post(
         link_path,
         data={"password": PASSWORD, **_form_of(page)},
         headers=SAME,
@@ -651,20 +663,24 @@ def test_an_identity_linked_elsewhere_meanwhile_makes_the_completion_the_loser(
     done = mailbox.post(
         link_path, data={"password": PASSWORD, **_form_of(page)}, headers=SAME
     )
-    assert done.status_code == 404 and "can no longer be used" in done.text
+    assert done.status_code == 404 and "This link no longer works." in done.text
     with migrated.begin() as conn:
         assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).all() == []
         assert account_addresses.holder_of(conn, "ada@example.org") is None
     assert all(row.voided_at is not None for row in pending(migrated))
 
 
-def test_a_handle_taken_meanwhile_is_asked_again_at_completion(
-    browser: Any, make_client: ClientFactory, migrated: Engine, github: GitHub
+@pytest.mark.parametrize("taken", ["before", "after"])
+def test_a_handle_taken_at_completion_is_asked_for_anew(
+    browser: Any, make_client: ClientFactory, migrated: Engine, github: GitHub, taken: str
 ) -> None:
-    """§2.11.3 (decided 2026-12-25): under `allowlist` whether the handle is taken is decided at
-    completion, where it is asked again if it was taken meanwhile."""
+    """§2.11.3: under `allowlist` whether the handle is taken is decided at completion, which
+    asks for a new one whenever the chosen one is taken then, before or after the `POST`."""
+    if taken == "before":
+        factory.human(migrated, "adalove")
     link_path = _signed_up(browser, migrated, github)
-    factory.human(migrated, "adalove")
+    if taken == "after":
+        factory.human(migrated, "adalove")
     mailbox = browser_of(make_client, hub())
     page = mailbox.get(link_path)
     refused = mailbox.post(link_path, data={"password": PASSWORD, **_form_of(page)}, headers=SAME)
@@ -730,8 +746,3 @@ def test_no_way_around_the_second_factor_or_into_an_existing_account(
     assert posted.status_code == 202 and "maity_session" not in browser.cookies
     with migrated.begin() as conn:
         assert conn.execute(select(t.human_session)).all() == []
-
-
-def test_the_signing_key_is_the_registrations() -> None:
-    """The link of a provider registration is §2.7.1's token, under the mail signing key."""
-    assert base64.b64decode(SIGNING)  # the test settings sign as registration's tests do
