@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import clonecheck, ghpr, hub, repourl, state, textsafe
-from maity.runner import gitleftovers, limitread, loop, restart, scratchop
+from maity.runner import gitleftovers, limitread, loop, pushserve, restart, scratchop
 from maity.stamp import stamp as utc_stamp
 
 from . import (
@@ -431,6 +431,12 @@ class Record:
     # overwrote them: a start from it is one after an exit, held while flapping (`_hold`).
     # None for a first start, a start after a stop or a new generation.
     exit_before: list[Any] | None = None
+    # A Codex placement whose start offered a push key: what the tick hands `pushserve` to
+    # serve its push requests (`_serve_pushes`), {"target", "clone", "device", "inode",
+    # "records", "path"}, the clone's `.git` as that start found it. None for every other
+    # start, and from the moment a new start is decided. Saved, so a runner restarted beside a
+    # live session goes on serving it.
+    push_channel: dict[str, Any] | None = None
 
     def forget_activity(self) -> None:
         """No run read yet: a new start (its loop counts afresh), or a new generation."""
@@ -650,6 +656,11 @@ class Supervisor:
     push_reading: int = 0
     push_read: set[str] = field(default_factory=set)
     push_retry: dict[tuple[str, str], float] = field(default_factory=dict)
+    # A Codex placement's push requests (`_serve_pushes`, maity.runner.pushserve): at most one
+    # worker per placement, so a push of up to pushserve.OP_TIMEOUT never holds the tick or
+    # another placement; the last thing said about each, so a failure is logged once per change.
+    push_serving: dict[str, threading.Thread] = field(default_factory=dict)
+    push_said: dict[str, str] = field(default_factory=dict)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -1418,6 +1429,7 @@ class Supervisor:
         self._report(desired)
         self._advertise(running, now)
         self._end_push_agents(snapshots, reading, now)
+        self._serve_pushes(snapshots)
         self._clear_scratch(set(labelled), set(snapshots))
         self._measure(desired, now)
         self.save(if_changed=True)
@@ -2444,7 +2456,7 @@ class Supervisor:
         try:
             material, repository = None, ""
             if why is None:
-                repository = adapters.pushed_repository(context.harness.id, p)
+                repository = adapters.pushed_repository(context.harness.id, p, context.forge)
                 try:
                     material = pushkey.push_key_for(self.cfg, repository)
                     if material is None:
@@ -2663,6 +2675,128 @@ class Supervisor:
         for pid, name in over:
             self._stop_push_agent(pid, self.targets[name])
 
+    # --- a Codex placement's push requests (maity.runner.pushserve) --------------------------
+
+    @staticmethod
+    def _channel(found: Any) -> tuple[str, pushserve.Channel] | None:
+        """The target's name and the channel a Record's `push_channel` holds, or None for one
+        that is not of the form `_start` writes (a hand-edited or older state file)."""
+        if not isinstance(found, dict):
+            return None
+        texts = [found.get(k) for k in ("target", "clone", "placement", "records", "path")]
+        numbers = [found.get(k) for k in ("device", "inode")]
+        if not all(isinstance(v, str) for v in texts):
+            return None
+        if not all(isinstance(v, int) and not isinstance(v, bool) for v in numbers):
+            return None
+        target, clone, placement, records, path = (str(v) for v in texts)
+        device, inode = (int(v) for v in numbers)  # type: ignore[arg-type] # checked above
+        channel = pushserve.Channel(clone, device, inode, placement, records, path)
+        return (target, channel) if channel.problem() is None else None
+
+    def _serve_pushes(self, snapshots: dict[str, dict[str, Session]]) -> None:
+        """Each tick: for every Codex placement whose start offered a push key
+        (`Record.push_channel`) and whose session runs on a local target this tick read, with
+        its key's agent settled (not starting, not ending), one worker that serves at most one
+        push request (`_serve_push`), unless one of its own is still at work. The tick never
+        waits for it: a push runs up to pushserve.OP_TIMEOUT, so it runs beside the tick, one
+        per placement, as the watch's diagnosis does. Once its session is gone and its key's
+        agent ended (`_end_push_agents`, earlier in the same tick), the channel is emptied
+        (`pushserve.clear`: the requests, answers and the mark) and forgotten. While its agent
+        is still held (a start under way, or an end still to come) the channel stays: a
+        session that started after this reading is judged by a later one."""
+        live = {
+            (s.placement, name)
+            for name, found in snapshots.items()
+            for s in found.values()
+            if s.placement and not s.dead
+        }
+        due: list[tuple[str, Target, pushserve.Channel]] = []
+        over: list[tuple[str, Target, pushserve.Channel]] = []
+        with self.lock:
+            for pid, rec in self.records.items():
+                if rec.push_channel is None:
+                    continue
+                read = self._channel(rec.push_channel)
+                target = self.targets.get(read[0]) if read is not None else None
+                if read is None or target is None or target.remote:
+                    rec.push_channel = None
+                    continue
+                held = (pid, target.name)
+                if target.name not in snapshots or held in self.push_ending:
+                    continue
+                worker = self.push_serving.get(pid)
+                if worker is not None and worker.is_alive():
+                    continue
+                settled = self.push_held.get(held)
+                if held in live and settled is not None:  # an agent settled for it: served
+                    due.append((pid, target, read[1]))
+                elif held not in live and held not in self.push_held:  # its agent is gone
+                    over.append((pid, target, read[1]))
+                # Else its start is under way, or its agent is still to be ended: a later tick.
+        for pid, target, channel in over:
+            self._close_channel(pid, target, channel)
+        for pid, target, channel in due:
+            worker = threading.Thread(
+                target=self._serve_push, args=(pid, target, channel), daemon=True,
+                name=f"maity-push-{pid}",
+            )  # fmt: skip
+            with self.lock:
+                self.push_serving[pid] = worker
+            worker.start()
+
+    def _serve_push(self, pid: str, target: Target, channel: pushserve.Channel) -> None:
+        """A worker's one look at the placement's push requests, as the agents' user
+        (`AsUser.push_requests`): the oldest one served, if any. Only fixed words and numbers
+        reach the log: a served request's exit code, never its branch."""
+        try:
+            done = target.as_user.push_requests("serve", channel)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self._push_say(pid, f"push requests not looked at: {_shown(exc)}")
+            return
+        skipped = done.get("skipped")
+        if skipped is not None:
+            why = _known(skipped, pushserve.SKIPPED, "unexpected")
+            self._push_say(pid, f"push requests not looked at: {why}")
+            return
+        self._push_say(pid, None)
+        code = done.get("served")
+        if isinstance(code, int) and not isinstance(code, bool) and 0 <= code <= 255:
+            self.note(pid, f"push request served on {target.name}: exit {code}")
+        elif done.get("malformed") is True:
+            self.note(pid, "a push request not of maity's form was answered with a refusal")
+        if done.get("unanswered") is True:
+            self.note(pid, "a push request's answer could not be written")
+
+    def _push_say(self, pid: str, line: str | None) -> None:
+        """`line` logged for the placement once per change; None: all is well again."""
+        with self.lock:
+            if line is None:
+                self.push_said.pop(pid, None)
+                return
+            if self.push_said.get(pid) == line:
+                return
+            self.push_said[pid] = line
+        self.note(pid, line)
+
+    def _close_channel(self, pid: str, target: Target, channel: pushserve.Channel) -> None:
+        """The channel of a placement whose session is gone emptied and forgotten: a request
+        still there is no one's to wait for, and the next session starts without the mark
+        until its start offers a key again. A failure is said; the next start clears again."""
+        try:
+            done = target.as_user.push_requests("clear", channel)
+            skipped = done.get("skipped")
+            if skipped is not None and skipped != "missing":
+                why = _known(skipped, pushserve.SKIPPED, "unexpected")
+                self.log(f"{pid}: push requests not cleared: {why}")
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log(f"{pid}: push requests not cleared: {_shown(exc)}")
+        with self.lock:
+            rec = self.records.get(pid)
+            if rec is not None:
+                rec.push_channel = None
+            self.push_said.pop(pid, None)
+
     def _grant(self, p: dict[str, Any]) -> config.RepositoryGrant:
         """The operator's grant for the placement's repository, an empty one where it names
         none."""
@@ -2821,6 +2955,7 @@ class Supervisor:
         rec.enter(now, "starting", retry_at=None, started_at=now, watch_since=now,
                   watch_joined=False, watch_acted_at=None, exit_before=None)  # fmt: skip
         rec.sandbox = view.sandbox
+        rec.push_channel = None  # served again only once this start offered a key (`_start`)
         if retrying:
             rec.restarts += 1
         task = threading.Thread(
@@ -3060,6 +3195,15 @@ class Supervisor:
                 target.backend.start(
                     name, place.path, launch.argv, launch.env, p["id"], p["generation"]
                 )
+                if began and harness.id == "codex":
+                    # Its push requests are served from the next tick on (`_serve_pushes`),
+                    # with the `.git` this start found (the launch's device and inode).
+                    channel = adapters.push_channel(
+                        context, int(launch.env[clonecheck.GIT_DEVICE_ENV]),
+                        int(launch.env[clonecheck.GIT_INODE_ENV]),
+                    )  # fmt: skip
+                    with self.lock:
+                        rec.push_channel = {"target": target.name, **dataclasses.asdict(channel)}
             except BaseException:
                 self._push_rollback(p["id"], target, began)
                 raise
