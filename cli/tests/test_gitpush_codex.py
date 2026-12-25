@@ -184,6 +184,7 @@ def test_without_the_runners_mark_codex_is_refused_as_before(
     [("v2\n", "has the form v2, which this maity does not know"),
      ("v1", "is not one it writes"), ("yes\n", "is not one it writes"),
      ("v1\nv1\n", "is not one it writes")],
+    ids=["later-form", "no-newline", "other-word", "two-lines"],
 )  # fmt: skip
 def test_a_mark_of_another_form_is_refused(
     codex: Path, mark: str, said: str, capsys: pytest.CaptureFixture[str]
@@ -199,6 +200,7 @@ def test_a_mark_of_another_form_is_refused(
      ["git", "push", "origin", f"{BRANCH}:main"], ["git", "push", f"+{BRANCH}"],
      ["git", "push", "refs/tags/v1"], ["git", "push", "no-such-branch"],
      ["git", "push", "--force-with-lease", "0" * 40], ["git", "push", "--tags"]],
+    ids=["other-remote", "url", "refspec", "forced", "tag", "no-such-branch", "lease", "tags"],
 )  # fmt: skip
 def test_the_local_checks_come_before_any_request(
     codex: Path, argv: list[str], capsys: pytest.CaptureFixture[str]
@@ -324,7 +326,11 @@ def test_a_slot_long_unread_is_removed_and_a_fresh_one_kept(
     assert slots(codex) == [gitpush.answer_name(fresh)]
 
 
-@pytest.mark.parametrize("data", [b"garbage\n", b"v1 0123456789abcdef 01\n", b"v1 x 0\n"])
+@pytest.mark.parametrize(
+    "data",
+    [b"garbage\n", b"v1 0123456789abcdef 01\n", b"v1 x 0\n"],
+    ids=["garbage", "leading-zero-code", "bad-id"],
+)
 def test_an_answer_not_of_its_form_is_refused(
     codex: Path,
     runner: Callable[..., dict[str, Any]],
@@ -351,6 +357,9 @@ def test_a_request_is_one_line_of_its_form() -> None:
      f"v1 {ID} refs/heads/x\n".encode(), f"v1 {ID} +x\n".encode(), f"v1 {ID} a:b\n".encode(),
      f"v1 {ID} HEAD\n".encode(), f"v1 {ID} -x\n".encode(), f"v1 {ID} \xff\n".encode("latin-1"),
      f"v1 {ID} a{chr(0x200B)}b\n".encode(), f"v1 {ID} {'b' * 1100}\n".encode()],
+    ids=["empty", "no-newline", "crlf", "two-lines", "later-form", "two-spaces", "upper-id",
+         "short-id", "space-in-branch", "full-ref", "forced", "refspec", "head", "dash",
+         "not-utf8", "format-char", "too-long"],
 )  # fmt: skip
 def test_a_request_of_any_other_shape_is_refused(data: bytes) -> None:
     with pytest.raises(gitpush.Refused, match="not one maity writes"):
@@ -376,6 +385,8 @@ def test_an_answer_keeps_its_code_and_the_end_of_a_long_output() -> None:
     [b"", f"v1 {ID} 0".encode(), f"v1 {ID} 256\n".encode(), f"v1 {ID} -1\n".encode(),
      f"v2 {ID} 0\n".encode(), f"v1 {ID} 0 x\n".encode(), f"v1 {ID}\n".encode(),
      b"v1 " + ID.encode() + b" 0\n" + b"x" * gitpush.ANSWER_MAX],
+    ids=["empty", "no-newline", "code-256", "code-negative", "later-form", "extra-field",
+         "no-code", "too-long"],
 )  # fmt: skip
 def test_an_answer_of_any_other_shape_is_refused(data: bytes) -> None:
     with pytest.raises(gitpush.Refused, match="not one it writes"):
