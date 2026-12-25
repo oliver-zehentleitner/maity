@@ -1842,7 +1842,10 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
     conn.execute(update(t.placement).where(t.placement.c.id == placement.id).values(**values))
     if activity_only:
         # It moves `reported` and writes no event, so a busy agent does not fill the
-        # history (§15.14, "Activity"); nothing else changed to act on.
+        # history (§15.14, "Activity"). Only the unsandboxed episode is reconciled: a
+        # placement that ran without its sandbox before the episode was kept (the upgrade
+        # leaves it null) opens it here, or a busy agent would never tell its owner (§15.7).
+        unsandboxed_reported(conn, row(conn, placement.id), fields)
         return row(conn, placement.id)
     events.emit(
         conn,

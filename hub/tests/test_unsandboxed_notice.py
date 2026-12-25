@@ -7,8 +7,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, update
 
+from maity_hub import tables as t
 from maity_hub.notifications import security_events
 from tests import flow
 from tests.conftest import ClientFactory
@@ -102,6 +103,28 @@ def test_a_missing_keep_the_why_skill_runs_with_the_sandbox(setup: Setup) -> Non
     ok(report(setup, body, 1, **OFF))
     ok(report(setup, body, 2, detail="keep_the_why_unavailable", since="2026-10-22T13:05:00Z"))
     assert statuses(setup) == ["withdrawn"]
+
+
+def test_an_upgraded_placement_opens_its_episode_on_an_activity_only_report(
+    setup: Setup,
+) -> None:
+    """A placement already running without its sandbox at the upgrade: its stored report is
+    unsandboxed, its episode columns null (the migration backfills nothing). A busy agent then
+    sends only activity-only reports, which write no event; the episode still opens."""
+    body = placed(setup)
+    ok(report(setup, body, 1, **OFF, last_activity_at="2026-10-22T13:01:00Z"))
+    assert len(notices(setup)) == 1
+    with setup.engine.begin() as conn:  # the row as the upgrade leaves it
+        conn.execute(
+            update(t.placement)
+            .where(t.placement.c.id == body["id"])
+            .values(unsandboxed_since=None, unsandboxed_request_id=None)
+        )
+    ok(report(setup, body, 2, **OFF, last_activity_at="2026-10-22T13:02:00Z"))
+    assert statuses(setup) == ["open", "open"]  # the second is the upgraded row's episode
+    assert len(records(setup)) == 2
+    ok(report(setup, body, 3, **OFF, last_activity_at="2026-10-22T13:03:00Z"))
+    assert len(notices(setup)) == 2  # open now: activity files nothing more
 
 
 def test_running_with_the_sandbox_files_nothing(setup: Setup) -> None:
