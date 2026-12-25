@@ -25,6 +25,8 @@ on:
       # locks: the helpers and every module that takes a row or advisory lock
       - "hub/src/maity_hub/account_deletion.py"
       - "hub/src/maity_hub/auth/device_codes.py"
+      - "hub/src/maity_hub/auth/oauth_flows.py"
+      - "hub/src/maity_hub/auth/oauth_signups.py"
       - "hub/src/maity_hub/auth/second_factor.py"
       - "hub/src/maity_hub/auth/second_factor_reset.py"
       - "hub/src/maity_hub/auth/sign_in_settings.py"
