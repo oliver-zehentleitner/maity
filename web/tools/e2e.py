@@ -3785,6 +3785,58 @@ def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
         run.base = first_base
 
 
+@ROUNDS.step(2900, "work", "artifacts")
+def provider_sign_in_round(run: Run, browser, work: Path, artifacts: Path) -> None:
+    """Sign in with GitHub on the login page (§2.11, tsk-y6y2m7hb3sgc), on a hub of its own with a
+    GitHub client set in its environment (a made-up one: `start` asks GitHub nothing) and GitLab off:
+    one button, and its click goes to github.com's authorization page that the real hub's `start`
+    names, with the hub's own callback. The browser never reaches github.com: the route below
+    answers that navigation in place. Every other hub of this run has no provider on, so its login
+    page shows no button."""
+    home = work / "provider-hub"
+    home.mkdir()
+    port = free_port()
+    first_base = run.base
+    run.base = f"http://127.0.0.1:{port}"
+    run.step(f"provider hub on {run.base}: the login page's Sign in with GitHub goes to GitHub's page")
+    extra = {
+        "MAITY_SIGN_IN_GITHUB": "1",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID": "e2e-sign-in-client",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET": "e2e-sign-in-secret",
+    }
+    hub = start_hub(home, artifacts, port, extra, "hub-provider.log")
+    context = None
+    try:
+        context, page = new_page(run, browser)
+        reached: list[str] = []
+
+        def github(route) -> None:
+            reached.append(route.request.url)
+            route.fulfill(
+                status=200, content_type="text/html", body="<!doctype html><title>GitHub</title>"
+            )
+
+        page.route("https://github.com/**", github)
+        page.goto(run.base + "/login?next=%2Fall")
+        providers = page.locator(".sign-in-providers")
+        expect(providers.get_by_role("button", name="Sign in with GitHub", exact=True)).to_be_visible()
+        expect(providers.get_by_role("button")).to_have_count(1)
+        run.a11y(page, "the login page with a sign-in provider")
+        providers.get_by_role("button", name="Sign in with GitHub", exact=True).click()
+        page.wait_for_url(re.compile(r"^https://github\.com/login/oauth/authorize\?"))
+        assert len(reached) == 1, reached
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(reached[0]).query)
+        assert query["client_id"] == ["e2e-sign-in-client"], query
+        assert query["redirect_uri"] == [run.base + "/api/v1/auth/oauth/github/callback"], query
+        assert query["code_challenge_method"] == ["S256"] and query["state"][0], query
+        no_problems(run, "provider sign-in")
+    finally:
+        if context is not None:
+            context.close()
+        stop_hub(hub)
+        run.base = first_base
+
+
 # Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,
 # so where a line breaks does not depend on which monospace font the machine has. #mixed puts a 12 px
 # word and 16 px words on its first line: their text rects start at different tops, one line all the same
