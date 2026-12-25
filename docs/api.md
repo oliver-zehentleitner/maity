@@ -5207,7 +5207,10 @@ other text from it is never shown, logged or stored.
   no query from the provider, so `code` and `state` leave the address bar
   at once.
 - A callback that consumed a flow clears `maity_oauth` (`Max-Age=0`) in
-  its answer, whatever follows. A callback that failed a check before
+  its answer, whatever follows. Both `start` responses and a callback
+  that consumed a flow also expire a `maity_oauth` a browser still holds
+  on the earlier path `/api/v1/auth/oauth` (`Max-Age=0` on that path).
+  A callback that failed a check before
   consuming one leaves the cookie as it is, as it leaves the flow: a
   navigation another site forces with a made-up `state` carries the
   `Lax` cookie, and clearing it would end the human's live flow. The

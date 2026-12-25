@@ -89,6 +89,15 @@ def start_link(provider: str, request: Request, caller: AnyCaller) -> JSONRespon
         httponly=True,
         samesite="lax",
     )
+    # A browser from before the path was widened may still hold the cookie on
+    # the old path, which the broad-path cookie above neither replaces nor clears.
+    response.delete_cookie(
+        oauth_flows.COOKIE,
+        path=oauth_flows.LEGACY_COOKIE_PATH,
+        secure=origin.tls,
+        httponly=True,
+        samesite="lax",
+    )
     return response
 
 

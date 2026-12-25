@@ -29,6 +29,10 @@ COOKIE = "maity_oauth"
 # Covers both /api/v1/auth/oauth/* and /api/v1/me/identities/*/start so every start
 # receives the browser's previous flow cookie and retires it across both flow types (§2.11.2).
 COOKIE_PATH = "/api/v1"
+# The path `maity_oauth` had before it was widened to `/api/v1`. A browser that started a
+# flow before the upgrade still holds its cookie there, and `/api/v1/me/identities/*/start`
+# never receives it, so every start and every consumed callback expires that path too.
+LEGACY_COOKIE_PATH = "/api/v1/auth/oauth"
 LIFETIME = timedelta(minutes=10)
 SIGN_IN = "sign_in"
 LINK = "link"

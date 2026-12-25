@@ -1827,7 +1827,16 @@ browser" is the primary key: a new `start` deletes the row the presented cookie 
 inserts its own. `COOKIE_PATH` is `/api/v1` (widened from `/api/v1/auth/oauth` in #2854) so
 browsers send `maity_oauth` to both `POST /api/v1/auth/oauth/{provider}/start` and
 `POST /api/v1/me/identities/{provider}/start`, retiring the previous flow across both flow
-types. The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
+types. Since the round-2 review of #2854 (2026-12-25), both start responses and every callback that
+consumed a flow also send `maity_oauth` with `Max-Age=0` on the old path `/api/v1/auth/oauth`
+(`LEGACY_COOKIE_PATH`). A browser that started a flow before the upgrade still holds its cookie
+there for up to 10 minutes. `POST /api/v1/me/identities/{provider}/start` never receives that
+cookie, so it cannot retire the old flow by the presented cookie, and setting or clearing the
+cookie on `/api/v1` leaves a cookie on the narrower path untouched, so without this the old
+sign-in stayed usable until it expired. A callback that consumed nothing clears neither path, as
+it leaves the flow. The old cookie goes away on its own within 10 minutes, so the expiry is only
+needed while browsers from before the upgrade can still hold it; it is harmless afterwards.
+The callback's checks are one `UPDATE … SET used_at` whose `WHERE` holds the
 cookie's hash, the `state`'s hash, the provider, the purpose, `used_at IS NULL` and
 `expires_at > now`, in a transaction of its own committed before any other query parameter is
 read and before the provider is asked; a row count of 1 is the only way past. The callback
@@ -1953,7 +1962,10 @@ transaction records `(id, human_id, unlinked_at)` in `sign_in_identity_unlinked`
 writing `identity_unlinked`. A repeated `DELETE` of a human's own unlinked id finds it in
 `sign_in_identity_unlinked` and answers `204` with no second record or mail; any unknown or
 foreign id (live or unlinked) answers `404 not_found`. The table is deleted with the account
-and omitted from the export as hub bookkeeping. On the sign-in callback (`routes/oauth.py`
+and omitted from the export as hub bookkeeping. Its migration declares `id` and `human_id` as
+`String(40)`, the length of
+every hub-generated id (`tables.ID`); it first said 32, which SQLite and PostgreSQL do not
+report but MariaDB does, so `test_schema` failed there (CI, 2026-12-25). On the sign-in callback (`routes/oauth.py`
 `_session_for`), the `UPDATE` that refreshes `sign_in_identity` likewise checks
 `rowcount == 1` before ending any presented session or issuing a new one.
 

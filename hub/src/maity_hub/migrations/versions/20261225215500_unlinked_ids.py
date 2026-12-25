@@ -23,7 +23,7 @@ down_revision: str | None = "20261223120000_note_confirm"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-ID = 32
+ID = 40
 TIMESTAMP = sa.DateTime(timezone=True)
 
 

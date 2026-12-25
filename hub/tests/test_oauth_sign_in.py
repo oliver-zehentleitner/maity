@@ -443,7 +443,11 @@ def test_start_stores_the_flow_hashed_and_sets_the_lax_cookie(
     cookie = browser.cookies.get("maity_oauth")
     assert cookie and row.cookie_hash != cookie
     again = browser.post("/api/v1/auth/oauth/github/start", json={})
-    [header] = [c for c in again.headers.get_list("set-cookie") if c.startswith("maity_oauth=")]
+    [header] = [
+        c
+        for c in again.headers.get_list("set-cookie")
+        if c.startswith("maity_oauth=") and "Max-Age=0" not in c
+    ]
     for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/v1", "Max-Age=600"):
         assert part in header, header
     # One flow per browser: the second start replaced the first.

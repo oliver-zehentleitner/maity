@@ -25,11 +25,12 @@ from maity_hub import (
     write_guard,
 )
 from maity_hub import tables as t
-from maity_hub.auth import oauth_flows, passwords, sessions
+from maity_hub.auth import oauth_flows, passwords, sessions, sign_in_settings
 from maity_hub.auth import oauth_providers as providers
 from maity_hub.notifications import mailer
 from tests import factory
 from tests.conftest import ClientFactory
+from tests.list_rows import flat_rows, same_for_3_and_30
 from tests.test_oauth_sign_in import (
     CODE,
     NAVIGATE,
@@ -76,7 +77,9 @@ def _login_human(client: Any, engine: Engine, handle: str = "ada") -> str:
     return human_id
 
 
-def _start_and_link_github(client: Any, gh: GitHub, *, headers: dict[str, str] | None = None):
+def _start_and_link_github(
+    client: Any, gh: GitHub, *, headers: dict[str, str] | None = None
+) -> tuple[Any, Any, str]:
     started = client.post(
         "/api/v1/me/identities/github/start",
         headers={**_csrf(client), **(headers or {})},
@@ -92,6 +95,41 @@ def _start_and_link_github(client: Any, gh: GitHub, *, headers: dict[str, str] |
         follow_redirects=False,
     )
     return started, cb, state
+
+
+@flat_rows("/me/identities")
+def test_the_identities_cost_the_same_for_3_and_for_30(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A human holds at most one identity per provider, so the rows beyond the two providers
+    are written directly, with provider names the routes never create."""
+    client = make_client(**HUB_ON)
+    human_id = _login_human(client, migrated, "ada")
+    # The labels know the extra provider names for this test only.
+    monkeypatch.setattr(
+        sign_in_settings,
+        "LABELS",
+        {**sign_in_settings.LABELS, **{f"p{n}": f"P{n}" for n in range(30)}},
+    )
+    count = iter(range(1000))
+
+    def grow(n: int) -> None:
+        now = clock.now()
+        with migrated.begin() as conn:
+            for _ in range(n):
+                i = next(count)
+                conn.execute(
+                    insert(t.sign_in_identity).values(
+                        id=ids.new_id("sign_in_identity"),
+                        human_id=human_id,
+                        provider=f"p{i}",
+                        provider_user_id=str(i),
+                        login=f"login-{i}",
+                        linked_at=now,
+                    )
+                )
+
+    same_for_3_and_30(migrated, "/me/identities", lambda: client.get("/api/v1/me/identities"), grow)
 
 
 def test_list_link_unlink_and_idempotency(
@@ -612,7 +650,11 @@ def test_security_notifications_immediate_mail_and_account_deletion(
                 t.sign_in_identity_unlinked.c.human_id == human_id
             )
         ).all()
-        account_deletion._end_access(conn, client.app.state.settings, human_id)
+        account_deletion._end_access(
+            conn,
+            client.app.state.settings,  # type: ignore[attr-defined]
+            human_id,
+        )
         assert (
             conn.execute(
                 select(t.sign_in_identity_unlinked).where(
@@ -671,7 +713,11 @@ def test_flow_cookie_path_and_replacement_across_both_flow_types(
     # 1. link -> link: cookie carries Path=/api/v1 and second link start retires the first.
     first = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
     assert first.status_code == 200, first.text
-    [header] = [c for c in first.headers.get_list("set-cookie") if c.startswith("maity_oauth=")]
+    [header] = [
+        c
+        for c in first.headers.get_list("set-cookie")
+        if c.startswith("maity_oauth=") and "Max-Age=0" not in c
+    ]
     for part in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api/v1", "Max-Age=600"):
         assert part in header, header
     first_state = parse_qs(urlsplit(first.json()["authorize_url"]).query)["state"][0]
@@ -713,6 +759,114 @@ def test_flow_cookie_path_and_replacement_across_both_flow_types(
         follow_redirects=False,
     )
     assert cb.status_code == 303
+
+
+LEGACY_PATH = "/api/v1/auth/oauth"
+
+
+def _oauth_cookies(client: Any) -> dict[str, str]:
+    """The browser's `maity_oauth` cookies by path."""
+    return {c.path: c.value for c in client.cookies.jar if c.name == oauth_flows.COOKIE}
+
+
+def _flow_cookie_headers(answer: Any) -> list[str]:
+    return [c for c in answer.headers.get_list("set-cookie") if c.startswith("maity_oauth=")]
+
+
+def _is_expiry_on(header: str, path: str) -> bool:
+    return "Max-Age=0" in header and f"Path={path}" in header.split("; ")
+
+
+def _upgraded_browser_with_old_sign_in(client: Any) -> tuple[str, str]:
+    """A sign-in flow whose cookie the browser holds on the old narrow path, as a browser
+    that started it before the path was widened to `/api/v1`. Returns (cookie, state)."""
+    started = client.post("/api/v1/auth/oauth/github/start", json={})
+    assert started.status_code == 200, started.text
+    state = parse_qs(urlsplit(started.json()["authorize_url"]).query)["state"][0]
+    value = _oauth_cookies(client)[oauth_flows.COOKIE_PATH]
+    client.cookies.delete(oauth_flows.COOKIE, path=oauth_flows.COOKIE_PATH)
+    client.cookies.set(oauth_flows.COOKIE, value, domain="hub.example", path=LEGACY_PATH)
+    assert _oauth_cookies(client) == {LEGACY_PATH: value}
+    return value, state
+
+
+def test_browser_with_old_path_cookie_loses_it_on_link_start_and_completion(
+    make_client: ClientFactory, migrated: Engine, github: GitHub
+) -> None:
+    """A browser upgrading with a sign-in in flight keeps `maity_oauth` on
+    `/api/v1/auth/oauth`. Link start never receives that cookie, so its answer expires the
+    old path; completing the new flow expires it too, and the old sign-in is unusable."""
+    client = make_client(**HUB_ON)
+    old_cookie, old_state = _upgraded_browser_with_old_sign_in(client)
+    _login_human(client, migrated, "ada")
+
+    link = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
+    assert link.status_code == 200, link.text
+    headers = _flow_cookie_headers(link)
+    assert any("Max-Age=600" in h and "Path=/api/v1" in h.split("; ") for h in headers), headers
+    assert any(_is_expiry_on(h, LEGACY_PATH) for h in headers), headers
+    cookies = _oauth_cookies(client)
+    assert LEGACY_PATH not in cookies, cookies
+    assert oauth_flows.COOKIE_PATH in cookies and cookies[oauth_flows.COOKIE_PATH] != old_cookie
+
+    # Put the old-path cookie back, as if the link had been started before this expiry
+    # existed: completing the link flow still expires it.
+    client.cookies.set(oauth_flows.COOKIE, old_cookie, domain="hub.example", path=LEGACY_PATH)
+    qs = parse_qs(urlsplit(link.json()["authorize_url"]).query)
+    github.challenge = qs["code_challenge"][0]
+    cb = client.get(
+        f"/api/v1/auth/oauth/github/callback?code={CODE}&state={qs['state'][0]}",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert cb.status_code == 303, cb.text
+    headers = _flow_cookie_headers(cb)
+    assert any(_is_expiry_on(h, oauth_flows.COOKIE_PATH) for h in headers), headers
+    assert any(_is_expiry_on(h, LEGACY_PATH) for h in headers), headers
+    assert LEGACY_PATH not in _oauth_cookies(client)
+
+    # The browser no longer holds the old sign-in's cookie, so it cannot complete it.
+    old = client.get(
+        f"/api/v1/auth/oauth/github/callback?code={CODE}&state={old_state}",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert old.status_code == 404
+
+
+def test_browser_with_old_path_cookie_loses_it_on_sign_in_start(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A new sign-in start expires a `maity_oauth` left on `/api/v1/auth/oauth`."""
+    client = make_client(**HUB_ON)
+    old_cookie, _ = _upgraded_browser_with_old_sign_in(client)
+    again = client.post("/api/v1/auth/oauth/gitlab/start", json={})
+    assert again.status_code == 200, again.text
+    headers = _flow_cookie_headers(again)
+    assert any(_is_expiry_on(h, LEGACY_PATH) for h in headers), headers
+    cookies = _oauth_cookies(client)
+    assert LEGACY_PATH not in cookies, cookies
+    assert cookies.get(oauth_flows.COOKIE_PATH) not in (None, old_cookie)
+    with migrated.begin() as conn:
+        rows = conn.execute(select(t.oauth_flow)).all()
+    assert [(r.purpose, r.provider) for r in rows] == [("sign_in", "gitlab")]
+
+
+def test_callback_that_consumed_nothing_keeps_the_old_path_cookie(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A callback that fails before consuming leaves the old-path cookie as it leaves the
+    flow (§2.11.2)."""
+    client = make_client(**HUB_ON)
+    old_cookie, _ = _upgraded_browser_with_old_sign_in(client)
+    dead = client.get(
+        "/api/v1/auth/oauth/github/callback?code=x&state=made-up",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert dead.status_code == 404
+    assert _flow_cookie_headers(dead) == []
+    assert _oauth_cookies(client) == {LEGACY_PATH: old_cookie}
 
 
 def test_link_callback_refuses_session_revoked_during_provider_exchange(

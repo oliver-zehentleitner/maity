@@ -124,6 +124,15 @@ def start(provider: str, body: Start, request: Request) -> JSONResponse:
         httponly=True,
         samesite="lax",  # the provider's redirect back is a cross-site navigation (§2.11.2)
     )
+    # A browser from before the path was widened may still hold the cookie on
+    # the old path, which the broad-path cookie above neither replaces nor clears.
+    response.delete_cookie(
+        oauth_flows.COOKIE,
+        path=oauth_flows.LEGACY_COOKIE_PATH,
+        secure=origin.tls,
+        httponly=True,
+        samesite="lax",
+    )
     return response
 
 
@@ -190,6 +199,15 @@ def _callback(provider: str, request: Request) -> Response:
     response.delete_cookie(
         oauth_flows.COOKIE,
         path=oauth_flows.COOKIE_PATH,
+        secure=origin.tls,
+        httponly=True,
+        samesite="lax",
+    )
+    # A browser from before the path was widened may still hold the cookie on
+    # the old path, which the broad-path cookie above neither replaces nor clears.
+    response.delete_cookie(
+        oauth_flows.COOKIE,
+        path=oauth_flows.LEGACY_COOKIE_PATH,
         secure=origin.tls,
         httponly=True,
         samesite="lax",
