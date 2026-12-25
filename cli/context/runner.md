@@ -9369,6 +9369,137 @@ placeholders missed, and the hub cannot tell such a value from text.
 - A `pickup_refused` finding with `pickup_code: null` for a refusal without
   a code: the contract says `null` means no refusal.
 
+## The watch reports a diagnostic once per quiet spell, the session's own text included
+
+**Id:** d9bf8a57-bc98-4204-82bd-7e194b141820
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d, 4b04ca6f3 and f1e5669c6; docs/api.md §15.7 ("The diagnostic")
+**See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
+**Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
+
+Two interactive Codex reviewer placements went silent again and again,
+and each time a person restarted them on a fresh session. Their reported
+state held no finding and no restart, and nobody but the operator can
+read the runner's host, where the process tree and the screen are. So
+the first finding of a `not_listening` quiet spell now ends its `log`
+with a diagnostic: the watch's counts, the session's activity, the
+session's process tree and the last 40 lines of its screen, scrubbed and
+capped. Where the hub says not listening past the grace while a process
+other than `maity wait` runs below the harness, the watch counts that as
+work and acts on nothing until `tool_call_max_minutes` (120 minutes): no
+finding, no nudge, and the own check is reset by the same process. That
+is the shape the evidence pointed to, so that case files a finding of its
+own for the diagnostic, with cause `unknown` and no reaction.
+
+**Reason:** the evidence must reach the hub, where the lead and the
+owner can read it, without anyone logging into the runner's host. It
+goes into `finding.log` so the hub, its checks and its readers stay as
+they are: the lines are bounded and scrubbed like the runner's own, and
+only the runner's owner, the agent's owner and the project's owners and
+admins read them. Once per quiet spell (the record keeps the spell's
+`not_listening_since` as `diag_episode`, in actual.json, cleared with a
+new generation) keeps a quiet session from sending its screen every
+minute. The placements the runner reads carry no role, so the runner
+cannot tell a reviewer from a coder: it is on for every placement by
+default, as it only reports, and `[limits.watch] diagnose_agents` limits
+it to named agents (`diagnose = false` turns it off).
+
+This narrows the owner's decision of 2026-11-20 that a finding carries
+no text of the session (docs/api.md §15.7, "Which lines" and "Only text
+the runner wrote"). The diagnostic is the one exception, on the lead's
+ruling for this card, and the owner confirmed it through decision
+request req-q97vg25agedr: keep the session text, scrubbed and bounded.
+
+The grade is inferred because the entry's parts stand differently:
+confirmed is the owner's decision in req-q97vg25agedr to allow the
+bounded, scrubbed session text, with its residual risk accepted; inferred
+is the design reasoning the runner's side derived, such as that matching
+an assignment anywhere on a pane line would empty many ordinary output
+lines, and the other judgements of what tells about a silent session.
+
+Every check runs on whole text before any cut. The first version cut
+each argument word at 60 characters before the scrub saw it, so a URL's
+userinfo whose `@` fell past the cut, or a key left shorter than its
+length gate, went out in part; it also read the pane without joining
+the lines tmux wraps at a detached session's 80 columns, so a credential
+split across two lines passed both the scrub and the hub's guard on
+each half. Now each whole argument word is checked (one in the hub's
+credential format is withheld whole), the kept words are scrubbed
+together and only then cut, and the pane is read with `capture-pane -J`,
+each joined line checked and scrubbed before its cut at 200 characters.
+A joined line can be very long, and the scrub reads at most 4096
+characters of a line; such a line is withheld whole
+(`<line withheld: too long>`). The second version checked only its first
+4096 characters, so a credential further on did not withhold the line,
+and a quoted assignment whose closing quote fell past that head was no
+longer read as an assignment and showed the start of its value
+(maity-review-codex-001's second review of #2847, P2).
+
+**Residual risk, accepted by the owner (req-q97vg25agedr):** a secret
+with no form the runner can recognize still goes out: a random password
+as a plain positional argument within the words shown, a value printed
+alone on a pane line, a secret inside a box a program drew and broke at
+its own width (`-J` joins only tmux's own wraps), an assignment on a
+pane line further on than the rules below look (`cmd DB_PASS=…`), a
+token format the scrub does not know. The rules below also over-mask a
+little: a pane line that only names a secret flag (`see --token docs`)
+loses the rest of the line. Where it was cheap the runner narrows it: two
+argument words instead of four, an assignment `NAME=value` keeps its
+name only, and the value of a flag named for a secret and of
+`-u`/`--user user:pass` is scrubbed. Where such a value begins, nothing
+after it shows: in a command line, which `ps` prints without its quotes,
+every later word is withheld (maity-review-codex-001's second review of
+#2847, P1); on a pane line the rest of the line from the value's start
+is withheld (`DB_PASS=<withheld>`, `mysql --password <secret>`), an
+assignment counting at the line's start, after a prompt and after a
+leading `export`, `env`, `sudo` or `sudo -E` (maity-review-codex-001's
+third review of #2847, of f1e5669c6). That also covers an assignment a
+command follows (`DB_PASS="…" psql -h host`), which the second version
+left to this residual. An assignment anywhere on the line is not
+matched: `name=value` is ordinary output wording, and withholding from
+every one of them would empty many lines of what tells about a silent
+session.
+
+**Rejected alternatives:**
+- Option B, the runner's own facts only (process names, pids and run
+  times; no argument and no pane line): no session text at all, so
+  nothing to scrub and no residual risk. Rejected by the owner
+  (req-q97vg25agedr), who kept the session text for what it tells about
+  a silent session; it is kept on the branch
+  `claude003/runner-silence-diagnostic-option-b`.
+- Four argument words per process, the first version: a positional
+  value two words further on is just where an opaque password sits, and
+  the watch's own line already says where a `maity wait` runs.
+- A new `finding.diagnostic` field: a hub change, a new check and a
+  reader rule of its own, where `log` already has the bounds, the
+  scrub's place and the three readers.
+- A new cause code for the "working while not listening" case: a closed
+  list change on the hub, which an older hub refuses; `unknown` is the
+  contract's cause for what none of the others names.
+- A diagnostic at every look: a screen sent every minute while the
+  session stays quiet.
+- The whole command line of each process, or the environment: tokens
+  and paths sit there; the program's base name and two words, each
+  scrubbed and then cut, are enough to tell a test run or a proxy apart.
+- Gating on the role: the runner's read has none, and adding it is a
+  contract change the lead held back for this report-only step.
+- Checking an over-long pane line's first 4096 characters and showing
+  its cut: what lies past that head is never checked, so the promise
+  that a credential anywhere withholds the line would not hold.
+- Reading a pane line's secret value as a shell reads one word, to find
+  where it ends and keep what follows (the third version, f1e5669c6):
+  a backslash-escaped space or quote, `$'…'` and the other quoting forms
+  leave that end ambiguous, and a value read as ending too early shows
+  its tail (maity-review-codex-001's third review of #2847, P1). Each
+  form patched one at a time would leave the next; the words after the
+  value are rarely what tells about a silent session.
+- The same rest-of-line rule in the scrub itself, for every
+  `finding.log` line: the runner's own lines hold no shell text, and an
+  assignment rule there would cut ordinary `name=value` wording; the
+  scrub keeps its per-word value rule as a second layer.
+
 ## The first pane signature is Codex 0.172.0's sign-in screen, read as `login_prompt`; `question_prompt` ships with none
 
 **Id:** 0fcbbb1c-38d6-4312-a722-d6cef1d653d1

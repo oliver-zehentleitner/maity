@@ -405,6 +405,9 @@ class Record:
     # When the watch last acted on this run's session (a nudge, a TERM): the next decision
     # waits for facts read after it (ops' live check on 067c7e0e).
     watch_acted_at: float | None = None
+    # The quiet spell (`not_listening_since`) the watch last sent a diagnostic for: one per
+    # spell, whatever the watch then does about it (`_react`, cli/context/runner.md).
+    diag_episode: float | None = None
     # The finding the next report carries (§15.7), how many were filed (in the report's key,
     # so a finding alone makes a report), and whether the hub takes one (`session` carried).
     finding: dict[str, Any] | None = None
@@ -459,6 +462,7 @@ class Record:
         # The watch counts over again, and nothing it found is the new generation's.
         self.watch_restarts, self.watch_end, self.watch_verdict = [], None, None
         self.watch_looked_at = self.watch_episode = self.watch_acted_at = None
+        self.diag_episode = None
         self.watch_seen, self.finding = None, None
         self.exit_before = None
 
@@ -1028,9 +1032,72 @@ class Supervisor:
         return f"{head}, {CAUSE_WORDS.get(verdict['cause'], 'no known cause')}"
 
     def _finding(self, pid: str, verdict: dict[str, Any]) -> dict[str, Any]:
-        """The finding for a verdict, with the placement's notes up to now as its `log`."""
-        log = watch.log_entries(pid, self.notes.entries(pid), self.hub_offset)
+        """The finding for a verdict, with the placement's notes up to now as its `log`, and
+        after them the diagnostic the verdict carries, taken from it, so only the first finding
+        made from that verdict carries it (`_react`)."""
+        diag = verdict.pop("diag", None) or []
+        log = watch.log_entries(pid, [*self.notes.entries(pid), *diag], self.hub_offset)
         return watch.finding(verdict["cause"], verdict["seen_at"], verdict["signals"], log)
+
+    def _diagnoses(self, p: dict[str, Any]) -> bool:
+        """Whether the watch sends a diagnostic for this placement (`[limits.watch] diagnose`,
+        `diagnose_agents`): the runner cannot tell a reviewer, since the placement it reads
+        carries no role, so the operator names the agents, and none named means all."""
+        settings = self.cfg.limits.watch
+        if not settings.diagnose:
+            return False
+        handle = (p.get("agent") or {}).get("handle")
+        return not settings.diagnose_agents or handle in settings.diagnose_agents
+
+    def _diagnostic(
+        self, p: dict[str, Any], rec: Record, session: Session, backend: Tmux, now: float,
+        verdict: dict[str, Any], headline: str,
+    ) -> list[tuple[float, str]]:  # fmt: skip
+        """The diagnostic for a finding (`watch.diagnostic`): what the runner sees of the
+        session when the hub says it is not listening, so the hub holds the evidence nobody can
+        read on the runner's host. Read now, in the tick; anything it cannot read is said so,
+        and nothing here ever stops the watch."""
+        settings = self.cfg.limits.watch
+        window = settings.retry_window_minutes
+        recent = [at for at in rec.watch_restarts if now - at < window * 60.0]
+        cap = self.cfg.limits.restart.crash_cap
+        quiet = verdict.get("quiet_for")
+        watch_state = (
+            f"{len(recent)} of {settings.auto_restarts} restart(s) used within {window} min, "
+            f"{len(rec.hung_exits)} of {cap} idle end(s) in a row, {rec.restarts} restart(s) "
+            f"this generation, below {verdict.get('signals', {}).get('below', 'unknown')}, "
+            + ("quiet for an unknown time" if quiet is None else f"quiet for {quiet / 60:.0f} min")
+        )
+        if p.get("mode") == "interactive":
+            activity = (
+                "interactive, no activity file; own check: "
+                + (f"pane unchanged for {(now - rec.quiet_since) / 60:.0f} min"
+                   if rec.quiet_since is not None else "no quiet spell counted")
+                + (f", nudged {(now - rec.nudged_at) / 60:.0f} min ago"
+                   if rec.nudged_at is not None else ", not nudged")
+                + f", {rec.nudges} nudge(s) answered"
+            )  # fmt: skip
+        else:
+            at = rec.activity_at
+            activity = f"run {rec.run or 'unknown'}, last activity " + (
+                "unknown" if at is None else f"{(now - at) / 60:.0f} min ago"
+            )
+        tree: list[str] | None
+        pane: list[str] | None
+        try:
+            tree = backend.process_tree(
+                session, watch.DIAG_TREE_LINES, watch.DIAG_TREE_WORDS, watch.DIAG_WORD_WIDTH
+            )
+        except Exception:  # noqa: BLE001 - a diagnostic never stops the watch
+            tree = None
+        try:
+            pane = backend.pane_tail(session.name, watch.DIAG_PANE_LINES)
+        except Exception:  # noqa: BLE001 - a diagnostic never stops the watch
+            pane = None
+        return watch.diagnostic(
+            p["id"], now, headline=headline, watch_state=watch_state, activity=activity,
+            tree=tree, pane=pane,
+        )  # fmt: skip
 
     @staticmethod
     def _found(rec: Record, finding: dict[str, Any]) -> None:
@@ -1153,9 +1220,30 @@ class Supervisor:
         backend = target.backend
         assert backend is not None  # noqa: S101 - a target in the snapshot is connected
         pid, cause, trigger_ = p["id"], verdict["cause"], verdict["trigger"]
+        alive = not session.dead
+        if (
+            rec.state == "running" and alive and trigger_ == watch.NOT_LISTENING
+            and rec.diag_episode != verdict["episode"] and self._diagnoses(p)
+            and not (cause == "not_waiting" and rec.watch_episode == verdict["episode"])
+        ):  # fmt: skip
+            # Once per quiet spell, on the first finding of it: what the runner sees, for the
+            # hub, since nobody reads the runner's host (cli/context/runner.md).
+            rec.diag_episode = verdict["episode"]
+            if cause is None:
+                # The hub says not listening past the grace, yet a process other than `maity
+                # wait` runs below the harness: the watch counts that as work and acts on
+                # nothing until `tool_call_max_minutes`. Reported now, with nothing ended, as
+                # `unknown`, the contract's cause for what none of the others names.
+                said = "a process runs below the harness: diagnostic only, nothing ended"
+                shown = {**verdict, "cause": "unknown"}
+                line = f"{self._watch_words(shown).rsplit(', ', 1)[0]}, {said}"
+                shown["diag"] = self._diagnostic(p, rec, session, backend, now, verdict, line)
+                self._file(pid, rec, shown, line)
+                return False  # the watch holds nothing: the own check goes on as before
+            words = self._watch_words(verdict)
+            verdict["diag"] = self._diagnostic(p, rec, session, backend, now, verdict, words)
         if cause is None or rec.state != "running":
             return False  # work below the harness: looked at again at the next pass
-        alive = not session.dead
         what = self._watch_words(verdict)
         if cause == "not_waiting":
             if rec.watch_episode == verdict["episode"]:

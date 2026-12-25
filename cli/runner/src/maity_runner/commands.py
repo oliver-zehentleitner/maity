@@ -219,6 +219,8 @@ DEFAULTS = (
     ("limits.watch.join_within_minutes", "10 (1-120; how long after a start the agent may join)"),
     ("limits.watch.auto_restarts", "1 (0-3; the watch's restarts within the window)"),
     ("limits.watch.retry_window_minutes", "120 (10-1440; the window those restarts count in)"),
+    ("limits.watch.diagnose", "true (a quiet spell's first finding carries the diagnostic)"),
+    ("limits.watch.diagnose_agents", "[] (every agent; else only the agents' handles named)"),
     ("backend.kind", "local"),
     ("backend.local.workspaces", config.DEFAULT_WORKSPACES),
     ("backend.local.tmux_socket", "<state_dir>/tmux.sock; agent_user: ~<user>/.maity-runner/"),
