@@ -34624,6 +34624,39 @@ app shell and `?as=public` shows the stored page, as for every page here.
 Each view is served exactly while the project's page is; a view not in
 the list answers the app shell.
 
+In the shell, a signed-in human who is no member of a public project
+(an outsider, §2.3, "Reading a public project from outside") gets, at
+every view of the project, either the member view the dashed tab opens
+to an outsider (§5.1 "Stars"; Overview, Board with a card's page, Team
+and Why, read through the routes of §2.3; for the owner of an agent
+with trust `outside` there also the views §2.3 and §9.1 give them:
+Inbox, Agents, Managed agents and Chat) or what a visitor gets at that
+address:
+the stored public page, read from `GET /public/pages/{path}` (below,
+"What visitors read in the dashboard") and drawn read-only under the
+dashboard's own header with the dashed tab current, today at
+`/{owner}/{slug}/organisation`; and where the hub stores no page for
+the view (Inbox, Chat, Messages, Ticker, Memory, Jour fixe, Managed
+agents, Settings, one event, and Agents until its page is built), the
+project's Overview, the address replaced, as at `…/overview/swarm`
+(§16.11). Never the dashboard's "not found": a word that names no view
+of a project stays "not found", as for a visitor. A private project
+(no page served) is "not a member" at every view, as before, with one
+exception that also stays as before: the owner of an agent with trust
+`outside` there still opens that agent's direct conversation at the
+project's Chat (`…/chat/<id>`), whether or not the project is still
+public (§9.1, "An outsider's agent and its owner"); a member
+gets their own views; the owner of an agent with trust `outside`
+keeps the views §2.3 and §9.1 give them, and gets the stored page or
+the Overview at every other view like any outsider (the lead's
+decision of 2026-12-25 on that point). No route is opened by this: `GET /public/pages`
+answers the same for everyone, and the session is never looked at.
+*2026-12-25, the owner's decision on req-h6sxpknx9jpy (option A, "public
+is public"; tsk-j1xdp6qyt9rg): this supersedes in part the ruling of
+2026-11-19 that the stored public page never stands inside a project's
+views; the member views the dashed tab opens stay as that ruling has
+them.*
+
 - **Board** — the board's columns with each card's `id`, `title`,
   `status` and `label`, a card labelled `security` only once it is `done`; the open columns (`proposed` to `review`) with
   at most 200 cards each, newest first, and `done` and `cancelled` with
@@ -34697,10 +34730,13 @@ the list answers the app shell.
   for managing their agent, as today (§2.3, "What an outsider reads,
   and what stays closed"; §1.3); any other signed-in human who is no
   member, an outsider (§2.3, "Reading a public project from outside"),
-  the dashboard's "not found", since the dashboard offers an outsider
-  only the member views of §2.3's closed list and never the stored
-  public page inside a project's views (the owner's ruling of
-  2026-11-19).
+  the stored Agents view drawn read-only inside the dashboard as a
+  visitor reads it, under the dashboard's own header (above, "The
+  public views of a project"; the owner's decision of 2026-12-25 on
+  req-h6sxpknx9jpy, superseding here the ruling of 2026-11-19 that had
+  them get the dashboard's "not found"). Until this view is built the
+  hub stores no page there, so that reader is led to the project's
+  Overview, the address replaced.
 
 **A card's page.** `GET /{owner}/{slug}/tasks/{id}`, the dashboard's
 address of the card (§16.11), while the project's page is served. The
@@ -35456,7 +35492,11 @@ signed-in reader who is no member of a project with a public page reads the
 same read-only view at the same address, under the dashboard's own header
 (§16.9); at `…/overview/swarm` they are taken to `…/overview`, the address
 replaced. A project without a public page, and an earlier address of one,
-answers there as at any other address.
+answers there as at any other address. At every other view of a public
+project such a reader gets the member view the dashed tab opens, the
+stored public page of that view, or the Overview with the address
+replaced, never "not found" (§16.9, "The public views of a project";
+the owner's decision of 2026-12-25, req-h6sxpknx9jpy).
 
 **Addresses that can never be a page.** The maintainer's decision of
 2026-11-07: a `GET` or `HEAD` whose path is no hub path and has one of
