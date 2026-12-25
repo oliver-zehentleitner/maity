@@ -190,18 +190,9 @@ def sandbox_unavailable(
     conn: Connection, placement: Any, owner_id: str, agent_id: str | None
 ) -> None:
     """A placement's agent runs without its sandbox (§15.7): its profile's owner, once per
-    placement and generation, read from the owner's own records (they live 90 days)."""
-    c = t.account_record.c
-    # Compared in Python, not as JSON paths in SQL: the owner's few records of this type, and
-    # one reading on every engine.
-    for data in conn.execute(
-        select(c.data).where(c.human_id == owner_id, c.type == SANDBOX)
-    ).scalars():
-        data = data or {}
-        if data.get("placement_id") == placement.id and data.get("generation") == int(
-            placement.generation
-        ):
-            return
+    unsandboxed episode. The caller opens the episode (`placements._open_unsandboxed`), which
+    spans generations, so this writes without looking for an earlier record; `generation` is
+    the one of the report that opened it."""
     _write(
         conn,
         [owner_id],

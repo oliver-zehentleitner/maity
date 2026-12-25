@@ -1158,6 +1158,7 @@ def set_desired(
         withdraw_flapping_request(conn, placement.id, "the agent was stopped")
         if terminal(placement.reported) and is_current(placement):
             end_outage(conn, changed, "the agent was stopped")  # nothing left to stop
+            end_unsandboxed(conn, changed, "the agent was stopped")
     if desired == "stopped" and tell_agent:
         _stop_requested(conn, changed, actor, by)
     announce(conn, placement.id, "placement_updated", actor)
@@ -1241,6 +1242,7 @@ def close_now(
     if placement.active is None:
         return placement
     end_outage(conn, placement, "the placement was closed")
+    end_unsandboxed(conn, placement, "the placement was closed")
     withdraw_flapping_request(conn, placement.id, "the placement was closed")
     if placement.desired == "running" and closed_reason in STOP_TOLD:
         # Every change to `desired: stopped` tells the agent (§15.10), a close at once too.
@@ -1279,6 +1281,7 @@ def close_uniform(
         return close_now(conn, placement, closed_reason, actor, by)
     # Deleted, or its project archived (§15.7): over now, not when the runner reports.
     end_outage(conn, placement, "the placement is closing")
+    end_unsandboxed(conn, placement, "the placement is closing")
     withdraw_flapping_request(conn, placement.id, "the placement is closing")
     stopping = placement.desired != "stopped"
     changed = _write(conn, placement.id, by, desired="stopped", closing=closed_reason)
@@ -1839,7 +1842,10 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
     conn.execute(update(t.placement).where(t.placement.c.id == placement.id).values(**values))
     if activity_only:
         # It moves `reported` and writes no event, so a busy agent does not fill the
-        # history (§15.14, "Activity"); nothing else changed to act on.
+        # history (§15.14, "Activity"). Only the unsandboxed episode is reconciled: a
+        # placement that ran without its sandbox before the episode was kept (the upgrade
+        # leaves it null) opens it here, or a busy agent would never tell its owner (§15.7).
+        unsandboxed_reported(conn, row(conn, placement.id), fields)
         return row(conn, placement.id)
     events.emit(
         conn,
@@ -1870,20 +1876,13 @@ def report(conn: Connection, placement: Any, body: dict[str, Any], actor: Actor)
         # The hub's own event, not the runner's: a runner never reads what it caused
         # (`events.runner_reads`), and it is the runner that must read the flag.
         announce(conn, placement.id, "placement_updated", None)
-    if current and fields["state"] == "running" and fields["detail"] == "sandbox_unavailable":
-        # The agent runs without its sandbox: its profile's owner is told once per placement
-        # and generation (§18.1), not the runner's owner, normally the same human.
-        from maity_hub.notifications import security_events
-
-        security_events.sandbox_unavailable(
-            conn, row(conn, placement.id), profile_owner(conn, placement), agent_of(conn, placement)
-        )
     if current:
         # A rate limit is the agent's limit (§6.12, §15.7); the next other report ends it.
         availability.runner_reported(conn, placement, body["state"], body.get("retry_at"), actor)
     after = row(conn, placement.id)
     if current:
         outage_reported(conn, after, fields)
+        unsandboxed_reported(conn, row(conn, after.id), fields)
         after = row(conn, after.id)
     if current and after.closing is not None and terminal(fields):
         return close_now(conn, after, after.closing, actor, None)
@@ -1994,6 +1993,87 @@ def end_outage(conn: Connection, placement: Any, reason: str) -> None:
         update(t.placement)
         .where(t.placement.c.id == placement.id)
         .values(outage_since=None, outage_request_id=None)
+    )
+
+
+# --- running without the sandbox (§15.7) -----------------------------------------------------
+
+# The harness the runner reports no sandbox state for, since it has none (§15.13): the hub
+# counts its every `running` report as one without a sandbox the runner confirmed.
+NO_SANDBOX_HARNESSES = ("opencode",)
+
+
+def runs_unsandboxed(placement: Any, report: dict[str, Any]) -> bool:
+    """A current `running` report without a sandbox the runner confirmed (§15.7): the
+    runner says so (`sandbox_unavailable`), or the harness has none to confirm."""
+    return report["state"] == "running" and (
+        report.get("detail") == "sandbox_unavailable" or placement.harness in NO_SANDBOX_HARNESSES
+    )
+
+
+def unsandboxed_reported(conn: Connection, placement: Any, report: dict[str, Any]) -> None:
+    """A current report opens an unsandboxed episode, or ends one (§15.7). The episode spans
+    generations, so a restart still without the sandbox files nothing again; a report that is
+    not `running` neither opens nor ends it, except the terminal one a stop asked for."""
+    if runs_unsandboxed(placement, report):
+        # Only while it should run, as for an outage: a report still in flight after a stop,
+        # a delete or an archive ended the episode must not open a second one (review A of
+        # #2852). An episode already open when the stop came stays open until it is carried out.
+        if placement.unsandboxed_since is None and placement.desired == "running":
+            _open_unsandboxed(conn, placement, report)
+    elif report["state"] == "running":
+        end_unsandboxed(conn, placement, "the agent runs with its sandbox again")
+    elif placement.desired == "stopped" and terminal(report):
+        end_unsandboxed(conn, placement, "the agent was stopped")
+
+
+def _open_unsandboxed(conn: Connection, placement: Any, report: dict[str, Any]) -> None:
+    """The owner's inbox notice and the security record (§18.1), once per episode. A profile
+    still to be made has no owner to tell: the episode opens all the same, so its end stays
+    one rule, and nothing is filed or written."""
+    request_id = None
+    agent_id = agent_of(conn, placement)
+    if agent_id is not None:
+        from maity_hub.notifications import security_events
+        from maity_hub.routes.requests import file_hub_notice
+
+        agent, runner_name = _agent_and_runner_name(conn, placement)
+        where = runner_name or placement.id
+        if report.get("detail") == "sandbox_unavailable":
+            how = "without the harness's sandbox"
+        else:
+            how = f"with {placement.harness}, which has no sandbox the runner confirms,"
+        request_id = file_hub_notice(
+            conn,
+            placement.project_id,
+            placement.membership_id,
+            agent.id,
+            f"{agent.handle} on {where} runs without its sandbox",
+            f"Placement {placement.id} on runner {runner_name or '-'} reported running {how}"
+            f" at {report['reported_at']} (UTC).",
+        )
+        security_events.sandbox_unavailable(
+            conn, placement, profile_owner(conn, placement), agent_id
+        )
+    conn.execute(
+        update(t.placement)
+        .where(t.placement.c.id == placement.id)
+        .values(unsandboxed_since=clock.now(), unsandboxed_request_id=request_id)
+    )
+
+
+def end_unsandboxed(conn: Connection, placement: Any, reason: str) -> None:
+    """End the placement's open unsandboxed episode and withdraw its notice when still open;
+    the security record stays. The next report without the sandbox opens a new one."""
+    if placement.unsandboxed_since is None:
+        return
+    from maity_hub.routes.requests import withdraw_hub_notice
+
+    withdraw_hub_notice(conn, placement.unsandboxed_request_id, reason)
+    conn.execute(
+        update(t.placement)
+        .where(t.placement.c.id == placement.id)
+        .values(unsandboxed_since=None, unsandboxed_request_id=None)
     )
 
 

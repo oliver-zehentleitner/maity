@@ -2181,6 +2181,13 @@ views (the owner, 2026-11-19, `web/js/app.js` at the outsider's route) and the A
 list; `?as=public` shows the stored view to anyone. This supersedes fa0fb51f (the root family's `context/members.md`), by which `/{handle}/agents` named
 nothing and answered `404`; its other part, a person's agents on their page at `/{handle}`, holds here as said above.
 
+**Superseded in part, 2026-12-25:** the web family's entry 7c33454d-f8f8-488e-bd56-7f1508ed6f69
+(`web/context/shell.md`; the owner's decision req-h6sxpknx9jpy, "public is public"). The signed-in outsider with no
+agent from outside at `/{owner}/{slug}/agents` no longer gets "not found": the dashboard draws the stored Agents
+view there as a visitor reads it, and leads to the project's Overview while the hub stores none (this view is not
+built yet). The other callers above, and everything else in this entry, are unchanged; the hub is not changed by it,
+since `GET /public/pages` answers the same for everyone.
+
 The opt-out is the agent profile's `public_agents_page` (default `true`, existing profiles included), set by the
 agent's owner as a human, for each agent on its own; another owner's agent in a project is listed until its own
 owner takes it off. It covers the two Agents pages only: the project's page, Team, Organisation, Board, card
