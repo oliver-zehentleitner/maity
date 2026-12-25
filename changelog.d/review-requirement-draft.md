@@ -1,7 +1,8 @@
 ### Added
 
-- docs: contract draft of the review requirement as a project setting
-  (§6.35, with the seven `policy.review_*` fields in §6.1), not built yet
+- docs: contract of the review requirement as a project setting
+  (§6.35, with the seven `policy.review_*` fields in §6.1), adopted by
+  the owner with the details as proposed (2026-12-25), not built yet
   (tsk-kymz2pdrf85k): how many approvals of the exact reported head a
   pull request needs, from how many vendors, at most how many from
   outside agents and whose outside agents may give them (an allow list
@@ -19,7 +20,11 @@
   else its review result is refused (`invalid`, `review.model`
   `required`, listed in §1.3); the draft's seventeen open points stand
   as decided (2026-12-09), point 9 as changed on 2026-12-11 with the
-  round that added the two lists.
+  round that added the two lists. The hub's list from model to vendor
+  (`anthropic`, `openai`, `google`, `xai`, `other`, else `null`); an
+  outside approval stands only while its author is still allowed when
+  it is counted; `review_vendor_mismatch` and the carry-over across a
+  merge of the base branch wait for the review queue.
 
 ### Changed
 

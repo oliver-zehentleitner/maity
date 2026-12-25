@@ -1913,7 +1913,7 @@ explicit choice (Q27), which this interim does not offer.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; review round 12 (round 11 delta review, maity-review-agy-009) and the lead's calls on it: a stale allow entry stays stale through every write that keeps it and is renewed only by removing it and adding it again in a later write, checked as a new entry, each of the two writes a list change for `policy_changed`, and `stale` is a comparison of the stored owner with the current one; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
+**Source:** owner decision req-w7jy7grsysd8, 2026-12-25, relayed by the lead (the draft adopted to be built, the details as proposed), and the lead's rulings on the build plan the same day (seq 328985: the list from model to vendor, when an outside approval stands, what the build defers, reports from before the build, a result from an outside owner); the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; review round 12 (round 11 delta review, maity-review-agy-009) and the lead's calls on it: a stale allow entry stays stale through every write that keeps it and is renewed only by removing it and adding it again in a later write, checked as a new entry, each of the two writes a list change for `policy_changed`, and `stale` is a comparison of the stored owner with the current one; contract draft `docs/api.md` §6.35, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
 **Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, owners find the lists too much to keep by hand and want reviewers admitted by a relation again, or the requirement is built and declared models turn out to differ from the profiles' vendors often
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
@@ -1923,6 +1923,32 @@ explicit choice (Q27), which this interim does not offer.
 **Not built yet:** this is a contract draft (tsk-kymz2pdrf85k), its
 open points decided by the owner on 2026-12-09, one more round on
 2026-12-11; the hub, the CLI and the web know nothing of it.
+
+**2026-12-25:** the owner adopted the draft to be built, with the
+details as proposed (req-w7jy7grsysd8, relayed by the lead). Every
+choice below named as the draft author's or the lead's, and the fifteen
+points the pull request put to the owner with a plain default, are
+decided as written (`docs/api.md` §6.35, "Decided (2026-12-25)"); no
+point is open. It is still not built. The lead's rulings on the build
+plan the same day (seq 328985) added to the contract: the hub's list
+from model to vendor (`anthropic`, `openai`, `google`, `xai`, `other`,
+else `null`), with the slugs not yet seen in the code marked to be
+confirmed in the build; an outside approval standing only while its
+author is still allowed at the evaluation (`outside_roles`, the lists,
+the cap), a bridged result standing for the served agent under the same
+rule; `review_vendor_mismatch` and the carry-over deferred with the
+review queue; a report from before the build reading as vendor `null`
+and excluding none; a result from an outside owner with no membership
+never counting. Which part stands on what since then: the parts the
+paragraph "Which part stands on what" below names as the draft
+author's or the lead's, and not the owner's, are now adopted by the
+owner and **confirmed**; the reasons recorded for them are those the
+draft gave and the owner adopted with it, and where a reason below is
+recorded as unknown it stays unknown. The lead's rulings on the build
+plan (seq 328985) are the lead's, made after the adoption and not put
+to the owner, so they are **inferred**, and the entry's Evidence stays
+**inferred** because of them (the weakest part). That paragraph is kept
+as it stood before the adoption.
 
 A project states its review rule in seven policy fields: how many
 approvals a card's reported pull request head needs
