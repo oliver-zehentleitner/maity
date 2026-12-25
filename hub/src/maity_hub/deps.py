@@ -155,6 +155,10 @@ def refusals_for(
         )
     if caller.kind == "human":
         _confine_pending(conn, caller, method, path)
+    # An unconfirmed account and its agents: what waits for the confirmed address (§2.11.4).
+    from maity_hub import unconfirmed
+
+    unconfirmed.refuse_waiting(conn, caller, method, path)
     return caller
 
 
@@ -300,6 +304,14 @@ PENDING_MAY = Calls(
 )
 
 
+UNCONFIRMED_PENDING_MAY = Calls(
+    ("POST", "/me/address-confirmation"),
+    ("POST", "/me/address-confirmation/confirm"),
+    ("POST", "/me/deletion"),
+    ("POST", "/auth/reauthenticate"),
+)
+
+
 def _confine_pending(conn: Connection, caller: Caller, method: str, path: str) -> None:
     """A pending account holds no scope (§2.3, §2.7.5): everything outside `PENDING_MAY`
     is `account_pending`. Raised inside the transaction, before any route runs, so the
@@ -313,6 +325,13 @@ def _confine_pending(conn: Connection, caller: Caller, method: str, path: str) -
         return
     if PENDING_MAY.admits_api(method, path):
         return
+    if UNCONFIRMED_PENDING_MAY.admits_api(method, path):
+        from maity_hub import unconfirmed
+
+        # An unconfirmed account that waits for approval also confirms its address, replaces
+        # it, gives the deletion's proof and deletes itself (§2.11.4, "Approval").
+        if unconfirmed.is_unconfirmed(conn, caller.human_id):
+            return
     raise ApiError(
         403, "forbidden", "the account waits for approval", {"reason": "account_pending"}
     )

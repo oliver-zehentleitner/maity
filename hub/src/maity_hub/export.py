@@ -629,6 +629,10 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "password_changed": _DEVICE,
     "forge_access_changed": ("forge", "source", "change", "login"),
     "email_address_changed": ("masked", "removed"),
+    # An unconfirmed account's address confirmed, or claimed by another account (§2.11.4): no
+    # data, the dashboard's banner shows them.
+    "address_confirmed": (),
+    "address_taken": (),
     # Which mail path was turned back on, and from where (notifications/preferences.py).
     "mail_path_enabled": ("path", *_DEVICE),
     "mail_disabled": ("address",),

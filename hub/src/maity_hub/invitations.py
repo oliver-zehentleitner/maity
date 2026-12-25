@@ -417,9 +417,16 @@ def bound(conn: Connection, handle: str) -> str:
         found.deleted_at is not None
         or found.account_status != "active"
         or found.suspended_at is not None
+        or _unconfirmed(conn, found.id)  # answers as nobody (§2.11.4)
     ):
         raise invalid({"handle": "unknown"}, "no person has this handle")
     return str(human_id)
+
+
+def _unconfirmed(conn: Connection, human_id: str) -> bool:
+    from maity_hub import unconfirmed
+
+    return unconfirmed.is_unconfirmed(conn, human_id)
 
 
 def invitee(conn: Connection, human_id: str, project_id: str) -> Any:
@@ -435,6 +442,7 @@ def invitee(conn: Connection, human_id: str, project_id: str) -> Any:
         found.deleted_at is not None
         or found.account_status != "active"
         or found.suspended_at is not None
+        or _unconfirmed(conn, found.id)
     ):
         raise invalid({"handle": "unknown"}, "no person has this handle")
     member = conn.execute(

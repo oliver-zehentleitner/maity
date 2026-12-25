@@ -18,6 +18,7 @@ from maity_hub import (
     access,
     agent_owners,
     attachments,
+    unconfirmed,
     availability,
     bridges,
     ceilings,
@@ -1176,6 +1177,8 @@ def create_project(body: ProjectCreate, request: Request, caller: HumanCaller) -
         page = (body.public_page or "on") if owns_namespace else "off"
         if page == "on" and body.repository is not None and not seen_public:
             page = "off"
+        if unconfirmed.is_unconfirmed(conn, caller.human_id):
+            page = "off"  # nothing public until the address is confirmed (§2.11.4)
         now = clock.now()
         project_id = new_id("project")
         filled = policy.filled("hierarchical", caller.principal_id)
@@ -1394,6 +1397,8 @@ def patch_project(
                 raise invalid({"public_page": "required"})
             if body.public_page != project.public_page:
                 if body.public_page == "on":  # a hidden or removed project stays so (§16.8)
+                    if unconfirmed.is_unconfirmed(conn, caller.human_id):
+                        raise unconfirmed.refusal()  # no public page until confirmed (§2.11.4)
                     moderation.refuse_held(conn, "project", project.id)
                     if project.owner_org_id is not None:  # and so does a suspended org's
                         moderation.refuse_held(conn, "org", project.owner_org_id, "suspend")

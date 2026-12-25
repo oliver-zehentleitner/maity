@@ -228,9 +228,6 @@ def _store(
                 hub=hub,
             )
             return
-        lock_address(conn, hub.secret_key, normalized)
-        _void_earlier(conn, normalized, source, now)
-        pending_id = new_id("pending_registration")
         terms = resolved.value("terms")
         provider_fields = dict(signup or {})
         if signup is None:
@@ -238,13 +235,21 @@ def _store(
         else:
             # The identity only while its provider is available and its used draft stands, read
             # under lock here: a provider turned off since the use deleted the draft, and on
-            # again restores nothing (§2.11.1).
+            # again restores nothing (§2.11.1). The draft's lock comes before the address's
+            # lock and the pending registrations below, the order a switch-off takes them in
+            # (`oauth_signups.void_open`: the drafts, then the pending registrations). One
+            # order for every writer, so none waits for another in a cycle on PostgreSQL or
+            # MariaDB: oauth_flow, oauth_signup, pending registration and the per-address
+            # lock, then the account (context/sign-in.md, 0863d7b3).
             draft = provider_fields.pop("draft")
             if not (
                 oauth_signups.carried(conn, draft)
                 and sign_in_settings.provider_available(conn, hub, provider_fields["provider"])
             ):
                 provider_fields.update(provider=None, provider_user_id=None, provider_login=None)
+        lock_address(conn, hub.secret_key, normalized)
+        _void_earlier(conn, normalized, source, now)
+        pending_id = new_id("pending_registration")
         conn.execute(
             insert(t.pending_registration).values(
                 **provider_fields,

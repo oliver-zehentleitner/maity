@@ -702,6 +702,43 @@ sign_in_identity = Table(
     **MYSQL_TABLE,
 )
 
+# An account made under `open` through a sign-in provider, until its address is confirmed
+# (docs/api.md §2.11.4). The address reserves nothing: `address_normalized` is not unique, and
+# a claim of the address by any account voids it here (`address_taken`, address null). The
+# open confirmation is one link (its nonce) and one code (its `sha256`), both until
+# `link_expires_at`; five wrong codes void them. The row goes at the confirm.
+unconfirmed_account = Table(
+    "unconfirmed_account",
+    metadata,
+    _ref("human_id", "human.id", primary_key=True),
+    Column("provider", String(16)),
+    Column("address", String(254)),
+    Column("address_normalized", String(254)),
+    Column("address_taken", Boolean, nullable=False, server_default=false()),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("deadline", UtcDateTime, nullable=False),
+    Column("link_nonce", String(32)),
+    Column("code_hash", String(HEX_SHA256)),
+    Column("link_expires_at", UtcDateTime),
+    Column("wrong_codes", Integer, nullable=False, server_default="0"),
+    Column("updated_at", UtcDateTime, nullable=False),
+    Index("ix_unconfirmed_account_address", "address_normalized"),
+    **MYSQL_TABLE,
+)
+
+# One row per account a registration made, whatever became of the account since: the hourly
+# budget `max_new_accounts_per_hour` counts the accounts made in the hour, so a deletion gives
+# no place back (docs/api.md §2.11.3, §16.4). No account is named; rows older than two hours
+# are deleted by the registration sweep.
+account_made = Table(
+    "account_made",
+    metadata,
+    Column("id", BIG_ID, primary_key=True, autoincrement=True),
+    Column("made_at", UtcDateTime, nullable=False),
+    Index("ix_account_made_made_at", "made_at"),
+    **MYSQL_TABLE,
+)
+
 email_sign_in_day = Table(
     "email_sign_in_day",
     metadata,

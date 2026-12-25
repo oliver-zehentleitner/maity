@@ -96,6 +96,10 @@ def _invitee(conn: Connection, handle: str) -> str | None:
         or found.account_status != "active"
     ):
         return None
+    from maity_hub import unconfirmed
+
+    if unconfirmed.is_unconfirmed(conn, found.id):
+        return None  # an unconfirmed account answers as nobody (§2.11.4)
     return str(found.id)
 
 

@@ -205,8 +205,7 @@ def complete(
         return Completion("invalid", fields=errors)
     # The instance's hourly budget: one lock every completion takes, after its address's
     # and held until the account exists, so two addresses never both take the last place.
-    lock_address(conn, secret_key, BUDGET_LOCK)
-    if _registered_last_hour(conn, now) >= resolved.value("max_new_accounts_per_hour"):
+    if over_budget(conn, secret_key, resolved.value("max_new_accounts_per_hour"), now):
         return Completion("later")
     human_id = new_id("human")
     status = "pending" if resolved.value("approval") == "operator" else "active"
@@ -244,30 +243,16 @@ def complete(
         _void(conn, pending.id, now)  # the identity is another account's: the claim's loser
         return Completion("gone")
     made.commit()
+    count_made(conn, now)  # counted for the hourly budget (§16.4)
     if pending.chosen_language is not None:
         from maity_hub.notifications import preferences
 
         preferences.set_language(conn, human_id, pending.chosen_language)
     campaigns.registered(conn, human_id, pending.origin)  # §16.7.2: counted, kept 30 days
     if status == "pending":
-        conn.execute(
-            insert(t.account_registration).values(
-                human_id=human_id,
-                address=pending.address,
-                address_normalized=normalized,
-                source_ip=pending.source_ip,
-                created_at=now,
-                expires_at=now + PENDING_ACCOUNT_FOR,
-                status="pending",
-            )
+        wait_for_approval(
+            conn, human_id, handle, pending.address, normalized, pending.source_ip, now
         )
-        # The instance admin's `inbox` item, open until the registration is decided
-        # (§16.4, §18.1); never mailed.
-        admin = instance_admin_id(conn)
-        if admin is not None:
-            records.write(
-                conn, admin, "registration_pending", {"human": human_id, "handle": handle}
-            )
     conn.execute(  # this one used, every other of the address unusable (§2.7.1)
         update(t.pending_registration)
         .where(
@@ -285,6 +270,33 @@ def complete(
         session_id=session_id,
         csrf=csrf,
     )
+
+
+def wait_for_approval(
+    conn: Connection,
+    human_id: str,
+    handle: str,
+    address: str,
+    normalized: str,
+    source_ip: str | None,
+    now: Any,
+) -> None:
+    """The new account waits for the instance admin (§2.7.5, §16.4): its registration row and
+    the admin's `inbox` item, open until the registration is decided (§18.1); never mailed."""
+    conn.execute(
+        insert(t.account_registration).values(
+            human_id=human_id,
+            address=address,
+            address_normalized=normalized,
+            source_ip=(source_ip or "")[:64] or None,
+            created_at=now,
+            expires_at=now + PENDING_ACCOUNT_FOR,
+            status="pending",
+        )
+    )
+    admin = instance_admin_id(conn)
+    if admin is not None:
+        records.write(conn, admin, "registration_pending", {"human": human_id, "handle": handle})
 
 
 def _link(conn: Connection, pending: Any, human_id: str, now: Any) -> bool:
@@ -315,12 +327,36 @@ def _link(conn: Connection, pending: Any, human_id: str, now: Any) -> bool:
 
 
 def _registered_last_hour(conn: Connection, now: Any) -> int:
+    """The accounts registration made in the hour, whatever became of them since: a deletion
+    (an expiry, its own deletion, a rejection) gives no place back (§2.11.3, §16.4)."""
     return int(
         conn.execute(
             select(func.count())
-            .select_from(t.human)
-            .where(t.human.c.registered_at > now - timedelta(hours=1))
+            .select_from(t.account_made)
+            .where(t.account_made.c.made_at > now - timedelta(hours=1))
         ).scalar_one()
+    )
+
+
+def over_budget(conn: Connection, secret_key: bytes | None, limit: int, now: Any) -> bool:
+    """Take the instance's hourly budget lock, after the address's and held until the account
+    exists, so two registrations never both take the last place; True when the hour's places
+    are taken (`max_new_accounts_per_hour`, §16.4)."""
+    from maity_hub.routes.registration import lock_address
+
+    lock_address(conn, secret_key, BUDGET_LOCK)
+    return _registered_last_hour(conn, now) >= limit
+
+
+def count_made(conn: Connection, now: Any) -> None:
+    """Count one account made, in the transaction that makes it."""
+    conn.execute(insert(t.account_made).values(made_at=now))
+
+
+def forget_made(conn: Connection) -> None:
+    """The counted accounts older than two hours: the budget reads one hour back."""
+    conn.execute(
+        delete(t.account_made).where(t.account_made.c.made_at <= clock.now() - timedelta(hours=2))
     )
 
 
@@ -552,4 +588,5 @@ class Worker(worker_runs.SweepWorker):
         with self.engine.begin() as conn:
             expire(conn, self.hub)
             forget_expired_blocks(conn)
+            forget_made(conn)
             campaigns.purge(conn)  # the origins after 30 days, the sums after 400
