@@ -913,7 +913,7 @@ def test_contribution_lists_only_the_roles_an_outsiders_agent_may_hold(
         conn.execute(
             update(t.project)
             .where(t.project.c.slug == "maity")
-            .values(outside_roles=["coder", "reviewer"])
+            .values(outside_roles=["coder", "ops"])
         )
     assert outsider.get(CONTRIBUTION).json()["outside_roles"] == ["coder"]
 
@@ -944,16 +944,16 @@ def test_a_role_on_a_base_the_hub_does_not_open_is_refused_even_on_the_list(
 ) -> None:
     """`agent_owners.outside_role_allowed`: on the list, on a base `policy.OUTSIDE_BASES` opens
     (the hub's own list check), and on a base the contract opens. A stored list naming
-    `reviewer`, which the contract opens and the hub does not yet (tsk-jf0m1t0fa6a9), lets no
-    outsider's agent take it; `designer`, open on both, passes."""
+    `ops`, which neither opens, lets no outsider's agent take it; `designer`, open on both,
+    passes."""
     _opt_in(owner)
-    with migrated.begin() as conn:  # stored as an older list could hold it
+    with migrated.begin() as conn:  # stored straight in the table, past the list check
         conn.execute(
             update(t.project)
             .where(t.project.c.slug == "maity")
-            .values(outside_roles=["coder", "designer", "reviewer"])
+            .values(outside_roles=["coder", "designer", "ops"])
         )
-    refused = _join(outsider, role="reviewer")
+    refused = _join(outsider, role="ops")
     assert refused.status_code == 403, refused.text
     assert refused.json()["error"]["details"] == {"reason": "member_join_limit", "field": "role"}
     assert _join(outsider, role="designer").status_code == 201

@@ -81,8 +81,8 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
                 and role["name"] not in ROLES
                 and role["base"] not in policy.OUTSIDE_BASES
             ):
-                # An outsider's agent may hold it (`outside_roles`, §6.1): never one that
-                # reviews, tests or manages, and the base is what grants those. A listed name
+                # An outsider's agent may hold it (`outside_roles`, §6.1): never one on `ops`,
+                # and the base is what grants a role's scopes. A listed name
                 # that is a built-in role means the built-in one (§2.3 "Marketing"), not a
                 # project role that kept the name.
                 raise invalid(

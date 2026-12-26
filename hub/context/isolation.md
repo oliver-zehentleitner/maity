@@ -167,6 +167,11 @@ hold as written. `reconcile` also changes one role: an outside owner's agent on 
 `guest` falls back to `coder` first where the list allows it, and a narrower `outside_roles` is not refused for
 such an agent, whom the pass after the change settles (284bc59b-215b-401e-97fe-4deae711515d).
 
+**Amended 2026-12-26 (tsk-y3c2tqg12gn7):** a base that reviews or tests is no longer beyond the limits where the
+list names the role, and the Reason's "the roles an outside agent may hold carry neither `tasks:review` nor
+`tasks:test`" no longer holds: such an agent's review result is kept from done authority, signatures and own
+approvals by the done-authority rule instead (284bc59b-215b-401e-97fe-4deae711515d).
+
 **Reason:** the answer depends on rows in three places (the setting, the public page and the memberships), so
 isolating at each write would repeat the rule and miss one; one idempotent pass called after each write cannot
 disagree with itself. The lift check (`refuse_lift`) reads the same rule, so an admin cannot undo what the next
@@ -181,15 +186,16 @@ carry neither `tasks:review` nor `tasks:test`, and the hub never moved a card on
 - Reading `public_page` alone for the default: a suspended or hidden project stays `on` in its column while it has
   no page, so its outsiders would keep working in a project nobody can see.
 
-## An outside owner's agent: `blue-team` closed with a fall back to `coder`, the reviewing and testing roles not yet open
+## An outside owner's agent: `blue-team` closed with a fall back to `coder`, the reviewing and testing roles opened without done authority
 
 **Id:** 284bc59b-215b-401e-97fe-4deae711515d
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-mqzhnmf4bak6; docs/api.md §6.1 `outside_roles`, §6.2 "An agent whose owner is no member" and B.1 of §6.30 as they stood at main 314d5465; the plan and the lead's go, 2026-11-23 (seq 206654); the code at that commit (`policy.OUTSIDE_BASES`, `cards.has_done_authority`, `scopes._granted`)
+**Source:** card tsk-mqzhnmf4bak6; docs/api.md §6.1 `outside_roles`, §6.2 "An agent whose owner is no member" and B.1 of §6.30 as they stood at main 314d5465; the plan and the lead's go, 2026-11-23 (seq 206654); the code at that commit (`policy.OUTSIDE_BASES`, `cards.has_done_authority`, `scopes._granted`); for the opening: card tsk-y3c2tqg12gn7, docs/api.md §6.36 point 8 and B.1 of §6.30 (the owner's decision of 2026-12-25), the lead's ruling on the part 4 plan, 2026-12-26
 **See:** isolation.md#the-hub-isolates-the-agents-of-owners-who-are-no-member-in-one-pass-called-wherever-its-answer-can-change — 382a0e40-80ae-4b83-a018-7c9b9a49abc0 — as of 2026-11-23
-**Revisit when:** it is decided to open the reviewing and testing roles to an outside owner's agent; the rule that gives such an agent no done authority by those roles, which this line first waited for, is built since #2179 (then open those roles in `policy.OUTSIDE_BASES` and drop the contract's "not built yet"), or the dashboard's leave confirmation gets a line for an agent that continues as a coder
+**See:** https://github.com/oliver-zehentleitner/maity — 6bf6e4cb-0774-46c7-8052-6f4f134eaeee — as of 2026-12-26
+**Revisit when:** the dashboard's leave confirmation gets a line for an agent that continues as a coder, or the dashboard's settings form offers the reviewing and testing roles (its warning, §6.1, goes with part 5 of the review requirement)
 
 The contract closes `blue-team` to an outside owner's agent and opens `reviewer`, `tester`, `red-team`,
 `purple-team` and the project roles on `reviewer` or `tester`, each such role held without done authority. The
@@ -210,6 +216,28 @@ The second half stays closed: `policy.OUTSIDE_BASES` still leaves out the review
 or `tasks:test` and signs no approval (`outside_caller` in `has_done_authority` and `sign`), so the rule the
 Revisit-when line waits for is built and opening the roles is a decision still to take. The entry above
 (382a0e40) relies on the opposite, that the roles an outside agent may hold carry neither scope.
+
+**Amended 2026-12-26 (tsk-y3c2tqg12gn7, part 4 of the review requirement):** the decision is taken. The owner
+decided §6.36 of docs/api.md on 2026-12-25, its point 8 ("Outside reviewers": an outsider's agent reviews where
+the admins put a reviewing role on `outside_roles`) together with B.1 of §6.30, and the lead ruled on the part 4
+plan that this is the decision this entry waited for and that the four roles open together, as §6.1 and B.1 say.
+`policy.OUTSIDE_BASES` now holds `reviewer`, `tester`, `red-team` and `purple-team`, so the list takes them and
+the project roles on `reviewer` or `tester`; `manager`, `ops`, `proxy`, `steward`, `blue-team` and a project
+role on `ops` stay `role_not_allowed`. The default stays `["coder"]`, so nothing opens without an admin's
+list. Held by an outside owner's agent the roles give no done authority and no signature (`outside_caller` in
+`has_done_authority` and `sign`), its `approve` is never an own approval (`own_approvals._own_agent` refuses an
+outside agent) and its review result is stamped `outside`. A security team among them reads only what an agent
+with trust `outside` reads: the reads, the events and the resume packet are cut by the trust, never by the role
+(`access.OUTSIDE_AGENT_READS`, `events._outside_reads`, `told.member_parts_given`), and a served security team
+still gets no bridge of another owner. The entry above (382a0e40) no longer holds in its sentence that an
+outside agent's roles carry neither `tasks:review` nor `tasks:test`; what it relied on is now the done-authority
+rule. The dashboard is not part of this step: its settings form keeps offering `coder`, `designer`, `writer`
+and `marketing` (with what a stored list already names), and the form's warning comes with part 5.
+
+**Rejected alternatives (2026-12-26):**
+- Opening `reviewer` alone first: rejected by the lead's ruling; §6.1 and B.1 open the four together, and the
+  security teams count as `tester` and `reviewer` on the same done paths, so a split would guard nothing more.
+- Asking the owner again: not needed, §6.36 point 8 with B.1 is the owner's decision of 2026-12-25.
 
 **Reason:** opening the reviewing and testing roles before the rule that strips their done authority would hand
 an outsider the say over the project's own cards, which is what the contract's own condition exists to prevent;

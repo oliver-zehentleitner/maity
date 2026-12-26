@@ -110,12 +110,25 @@ DONE_KEPT_ON_PRESET = ("tester", "reviewer_and_tester")
 
 # What an owner from outside may let an agent do (§6.1 `outside_roles`, §6.2): the built-in
 # roles that work, and project roles on them, `marketing` (the writer's scopes, §2.3
-# "Marketing") and the expert, which only answers (§2.3); those two are no base. Whatever else
-# a list names is `invalid`. Never `blue-team`: a security team's
-# defence stays with the project's own owners (B.1 of §6.30). The reviewing and testing roles
-# the contract also opens are not built yet: they wait for the rule that gives an outside
-# owner's agent no done authority by them (hub/context/isolation.md).
-OUTSIDE_BASES = ("coder", "designer", "writer", "marketing", "expert")
+# "Marketing") and the expert, which only answers (§2.3); those two are no base. The reviewing
+# and testing roles (`reviewer`, `tester`, `red-team`, `purple-team`, and project roles on
+# `reviewer` or `tester`) open together (§6.36 point 8, B.1 of §6.30): held by an outside
+# owner's agent they give no done authority, no signature and no own approval
+# (`cards.outside_caller`, `own_approvals`; hub/context/isolation.md 284bc59b). Only an
+# admin's list opens them; the default stays `["coder"]`. Whatever else a list names is
+# `invalid`: `manager`, `ops`, `proxy`, `steward`, a project role on `ops`, and never
+# `blue-team`: a security team's defence stays with the project's own owners (B.1 of §6.30).
+OUTSIDE_BASES = (
+    "coder",
+    "reviewer",
+    "tester",
+    "designer",
+    "writer",
+    "marketing",
+    "red-team",
+    "purple-team",
+    "expert",
+)
 OUTSIDE_DEFAULT = ["coder"]
 # Closed after lists were stored with it (§6.1): read without it, an agent on it falls back.
 OUTSIDE_CLOSED = "blue-team"

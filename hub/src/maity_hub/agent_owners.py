@@ -230,9 +230,10 @@ def trust_ok(trust: str | None) -> bool:
 
 def role_ok(project: Any, role: str, base: str | None) -> bool:
     """A role `outside_roles` lets an outsider's agent hold (§6.1): one on the project's list,
-    built on a base that works (never one that reviews, tests, manages, deploys or relays
-    decisions, whatever the list says). `base` as the caller resolved it: the `role_base` held
-    or given, else the role's own (`project_roles.base_of`). `within_limits`,
+    built on a base `policy.OUTSIDE_BASES` opens (never one that manages, deploys, relays
+    decisions or defends, whatever the list says; one that reviews or tests is held without
+    done authority, `cards.outside_caller`). `base` as the caller resolved it: the
+    `role_base` held or given, else the role's own (`project_roles.base_of`). `within_limits`,
     `outside_role_allowed` and `check_assignment` judge a role by it alone."""
     return role in policy.outside_roles(project) and base in policy.OUTSIDE_BASES
 
