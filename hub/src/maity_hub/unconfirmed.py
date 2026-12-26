@@ -455,6 +455,8 @@ def confirm(
     row = row_of(conn, human_id, lock=True)
     if row is None:
         return "confirmed_already"
+    if row.address_normalized is None:
+        return "not_found"  # taken by another account meanwhile: no address left
     if row.address_normalized != normalized:
         return "not_found" if token is not None else "wrong_code"
     now = clock.now()
@@ -546,6 +548,7 @@ def void_claimed(conn: Connection, normalized: str, claimer: str | None) -> None
     holders = conn.execute(
         select(c.human_id)
         .where(c.address_normalized == normalized, c.human_id != (claimer or ""))
+        .order_by(c.human_id)  # the rows locked in one order by every writer
         .with_for_update()
     ).scalars()
     now = clock.now()

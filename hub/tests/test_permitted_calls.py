@@ -22,7 +22,7 @@ import pytest
 from fastapi.routing import iter_route_contexts
 from sqlalchemy import Engine, update
 
-from maity_hub import deps, limits
+from maity_hub import deps, limits, unconfirmed
 from maity_hub import tables as t
 from maity_hub.app import create_app
 from maity_hub.auth import caller as caller_module
@@ -608,6 +608,8 @@ LISTS = {
     "ENROLMENT_CALLS": second_factor.ENROLMENT_CALLS,
     "UNCONFIRMED_ENROLMENT_CALLS": second_factor.UNCONFIRMED_ENROLMENT_CALLS,
     "PENDING_MAY": deps.PENDING_MAY,
+    "UNCONFIRMED_MAY": unconfirmed.MAY,
+    "UNCONFIRMED_PROJECT_WAITS": unconfirmed.PROJECT_WAITS,
 }
 
 

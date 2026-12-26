@@ -18,7 +18,8 @@
   `400` `mismatch`, as docs/api.md §2.11.4 now writes (lead ruling, seq 329678); they are
   reached from an unconfirmed account's enrolment session too, a send without an address
   checks and mails the address the account holds under the locks, and an unconfirmed
-  account's project edits are checked per field.
+  account's project edits are checked per field. The open path applies the registration checks
+  (§2.11.3), and a code sent after the address was taken meanwhile is `404`, as after the claim.
 
 ### Changed
 
