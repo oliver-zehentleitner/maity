@@ -230,22 +230,31 @@ def trust_ok(trust: str | None) -> bool:
 
 def role_ok(project: Any, role: str, base: str | None) -> bool:
     """A role `outside_roles` lets an outsider's agent hold (§6.1): one on the project's list,
-    built on a base that works (never one that reviews, tests, manages, deploys or relays
-    decisions, whatever the list says). `base` as the caller resolved it: the `role_base` held
-    or given, else the role's own (`project_roles.base_of`). `within_limits`,
+    built on a base `policy.OUTSIDE_BASES` opens (never one that manages, deploys, relays
+    decisions or defends, whatever the list says; one that reviews or tests is held without
+    done authority, `cards.outside_caller`). `base` as the caller resolved it: the
+    `role_base` held or given, else the role's own (`project_roles.base_of`). `within_limits`,
     `outside_role_allowed` and `check_assignment` judge a role by it alone."""
     return role in policy.outside_roles(project) and base in policy.OUTSIDE_BASES
 
 
 def within_limits(project: Any, trust: str, role: str, role_base: str | None) -> bool:
     """What `outside_roles` lets an outsider's agent hold: a trust `trust_ok` gives and a role
-    `role_ok` gives; for trust `outside`, which only an outsider's join gives (§2.3
+    `kept_role_ok` gives; for trust `outside`, which only an outsider's join gives (§2.3
     "Outside"), a role `outside_role_allowed` gives."""
     if trust == OUTSIDE:
         return outside_role_allowed(project, role, role_base)
-    return trust_ok(trust) and role_ok(
+    return trust_ok(trust) and kept_role_ok(
         project, role, role_base or project_roles.base_of(project, role)
     )
+
+
+def kept_role_ok(project: Any, role: str, base: str | None) -> bool:
+    """A role an agent with trust `member` or `guest` whose owner is no member may hold (§6.1,
+    §6.2): one `role_ok` gives, never on `policy.OUTSIDE_ONLY_BASES`. Its reads follow its
+    trust, a member's (`access.reads_from_outside`), so the reviewing, testing and security
+    roles are held only at trust `outside` (the lead's ruling of 2026-12-26)."""
+    return role_ok(project, role, base) and base not in policy.OUTSIDE_ONLY_BASES
 
 
 def outside_role_allowed(project: Any, role: str, base: str | None) -> bool:
@@ -460,7 +469,7 @@ def check_assignment(conn: Connection, project: Any, row: Any, values: dict[str,
         errors["trust"] = "outside_owner"
     if "role" in values:
         base = values.get("role_base") or project_roles.base_of(project, values["role"])
-        if not role_ok(project, values["role"], base):
+        if not kept_role_ok(project, values["role"], base):
             errors["role"] = "outside_owner"
     if errors:
         raise invalid(errors, "an agent of an owner from outside stays within outside_roles")

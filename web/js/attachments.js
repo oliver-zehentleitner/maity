@@ -46,6 +46,15 @@ window.Maity = window.Maity || {};
     undecodable: () => M.t("attach.refused.undecodable"),
     required: () => M.t("attach.refused.required"),
   };
+  // The reader's share in the project is full (§8.7.1, scope human): its numbers are the reader's
+  // own human's, an override for their account said as such, and where room is freed.
+  function humanFull(d) {
+    if (typeof d.used !== "number" || typeof d.quota !== "number") return M.t("attach.quota.human_plain");
+    const used = sizeOf(d.used);
+    const quota = sizeOf(d.quota);
+    return d.source === "account_override" ? M.t("attach.quota.human_account", { used, quota }) : M.t("attach.quota.human", { used, quota });
+  }
+
   // `size`: the file's, said beside a refusal for size, since the hub's limit
   // in force (its 10 MiB for files, or a smaller body cap where it has no
   // upload route yet) is the hub's to name, not this page's.
@@ -59,8 +68,9 @@ window.Maity = window.Maity || {};
         ? M.t("attach.too_large.words", { size: sizeOf(size), words: err.message }) : M.t("attach.too_large", { size: sizeOf(size) }) };
     }
     if (err.code === "attachment_quota") {
-      const scope = err.details && err.details.scope;
-      return { message: scope === "pending" ? M.t("attach.quota.pending") : scope === "instance" ? M.t("attach.quota.instance") : M.t("attach.quota.project") };
+      const d = err.details || {};
+      if (d.scope === "human") return { message: humanFull(d) };
+      return { message: d.scope === "pending" ? M.t("attach.quota.pending") : d.scope === "instance" ? M.t("attach.quota.instance") : M.t("attach.quota.project") };
     }
     if (err.code === "rate_limited") return { message: M.t("attach.rate_limited") };
     if (err.code === "project_closed") return { message: M.t("attach.project_closed") };

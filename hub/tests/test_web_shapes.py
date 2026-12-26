@@ -27,6 +27,7 @@ from maity_hub.ids import new_id
 from maity_hub.routes.requests import file_personal
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_attachments import put
 from tests.test_placements import REPOSITORY, Setup, allow_instances, placed, report
 from tests.test_runner_stream import attach, hello
 from tests.test_runners import paired
@@ -172,6 +173,13 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
     }
     _ok(owner.patch(base, {"settings": {"ticker": ticker, "release_checklist": ["Tests"]}}))
     _ok(owner.post(f"{base}/conversations/{agent.id}/messages", {"body": "Hello @agent-a"}))
+    # The files view (§8.7.1): the owner's file in a chat, readable, with its conversation_id,
+    # and the owner's agent's pending upload, counted to the owner and shown reduced, with
+    # expires_at; so the list and the usage's totals carry both forms of a row.
+    sent = _ok(put(owner, "notes.txt", b"the notes"))
+    files = {"body": "The notes.", "attachments": [sent["id"]]}
+    _ok(owner.post(f"{base}/conversations/{agent.id}/messages", files))
+    _ok(put(agent, "draft.txt", b"a draft"))
     group = _ok(
         owner.post(f"{base}/conversations", {"title": "Go", "participants": [agent.id, other.id]})
     )
@@ -228,6 +236,7 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
         "foreign_project": "maintainer/maity",
         "mine": other.id,
         "foreign": foreign,
+        "human": owner.id,
     }
     return owner, ids
 
@@ -289,9 +298,18 @@ def _send(owner: flow.Human, method: str, path: str, body: Any) -> Any:
     return owner.patch(path, body)
 
 
-def test_the_recorded_shapes_are_the_hubs(make_client: ClientFactory, migrated: Any) -> None:
+def test_the_recorded_shapes_are_the_hubs(
+    make_client: ClientFactory, migrated: Any, tmp_path: Path
+) -> None:
     spec = json.loads((WEB_TOOLS / "shape-requests.json").read_text())
-    owner, ids = _seed(make_client, migrated)
+    blobs = tmp_path / "blobs"
+    blobs.mkdir()
+
+    def stored(**overrides: Any) -> Any:
+        """A client of a hub with an attachment store, so the seed holds files (§8.7)."""
+        return make_client(attachment_dir=blobs, **overrides)
+
+    owner, ids = _seed(stored, migrated)
     maps = frozenset(spec["maps"])
     recorded = {}
     for request in spec["requests"]:

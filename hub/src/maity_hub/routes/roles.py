@@ -81,8 +81,8 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
                 and role["name"] not in ROLES
                 and role["base"] not in policy.OUTSIDE_BASES
             ):
-                # An outsider's agent may hold it (`outside_roles`, §6.1): never one that
-                # reviews, tests or manages, and the base is what grants those. A listed name
+                # An outsider's agent may hold it (`outside_roles`, §6.1): never one on `ops`,
+                # and the base is what grants a role's scopes. A listed name
                 # that is a built-in role means the built-in one (§2.3 "Marketing"), not a
                 # project role that kept the name.
                 raise invalid(
@@ -123,6 +123,19 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
                     {f"custom[{index}].base": "outside_roles"},
                     f"an agent held to policy.outside_roles holds the role {role['name']}",
                 )
+            if (
+                stored is not None
+                and stored["base"] != role["base"]
+                and role["base"] in policy.OUTSIDE_ONLY_BASES
+                and project_roles.held_kept(conn, project, role["name"])
+            ):
+                # A kept agent of an owner who is no member, at trust `member` or `guest`,
+                # holds the reviewing and testing bases never (§6.2): the rebase would give
+                # it one (the lead's ruling of 2026-12-26).
+                raise invalid(
+                    {f"custom[{index}].base": "outside_roles"},
+                    f"an agent of an owner who is no member holds the role {role['name']}",
+                )
         for name in old.keys() - {r["name"] for r in parsed}:
             found = project_roles.uses(conn, project, name)
             if found:
@@ -154,8 +167,45 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
             {"fields": ["roles"], "old": list(old.values()), "new": new},
             actor=caller.actor(mine.id),
         )
+        _clear_merge_role(conn, project, old.keys() - {r["name"] for r in parsed}, caller, mine)
         return idempotency.Outcome(
             200, "roles", project.id, {"custom": new, "version": version + 1}
         )
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+# The `reason` of the `policy_changed` a role's removal writes when it clears the merge role.
+ROLE_REMOVED = "role_removed"
+
+
+def _clear_merge_role(
+    conn: Connection, project: Any, removed: set[str], caller: Any, mine: Any
+) -> None:
+    """A removed project role that `policy.review_merge_role` names: the setting goes back to
+    `null` in the same transaction, with its own `policy_changed` and reason (the lead's
+    ruling 1 on the build, 2026-12-25; §2.3, §6.1). The setting only names a role and
+    enforces nothing, so it never blocks the removal as `role_in_use` does. A built-in role's
+    name stays: it still means the built-in role (§2.3, "Marketing"). `project` is the row
+    read before the `PUT`, its policy unchanged by it."""
+    named = project.review_merge_role
+    if named is None or named not in removed or named in ROLES:
+        return
+    before = policy.of(project)
+    after = {**before, "review_merge_role": None}
+    conn.execute(
+        update(t.project).where(t.project.c.id == project.id).values(review_merge_role=None)
+    )
+    rules.bump(
+        conn,
+        project,
+        "policy_changed",
+        ["all"],
+        {
+            "old": policy.shown(conn, before),
+            "new": policy.shown(conn, after),
+            "reason": ROLE_REMOVED,
+        },
+        actor=caller.actor(mine.id),
+        again=True,  # the roles' own `policy_changed` above moved the version already
+    )

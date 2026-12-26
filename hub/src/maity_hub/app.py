@@ -108,6 +108,7 @@ from maity_hub.routes import (
     cross_chats,
     device_codes,
     email_sign_in,
+    forge_credentials,
     forge_links,
     forge_token,
     forge_webhook,
@@ -677,6 +678,7 @@ def create_app(
     app.include_router(me_routes.router, prefix=prefix)
     app.include_router(notifications.router, prefix=prefix)
     app.include_router(forge_links.router, prefix=prefix)
+    app.include_router(forge_credentials.router, prefix=prefix)
     app.include_router(notification_settings.router, prefix=prefix)
     app.include_router(admin.router, prefix=prefix)
     app.include_router(maintenance_routes.router, prefix=prefix)

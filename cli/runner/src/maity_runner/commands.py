@@ -428,6 +428,14 @@ def _check_push_keys(report: Report, cfg: config.Config) -> None:
         kept_out = pushkey.harness_excluded(harness_id)
         if kept_out is not None:
             report.warn(f"push_key: no push key for {kept_out}")
+        elif cfg.local is not None and harness_id == "codex":  # the same promise, for Codex
+            report.ok(
+                "push_key: offered to Codex placements that start with their sandbox on this "
+                "machine: the session's `maity git push` hands the push to the runner through "
+                "a push request in the clone's .git/maity, and the runner pushes from outside "
+                "the sandbox, which reaches neither the key's agent nor the forge; a Codex "
+                "placement that starts without its sandbox gets none"
+            )
         elif cfg.local is not None:  # promised only where there is a local backend to keep it
             report.ok(
                 "push_key: offered to Claude Code placements that start with their sandbox on "

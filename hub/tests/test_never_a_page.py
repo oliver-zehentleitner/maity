@@ -47,6 +47,7 @@ STAYS = [
     "/nobody-here",
     "/nobody-here/no-project",
     "/nobody-here/no-project/board",
+    "/nobody-here/no-project/files",  # the Files view, §8.7.1 (tsk-mkrqjk6ebz4m)
     "/nobody-here/no-project/team/agt-a/sessions/abcd",
     "/nobody-here/agents/some-bot",
     "/nobody-here/no%2Fproject/board",  # an encoded slash stays inside its segment

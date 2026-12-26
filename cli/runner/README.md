@@ -245,7 +245,16 @@ A Claude Code placement of that repository that starts with its sandbox
 on, on the local backend, then pushes with `maity git push`: the runner
 starts one `ssh-agent` per placement as the agents' user, hands it the
 key on standard input, and writes the `push_ssh` record that names the
-agent's socket; `git push` itself is denied in that session.
+agent's socket; `git push` itself is denied in that session. A Codex
+placement of that repository that starts with its sandbox on, on the
+local backend, gets the key the same way; its `maity git push`, which
+runs inside Codex's sandbox and reaches neither the socket nor the forge,
+writes a push request into the clone's `.git/maity`, and the runner,
+which marks that it serves them there (`push_requests`, `v1`), runs the
+push outside the sandbox as the agents' user and writes the answer back.
+Each tick serves at most one request per placement, in a thread of its
+own per placement, so a push of up to 605 s does not hold up the tick
+([the push request](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push-request-of-a-codex-placement)).
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#as-a-service-on-linux)
 (step 7) has how to make the key and the `known_hosts` file. `maity-runner
 check` reads both files as a start would, a failure an error, and says
@@ -317,8 +326,8 @@ paths found.
 
 A repository whose URL carries a port gets no push key: write the entry,
 and the project's repository URL on the hub, without one, and give the
-ssh port in `[forge_ssh]`. Other harnesses (Codex, opencode, agy), Claude
-Code without its sandbox, and ssh hosts get no push key yet; `check` and
+ssh port in `[forge_ssh]`. Other harnesses (opencode, agy), Claude
+Code and Codex without their sandbox, and ssh hosts get no push key yet; `check` and
 the log say so for each.
 
 For agents that open their pull requests themselves, set `pull_requests`:

@@ -198,6 +198,12 @@ ENTRIES: tuple[Entry, ...] = (
         _limit(limits.PROJECT_STORAGE),
         admin=LIMITS,
     ),
+    Entry(
+        "MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN",
+        "limits",
+        _limit(limits.HUMAN_STORAGE),
+        admin=LIMITS,
+    ),
     Entry("MAITY_MAX_ATTACHMENT_STORAGE", "limits", _limit(limits.STORAGE), admin=LIMITS),
     Entry("MAITY_MAX_READS_PER_MINUTE", "limits", _limit(limits.READS), admin=LIMITS),
     Entry("MAITY_ROUTE_LIMITS", "limits"),

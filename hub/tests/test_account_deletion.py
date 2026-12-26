@@ -1718,6 +1718,14 @@ def test_forge_links_and_sign_in_links_go_with_the_account(
                 status="active", set_at=now, checked_at=now,
             )
         )  # fmt: skip
+        conn.execute(
+            insert(t.forge_credential).values(
+                id="fcr-pat", human_id=pat.id, name="bot", forge="github", host="github.com",
+                kind="token", token_type="github_fine_grained", login="pat-bot",
+                status="active", token_sealed=b"sealed", generation="c" * 32, checked_at=now,
+                set_at=now, created_at=now,
+            )
+        )  # fmt: skip
     token = requested(pat, migrated)
     assert press(pat, token).status_code == 200
     with migrated.connect() as conn:
@@ -1729,6 +1737,7 @@ def test_forge_links_and_sign_in_links_go_with_the_account(
             t.forge_link,
             t.forge_link_state,
             t.forge_token,
+            t.forge_credential,
         ):
             left = conn.execute(select(table).where(table.c.human_id == pat.id)).first()
             assert left is None, table.name

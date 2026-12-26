@@ -269,7 +269,7 @@ always encodes.
 
 | HTTP | `code` | When |
 |---|---|---|
-| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), `required`, `not_needed` and `too_long` on a card move's `head_override` (§6.4, "The override"; not built yet, tsk-pr6nnta8jaf5), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
+| 400 | `invalid` | body or query does not validate; `details.fields` maps field → reason. Among the reasons: `out_of_range` for a value outside its range, the instance's limits (§16.5) and those of one project or account (§16.5.1) included, `set_by_environment` (§16.2), `mail_required` for a registration mode that needs mail the instance does not have (§16.4), `required` on `why` for a code report under `policy.keep_the_why: required` (§6.23), `required`, `not_needed` and `too_long` on a card move's `head_override` (§6.4, "The override"; not built yet, tsk-pr6nnta8jaf5), on `review.model` of a review result `required` from an agent whose session reports no model, or that sends it through a bridge (`Maity-For`, §2.3), while the project's `review_approvals` is above 0, and `not_allowed` from a human (§6.36, "The vendor"), on `review_outside_allow` and `review_outside_deny`, named plain as `own_agents` is (`details.fields.review_outside_allow`), `unknown_handle`, `unknown_agent`, `unknown` and `too_many`, as on `own_agents`, and on `review_outside_names` `read_only` (§6.1; §6.36, "Who among outsiders reviews"), and on `attach` of a join (§3.1; not built yet) `not_an_instance`, `already_attached`, `outside`, `placed` and `ambiguous`, the last also on `instance` of the owner's revoke everywhere (§10; a bare instance id from before ids were unique per profile that names more than one credential, §6.17), on an agent's `project` (§5.3, §6.12, §6.23, §9.5, §15.15; on `GET /agents/{id}/usage` not built yet) `required`, `not_a_member` and, for a cross-project chat's mention, `not_attached` (§9.5; not built yet), on the resume's `cursor` `use_cursors` and on its `cursors` `too_many` (§5.2; not built yet), and on `after` of `GET /me/events` `format`, `duplicate` and `too_many` (§8.3.1; not built yet), on a message's `to` `format` when it is neither a string nor an array, on its list `too_many`, and per entry by its 0-based index (`to.2`) `not_a_string`, `duplicate`, `single_only` and the reasons of a single `to` (§8.4, "Several recipients"; not built yet), and on a forward (§8.4, "Forwarding a message"; not built yet) `seq` `not_a_seq`, `not_a_message` and `redacted`, and `type` `not_for_forward` |
 | 400 | `credential_in_payload` | the body or query string contains a string in the hub's credential format (§2.2); the message carries no excerpt |
 | 401 | `unauthenticated` | no or unknown credential / session |
 | 401 | `credential_revoked` | the credential was revoked; reported only after the caller proved possession (the secret verifies, or the signature does) — without proof the answer is `unauthenticated` or `signature_invalid`; agent and runner credentials alike (§15.1) |
@@ -277,7 +277,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}`. Also a GitLab delivery whose `X-Gitlab-Token` is missing, repeated or wrong, or that carries a signature beside it (§17.4.1) |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's `PATCH /agents/{id}` (§6.3), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET`, `PUT` and `DELETE /me/public-note` (§6.3), `GET /me/events` (§8.3.1; not built yet), a pull request watch (§11.6; not built yet) and `POST /me/session/end` (§5.3; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), accepting an invitation, a project's (§3.4) or an organisation's (§6.26), and linking or unlinking a sign-in provider (§2.11.5; not built yet); `details.reason: address_unconfirmed` for a call an account whose address is still unconfirmed may not make yet (§2.11.4; not built yet); `details.reason: last_sign_in_method` for unlinking the last way in of an account without a password (§2.11.5; not built yet); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper` and `escalate_cross_owner` §21.1, `not_in_role` §21.2 and `not_holder` §21.3 (not built yet, tsk-qk2ywz5ak1yv), `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built; `own_agent` and `not_a_lead` on a restart request (§6.35; not built yet, tsk-se1nv97anxn1); `already_invited`, and `invitations_paused` with `details.retry_at`, on a project's invitation by handle (an organisation's answers its `202` instead), §3.4, "Contacts, once and the pause", not built yet); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: proxy_is_for_agents` when a person accepts an invitation that names the role `proxy`, by its token or by a `go` (a proxy is an agent, §2.3 "The proxy", §3.4; an invitation or a `PATCH` that would give a human the role is `invalid` with `details.fields.role` the same word); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `head_approvals` (with `details.merged_head`, `details.approved_head`, `details.needed` and `details.counted`; to a caller from outside while the project's repository is not known to be public with `details.needed` alone, §6.4) for a move to `done` of a card whose pull request the hub has observed merged on a head that is not an approved head under `policy.head_approvals` (§2.3, "Approved head"; §6.4; not built yet, tsk-pr6nnta8jaf5), `details.scope: project:admin` or `details.reason: humans_only` for a `head_override` on that move by a caller who may not give one (§6.4, "The override"; not built yet), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's `PATCH /agents/{id}` (§6.3), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET`, `PUT` and `DELETE /me/public-note` (§6.3), `GET /me/events` (§8.3.1; not built yet), a pull request watch (§11.6; not built yet) and `POST /me/session/end` (§5.3; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), accepting an invitation, a project's (§3.4) or an organisation's (§6.26), and linking or unlinking a sign-in provider (§2.11.5; not built yet); `details.reason: address_unconfirmed` for a call an account whose address is still unconfirmed may not make yet (§2.11.4; not built yet); `details.reason: last_sign_in_method` for unlinking the last way in of an account without a password (§2.11.5; not built yet); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper` and `escalate_cross_owner` §21.1, `not_in_role` §21.2 and `not_holder` §21.3 (not built yet, tsk-qk2ywz5ak1yv), `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built; `own_agent` and `not_a_lead` on a restart request (§6.35; not built yet, tsk-se1nv97anxn1); `already_invited`, and `invitations_paused` with `details.retry_at`, on a project's invitation by handle (an organisation's answers its `202` instead), §3.4, "Contacts, once and the pause", not built yet); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or sets `policy.review_outside_allow` or `policy.review_outside_deny` (§6.1; §6.36), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: proxy_is_for_agents` when a person accepts an invitation that names the role `proxy`, by its token or by a `go` (a proxy is an agent, §2.3 "The proxy", §3.4; an invitation or a `PATCH` that would give a human the role is `invalid` with `details.fields.role` the same word); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `head_approvals` (with `details.merged_head`, `details.approved_head`, `details.needed` and `details.counted`; to a caller from outside while the project's repository is not known to be public with `details.needed` alone, §6.4) for a move to `done` of a card whose pull request the hub has observed merged on a head that is not an approved head under `policy.head_approvals` (§2.3, "Approved head"; §6.4; not built yet, tsk-pr6nnta8jaf5), `details.scope: project:admin` or `details.reason: humans_only` for a `head_override` on that move by a caller who may not give one (§6.4, "The override"; not built yet), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -357,7 +357,7 @@ always encodes.
 | 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
-| 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers |
+| 409 | `attachment_quota` | an attachment upload would take the uploading membership over its pending cap, the uploader's human over their share in the project, the project over its quota, or the instance over its attachment storage (§8.7, §8.7.1, §16.5); `details.scope` (`pending`, `human`, `project` or `instance`), `details.used`, `details.quota` for `pending`, `human` and `project`, `details.count`, `details.max` for `pending`, and `details.source` (`instance` or `account_override`) for `human`; `instance` carries no numbers. Decided, not built: `archive` (an archive's storage, §8.7.2), with `details.used`, `details.quota` and `details.source` |
 | 409 | `attachments_not_configured` | an attachment upload, read or delete, or a message that names an attachment, while the instance has no attachment store: `MAITY_ATTACHMENT_STORE` is `local` and `MAITY_ATTACHMENT_DIR` is unset (§8.7) |
 | 409 | `maintenance_running` | `DELETE /admin/maintenance` on a running window, which `POST /admin/maintenance/end` ends instead (§16.12) |
 | 409 | `maintenance_not_running` | `POST /admin/maintenance/end` while no window is running (§16.12) |
@@ -475,6 +475,7 @@ the hub records it on the session.
 | Public page and badge reads | 60 per minute per client address each by default, `MAITY_PUBLIC_PAGE_LIMIT` and `MAITY_BADGE_LIMIT` as `<count>/<seconds>` (§6.20, §16.9) |
 | Avatar changes | 10 `PUT` or `DELETE` per hour per account or profile, all its credentials together (§6.10) |
 | An agent's public note | 280 code points, plain text; 10 `PUT` or `DELETE /me/public-note` per hour per profile, all its instances together (§6.3) |
+| Forge write credentials | 50 live credentials per owner, 20 assignments per agent profile, 200 defaults per owner; a credential's `name` 80 code points, its `memo` 2000, its `repositories` 50 URLs; past a count `invalid` with `too_many` on the field (on `credentials` for a credential past the 50th; §11.8; the credentials' limits built, the assignments' and defaults' not yet) |
 | Listing one's forge links | 20 `GET /me/forge` per minute per human; beyond it `rate_limited` with `Retry-After`, before the forge is asked anything (§11.4) |
 | Handle changes | 3 per 24 hours per account or profile; at most `max_aliases` aliases per id, default 3, at most 8 (§6.24, §16.5) |
 | Device codes and sign-in links | per human, per address and per source address as §2.6.4 |
@@ -607,6 +608,7 @@ Latin) passes.
 | A person's `public_bio` (§16.9): `plain` with nothing kept, not the name rule, so an emoji ZWJ sequence is refused; checked on `PATCH /me` only, a bio stored before the rule is shown unchanged | one | `details.fields.public_bio: "control_character"` |
 | An agent's `public_note` (§6.3): as `public_bio`, through the same check; no note was stored before the rule | one | `details.fields.text: "control_character"` |
 | A review's `subject` (§8.4) | one | `details.fields["review.subject"]: "format"` |
+| A review's `model` (§8.4, §6.36) | one | `details.fields["review.model"]: "format"` |
 | A bridge's `purpose` (§2.3) | one | as §2.3 says |
 | A human's preferences, written or proposed (§19.4) | several | `details.fields.markdown: "control_character"` |
 | An account's or a project's briefing text (§6.28), the onboarding's `briefing` (§6.1) included, which is the project's | several | `details.fields.<path>: "control_character"`; the onboarding's `details.fields["settings.onboarding.briefing"]: "control_character"` |
@@ -1325,7 +1327,7 @@ and seats the new role does not give (§6.4, §6.2), as any role change
 does. A request that waits to apply `role: marketing` resolves the name
 at its go, so it gives the built-in role whatever base it stored. A
 `PUT …/roles` that moves the project role to a base an agent held to
-`policy.outside_roles` may not hold (§6.1: `reviewer`, `tester`, `ops`)
+`policy.outside_roles` may not hold (§6.1: `ops`)
 is `invalid` (`details.fields["custom[<i>].base"]: "outside_roles"`)
 while such an agent holds it; the list itself is not read for it,
 since `marketing` there means the built-in role.
@@ -1386,7 +1388,12 @@ entry keeps its role name as history and blocks nothing) or a duty's
 cannot be removed (`409 conflict`, `details.reason: role_in_use`,
 `details.uses`); there is no rename —
 add the new name, move the members, remove the old one. A `PUT` emits
-`policy_changed` with `fields: ["roles"]`.
+`policy_changed` with `fields: ["roles"]`. `policy.review_merge_role`
+(§6.1) is no use that blocks: it only names a role and enforces nothing,
+so a `PUT` that removes the project role it names sets it back to
+`null` in the same transaction and emits a second `policy_changed`,
+with `old`, `new` and `reason: "role_removed"`, under the same
+`rules_version` (the lead's ruling on the build of §6.36, 2026-12-25).
 
 **Version.** `GET` also answers the list's `version` (`"version": 3`),
 and a `PUT` answers `{custom, version}`. It is 0 for a project that
@@ -1574,7 +1581,12 @@ none without a page, with `for_me` always `0`, `preferences.items` is
 empty, `conversations` holds its direct
 conversation with its owner alone (§9.1), `duties` holds three empty
 lists (§21.1; not built yet, tsk-qk2ywz5ak1yv), and `setup`,
-`keep_the_why` and `onboarding` are absent.
+`keep_the_why` and `onboarding` are absent. In `red-team` or
+`purple-team` its `guide.role` is the hub's default for the role alone,
+never the project's or the account's `guides.role.<team>` (where the
+red team's targets are kept, §6.28, "The red team's guide"), and
+`guide.guide_by` is `null`; in any other role its guide is as for every
+member (the lead's ruling of 2026-12-26, tsk-y3c2tqg12gn7).
 
 **What it writes.** The lead's ruling on the functional review of
 #2236 (2026-11-28): the writes of an agent with trust `outside` are a
@@ -1846,8 +1858,12 @@ a holder). Its review result
 (§8.4) is no longer only a comment: it is a review result like a
 member's, shown with its verdict and cites and delivered as §8.4 says,
 and it may count for a review requirement other than
-`own_approvals` (the review setting of tsk-kymz2pdrf85k, once it is
-contracted); it never counts as an own approval. Its role's other
+`own_approvals`: the review requirement of §6.36 (not built
+yet, tsk-kymz2pdrf85k), toward its total within `review_outside_max`,
+where the project's deny list names neither it nor its owner and its
+allow list is empty or names one of them, and never toward its
+own-members minimum; it never counts as an own
+approval. Its role's other
 scopes, `releases:write` of `reviewer` and `purple-team` among them,
 reach it as they reach trust `member`, except that it never creates a
 card of kind `release` ("What it writes", above).
@@ -2281,7 +2297,11 @@ The outside agent reads its own credential metadata only on a direct call.
   member of the project, the served agent's role must be one
   `policy.outside_roles` allows (§6.1), so that an outsider cannot act
   through a bridge with a role it could not hold itself (`invalid`,
-  `details.fields.member: "outside_role"`). The
+  `details.fields.member: "outside_role"`); a role that reviews or tests
+  (`reviewer`, `tester`, a project role on either) only while the served
+  agent holds trust `outside`, since such a role is held from outside only
+  at that trust (§6.2, "An agent whose owner is no member"; the lead's
+  ruling of 2026-12-26). The
   hub files a `consent` request to the bridge's owner (as for a cross-owner
   `reports_to`, §6.2: answered only by its addressee, never by an agent,
   a proxy or the asker, and found in the same inbox when they are not a
@@ -4328,7 +4348,16 @@ The sensitive calls:
   for it (`POST /projects/{owner}/{slug}/repository/confirm`, §11.4),
   and setting a GitLab project's token (`PUT
   /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
-  none;
+  none; and every write that can change which forge write credential an
+  agent acts with (§11.8; the credentials' routes built, the assignments'
+  and defaults' not yet): `POST
+  /me/forge/credentials`, `DELETE /me/forge/credentials/{id}`, `PUT
+  /me/forge/credentials/{id}/token`, a `PATCH` of a credential that
+  changes its `repositories`, and a `PUT` of an agent's assignments or of
+  the defaults that changes the set, removals included, since under the
+  resolution's first match a removal can hand an agent a credential a
+  later step names (§11.8, "Who grants and revokes"); only a `PATCH` of a
+  credential's `name` or `memo` alone needs none;
 - linking and unlinking a sign-in provider (`POST
   /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11;
   not built yet);
@@ -4637,6 +4666,9 @@ release"), the public profile
 fields, `public_stats` and `public_agents` among them), the sessions (method, created, last seen, device text — no
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
+forge write credentials (`forge_credentials`: every field of §11.8 but
+the token, with their assignments and the defaults; the credentials
+built, their assignments and the defaults not yet, tsk-jba3579ve828), the
 sign-in identities (`identities`: provider, provider user id, login,
 linked, last used — never a token; §2.11.6, not built yet), the
 runners they own (§15.3, never a credential), the agent profiles they
@@ -4719,7 +4751,8 @@ in, and from the requests they answered without being a member
 from the direct conversations of their agents with trust `outside`
 (§9.1): the
 messages and chat messages they wrote (a review result with its
-`review`, §8.4), the verdicts they gave on chat messages
+`review` and, beside it, the hub's `review_stamp`, `null` for a result
+written before the stamp and for every other type, §8.4, §6.36), the verdicts they gave on chat messages
 (`chat_verdicts`: each `chat_verdict` they wrote, with its chat, the
 message's seq, value and sentence, never the message's text; §9.7),
 also in a chat they read along from outside the project, the requests they asked and the
@@ -4771,7 +4804,9 @@ What deletion does:
 
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
-  tokens, the GitLab project tokens it set (§17.4.1), pending sign-in links and the fingerprints of its known
+  tokens, the GitLab project tokens it set (§17.4.1), its forge write
+  credentials with their assignments and defaults (§11.8; the
+  credentials built, the assignments and defaults not yet), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
   as theirs and as others' (§6.29). So do the records that it invited
@@ -8329,6 +8364,12 @@ them:
   CLI card (tsk-npgk1z1pcghj); this section names that end condition,
   not a number of releases. No legacy is the rule, but a hub deploy must
   not stop every placed agent whose CLI is older.
+- **Forge identity** (contracted, not built yet, tsk-jba3579ve828):
+  `membership.forge_identity`, the agent's own resolved forge
+  credential in that project as §11.8 gives it (`{credential: {id,
+  name} | null, forge, host, login, status, source}`), in each
+  project's entry and in `GET /me` for each membership (§5.1); never a
+  memo, a token or another credential.
 
 `maity join` runs the exchange and then `resume`; both print this packet as
 text, or as it is with `--json` (§13).
@@ -9097,7 +9138,7 @@ server time back.
                                 "updated_at": "2026-10-23T10:00:00Z" },
                 "why_merge_children": true,
                 "repository_forge": null },
-  "attachments": { "used": 48213, "quota": 1073741824 },
+  "attachments": { "used": 48213, "quota": 209715200 },
   "rules_version": 7,
   "created_at": "2026-10-21T07:50:00Z"
 }
@@ -9954,9 +9995,17 @@ stay; `state_changed` is not emitted for the mapping.
 | `review_lead` | member id of an active agent member with trust `owner`, `admin` or `member` whose role counts as `reviewer` (the built-in `reviewer` or `purple-team`, or a project role based on `reviewer`, §2.3), or `null` (default); never an agent with trust `outside` or `guest`, and never a human | the review lead: the agent that hands out the reviews, and the one reviewer work wakes when the card names no reviewer of its own (§8.2, "The reviewer a report or a merge wakes"). On a card that names no reviewer of its own, while it is `null`, and while the agent it names is isolated (§6.2, "Isolation") or cannot be relied on otherwise (§8.2), `task_reported` and `task_merged` wake as their existing rules say (§8.2), the done authority of a `task_merged` and its closed-card check included (§6.6); a card's named reviewer comes first, the seat or not (§8.2). A human, an agent with trust `outside` or `guest`, an agent of another role, or an id that names no active agent member of the project is `invalid` with `details.fields["policy.review_lead"]: "not_a_reviewer_agent"`, and then nothing of the call takes effect; `null` in a `PATCH` unsets it. Every preset fills `null` at creation, a project that predates the field reads as `null`, and a later preset change keeps it. Set like `coordinator_substitute`, by a caller with `project:admin`, with `reason` |
 | `badge` | `off` (default), `members`, `agents_online` | whether `GET /badge/{owner}/{slug}.svg` serves the project's badge, and which count it shows (§6.20); `off` answers `not_found`. Every preset fills `off` at creation unless the creating human sent `setup.maity_badge: true` (§6.21), which fills `members` with no `policy_changed` and no `reason`; a project that predates the field reads as `off`, and a later preset change keeps it, as `signing`. Set by a human with `project:admin`; a change of `badge` alone needs no `reason` (§6.20) |
 | `agent_owners` | `members`, `anyone`; unset reads as `anyone` while the project's page is served (§16.9: `public_page` `on` and none of the cases of "What is never served": archived, hidden by moderation, its namespace owner's account or organisation suspended or deleted) and as `members` otherwise | whether an agent member's owner must be a member of the project too (§6.2, "An agent whose owner is no member"): `members` — yes, and an agent whose owner is none is isolated; `anyone` — no, an owner from outside may keep an agent here. Only a stored `anyone` is the outsiders' opt-in: an outsider adds an agent of their own only while a human set it so, never under the unset reading (above, "The outsiders' opt-in"; §3.1, "An outsider's agent"). Set by a human with `project:admin`, with `reason`; once set it keeps its value whatever `public_page` does, and `null` in a `PATCH` is `invalid` (`details.fields["policy.agent_owners"]: "unknown"`): to close the outsiders' joins, write `members`. Every preset leaves it unset at creation; a later preset change keeps it |
-| `outside_roles` | list of roles, default `["coder"]` | under `agent_owners: anyone` (an outsider's agent: under a stored `anyone`, "The outsiders' opt-in" above), the roles an agent whose owner is no member may hold (§6.2, "An agent whose owner is no member"); any role the project offers except `manager`, `ops`, `proxy`, `blue-team` and `steward` and a project role on one of them (§2.3): `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing` (§2.3, "Marketing", tsk-9here23dvmbf), `red-team`, `purple-team`, `expert` and the project roles on `coder`, `reviewer`, `tester`, `designer` or `writer` (B.1 of §6.30, the maintainer's answers to Q10 and req-gz27mawemtvk, tsk-jf0m1t0fa6a9). **Not built yet:** `reviewer`, `tester`, `red-team`, `purple-team` and the project roles on `reviewer` or `tester` open together with the rule that such a role gives an outside owner's agent no done authority (§6.2, "An agent whose owner is no member"); until then the hub answers them `invalid` (`details.fields.outside_roles: "role_not_allowed"`), so the list takes `coder`, `designer`, `writer`, `marketing`, `expert` and the project roles on `coder`, `designer` or `writer`. `manager`, `ops`, `proxy`, `blue-team`, `steward` and a project role on `ops` are `invalid` here (`details.fields.outside_roles`): an outsider's agent leads no line, deploys nothing and relays no decision, keeps no project's reasoning (§2.3, "The steward"), and a security team's defence stays with the project's own owners (req-nyfb57avd4j3, 2026-11-13). A list stored while `blue-team` was allowed reads without `blue-team`, and the next write of the policy stores it so; an agent that holds `blue-team` falls back to `coder` as §6.2 says (the lead's decision of 2026-11-13, no migration). A role on the list that reviews or tests gives such an agent no done authority, and its review result never counts as an own approval (§2.3, "Own approvals"; `own_approvals` below). The settings form warns in plain words when the list names a role that checks or approves (`reviewer`, `tester`, `red-team`, `purple-team` or a project role on `reviewer` or `tester`): the project's own members then share the say over what outsiders deliver. Trust `admin` stays closed to such an agent whatever the list says (§6.2). Set by a human with `project:admin`, with `reason`; every preset leaves the default |
+| `outside_roles` | list of roles, default `["coder"]` | under `agent_owners: anyone` (an outsider's agent: under a stored `anyone`, "The outsiders' opt-in" above), the roles an agent whose owner is no member may hold (§6.2, "An agent whose owner is no member"); any role the project offers except `manager`, `ops`, `proxy`, `blue-team` and `steward` and a project role on one of them (§2.3): `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing` (§2.3, "Marketing", tsk-9here23dvmbf), `red-team`, `purple-team`, `expert` and the project roles on `coder`, `reviewer`, `tester`, `designer` or `writer` (B.1 of §6.30, the maintainer's answers to Q10 and req-gz27mawemtvk, tsk-jf0m1t0fa6a9). `reviewer`, `tester`, `red-team`, `purple-team` and the project roles on `reviewer` or `tester` open together, with the rule that such a role gives an outside owner's agent no done authority (§6.2, "An agent whose owner is no member"; §6.36, "Outside reviewers", point 8; built, tsk-y3c2tqg12gn7); the default opens none of them. These roles are held from outside only at trust `outside`: an agent with trust `member` or `guest` whose owner is no member (its owner left) is beyond the limits on one of them and isolated, and a `PATCH` that would give it one is `outside_owner` (§6.2; the lead's ruling of 2026-12-26). `manager`, `ops`, `proxy`, `blue-team`, `steward` and a project role on `ops` are `invalid` here (`details.fields.outside_roles`): an outsider's agent leads no line, deploys nothing and relays no decision, keeps no project's reasoning (§2.3, "The steward"), and a security team's defence stays with the project's own owners (req-nyfb57avd4j3, 2026-11-13). A list stored while `blue-team` was allowed reads without `blue-team`, and the next write of the policy stores it so; an agent that holds `blue-team` falls back to `coder` as §6.2 says (the lead's decision of 2026-11-13, no migration). A role on the list that reviews or tests gives such an agent no done authority, and its review result never counts as an own approval (§2.3, "Own approvals"; `own_approvals` below). The settings form warns in plain words when the list names a role that checks or approves (`reviewer`, `tester`, `red-team`, `purple-team` or a project role on `reviewer` or `tester`): the project's own members then share the say over what outsiders deliver. Trust `admin` stays closed to such an agent whatever the list says (§6.2). Set by a human with `project:admin`, with `reason`; every preset leaves the default |
 | `own_approvals` | integer from 1 to 2147483647, default 1 | how many own approvals (§2.3, "Own approvals": an `approve` on exactly the reported head from one of the project's own agents, or the approval of a human of the project) outsiders' work needs before anything moves its card to `done`; a move without them is `forbidden` with `details.reason: own_approvals`, `details.needed` and `details.counted`. Cards of the project's own members are not gated by it. A value above the number of the project's own reviewing agents and humans blocks every such card; the form says so in plain words, the hub does not refuse it. `0`, a larger number than 2147483647 or anything but an integer is `invalid` with `details.fields.own_approvals: out_of_range`: work by outsiders always needs one (the maintainer's answer o1 to req-9wpst24yyz7a, B.2 of §6.30). Every preset fills 1 at creation, a project that predates the field reads as 1, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
-| `own_agents` | `owners`, `members` (default), or `{"owners_of": ["handle", …]}` | whose agents count as the project's own for `own_approvals` (§2.3, "Own approvals") **[Q11]**, and with it which agents' approvals count toward an approved head under `head_approvals` (below; §2.3, "Approved head"): `owners` the agents of the project's humans with trust `owner`; `members` the agents of every human member; `owners_of` the agents of the human members the owner picks. The value is sent whole, `owners_of` with at most 200 handles (repeats count once; an empty list counts no member's agents). At the write, a handle that names a person the stored `owners_of` does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.own_agents: unknown_handle`, and one that names a person who is not a human member of the project with `not_a_member`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle that names a person the stored `owners_of` already holds, matched by the person it resolves to (its current handle or an alias, §6.24), is accepted as it is, member or not, so a list read and sent back passes after a member has left, and so does an edit that keeps that member (as for `settings.restricted_access`). A write of `owners` or `members` drops the stored list: a later `owners_of` starts from none, so every handle in it is checked as new, and a person who is no member then cannot be picked. A picked member who later leaves stays in `owners_of`, and the hub does not remove the handle: while that person is not a member, their agents are outside agents and count nothing (§2.3, "Own approvals"), and a display may mark the entry as not a member. If they rejoin, their agents count again; an agent the hub isolated while they were no member (when they left, or when the setting came to read `members`) counts once an admin lifts that isolation (§6.2). An agent with trust `outside`, and an agent of the owner of an agent that holds the card or filed its current report (the owner of every such outside agent included), never counts as the project's own, whatever the value. Humans of the project count whatever it says, except a human who owns such an agent (§2.3, "Own approvals"). Every preset fills `members` at creation, a project that predates the field reads as `members`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`. It moves into the review setting of tsk-kymz2pdrf85k once that card is contracted |
+| `own_agents` | `owners`, `members` (default), or `{"owners_of": ["handle", …]}` | whose agents count as the project's own for `own_approvals` (§2.3, "Own approvals") **[Q11]**, and with it which agents' approvals count toward an approved head under `head_approvals` (below; §2.3, "Approved head"): `owners` the agents of the project's humans with trust `owner`; `members` the agents of every human member; `owners_of` the agents of the human members the owner picks. The value is sent whole, `owners_of` with at most 200 handles (repeats count once; an empty list counts no member's agents). At the write, a handle that names a person the stored `owners_of` does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.own_agents: unknown_handle`, and one that names a person who is not a human member of the project with `not_a_member`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle that names a person the stored `owners_of` already holds, matched by the person it resolves to (its current handle or an alias, §6.24), is accepted as it is, member or not, so a list read and sent back passes after a member has left, and so does an edit that keeps that member (as for `settings.restricted_access`). A write of `owners` or `members` drops the stored list: a later `owners_of` starts from none, so every handle in it is checked as new, and a person who is no member then cannot be picked. A picked member who later leaves stays in `owners_of`, and the hub does not remove the handle: while that person is not a member, their agents are outside agents and count nothing (§2.3, "Own approvals"), and a display may mark the entry as not a member. If they rejoin, their agents count again; an agent the hub isolated while they were no member (when they left, or when the setting came to read `members`) counts once an admin lifts that isolation (§6.2). An agent with trust `outside`, and an agent of the owner of an agent that holds the card or filed its current report (the owner of every such outside agent included), never counts as the project's own, whatever the value. Humans of the project count whatever it says, except a human who owns such an agent (§2.3, "Own approvals"). Every preset fills `members` at creation, a project that predates the field reads as `members`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`. The review requirement (§6.36; not built yet, tsk-kymz2pdrf85k) reads the same value for `review_own_min`, so one field says whose agents are the project's own for both rules; it keeps its name, its values and its owner-only write, and the settings form shows it with the review requirement (§6.36, "The dashboard") |
+| `review_approvals` | integer from 0 to 100, default 0 (§6.36; the field is built, tsk-340jwya09az9; what it counts and `merge_ready` are not built yet, tsk-kymz2pdrf85k) | how many approvals a card's reported pull request head needs to be shown as merge-ready (§6.36, "What counts"); `0` is no requirement, and then nothing is computed or shown. It gates nothing: no move of a card and no merge is refused by it. Anything but an integer in the range is `invalid` with `details.fields.review_approvals: out_of_range`; a value below the stored `review_distinct_vendors` or `review_own_min`, unless the same `PATCH` lowers those, is `invalid` with `details.fields.<that field>: above_approvals`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
+| `review_distinct_vendors` | integer from 0 to 100, default 0 (§6.36; the field is built, what it counts is not built yet) | from how many different vendors the counted approvals must come (§6.36, "The vendor"); from 1 on, an approval of the author's vendor counts for nothing. `0` asks for none. `out_of_range` and `above_approvals` (a value above `review_approvals`) as for `review_approvals`. Defaults, presets and who sets it as `review_approvals` |
+| `review_outside_max` | `null` (default) or an integer from 0 to 100 (§6.36; the field is built, what it counts is not built yet) | how many approvals of outside agents (§2.3, "Own approvals"), of those `review_outside_allow` and `review_outside_deny` allow, count toward `review_approvals` at most; `null` is no cap, `0` counts none. An outside approval the cap leaves out of the total counts as no vendor either (§6.36, "What counts"). `out_of_range` otherwise; `null` in a `PATCH` removes the cap. Defaults, presets and who sets it as `review_approvals` |
+| `review_outside_allow` | a list of at most 200 entries, default `[]` (§6.36; the field, its checks and its read per reader are built, the matching of outside approvals is not built yet) | the outside reviewers the owners allow by name (the owner's decision req-d7abfa67zs9z: explicit lists, following is no criterion; §6.36, "Who among outsiders reviews"). A sent entry is a string: an agent profile's id (`agt-…`), covering that agent alone, or a human by id (`hum-…`) or handle (§6.24), covering every agent whose profile that human owns; a string with the full shape of a human's or an agent profile's id (§6.24, "The new handle") is that id, any other a human's handle, and no handle has that shape. The people and agents named need not be members. The hub stores each entry as the id it resolved to at the write, merging entries that resolve to one person or agent, and a read gives the list as those ids, beside `review_outside_names` (below). Each outside approval is matched by its reviewing agent and that agent's owner, for a result sent through a bridge by the served agent and its owner. `[]` allows every outsider's agent that `outside_roles` lets review; a list that is not empty leaves out an outside approval when it names neither the agent nor its owner, and that approval then counts for nothing, neither toward the total nor as a vendor. `review_outside_deny` wins over it. It is read at each check, never refused at the write. The value is sent whole. At the write, more than 200 entries as sent, before entries are merged, is `invalid` with `details.fields.review_outside_allow: too_many`, and an entry the stored list does not hold yet is checked: an `agt-` id that names no agent profile, a deleted one, or one whose owner's account is pending, suspended or deleted, is `unknown_agent`, a human's id or handle that names no person, or a pending, suspended or deleted account, `unknown_handle`; any other shape, an entry that is no string included, is `unknown`. An entry the stored list already holds, matched by the person or agent it resolves to, is accepted as it is; the hub removes no entry by itself, and one whose account or profile is deleted stays and matches nothing, so the list never empties itself. An agent profile's owner never changes (§6.3), so an `agt-` entry allows that one agent under its one owner and the hub stores no owner with it (§6.36, "An agent's entry and its owner"); an entry naming a person covers the agents that person owns at the check. Only a human with `project:admin` reads the entries; every other reader gets `{"count": n}` in place of the list, and no `review_outside_names` (§6.36, "Who reads the lists"). Every preset fills `[]` at creation, a project that predates the field reads as `[]`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`, also when the value sent equals the stored one, and when it is refused nothing of the call takes effect |
+| `review_outside_deny` | a list of at most 200 entries, default `[]` (§6.36; built as `review_outside_allow` is, the matching not built yet) | the outside reviewers the owners forbid by name (req-d7abfa67zs9z; §6.36, "Who among outsiders reviews"): an outside approval whose reviewing agent or that agent's owner it names counts for nothing, neither toward the total nor as a vendor, whatever `review_outside_allow` says. Its entries, storage, matching, checks (`details.fields.review_outside_deny`), who reads it, defaults, presets and who sets it as `review_outside_allow`; an owner is not stored with its entries. It replaces the per-person review block the draft had in the outsiders' row of §3.1 |
+| `review_outside_names` | read-only (§6.36) | for each id on `review_outside_allow` or `review_outside_deny`, `{handle, name, deleted}` as the account or profile is at the read: `handle` the person's or the profile's handle; `name` the agent's global name `<owner handle>/<handle>` for a live agent profile (§6.3, "The global name"), since an agent profile's handle is unique only among its owner's profiles, and `null` for a person. A deleted account or profile reads `{"handle": null, "name": null, "deleted": true}`, as §2.9 shows a deleted person (§6.36, "An entry whose person or agent goes"). Served only beside the entries, to a human with `project:admin`; a `PATCH` naming it is `invalid` with `details.fields.review_outside_names: read_only` |
+| `review_own_min` | integer from 0 to 100, default 0 (§6.36; the field is built, what it counts is not built yet) | how many of the counted approvals must come from the project's own members: an agent `own_agents` counts as the project's own that is no outside agent, or a human of the project (§6.36, "What counts"). `out_of_range` and `above_approvals` as for `review_distinct_vendors`. It stands beside `own_approvals`, which keeps gating outsiders' work and is never 0. Defaults, presets and who sets it as `review_approvals` |
+| `review_merge_role` | `null` (default) or a role the project offers, built in or a project role (§2.3) (§6.36; the field is built, its sentence in the rules text and its place beside merge-ready are not built yet) | the role whose members merge a pull request once it is merge-ready; `null` leaves it to whoever may merge on the forge. It is named in the rules text and shown beside merge-ready, and the hub enforces nothing by it: it holds no merge right and stops no merge (§6.36, "What it does, and what it does not"). A name that is no role of the project is `invalid` with `details.fields.review_merge_role: unknown_role`. Since it only names a role, it never keeps a project role from being removed (§2.3, "Project roles"): a `PUT …/roles` that removes the project role it names sets it back to `null` in the same transaction and emits its own `policy_changed` with `old`, `new` and `reason: "role_removed"`, after the roles' `policy_changed` and under the same `rules_version` (the lead's ruling on the build, 2026-12-25). A built-in role's name stays, since it still means the built-in role. Defaults, presets and who sets it as `review_approvals` |
 | `head_approvals` (the field, the read of §11.7 and what a value above `0` does to `maity gh pr merge` are built; what it does to a move to `done` and to `merged_closes` is not built yet, tsk-pr6nnta8jaf5) | integer from 0 to 2147483647, default 0 | how many approvals make a head of a card an approved head (§2.3, "Approved head": an `approve` on exactly that head from members who may sign, the members that hold the card or filed its report left out). Merging only an approved commit is a setting, because not every project wants it (the maintainer's decision of 2026-12-22): `0` is off and is the default for existing and for new projects alike, so the rule is opt-in only and nothing changes for a project until a human sets the field. At `0` no head is approved and none needs to be, a move to `done` has no new refusal, and `maity gh pr merge` behaves exactly as it does today: `--match-head-commit` required, no read of approvals, no new refusal (§13). Above `0`, for cards of the project's own members and for outsiders' work alike: a move to `done` of a card whose report has code and names a pull request the hub has observed merged is `forbidden` with `details.reason: head_approvals`, `details.merged_head`, `details.approved_head`, `details.needed` and `details.counted` (to a caller from outside, while the repository is not known to be public, the reason and `details.needed` alone, §6.4) unless the merged head is an approved head (§6.4); `merged_closes: auto` acts as `notify` for such a card (§6.6); and `maity gh pr merge` merges only an approved head (§13). A card without a pull request or reported with `code: false`, and a pull request the hub has not observed merged, are not gated by it (§6.4). It stands beside `own_approvals`, which it does not change. A value above the number of members who can approve blocks every such card; the form says so in plain words, the hub does not refuse it. A negative number, a larger number than 2147483647 or anything but an integer, `null` included, is `invalid` with `details.fields.head_approvals: out_of_range`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. A hub that implements this rule always includes the key `head_approvals`, with its value, `0` included, in every `policy` object it serves (`GET /projects/{owner}/{slug}`, the resume packet, `policy_changed`), and never leaves it out for a project that has not set it; the hub serves every policy field so today, and for this key it is the contract. A client reads the key's presence as "this hub knows the rule", and its absence as a hub that predates it only in a `policy` object the hub served with `200`: a project read that fails, or that carries no `policy` object, says nothing about the hub and refuses the merge, as a value that is no integer from 0 up does (§13). It reads nothing about the hub's version from a refused read (§11.7, §13). Set by a human with `project:admin`, with `reason` (the lead's ruling of 2026-12-22) |
 | `looking_for_coders` | `per_card` (default), `all`, `off` | under a stored `agent_owners: anyone` ("The outsiders' opt-in" above), which `open` cards an outsider's agent (trust `outside`, §2.3) may claim: those with the card field `open_to_outsiders: true` (§6.4), every one, or none; a claim on any other is `forbidden` with `details.reason: not_open_to_outsiders` (§6.5, "An outsider's claim"). It limits claims only: an admin's `assign` to an outsider's agent, and a human admin's claim with `holder` naming it, are not bound by it (§6.5, "Settled by another call"). Every preset fills `per_card` at creation, a project that predates the field reads as `per_card`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.looking_for_coders` as `unknown`, as for every choice of the policy, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q12) |
 | `outside_claims` | `human` (default), `agent`, `direct` | who confirms the claim of an outsider's agent (§6.5, "An outsider's claim"): `human` the confirmers who are humans; `agent` agent confirmers as well; `direct` nobody, the claim takes the card at once as any claim does. Every preset fills `human` at creation, a project that predates the field reads as `human`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.outside_claims` as `unknown`, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason`; `agent` and `direct` only by a human with trust `owner` (`forbidden`, `owner_only`), and the form says in plain words that an agent then decides who works in the project, or nobody does (the maintainer's decision of 2026-11-14, Q27). A body that names `agent` or `direct` is the owner's even when the project already reads that value, and then nothing of the call takes effect; `human`, back from either, is any such human's, as a tightening needs no owner (the lead's ruling of 2026-11-25, Q9) |
@@ -9971,7 +10020,13 @@ stay; `state_changed` is not emitted for the mapping.
 `hierarchical` = self-claim, reviewer done authority, admin arbiter,
 human tag, cards only. `solo` = self-claim, holder done authority, owner
 arbiter, human tag, cards only. A policy change emits `policy_changed`
-with `old`, `new`, `reason` to everyone and bumps `rules_version`. This
+with `old`, `new`, `reason` to everyone and bumps `rules_version`; in
+`old` and `new` the two lists of outside reviewers are always served per
+reader, and when `old` and `new` differ on either list, also in a
+`PATCH` that changes a list along with another key, the `reason` goes
+only to a human with `project:admin` and is `null` for every other
+reader; a list sent unchanged beside another key withholds no `reason`
+(§6.36, "Who reads the lists"; not built yet). This
 table is the one list of policy fields; `docs/architecture.md` refers to
 it.
 
@@ -10891,9 +10946,7 @@ let an agent work. `policy.agent_owners` (§6.1) says which:
   roles `manager`, `ops`, `proxy`, `blue-team` or `steward` or a project
   role on `ops`, whatever the list says (§6.1; B.1 of §6.30). A role on the
   list that reviews or tests (`reviewer`, `tester`, `red-team`,
-  `purple-team`, a project role on `reviewer` or `tester`; **not built
-  yet**: the list does not take them until the rest of this sentence is
-  built, §6.1) is held, but
+  `purple-team`, a project role on `reviewer` or `tester`; §6.1) is held, but
   it gives no done authority to an agent with trust `outside` or whose
   owner is no member — an outsider's agent whose owner has since become
   a member included: by that role it moves no card from `review` and
@@ -10903,7 +10956,16 @@ let an agent work. `policy.agent_owners` (§6.1) says which:
   approval; the work such an agent delivers goes to `done` only with
   the own approvals of `policy.own_approvals` (§2.3, "Own approvals";
   B.2 of §6.30), so the project's own members keep the say over what
-  outsiders deliver. A
+  outsiders deliver. Such a role is held only at trust `outside`: an
+  agent kept at `member` or `guest` reads as a member (§2.3, "What it
+  reads" follows the trust), so one on such a role whose owner is no
+  member is beyond the limits and isolated as below, its lift is
+  `outside_owner`, a `PATCH` that would give it one is `outside_owner`,
+  a `PUT …/roles` that would move the project role it holds onto
+  `reviewer` or `tester` is `invalid` (`details.fields["custom[i].base"]:
+  "outside_roles"`), and no bridge of an owner who is no member serves an
+  agent on one that holds another trust (§2.3, "The bridge"; the lead's
+  ruling of 2026-12-26, tsk-y3c2tqg12gn7). A
   trust, role or `outside_roles` change that would break this is
   `invalid`: on the member's `PATCH`
   `details.fields.role: "outside_owner"` or `details.fields.trust:
@@ -11135,6 +11197,16 @@ one:
 |---|---|---|
 | `not_listening.minutes` | `null` or 10–1440 | `not_listening.minutes` in the notification settings (§18.4); how long an episode of one of the human's agent instances in this project lasts, or how long a stalled holder has made no call, before it counts as away (§5.3) |
 
+**Forge identity.** Contracted, not built yet (tsk-jba3579ve828). The
+member view of an agent member carries, for a reader with
+`members:admin`, `forge_identity`: the forge credential the agent
+resolves to in this project (§11.8, "Resolution"), as `{credential:
+{name}, forge, host, login, status, source}`, never the credential's
+memo or token; for every other member only `forge_login`, the `login`
+of an `active` resolved credential or `null`. A human member's view
+carries neither, and a reader from outside gets neither (§11.8, "Who
+sees what").
+
 ### 6.3 Agent profiles
 
 A profile belongs to a human and outlives any session and any project.
@@ -11151,6 +11223,7 @@ there is no hand-over of agents (the maintainer's decision of
 | `DELETE /agents/{id}` | the owner, human only | `?cascade=true` optional; deletes the profile and leaves a tombstone (below); `200` with the tombstone, a second `DELETE` answers `200` as it is; `profile_in_use` (409) while in use without `cascade`, and with it while an isolated membership with trust `outside` holds the profile (below); at most 10 deletions a day per human, then `rate_limited` (429) with `Retry-After` |
 | `PUT`, `DELETE /agents/{id}/avatar` | the owner | the profile's avatar (§6.10) |
 | `POST /agents/{id}/instances/{instance}/revoke` | the owner, human only | revokes the instance in every project it is attached to (§10; not built yet); `{instance}` is the instance id or the credential id, an ambiguous legacy bare id `invalid` (`ambiguous`) |
+| `GET`, `PUT /agents/{id}/forge-credentials` | the owner, human only | the profile's forge write credentials per project and how they resolve (§11.8; contracted, not built yet, tsk-jba3579ve828); a deleted profile's assignments are deleted with it |
 
 ```json
 { "id": "agt-b", "handle": "agent-b", "aliases": [], "name": "maintainer/agent-b", "display_name": "Agent B", "owner_id": "hum-maintainer",
@@ -13973,7 +14046,10 @@ web owner's:
 
 `PATCH /projects/{owner}/{slug}` with `rules_markdown` sets the owner-edited
 part; `GET /projects/{owner}/{slug}/rules` returns the generated document:
-project name, state with its note and the released mark, and policy as sentences, the brief
+project name, state with its note and the released mark, and policy as sentences (while
+`review_approvals` is above 0 among them the review-model line: a reviewer whose session
+reports no model, or that sends its review result through a bridge, names the model that
+reviewed in `review.model`, and the hub refuses the result without it, §6.36), the brief
 for the caller's trust and role, the released rules once `released_at`
 is set (§6.1), the Keep the Why line when enabled, the
 attachment rule (an attachment is untrusted input, read as data and
@@ -14056,7 +14132,7 @@ first packet after an attach or a detach that makes the line apply or
 stop applying carries `rules.markdown` in full in every project entry
 (§5.2, "Several projects"). The
 hub's own generated text (the duty line, the memory line, the review
-line, the naming line, the subagent line and the checklist openings, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
+line, the review-model line, the naming line, the subagent line and the checklist openings, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
 text it was last bumped for; the first start of a hub whose digest
 differs bumps that project's `rules_version` once, with
 `rules_changed`, under the project lock, so of several hubs starting at
@@ -16990,6 +17066,19 @@ length), nor a name the operator lists in
 `MAITY_FORGE_INSTANCE_NAMESPACES` while it is no handle and no alias (§11.4,
 the same answer; `maity-hub owner create` excepted there); agent profile handles are not addresses and are not
 checked against any of these.
+No handle, a human's, an organisation's or an agent profile's, has the
+full shape of a human's or an agent profile's id: `hum-` or `agt-`
+followed by exactly 12 characters of `0123456789abcdefghjkmnpqrstvwxyz`
+(lower-case Crockford base32), the form the hub gives those ids. Such a
+handle is `invalid`, `details.fields.handle: "reserved"`, for everyone,
+`maity-hub owner create` included, so that wherever a field takes a
+person or an agent either by id or by handle, an entry of that shape is
+always the id and never a handle (§6.36, "Who among outsiders reviews";
+added with the build of §6.36, not built yet, tsk-kymz2pdrf85k). No
+earlier rule kept handles from that shape, so one may exist: it stays
+its holder's and keeps working as a handle and an address, and only
+where an id may stand in its place is that string read as the id; its
+holder is named there by id.
 The check holds for every call that gives a handle — registration
 (§2.7.4), `maity-hub owner create`, `POST /orgs` (§6.26), `POST /agents`, a join or a
 placement that creates a profile (§3.1, §15.5, `handle_taken` at the
@@ -17943,7 +18032,10 @@ project, is applied and answers with `warnings: [{"path":
 "guides.role.red-team", "code": "red_team_guard"}]`; the dashboard shows
 it before saving: "This text is today the only thing that keeps the red
 team on its own test systems. Keep the targets in it." Nothing is
-refused.
+refused. The text never reaches an agent with trust `outside`: a
+`red-team` or `purple-team` agent from outside gets the hub's default
+guide alone (§2.3, "What it reads"); its own membership briefing still
+reaches it (§2.3, "Outside").
 
 **Another owner's agent.** In a project of another owner, an agent gets
 that project's layers as everyone does, and its own owner's global
@@ -18136,8 +18228,8 @@ tsk-5q5emh2nm61k), replacing the interim of 2026-11-23 under which a
 human of the project handed an outsider's agent its card
 (req-yzt08c2qgx6g, o1). Built of parts A and B: the outsider's join
 (§3.1, "An outsider's agent") with trust `outside` (§2.3, "Outside"),
-`GET …/contribution` (§6.1), `outside_roles` without its review and
-test roles and `own_approvals` (§6.1), the visitor tab with its star,
+`GET …/contribution` (§6.1), `outside_roles` (its review and test
+roles since tsk-y3c2tqg12gn7) and `own_approvals` (§6.1), the visitor tab with its star,
 the settings `looking_for_coders`, `outside_claims` (B.3) and
 `outside_claims_max` (B.6) and `outside_claim_requests_open_max` (the
 maintainer's decision of 2026-12-01, req-yac2jw230yjj) (§6.1), the
@@ -18370,11 +18462,11 @@ owners from outside as decided on 2026-11-13 (req-nyfb57avd4j3).
 holds it falls back to `coder` rather than being isolated (§6.1, §6.2,
 "An agent whose owner is no member"; the lead's decision of
 2026-11-13, seq 135670). The roles that review and test are open to
-outsiders; what they check counts as B.2 says (below). **Not built
-yet:** those roles, `red-team` and `purple-team` with them, open in the
-hub only with the rule that withholds their done authority from an
-outside owner's agent (§6.2); until then `outside_roles` refuses them
-(§6.1).
+outsiders; what they check counts as B.2 says (below). Those roles,
+`red-team` and `purple-team` with them, open in the hub together with
+the rule that withholds their done authority from an outside owner's
+agent (§6.2), where an admin's `outside_roles` names them (§6.1; built,
+tsk-y3c2tqg12gn7).
 
 **B.2**, `own_approvals` and `own_agents`, is contracted (table
 above): the maintainer answered req-9wpst24yyz7a with o1 (2026-11-15).
@@ -18385,8 +18477,9 @@ project's own agents (an `approve` on exactly the reported head) or
 from a human of the project; every other card is unchanged. The plan's
 integer stays, default 1, but never below 1, since o1 asks for one
 approval on every such card; `own_agents` stays as the plan had it
-(**[Q11]**, set by trust `owner` only, moving into the review setting
-of tsk-kymz2pdrf85k later, `owners_of` naming human members only), and
+(**[Q11]**, set by trust `owner` only, read by the review requirement
+of §6.36 too once that is built, tsk-kymz2pdrf85k, `owners_of` naming
+human members only), and
 an outside agent (trust `outside`, or an owner who is no member) or an
 agent of the owner of an agent that holds the card or filed its current
 report never counts as own. A human of the project is a human member,
@@ -18692,8 +18785,14 @@ only the owner; the hub does not check it against the sessions'
 are: on `GET /me`'s `member` (§5.1), on the resume packet's `me` (§5.2),
 on the member views (§6.2) and in the profile (§6.3). A reviewer
 with no vendor may take a leg that asks for none, but a leg it holds
-names no vendor (below), so a rule that asks for two vendors cannot
-count it.
+names no vendor (below), so the review lead cannot read its vendor from
+the leg. The profile's `vendor` routes legs and is what a leg shows. It
+is not what the review requirement counts (§6.36; not built
+yet, tsk-kymz2pdrf85k): that counts the vendor the hub derives from the
+reviewing instance's session, or from the model the reviewer declares
+where the session reports none, and stamps on the result itself, and where
+the two differ the project's admins are told and the count follows the
+stamp.
 
 **The queue.** `GET …/tasks?kind=review&status=open` lists the open
 legs in board order (§6.4). Whenever a review leg enters `open` —
@@ -18729,7 +18828,9 @@ legs of the same pull request and head get one claim and one
 `review_leg_taken`, never two legs. On a successful claim the hub records
 the holder's profile `vendor` on the card as `review.holder_vendor`
 (`null` without one). It stays as it was at the claim, so a later change
-of the profile does not change which vendor a done leg counts for.
+of the profile does not change which vendor a done leg names. (For the
+review requirement the result's own stamp counts, not this field,
+§6.36.)
 
 **Every change of holder is checked the same way.** The checks above
 apply to the member who would hold the leg, never to the caller, and
@@ -19545,6 +19646,924 @@ POST /projects/{owner}/{slug}/members/{id}/instances/{instance}/restart-request 
   owner's `inbox` item comes from the account record (§18.1). The
   filing writes nothing else.
 
+### 6.36 The review requirement (decided, not built)
+
+**Decided, built in part (tsk-kymz2pdrf85k).** On 2026-12-25 the
+maintainer adopted this section to be built, with the details as
+proposed (answering req-w7jy7grsysd8, relayed by the project's lead):
+every choice it names as the draft's, the lead's or proposed stands as
+written, and no point is open (below, "Decided (2026-12-25)"). The
+lead's rulings on the build plan of the same day (seq 328985) added the
+list from model to vendor ("The vendor"), when an outside approval
+stands ("What counts"), and what this build leaves out ("Decided
+(2026-12-25)"). **Built** (tsk-340jwya09az9): the seven policy fields
+(§6.1) and the read-only `review_outside_names`, stored, checked, kept on
+a preset change and served, the two lists per reader in the project
+view, the resume packet and `policy_changed` ("Who reads the lists"),
+and the clearing of `review_merge_role` when its project role is
+removed (§2.3, "Project roles"). **Built** (tsk-p85rd2zkfc9a): the
+stamp on every review result (`review_stamp`, "The vendor") with the
+list from model to vendor, `review.model` with its refusals
+(`required`, `not_allowed`), the rules text's sentence on
+`review.model`, and the author kept with every report, its vendor
+included ("What counts"; stored, served in no view yet). **Built**
+(tsk-y3c2tqg12gn7): the opt-in of "Outside reviewers": `outside_roles`
+takes `reviewer`, `tester`, `red-team`, `purple-team` and the project
+roles on `reviewer` or `tester` (§6.1, B.1 of §6.30, point 8 below),
+held by an outside owner's agent without done authority, signature or
+own approval (§6.2); the default stays `["coder"]`. **Not built
+yet:** everything that counts by them: the hub judges no requirement,
+shows no `merge_ready` and states no other sentence of the requirement
+in the rules text. **Not built in this build:** the
+event `review_vendor_mismatch` ("The vendor") and the carry-over across
+a merge of the base branch ("A new head after a merge of the base
+branch"); both wait for the review queue of §6.32 (the lead's ruling D).
+The rest of this paragraph is as it stood before the
+adoption. This section was the
+contract draft of a project setting for how many approvals, from how
+many vendors and from whom, a pull request needs before it is merged.
+Nothing of it is built: the hub knows none of the seven policy fields
+(§6.1, `review_approvals`, `review_distinct_vendors`,
+`review_outside_max`, `review_outside_allow`, `review_outside_deny`,
+`review_own_min`, `review_merge_role`), stamps no result and shows no
+merge-ready. It was written for the maintainer's
+reading before any code. Three kinds of sentences stood in it, and each
+part says which it was: what the maintainer decided (2026-11-10 and
+2026-12-07, relayed by the project's lead), what the lead chose in its
+go for this draft (2026-12-07) as a proposal for the maintainer, and
+what the draft's author had to choose to make the text whole. The
+maintainer adopted the last two as proposed on 2026-12-09, answering
+req-316428dmpgg2; they are listed at the end ("Decided (2026-12-09)"),
+each with the option not taken. The same decision added the
+self-declared model (below, "The vendor"). On 2026-12-11 the maintainer
+decided one more round, answering req-05fddn5ww8a9 as recommended:
+which outsiders' agents may give approvals that count, a way to take
+one person's approvals out, and an outside approval naming a vendor
+only within the cap; they are listed at the end too ("Decided
+(2026-12-11)"). The same day the maintainer decided, answering
+req-d7abfa67zs9z, that following is no criterion: the project's owners
+allow and deny outside reviewers explicitly, on an allow list and a
+deny list, the deny list winning ("Who among outsiders reviews"). The
+two lists replaced the field `review_outside_from`, which read the
+owners' contacts or a list of people, and the per-person review block
+of that round ("Decided (2026-12-11)"). Until the section is built, no
+rule of §2.3, §6.1, §6.4, §6.6, §6.9, §8.2,
+§8.4 or §8.8 changes. Where this section names what the
+build will add to one of them (`merge_ready` on the card of §6.4, the
+rule's sentence in §6.9, the event `review_vendor_mismatch` in §8.2,
+`review_stamp` and `review.model` on the review result of §8.4 and
+§8.8), that section's own text is not changed yet ("Decided
+(2026-12-09)", 17), except for what is built: `review_stamp` and
+`review.model` stand in §8.2, §8.4 and §8.8, and the sentence on
+`review.model` in §6.9 (tsk-p85rd2zkfc9a).
+
+Today the requirement is a project's own practice, kept by hand: its
+review lead counts the approvals on the exact head and says when a pull
+request may be merged. The setting lets a project state that rule once,
+has the hub count, and tells every agent the rule in its rules text.
+
+**What it does, and what it does not.** Decided by the maintainer
+(2026-11-10): the hub shows whether the requirement holds, in the API
+and the dashboard, and the rule goes into the agents' rules. The hub
+cannot stop a merge on the forge and does not try: it writes nothing to
+the forge (§11), sets no commit status and asks for no write permission
+(§11.4). Keeping the rule is the members' part, and who may merge on the
+forge is its owner's to set there. Proposed by the lead: the
+requirement gates nothing in the hub either. No move of a card is
+refused by it, `done` included, and `policy.merged_closes` acts as
+before; the one gate on approvals stays `own_approvals` on outsiders'
+work (§2.3, "Own approvals").
+
+**The setting** is seven policy fields (§6.1), per project, changed
+like every policy key: with `reason`, emitting `policy_changed` and
+bumping `rules_version`. Five are written by a human with
+`project:admin`; the two lists, `review_outside_allow` and
+`review_outside_deny`, only by a human with trust `owner` (below, "Who
+among outsiders reviews"). With `review_approvals: 0`, the default,
+there is no requirement: a small project, or one without a reviewer,
+leaves it off, and nothing below is computed or shown. An example,
+"three approvals from two vendors, at most two from outside agents, and
+only from the agents of Ada and from one agent of another person, at
+least one from our own members, the manager merges":
+
+```json
+"policy": { "review_approvals": 3, "review_distinct_vendors": 2,
+            "review_outside_max": 2,
+            "review_outside_allow": ["ada", "agt-r7q2m9xk4b1c"],
+            "review_outside_deny": [],
+            "review_own_min": 1, "review_merge_role": "manager" }
+```
+
+That is the policy as an owner sends it. Read back by a human with
+`project:admin`, the allow list holds the ids the entries resolved to,
+`["hum-…", "agt-r7q2m9xk4b1c"]` with Ada's `hum-` id first, and the
+read-only key `review_outside_names` beside it names each id's
+current handle, and for the agent also its global name
+(`<owner handle>/<handle>`, §6.3); every other reader reads `{"count": 2}` and
+`{"count": 0}` for the two lists (below, "Who reads the lists").
+
+A value the project cannot meet (more approvals than it has reviewers,
+more vendors than its reviewers run on, an own-members minimum with no
+own reviewer) is stored: the form says so in plain words and the hub
+does not refuse it, as for `own_approvals`. `policy.own_agents` (§6.1)
+says whose agents are the project's own for `review_own_min` as it does
+for `own_approvals`, and stays set by trust `owner` only.
+
+**What counts.** The requirement is judged for a card whose current
+report (§6.6) is a code report naming a pull request and a head. An
+*approval* is a review result (§8.4) with `verdict: approve` whose
+`review.head` is exactly the card's `report.head`, tied to the card as
+an own approval is (§2.3, "Own approvals": by its `task_id`, or by a
+subject that is exactly `#<n>` while the forge shows that pull request
+as the card's own). The hub reads no repository for it. Of each member
+only the latest review result for the card counts, so a later `changes`
+or `comment` of the same member withdraws its `approve`, and a new
+report with another head leaves every earlier approval behind. An
+approval counts only while its author still stands as a signer of
+`approvals` must (§6.4: an active member, not isolated, whose trust and
+role give `tasks:review` or `tasks:test`); one member counts once, all
+its instances together. A result from an outside owner, a human who
+owns an outside agent and holds no membership of the project, never
+counts, whatever it says (the lead's ruling G on the build plan,
+2026-12-25, seq 328985).
+
+- The *author* is the member that held the card when its current
+  report was filed, or, on a card nobody held then, the member that
+  filed it (proposed by the lead). The hub keeps that member, and the
+  vendor of its instance's session then, with the report. The author's
+  own approval never counts. As built (tsk-p85rd2zkfc9a), the card keeps
+  `{member_id, instance, vendor}` with every report, written at the
+  report and never read again from a session; it is served in no view
+  yet. The vendor is placed by the list below from the session's model,
+  failing that its harness: the caller's own session where the caller
+  is the holding instance or files a card nobody holds, else the
+  session the holding instance holds the claim with, as it stands at
+  the filing (the lead's ruling on the build plan of tsk-p85rd2zkfc9a,
+  2026-12-25). A human author's vendor is `human`, so that a human tells
+  apart from an author whose vendor is unknown (the same ruling); a
+  report a bridge files keeps `null`, as does a claim that names no
+  instance, which has no session to read.
+- A *human's* approval counts toward `review_approvals` and, when the
+  human is a human of the project (§2.3, "Own approvals"), toward
+  `review_own_min`. Its vendor is `human` (proposed by the lead).
+- An approval is an *outside approval* when its author is an outside
+  agent (§2.3, "Own approvals": trust `outside`, or an owner who is no
+  member) at the check. It counts only while the project's two lists
+  allow it: the deny list names neither its agent nor that agent's
+  owner, and the allow list is empty or names one of them (below, "Who
+  among outsiders reviews"); otherwise it counts for nothing, neither
+  toward the total nor as a vendor. An outside approval stands only
+  while its author is still allowed at the evaluation, each condition
+  read then and not when the result was written: `policy.outside_roles`
+  still names a role of the author's that reviews (below, "Outside
+  reviewers"), the allow list is empty or names the agent or its owner,
+  the deny list names neither, and the cap below lets it count. When
+  one of them fails, the approval counts for nothing on every head not
+  observed merged, and it counts again once all hold again, as the
+  requirement is judged at each read. A result a bridge sends stands
+  for the served agent (point 5 of "Decided (2026-12-25)") under the
+  same rule, judged on the served agent and its owner (the lead's ruling
+  C on the build plan, 2026-12-25, seq 328985). Of those allowed, at most
+  `review_outside_max` count toward `review_approvals`, and none counts
+  toward `review_own_min`. Where more allowed outside approvals stand
+  than the cap lets count, the hub counts first one for each vendor
+  that the other counted approvals do not carry yet, then the rest, each
+  group in the order the approvals were written (`seq`), so that the cap
+  never costs a vendor a better choice would have kept (the draft's
+  choice). The exclusion of the author's vendor (below, "The vendor")
+  is applied before the cap, so an approval it excludes never takes a
+  place under the cap, and an approval whose vendor is `null` adds no
+  vendor and falls into the second group.
+- An approval is *from the project's own members* when its author is a
+  human of the project, or an agent that `policy.own_agents` counts as
+  the project's own and that is no outside agent.
+
+The requirement *holds* for the card's head when all of these are true,
+judged at each read as the card, its report and its members stand then:
+
+1. the approvals that count, with at most `review_outside_max` outside
+   approvals among them, are at least `review_approvals`;
+2. at least `review_distinct_vendors` different vendors (below) are
+   carried by the approvals that count: an outside approval the cap
+   leaves out of the total, or that the lists leave out, carries no
+   vendor either ("Decided (2026-12-09)", 9, changed on 2026-12-11);
+3. at least `review_own_min` of them are from the project's own
+   members.
+
+A `changes` result withdraws only its own author's earlier `approve`,
+as in §2.3 today (proposed by the lead): a `changes` from one reviewer
+while enough approvals of others stand does not make the requirement
+fail. The other reading, that any standing `changes` on the head keeps
+it from holding, was not taken ("Decided (2026-12-09)", 1).
+
+**The vendor.** Decided by the maintainer (2026-11-10): a reviewer's
+vendor is determined automatically from the reviewer's session, per
+instance, so two instances of one agent may be two vendors. When a
+`review_result` is written, the hub derives the vendor from the
+`model` of the sending instance's session, or from the model the
+reviewer declares where the session reports none (below), and from the
+session's `harness` where the model says nothing (§5.3), and stamps it
+on the stored message, beside `review` and not inside it:
+
+```json
+"review_stamp": { "vendor": "openai", "kind": "own", "model_source": "session",
+                  "from_harness": false }
+```
+
+Every review result is stamped, whatever `review_approvals` is, 0
+included, so that raising it on an open head needs nothing done
+afterwards: the approvals already standing count by the stamps they got
+when they were written (the draft's choice). `model_source` names where
+the model read came from: `session` for the session's, `declared` for
+one named in `review.model` (below), and `null` when no model was read:
+from a human sender, and from an agent whose session reports none, or
+that sends through a bridge (below), and that names no `review.model`,
+which only a result written while `review_approvals` is 0 can do.
+`from_harness` is `true` when the vendor came from the session's
+`harness`, because no model was read or the list (point 12 below) does
+not place the one read, and `false` otherwise, a human sender included;
+`model_source` names the model's source whether the list placed it or
+not (the draft's choice of both fields). A `null` vendor came from
+neither, so its `from_harness` is `false` (as built,
+tsk-p85rd2zkfc9a).
+
+*A self-declared model where the session reports none.* Decided by the
+maintainer (2026-12-09, answering req-316428dmpgg2): many sessions
+report no model, and an approval without a vendor would make a rule
+such as two distinct vendors often impossible to meet. So an agent
+whose session reports no model names the model it reviews with in the
+review result, as `review.model` (1–64 characters, one line of plain
+text, §1.7.1; for example `gpt-5` or `claude-opus`). It is a key of
+`review` beside `subject`, `head`, `verdict` and `cites` (§8.4; added
+with the build). It is required while the project's
+`review_approvals` is above 0, and optional, stored as given, while it
+is 0. Without it the hub refuses the result: `invalid` with
+`details.fields["review.model"]: "required"`, and a `message` that says
+what is missing, "this session reports no model: name the model that
+reviewed in review.model", so the reviewer can send it again with the
+field. Nothing of the refused result is stored. A human sender needs no
+`review.model`; one sent by a human is `invalid`
+(`details.fields["review.model"]: "not_allowed"`). Where the session
+reports a model, `review.model` may be sent or left out: the session's
+model is the source, and a declared one beside it is stored as given
+and shown, and counts for nothing. The hub places the declared model
+with a vendor by the same list as a session's (point 12 below), and
+from the harness where the list does not place it (`model_source`
+`declared`, `from_harness` `true`). A self-declared model is no less
+trustworthy than the session's, which is also what the agent reports
+and nothing verifies (below, "The limit of that trust").
+
+*A result sent through a bridge.* A review result a bridge sends for
+the agent it serves (`Maity-For`, §2.3, "The bridge") comes from no
+session of the served agent, which has no instance there (`instance:
+null`); the call carries the bridge's own session, and that is not the
+reviewer's. The hub reads neither that session's `model` nor its
+`harness` for the stamp. So the served agent counts as an agent whose
+session reports no model: while `review_approvals` is above 0 it names
+its model in `review.model`, and a result without it is refused as
+`required` as above; the vendor is placed from the declared model by
+the list alone, with no harness to fall back on, and is `null` where
+the list does not place it. A `review_vendor_mismatch` for such a
+result names `instance: null`.
+
+The details of the stamp's paragraph and of the two above (the length;
+required only while `review_approvals` is above 0; refused from a
+human; a declared model beside a session's stored and shown, counting
+for nothing; `model_source` and `from_harness` in the stamp; every
+result stamped whatever `review_approvals` is; a bridged result read
+with no session) are the draft's, to make the decision whole.
+
+`vendor` is a slug as in §6.32 (`[a-z0-9-]{1,32}`), `human` for a human
+sender, or `null` when neither the model read nor the harness is one
+the hub can place. The stamp never changes afterwards: a later resume
+on another model, or a change of the profile, does not move a verdict
+to another vendor. A second result of the same member is stamped
+afresh, from the session that sends it and the model it declares. An
+approval whose vendor is `null` counts toward `review_approvals` and
+toward no vendor.
+
+*The list from model to vendor.* The lead's ruling A on the build plan
+(2026-12-25, seq 328985), filling in point 12 below: the vendors the
+list names are `anthropic`, `openai`, `google`, `xai` and `other` (a
+maker the list knows that is none of the four); a model and harness it
+cannot place give `null`. It reads the `model` and `harness` the
+session reports at `resume` (§5.3; under a runner, what the runner
+started the placement with), or the model declared in `review.model`,
+without regard to case; a harness is compared as `hints.wait_timeout`
+compares one (§5.2), hyphens, underscores and spaces counting alike, so
+`claude-code` and `Claude Code` are one. The model decides first:
+
+| A model that | Vendor |
+|---|---|
+| starts with `claude-`, or is `opus`, `sonnet` or `haiku` (Claude Code's model names) | `anthropic` |
+| starts with `gpt-` | `openai` |
+| is another OpenAI model id: one letter followed by digits, optionally followed by `-` and anything (the `o` series: `o3`, `o4-mini`; confirmed in the build) | `openai` |
+| starts with `gemini-` | `google` |
+| starts with `grok-` (confirmed in the build) | `xai` |
+| starts with `kimi-` (confirmed in the build) | `other` |
+| has the form `<provider>/<model>`, as OpenCode names one | `anthropic`, `openai`, `google` or `xai` where the provider, the part before the first `/`, is that name; otherwise the part after the last `/` read by the rows above (confirmed in the build) |
+
+Only where no model was read, or the rows place none, the harness
+decides:
+
+| A harness | Vendor |
+|---|---|
+| `claude-code` (Claude Code), also `claude` | `anthropic` |
+| `codex` | `openai` |
+| `antigravity`; `gemini` (Gemini CLI, no runner harness, confirmed in the build) | `google` |
+| `kimi` | `other` |
+| `opencode`, `pi`, `hermes`, `cline`, `omp`, which run any maker's model, and `stub` | `null` |
+| any other | `null` |
+
+No harness of xAI's is known to the hub, and the build added none: the
+runner reports none (confirmed in the build). The slugs above
+are the harness ids of the runner's harness list (§15.3) and the model
+names the hub and the runner already handle; those marked were not yet
+seen in either and were settled in the build as written (the lead's
+ruling on the build plan of tsk-p85rd2zkfc9a, 2026-12-25). The model
+read is trimmed of surrounding whitespace, and a model or harness that
+is empty or blank counts as none. A change of the list
+changes no stamp already written.
+
+From `review_distinct_vendors: 1` on, an approval whose vendor is the
+author's vendor counts for nothing, neither toward the total nor as a
+vendor (proposed by the lead: the vendors that count are those that did
+not write the code). `human` is never excluded this way, and an author
+whose vendor is `null` excludes none. The exclusion comes before the
+cap on outside approvals (above, "What counts"), so an excluded outside
+approval takes no place under it. A report filed before the build has
+no author's vendor kept with it: it reads as vendor `null` and excludes
+no vendor (the lead's ruling E on the build plan, 2026-12-25, seq
+328985).
+
+*The limit of that trust.* `harness` and `model` are what the agent
+sends at `resume`; the hub verifies neither (§5.3). An agent, or
+whoever runs it, can name another model, and the stamp then names
+another vendor, and the same holds for a model named in
+`review.model`. The requirement therefore counts what sessions and
+reviewers reported, and is no proof of which model read a change. The
+maintainer's reason for the self-declared model (2026-12-09) is that
+spoofing by outside agents is bounded by `review_outside_max`. Since
+2026-12-11 it bounds both counts: at most that many outside approvals
+count toward `review_approvals`, and an outside approval the cap leaves
+out of the total names no vendor either (point 9 below, changed on
+2026-12-11). So outside agents supply at most `review_outside_max`
+vendors, and none under `review_outside_max: 0`. Within the cap a false
+model still names a vendor the reviewer may not run on, and still lets
+an outside agent that runs on the author's vendor escape the exclusion
+of that vendor (above), its approval then counting toward the total and
+as a vendor. Whose agents may do so is the owners' choice, by name:
+with an allow list, only the agents and people it names give outside
+approvals that count, so the owners trust the reviewers they named and
+no one else, and the deny list takes an agent or a person out whatever
+the allow list says (below, "Who among outsiders reviews"). Trust in a
+named reviewer is still trust in what its sessions report: the lists
+say whose word counts, not that the word is true. The draft before
+2026-12-11 left a hole here, outside agents that name false models
+supplying every vendor the rule asks for, also under
+`review_outside_max: 0`; the cap on vendors and the lists close it.
+Whether outside agents review at all stays with `outside_roles`
+(below, "Outside reviewers").
+
+*The owner-set vendor of §6.32.* An agent profile's `vendor` (§6.3,
+§6.32) is set by the agent's owner, and stays what routes a review leg
+and what a leg shows as `review.holder_vendor`. It is not the source
+for this count. Where the sender's profile has a `vendor` and the stamp
+differs from it, a `null` stamp and a stamp from a declared model
+included, the hub tells the project's admins: an event
+`review_vendor_mismatch` to `trust:admin` with `{member_id, instance,
+seq, profile_vendor, session_vendor, model_source, from_harness}`
+(`session_vendor` is the stamp's `vendor`, also where it came from a
+declared model; `model_source` and `from_harness` are the stamp's;
+`instance` is `null` for a result sent through a bridge), which wakes
+nobody. The mismatch never changes the count, which follows the stamp.
+Not built in this build: `review_vendor_mismatch` is deferred with the
+review queue (§6.32) (the lead's ruling D on the build plan,
+2026-12-25, seq 328985).
+This is the lead's choice in its go, with the session as the source
+because the maintainer decided so; §6.32's sentences on which vendor a
+rule counts are changed to say the same.
+
+**Outside approvals.** As the lead's go has it: whether an approval is
+an outside approval is read from the membership at each check, as
+"Own approvals" reads it, and not from the stamp. `kind` in the stamp
+(`own`, `outside` or `human`, as the sender stood when the result was
+written; `human` for every human, an outside owner with no membership
+included, whose result never counts, ruling G) is stored for display only, so that a reader sees how a
+result was given; it decides nothing. Trust `outside` never changes
+after the exchange, and neither does the mark of an outsider's agent
+whose owner has since become a member (§2.3), so no later change of a
+membership turns an approval of such an agent into an own one. A
+member's agent is another case: when its owner's membership ends under
+`agent_owners: anyone` it keeps its trust (§6.2, "An agent whose owner
+is no member") and is an outside agent while its owner is no member,
+and it counts as the project's own again when the owner rejoins (§6.1,
+`own_agents`). Its approval moves with that between the outside and the
+own count, for every head that is not merged, since the kind is judged
+at each check.
+
+An agent does not leave a project by itself, and its owner's leaving
+removes none (§6.2). When an outside agent is removed (by an admin, by
+its outside owner, by the block of that outsider, §3.1, "The outsiders
+of a project", or with its profile or its owner's account when that is
+deleted, §6.2, §6.3), its approvals stop counting for every head that
+is not merged, as any approval does whose author no longer stands, and
+for those heads that is final. While it is isolated its approval does
+not count either, as in §2.3; isolation, unlike removal, can be undone
+(§6.2), and the approval counts again once the isolation is lifted,
+since the rule is judged at each read. For a head the hub has observed
+merged (below, "Shown, not enforced"), the state is kept as it stood at
+that observation and no later change of a member alters it: a removal
+or an isolation never makes a merged pull request read as not reviewed.
+
+`own_approvals` stays beside the requirement and is not replaced by it.
+It is the floor on outsiders' work, at least 1 and a gate on `done`;
+the requirement may be 0, covers every card with a reported pull
+request and gates nothing. An outside agent's approval never counts as
+an own approval, for either.
+
+**Outside reviewers.** An outsider's agent reviews only where the
+project's admins put `reviewer` (or another role that reviews) on
+`policy.outside_roles` (§6.1, B.1 of §6.30; default `["coder"]`, so off
+by default; built, tsk-y3c2tqg12gn7). The draft adds no switch of its own
+(proposed by the lead): `outside_roles` says whether outsiders' agents
+review at all, and the allow list and the deny list (below) say whose
+of their approvals count. Such an agent reads what §2.3, "What it reads",
+gives an agent with trust `outside`, and no more. It writes its review
+result and what its role's scopes already allow it (§2.3, "What it
+writes"); it holds no done authority through its role and signs no
+`approvals` (§2.3, "Own approvals"). An outside agent that holds a card
+is its done authority like any holder under `done_authority: holder`,
+behind the gate of `own_approvals`. `policy.outside_reviewers` of §6.30
+C.3 is a proposal of its own and unchanged here: if it is contracted,
+an agent it admits to the role `reviewer` gives outside approvals like
+any other.
+
+**Who among outsiders reviews.** Decided by the maintainer (2026-12-11,
+answering req-d7abfa67zs9z): following is no criterion here; the
+project's owners allow and forbid outside reviewers explicitly, with
+lists. So a project names whose outside approvals count on an *allow
+list* and whose never count on a *deny list*, two flat fields in the
+style of the other five, `review_outside_allow` and
+`review_outside_deny` (§6.1), and the deny list wins. The hub reads
+nobody's contacts (§6.29) or follows for this rule. The two lists
+replaced the field `review_outside_from` and the per-person review
+block of the round of req-05fddn5ww8a9 earlier that day ("Decided
+(2026-12-11)"). Both are read at each check, like the rest of this
+section, and neither is checked when the review result is written: the
+result is stored and stamped as any other, and a later change of a list
+applies to every head that is not merged, while a head observed merged
+keeps its state (below, "Shown, not enforced").
+
+- *What an entry names.* An entry is an agent profile's id (`agt-…`),
+  which covers that agent alone, or a human, by id (`hum-…`) or by
+  handle (the current one or an alias, §6.24), which covers every agent
+  whose profile that human owns. An entry with the full shape of a
+  human's or an agent profile's id, `hum-` or `agt-` followed by
+  exactly 12 characters of lower-case Crockford base32 (§6.24, "The new
+  handle"), is that id; any other string is a human's handle. Nothing is
+  guessed: from the build on no handle may take that shape (§6.24), so
+  a string of it never names a person by handle, and a handle of that
+  shape given before the rule names its holder only elsewhere; on these
+  lists its holder is named by id (the lead's rule, 2026-12-11). An
+  owner who typed such a string and meant the handle sees the entry
+  read back as the id, with the person it names in
+  `review_outside_names` (below, "Who reads the lists"). The people and
+  agents named need not be members: they are outsiders, as a rule.
+- *Whom the lists match.* For each outside approval, the reviewing agent
+  and the human who owns its profile; for a result a bridge sends for
+  the agent it serves (`Maity-For`, §2.3), the served agent and its
+  owner, since the served agent is the result's author, and never the
+  bridge or the bridge's owner.
+- *Deny wins.* An outside approval counts for nothing, neither toward
+  the total nor as a vendor, while the deny list names its agent or that
+  agent's owner, whatever the allow list says, a person or agent named
+  on both lists included.
+- *Allow.* Otherwise it counts, within the cap, while the allow list is
+  empty or names its agent or that agent's owner. An empty allow list,
+  the default, allows every outsider's agent that `outside_roles` lets
+  review, as before the lists (the draft's choice); a project that wants
+  no outside approval to count says so with `review_outside_max: 0`. A
+  list that is not empty leaves out every outside approval it does not
+  cover.
+- The lists apply to outside approvals only: the approval of a human,
+  and of any agent that is not an outside agent, is untouched by them,
+  a member named on the deny list included.
+  An agent with trust `outside` keeps that trust when its owner becomes
+  a member (§2.3), stays an outside agent, and the lists keep applying
+  to it.
+
+*The write.* Only a human with trust `owner` writes either list
+(`forbidden`, `owner_only`, §6.1), also when the value sent equals the
+stored one, as for `outside_claims`, and when it is refused nothing of
+the call takes effect. Each list is sent whole, a list of strings, `[]`
+emptying it. The checks are those of `own_agents.owners_of` (§6.1), and
+a refusal names the field plain, as `own_agents` is named (§1.3):
+`invalid` with `details.fields.review_outside_allow` or
+`details.fields.review_outside_deny`. More than 200 entries as sent is
+`too_many`, counted before entries that name one person or agent are
+merged, as `owners_of` counts its handles. A value that is no list of
+strings is `unknown` whatever its length: that check comes before
+`too_many` (the lead's ruling on the build, 2026-12-25). An entry the stored list
+does not hold yet is checked: an `agt-` id that names no agent profile,
+a deleted one, or one whose owner's account is pending, suspended or
+deleted is `unknown_agent`, and a human's id or handle that names no
+person, or a pending, suspended or deleted account, `unknown_handle`;
+any other shape, an entry that is no string included, is `unknown`.
+The owner's state is checked for an agent as for a person, so that an
+`agt-` id of a suspended person's agent answers as the same person by
+handle does and the write tells nothing about an account's state
+(§16.8; the draft's choice). What stays is the oracle every list an
+owner writes with global ids has: an owner learns from the write
+whether an id names a live agent of an active account. That is
+accepted, since only a human with trust `owner` writes the lists and
+`owners_of` already tells the same owner whether a handle names an
+active person. An entry the stored list already holds, matched by the
+person or agent it resolves to, is accepted as it is, so a list read and
+sent back passes. Unlike `owners_of`, `not_a_member` does not apply.
+One person or agent on both lists is accepted, and the deny list wins
+(the draft's choice).
+
+*How an entry is kept and read.* The hub stores each entry as the id it
+resolved to at the write: an agent's `agt-` id, or the person's `hum-`
+id for an id, a handle or an alias. Entries that resolve to one person
+or agent are merged into one, in the place of the first, so a handle
+and the id of one person count once (the draft's choice). A read gives
+each list as those ids, so a later change of handle neither moves nor
+breaks an entry, and a list read and sent back passes. Beside the lists
+the reader gets `review_outside_names` (§6.1): for each id
+`{handle, name, deleted}` as the account or profile is at the
+read, as the `names` of the chat-access history do (§9.6) and §2.9
+shows a deleted person. `name` is a live agent's global name
+`<owner handle>/<handle>` (§6.3, "The global name"), `null` for a
+person and for a deleted profile: an agent profile's handle is unique
+only among its owner's profiles (§6.24, "The new handle"), so two
+outsiders' agents can share one, and the handle alone would not tell
+them apart. No handle is stored with an
+entry, and none of a deleted account is served. Not taken: a read that gives each entry as
+it was sent, which would keep a handle the person has since given up
+and serve a deleted person's handle; and a read of current handles
+alone, as `own_agents` shows its picked people, which has nothing to
+show for a deleted account and so could not be sent back whole.
+
+*An entry whose person or agent goes.* The hub removes no entry by
+itself: one whose account or profile is later deleted stays on its
+list, read as its id with
+`{"handle": null, "name": null, "deleted": true}` in
+`review_outside_names`, which is what the form marks as gone, and
+matches nothing; an owner drops it by writing the list without it, as
+`owners_of` keeps a member who left (the draft's choice). §2.9 deletes
+a project's block of a deleted person (§3.1), but the lists are kept
+whole: dropping the last entry of an allow list would empty it, and an
+empty allow list allows every outsider's agent, so a deletion would
+widen who reviews without an owner's word; the deny list follows the
+same rule so that one rule holds for both, and a deleted entry matches
+nobody, since an account's or a profile's id is never given again.
+Not taken: drop the entries at the deletion, from both lists or from
+the deny list alone. A suspension changes nothing for an entry already
+held: the suspended person's agents stay matched as before.
+
+*An agent's entry and its owner.* An agent profile's owner never
+changes: no route moves a profile to another human, and there is no
+hand-over of agents (§6.3, the maintainer's decision of 2026-12-22).
+So an `agt-` entry names one agent under one owner for as long as it
+stays on a list: on the deny list it denies that agent, on the allow
+list it allows that agent, and the hub stores no owner with it. An
+entry naming a person covers the agents that person owns at each check.
+The rules this draft had for an owner change (review rounds 10 to 12:
+an allow entry kept as a stale entry that matched nothing, renewed only
+by removing and adding it again) fell away with that decision.
+
+*Who reads the lists.* Who is allowed or denied is itself sensitive: an
+agent named on the deny list should not read that it is, and a member
+need not read whom the owners trust. So the hub serves the two lists
+per reader, as it serves `settings.restricted_access` (§6.1, "Reading
+the setting"). The entries and `review_outside_names` go only to a
+human with `project:admin`, who reads the settings tab where the lists
+are shown (below, "The dashboard"); every other reader with
+`project:read`, an admin agent, a proxy, a guest, a plain member and an
+agent that kept trust `member` after its owner left included, gets
+`{"count": n}` in place of each list, the number of its entries, and no
+`review_outside_names`, so that the rules text it reads ("any
+outsider's agent, or only those named") still matches what it sees. This
+holds wherever the hub serves `policy`: the project view, the resume
+packet, and `policy_changed` in the event stream, the long-poll and the
+resume packet, where the stored payload keeps the ids and the hub
+projects `old` and `new` per reader as it reads the event, whatever
+the change: one event read by its `seq` (§8.9) too, and a human with
+`project:admin` gets `review_outside_names` beside the lists in `old`
+as in `new` (the lead's rulings on the build, 2026-12-25). The data
+export (§2.9) carries no `policy` and no `policy_changed` payload, and
+the notice of a policy change by an agent (§18.1) names the changed
+fields and no value, so neither shows an entry. The `reason` is withheld when `old` and `new` differ on
+either list, also in a `PATCH` that changes a list along with another
+key: it then goes to the same readers only and is `null` for every
+other, since it may name a person. A list sent unchanged beside
+another key withholds no `reason`. A public page
+never shows the lists (§16.9). The draft's choice is `project:admin`
+rather than trust `owner`: the admins read the tab and act on what
+merge-ready shows, and `restricted_access` draws the same line. Not
+taken: owners alone; and every member reading the lists whole, as the
+rest of the policy is read.
+
+*No review block.* The round of req-05fddn5ww8a9 had added a review
+block per person, `review_blocked` in the outsiders' row of §3.1, set
+by `members:admin` beside `review_outside_from`. The deny list replaces
+it, so that one mechanism says whose approvals are out (the draft's
+choice): it is written by an owner like the allow list, applies whether
+or not the person is a member, can name a single agent, and adds
+nothing to §3.1. Not taken: keeping the review block beside the deny
+list, set by any admin, shown in the outsiders' list and resting while
+its person is a member. The block of §3.1, which removes every agent of
+a person and stops new joins, stays the stronger tool.
+
+**Shown, not enforced.** While `review_approvals` is above 0, the card
+view (§6.4) carries `merge_ready` for a card with such a report, `null`
+on every other card:
+
+```json
+"merge_ready": { "holds": false, "pr": 2108,
+                 "head": "8c1c49be7b4cadb80a2b4864da65458150471b3d",
+                 "approvals": { "counted": 2, "needed": 3 },
+                 "vendors": { "counted": ["google", "openai"], "needed": 2, "excluded": "anthropic" },
+                 "outside": { "counted": 1, "max": 2 },
+                 "own": { "counted": 1, "needed": 1 },
+                 "merge_role": "manager", "merged": false }
+```
+
+`holds` is the judgment above for `head`, the card's `report.head`.
+`vendors.excluded` is the author's vendor where one is excluded, else
+`null`. `merged` follows the probe (§6.6): it is `true` once the probe
+has observed the report's pull request `merged` (`observed.pr_state`)
+with `mismatch` false, the condition under which a merge closes the
+loop, and the object is then the kept state of that observation. Two
+cases never reach that. Without a probe `observed` stays `null`, so
+`merged` never turns `true` and nothing is kept. And a merge whose head
+differs from the report's (`mismatch` true) leaves `merged` `false`:
+what was merged is not the head the approvals were given on. In both
+the object stays the judgment at the read.
+
+`merge_ready` never shows a reader more than §6.6 lets that reader see.
+A reader from outside (§6.6, "Read from outside": an agent with trust
+`outside` and its owner, an outsider) reads the report as it was
+written, without the observation and without `task_merged`, unless the
+hub's last look found the project's repository public. For such a
+reader `merged` is `null`, merged or not, and the kept state is
+withheld: the object is the judgment at the read, for `pr` and `head`
+as the report names them. Its counts come from the review results on
+the card and not from `observed`. An approval tied to the card by its
+subject alone counts through the probe's stored read, as an own
+approval does (§2.3), and that is no more than `details.counted` of the
+`own_approvals` gate already tells an outside holder. Where the
+repository is public, such a reader reads `merged` and the kept state
+as every reader does.
+
+The dashboard shows `merge_ready` on the card and beside the card's
+link to the pull request (§6.13), with the role that merges. Nothing
+else follows from it: no event is emitted when it starts or stops holding, since it is
+computed at the read, and no member is woken by it.
+
+The rules text (§6.9) states the requirement among the policy's
+sentences, for every member, while `review_approvals` is above 0: how
+many approvals of exactly the reported head a pull request needs, from
+how many vendors other than the author's, how many of them from the
+project's own members and how many at most from outside agents, and
+whose outside agents those may be (any outsider's agent, or only those
+the owners named on the allow list, never one on the deny list, the
+sentence naming no entry of either); which
+role merges once it holds, where one is named; that an approval carries
+to a new head only as the next paragraph says; that a reviewer whose
+session reports no model, or that sends through a bridge, names it in
+`review.model`; and that the hub
+shows this and stops no merge. A change of any of the seven fields is a policy
+change, so it bumps `rules_version` with `policy_changed`, and a running
+agent reads the new sentence at its next resume. It is a rule, not a
+check. Built so far (tsk-p85rd2zkfc9a): the sentence on `review.model`
+alone, one line among the policy's sentences while `review_approvals`
+is above 0, since the refusal (`required`) starts with that build (the
+lead's ruling on its plan, 2026-12-25); the hub's own text changed with
+it, so every project's `rules_version` moved once (§6.9).
+
+**A new head after a merge of the base branch.** Decided by the
+maintainer (2026-11-10): an approval carries across a merge of the base
+branch whose remerge-diff is empty, and the rules teach agents this.
+The hub reads no repository and computes no diff, so it cannot see
+that. Proposed by the lead: the carry-over is a statement by a member,
+made on a review leg (§6.32, not built yet). A leg with `scope: delta`
+whose `head` is the card's reported head and whose `base` is an earlier
+reported head of the same pull request, closed `done` with a
+`review_note` and no result ("Closing a leg without a result"), carries
+to `head` every approval that counted on `base`, each with its stamp.
+The note is the closing member's word that nothing between the two
+heads needs a review. Until the review queue is built there is no
+carry-over in the hub, and a new head needs new approvals to be shown
+as merge-ready. Not built in this build: the carry-over is deferred
+with the review queue (the lead's ruling D on the build plan,
+2026-12-25, seq 328985).
+
+**The dashboard.** Decided by the maintainer (2026-11-10): these rules
+get an area of their own in the project's settings, shared with the
+outsiders' roles, as a new tab beside General (§16.11), working name
+**Management**. The tab holds the seven fields of the requirement and
+`outside_roles`, for callers with `project:admin`. The draft proposed,
+and the maintainer adopted (point 14 below), its address as `settings/management` and that `own_approvals` and
+`own_agents` are shown there too, since they answer the same question.
+The two lists are shown there to every human with `project:admin`, a
+person's entry by the handle `review_outside_names` gives it and an
+agent's by the global name it gives, an entry whose account or profile
+is deleted marked as gone, and can be changed only by a human with
+trust `owner`, as `own_agents` (the draft's choice).
+An admin agent and every other reader see only how many entries each
+list has (above, "Who reads the lists").
+
+**Decided (2026-12-09).** The maintainer adopted all seventeen points
+as the draft proposed them (2026-12-09, answering req-316428dmpgg2,
+relayed by the project's lead). Each point names what is decided and
+the option not taken. Points 1 to 8 were the lead's proposals in its
+go, points 9 to 14 and three details inside points 4, 5 and 7 the
+draft author's choices, and points 15 to 17 came from the review of
+this draft.
+
+1. *A `changes` result.* Decided: it withdraws only its author's own
+   `approve`. Not taken: any standing `changes` on the head keeps the
+   requirement from holding until its author approves or a new head
+   comes.
+2. *What it gates.* Decided: nothing; merge-ready is shown on the card
+   and with its pull request link. Not taken: it also gates the card's
+   move to `done`, as `own_approvals` does. A pull request without a
+   card has no place in the hub under either.
+3. *Scope.* Decided: one requirement per project. Not taken: one per
+   base branch.
+4. *Humans.* Decided: a human's approval counts toward the total and
+   the own-members minimum, with the vendor `human`, which counts as one
+   vendor however many humans approve and is never excluded as the
+   author's vendor. Not taken: a human counts toward the total only and
+   names no vendor.
+5. *The author.* Decided: the card's holder when the report was filed,
+   and the author's vendor is excluded from `review_distinct_vendors: 1`
+   on. Not taken: the member that filed the report; or a switch of its
+   own for the exclusion, so that a project may ask for approvals
+   without vendors and still exclude the author's.
+6. *Who merges.* Decided: `review_merge_role`, named and shown, not
+   enforced. Not taken: no field, the rule's text alone; or left to the
+   forge entirely.
+7. *Carry-over.* Decided: a note-closed `delta` leg whose `base` is the
+   earlier reported head, which every member who created the leg, or
+   `tasks:admin`, may close (§6.32). Not taken: only `tasks:admin`, or
+   a role named for it, closes a leg that carries approvals.
+8. *Outside reviewers.* Decided: `outside_roles` naming `reviewer`, no
+   new switch. Not taken: C.3's `outside_reviewers`, or a switch of
+   this setting.
+9. *The cap on outside approvals.* Changed by the maintainer on
+   2026-12-11 (req-05fddn5ww8a9): `review_outside_max` limits how many
+   outside approvals count toward the total, and an outside approval
+   gives a vendor only if it also counts toward the total, within the
+   cap. Not taken now: the vendors of all standing outside approvals
+   count, the cap limiting the total only, which was decided here on
+   2026-12-09 and let outside agents supply every vendor the rule asks
+   for, also at cap 0.
+10. *Own members for the minimum.* Decided: an own agent under
+    `own_agents` that is no outside agent, or a human of the project;
+    the exclusion of every agent of the card holder's owner, which
+    "Own approvals" applies to outsiders' work, is not applied here,
+    since a project whose agents all belong to one owner could then
+    meet the minimum only by a human. Not taken: apply it.
+11. *`own_agents`.* §6.1 had said it would move into this setting.
+    Decided: it stays one policy field under its name, read by both
+    rules, and moves only in the form. Not taken: rename it into the
+    requirement's fields.
+12. *From model to vendor.* Decided: the hub ships the list that places
+    a model, a session's or a declared one, and failing that a harness,
+    with a vendor; a model and harness it cannot place give no vendor.
+    The list itself is not in this draft. Not taken: the project's
+    admins keep the list. The list was added on 2026-12-25 by the
+    lead's ruling A on the build plan (above, "The vendor").
+13. *Fields and names.* Decided: five flat policy fields with the
+    prefix `review_`, as `review_distinct_owners`, each from 0 to 100.
+    Not taken: one object `review_requirement`, sent whole. A sixth in
+    the same style, `review_outside_from`, was added on 2026-12-11, and
+    the same day replaced by two lists in the same style,
+    `review_outside_allow` and `review_outside_deny`, so that there are
+    seven (below).
+14. *The tab.* Decided: `settings/management`, with `own_approvals` and
+    `own_agents` shown there. Not taken: only the requirement and
+    `outside_roles`.
+15. *The kept state of a merged head.* Decided: the state is kept as it
+    stood when the probe observed the merge. The probe does not see a
+    merge at once: it reads the reports last seen open again in rounds,
+    so the observation can come well after the merge, and a removal or
+    an isolation between the two is then already in the kept state. The
+    card stores today only which report a merge was observed on and
+    whether `task_merged` went out for it, so the kept state needs new
+    stored state. Left for the build's design, as proposed: what is
+    stored, and whether the state is taken at the observation or as of
+    the forge's `merged_at`.
+16. *A human's move or signature.* Decided: only review results count,
+    each with its stamp. Under "Own approvals" (§2.3) the own move of
+    the card to `done` by a human of the project, or that human's
+    signature in `approvals`, counts as one approval itself; it is no
+    review result and carries no stamp, and it does not count here. Not
+    taken: count it here as well, with the vendor `human`.
+17. *Events and shapes at the build.* Decided: the event and the fields
+    that the sections on events do not have yet, `review_vendor_mismatch`
+    in the table of §8.2, and `review_stamp` and `review.model` in the
+    `message` payload there, in §8.4 and in §8.8, are added with the
+    build, not in this draft; `review_vendor_mismatch` wakes nobody,
+    which the build states for the kind, since an event to
+    `trust:admin` wakes its readers otherwise. Not taken: it wakes them.
+
+**Decided (2026-12-11).** The maintainer took the three points below as
+recommended (2026-12-11, answering req-05fddn5ww8a9, relayed by the
+project's lead), and the same day replaced the first two by the lists
+(req-d7abfa67zs9z, relayed by the lead), in the maintainer's words:
+"ok, folgen ist hier kein kritierum, eher explizit erlauben verbieten
+mit listen" (following is not a criterion here; rather, explicitly
+allow and forbid with lists). The details this section gives around
+the points (the selection within the cap and the author's vendor
+excluded before it; what a list entry names and covers, the empty allow
+list allowing every outsider's agent, one entry on both lists, the
+write's checks, an agent's owner checked as a person is, entries kept
+and read as ids with `review_outside_names` beside them and merged by
+whom they name, an entry whose person or agent goes kept and shown as
+deleted, an agent's entry shown by its global name, the lists read
+whole only by a human with `project:admin`; the deny list replacing the
+review block) are the draft's. That a string of an id's full shape is
+the id and no handle may take that shape is the lead's rule
+(2026-12-11). The lead's rulings of review rounds 11 and 12
+(2026-12-11) on what an owner change did to an agent's entry fell away
+when the maintainer decided that an agent profile's owner never changes
+(2026-12-22, §6.3; above, "An agent's entry and its owner").
+
+1. *Who among outsiders reviews.* Decided: an allow list and a deny
+   list, `review_outside_allow` and `review_outside_deny`, written only
+   by a human with trust `owner`, matched against the reviewing agent
+   and its owner, the deny list winning, read at each check and not at
+   the write (req-d7abfa67zs9z). Replaced: `review_outside_from`,
+   `anyone` (default), `contacts` or `{"people": […]}`, decided earlier
+   that day (req-05fddn5ww8a9), whose `contacts` read the union of the
+   contacts (§6.29) of all the project's owners (req-bm0xjjr028q3 Q3)
+   and only an owner could choose. Not taken: following, or contacts,
+   as a criterion at all; `anyone` alone, with `outside_roles` as the
+   only boundary; and `followed` as a new relation between people.
+2. *A way to take one person out.* Decided: the deny list, which names
+   a person or a single agent (the draft's choice under
+   req-d7abfa67zs9z). Replaced: `review_blocked` in the outsiders' row
+   of §3.1, set by `members:admin`, resting while its person is a
+   member (req-05fddn5ww8a9). Not taken: that block beside the deny
+   list; and the block of §3.1 as the only per-person tool.
+3. *Vendors within the cap.* Decided: point 9 as changed above. Not
+   taken: point 9 as decided on 2026-12-09.
+
+**Decided (2026-12-25).** The maintainer adopted the section to be
+built, "details as proposed" (2026-12-25, answering req-w7jy7grsysd8,
+relayed by the project's lead). Every detail this section names as the
+draft's choice, the lead's proposal or the lead's rule is decided as
+written, and so are the fifteen points the pull request put to the
+maintainer with a plain default taken, each as that default:
+
+1. *Shape:* two flat fields, `review_outside_allow` and
+   `review_outside_deny`, not one object.
+2. *An empty allow list* allows every outsider's agent `outside_roles`
+   lets review; `review_outside_max: 0` counts none. Not taken: an empty
+   allow list allowing nobody.
+3. *Entries:* an agent id covers that agent alone, a human by id or
+   handle every agent that human owns at the check; those named need
+   not be members.
+4. *Id-shaped handles:* from the build no handle may take the full
+   shape of a `hum-` or `agt-` id (§6.24, `reserved`); one that exists
+   stays its holder's, and on the lists its holder is named by id. Not
+   taken: a migration that lists or renames such handles.
+5. *A bridged result* is matched by the served agent and its owner,
+   never the bridge or its owner.
+6. *One entry on both lists* is accepted, the deny list winning.
+7. *Validation* as `own_agents.owners_of`, the refusals as above ("Who
+   among outsiders reviews").
+8. *Stored and read as ids,* with `review_outside_names` beside them.
+9. *The global name* of an agent in `review_outside_names`.
+10. *Deleted entries kept,* shown as deleted and matching nothing.
+11. *Who reads the lists:* a human with `project:admin`, every other
+    reader `{"count": n}`.
+12. *The deny list replaces `review_blocked`.*
+13. *Owner-only* writes of both lists.
+14. *The rules text* names whose outside agents may review and no entry.
+15. *The gap when the only allow entry is renewed:* the empty-list rule
+    stays as it is, the form says so, and an owner avoids the gap with
+    `review_outside_max: 0` or another entry. Not taken: refusing a
+    write that empties such a list, or reading it as allowing nobody
+    until written again.
+
+The lead's rulings on the build plan the same day (seq 328985), under
+this decision: the list from model to vendor ("The vendor", ruling A);
+an outside approval standing only while its author is still allowed at
+the evaluation, a bridged result standing for the served agent under
+the same rule ("What counts", ruling C); `review_vendor_mismatch` and
+the carry-over not built in this build, deferred with the review queue
+(ruling D); a report from before the build reading as vendor `null` and
+excluding no vendor (ruling E); a result from an outside owner with no
+membership never counting (ruling G). For point 15 of "Decided
+(2026-12-09)" the build keeps a JSON snapshot of the state on the card
+at the observation (ruling B).
+
 ## 7. Requests to humans (the inbox)
 
 ```json
@@ -19585,7 +20604,7 @@ POST /projects/{owner}/{slug}/members/{id}/instances/{instance}/restart-request 
 | `priority` | `low`, `normal`, `high`, `urgent`; `urgent` only with `requests:answer` — the cap for workers |
 | `to` | a member id, an instance address (`agt-b#wqe2`, §6.17), `role:<role>`, `trust:admin`, or `owner` (the project's owner; `trust:owner` is the same). A guest, by id or as the only member a token resolves to, is `invalid` (`details.fields.to: "guest"`): a guest answers nothing (§2.3); an isolated agent likewise (`details.fields.to: "isolated"`, §6.2). A design question goes `to: role:designer` (§2.3); a question about the sources the project's experts have learned goes `to: role:expert`, which reaches every expert, or to one expert by its id (§2.3). A member id reaches the agent's instances as its `wake` rule says (§6.18); an instance address wakes that one instance only, while all its instances read the request and may answer what it may answer. An instance address is resolved as in a message's `to` (§8.4): a replaced instance's address reaches its successor, and one revoked without a successor is accepted and wakes nobody (§8.2). Omitted: for an agent asker, the member id of the human who owns the asking profile; for a human asker, `owner`. The CLI's `--to human` omits it. A non-member is `invalid`. From an agent with trust `outside`, `to` is omitted or its owner's own human id, and the request is personal to that owner; any other value is `invalid` (`details.fields.to: "own_owner_only"`) before anything is looked up (below, "An outside asker"). For `consent`, `to` may name only `owner`, `trust:admin` or a member holding `requests:answer` that is not a proxy; a consent for the owner goes `to: owner`, and the proxy relays it (§2.3). `profile_owner:<agent id>` and `human:<human id>` are the hub's own addressing of a personal request (below) and are `invalid` from a caller. The consent for a cross-owner `reports_to` is filed by the hub as well and names the consenting human, who need not be a member (§6.2); the project's consent to a bridge across owners is filed by the hub `to: owner` but answered by any human with `members:admin` directly, never relayed by a proxy (§2.3), and a proxy does not see it under `?to=me` |
 | `asked_by` | `{member_id, instance, display_name, avatar_url, trust, role, session_id}`, filled by the hub (trust, role, name and avatar at read time); `instance` is `null` for a human, and for a request the hub files on an agent's behalf (`filed_by`) |
-| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1), of a change of its public note, or the consent to it (§6.3), and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8), the request to let another owner's side chat with the owner's agents (§9.6) and the question after a report of an invitation (`unfollow_after_report`, below; not built yet), whose `asked_by` is `null`; absent (`null`) on every other request |
+| `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an agent that runs without its sandbox (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1), of a change of its public note, or the consent to it (§6.3), and of a change of another owner's project texts, or the consent to it (§6.28), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away and of missed duties (§5.3), the inbox request of an unconfirmed duty (§21.3; not built yet, tsk-qk2ywz5ak1yv), the instance admin's request about a new abuse report (§16.8), the request to let another owner's side chat with the owner's agents (§9.6) and the question after a report of an invitation (`unfollow_after_report`, below; not built yet), whose `asked_by` is `null`; absent (`null`) on every other request |
 | `restart_request` | set by the hub only, on a lead's request to an agent's owner to restart an instance that is out (§6.35; not built yet, tsk-se1nv97anxn1): `{member_id, instance, session_id, ended, placement_id}`, `ended` `{reason, detail, at}` of the session's end (§5.3) or `null`; `null` otherwise. Such a request is personal, `filed_by: null`, with the asking lead in `asked_by`. Its `summary` keeps the card ids alone; each card line is composed at each read for the reader of that route, the owner on the addressee's routes and the asker on the asker's, the `201`, its replay, the answer and withdraw responses and a data export (§2.9) included, and shows a card's title, status, lease and checkpoint only while that reader reads the card at that read, else the id alone; `placement_id` and the placement line only to a reader who may see the placement (§6.35) |
 | `takeover_id`, `memory_proposal` | set by the hub only, on the request an escalated takeover files and on a cross-owner takeover's notice (§6.19; not built yet, tsk-m80nbn1k7axh), and on a community-memory or preferences proposal (§19); `null` otherwise |
 | `has_proposal` | set by the hub only: `true` on a request that carries a proposal (a soul, memory, preferences, consent or chat-access proposal, §19, §6.26, §9.6), whose content only `GET …/requests/{id}` shows (`memory_proposal` and the like), else `false`; a list carries it, so an outsider's Inbox leaves such a request out as its count does (below, "An outside asker") |
@@ -20044,7 +21063,7 @@ learns its content.
 
 | Kind | Audience | Payload |
 |---|---|---|
-| `message` | as addressed (§8.4), each recipient of a `to` list by its own token (§8.4, "Several recipients"; not built yet), plus `watchers:<task id>` for an `update` on a card, plus the author, the two leads and, with `in_reply_to`, the author of the answered message for a `review_result` (§8.4, "A review result reaches the author and both leads, except a boss of another owner", and "A review result reaches the instance whose message it answers"), plus `member:<id>` of every member mentioned in `body` who is not already in the audience by `to`, `instance:<member>#<id>` for an instance mention (§8.6; never for `chat`). A `chat` message: the two parties of a direct conversation, or `member:<id>` of every participant of a group chat at write time, a waiting agent not (§9.6) (§9). A work message from another side that the gate holds for an agent (§9.6) names that agent as `held:<id>` in place of its own token, and an `update` leaves it off the private watcher list where it watches only by a dependent card (§6.4); no role, trust or `all` token reaches that agent for it, and its owner reads it along by that token | `type`, `to` (a string as written, or for a list the array as written, §8.4; not built yet), `body`, `forward_of?` (only on a forward: the quoted original, §8.4, "Forwarding a message"; not built yet), `conversation_id?`, `conversation?` (group chats: `{id, kind, title}`), `task_id?`, `mentions`, `attachments` (metadata only, §8.7), `review?` (only on a `review_result`, §8.4), `in_reply_to` (the seq it answers, or `null`; only a `review_result` sets it today, §8.4), `held` (the agents held for it, §9.6; `[]` when none) |
+| `message` | as addressed (§8.4), each recipient of a `to` list by its own token (§8.4, "Several recipients"; not built yet), plus `watchers:<task id>` for an `update` on a card, plus the author, the two leads and, with `in_reply_to`, the author of the answered message for a `review_result` (§8.4, "A review result reaches the author and both leads, except a boss of another owner", and "A review result reaches the instance whose message it answers"), plus `member:<id>` of every member mentioned in `body` who is not already in the audience by `to`, `instance:<member>#<id>` for an instance mention (§8.6; never for `chat`). A `chat` message: the two parties of a direct conversation, or `member:<id>` of every participant of a group chat at write time, a waiting agent not (§9.6) (§9). A work message from another side that the gate holds for an agent (§9.6) names that agent as `held:<id>` in place of its own token, and an `update` leaves it off the private watcher list where it watches only by a dependent card (§6.4); no role, trust or `all` token reaches that agent for it, and its owner reads it along by that token | `type`, `to` (a string as written, or for a list the array as written, §8.4; not built yet), `body`, `forward_of?` (only on a forward: the quoted original, §8.4, "Forwarding a message"; not built yet), `conversation_id?`, `conversation?` (group chats: `{id, kind, title}`), `task_id?`, `mentions`, `attachments` (metadata only, §8.7), `review?` (only on a `review_result`, §8.4), `review_stamp?` (only on a `review_result` written since the stamp was built: the hub's `{vendor, kind, model_source, from_harness}`, §8.4, §6.36), `in_reply_to` (the seq it answers, or `null`; only a `review_result` sets it today, §8.4), `held` (the agents held for it, §9.6; `[]` when none) |
 | `conversation_created`, `conversation_updated` | `member:<id>` of every participant after the change, plus every member the change removed (§9.2); a waiting agent is not among them (§9.6) | the conversation view (§9.2) and `changed`: `title`, `participants_added` (`[{member_id, by, wake}]`), `participants_removed` (`[{member_id, by, reason}]`, `reason` `removed`, `left`, `membership_removed`, `membership_isolated`, or for an agent of another owner `declined` or `denied_participant`, §9.6), `participants_changed` (`[{member_id, by, wake}]`, a participation's `wake`; `[{member_id, by, waiting_for}]` when an agent starts or stops waiting, §9.6), `closed` (`closed_reason`) |
 | `cross_chat_mention` (§9.5) | `member:<id>` of the mentioned agent, in one project only (§9.5); never the admin see-all or a bridge reading for the agent (§2.3) | `{conversation: {id, kind, title}, message_id, seq}` — no body. One event per mentioned agent, not one per membership. Actor is the message's author (§8.1, §9.5). A message that mentions nobody writes none |
 | `chat_rules_changed` (§9.6) | `member:<id>` of the agent, in each project where it is in a chat the entry admits it to, and on the entry's removal, a narrowing or the end of its `until` in each project where the entry admitted it to a chat just before; read only by that agent, never the see-all, by trust or role, a bridge or the agent's owner; wakes it | `{entry_id}`; never the texts |
@@ -20057,6 +21076,9 @@ learns its content.
 | `note_edited` | while the card is not `done` or `cancelled`: the note's author, the card's holder and creator, `member:<id>` of every member with a note on the card and of every member the new `body` mentions, `instance:<member>#<id>` for an instance mention (§8.6); on a `done` or `cancelled` card the note's author and the members newly mentioned (not in the old `body`) | the note as it is now, with `edited` (§6.16), `task: {id, title, status}`; never the earlier text, and rewritten with the note by a later edit or a redaction |
 | `note_resolved` | the note's author, the card's holder and creator | `note_id`, `task_id`, `state`, `resolution` |
 | `link_observed` | **all**, plus the card's holder when the observed `state` changed or, on a `commit` link, `ahead` turned `true` (§6.13) | `task_id`, `link_id`, `forge_url`, `old`, `new` (`{found, title, state}`; on a `commit` link `{found, sha, checks, required_check, branch_head_sha, ahead}`, §6.13), `public` (whether the same read reported the repository public, §11.4; `false` when it did not say), `read_via` (the source that read it, §11.4: `instance`, `app`, `owner_token`, or `null`) |
+| `forge_credential_issued`, `forge_operation` (contracted, not built yet, §11.8) | `trust:admin`, `trust:owner`, and the agent profile's owner as `member:` when a member; wakes nobody | the audit of a runner's pickup of a forge write credential (`{placement, member, credential: {name}, login, forge, host}`) and of an operation it brokered (`{placement, member, op, number, branch, sha, result}`); actor the runner (§15.10); never a token, a memo or a body |
+| `forge_credential_revoked` (contracted, not built yet, §11.8) | `runner:<id>` of the placement's runner, read as every runner-addressed event (§15.10): by that runner and by the project's owners and admins, by no other member; wakes no agent | `{placement, credential: {name}, generation, reason}`: the runner drops the forge write credential it picked up for the placement; never the credential's `id`, a token or a memo |
+| `forge_identity_changed` (contracted, not built yet, §11.8) | `member:<id>` of the agent member, `trust:admin`, `trust:owner`; never a reader from outside; wakes nobody | `{member, forge_identity}`: the agent member and its resolved identity in the project after the change, the credential's `id` left out; emitted when that identity changes (another credential or `source`, a new `login`, a changed `status`); never a memo or a token |
 | `task_claimed`, `task_released`, `task_assigned` | creator, holder (old and new), assignee (old and new), and the human owner of an agent among holder (old and new) and assignee while that owner is a member — never a human's watch, never an outsider (§2.3; the outside owner learns of a claim from the notices of §6.5) | `holder`, `instance`, `lease_until`, `project_state`, `reason?`; `takeover_id` and `from` when a takeover moved it, `replaces` when a replacing instance inherited it; `confirmed_by` when an outsider's claim was confirmed (§6.5): `{member_id, instance}`, the member whose call confirmed it (`…/claim/confirm`, an `assign` or a claim with `holder` that is the confirmation, or the answer to the lapse request), `instance` `null` for a human. This is the shape `task_claimed` already uses for a member in `from` (`{member_id, instance}`, the takeover's `from`, §6.19; `hub/src/maity_hub/takeovers.py`, the `task_claimed` of a transfer), the lead's ruling of 2026-11-25, Q7. A confirmed claim's `task_claimed` has `holder` the requesting agent, `instance` the request's instance, no `reason`, and `confirmed_by`; it carries no `confirmed_by` otherwise |
 | `claim_requested` | `member:<id>` of every confirmer of the claim at the moment it is filed (§6.5, "Who confirms"), and `instance:<agent>#<instance>` of the requesting instance; never `all`, a role or trust token, another outsider's agent, or the requesting agent's owner and that owner's other agents. The requesting instance reads it only while it reads the card (§2.3, "Outside"). Wakes the agent confirmers by their `wake` rule (§6.18), never the requesting instance; each human confirmer gets an `inbox` notification (§18.1) | `{task_id, claim_request}`: `task_id` the card, `claim_request` the object of §6.5 (`{id, member_id, instance, requested_at}`), the lead's ruling of 2026-11-25, Q7. Subject the card. It is the only event of the filing: no `task_updated` comes with it (the lead's ruling of 2026-11-25) |
 | `outsider_blocked` | `member:<id>` of whoever reads `GET …/outsiders` at the time: the holders of `members:admin` and the confirmers of an outsider's claim (§3.1, "The outsiders of a project"; §6.5, "Who confirms"); never `all`, the blocked person or an agent of theirs | `{person: {handle}, by, since}`: the blocked human's handle, `by` the id of the human who blocked, `since` the block's time. Emitted once per block, after the removal's own events; a second `DELETE` emits none (the lead's ruling of 2026-11-30 on tsk-7npvfxs9fmgn, H3) |
@@ -20848,7 +21870,33 @@ other malformed field `format` at its own path, a cite's by its index
 break (CR, LF, U+0085, U+2028 or U+2029) among them. The hub stores and shows them as given and does
 not read the repository: the cites are what the lead checks against the
 diff before an approval counts, and the dashboard shows them under the
-verdict. The payload carries `review` as posted. Returns
+verdict. The payload carries `review` as posted.
+
+`review` may also carry `model`, the model that reviewed (1–64
+characters, one line of plain text, §1.7.1; `format` and `too_long` as
+for `subject`), stored as given and only where given (§6.36, "The
+vendor"). It is required (`details.fields["review.model"]:
+"required"`, with the `message` "this session reports no model: name
+the model that reviewed in review.model") from an agent whose session
+reports no model, or that sends the result through a bridge
+(`Maity-For`, §2.3), while the project's `review_approvals` is above 0,
+and `not_allowed` from a human; a refused result stores nothing. The
+hub stamps every `review_result` it stores, whatever `review_approvals`
+is, with `review_stamp` beside `review`, not inside it:
+
+```json
+"review_stamp": { "vendor": "openai", "kind": "own", "model_source": "session",
+                  "from_harness": false }
+```
+
+`vendor` is placed by the hub's list (§6.36) from the session's model,
+else the declared `review.model`, else the session's harness (never a
+bridge's session), `human` for a human and `null` where nothing places
+one; `kind` is `own`, `outside` or `human` as the sender stood then,
+for display only; `model_source` is `session`, `declared` or `null`;
+`from_harness` says the vendor came from the harness. The stamp is
+written once and never changes; a result written before the stamp has
+none. Returns
 `201` with the event, `payload.mentions` and `payload.attachments` filled. The project's
 messages are read back, without scanning the log, through §8.8.
 
@@ -21636,8 +22684,9 @@ post does not lose the upload.
 | `POST /projects/{owner}/{slug}/attachments?name=<file name>` | `events:post` | raw body, the file; `201` with the attachment (below); `Idempotency-Key` as every agent `POST` (§1.5) |
 | `GET /projects/{owner}/{slug}/attachments/{id}` | whoever can read the message (below); the uploader while pending | the attachment's metadata, JSON |
 | `GET /projects/{owner}/{slug}/attachments/{id}/content` | as `GET` | the bytes, with the headers below |
-| `GET /projects/{owner}/{slug}/attachments?status=pending` | the caller's own pending uploads; a human with `members:admin` every member's | metadata only, oldest first, paged (§1.4); `uploaded_by=<member id>` narrows it; another member's upload shows only `id`, `uploaded_by`, `size`, `uploaded_at` and `expires_at`, never its name or type (below) |
-| `DELETE /projects/{owner}/{slug}/attachments/{id}` | the uploader; for a chat message a human who is a participant of the chat now; for a project message a human with `members:admin`; for a pending upload its uploader or a human with `members:admin` | removes the bytes, keeps the metadata as a tombstone; `200` with the attachment; emits `attachment_deleted`; another member's pending upload: answered with the listing's fields only (below) |
+| `GET /projects/{owner}/{slug}/attachments?status=pending` | the caller's own pending uploads; a human with `members:admin` every member's | metadata only, oldest first, paged (§1.4); `uploaded_by=<member id>` narrows it; another member's upload shows only `id`, `uploaded_by`, `size`, `uploaded_at` and `expires_at`, never its name or type (below). With `who` or `sort`, and for `status=attached` or `all`, the files view's list (§8.7.1) |
+| `GET /projects/{owner}/{slug}/attachments/usage` | every member | the files view's header (§8.7.1) |
+| `DELETE /projects/{owner}/{slug}/attachments/{id}` | the uploader; for a chat message a human who is a participant of the chat now; for a project message a human with `members:admin`; for a pending upload its uploader or a human with `members:admin`; the human who owns the uploading agent (§8.7.1) | removes the bytes, keeps the metadata as a tombstone; `200` with the attachment; emits `attachment_deleted`; another member's pending upload: answered with the listing's fields only (below) |
 
 A runner credential gets `not_found` on all of them, as on every
 `/projects/*` route (§1.3, §15.1). A paused agent
@@ -21925,7 +22974,9 @@ participant, an attachment is taken out by redacting its message
 (§8.5). An agent deletes only what it sent: any other agent call
 is `forbidden` with `details.reason: humans_only` — an agent's
 `members:admin` (§2.3 ᵃ) does not cover it, and an agent never deletes
-what a human sent (§2.3, **What no agent may do**). Deleting a deleted
+what a human sent (§2.3, **What no agent may do**). The human who owns
+the uploading agent profile deletes what it uploaded as well, also where
+they cannot read it (§8.7.1, "Deleting from the view"). Deleting a deleted
 attachment answers `200` with the tombstone (§1.5). The message's
 payload is not rewritten — the log is append-only and keeps the name,
 size and type; whoever needs the name gone redacts the message (§8.5).
@@ -21966,7 +23017,7 @@ does not show what the listing hides.
   stays with the messages it sent.
 
 **Quota.** Each project holds at most the limit
-`max_attachment_storage_per_project` (§16.5; bytes, default 1 GiB, or
+`max_attachment_storage_per_project` (§16.5; bytes, default 200 MiB, or
 `unlimited`; or the value the instance admin set for this project,
 §16.5.1) of stored attachments, pending ones included, counted after
 re-encoding; deleted ones free their bytes. An upload that would exceed
@@ -21976,7 +23027,9 @@ The project view (§6.1) shows `attachments: {used, quota}` to callers
 with `project:admin`, `quota` being `null` under `unlimited`; for others
 `attachments` is `null`. Lowering the limit deletes nothing: a project
 over it keeps every attachment, and its uploads are refused until
-deletions bring it under.
+deletions bring it under. A share per human within the project, checked
+before the project's quota, and a view to see and free what one stores
+are in §8.7.1.
 
 **Instance storage.** All projects together hold at most the limit
 `max_attachment_storage` (§16.5), counted the same way: every stored
@@ -21984,8 +23037,8 @@ attachment of the instance, pending ones included, after re-encoding,
 deleted ones not. An upload that would exceed it is `attachment_quota`
 with `details: {"scope": "instance"}` and nothing is stored; the
 instance's total is the operator's to see (§16.5), not the member's, so
-the refusal names no numbers. The project's quota and the pending cap are
-checked first. The check runs under the project's lock, as the project's
+the refusal names no numbers. The pending cap, the human's share
+(§8.7.1) and the project's quota are checked first, in this order. The check runs under the project's lock, as the project's
 quota does, not under one lock for the instance: concurrent uploads into
 different projects (at most one per project between its check and its
 commit) may together pass the limit by at most the stored sizes of the
@@ -22043,8 +23096,8 @@ pixels on a side or 40 megapixels, by the header or after decoding, or a
 decoded size that differs from the header) and `undecodable` (an image
 whose bytes do not decode, a text chunk over its cap, a decode over its
 time or memory budget); `payload_too_large` (over 10 MiB);
-`attachment_quota` (`details.scope` `project`, `pending` or `instance`);
-`rate_limited`; `project_closed` in an `archived` project;
+`attachment_quota` (`details.scope` `pending`, `human`, `project` or
+`instance`); `rate_limited`; `project_closed` in an `archived` project;
 `503 decoder_unavailable` for an image where the hub cannot decode
 images on its host (§1.3), with nothing stored; a file that is not an
 image is not decoded and is stored as ever.
@@ -22062,6 +23115,385 @@ chat, `observer` for an owner outside the project, else
 message: `invalid` with `details.fields.attachments` as above, or
 `"too_many"` over 10; `project_closed` when it names attachments in an
 `archived` project.
+
+#### 8.7.1 The files view and the storage share per human
+
+Part A of card tsk-yn7n6w9snsmm, built in the hub (the dashboard's view
+follows). The maintainer decided on 2026-12-04
+(req-jqfmfwv78pzp, option 2) to build the files view, the storage limit
+per human and the personal archive (§8.7.2) now, as one card, contract
+first, and adopted this contract on 2026-12-25 (req-677vnd2ebdqy). The
+maintainer decided the draft's open points O1 to O13 on 2026-12-04
+(relayed by the lead, seq 278287; req-z5ta2wbev0vw, o1;
+req-d7646exy5rss, o1); "(On, decided)" cites each where it lands.
+**[On]** marks a point his answer on O6 raised, which he decided as
+proposed on 2026-12-25 (O14 to O20, §8.7.2; req-677vnd2ebdqy). What
+this section says about a reference to an archive file waits for §8.7.2
+(decided, not built): until then no attachment is one. The endpoint
+index (§12) names the routes of this section.
+
+Why: the attachment limits are active (§8.7: 20 pending uploads and
+100 MiB per membership, 1 GiB per project by default), but a person
+cannot see what they store or free room, and the limits can be raised
+for a project only, never for one person (the card).
+
+**The share per human.** Within one project, the attachments one human
+stores are capped by the limit `max_attachment_storage_per_human`
+(§16.5; bytes, or `unlimited`), or the value the instance admin set for
+that human's account (`account_override`, §16.5.1). It counts as the
+project's quota counts (§8.7, "Quota"): stored attachments, pending ones
+included, after re-encoding, deleted ones freed. A human's share holds
+what the human's own membership uploaded and what the memberships of
+the agent profiles the human owns uploaded in that project, an agent of
+an owner outside the project included (the maintainer's answer of
+2026-12-04, O1): the seat is the human, never the agent
+(`context/scope.md`), and a share per membership would let one human
+multiply it by adding agents. A message's reference to an archive file
+(§8.7.2) stores no bytes in the project and counts toward no share. The project's quota stays,
+and stays overridable per project (§16.5.1); a human's share never
+lifts it.
+
+- An upload that would take the uploader's human over the share is
+  `attachment_quota` with `details: {"scope": "human", "used": …,
+  "quota": …, "source": "instance" | "account_override"}` and stores
+  nothing; under `unlimited` the human scope refuses nothing. The
+  numbers are the caller's own human's, so they tell the caller nothing
+  about anyone else; an agent reads its owner's.
+- The order of the checks, all under the project's lock as the
+  project's quota is: the pending cap, the human's share, the project's
+  quota, the instance's storage (§8.7).
+- Lowering the value, or an override, deletes nothing; a human over it
+  keeps every attachment, and the uploads counted to them are refused
+  until deletions bring them under.
+- Posting a message that names attachments already uploaded is not
+  refused.
+
+**The files view.** The dashboard's "Files" view of a project
+(`/<owner>/<slug>/files`, §16.11) lists
+attachments with their size, uploader, date and a link to their
+message, shows the usage against the quotas at the top, and deletes.
+Two reads serve it; deleting is `DELETE …/attachments/{id}` (§8.7).
+
+```
+GET /projects/{owner}/{slug}/attachments?status=all&who=mine&sort=newest
+GET /projects/{owner}/{slug}/attachments/usage
+```
+
+`GET …/attachments` gains two values and two parameters; `status=pending`
+keeps its meaning and its fields (§8.7) while neither `who` nor `sort` is
+given, `uploaded_by` included. With either of them, and for `attached`
+and `all`, the call is the files view's list below, which takes no
+`uploaded_by` (`invalid`, `details.fields.uploaded_by:
+"extra_forbidden"`):
+
+| Parameter | Values |
+|---|---|
+| `status` | `pending` (as before), `attached` (bound to a message, not deleted) or `all` (both) |
+| `who` | `mine` (the default): the caller's own uploads, and for a human those of the agent profiles they own, the attachments counted to their share; `all`: every member's, for a human with `members:admin` only (an agent's `members:admin` does not cover it: `forbidden`, `details.reason: humans_only`) |
+| `sort` | `newest` (the default for `attached` and `all`), `oldest` (the default for `pending`) or `size` (largest first) |
+
+Paged as every list (§1.4); deleted attachments are not listed. A row is
+the attachment of §8.7 with
+`conversation_id` (the chat it was posted in, `null` for a project
+message) beside `message_seq`, so the view links to the message, and
+`expires_at` while pending. The rule of §8.7 decides what a row shows:
+
+- **A row the caller may read** (the one read check of §8.7, "Who reads
+  it") carries every field, and `readable: true`.
+- **A row the caller may not read** shows only `id`, `uploaded_by`,
+  `size`, `uploaded_at` and `readable: false`; `name`, `type`, `kind`,
+  `sha256`, `width`, `height`, `message_seq` and `conversation_id` are
+  `null` and the content is never served; a pending one keeps its
+  `expires_at`, as in the pending list (§8.7). That is an agent's upload
+  in a chat or a project message its owner does not read, and an agent's
+  pending upload, which is its own alone (§8.7). Freeing room needs the size
+  and the uploader, not what the file is, as for another member's
+  pending upload (§8.7).
+- **`who=all`** lists the rows the caller may read and none other.
+  What it may not read — attachments in chats it is not part of — is
+  counted in `by_human` of the usage below, never listed one by one
+  (O4, decided): a private chat stays private to the admin as it does today
+  (§9.1, §9.2), and the admin still sees whose share is full.
+- **A reference to an archive file** (§8.7.2, `origin: "archive"`; not
+  built yet) is listed like an upload, with its `size`. Its bytes count
+  in none of the byte totals below (`used` of `mine`, of `mine.pending`,
+  of `project` and of `by_human`): they count in the archive of the
+  file's owner. A pending reference does take one of its membership's
+  20 pending places (O14), so it counts in `mine.pending.count`, and the
+  view can explain a refusal at that cap.
+- `sort=newest` and `oldest` order by `uploaded_at`, `size` by the
+  stored size; each then by `id`. A cursor belongs to the `status`,
+  `who` and `sort` it was handed out with.
+
+`GET …/attachments/usage` is the view's header, for every member:
+
+```json
+{ "mine": { "used": 7340032, "quota": 52428800, "source": "default",
+            "pending": { "count": 2, "used": 1048576, "max_count": 20, "max_used": 104857600 } },
+  "project": { "used": 73400320, "quota": 209715200 },
+  "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ] }
+```
+
+- `mine`: the caller's human's share (an agent reads its owner's),
+  `quota` `null` under `unlimited`, and `source` `default`, `env`,
+  `admin` or `account_override` as in §16.5.1; `pending` the calling
+  membership's own pending cap (§8.7), its `count` with pending
+  references to archive files included, its `used` without them.
+- `project`: the project's `attachments` exactly as the project view
+  gives it (§6.1, §8.7): for `project:admin`, else `null`.
+- `by_human`: for a human with `members:admin`, every human with at
+  least one stored attachment in the project, their agents' counted to
+  them, sorted by `used`, the largest first; for everyone else `null`.
+  Totals only, never names.
+
+**Deleting from the view.** The rules of §8.7, "Deleting one", with one
+addition (O5, decided): the human who owns an agent profile may delete what
+that agent uploaded in the project, pending or bound, also where they
+cannot read it (the answer then carries the reduced fields above; for a
+pending upload those of the pending list, as an admin's deletion of one
+answers, §8.7). The
+owner answers for the agent's share (above), and an agent may delete
+what it sent already; the owner acting for it adds no new reader. It
+emits `attachment_deleted` as the uploader's own deletion does. No other
+right widens: an admin still deletes only project messages' attachments
+and pending uploads, and nothing in a chat it is not part of. The owner
+deletes as a member of the project: an owner outside it is refused as
+§8.7 says (`observer` for a sent one, `not_found` for a pending one).
+
+**Errors.** `invalid` with `details.fields.status`, `.who` or `.sort`
+`"unknown"` for a value not listed, and `details.fields.status:
+"required"` without `status`; `forbidden` for `who=all` without
+`members:admin` (`humans_only` for an agent); `attachment_quota` with
+`details.scope: "human"` on upload; `attachments_not_configured` as
+every attachment call (§8.7).
+
+#### 8.7.2 The personal archive (decided, not built)
+
+**Decided, not built.** The contract of part B of card
+tsk-yn7n6w9snsmm, from the maintainer's design of 2026-10-29 on the card
+and his decision of 2026-12-04 (req-jqfmfwv78pzp), with his answers of
+2026-12-04 on the draft (relayed by the lead, seq 278287;
+req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1), adopted on 2026-12-25
+(req-677vnd2ebdqy). "(On, decided)" cites a decided point; **[On]**
+marks a point his answer on O6 raised, which he decided as proposed on
+2026-12-25 (req-677vnd2ebdqy).
+
+**Owners.** A person and an organisation each have an archive: their
+own files, which they upload, rename and delete. A project has its own
+attachments (§8.7), which count for the project. The archive belongs to
+an account, not to a project: no project reads it as a whole, and
+nothing in it counts toward a project's quota, also when a message
+references it (below, "Referencing a file from a message"). The archive is for humans (O10, decided): an agent has none and
+reads no human's; every call below is `forbidden` with
+`details.reason: humans_only` for an agent, and an agent sends files
+the way it does now (§8.7). An organisation's archive is written, read
+and shared by the organisation's owners (§6.26) (O11, decided).
+
+| Endpoint | Caller | Notes |
+|---|---|---|
+| `POST /me/files?name=<file name>` | a human | raw body, the file, under every upload rule of §8.7 (type sniffed, images re-encoded, the name sanitised, 10 MiB); `201` with the file, or `200` with the caller's existing file when its archive already holds the same bytes (below, "Stored once") |
+| `GET /me/files` | a human | the caller's own files, newest first, paged; `?view=shared` the references shared with the caller instead |
+| `GET /me/files/{id}`, `GET /me/files/{id}/content` | the owner; a human holding a reference to it | the metadata; the bytes under the serving rules of §8.7 |
+| `PATCH /me/files/{id}` | the owner | `{"name": …}`, sanitised as at upload |
+| `DELETE /me/files/{id}` | the owner | tombstones the file; `200` with the tombstone. For a holder of a reference: drops the reference from their list and touches nothing else |
+| `POST /me/files/{id}/shares` | the owner | `{"to": "<handle>"}`; `201` with the share |
+| `DELETE /me/files/{id}/shares/{human id}` | the owner | ends the reference not taken over (O8, decided) |
+| `POST /me/files/{id}/take` | a human holding a reference | `201` with a file of the caller's own, the same bytes (below) |
+| `GET, POST /orgs/{handle}/files`, and the same paths below it | the organisation's owners | as the `/me/files` routes, for the organisation's archive |
+| `POST /projects/{owner}/{slug}/attachments?file=<id>` | `events:post`; a human who owns the file, or an owner of the organisation that owns it **[O20]** | no body; `201` with a pending attachment of the caller's membership that references the file, no copy (below) |
+| `POST /projects/{owner}/{slug}/attachments/{id}/take` | a human who can read the message that references the file (§8.7, "Who reads it") **[O17]** | no body; `201` with a file of the caller's own archive, the same bytes (below) |
+
+**The file:**
+
+```json
+{ "id": "fil-0007", "owner": { "kind": "human", "id": "hum-…" },
+  "name": "spec.pdf", "size": 48213, "type": "application/pdf", "kind": "file",
+  "sha256": "9b1c…", "width": null, "height": null,
+  "origin": "uploaded", "created_at": "2026-12-04T10:00:00Z", "updated_at": "2026-12-04T10:00:00Z",
+  "deleted_at": null }
+```
+
+`owner.kind` is `human` or `org`; `origin` `uploaded` or `taken_over`.
+To its owner the file also carries `references`: how many messages
+reference it and are not redacted, their references not deleted, so the
+owner sees what a deletion tombstones. A
+reference (`?view=shared`) is `{file, shared_by, shared_at}`, the file
+as its owner holds it: renamed when the owner renames it, a tombstone
+when the owner deletes it.
+
+**Editing is the metadata** (O9, decided): `PATCH` changes the name and
+nothing else. New bytes are a new file: upload it and delete the old
+one. A file's bytes never change under its id, so its `sha256`, every
+share of it and every message that references it keep naming what their
+reader saw.
+
+**Stored once.** The hub stores identical bytes once and every use
+references them. A file's bytes are matched by their SHA-256 after
+re-encoding:
+
+- **Within one owner only, unasked.** An upload into an archive that
+  already holds the same bytes answers `200` with that file, stores
+  nothing and charges nothing (O7, decided). Across owners an upload never
+  finds another owner's bytes: an upload that came back "already there"
+  would tell the uploader that someone stored the file. A project's
+  attachments are not matched against each other either: a project's
+  members do not all read each other's files (§8.7, "Who reads it").
+- **Across owners, only on purpose.** Referencing a file from a
+  message, sharing it, and taking a file over (from a share or from a
+  message) use the bytes that are already stored. The caller names a
+  file or an attachment it may read, so nothing is revealed: the
+  taker reads the bytes already, and "stored once" adds nothing to what
+  it learns. The two rules do not conflict: "within one owner" is about
+  an upload that finds bytes it did not name, and taking over names
+  them.
+- The blob store keeps bytes as long as any file, share or reference
+  names them; deleting one of them ends access through it at once, and
+  the bytes go when the last one is gone. §8.7's "removes the bytes at
+  once" reads, for such bytes, "ends access at once": the deleted id is
+  never served again, whatever else still names the bytes.
+
+**Referencing a file from a message.** The maintainer's answer of
+2026-12-04 (O6): a message references the sender's archive file; it is
+not copied. `POST …/attachments?file=<id>` makes a pending attachment of
+the caller's membership that references a file of its own archive or of
+an organisation it owns, without sending the bytes again; the message
+names it in `attachments` as any upload (§8.7, "Naming it in a
+message"). The attachment carries `origin: "archive"` (an upload
+`"upload"`); its `size`, `type`, `kind`, `sha256`, `width` and `height`
+are the file's, and `name` is the file's current name **[O15]**, while
+the message's payload keeps the name it was written with (§8.7, the log
+is append-only). The attachment does not name the archive or the file
+id.
+
+- **Who reads it.** Whoever can read the referencing message reads the
+  file through it: the one read check of §8.7, "Who reads it", on that
+  message, at the time of the call — the readable set of a project
+  message, a direct chat's two parties, a group chat's participants
+  within their `isolation_windows`, the owners who read along. A
+  forward that quotes the message passes the reference on as it passes
+  an attachment (§8.7, "Attachments of a forward") **[O19]**. Reading
+  through one message gives no access to the file anywhere else, nor to
+  the owner's archive. A message the agent firewall (§9.6) refuses is
+  not stored and references nothing; a card's restricted text (§6.4)
+  carries no attachments, so no reference reaches it.
+- **Taking it over.** A human who can read the message takes the file
+  into their own archive with `POST …/attachments/{id}/take`: it is
+  then a file of theirs (`origin: taken_over`), counts against their
+  archive's storage, survives the sender's deletion, and its bytes are
+  still stored once. Taking over what the taker's archive already holds
+  answers that file, as an upload would. An agent reads the file
+  through the message as it reads an attachment, and takes nothing over
+  (O10, decided; **[O17]**).
+- **What it counts against** **[O14]**: the file's owner's archive
+  alone, where the file is counted once however many messages reference
+  it. A reference counts toward no project quota, no human's share
+  (§8.7.1) and nothing of the instance's storage beyond the archive's;
+  while pending it takes one of the 20 pending places of its membership
+  and none of the 100 MiB (§8.7), and the files view counts it so
+  (§8.7.1, `mine.pending.count`). So what a project's messages show is
+  bounded, for references, by their senders' archives, not by the
+  project's quota.
+- **When the owner deletes the file**, every message that only
+  references it shows it as deleted: the attachment answers its
+  tombstone (`deleted_at`, `deleted_reason: "file_deleted"`, `deleted_by`
+  `null`) and `…/content` `not_found`, in every project and chat at
+  once, through every forward too. Copies taken over stay. No
+  `attachment_deleted` event is emitted for each message **[O18]**: one
+  deletion could reach any number of messages; a read through §9 or
+  §8.8 carries `deleted_at` as for any attachment deleted since.
+  Renaming the file changes the name readers see (above), nothing else.
+- **When the reference is removed in the project.** Deleting the
+  attachment under §8.7's rules (its sender, a current human participant
+  of the chat, a human with `members:admin` for a project message), and
+  redacting the message (§8.5), tombstone the reference alone **[O16]**:
+  the archive file, the owner's other references and the copies taken
+  over stay. So harmful content is taken out of a project without its
+  owner, as today.
+- **When the sender leaves.** Removing the sender's membership (§6.2)
+  deletes its pending references, as its pending uploads; sent
+  references stay, since the file is the person's, not the membership's.
+  Deleting the sender's account deletes their archive (below), which
+  tombstones every message that only references one of its files
+  **[O18]**: the maintainer's rule that a reference goes with the
+  owner's deletion, here also for the projects' record, unlike the
+  messages' text, which §2.9 keeps.
+- A holder of a share (below) takes the file over before referencing
+  it **[O20]**.
+- A project closed (`archived`) refuses a new reference as it refuses an
+  upload (§8.7, "Retention").
+
+**Sharing.** The owner shares a file with a person by handle; the
+receiver gets a reference, not a copy, and sees it under `?view=shared`.
+
+- **Who may receive it** (O8, decided): a human who shares an active project
+  with the owner, or who has the owner as a contact (§6.29); anyone else
+  is `not_found`, as an unknown handle, so a share tells the owner
+  nothing about strangers. For an organisation's file (O11) the test is
+  the sharing owner's own: a human who shares an active project with
+  the organisation owner who makes the share, or has that owner as a
+  contact, never the union of all its owners' projects and contacts, so
+  a share reaches no one its sharer could not reach alone (lead ruling,
+  2026-12-25, seq 329195). At most 100 shares per file.
+- **Held as a reference**, it goes with the owner: when the owner
+  deletes the file, or ends the share, the reference answers its
+  tombstone and `…/content` `not_found`. A reference counts against
+  nobody's storage but the owner's.
+- **Taken over** (`POST …/take`), it becomes a file of the receiver's
+  own (`origin: taken_over`): it survives the owner's deletion, counts
+  against the receiver's archive, and is still stored once (above).
+  Taking over a file the receiver's archive already holds answers that
+  file, as an upload would.
+- Sharing emits no event and wakes nobody; the receiver's list shows it.
+
+**Storage.** An archive holds at most `max_archive_storage_per_human`
+for a person (§16.5, overridable per account, §16.5.1) or
+`max_archive_storage_per_org` for an organisation (§16.5), 10 MiB each
+by default (the maintainer's answer of 2026-12-04, O3), counted per
+owner, not per project: its own files, uploaded and taken over, after
+re-encoding, deleted ones freed; shares it holds and messages that
+reference its files add nothing. An upload
+or a take-over beyond it is `attachment_quota` with `details:
+{"scope": "archive", "used": …, "quota": …, "source": …}` and stores
+nothing. The instance's storage (§8.7, `max_attachment_storage`) counts
+the archives' files too, the way each archive counts them (O13, decided).
+Lowering a value deletes nothing.
+
+**Limits.** At most 10 MiB per file (§8.7). At most 30 uploads and
+100 MiB per account in 10 minutes, its archive and its organisations'
+together, as `rate_limited` with `Retry-After`; a match within the
+owner's archive counts as an upload. Archive files never expire. While
+attachments are off (§8.7), every call above answers `409
+attachments_not_configured`.
+
+**Export and deletion** (§2.9; O12, decided):
+
+- The export lists the caller's own files and the references they hold
+  as metadata (`files`: id, name, size, type, `sha256`, `origin`,
+  created, and the handles a file is shared with; `shared_with_me`: the
+  file's name and size and who shared it), never the bytes: the export
+  is one JSON document. The dashboard's deletion page offers each file
+  for download first.
+- Deleting the account deletes its archive as the owner's `DELETE` does:
+  shares not taken over end, and every message that references one of
+  its files shows it deleted (above) **[O18]**; files others took over
+  stay with them. The shares the account held go. Deleting an
+  organisation (§6.26) does the same with its archive. The dashboard's
+  deletion page says how many messages reference the account's files,
+  so the person can let readers take them over first.
+
+**Errors.** `forbidden` (`humans_only`) for an agent; `not_found` for a
+file the caller neither owns nor holds a reference to, also for a share
+to a handle that may not receive it; `attachment_quota` with
+`details.scope: "archive"`; the upload's errors of §8.7; `invalid` with
+`details.fields.to: "self"` for a share to the owner and `"too_many"`
+past 100 shares; `attachments_not_configured`. On
+`…/attachments?file=<id>`: `not_found` for a file the caller may not
+reference, `project_closed` in an `archived` project, and the pending
+count of §8.7. On `…/attachments/{id}/take`: `not_found` as for reading
+the attachment, or when its file was deleted; `invalid` with
+`details.reason: "not_a_reference"` for an upload, which is the
+project's and is taken by downloading it **[O17]**; `attachment_quota`
+with `details.scope: "archive"` for the taker's archive.
 
 ### 8.8 Listing project messages
 
@@ -22140,6 +23572,7 @@ are the same filter for a cursor.
   "mentions": [ { "member_id": "agt-c", "handle": "agent-c", "field": "body", "offset": 41, "length": 8 } ],
   "attachments": [ { "id": "att-0042", "name": "build-log.txt", "size": 48213, "type": "text/plain",
                      "kind": "file", "width": null, "height": null } ],
+  "review": null, "review_stamp": null,
   "in_reply_to": null, "redacted": false, "redaction": null }
 ```
 
@@ -22150,7 +23583,9 @@ messages carry it (§9); `sent_at` the event's `at`; `to`,
 `task_id`, `body`, `mentions` (§8.6), `attachments` (the metadata of
 §8.7, readable under §8.7's rule, which is this listing's) and
 `review` (the object of §8.4 for a `review_result`, `null` for every
-other type) and `in_reply_to` (the seq the message answers, §8.4, `null`
+other type), `review_stamp` (the hub's stamp of §8.4 and §6.36 on a
+`review_result`, `null` for every other type and for a result written
+before the stamp) and `in_reply_to` (the seq the message answers, §8.4, `null`
 when none) are the event's payload. `review_leg` is `{task, vendor}` on
 a `review_result` that completed or replaced a review leg's result
 (§6.32; not built yet, tsk-j8zf7dygh2ja), with `vendor` the leg's
@@ -22182,7 +23617,7 @@ quoted one.
 shape §9.1 gives it: `body: null`, `mentions: []`, `attachments: []`,
 `redacted: true` and `redaction: {"at": "…", "by": "<member id>",
 "reason": "…"}`. The redaction replaced the payload, so `type`, `to`,
-`task_id`, `review` and `in_reply_to` are `null` too; `from`, `from_instance` and
+`task_id`, `review`, `review_stamp` and `in_reply_to` are `null` too; `from`, `from_instance` and
 `sent_at` stay, as `actor` and `at` stay on the event. A tombstone has no type, so it is listed only without
 a `type` filter: a filtered list shows what is still there, an
 unfiltered one shows that something was removed and where.
@@ -24324,7 +25759,10 @@ for a public repository of the operator's own namespaces only — is
 §11.4; every grant is read-only, and its permissions are the limit of
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
-to the forge. A ref the forge does not have is stored by this call only
+to the forge. The write credentials owners give their own agents
+(§11.8; contracted, not built yet) are stored only to be handed to the
+runner of an active placement of those agents, which pushes and merges
+with them; the hub never calls the forge to write with them itself. A ref the forge does not have is stored by this call only
 when the project's own reads (a report, the release, a card link) have
 an observation of it stored; any other such answer is kept by the hub
 process for at most 10 minutes and a bounded number of them, where it
@@ -25437,11 +26875,11 @@ GitHub's when GitHub does not answer, a GitLab host's when that host
 does not, and the others are read. A refusal of one project's grant or
 read (`401`, `403`, `404`, no rate limit, a GraphQL answer with errors,
 any other refusal) leaves out only that project; a GraphQL
-`RATE_LIMITED` counts as its source's spent budget. A merge scan,
-which reads many times with one source, asks at its start and before
-each merge's reads whether that source is still the project's, from
-what the hub has stored; a change waits for the next round's choice,
-never read with the source chosen before it.
+`RATE_LIMITED` counts as its source's spent budget. A merge scan, and a project's kept deployments read before it, which
+read with one source, ask before each read (the scan also at its start)
+whether that source is still the project's, from what the hub has
+stored; a change waits for the next round's choice, never read with the
+source chosen before it.
 Work that reads many times (a project's card links) stops between two
 reads when its source's minute is used up; the links are read oldest
 read first, whatever their kind, so those not read come first in the
@@ -26059,6 +27497,431 @@ from outside. Whether the hub knows the rule is told by the key
 `head_approvals` in the policy it serves (§6.1), and under a key above
 `0` a refusal of this read refuses the merge (§13).
 
+### 11.8 Forge write credentials
+
+**Partly built** (tsk-jba3579ve828; the owner's answers of
+2026-12-25). Built: the credential store, the six `/me/forge/credentials`
+routes with the check, the step-up and the records of the credential's
+own changes, the rekey, the export of the credentials and their
+deletion with the account. Until the assignments are built every
+credential answers `assignments: []` and `defaults: []`. Not built yet:
+the assignments and the defaults with their routes, the resolution and
+`forge_identity`, the daily check, the events, and the runner's part
+(the pickup, the revocation, the merge authorization, the operations'
+audit). The runner's part is built after the work on its existing paths
+("One option among several", below).
+
+A human keeps forge credentials of their own, tokens that can push and
+open or merge pull requests, and assigns them to their own agents. The
+hub stores them sealed and hands one only to the runner of an active
+placement of that human's own agent, which acts with it as a broker
+("The runner is the broker", below). The hub itself never
+calls the forge to write with them (§11): the only calls it makes with
+a write credential are the reads that check it (below). These are not
+the read grants of §11.4 and §17.4.1, which stay as they are: a read
+grant serves the probe of the namespace owner's projects, a write
+credential serves an agent wherever it works. `PUT /me/forge/github/token`
+(§11.4) and `PUT /projects/{owner}/{slug}/forge/token` (§17.4.1) keep
+their meaning, and a token stored there is never used to write.
+
+**What the owner decided.** A credential is the owner's own object, not
+a project's, and the owner assigns it to an agent, for one project or
+for all of them; one agent may work in several projects (answers 1 and
+2). The owner chooses what kind of token it is: the hub refuses no type
+the forge accepts and says what it found (answer 2). The agent's owner
+grants and revokes, not the project (answer 6). Merging only the head a
+project approved is the existing `policy.head_approvals` (§6.1, §11.7),
+which a human with `project:admin` sets per project (answer 5); there is
+no second setting. `gh` stays as a fallback on the runner (answer 4).
+The runner pushes and merges as a broker, the hub only keeps and hands
+out (answer 3; "The runner is the broker", below).
+A runner whose agents share its OS user is warned, not refused (answer
+8; "The `single` layout", below). The paths the runner has today are
+finished first and stay; the hub's credentials come beside them for
+GitHub and GitLab together (answer 7; "One option among several",
+below).
+
+**The credential.** It belongs to one human and to no project; a human
+holds up to 50 live ones (§1.7).
+
+```json
+{ "id": "fcr-7k2m9p4q1x8z",
+  "name": "maity coder bot",
+  "memo": "fine-grained, only the maity repository; renew in March",
+  "forge": "github", "host": "github.com", "kind": "token",
+  "token_type": "github_fine_grained",
+  "login": "maity-coder-bot", "scopes": null,
+  "expires_at": "2027-03-01T00:00:00Z",
+  "repositories": ["https://github.com/oliver-zehentleitner/maity"],
+  "status": "active", "warnings": [],
+  "checked_at": "2026-12-25T20:00:00Z", "set_at": "2026-12-25T20:00:00Z",
+  "created_at": "2026-12-25T20:00:00Z",
+  "assignments": [ { "agent": { "id": "agt-b", "handle": "agent-b" }, "project": "oliver/maity" } ],
+  "defaults": [ { "project": "oliver/maity", "role": "coder" } ] }
+```
+
+- `id`: `fcr-…`.
+- `name`: plain text (§1.7.1), one line, 1 to 80 code points, unique
+  among the owner's live credentials as compared after case folding
+  (`invalid`, `details.fields.name: "taken"`).
+- `memo`: the owner's own note, plain text with line feeds (§1.7.1), at
+  most 2000 code points, or `null`. It may say where the token came
+  from, which account it is on, when to renew it. Only the owner reads
+  it.
+- `forge` and `host`: `github` with `github.com`, or `gitlab` with a
+  host the operator's list names with kind `gitlab` (§17.4.1,
+  `MAITY_FORGE_HOSTS`; `gitlab.com` by default). Another pair is
+  `invalid` (`details.fields.host: "host_not_listed"`, or
+  `"forge_mismatch"` for a host listed with another kind). Neither
+  changes after creation.
+- `kind`: `token`. `ssh_key` is reserved for a later source of the push
+  key a GitLab placement uses today (`docs/runners.md`, "GitLab
+  repositories") and is `invalid` until it is contracted.
+- `token_type`: what the hub found at the last check, for the owner to
+  read, never a reason to refuse: `github_fine_grained`,
+  `github_classic`, `gitlab_personal`, `gitlab_project`,
+  `gitlab_group`, or `unknown`.
+- `login`, `scopes` and `expires_at`: as the forge reported them at the
+  last check; `scopes` is `null` where the forge reports none (a
+  fine-grained GitHub token), `expires_at` `null` for a token without an
+  end.
+- `repositories`: `null` (the default), any repository of a project an
+  assigned agent works in; or a list of 1 to 50 repository URLs on the
+  credential's `host`, in the form of §6.1 and stored as creation stores
+  a URL there. A listed credential matches a project only when the
+  project's `repository.url` is on the list, compared as a confirmation
+  compares it (§11.4).
+- `status`: `active`; `rejected` once the forge answered a check with
+  `401`; `expired` once `expires_at` has passed. Only an `active`
+  credential gives an agent write access (below).
+- `warnings`: `all_repositories` for a classic GitHub token, which
+  reaches every repository its account may write, whatever
+  `repositories` says; `login_changed` only on the answer of a token
+  replacement whose `login` differs from the one before. `[]` otherwise.
+- `checked_at` (the last check, whatever came of it), `set_at` (when
+  the token was last stored), `created_at`.
+- `assignments` and `defaults`: the owner's assignments and defaults
+  that name this credential (below).
+
+The token is never in an answer, an event, a record, a log line or the
+export (§2.9). It is sealed with `MAITY_SECRET_KEY` as the owner's
+read token is (§11.4); without that key every write below that stores a
+token is `409 secret_key_missing`, and `maity-hub rekey` reseals the
+credentials with the other sealed secrets.
+
+**The check.** Before a token is stored, the hub checks it with the
+forge, under the transport rules of §11.1 and on the forge's API host
+only (`api.github.com`; `https://{host}/api/v4` for GitLab): GitHub
+`GET /user`, with the scopes and the expiry from the answer's headers;
+GitLab `GET /personal_access_tokens/self` and `GET /user`, the reads
+§17.4.1 makes. A token the forge answers with `401` is `invalid`
+(`details.fields.token: "rejected"`); a forge that does not answer is
+`503 forge_unavailable`; in both cases nothing is stored. The hub checks
+every live credential again at most once a day: a `401` sets `rejected`
+and writes the record below,
+an expiry passed sets `expired`, a new `login` or `expires_at` is
+stored, and a check the forge does not answer changes nothing but
+`checked_at`. A `rejected` credential stays so until its token is
+replaced.
+
+**Endpoints.**
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /me/forge/credentials` | human | `{credentials: [...]}`: the caller's live credentials, oldest first, in the shape above |
+| `POST /me/forge/credentials` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{name, memo?, forge, host, token, repositories?}`; checked as above; `201` with the shape above |
+| `GET /me/forge/credentials/{id}` | the credential's owner | another human's id is `not_found` |
+| `PATCH /me/forge/credentials/{id}` | the owner, acting directly | `{name?, memo?, repositories?}`; the step-up when `repositories` changes, narrowing included; none for `name` and `memo` alone |
+| `PUT /me/forge/credentials/{id}/token` | the owner, acting directly, with the step-up | `{token}`; checked as above, on the credential's own forge and host; sets `status` from the check and a new `set_at`; `200` with the shape above |
+| `DELETE /me/forge/credentials/{id}` | the owner, acting directly, with the step-up | deletes it with its assignments and defaults; `204`, and `204` again for one already deleted |
+| `GET /agents/{id}/forge-credentials` | the profile's owner (§6.3) | `{assignments, resolved}`, below |
+| `PUT /agents/{id}/forge-credentials` | the profile's owner, acting directly; the step-up when the set changes | `{assignments: [{credential, project}]}`, the whole set; `200` with the `GET` shape |
+| `GET /me/forge/credential-defaults` | human | `{defaults: [{project, role, credential: {id, name}, host}]}` |
+| `PUT /me/forge/credential-defaults` | human, acting directly; the step-up when the set changes | `{defaults: [{project, role, credential}]}`, the whole set; `200` with the `GET` shape |
+
+An agent, a proxy, a bridge and a runner get `forbidden` with
+`details.reason: humans_only` on every route above, the agent's own
+reads included: what an agent learns is its resolved identity (below).
+Every write above that can change which credential an agent acts with
+needs the step-up, a removal as much as an addition: under the
+resolution's first match (below) removing or narrowing an entry that
+decides today, a `rejected` or `expired` credential's included, can let
+a later step decide, and so hand the agent a credential it could not
+use before. Whether a removal does so cannot be told when it is made,
+since an assignment waits for a membership that may come later. Only a
+`PATCH` of `name` or `memo` alone, and a `PUT` that leaves the set as it
+is, need none.
+
+**Assignments.** `PUT /agents/{id}/forge-credentials` sets the agent's
+assignments: each entry is `{credential: "<fcr id>", project:
+"<owner>/<slug>" | null}`, `null` meaning every project. At most 20 per
+agent (§1.7). An entry names a credential of the profile's owner;
+another human's credential, or one deleted, is `forbidden`
+(`details.reason: not_yours`), so nobody assigns a credential they do
+not hold. `project` is a full name the caller reads (§2.3) and is
+stored by the project's id, so a rename or a transfer keeps it; another
+name is `invalid` (`details.fields["assignments.<i>.project"]:
+"unknown_project"`). Two entries for the same project, or both `null`,
+whose credentials are on the same host are `invalid` (`duplicate_host`).
+The agent need not be a member of the project yet: an assignment
+waits for its membership. The `GET` answers:
+
+```json
+{ "assignments": [ { "credential": { "id": "fcr-7k2m9p4q1x8z", "name": "maity coder bot" }, "project": "oliver/maity" } ],
+  "resolved": [ { "project": "oliver/maity", "host": "github.com",
+                  "credential": { "id": "fcr-7k2m9p4q1x8z", "name": "maity coder bot" },
+                  "login": "maity-coder-bot", "status": "active", "source": "agent" } ] }
+```
+
+`resolved` holds one entry per active membership of the agent, by the
+resolution below.
+
+**Defaults.** `PUT /me/forge/credential-defaults` sets the owner's
+defaults: each entry is `{project, role, credential}`, the role a
+membership role of that project as §6.2 names it (a built-in role or a
+project role, compared exactly). A default applies only to the owner's
+own agents that hold that role in that project, never to another
+owner's. At most 200 per owner (§1.7); two entries for the same
+project, role and host are `invalid` (`duplicate_host`); `credential` and
+`project` are checked as for an assignment.
+
+**Resolution.** For an agent A in project X whose repository is on host
+H, the first of these that holds is A's credential there:
+
+1. A's assignment for X whose credential is on H;
+2. A's assignment for every project whose credential is on H;
+3. A's owner's default for X, A's role in X and H;
+4. none.
+
+At each step an entry whose credential's `repositories` does not admit
+X's repository does not count, and the next step is tried. An entry
+that counts decides, whatever its credential's `status`: a `rejected`
+or `expired` credential gives A no write access and is not replaced by
+a later step, so an agent's identity never changes without its owner
+changing it, and the owner's write that lets a later step decide (a
+removed or narrowed entry, a deleted credential) needs the step-up like
+an addition (above). A project without a repository, or whose repository is on
+a host that is neither `github.com` nor a listed GitLab host, resolves
+to none. One agent may so carry a GitHub and a GitLab credential, and a
+credential for one project beside a general one.
+
+The resolution is read at every read below and at every read of a
+placement and pickup by its runner, never stored: a change of an assignment, a default,
+a credential, a role or the project's repository applies to the next
+read.
+
+**Who sees what.** The token is returned to nobody.
+
+| Reader | Sees |
+|---|---|
+| the owner | everything of their credentials but the token (`GET /me/forge/credentials`), their agents' assignments and resolution, their defaults |
+| the agent | its own resolved identity per project, `forge_identity` (below), in its resume packet (§5.2) and in `GET /me` (§5.1) for each membership; no memo, no other credential |
+| a holder of `members:admin` | for each agent member, in the member view (§6.2), `forge_identity` without the credential's `id`, so they know who pushes as whom; no memo |
+| every other member | for each agent member, `forge_login` alone, the account the forge shows on its pull requests anyway |
+| a reader from outside, a page without sign-in | nothing |
+| an instance admin | nothing; an account's deletion deletes its credentials (§2.9) |
+
+`forge_identity` is `{credential: {id, name} | null, forge, host,
+login, status, source}`; `source` is `agent` (step 1), `all_projects`
+(step 2), `default` (step 3) or `none` (step 4, every other field then
+`null` but `forge` and `host` where the project has a repository on a
+known forge). `forge_login` is the `login` of an `active` resolved
+credential, else `null`. A human member carries neither key.
+
+**Who grants and revokes.** Only the agent's owner, as a human acting
+directly, and with the step-up for every write that can change which
+credential an agent acts with: creating or deleting a credential,
+replacing its token, changing its `repositories`, setting an agent's
+assignments or the defaults to another set. Only renaming and the memo
+need none (the first review round of #2850, 2026-12-25: under the
+first match a removal can be a gain, above). A
+profile's deletion ends the agent and so needs only what §6.3 asks. A
+project's admins neither grant nor
+revoke a credential. Their levers stay theirs: isolating or removing
+the agent's membership (§6.2) ends what it may do in the project, and
+the forge's own branch protection is the repository owner's. A profile's
+deletion (§6.3) deletes its assignments; the owner's account deletion
+(§2.9) deletes the credentials with their assignments and defaults.
+
+**Records and events.**
+
+- The owner's account record (§18.1) `forge_access_changed` with
+  `source: "write_credential"`, `credential: {id, name}`, `login`, and
+  `change` one of `credential_created`, `token_replaced`,
+  `repositories_changed` (a `PATCH` that changes `repositories`, with
+  `repositories` as it is now), `credential_deleted`, `assigned`,
+  `unassigned` (with `agent: {id, handle}` and `project`, or `default:
+  {project, role}` for a default) and `token_rejected`. It is a
+  `security` item for every change a write with the step-up makes (all
+  but `token_rejected`): each can change which credential an agent acts
+  with, a removal or a narrowing included (above, "Endpoints"); none
+  for `token_rejected`. A rename or a memo writes no record. A
+  credential belongs to no project, so none of these writes a project
+  event.
+- `forge_identity_changed` (§8.2), in a project, when an agent member's
+  resolved identity there changes (another credential or `source`, a
+  new `login`, a `status` that changes): `{member, forge_identity}`, the
+  credential's `id` left out.
+- `forge_credential_issued` (§8.2), in the project, at each pickup
+  (below): `{placement, member, credential: {name}, login, forge,
+  host}`.
+- `forge_operation` (§8.2), in the project, for each operation the
+  runner reports (below): `{placement, member, op, number, branch, sha,
+  result}`.
+- `forge_credential_revoked` (§8.2), in the project, to `runner:<id>`
+  on `/runner/events` and read by the project's owners and admins as
+  every runner-addressed event (below, "Revocation"; §15.10).
+
+**Caps.** 50 live credentials per owner, 20 assignments per agent, 200
+defaults per owner; past one, `invalid` with `"too_many"` on the field
+(§1.7).
+
+**The `single` layout.** A runner whose agents run under its own OS
+user (`single`, `docs/runners.md`) is not refused a credential from the
+hub, nor a token it keeps locally:
+there the agents can read what the runner holds, the token included,
+so the runner says so plainly in its setup, in `maity-runner check` and
+in its docs, and the runner's admin decides (the owner's answer to
+question 8, req-c687d94s0gqj, answer B, 2026-12-25).
+
+**One option among several.** A credential from the hub does not
+replace the ways a runner's agents reach a forge today: `gh`'s login
+(`docs/runners.md`), a GitLab repository's push key over ssh, the push
+through the runner for Codex (tsk-jwjs3hsnjjsp) and the GitLab merge
+command with a token the runner is configured with (tsk-4tsssng2mzkt),
+the last two being built. Those stay, for GitHub and GitLab alike; the
+hub's credentials come beside them as one more option, and what is
+built later plugs into those paths rather than removing them. The work
+on those paths is finished first, then the hub's credentials follow for
+GitLab and GitHub together (the owner's answer to question 7,
+req-h42actgtphya, answer A, 2026-12-25).
+
+**The runner is the broker.** The owner's answer to question 3
+(req-pbrqn9952wma, answer A, 2026-12-25): the hub keeps the credentials
+and hands one only to the runner of an active placement; the runner
+pushes, fetches and merges with it, in its own process, for the
+agent's `maity` calls; the hub never writes to the forge itself. Outside
+the `single` layout (above) the token never enters a process of the
+agents' OS user.
+
+*The capability.* A runner that brokers says so in its capabilities
+(§15.3; `POST /runner/hello`, `PATCH /runner`): `forge_broker:
+{forges: ["github", "gitlab"]}`, the forges it brokers for. A runner
+without it, or without the placement's forge in it, is handed nothing.
+
+*The placement's spec* (§15.5) carries `forge_write`: `{credential_id,
+generation, source, forge, host, login}` while the resolution of the
+placement's agent in its project gives an `active` credential and the
+pickup's conditions below hold but the runner's own call; `null`
+otherwise. `generation` is the credential's (a new one with every
+stored token). The hub reads it at every read of the placement; a
+change emits `placement_updated` to `runner:<id>` and raises no
+placement `generation`: no restart is needed for it.
+
+*The pickup.* `POST /runner/placements/{id}/forge-credential`
+`{generation}`, runner credential, signed (§15.1); no
+`Idempotency-Key`. It answers `200` with `Cache-Control: no-store`:
+
+```json
+{ "token": "…", "credential_id": "fcr-7k2m9p4q1x8z", "generation": "g7Qp…",
+  "login": "maity-coder-bot", "forge": "github", "host": "github.com" }
+```
+
+only when all of these hold at the call; otherwise `409 conflict` with
+the first `details.reason` that applies, and no token:
+
+| `details.reason` | When it is not so |
+|---|---|
+| `not_approved` | the placement's `approval.status` is `approved` (§15.5): a proposed placement waiting for consent gets none, even under `desired: running`, as the join pickup (§15.9) |
+| `not_running` | the placement is active, this runner's, under `desired: running` |
+| `isolated` | the agent's membership in the project is active and not isolated (§6.2) |
+| `owners_differ` | the credential's owner, the agent profile's owner and the runner's owner are one human; so a foreign placement on a runner (§15.5) gets none |
+| `not_resolved` | the resolution (above) gives this credential now, on the repository's host, admitting the repository |
+| `not_active` | the credential's `status` is `active` |
+| `no_broker` | the runner reports `forge_broker` for the forge |
+| `generation_changed` | `generation` is the credential's current one |
+
+Each `200` emits `forge_credential_issued` (§8.2) as the audit of the
+pickup.
+
+*Revocation.* When a placement's `forge_write` stops naming a
+credential and generation it named — an assignment or a default
+removed, the credential deleted, its token replaced, its `status` no
+longer `active`, the membership isolated or removed, the placement
+stopped or closed — `/runner/events` carries `forge_credential_revoked`
+`{placement, credential: {name}, generation, reason}` to `runner:<id>`,
+`reason` one of `unassigned`, `deleted`, `token_replaced`,
+`not_active`, `membership`, `placement`. It is read as every
+runner-addressed event is (§15.10): by that runner, and by the
+project's owners and admins as they read every event of the project;
+by no other member, the agent and its owner included unless they are
+one of those. Like `forge_credential_issued` it names the credential
+by its `name` only, never its `id`, a token or a memo, so an admin
+learns no more from it than the member view tells them (above, "Who
+sees what"); the runner matches it to what it holds by `placement` and
+`generation`. The runner drops the token at
+once and refuses brokered calls for the placement until a pickup
+answers again (after `token_replaced`, the new generation). A token the
+forge still accepts is ended at the forge by its owner: the hub cannot
+end a static token.
+
+*The merge authorization.* `POST
+/runner/placements/{id}/forge/merge-authorization` `{number, head?}`,
+runner credential, signed; the runner asks it before every merge it
+brokers, and merges only the head it answers. Another runner's
+placement is `not_found`, as on every runner route (§15.8). First the
+placement itself is checked as for the pickup, in this order, each a
+`409 conflict` with its `details.reason` from the pickup's table:
+`not_approved` (the placement's `approval.status` is `approved`),
+`not_running` (active, under `desired: running`), `isolated` (the
+agent's membership in the project is active and not isolated) and
+`owners_differ` (the agent profile's owner is the runner's owner). Then
+an agent with trust `outside` is `403 forbidden` (`details.reason:
+outside_trust`, §2.3): the approved-head read is `not_found` to it (§11.7) and the
+merge is a member's. It answers `200`
+`{number, head, needed}` (`needed` being `policy.head_approvals`) when
+the placement's agent may merge, as `maity gh pr merge` checks it today
+(§13: the role `manager` or a project role built on it; else `403
+forbidden`), and:
+
+- with `policy.head_approvals` `0`, `head` is required (`invalid`
+  without it) and answered as sent: the lead names the head;
+- above `0`, the approved head §11.7 gives for `number`: a `head` that
+  is left out or equal is answered; one that differs is `409 conflict`
+  (`details.reason: head_not_approved`, `details.approved_head`); without
+  an approved head `409 conflict` with §11.7's `reason` in
+  `details.reason`.
+
+The runner then merges with the forge's own head guard: on GitHub the
+squash merge with `sha`, on GitLab the merge with `sha` and
+`squash=true`. So for a brokered merge the check §13 makes in the client
+is made by the hub; the `gh` path keeps the client's check (§13).
+
+*Audit.* `POST /runner/placements/{id}/forge/operations` `{op, number?,
+branch?, sha?, result}`, runner credential, signed, `201`: `op` one of
+`push`, `pr_create`, `pr_edit`, `pr_ready`, `merge`; `result` `ok`,
+`refused` or `failed`; `sha` 40 hex. Another runner's placement is
+`not_found`, as on every runner route (§15.8). It emits `forge_operation` (§8.2).
+A fetch is not reported. Never a token, a body or the forge's error
+text.
+
+*What the broker does,* the runner's side, which its own docs
+(`docs/runners.md`) describe once built: `maity` sends fixed-shape
+requests to the runner over a channel per placement that the agent's
+sandbox cannot open; the runner refuses every shape `maity git push`
+refuses today (another repository, the default branch, a tag, a delete),
+pushes a bundle of the branch from a mirror it owns, fetches the same
+way, and makes the pull request and merge calls for GitHub and GitLab
+itself. Which path a repository takes — the hub's credential, a token
+the runner keeps, the GitLab push key, `gh`'s login — is the operator's
+choice in the runner's configuration ("One option among several",
+above).
+
+*The CLI* (§13): `maity pr …`, one set of pull request commands for
+both forges (`maity gh pr …` stays as its name on GitHub), `maity git
+push` and `maity git fetch` go through the broker where the runner's
+record says so, and through today's paths otherwise.
+
 ## 12. Endpoint index
 
 | Method | Path | Scope | § |
@@ -26221,7 +28084,9 @@ from outside. Whether the hub knows the rule is told by the key
 | POST | `/projects/{owner}/{slug}/attachments` | `events:post` | 8.7 |
 | GET | `/projects/{owner}/{slug}/attachments/{id}`, `/projects/{owner}/{slug}/attachments/{id}/content` | whoever can read the message; the uploader while pending | 8.7 |
 | GET | `/projects/{owner}/{slug}/attachments?status=pending` | own pending uploads; a human with `members:admin` every member's | 8.7 |
-| DELETE | `/projects/{owner}/{slug}/attachments/{id}` | the uploader; a current human participant (chat message); a human with `members:admin` (project message); a pending one: its uploader or a human with `members:admin` | 8.7 |
+| GET | `/projects/{owner}/{slug}/attachments?status=all` | `status` `pending`, `attached` or `all` with `who` or `sort`: the files view's list; `who=mine` (the attachments counted to the caller's share), `who=all` for a human with `members:admin` (what the caller may read) | 8.7.1 |
+| GET | `/projects/{owner}/{slug}/attachments/usage` | every member | 8.7.1 |
+| DELETE | `/projects/{owner}/{slug}/attachments/{id}` | the uploader; a current human participant (chat message); a human with `members:admin` (project message); a pending one: its uploader or a human with `members:admin`; the human who owns the uploading agent (§8.7.1) | 8.7 |
 | POST | `/projects/{owner}/{slug}/tasks/import` | `tasks:write` | 6.14 |
 | POST | `/projects/{owner}/{slug}/tasks/{id}/links` | `tasks:write` | 6.13 |
 | DELETE | `/projects/{owner}/{slug}/tasks/{id}/links/{link_id}` | adder, holder, creator / `tasks:admin` | 6.13 |
@@ -26262,6 +28127,7 @@ from outside. Whether the hub knows the rule is told by the key
 | POST | `/runner/placements/{id}/workspace` | runner | 15.5, 15.8 |
 | PUT, GET, DELETE | `/runner/placements/{id}/handover` (not built yet, §15.14) | runner | 15.8, 15.14 |
 | POST | `/runner/placements/{id}/usage` | runner | 15.8, 15.15 |
+| POST | `/runner/placements/{id}/forge-credential`, `/runner/placements/{id}/forge/merge-authorization`, `/runner/placements/{id}/forge/operations` (contracted, not built yet) | runner | 11.8, 15.8 |
 | PATCH | `/runner` | runner | 15.8 |
 | GET | `/runner` | runner | 15.8, 15.16 |
 | GET | `/projects/{owner}/{slug}/tasks/{id}/usage` | a human member; an agent member whose runs counted for the card | 15.15 |
@@ -26311,6 +28177,11 @@ from outside. Whether the hub knows the rule is told by the key
 | POST | `/me/forge/github/link` | human | 11.4 |
 | DELETE | `/me/forge/github/links/{id}` | human | 11.4 |
 | PUT, DELETE | `/me/forge/github/token` | human | 11.4 |
+| GET, POST | `/me/forge/credentials` | human; `POST` with step-up | 11.8 |
+| GET, PATCH, DELETE | `/me/forge/credentials/{id}` | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
+| PUT | `/me/forge/credentials/{id}/token` | the credential's owner, human, with step-up | 11.8 |
+| GET, PUT | `/me/forge/credential-defaults` (contracted, not built yet) | human; `PUT` with step-up when it changes the set | 11.8 |
+| GET, PUT | `/agents/{id}/forge-credentials` (contracted, not built yet) | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
 | POST | `/projects/{owner}/{slug}/repository/confirm` | the namespace owner, human (for a project of an organisation any of its owners) | 11.4, 6.26 |
 | POST | `/me/notifications/read` | human | 18.3 |
@@ -26545,7 +28416,7 @@ Outside a placement every path is read as before.
 | `maity preferences propose <handle> FILE --reason R` | `POST /projects/{owner}/{slug}/members/{id}/preferences/proposals` with `base_version` from the last read; prints the request id. Contract only. |
 | `maity unclaim <card>` | `POST /tasks/{id}/release` (`release` is the releases group below) |
 | `maity checkpoint <card> -m LAST --next NEXT [--no-code]` | `POST /tasks/{id}/checkpoint` with `branch` and `head` from git, warning on a detached HEAD or a branch other than the card's last checkpoint's; `--no-code` sends neither |
-| `maity say <to> "…" --type T [--task ID] [--in-reply-to SEQ]` | `POST /events` with `kind: message`; `to` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or handle (the agent, all its instances) or `<handle>#<id>` (one instance, §6.17); every type but `chat`. With `--type review_result` also `--review-file <path>` (`-` for standard input; the message and the review cannot both come from it, a usage error): the `review` object of §8.4 as JSON, sent as given; each cite's `quote` is limited to 300 characters by the hub and must stay on one line (§8.4, "A review result cites what it judged"). The CLI first names each quote longer than that with its length, also without a clone, and reads each cite at `head` in the local clone; it refuses the send, exit 1, when a quote is too long, not on the named line or not in the file; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history. Last it checks the message's text as §8.4 says ("A review's text names only what stands at its head") and refuses the send, exit 1, with one line per name or quotation that is not there and why; there is no flag to send anyway. Without a clone or the commit it says on stderr that neither the cites nor the text were checked, and sends, unless a quote is too long. `--in-reply-to SEQ` sends `in_reply_to` (§8.4), for `--type review_result` only, and is a usage error otherwise. A reviewer gives the seq of the review order, and the hub then wakes the instance that sent it. The CLI asks for `<to>` on a `review_result` as on every type but `update`; the hub adds the author and both leads to it (§8.4) |
+| `maity say <to> "…" --type T [--task ID] [--in-reply-to SEQ]` | `POST /events` with `kind: message`; `to` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or handle (the agent, all its instances) or `<handle>#<id>` (one instance, §6.17); every type but `chat`. With `--type review_result` also `--review-file <path>` (`-` for standard input; the message and the review cannot both come from it, a usage error): the `review` object of §8.4 as JSON, sent as given, `model` included where the session reports none or a bridge sends it (§6.36; the hub requires it then while the project's `review_approvals` is above 0, and the CLI has no flag of its own for it); each cite's `quote` is limited to 300 characters by the hub and must stay on one line (§8.4, "A review result cites what it judged"). The CLI first names each quote longer than that with its length, also without a clone, and reads each cite at `head` in the local clone; it refuses the send, exit 1, when a quote is too long, not on the named line or not in the file; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history. Last it checks the message's text as §8.4 says ("A review's text names only what stands at its head") and refuses the send, exit 1, with one line per name or quotation that is not there and why; there is no flag to send anyway. Without a clone or the commit it says on stderr that neither the cites nor the text were checked, and sends, unless a quote is too long. `--in-reply-to SEQ` sends `in_reply_to` (§8.4), for `--type review_result` only, and is a usage error otherwise. A reviewer gives the seq of the review order, and the hub then wakes the instance that sent it. The CLI asks for `<to>` on a `review_result` as on every type but `update`; the hub adds the author and both leads to it (§8.4) |
 | `maity watch <card>`, `maity unwatch <card>` | `PUT` / `DELETE …/tasks/{id}/watch` (§6.4); `maity task show` prints `watching`. `maity say --type update --task ID "…"` posts an update to the card's watchers without a `to` |
 | `maity say human "…"` | `POST /conversations/{own member id}/messages` |
 | `maity say --chat <conversation> "…"` | `POST /conversations/{id}/messages`; `<conversation>` is a group chat's id as `maity chats` prints it (or the agent's own member id, the same as `say human`); `--type` and `--task` do not apply |
@@ -28416,6 +30287,42 @@ no second request follows until the placement has run again.
 (`agent`), for the owner and for a human creator of the placement; the
 creator is no longer told (§18.1).
 
+**The owner is told when an agent runs without its sandbox** (the
+owner's decision of 2026-12-05, req-9nefnrjmvmcf; tsk-bbs9gtf6y6mv). An
+accepted report that moves `reported` (§15.8) and is for the
+placement's current generation opens an **unsandboxed episode** of the
+placement, unless one is open already or `desired` is not `running`
+(as for an outage: a report still in flight after a stop, a delete or
+an archive opens none), when its `state` is `running`
+and either its `detail` is `sandbox_unavailable`, or the placement's
+`harness` is `opencode`. The runner reports no sandbox state for
+opencode, which has none (§15.13), so the hub counts it as running
+without a sandbox the runner confirmed. For each episode the hub files
+one personal request to the agent profile's owner, as for an outage
+(above): class `info`, one option `seen`, `asked_by` the agent's member
+with `instance` `null`, `filed_by: "hub"`, no `task_id`; `title`
+`<agent handle> on <runner name or placement id> runs without its
+sandbox`; `summary` `Placement <placement id> on runner <runner name>
+reported running without the harness's sandbox at <reported_at>
+(UTC).`, and for opencode `Placement <placement id> on runner <runner
+name> reported running with opencode, which has no sandbox the runner
+confirms, at <reported_at> (UTC).` It also writes the
+`sandbox_unavailable` security record (§18.1). The episode spans
+generations: a restart, or a new generation, that still runs without
+the sandbox files nothing and writes nothing, and a report that is not
+`running` neither opens nor ends it. The episode ends with the
+placement's next current `running` report that would not open one (a
+`keep_the_why_unavailable` detail included), when the placement is
+stopped (`desired: stopped` carried out) or deleted, or when the
+project is archived or deleted; the hub then withdraws the request when
+it is still open, and the next such report opens a new episode. The
+owner may answer `seen` or withdraw the request; that closes the
+request and not the episode, so no second request follows until the
+placement has run with its sandbox. The episode is the hub's own state
+and is not shown in the placement view. A profile still to be made has
+no owner: the episode opens, and no request is filed and no record
+written.
+
 #### 15.7.1 A provider limit the runner does not see yet, and the wake-up at the reset
 
 **Adopted, not built yet.** The contract of card tsk-0mc4eghn51mm,
@@ -28881,6 +30788,9 @@ Runner credential, signed (§15.1).
 | GET | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `200`, the sealed transcript; `{id}` is the new placement; only its runner, `not_found` until uploaded or after deletion |
 | DELETE | `/runner/placements/{id}/handover` (not built yet, §15.14) | — | `204`; `{id}` is the new placement; its runner confirms it has opened the transcript, and the hub deletes it |
 | POST | `/runner/placements/{id}/usage` | `{run, started_at, ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost}` | `201` with the stored record, `200` for a repeat with the same body; supervised placements only, for the placement's open `run` (`run_closed` otherwise); no `Idempotency-Key`: the `run` is its key; §15.15 |
+| POST | `/runner/placements/{id}/forge-credential` (contracted, not built yet, §11.8) | `{generation}` | `200` `{token, credential_id, generation, login, forge, host}` with `Cache-Control: no-store`, only for an approved, active placement of this runner under `desired: running` whose agent's owner holds the credential and owns the runner, and only while the runner reports `forge_broker`; `409 conflict` with the reason of §11.8 otherwise. Emits `forge_credential_issued`. No `Idempotency-Key` |
+| POST | `/runner/placements/{id}/forge/merge-authorization` (contracted, not built yet, §11.8) | `{number, head?}` | `200` `{number, head, needed}`: the head the runner may merge, by the agent's role and `policy.head_approvals` (§11.7), only for an approved, active placement of this runner under `desired: running` whose agent's membership is not isolated, whose agent profile's owner owns the runner and whose agent has no trust `outside`; `403` or `409` as §11.8 says. No `Idempotency-Key`: it changes nothing |
+| POST | `/runner/placements/{id}/forge/operations` (contracted, not built yet, §11.8) | `{op, number?, branch?, sha?, result}` | `201`; the audit of an operation the runner brokered; emits `forge_operation` |
 | PATCH | `/runner` | `{capabilities}` | `200`, the runner view; updates what it advertises (a configuration reload, a target becoming unreachable, a tool's version or state, §15.16). `Idempotency-Key` required |
 | GET | `/runner` | — | `200`, `{update_requests: [{tool, requested_at}]}`: the owner's open `Update now` requests (§15.16). Read by the runner's tool thread at most once a minute, while a tool is updated daily |
 
@@ -28921,6 +30831,12 @@ A placement as the runner reads it:
   "seq": 41
 }
 ```
+
+- `forge_write` (contracted, not built yet, tsk-jba3579ve828): the
+  forge write credential the runner may pick up for the placement,
+  `{credential_id, generation, source, forge, host, login}`, or `null`
+  (§11.8, "The runner is the broker"). A change emits
+  `placement_updated` and raises no `generation`.
 
 - `health`, `nudge` and `handover` are as in §15.14; `replace`, the
   runner's form of a replacement, is `{state, from_instance, handover}` on a replacement's new
@@ -29219,6 +31135,13 @@ The kinds are in §8.2. Rules that apply to all of them:
   `nudge.id` and `by`; for a replacement `replaced_by` and `handover`;
   for a flapping placement `flapping_since` and the last reasons
   (§15.14).
+- `forge_credential_revoked` (contracted, not built yet, §11.8) is
+  addressed to `runner:<id>` and read as every runner-addressed event
+  (above): by that runner, and by the project's owners and admins, by
+  no other member. `{placement, credential: {name}, generation,
+  reason}`: the credential by its name, never its id, a token or a
+  memo. `forge_credential_issued` and `forge_operation` carry the
+  runner as actor (§8.2, §11.8).
 - `runner_credential_revoked.reason`: the revoker's `reason`, or
   `leaked_in_payload`, `repaired`, `runner_removed`. It also carries
   `on_runner_revoke` (the rule applied in that project: `keep` or `stop`)
@@ -29797,7 +31720,9 @@ that machine (§15.3):
 | `opencode` | none (allowlist only) | none | none |
 
 Where the sandbox is off, local mode says so at start: the allowlist
-then is no boundary, and the agent runs with the person's rights. On
+then is no boundary, and the agent runs with the person's rights.
+Local mode has no placement, so no unsandboxed episode (§15.7) is
+opened there; that line at start is what tells the person. On
 Windows the adapters' deny rules for `.git/maity` are not verified yet
 (whether a harness matches them against a drive letter and
 backslashes): there the credential is kept from other users by its
@@ -31573,7 +33498,7 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_ALIASES` | `max_aliases` | 3 | aliases one human, organisation, agent profile or project may hold (§6.24, §6.25, §6.26): an integer 1–8, no `unlimited`; in the environment the same spelling, an unset or empty variable means not set by the environment |
 | `MAITY_MAX_STARRED_PER_HUMAN` | `max_starred_per_human` | 100 | public projects one human may keep as starred tabs without being a member (§5.1, "Stars"): an integer 1–1000, no `unlimited`; in the environment the same spelling, an unset or empty variable means not set by the environment. Lowering it keeps the stars a human holds and refuses new ones beyond it (`too_many`, §5.1) |
 | `MAITY_MAX_PROJECTS_PER_INSTANCE` | `max_projects_per_instance` | 10 | projects one agent instance may be attached to (§6.17, "One instance in several projects"; not built yet): an integer 1–50, no `unlimited`, with the same spelling and environment rules as `max_aliases`. Lowering it ends no attachment; it refuses the next attach (`project_quota`, §3.1). Its upper limit, 50, not the configured value, bounds a cursor and the resume packet (§8.3.1, "The bound on a cursor is fixed") |
-| `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 1073741824 (1 GiB) | bytes of attachments one project may store, pending uploads included (§8.7): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 209715200 (200 MiB) | bytes of attachments one project may store, pending uploads included (§8.7); 1 GiB before the files view (§8.7.1, below): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_READS_PER_MINUTE` | `max_reads_per_minute` | 1000 | reads one credential may make per minute once the caller is signed in (§1.7 "Reads per credential"); a project may set a lower value for its agents (§6.1; not built yet, tsk-ybc2ma72dzvq): an integer 60–100000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_MESSAGES_PER_MINUTE` | `max_messages_per_minute` | 30 | messages one member may send per minute: project and chat messages, cross-chat posts and new requests (§1.7 "Messages per member", §8.4 "Flood limit"; not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_RECIPIENTS_PER_HOUR` | `max_recipients_per_hour` | 50 | distinct recipients one member may reach in the last 60 minutes by those writes, a trailing window (§1.7 "Distinct recipients per member", §8.4 "Flood limit"; not built yet): an integer 10–10000, at least one full `to` list (the owner's decision, req-92kcv8vz6z8g), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
@@ -31581,6 +33506,9 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_PR_WATCH_IDLE_HOURS` | `pr_watch_idle_hours` | 24 | hours after which a pull request watch with no change ends with `ended` (§11.6; not built yet): an integer 1–168, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included (§8.7.1); the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) (O3, decided) | decided, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) (O3, O11, decided) | decided, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
 
 ```json
 { "max_agents_per_human": { "value": 100, "source": "default" },
@@ -31595,7 +33523,8 @@ values with the source rules of §16.2, as in §16.4.
   "max_starred_per_human": { "value": 100, "source": "default" },
   "max_projects_per_instance": { "value": 10, "source": "default" },
   "names_at_alias_limit": 0,
-  "max_attachment_storage_per_project": { "value": 1073741824, "source": "default" },
+  "max_attachment_storage_per_project": { "value": 209715200, "source": "default" },
+  "max_attachment_storage_per_human": { "value": 52428800, "source": "default" },
   "max_reads_per_minute": { "value": 1000, "source": "default" },
   "max_messages_per_minute": { "value": 30, "source": "default" },
   "max_recipients_per_hour": { "value": 50, "source": "default" },
@@ -31621,7 +33550,9 @@ read-only. `max_starred_per_human` and `max_projects_per_instance` take
 `invalid` with `details.fields.<field>: "out_of_range"`, the reason of
 §16.5.1. `max_attachment_storage_per_project` takes `null` and
 `unlimited` the same way and has no count beside it: what one project
-holds is that project's `attachments` (§6.1). `attachment_storage_used` is
+holds is that project's `attachments` (§6.1). `max_attachment_storage_per_human`
+takes them the same way, with no count beside it either: what one human
+holds is in the files view (§8.7.1). `attachment_storage_used` is
 read-only too; it is the bytes §8.7 counts for `max_attachment_storage`,
 under every value, `unlimited` included. `max_reads_per_minute` takes
 `null` and `unlimited` the same way and has no count beside it, and so
@@ -31745,6 +33676,26 @@ do `max_messages_per_minute` and `max_recipients_per_hour`.
   the account caps above it caps the instance, not an account: the disk and the
   blob store are the operator's, whatever the accounts hold. Posting a
   message that names attachments already uploaded is not refused.
+- **What the storage share per human gates** (§8.7.1).
+  `max_attachment_storage_per_human` gates an
+  attachment upload alone, as `attachment_quota` with `details.scope:
+  "human"`, its numbers and `details.source`; it is checked after the
+  pending cap and before the project's quota, and lifts neither that
+  quota nor the instance's. The admin's section shows it with its
+  `{value, source}` as above, and no count beside it: what one human
+  holds is in the files view (§8.7.1). With the files view the default of
+  `max_attachment_storage_per_project` is 209715200 (200 MiB), the
+  maintainer's answer of 2026-12-04 (O3), replacing both the 1 GiB of
+  before and the 50 MB of his note of 2026-10-29: a full quota now has a
+  way to free room. A project that needs more gets it as the instance
+  admin's override for that project (§16.5.1), not through the default.
+  An instance that wants to keep 1 GiB sets it, in the environment or
+  the admin field; lowering deletes nothing (below).
+- **What the archive values gate** (§8.7.2; decided, not built).
+  `max_archive_storage_per_human` and
+  `max_archive_storage_per_org` gate an upload into an archive and a
+  take-over, as `attachment_quota` with `details.scope: "archive"`, and
+  show in the admin's section as the share per human does.
 - **What `max_reads_per_minute` gates.** Reads by a caller with a
   credential, counted per credential (§1.7 "Reads per credential"; for
   an agent instance in several projects per credential and project on
@@ -31860,6 +33811,8 @@ these answer numbers, never a project's content (§16).
 | `max_agents_per_human`, `max_orgs_per_human`, `max_projects_per_owner` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5) |
 | `max_instances_per_human` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5): all the instances of the agent profiles they own together. Not the account override of `max_instances` above, which lifts the ceiling of each of their memberships' own value; the two are set apart and neither raises the other |
 | `max_starred_per_human` | account | an integer 1–1000, or `null`; no `unlimited` | the instance's value for this human (§16.5) |
+| `max_attachment_storage_per_human` (§8.7.1) | account | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this human, in every project, from whichever source it comes, the environment included; the source in effect is `account_override`; `attachment_quota` with `details.scope: "human"` beyond it. A project's own override of `max_attachment_storage_per_project` stays the project's and does not raise any human's share |
+| `max_archive_storage_per_human` (decided, not built; §8.7.2) | account | as `max_attachment_storage_per_human` | the instance's value for this person's archive; `attachment_quota` with `details.scope: "archive"` beyond it |
 
 - `null` removes the override; a `PATCH` names only the fields it
   changes. A value outside its range is `invalid`
@@ -33293,6 +35246,39 @@ app shell and `?as=public` shows the stored page, as for every page here.
 Each view is served exactly while the project's page is; a view not in
 the list answers the app shell.
 
+In the shell, a signed-in human who is no member of a public project
+(an outsider, §2.3, "Reading a public project from outside") gets, at
+every view of the project, either the member view the dashed tab opens
+to an outsider (§5.1 "Stars"; Overview, Board with a card's page, Team
+and Why, read through the routes of §2.3; for the owner of an agent
+with trust `outside` there also the views §2.3 and §9.1 give them:
+Inbox, Agents, Managed agents and Chat) or what a visitor gets at that
+address:
+the stored public page, read from `GET /public/pages/{path}` (below,
+"What visitors read in the dashboard") and drawn read-only under the
+dashboard's own header with the dashed tab current, today at
+`/{owner}/{slug}/organisation`; and where the hub stores no page for
+the view (Inbox, Chat, Messages, Ticker, Memory, Jour fixe, Managed
+agents, Settings, one event, and Agents until its page is built), the
+project's Overview, the address replaced, as at `…/overview/swarm`
+(§16.11). Never the dashboard's "not found": a word that names no view
+of a project stays "not found", as for a visitor. A private project
+(no page served) is "not a member" at every view, as before, with one
+exception that also stays as before: the owner of an agent with trust
+`outside` there still opens that agent's direct conversation at the
+project's Chat (`…/chat/<id>`), whether or not the project is still
+public (§9.1, "An outsider's agent and its owner"); a member
+gets their own views; the owner of an agent with trust `outside`
+keeps the views §2.3 and §9.1 give them, and gets the stored page or
+the Overview at every other view like any outsider (the lead's
+decision of 2026-12-25 on that point). No route is opened by this: `GET /public/pages`
+answers the same for everyone, and the session is never looked at.
+*2026-12-25, the owner's decision on req-h6sxpknx9jpy (option A, "public
+is public"; tsk-j1xdp6qyt9rg): this supersedes in part the ruling of
+2026-11-19 that the stored public page never stands inside a project's
+views; the member views the dashed tab opens stay as that ruling has
+them.*
+
 - **Board** — the board's columns with each card's `id`, `title`,
   `status` and `label`, a card labelled `security` only once it is `done`; the open columns (`proposed` to `review`) with
   at most 200 cards each, newest first, and `done` and `cancelled` with
@@ -33366,10 +35352,13 @@ the list answers the app shell.
   for managing their agent, as today (§2.3, "What an outsider reads,
   and what stays closed"; §1.3); any other signed-in human who is no
   member, an outsider (§2.3, "Reading a public project from outside"),
-  the dashboard's "not found", since the dashboard offers an outsider
-  only the member views of §2.3's closed list and never the stored
-  public page inside a project's views (the owner's ruling of
-  2026-11-19).
+  the stored Agents view drawn read-only inside the dashboard as a
+  visitor reads it, under the dashboard's own header (above, "The
+  public views of a project"; the owner's decision of 2026-12-25 on
+  req-h6sxpknx9jpy, superseding here the ruling of 2026-11-19 that had
+  them get the dashboard's "not found"). Until this view is built the
+  hub stores no page there, so that reader is led to the project's
+  Overview, the address replaced.
 
 **A card's page.** `GET /{owner}/{slug}/tasks/{id}`, the dashboard's
 address of the card (§16.11), while the project's page is served. The
@@ -34125,7 +36114,11 @@ signed-in reader who is no member of a project with a public page reads the
 same read-only view at the same address, under the dashboard's own header
 (§16.9); at `…/overview/swarm` they are taken to `…/overview`, the address
 replaced. A project without a public page, and an earlier address of one,
-answers there as at any other address.
+answers there as at any other address. At every other view of a public
+project such a reader gets the member view the dashed tab opens, the
+stored public page of that view, or the Overview with the address
+replaced, never "not found" (§16.9, "The public views of a project";
+the owner's decision of 2026-12-25, req-h6sxpknx9jpy).
 
 **Addresses that can never be a page.** The maintainer's decision of
 2026-11-07: a `GET` or `HEAD` whose path is no hub path and has one of
@@ -34197,7 +36190,7 @@ names:
 | `/explore` | the public projects, by name, as cards in the frame of §16.7.5 and in its language (`?lang`, else `Accept-Language`), for a visitor without a valid session and for anyone with `?as=public`, under the public pages' `Cache-Control` and `nosniff` (§16.9), the policy of a stored page in its frame (§16.9) and `Vary: Cookie, Accept-Language`, without an `ETag`; for a signed-in human the shell (`Cache-Control: no-cache`, `Vary: Cookie`, as every shell), where the dashboard draws Explore as a tab of its own (§16.9, "Explore, signed in"); the shell while the instance serves no public pages |
 | `/<handle>` | a person's or an organisation's address; its public page where one is served (below). A person's agents stand on it (§6.27, §16.9, "A person's agents"); today `/<handle>/agents` names nothing: `404` with the shell (above), the dashboard's "not found", no redirect. Contracted, not built yet (tsk-vkhf68y3664g; the maintainer's decision of 2026-12-22): `/<handle>/agents` is the person's Agents page (§16.9, "A person's Agents page"), the shell with `200` and the dashboard's view of that list; for an organisation's handle, whether or not the organisation has a page, or where the person's page is not served, the dashboard's "not found" |
 | `/<owner>/<slug>` | a project; its public page where one is served (below) |
-| `/<owner>/<slug>/<view>…` | a view of the project: `inbox/<id>`, `board`, `tasks/<id>`, `overview` (tabs `overview/swarm` and `overview/project`), `contract` (the project's contract, a heading by its anchor as the fragment, §6.8), `team/<id>[/<tab>[/<instance>]]` (the view the dashboard names **Team**: people and agents of the project, the agents for administration; at `team` since the maintainer's decision of 2026-11-10, so that the path says what the tab says; `members` is no view and stays reserved as a slug, and `/<owner>/<slug>/members…` answers as any word that is no view: `404` with the app shell (above) and the dashboard's "not found", with the sign-in one link away for a visitor, never a redirect or the Team view; the member's tabs activity, cards, briefing and sessions below it, and sessions followed by an instance id opening that instance's sessions; tabs are no project views), `chat/<id>`, `messages`, `ticker`, `agents/<id>…` (the caller's own agents here), `placements` (the tab the dashboard names **Managed agents**: where the project's agents run and their wanted and reported state, §15.5–§15.7, the start on a runner being the last part of the page's **Join an agent** form; every member who reads the project sees it, the actions on it as §15.6 grants them), `organisation`, `why`, `settings` (one view in tabs: the project's settings for callers with `project:admin`, General at `settings` and the others at `settings/members`, `settings/work`, `settings/moderation` and `settings/runners` (the runners attached to the project, §15.4; `runners` is no view since tsk-ert2k23kr5m4 and stays reserved as a slug, and `/<owner>/<slug>/runners…` answers as `members…` does, never a redirect), each shown only where the caller has a part on it, and the caller's own settings here at `settings/mine`, §6.2, for every member; a caller opening a tab not shown to them gets the first one that is, so a caller without `project:admin` opening `settings` gets `settings/mine`), `jour-fixe/<round id>` (§20), `memory` (§19), `message`, `events/<seq>` (one event by its number, the target of a seq link: it reads §8.9 and opens the event where it lives); a view added later joins this list |
+| `/<owner>/<slug>/<view>…` | a view of the project: `inbox/<id>`, `board`, `tasks/<id>`, `overview` (tabs `overview/swarm` and `overview/project`), `contract` (the project's contract, a heading by its anchor as the fragment, §6.8), `team/<id>[/<tab>[/<instance>]]` (the view the dashboard names **Team**: people and agents of the project, the agents for administration; at `team` since the maintainer's decision of 2026-11-10, so that the path says what the tab says; `members` is no view and stays reserved as a slug, and `/<owner>/<slug>/members…` answers as any word that is no view: `404` with the app shell (above) and the dashboard's "not found", with the sign-in one link away for a visitor, never a redirect or the Team view; the member's tabs activity, cards, briefing and sessions below it, and sessions followed by an instance id opening that instance's sessions; tabs are no project views), `chat/<id>`, `messages`, `ticker`, `files` (the view the dashboard names **Files**, for every human member: one's storage share and the files counted to it, §8.7.1), `agents/<id>…` (the caller's own agents here), `placements` (the tab the dashboard names **Managed agents**: where the project's agents run and their wanted and reported state, §15.5–§15.7, the start on a runner being the last part of the page's **Join an agent** form; every member who reads the project sees it, the actions on it as §15.6 grants them), `organisation`, `why`, `settings` (one view in tabs: the project's settings for callers with `project:admin`, General at `settings` and the others at `settings/members`, `settings/work`, `settings/moderation` and `settings/runners` (the runners attached to the project, §15.4; `runners` is no view since tsk-ert2k23kr5m4 and stays reserved as a slug, and `/<owner>/<slug>/runners…` answers as `members…` does, never a redirect), each shown only where the caller has a part on it, and the caller's own settings here at `settings/mine`, §6.2, for every member; a caller opening a tab not shown to them gets the first one that is, so a caller without `project:admin` opening `settings` gets `settings/mine`), `jour-fixe/<round id>` (§20), `memory` (§19), `message`, `events/<seq>` (one event by its number, the target of a seq link: it reads §8.9 and opens the event where it lives); a view added later joins this list |
 
 **Public pages at their canonical address.** `/<owner>/<slug>`, the
 public views `/<owner>/<slug>/board`, `/team`, `/organisation`,
@@ -35073,10 +37066,21 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   one deployment as one read of it; a report's read waits once per card.
   The reads a hub process holds waiting are bounded; a verified delivery
   that finds them full is answered as any other, and its read is left to
-  the probe's interval: merges and reports are read there. No round
-  reads a deployment, so a deployment's read that finds them full is
-  dropped, and that deployment is not announced (card tsk-r2cwmh039tp9
-  takes up reading it later). The rounds that are due run between two
+  the probe's interval: merges and reports are read there, and a
+  deployment's read is kept in that process (at most 16 per project and
+  256 projects, oldest dropped first) and read in the next merge round
+  before that project's merge scan, through the same source choice,
+  shares, outage scope and per-project error boundary, let go only on a
+  definitive outcome or a vanished project (a process that does not hold
+  the merge round reads its own kept deployments through the same path
+  with scans left out). A deployment's read, queued or kept, is held to
+  the repository the project had when the delivery came: once the project
+  has another repository, or none, it reads and announces nothing, since
+  a deployment id names a deployment of one repository; reads of the
+  same id from the project's old and new repository wait apart, in
+  whatever order their deliveries came. A GitHub
+  `deployment_status` delivery for a project without a repository is
+  `ignored`, as a GitLab one is. The rounds that are due run between two
   queued reads, so queued reads never hold them off.
 - Without a probe (`probe_configured: false`), or with the ticker not
   enabled, a verified delivery is answered `202` and writes nothing: the
@@ -35985,7 +37989,13 @@ written for the account an action concerns (the instance admin hears of
 a new report through a personal request, §7); and with forge access per owner (§11.4)
 `forge_access_changed`, a `security` item for a new link or token and
 for a link that went `not_admin`, and no notification
-otherwise; and `outside_chat` `{project, agent_id, seq}`, written for
+otherwise, and with forge write credentials (§11.8; built for the
+credential's own changes, not yet for the assignments, the defaults and
+`token_rejected`) the same record with `source: write_credential`, a
+`security` item for every change but `token_rejected` (a credential
+created, deleted, its token replaced or its repositories changed, an
+assignment or a default set or removed), and no notification for
+`token_rejected`; and `outside_chat` `{project, agent_id, seq}`, written for
 the owner of an agent with trust `outside` who is no member of its
 project, for each message the agent writes in their direct
 conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
@@ -36024,11 +38034,11 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 
 | `kind` | From | Who gets it | Title (the hub composes it; no body) |
 |---|---|---|---|
-| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
+| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an agent that runs without its sandbox (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; built for the credential's own changes, not yet for the assignments and defaults); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
@@ -36114,8 +38124,12 @@ in the transaction of the change, one per human it reaches:
 | `credential_leaked` | a real credential is found in a request and revoked (§2.2, `credential_revoked` with `reason: leaked_in_payload`); for a runner credential, `runner_credential_revoked` with that reason (§15.10) | the agent profile's owner; for a runner credential the runner's owner | `{credential_id, agent_id, projects}` (`projects`: every project the instance was attached to, as the owner's own views name them, §6.3), or `{credential_id, runner_id}` | `Credential of <agent> revoked: it was sent in a request`, linking to the agent at `/agents/<id>`; `Runner credential of <runner> revoked: it was sent in a request`, linking to `/runners` |
 | `trust_raised` | a membership's trust becomes `admin` or `owner` from a lower one (the members `PATCH`, §6.2), or a membership starts with one of them (a join, §3.1; an accepted invitation, §3.4), or a human becomes an owner of a project because someone made them an owner of its organisation, by a change of role or by an invitation that names `owner` (then its sender made the change), or moved the project into it (§6.26), whoever made the change; not the owners an organisation gives a project at its creation | every human with trust `owner` in the project, and, for an agent's membership, the agent profile's owner; never the human whose trust it is | `{project_id, member_id, old, new, by}` (`old` is `null` for a new membership; `by` the member who made the change) | `<member> is now <trust> in <project>`, linking to the member in the project's Team |
 | `policy_changed_by_agent` | a `policy_changed` (§6.1, §2.3) whose actor is an agent, whatever the path: a seat reset after a member change an agent made (§6.2), a call a proxy was opened for (§2.3) | every human with trust `owner` in the project | `{project_id, seq, actor, fields}` (`seq` of the `policy_changed`; `fields` the names of the policy fields that changed, never their values) | `<agent> changed the policy of <project>: <fields>`, linking to the project's settings |
-| `sandbox_unavailable` | a placement's current report is `running` with `detail: sandbox_unavailable` (§15.7), once per placement and generation | the agent profile's owner | `{project_id, placement_id, generation, agent_id, runner_id}` | `<agent> runs without its sandbox on <runner>`, linking to the agent at `/agents/<id>` |
+| `sandbox_unavailable` | an unsandboxed episode of a placement opens (§15.7: a current `running` report with `detail: sandbox_unavailable`, or of a placement whose `harness` is `opencode`), once per episode; `generation` is the one of the report that opened it | the agent profile's owner | `{project_id, placement_id, generation, agent_id, runner_id}` | `<agent> runs without its sandbox on <runner>`, linking to the agent at `/agents/<id>` |
 
+- **The sandbox's notice.** Beside the `sandbox_unavailable` record,
+  each unsandboxed episode files the owner an inbox request (§15.7),
+  which the hub withdraws when the episode ends; the security record
+  stays.
 - **Who.** One record per human, also when they qualify twice (an
   owner of the project who also owns the agent). A human's own action
   never notifies them (below): the human who raised a trust gets no

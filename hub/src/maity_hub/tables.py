@@ -844,6 +844,17 @@ project = Table(
     # How many approvals make a head of a card an approved head (§6.1, §2.3 "Approved head"):
     # 0 is off, the default of every project, the ones that predate it included.
     Column("head_approvals", Integer, nullable=False, server_default="0"),
+    # The review requirement (§6.1, §6.36): three counts from 0 to 100, 0 for none; the cap
+    # on outside approvals, null for none; the allow list and the deny list as the ids their
+    # entries resolved to, no owner with an agent's entry, both null for `[]`; and the role
+    # that merges, null for none.
+    Column("review_approvals", Integer, nullable=False, server_default="0"),
+    Column("review_distinct_vendors", Integer, nullable=False, server_default="0"),
+    Column("review_outside_max", Integer),
+    Column("review_outside_allow", JSON_VALUE),
+    Column("review_outside_deny", JSON_VALUE),
+    Column("review_own_min", Integer, nullable=False, server_default="0"),
+    Column("review_merge_role", String(32)),
     # An outsider's claim (§6.1, §6.5): which open cards an outsider's agent may claim, null
     # for `per_card`; who confirms it, null for `human`; and how many claims one outsider's
     # agents may have together, null for no cap.
@@ -1775,6 +1786,10 @@ placement = Table(
     # request the hub filed to the profile's owner for it, until withdrawn.
     Column("flapping_since", UtcDateTime),
     Column("flapping_request_id", String(ID)),
+    # An unsandboxed episode (§15.7): since when it runs without a sandbox the runner
+    # confirmed, across generations, and the notice the hub filed to the profile's owner.
+    Column("unsandboxed_since", UtcDateTime),
+    Column("unsandboxed_request_id", String(ID)),
     Column("reported_seq", Integer, nullable=False),
     Column("session_hint", String(TITLE)),
     # Set when the placement closes the uniform way (§15.5): the reason it will close with.
@@ -1881,6 +1896,11 @@ card = Table(
     Column("jour_fixe", JSON_VALUE),
     Column("ktw_ref", String(255)),
     Column("report", JSON_VALUE),
+    # The author of the current report (§6.36, "What counts"): `{member_id, instance, vendor}`,
+    # the holder when it was filed, or its filer on a card nobody held, with the vendor of that
+    # instance's session then (`human` for a human, null where none was read). Written with
+    # every report, shown in no view; null on a card reported before it, read as vendor null.
+    Column("report_author", JSON_VALUE),
     # A merge of the report's pull request (§6.6): the report it was observed on (a
     # digest of it as sent) and whether `task_merged` went out for it.
     Column("merge_report", String(64)),
@@ -3477,6 +3497,39 @@ forge_project_token = Table(
     Column("scopes", JSON_VALUE, nullable=False),
     Column("last_result", String(16), nullable=False),
     Index("ix_forge_project_token_set_by", "set_by"),
+    **MYSQL_TABLE,
+)
+
+# A human's forge write credential (docs/api.md §11.8): the owner's own, of no project, which
+# the owner assigns to their agents. The token sealed with MAITY_SECRET_KEY (`secretbox`,
+# `forge_credentials.field`), never in an answer, an event, a record or the export.
+# `token_type`, `login`, `scopes` and `expires_at` as the forge reported them at the last
+# check. `repositories` null (every repository) or a list of stored repository URLs. A
+# deleted credential's row goes: nothing of its token stays.
+forge_credential = Table(
+    "forge_credential",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("name", String(80), nullable=False),
+    Column("memo", Text),
+    Column("forge", String(16), nullable=False),  # github, gitlab
+    Column("host", String(255), nullable=False),
+    Column("kind", String(16), nullable=False),  # token
+    Column("token_type", String(32), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("scopes", JSON_VALUE),
+    Column("expires_at", UtcDateTime),
+    Column("repositories", JSON_VALUE),
+    Column("status", String(16), nullable=False),  # active, rejected, expired
+    Column("token_sealed", LargeBinary, nullable=False),
+    # A random value written with every stored token: names that token apart from any other,
+    # so a later check's answer lands only on the token it asked about (rekey leaves it).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_credential_human_id", "human_id", "created_at"),
     **MYSQL_TABLE,
 )
 
