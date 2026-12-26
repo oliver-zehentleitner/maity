@@ -22705,7 +22705,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(rrForm() && text(rrForm().querySelector("h2.panel-title")) === "Rules for each role"
       && rrKeys("coder").join() === ALL && rrKeys("reviewer").join() === ALL && rrKeys("tester").join() === "fix_has_test,bounded_load,catalog_texts"
       && rrOn("coder") === 7 && rrOn("reviewer") === 7 && rrOn("tester") === 3
-      && rrLabel && !rrLabel.hasAttribute("title")
+      && rrLabel && rrLabel.getAttribute("title") == null
       && text(rrLabel).includes("the change does only what the card asks: no speculative extension, no dead leftovers")
       && text(rrForm()).includes("In every change, make sure:") && text(rrForm()).includes("In every test, check:")
       && text(rrForm()).includes("An item the hub adds later is on until you switch it off.") && btn(rrForm(), "Save rules"),
