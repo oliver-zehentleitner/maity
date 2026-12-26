@@ -22171,7 +22171,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(fvUsage) === JSON.stringify({
       mine: { used: 49807360, quota: 52428800, source: "default", pending: { count: 1, used: 2097152, max_count: 20, max_used: 104857600 } },
       project: { used: 104337408, quota: 209715200 },
-      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }] }),
+      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }],
+      names: { "hum-anna": { handle: "anna", deleted: false }, "hum-maintainer": { handle: "maintainer", deleted: false } } }),
       "files fixture: the usage of the owner, near their share, the project's under the 200 MiB default, and anna's over hers " + JSON.stringify(fvUsage));
     const fvProject = await win.Maity.api.get("/projects/maintainer/sample");
     const fvLimits = await win.Maity.api.get("/admin/settings/limits");
@@ -22218,7 +22219,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvAnnaMine = await win.Maity.api.get(FV + "?status=all&who=mine");
     const fvAnnaAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     expect(fvAnna.mine.used === 54530048 && fvAnna.mine.quota === 52428800 && fvAnna.mine.source === "default" && fvAnna.mine.pending.count === 0
-      && fvAnna.project === null && fvAnna.by_human === null
+      && fvAnna.project === null && fvAnna.by_human === null && fvAnna.names === null
       && JSON.stringify(fvIds(fvAnnaMine)) === JSON.stringify(["att-s206", "att-s205", "att-s207", "att-s204", "att-s203", "att-s202", "att-s201"])
       && fvAnnaMine.items.filter((x) => !x.readable).map((x) => x.id).join() === "att-s206,att-s205"
       && fvAnnaAll.status === 403 && fvAnnaAll.details.scope === "members:admin",
@@ -22230,7 +22231,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvAgentAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     const fvAgentProject = await win.Maity.api.get("/projects/maintainer/sample");
     // project:admin and members:admin are a human's (scopes.HUMAN_ONLY): an admin agent gets no project numbers and no totals.
-    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null
+    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null && fvAgent.names === null
       && fvAgent.project === null && fvAgentProject.attachments === null
       && fvAgentAll.status === 403 && fvAgentAll.details.reason === "humans_only",
       "files fixture: an admin agent reads its owner's share and its own pending cap, no project numbers or totals; who=all is refused as humans_only "
@@ -22241,7 +22242,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvProxy = await win.Maity.api.get(FV + "/usage");
     const fvProxyAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     const fvProxyProject = await win.Maity.api.get("/projects/maintainer/sample");
-    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxyProject.attachments === null
+    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxy.names === null && fvProxyProject.attachments === null
       && fvProxyAll.status === 403 && fvProxyAll.code === "forbidden" && fvProxyAll.details.scope === "members:admin" && fvProxyAll.details.reason === undefined,
       "files fixture: a proxy with trust admin gets no project numbers or totals; who=all is refused for members:admin "
       + JSON.stringify([fvProxy, fvProxyProject.attachments, fvProxyAll.details]));
@@ -22393,6 +22394,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && byId("files-who").parentNode.className === "field-stack"
       && fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").includes(".field-stack[hidden] { display: none; }"),
       "files view: a member sees their own share, full and set for their account, and no who=all, project or totals; [hidden] wins over the field's grid");
+    // names (§8.7.1, req-bycbmc2adczf): a human who is no member and owns no agent here by the handle the hub
+    // gave, never the id; names before an agent's name; a deleted account said so, without a handle.
+    flUsage = async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } }, project: null,
+      by_human: [{ human: "hum-zoe", used: 3072, count: 1 }, { human: "hum-gone", used: 2048, count: 2 }, { human: "hum-anna", used: 1024, count: 1 }],
+      names: { "hum-zoe": { handle: "zoe", deleted: false }, "hum-gone": { handle: null, deleted: true }, "hum-anna": { handle: "anna-renamed", deleted: false } } });
+    await flOpen();
+    expect(flHuman("hum-zoe") && text(flHuman("hum-zoe").querySelector("th")) === "@zoe" && !text(flHuman("hum-zoe")).includes("hum-zoe")
+      && text(flHuman("hum-gone").querySelector("th")) === "Deleted account" && !text(flHuman("hum-gone")).includes("hum-gone")
+      && text(flHuman("hum-anna").querySelector("th")) === "@anna-renamed",
+      "files view: names give a non-member owner's handle, not the id, before an agent's name; a deleted account is said so "
+      + JSON.stringify(["hum-zoe", "hum-gone", "hum-anna"].map((id) => flHuman(id) && text(flHuman(id).querySelector("th")))));
+    // Review of PR 2875: the member list is read apart from the usage, so it may still hold an account the usage
+    // already marks deleted; the current marker wins over the cached member, whose name is never shown then.
+    const flStaleUsage = (names) => async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } },
+      project: null, by_human: [{ human: "hum-maintainer", used: 1024, count: 1 }], names });
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: "maintainer", deleted: false } });
+    await flOpen();
+    const flLive = flHuman("hum-maintainer");
+    const flLiveRef = flLive && flLive.querySelector("th").querySelector(".member-ref");
+    const flLiveText = flLive && text(flLive.querySelector("th"));
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: null, deleted: true } });
+    await flOpen();
+    const flStale = flHuman("hum-maintainer");
+    const flStaleText = flStale && text(flStale.querySelector("th"));
+    // The same id while live is drawn from the member list (its member ref, not the bare @handle): the cache holds it.
+    expect(flLive && !!flLiveRef && flLiveRef.getAttribute("data-member") === "hum-maintainer" && flLiveText !== "Deleted account" && flLiveText !== "hum-maintainer" && flLiveText !== "@maintainer"
+      && flStaleText === "Deleted account" && flStaleText !== flLiveText,
+      "files view: a member still in the cached member list whom the usage marks deleted shows as deleted, not by the cached name "
+      + JSON.stringify([flLiveText, !!flLiveRef, flStaleText]));
     // Attachments not set up: said, no filters.
     flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
     await flOpen();

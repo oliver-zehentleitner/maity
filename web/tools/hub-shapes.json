@@ -762,6 +762,14 @@
      "used": "number"
     }
    },
+   "names": {
+    "map": {
+     "object": {
+      "deleted": "boolean",
+      "handle": "string"
+     }
+    }
+   },
    "project": {
     "object": {
      "quota": "number",

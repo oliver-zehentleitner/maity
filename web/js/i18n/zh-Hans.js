@@ -1417,6 +1417,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "files.by_human.column.count": "文件数",
   "files.by_human.column.used": "已存储",
   "files.by_human.column.who": "人",
+  "files.by_human.deleted": "已删除的账户",
   "files.by_human.hint": "每个人在这里存储的量，包括其智能体的文件，以及你不阅读的聊天中的文件。只显示总计。",
   "files.by_human.none": "没有人在这里存储文件。",
   "files.by_human.title": "按人统计的存储",

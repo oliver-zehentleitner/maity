@@ -18,11 +18,17 @@ window.Maity = window.Maity || {};
   const sizeOf = (n) => M.attachments.sizeOf(n);
   const offOf = (err) => err && err.status === 409 && err.code === "attachments_not_configured";
 
-  // A human of by_human by name: a member as every view names them; a human who is no member (the
-  // owner of an agent here) by the handle the name of one of their agents starts with
-  // (`<owner>/<handle>`, as js/dom.js reads it), else by the id the hub gave (§8.7.1: ids only).
-  function humanRef(ctx, id) {
+  // A human of by_human by name (§8.7.1, the owner's decision req-bycbmc2adczf). The usage's `names`
+  // is read with the same answer as by_human, the member list apart from it and maybe earlier, so a
+  // deletion `names` reports wins over a member still cached: said so, never by a name or handle.
+  // A live member is then named as every view names them; a human who is no member (the owner of an
+  // agent here) by the handle of `names`; without names (an older hub) by the handle the name of one
+  // of their agents starts with (`<owner>/<handle>`), else by the id.
+  function humanRef(ctx, id, names) {
+    const named = names && names[id];
+    if (named && (named.deleted || !named.handle)) return h("span", { class: "member-ref plain muted", title: id }, M.t("files.by_human.deleted"));
     if (ctx.memberById && ctx.memberById[id]) return M.dom.memberRef(ctx, id);
+    if (named) return h("span", { class: "member-ref plain", translate: "no", title: id }, "@" + named.handle);
     const agent = (ctx.members || []).find((m) => m.kind === "agent" && m.owner_id === id && typeof m.name === "string" && m.name.includes("/"));
     return h("span", { class: "member-ref plain", translate: "no", title: id }, agent ? "@" + agent.name.split("/")[0] : id);
   }
@@ -52,7 +58,7 @@ window.Maity = window.Maity || {};
           h("table", { class: "card-table files-by-human-table", role: "table", "aria-labelledby": "files-by-human-title" },
             h("thead", { role: "rowgroup" }, h("tr", { role: "row" }, [col.who, col.used, col.count].map((t) => h("th", { scope: "col", role: "columnheader" }, t)))),
             h("tbody", { role: "rowgroup" }, usage.by_human.map((x) => h("tr", { role: "row", "data-human": x.human },
-              h("th", { scope: "row", role: "rowheader", "data-label": col.who }, humanRef(ctx, x.human)),
+              h("th", { scope: "row", role: "rowheader", "data-label": col.who }, humanRef(ctx, x.human, usage.names)),
               h("td", { role: "cell", "data-label": col.used }, sizeOf(x.used)),
               h("td", { role: "cell", "data-label": col.count }, M.fmt.number(x.count)))))))
           : h("p", { class: "muted" }, M.t("files.by_human.none"))));

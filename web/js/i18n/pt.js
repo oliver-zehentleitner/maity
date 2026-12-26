@@ -1450,6 +1450,7 @@ window.MAITY_I18N["pt"] = {
   "files.by_human.column.count": "Arquivos",
   "files.by_human.column.used": "Armazenado",
   "files.by_human.column.who": "Pessoa",
+  "files.by_human.deleted": "Conta excluída",
   "files.by_human.hint": "O que cada pessoa armazena aqui, arquivos dos seus agentes incluídos, também em chats que você não lê. Só totais.",
   "files.by_human.none": "Ninguém armazena arquivos aqui.",
   "files.by_human.title": "Armazenamento por pessoa",
