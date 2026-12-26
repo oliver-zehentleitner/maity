@@ -160,19 +160,25 @@ class Ssh(NamedTuple):
     host_keys: tuple[str, ...]
 
 
+# maity's own `git` subcommand and its `push`, by name: what the runner starts to push for a
+# Codex placement (`maity.runner.pushserve.run_push`) is this maity command, never git itself.
+COMMAND = "git"
+COMMAND_PUSH = "push"
+
+
 def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type: ignore[type-arg]
     """The `git` command's own parser, strict: no abbreviations and only these options, so
     `--force`, `--tags`, `--delete`, `--mirror`, `--repo` or `-o` is refused by argparse
     before anything runs."""
     git: argparse.ArgumentParser = sub.add_parser(
-        "git",
+        COMMAND,
         help="push this clone's branch to its repository (a runner placement)",
         description="git through the runner, pinned to this clone's repository. " + ALLOWED,
         allow_abbrev=False,
     )
     git_sub = git.add_subparsers(dest="git_command", required=True)
     push = git_sub.add_parser(
-        "push",
+        COMMAND_PUSH,
         help="push a branch to the same name on this clone's repository",
         description=ALLOWED,
         allow_abbrev=False,

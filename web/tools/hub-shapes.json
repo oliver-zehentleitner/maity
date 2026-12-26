@@ -648,7 +648,21 @@
      "own_agents": "string",
      "own_approvals": "number",
      "preset": "string",
+     "review_approvals": "number",
+     "review_distinct_vendors": "number",
      "review_lead": "null",
+     "review_merge_role": "null",
+     "review_outside_allow": {
+      "array": null
+     },
+     "review_outside_deny": {
+      "array": null
+     },
+     "review_outside_max": "null",
+     "review_outside_names": {
+      "map": null
+     },
+     "review_own_min": "number",
      "signing": "string",
      "spawn_consent_by": "string",
      "spawn_requests": "string",

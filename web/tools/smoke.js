@@ -18708,6 +18708,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "sign-in: a methods call that answers " + status + " leaves the password form alone, with no error");
   }
   win.Maity.api.get = dsGet;
+  // Sign in with GitHub or GitLab (§2.11, tsk-y6y2m7hb3sgc): a button per provider GET /auth/methods lists, none
+  // while it lists none; a click posts the start with the page's next and goes to the provider only by a plain
+  // https address; a provider switched off meanwhile, or one the hub does not know, is said in words.
+  {
+    const pvBox = () => main.querySelector(".sign-in-providers");
+    const pvButtons = () => (pvBox() ? pvBox().querySelectorAll("button").map((b) => text(b)) : []);
+    const pvSaid = () => text(pvBox().querySelector(".send-status"));
+    await go("#/maintainer/maity/inbox"); await go("#/"); await dsSettle();
+    expect(byId("login-email") && !pvBox(), "providers: no button while the hub lists none (the default, every provider off)");
+    const pvSearch = win.location.search;
+    const pvAssigned = [];
+    win.location.assign = (u) => { pvAssigned.push(u); };
+    const pvPost = win.Maity.api.post;
+    const pvPosts = [];
+    win.Maity.api.post = (p, b) => { if (p.startsWith("/auth/oauth/")) pvPosts.push([p, b]); return pvPost(p, b); };
+    win.location.search = "?providers=github,gitlab";
+    await go("#/maintainer/maity/inbox"); await go("#/login?next=" + encodeURIComponent("/maintainer/maity/board")); await dsSettle();
+    expect(byId("login-email") && JSON.stringify(pvButtons()) === JSON.stringify(["Sign in with GitHub", "Sign in with GitLab"])
+      && pvBox().getAttribute("aria-label") === "Sign-in providers" && pvBox().parentNode.classList.contains("or"),
+      "providers: a button per provider the hub lists, in its order, under the rule of the other ways in " + JSON.stringify(pvButtons()));
+    btn(pvBox(), "Sign in with GitHub").click(); await dsSettle();
+    expect(JSON.stringify(pvPosts) === JSON.stringify([["/auth/oauth/github/start", { next: "/maintainer/maity/board" }]])
+      && JSON.stringify(pvAssigned) === JSON.stringify(["https://github.com/login/oauth/authorize?client_id=fixture-client&state=fixture-state"]),
+      "providers: a click starts the flow with the page's next and goes to the provider's page " + JSON.stringify([pvPosts, pvAssigned]));
+    // The address is followed only when it is plain https: an http, a javascript: or a missing one is refused, the button usable again.
+    for (const bad of ["http://github.com/login/oauth/authorize?state=x", "javascript:alert(1)", "https://user@github.com/x", null]) {
+      pvAssigned.length = 0;
+      win.Maity.api.post = (p, b) => (p === "/auth/oauth/gitlab/start" ? Promise.resolve({ authorize_url: bad }) : pvPost(p, b));
+      btn(pvBox(), "Sign in with GitLab").click(); await dsSettle();
+      expect(!pvAssigned.length && pvSaid() === "Not signed in: the hub's answer is no https address" && !btn(pvBox(), "Sign in with GitLab").disabled,
+        "providers: an authorize_url that is not plain https is not followed (" + bad + ") " + pvSaid());
+    }
+    // Switched off since the page read the methods: the hub's method_disabled; an id it does not know: not_found.
+    win.Maity.api.post = pvPost;
+    win.location.search = "?providers=github";
+    btn(pvBox(), "Sign in with GitLab").click(); await dsSettle();
+    expect(!pvAssigned.length && pvSaid() === "Not signed in: this hub does not offer it", "providers: a provider switched off meanwhile is said in words " + pvSaid());
+    const pvUnknown = await win.Maity.api.post("/auth/oauth/codeberg/start", {}).then(() => null, (e) => e);
+    expect(pvUnknown && pvUnknown.status === 404 && pvUnknown.code === "not_found" && win.Maity.api.isPublicPath("/auth/oauth/github/start"),
+      "providers: the fixture hub answers not_found for an id that is neither github nor gitlab; the start is a visitor's call");
+    // A rate limit on the start (§2.11.7, shared with the login's) is said as the other ways in say it.
+    win.Maity.api.post = (p, b) => (p.startsWith("/auth/oauth/") ? Promise.reject(new win.Maity.api.ApiError("x", 429, p, "rate_limited", {})) : pvPost(p, b));
+    btn(pvBox(), "Sign in with GitHub").click(); await dsSettle();
+    expect(!pvAssigned.length && pvSaid() === "Not signed in: too many tries just now; wait a minute and try again", "providers: a rate limit on the start is said in words " + pvSaid());
+    win.Maity.api.post = pvPost; win.location.search = pvSearch; delete win.location.assign;
+    await go("#/maintainer/maity/inbox"); await go("#/"); await dsSettle();
+    expect(byId("login-email") && !pvBox(), "providers: none again once the hub lists none");
+  }
   byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
   main.querySelector("form").dispatch("submit"); await dsSettle();
   expect(!byId("login-email"), "sign-in: and the password signs in as before");
@@ -25742,6 +25790,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const sesBanner = () => main.querySelector(".signin-banner");
   expect(sesBanner() && text(sesBanner()).includes("New sign-in by mail: Firefox on Linux, 192.0.2.80") && btn(sesBanner(), "End this session") && btn(sesBanner(), "This was me"),
     "sessions: a mail sign-in is a banner on every page, with End this session and This was me");
+  // A provider sign-in (§2.6.5, §2.11.3; tsk-y6y2m7hb3sgc) is named by the one label map, a provider the page does not
+  // know by its raw id, and raises the banner as a mail sign-in does: "New sign-in with <provider>". A completed
+  // registration's session has words of its own.
+  {
+    const pvGet = win.Maity.api.get;
+    const pvSession = (id, provider, browser, ip, extra) => Object.assign({ id, current: false, method: "provider", provider,
+      created_at: "2026-10-22T15:00:00Z", last_seen_at: "2026-10-22T15:00:00Z", expires_at: "2026-11-05T15:00:00Z", browser, os: "Windows", ip,
+      approved_by: null, second_factor: false, good_standing: false, confirmed_at: null, confirmed_by: null,
+      created: { record: "acr-9" + id.slice(-2), ip, browser, os: "Windows" }, ended_at: null, ended_by: null }, extra || {});
+    const pvItems = [
+      pvSession("hss-pv01", "github", "Edge", "198.51.100.40"),
+      pvSession("hss-pv02", "codeberg", "Vivaldi", "198.51.100.41"),
+      pvSession("hss-pv03", "gitlab", "Opera", "198.51.100.42", { good_standing: true, second_factor: true }),
+      pvSession("hss-pv04", undefined, "Brave", "198.51.100.43", { method: "register", good_standing: true }),
+    ];
+    delete pvItems[3].provider;
+    win.Maity.api.get = (p, ...r) => pvGet(p, ...r).then((v) => (/^\/auth\/sessions(\?ended=true)?$/.test(p) ? Object.assign({}, v, { items: pvItems.concat(v.items) }) : v));
+    await go("#/account/security/sessions"); for (let k = 0; k < 6; k++) await tick();
+    expect(text(sesRow("hss-pv01")).includes("Signed in with GitHub,") && text(sesRow("hss-pv02")).includes("Signed in with codeberg,")
+      && text(sesRow("hss-pv03")).includes("Signed in with GitLab,") && text(sesRow("hss-pv04")).includes("Signed in with a completed registration,"),
+      "sessions: a provider sign-in by the provider's name, an unknown provider by its id, a registration in words " + text(sesRow("hss-pv02")));
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+    const pvFlags = sesBanner() ? sesBanner().querySelectorAll(".flag").map((f) => text(f.querySelector("p"))) : [];
+    expect(sesBanner() && sesBanner().getAttribute("aria-label") === "New sign-ins"
+      && pvFlags.some((t) => t.startsWith("New sign-in with GitHub: Edge on Windows, 198.51.100.40"))
+      && pvFlags.some((t) => t.startsWith("New sign-in with codeberg: Vivaldi on Windows, 198.51.100.41"))
+      && pvFlags.some((t) => t.startsWith("New sign-in by mail: Firefox on Linux, 192.0.2.80"))
+      && !pvFlags.some((t) => t.includes("Opera") || t.includes("Brave")),
+      "sessions: an unconfirmed provider sign-in raises the banner, named; one in good standing and a registration do not " + JSON.stringify(pvFlags));
+    win.Maity.api.get = pvGet;
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+    expect(sesBanner() && !text(sesBanner()).includes("New sign-in with"), "sessions: the provider sign-ins gone from the list, gone from the banner");
+  }
   // What the banner stands on: the active sessions alone, without the ended ones (tsk-g776fdyg6ekc),
   // read beside the page's own reads, not after them (tsk-qw08c8ds214g; the board's closed columns
   // are read by M.api.get when the board begins).

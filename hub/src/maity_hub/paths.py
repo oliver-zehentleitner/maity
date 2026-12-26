@@ -12,6 +12,8 @@ import re
 import unicodedata
 from urllib.parse import unquote_to_bytes
 
+from maity_hub import ids
+
 # A human's or an organisation's handle is never one of these (§16.11), now or later.
 # `components`, `health` and `imprint` name no route today and are held back so that they
 # stay free for one.
@@ -103,12 +105,21 @@ def kept_from_new_claims(handle: str, *, by_operator: bool = False) -> bool:
     )
 
 
+def id_shaped(handle: str) -> bool:
+    """Whether `handle` has the full shape of a human's or an agent profile's id (§6.24, "The
+    new handle"): `hum-` or `agt-` and 12 characters of the hub's id alphabet. A field that takes
+    a person or an agent by id or by handle reads such a string as the id, so no new handle may
+    have it. A handle given before the rule keeps working; only taking it again is refused."""
+    return ids.has_shape("human", handle) or ids.has_shape("agent", handle)
+
+
 def handle_reserved(handle: str, *, of_agent: bool = False, by_operator: bool = False) -> bool:
     """Whether nobody may take `handle`: the one check of every path that gives one (§6.25). An
-    agent's handle is no first segment of a path, so only the misleading words hold for it.
-    For a person or an organisation the first segments hold, and `kept_from_new_claims`;
+    id-shaped handle (`id_shaped`) and the misleading words hold for everyone, the operator and
+    an agent included. An agent's handle is no first segment of a path, so nothing else holds
+    for it. For a person or an organisation the first segments hold, and `kept_from_new_claims`;
     `by_operator` (`maity-hub owner create`) is not held to the length."""
-    if handle in MISLEADING_HANDLES:
+    if handle in MISLEADING_HANDLES or id_shaped(handle):
         return True
     if of_agent:
         return False

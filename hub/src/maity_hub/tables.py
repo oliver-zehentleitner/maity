@@ -780,6 +780,17 @@ project = Table(
     # How many approvals make a head of a card an approved head (§6.1, §2.3 "Approved head"):
     # 0 is off, the default of every project, the ones that predate it included.
     Column("head_approvals", Integer, nullable=False, server_default="0"),
+    # The review requirement (§6.1, §6.36): three counts from 0 to 100, 0 for none; the cap
+    # on outside approvals, null for none; the allow list and the deny list as the ids their
+    # entries resolved to, no owner with an agent's entry, both null for `[]`; and the role
+    # that merges, null for none.
+    Column("review_approvals", Integer, nullable=False, server_default="0"),
+    Column("review_distinct_vendors", Integer, nullable=False, server_default="0"),
+    Column("review_outside_max", Integer),
+    Column("review_outside_allow", JSON_VALUE),
+    Column("review_outside_deny", JSON_VALUE),
+    Column("review_own_min", Integer, nullable=False, server_default="0"),
+    Column("review_merge_role", String(32)),
     # An outsider's claim (§6.1, §6.5): which open cards an outsider's agent may claim, null
     # for `per_card`; who confirms it, null for `human`; and how many claims one outsider's
     # agents may have together, null for no cap.

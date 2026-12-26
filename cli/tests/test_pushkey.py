@@ -437,10 +437,12 @@ def roomy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(adapters, "SOCKET_PATH_MAX", 4096)
 
 
-def test_a_sandboxed_claude_code_placement_on_gitlab_with_a_key_is_the_one_case(
-    tmp_path: Path, roomy: None
+@pytest.mark.parametrize("harness_id", ["claude-code", "codex"])
+def test_a_sandboxed_claude_code_or_codex_placement_on_gitlab_with_a_key_gets_one(
+    tmp_path: Path, roomy: None, harness_id: str
 ) -> None:
-    assert pushkey.excluded(placed(tmp_path)) is None
+    """Codex since tsk-jwjs3hsnjjsp: the runner pushes for it from outside its sandbox."""
+    assert pushkey.excluded(placed(tmp_path, harness_id)) is None
 
 
 @pytest.mark.parametrize(
@@ -448,11 +450,13 @@ def test_a_sandboxed_claude_code_placement_on_gitlab_with_a_key_is_the_one_case(
     [
         ("claude-code", {"grant": config.RepositoryGrant()}, "names no push_key"),
         ("claude-code", {"forge": ghpr.GITHUB}, "not on a host [forges] lists as GitLab"),
-        ("codex", {}, "Codex: its maity runs inside its sandbox"),
-        ("opencode", {}, "opencode: a push key is offered to sandboxed Claude Code"),
-        ("antigravity", {}, "antigravity: a push key is offered to sandboxed Claude Code"),
+        ("codex", {"forge": ghpr.GITHUB}, "not on a host [forges] lists as GitLab"),
+        ("opencode", {}, "opencode: a push key is offered to sandboxed Claude Code and Codex"),
+        ("antigravity", {}, "antigravity: a push key is offered to sandboxed Claude Code and"),
         ("claude-code", {"sandbox": False}, "Claude Code runs without its sandbox here"),
+        ("codex", {"sandbox": False}, "Codex runs without its sandbox here"),
         ("claude-code", {"as_user": Ssh(name="h", address="h", login="u")}, "an ssh host"),
+        ("codex", {"as_user": Ssh(name="h", address="h", login="u")}, "an ssh host"),
         (
             "claude-code",
             {"placement": {**PLACEMENT, "workspace": {"repository": f"https://{HOST}:8443/g/n"}}},
@@ -1210,7 +1214,8 @@ def test_a_placement_that_gets_no_key_has_a_former_record_emptied_and_agent_ende
 @pytest.mark.parametrize(
     ("harness_id", "overrides", "said"),
     [
-        ("codex", {}, "Codex: its maity runs inside its sandbox"),
+        ("codex", {"sandbox": False}, "Codex runs without its sandbox"),
+        ("codex", {"forge": ghpr.GITHUB}, "not on a host [forges] lists as GitLab"),
         ("opencode", {}, "opencode: a push key is offered to sandboxed Claude Code"),
         ("antigravity", {}, "antigravity: a push key is offered to sandboxed Claude Code"),
         ("claude-code", {"sandbox": False}, "without its sandbox"),
@@ -2946,18 +2951,22 @@ def test_check_says_in_plain_words_who_gets_no_push_key_yet(
     warned = [line for level, line in checked(cfg) if level == "warn"]
     assert warned == [
         "push_key: no push key for antigravity: a push key is offered to sandboxed Claude Code "
-        "placements only so far; other harnesses follow in a later step",
-        "push_key: no push key for Codex: its maity runs inside its sandbox and its records "
-        "lie in the clone; how a Codex placement pushes is not decided",
+        "and Codex placements only so far; other harnesses follow in a later step",
         "push_key: no push key for opencode: a push key is offered to sandboxed Claude Code "
-        "placements only so far; other harnesses follow in a later step",
+        "and Codex placements only so far; other harnesses follow in a later step",
     ]
     assert not any("can ask the agent to sign" in line for _, line in checked(cfg))
     offered_line = "push_key: offered to Claude Code placements that start with their sandbox"
-    assert any(line.startswith(offered_line) for _, line in checked(cfg))
+    codex_line = "push_key: offered to Codex placements that start with their sandbox"
+    oks = [line for level, line in checked(cfg) if level == "ok"]
+    assert sum(line.startswith(offered_line) for line in oks) == 1
+    (codex,) = [line for line in oks if line.startswith(codex_line)]
+    assert "hands the push to the runner through a push request" in codex
+    assert "a Codex placement that starts without its sandbox gets none" in codex
     # Without a local backend there is no machine to keep that promise on: it is not made.
     remote_only = dataclasses.replace(cfg, local=None)
-    assert not any(line.startswith(offered_line) for _, line in checked(remote_only))
+    for line in (offered_line, codex_line):
+        assert not any(text.startswith(line) for _, text in checked(remote_only))
 
 
 def test_checks_remedy_for_a_glab_rule_follows_the_push_key(

@@ -790,7 +790,8 @@ def _agent_values(
     if body.agent.handle is None or body.agent.display_name is None:
         raise invalid({"agent": "id_or_handle"}, "name an agent by id, or give handle and name")
     if paths.handle_reserved(body.agent.handle, of_agent=True):
-        raise invalid({"handle": "reserved"}, "this handle reads as the hub")
+        # A word that reads as the hub, or the shape of an id (§6.24, `paths.id_shaped`).
+        raise invalid({"handle": "reserved"}, "this handle reads as the hub or as an id")
     # The handle or an alias of one of the owner's profiles (§6.24); a placement's reservation
     # of it comes after the project's own `placement_exists` below. Read under the handle's
     # lock, as `handles.ensure_free` reads it: a `POST /agents` or a join that gives the

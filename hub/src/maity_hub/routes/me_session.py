@@ -49,6 +49,7 @@ from maity_hub import (
     public_people,
     public_projects,
     ranks,
+    review_lists,
     rules,
     seen_release,
     stars,
@@ -779,7 +780,13 @@ def _packet(
                 namespace.owner_of(conn, project)["handle"],
                 confirmed_by_of(conn, [project])[project.id],
             ),
-            "policy": policy_shown(conn, policy_of(project)),  # own_agents by handle (§6.1)
+            # `own_agents` by handle; the review lists as counts, since only a human with
+            # `project:admin` reads their entries (§6.1, §6.36).
+            "policy": review_lists.served(
+                conn,
+                policy_shown(conn, policy_of(project)),
+                review_lists.reads_lists(mine),
+            ),
             "absence": absence(project),
             "memory": memory_of(project),
             "rules_version": project.rules_version,

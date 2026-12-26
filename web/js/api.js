@@ -1196,7 +1196,8 @@ window.Maity = window.Maity || {};
   // The policy fields no agent changes in a project PATCH (routes/projects.py HUMANS_ONLY_POLICY).
   const PATCH_HUMANS_ONLY_POLICY = ["spawn_consent_by", "signing", "tag_authority", "on_runner_revoke", "spawn_requests", "merged_closes",
     "max_placements", "member_agents", "member_agents_max", "agent_owners", "outside_roles", "own_approvals", "own_agents", "head_approvals",
-    "looking_for_coders", "outside_claims", "outside_claims_max", "outside_claim_requests_open_max", "keep_the_why", "keep_the_why_defaults"];
+    "review_approvals", "review_distinct_vendors", "review_outside_max", "review_outside_allow", "review_outside_deny", "review_own_min",
+    "review_merge_role", "looking_for_coders", "outside_claims", "outside_claims_max", "outside_claim_requests_open_max", "keep_the_why", "keep_the_why_defaults"];
   // A trust and a built-in role's scopes, as scopes._granted gives them (§2.3): a trust the hub does
   // not know, or a role that is no built-in one, gives none; a guest reads; trust outside holds the
   // role's scopes but line:lead; a proxy its role's and requests:answer, never GOVERNANCE, whatever
@@ -3210,11 +3211,27 @@ window.Maity = window.Maity || {};
     : mockFactorOn ? "totp" : signInSetting.second_factor.value === "email" ? "email" : null);
   const resetLinks ={ "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
-  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance; the dashboard's part
-  // of them comes later (tsk-0w4vqp95bmfr).
-  const SIGN_IN_PROVIDERS = {
-    github: { value: false, source: "default", label: "GitHub", available: false, missing: ["client", "switched_off"] },
-    gitlab: { value: false, source: "default", label: "GitLab", available: false, missing: ["client", "switched_off"] } };
+  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance. ?providers=github,gitlab
+  // (read on each call) stands for an operator who set them up in the environment, so the login
+  // page offers a button per provider and its start answers (tsk-y6y2m7hb3sgc).
+  const PROVIDER_LABELS = { github: "GitHub", gitlab: "GitLab" };
+  function signInProviders() {
+    const on = (new URLSearchParams(window.location.search).get("providers") || "").split(",");
+    const out = {};
+    Object.keys(PROVIDER_LABELS).forEach((id) => {
+      out[id] = on.includes(id) ? { value: true, source: "env", label: PROVIDER_LABELS[id], available: true, missing: [] }
+        : { value: false, source: "default", label: PROVIDER_LABELS[id], available: false, missing: ["client", "switched_off"] };
+    });
+    return out;
+  }
+  // GET /auth/methods' providers: the available ones, in the order of §2.11.1.
+  const offeredProviders = () => Object.entries(signInProviders()).filter(([, p]) => p.available)
+    .map(([id, p]) => ({ id, kind: id, label: p.label }));
+  // The authorization page a start names (§2.11.2): the provider's own host, https.
+  const AUTHORIZE_AT = {
+    github: "https://github.com/login/oauth/authorize?client_id=fixture-client&state=fixture-state",
+    gitlab: "https://gitlab.com/oauth/authorize?client_id=fixture-client&state=fixture-state",
+  };
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
@@ -3230,7 +3247,7 @@ window.Maity = window.Maity || {};
     if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
-      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: SIGN_IN_PROVIDERS }));
+      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: signInProviders() }));
   }
   const limitsSetting = {
     max_agents_per_human: { value: 100, source: "default" }, humans_at_limit: 0,
@@ -3538,7 +3555,15 @@ window.Maity = window.Maity || {};
     // §2.6.1–2.6.3 in one tab: this tab makes the code, and a simulated
     // phone has entered it by the second read, so the approval can be seen.
     ["GET", /^\/auth\/methods$/, () => ({ password: true, device_code: signInSetting.device_code.value, email_link: signInView().email_link_available,
-      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: [] })],
+      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: offeredProviders() })],
+    // §2.11.2: a provider's start, unauthenticated; a provider that is off answers method_disabled,
+    // an id that is neither github nor gitlab not_found. The flow itself is the hub's: the fixture
+    // names the provider's page and keeps nothing.
+    ["POST", /^\/auth\/oauth\/([^/]+)\/start$/, (m, body, path) => {
+      if (!Object.hasOwn(PROVIDER_LABELS, m[1])) fail(404, "not_found", "Not found", path);
+      if (!signInProviders()[m[1]].available) fail(403, "forbidden", "this sign-in provider is off", path, { reason: "method_disabled" });
+      return { authorize_url: AUTHORIZE_AT[m[1]] };
+    }],
     // §2.10 a forgotten password. The fixture's links: reset-plain (no second factor), reset-totp
     // (its code 123456, a recovery code ABCD-EFGH-JKMN), reset-email (the mail is the factor);
     // any other token is dead. A link is used once.
@@ -8224,7 +8249,7 @@ window.Maity = window.Maity || {};
       // The hub serves its machine form and the landing page without a session.
       // Signed out, the fixture hub still answers what a visitor calls, and the
       // device codes, whose other side this one tab plays too.
-      if (!fixtureSignedIn && !/^\/auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|device-codes(\/.*)?)$/.test(path) && path !== "/legal" && path !== "/openapi.json" && path !== "/maintenance" && !path.startsWith("/invitations/")
+      if (!fixtureSignedIn && !/^\/auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|device-codes(\/.*)?|oauth\/[^/]+\/start)$/.test(path) && path !== "/legal" && path !== "/openapi.json" && path !== "/maintenance" && !path.startsWith("/invitations/")
         && path !== "/site/chrome" && !/^\/auth\/pages\/[^/]+$/.test(path)) {
         fail(401, "unauthenticated", "Not signed in", fullPath);
       }
@@ -8479,7 +8504,7 @@ window.Maity = window.Maity || {};
   // visitor by design; every other /auth/* call is the session's own.
   // The path carries its query (the device-login wait, ?wait=0): a public
   // route ends at the path, whatever query follows.
-  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
+  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|oauth\/[^/?]+\/start)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
 
   // Every page of a list, following next_cursor (docs/api.md §1.4). first, where given, is called
   // with the first page's items as soon as it is in, before the next is asked, and whether more
