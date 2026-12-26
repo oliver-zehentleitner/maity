@@ -3,11 +3,10 @@ sign-up of an identity no account has (`GET` and `POST /auth/oauth/signup`).
 
 Built: the flow, its checks and the sign-in of an identity already linked to an account
 (§2.11.2, §2.11.3 "A linked identity"); for an identity no account has, the callback's steps 1 to
-4 and the sign-up draft, and the `allowlist` and `closed` path of the `POST` (part 2a). Not built:
-the `open` path and unconfirmed accounts (§2.11.4, part 2b), and linking (§2.11.5). Until part 2b
-the `open` path stays unreachable: under `open` the callback answers step 2's page where step 4
-would make a draft, and a draft read under `open` (the mode changed after the callback) is
-`not_found`, so no account is ever made before its address is proved.
+4 and the sign-up draft, the `allowlist` and `closed` path of the `POST` (part 2a), and the `open`
+path, which makes the account at once and unconfirmed (§2.11.4, part 2b). Not built: linking
+(§2.11.5). `open` is the operator's choice: registration is `closed` and every provider off on
+a fresh instance.
 
 **The callback's hygiene.** Every answer is `no-store` (the middleware's default) and carries
 `Referrer-Policy: no-referrer`: a page stands in the frame of §16.7.5 under its policy
@@ -51,6 +50,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.auth import (
     anonymous,
+    mail_factor,
     oauth_flows,
     oauth_signups,
     passwords,
@@ -340,9 +340,8 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
     2. mail incomplete or disabled: step 2's page, before any account is looked up, so an
        instance without mail discloses nothing;
     3. the address is an account's verified address: "sign in and link", `409`, nothing made;
-    4. otherwise the sign-up draft, its cookie, and a `303` to the sign-up page.
-
-    Under `open`, step 4 answers step 2's page until part 2b builds that path: no draft."""
+    4. otherwise the sign-up draft, its cookie, and a `303` to the sign-up page, under every
+       mode."""
     engine = engine_of(request)
     window = maintenance.window_now(engine)
     if window is not None and window["state"] == "running":
@@ -391,9 +390,8 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
 
 
 def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple[str, int] | None:
-    """Steps 2 and 3, and the `open` mode until part 2b: the page and status that answer
-    instead of a draft, or None when step 4 follows. Read in the transaction that holds the
-    flow's lock (`_unknown`)."""
+    """Steps 2 and 3: the page and status that answer instead of a draft, or None when step 4
+    follows. Read in the transaction that holds the flow's lock (`_unknown`)."""
     resolved = registration_routes._resolved(conn, settings_of(request))
     if not resolved.mail_ready:
         # Step 2, the check §2.7.1's step 1 makes, before any account is looked up.
@@ -401,15 +399,7 @@ def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple
     if account_addresses.has_verified_address(conn, address):
         # Step 3: an account of any status. Never linked or signed in through its address.
         return "address_has_account", 409
-    if resolved.effective_mode == "open" and not open_ready(conn, settings_of(request)):
-        return "no_account", 404
     return None
-
-
-def open_ready(conn: Connection, hub: Any) -> bool:
-    """Whether the `open` path answers under `open`: not yet under `second_factor: email`,
-    whose mail factor to the unconfirmed address comes later in part 2b-ii."""
-    return second_factor.policy(conn, hub) != "email"
 
 
 # --- the sign-up of an identity no account has (§2.11.3) ----------------------------------------
@@ -444,16 +434,13 @@ class SignupIn(BaseModel):
 
 def _usable_draft(conn: Connection, request: Request) -> tuple[Any, registration.Resolved]:
     """The browser's live draft, or `not_found`: no cookie, an unknown, used or expired draft,
-    a provider turned off since (§2.11.1), and, until part 2b, the `open` mode."""
+    or a provider turned off since (§2.11.1)."""
     hub = settings_of(request)
     oauth_signups.forget_expired(conn, clock.now())
     draft = oauth_signups.live(conn, request.cookies.get(oauth_signups.COOKIE))
     if draft is None or not sign_in_settings.provider_available(conn, hub, draft.provider):
         raise not_found()
-    resolved = registration_routes._resolved(conn, hub)
-    if resolved.effective_mode == "open" and not open_ready(conn, hub):
-        raise not_found()
-    return draft, resolved
+    return draft, registration_routes._resolved(conn, hub)
 
 
 def handle_suggestion(login: str) -> str | None:
@@ -640,10 +627,20 @@ def _open_signup(request: Request, body: SignupIn, hashed: str) -> JSONResponse:
         )
     if outcome == "linked":
         raise not_found()  # the identity was linked meanwhile: the dead flow's page
-    human_id, session_id, csrf, device, next_path = outcome
-    with engine_of(request).begin() as conn:
-        member = auth.member_of(conn, human_id)
-    response = JSONResponse({"member": member, "next": next_path})
+    human_id, session_id, csrf, device, next_path, state = outcome
+    if state == "second_factor":
+        # Under `second_factor: email` the session owes the mail factor, which went to the
+        # unconfirmed address; its verify confirms the address (§2.11.3). `next` stays on the
+        # session.
+        answer: dict[str, Any] = {
+            "second_factor": "required",
+            "via": mail_factor.VIA,
+            "expires_in": int(mail_factor.LIFETIME.total_seconds()),
+        }
+    else:
+        with engine_of(request).begin() as conn:
+            answer = {"member": auth.member_of(conn, human_id), "next": next_path}
+    response = JSONResponse(answer)
     auth.set_session_cookies(response, request, session_id, csrf, device)
     _clear_signup_cookie(response, request)
     return response
@@ -742,8 +739,11 @@ def _made(
         device = sessions.remember_device(
             conn, human_id, request.cookies.get(sessions.DEVICE_COOKIE)
         )
-    unconfirmed.first_mail(conn, hub, human_id)  # the confirmation mail (§2.11.4)
-    return human_id, session_id, csrf, device, next_path
+    if state != "second_factor":
+        # The confirmation mail (§2.11.4); a second-factor session got the mail factor's mail
+        # instead, whose verify confirms, and no confirmation mail it could not use (§2.11.3).
+        unconfirmed.first_mail(conn, hub, human_id)
+    return human_id, session_id, csrf, device, next_path, state
 
 
 def _page(request: Request, which: str, provider: str, status: int) -> HTMLResponse:
