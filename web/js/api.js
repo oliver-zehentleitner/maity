@@ -267,7 +267,7 @@ window.Maity = window.Maity || {};
   // (hub/src/maity_hub/namespace.py ROUTE_WORDS) and the dashboard's project views (paths.py
   // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
   const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
-    "conversations", "credentials", "events", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+    "conversations", "credentials", "events", "files", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
     "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "pulls", "repository",
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
