@@ -5258,8 +5258,15 @@ window.Maity = window.Maity || {};
     // The cross-project inbox: every open request waiting for this human,
     // each with its project.
     // Personal requests (§7) are the human's own, listed here only.
-    ["GET", /^\/requests$/, () => ({
-      items: me().projects.flatMap((p) => openFor(p.slug).map((r) => Object.assign(
+    // `personal` and `project` keep what the hub keeps (§7): a `project` that is no
+    // <owner>/<slug> is invalid, one of no project lists nothing.
+    ["GET", /^\/requests$/, (m, body, path, query) => {
+      const personal = query.get("personal");
+      const named = query.get("project");
+      if (named !== null && !/^[a-z0-9][a-z0-9-]{1,30}\/[a-z0-9][a-z0-9-]{1,62}$/.test(named)) {
+        fail(400, "invalid", "the request does not validate", path, { fields: { project: "malformed" } });
+      }
+      const items = me().projects.flatMap((p) => openFor(p.slug).map((r) => Object.assign(
         { project: { slug: project(p.slug, "").slug, full_name: p.full_name, name: p.name, state: project(p.slug, "").state } }, r)))
         // A list shows no proposal (§7, §19.4) and no chat request's boxes (§9.6): GET /requests/{id} has them.
         // A personal request addressed to another human is theirs, not this one's.
@@ -5268,9 +5275,13 @@ window.Maity = window.Maity || {};
           delete listed.memory_proposal;
           delete listed.chat_access_request;
           return listed;
-        })),
-      next_cursor: null,
-    })],
+        }));
+      return {
+        items: items.filter((r) => (personal === null || !!r.personal === (personal === "true"))
+          && (named === null || (r.project && r.project.full_name) === named)),
+        next_cursor: null,
+      };
+    }],
     ["GET", /^\/requests\/([^/]+)$/, (m, body, path) => {
       const req = personalRequests().find((r) => r.id === m[1] && (!/^human:/.test(r.to || "") || r.to === "human:" + me().member.id));
       if (!req) fail(404, "not_found", "Not found", path);
