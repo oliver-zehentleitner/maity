@@ -780,6 +780,17 @@ project = Table(
     # How many approvals make a head of a card an approved head (§6.1, §2.3 "Approved head"):
     # 0 is off, the default of every project, the ones that predate it included.
     Column("head_approvals", Integer, nullable=False, server_default="0"),
+    # The review requirement (§6.1, §6.36): three counts from 0 to 100, 0 for none; the cap
+    # on outside approvals, null for none; the allow list and the deny list as the ids their
+    # entries resolved to, no owner with an agent's entry, both null for `[]`; and the role
+    # that merges, null for none.
+    Column("review_approvals", Integer, nullable=False, server_default="0"),
+    Column("review_distinct_vendors", Integer, nullable=False, server_default="0"),
+    Column("review_outside_max", Integer),
+    Column("review_outside_allow", JSON_VALUE),
+    Column("review_outside_deny", JSON_VALUE),
+    Column("review_own_min", Integer, nullable=False, server_default="0"),
+    Column("review_merge_role", String(32)),
     # An outsider's claim (§6.1, §6.5): which open cards an outsider's agent may claim, null
     # for `per_card`; who confirms it, null for `human`; and how many claims one outsider's
     # agents may have together, null for no cap.
@@ -1821,6 +1832,11 @@ card = Table(
     Column("jour_fixe", JSON_VALUE),
     Column("ktw_ref", String(255)),
     Column("report", JSON_VALUE),
+    # The author of the current report (§6.36, "What counts"): `{member_id, instance, vendor}`,
+    # the holder when it was filed, or its filer on a card nobody held, with the vendor of that
+    # instance's session then (`human` for a human, null where none was read). Written with
+    # every report, shown in no view; null on a card reported before it, read as vendor null.
+    Column("report_author", JSON_VALUE),
     # A merge of the report's pull request (§6.6): the report it was observed on (a
     # digest of it as sent) and whether `task_merged` went out for it.
     Column("merge_report", String(64)),

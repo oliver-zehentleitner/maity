@@ -1,6 +1,7 @@
 // Signing in without a password (docs/api.md §2.6). On the login page, as
 // GET /auth/methods offers them: "Have a code?" for the new device (§2.6.2)
-// and "Email me a sign-in link" (§2.6.3). On a signed-in device, "Sign in
+// and "Email me a sign-in link" (§2.6.3), and "Sign in with GitHub" or
+// GitLab for each provider the hub lists (§2.11). On a signed-in device, "Sign in
 // another device" (/account/security/device): the code, its QR, a countdown
 // and then the approval, which leads with what the hub observed, labels
 // what the device claims, and has the human pick the number the device
@@ -81,6 +82,9 @@ window.Maity = window.Maity || {};
         if (methods.device_code || methods.email_link) {
           offer(methods.device_code ? codeEntry(every, signedIn, prefilled) : null, methods.email_link ? mailLink(signedIn) : null);
         }
+        // §2.11.1: a button per provider the hub lists, none while every provider is off ([]).
+        const providers = (Array.isArray(methods.providers) ? methods.providers : []).filter((p) => p && typeof p.id === "string" && p.id);
+        if (providers.length) offer(providerButtons(providers));
         // §2.7: offered only where the instance registers.
         if (methods.registration) append(box, h("p", { class: "register-link alt" }, M.tn("device.register", {
           link: h("a", { href: "/register" + (next ? "?next=" + encodeURIComponent(next) : "") }, M.t("device.register.link")) })));
@@ -90,6 +94,36 @@ window.Maity = window.Maity || {};
         if (err && err.code === "maintenance") offer(mailLink(signedIn));
       });
     return box;
+  }
+
+  // Sign in with GitHub or GitLab (§2.11.2): the hub's start gives the provider's authorization
+  // page, and the browser goes there only when it is a plain https URL (as js/forge.js does for the
+  // App's page); the provider sends it back to the hub's callback, which ends in the session or a
+  // page of its own. Each button named by the one label map (M.sessions.providerLabel).
+  function providerButtons(providers) {
+    const panel = h("section", { class: "sign-in-providers", "aria-label": M.t("device.provider.label") });
+    const status = M.statusLine();
+    const buttons = providers.map((p) => h("button", { type: "button", class: "btn btn-secondary", "data-provider": p.id,
+      onclick: () => start(p.id) }, M.t("device.provider.sign_in", { provider: M.sessions.providerLabel(p.id) })));
+    async function start(id) {
+      buttons.forEach((b) => { b.disabled = true; });
+      status.busy(M.t("device.provider.starting"));
+      const path = "/auth/oauth/" + encodeURIComponent(id) + "/start";
+      try {
+        const next = M.signInNext ? M.signInNext() : null;
+        const answer = await M.api.post(path, next ? { next } : {});
+        const url = M.dom.safeUrl(answer && answer.authorize_url);
+        if (!url || !/^https:\/\//.test(url)) throw new M.api.ApiError(M.t("device.provider.bad_url"), 0, path, "bad_url");
+        window.location.assign(url);
+      } catch (err) {
+        buttons.forEach((b) => { b.disabled = false; });
+        // A provider switched off since the page read the methods, or one the hub does not know.
+        const gone = err.status === 404 || (err.details && err.details.reason === "method_disabled");
+        status.fail(M.t("device.not_signed_in"), gone ? { message: M.t("device.refused.disabled") } : said(err));
+      }
+    }
+    append(panel, h("div", { class: "actions" }, buttons), status.el);
+    return panel;
   }
 
   // /sign-in/code#c=K7QM4XPR9D2F, the QR's URL (§2.6.2, §16.11): the code in

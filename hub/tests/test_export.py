@@ -253,6 +253,15 @@ def test_a_review_result_is_exported_with_its_review(
     [first, second] = export(colleague).json()["messages"]
     assert first["type"] == "review_result" and first["review"] == review
     assert second["type"] == "notice" and second["review"] is None
+    # §6.36: the hub's stamp beside it, part of the message they hold (the lead's ruling 4 on
+    # part 2, 2026-12-25)
+    assert first["review_stamp"] == {
+        "vendor": "human",
+        "kind": "human",
+        "model_source": None,
+        "from_harness": False,
+    }
+    assert second["review_stamp"] is None
 
 
 def test_an_edited_note_carries_its_mark_and_the_reason_only_where_the_caller_edited(

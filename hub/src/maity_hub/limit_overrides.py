@@ -35,6 +35,7 @@ ACCOUNT_VALUES = (
     limits.INSTANCES_PER_HUMAN,
     "max_orgs_per_human",
     "max_projects_per_owner",
+    limits.HUMAN_STORAGE,  # the human's share in every project (§8.7.1)
 )
 # The four values up to the hub's bound, the storage and account values in the instance's own
 # ranges (`limits.RANGES`).

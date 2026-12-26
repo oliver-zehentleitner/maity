@@ -47,6 +47,7 @@ from maity_hub import (
     seats,
     takeovers,
     ticker,
+    vendors,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership, member_row, membership
@@ -2670,6 +2671,42 @@ def _leads_within_team(mine: Membership, card: Any, assignee: str) -> bool:
     )
 
 
+def _report_author(conn: Connection, card: Any, mine: Membership, caller: Any) -> dict[str, Any]:
+    """The author kept with the report filed now (§6.36, "What counts"): the member that holds
+    the card, or on a card nobody holds the member that files it, with the vendor of its
+    instance's session as it stands now, written once and never read again from the session.
+    A human author's vendor is `human` (the lead's ruling on part 2, 2026-12-25). An agent's
+    comes from the caller's own session when the caller is the holding instance or files a card
+    nobody holds, else from the session the holding instance claimed with or moved the claim to
+    (`claim_session_id`); a bridge's session is never read, and a claim that names no instance
+    has no session to read: the vendor is null then."""
+    if card.claim_holder is None or cards.holds(mine, card):
+        if mine.kind == "human":
+            vendor: str | None = vendors.HUMAN
+        elif mine.bridged:
+            vendor = None
+        else:
+            vendor = vendors.of_session(caller.model, caller.harness)
+        return {"member_id": mine.principal_id, "instance": mine.instance, "vendor": vendor}
+    holder = conn.execute(
+        select(t.membership.c.human_id, t.membership.c.agent_id).where(
+            t.membership.c.id == card.claim_holder
+        )
+    ).one()
+    if holder.human_id is not None:
+        return {"member_id": str(holder.human_id), "instance": None, "vendor": vendors.HUMAN}
+    vendor = None
+    if card.claim_instance is not None and card.claim_session_id is not None:
+        session = conn.execute(
+            select(t.agent_session.c.model, t.agent_session.c.harness).where(
+                t.agent_session.c.id == card.claim_session_id
+            )
+        ).first()
+        if session is not None:
+            vendor = vendors.of_session(session.model, session.harness)
+    return {"member_id": str(holder.agent_id), "instance": card.claim_instance, "vendor": vendor}
+
+
 def _holder_card(conn: Connection, mine: Membership, card_id: str) -> Any:
     # The holder's writes are work: a member whose role took `tasks:write` away, an expert,
     # neither checkpoints nor reports (§2.3 "The expert").
@@ -2858,6 +2895,7 @@ def report(
                 closing = False
         values: dict[str, Any] = {
             "report": stored,
+            "report_author": _report_author(conn, card, mine, caller),
             "approvals": signatures,
             # Every instance that ever reported the card: one that reports again does not
             # clear another's work for its own review (§6.18).

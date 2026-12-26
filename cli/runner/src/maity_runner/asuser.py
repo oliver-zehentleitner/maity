@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import clonecheck, state
-from maity.runner import limitread, scratchop, skillop
+from maity.runner import limitread, pushserve, scratchop, skillop
 
 TIMEOUT = 60.0
 # A read on the agents' side: a few kilobytes, or a log's next chunk.
@@ -809,6 +809,38 @@ class AsUser:
             raise OSError(f"git leftovers {repo}: no answer") from None
         if not isinstance(answer, dict):
             raise OSError(f"git leftovers {repo}: no answer")
+        return answer
+
+    def push_requests(self, op: str, channel: pushserve.Channel) -> dict[str, Any]:
+        """A Codex placement's push requests on the agents' side (pushserve): `serve` the
+        oldest one, `clear` them all with the runner's mark, or `start`: clear, then the mark
+        written last. In-process for the runner's own user; through sudo the op runs there
+        (`python -I -m maity.runner.pushserve`), within `pushserve.OP_TIMEOUT` for `serve` and
+        `pushserve.SHORT_TIMEOUT` for the others, and prints one JSON line. Never on an ssh
+        host, where no push key is offered. OSError when it fails or does not end in time."""
+        if op not in pushserve.OPS:
+            raise ValueError(f"no push request op {op!r}")
+        if not self.here:
+            raise OSError("push requests are served on this machine only")
+        if self.direct:
+            return pushserve.run_op(op, channel)
+        limit = pushserve.OP_TIMEOUT if op == "serve" else pushserve.SHORT_TIMEOUT
+        argv = [*self.runner_module("pushserve"), op, "--clone", channel.clone,
+                "--device", str(channel.device), "--inode", str(channel.inode),
+                "--placement", channel.placement, "--records", channel.records,
+                *(["--path", channel.path] if channel.path else [])]  # fmt: skip
+        try:
+            done = self.run(argv, env=self.module_env(), timeout=limit)
+        except subprocess.TimeoutExpired:
+            raise OSError(f"push request {op} did not end in time") from None
+        if done.returncode != 0:
+            raise OSError(f"push request {op} failed (exit {done.returncode})")
+        try:
+            answer = json.loads(done.stdout)
+        except ValueError:
+            raise OSError(f"push request {op}: no answer") from None
+        if not isinstance(answer, dict):
+            raise OSError(f"push request {op}: no answer")
         return answer
 
     def terminate(self, pid: int) -> None:
