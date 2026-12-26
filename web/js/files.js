@@ -89,6 +89,9 @@ window.Maity = window.Maity || {};
     let next = null;
     let shown = null;
     let seq = 0;
+    // The filter's generation: a filter change starts a new one, and a pager or delete of an older
+    // one does nothing to the list any more (review round 1 of PR 2865).
+    let gen = 0;
 
     async function loadUsage() {
       let usage;
@@ -131,6 +134,7 @@ window.Maity = window.Maity || {};
     async function remove(a, button) {
       if (!window.confirm(confirmText(a))) return;
       button.disabled = true;
+      const g = gen;
       status.busy(M.t("files.deleting"));
       try {
         await M.api.del(ctx.base + "/attachments/" + encodeURIComponent(a.id));
@@ -143,8 +147,11 @@ window.Maity = window.Maity || {};
         return;
       }
       if (disposed) return;
-      rows = rows.filter((x) => x !== a);
-      draw();
+      // Under a newer filter the list is that filter's, read anew: the old row is not drawn back.
+      if (g === gen) {
+        rows = rows.filter((x) => x !== a);
+        draw();
+      }
       status.done();
       append(status.el, h("span", { class: "ok" }, M.t("attach.admin.deleted")));
       status.el.focus();
@@ -188,14 +195,25 @@ window.Maity = window.Maity || {};
               h("td", { role: "cell", "data-label": col.where }, whereCell(a)),
               h("td", { role: "cell", "data-label": col.actions }, deleteButton(a))))))),
         rows.some((a) => !a.readable) ? h("p", { class: "hint" }, M.t("files.unreadable.hint")) : null);
-      if (next) append(more, h("button", { type: "button", class: "files-more", onclick: () => load(next) }, M.t("files.more")));
+      // Show more belongs to the list it was drawn for: its cursor, its filter and its generation.
+      if (next) {
+        const g = gen, f = shown, cursor = next;
+        append(more, h("button", { type: "button", class: "files-more", onclick: () => { if (g === gen) load(cursor, f); } }, M.t("files.more")));
+      }
     }
 
     // A newer filter wins over an older answer still on its way; the next page asks with the
-    // filter it was read with, never with what is chosen since.
-    async function load(cursor) {
+    // filter it was read with, never with what is chosen since. A filter change drops the old
+    // list and its pager at once, so neither its Show more nor its deletes act while the new
+    // first page is on its way.
+    async function load(cursor, pagerFilter) {
       const mine = ++seq;
-      const f = cursor ? shown : filterNow();
+      let f = pagerFilter;
+      if (!cursor) {
+        gen++;
+        f = filterNow();
+        rows = []; next = null; clear(listBox); clear(more);
+      }
       status.busy(M.t("files.loading"));
       let page;
       try {
@@ -203,7 +221,6 @@ window.Maity = window.Maity || {};
       } catch (err) {
         if (disposed || mine !== seq) return;
         if (offOf(err)) { off(); status.done(); return; }
-        if (!cursor) { rows = []; next = null; clear(listBox); clear(more); }
         status.fail(M.t("files.read_failed"), err);
         return;
       }

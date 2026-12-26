@@ -22177,11 +22177,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const FL = "/projects/maintainer/sample/attachments";
     const flGet0 = win.Maity.api.get, flDel0 = win.Maity.api.del;
     const flAsked = [], flDeleted = [];
-    let flLimit = null, flUsage = null;
+    let flLimit = null, flUsage = null, flHold = null, flRelease = null;
     win.Maity.api.get = (p, ...r) => {
       if (p.startsWith(FL)) flAsked.push(p);
       if (flUsage && p === FL + "/usage") return flUsage();
-      return flGet0(flLimit && p.startsWith(FL + "?") ? p.replace("limit=50", "limit=" + flLimit) : p, ...r);
+      const real = () => flGet0(flLimit && p.startsWith(FL + "?") ? p.replace("limit=50", "limit=" + flLimit) : p, ...r);
+      // A list read held until the test lets it answer.
+      if (flHold && p.startsWith(FL + "?") && flHold.test(p)) return new Promise((resolve, reject) => { flRelease = () => real().then(resolve, reject); });
+      return real();
     };
     win.Maity.api.del = (p, ...r) => { flDeleted.push(p); return flDel0(p, ...r); };
     const flOpen = async () => { await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/files"); for (let k = 0; k < 8; k++) await tick(); };
@@ -22239,6 +22242,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && /status=attached&who=mine&sort=oldest&limit=50&cursor=./.test(flLists().slice(-1)[0]) && !btn(main, "Show more")
       && document.activeElement === flRow("att-s105").querySelector("th"),
       "files view: Show more appends the next page, asked with its own filter, the focus on its first row " + JSON.stringify([flIds(), flLists().slice(-1)]));
+    // A filter change drops the old pager at once (review round 1 of PR 2865): while the new first page is on
+    // its way the old rows and Show more are gone, a click on the old Show more asks nothing, and the new first
+    // page, answered late, is what is shown, with a Show more of its own filter.
+    byId("files-sort").value = "oldest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flOldMore = btn(main, "Show more"), flOldIds = flIds();
+    flHold = /status=all&who=mine&sort=newest&/;
+    byId("files-status").value = "all"; byId("files-sort").value = "newest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flWhileLoading = [flIds().length, !!btn(main, "Show more"), !!main.querySelector(".files-more")];
+    const flAskedBefore = flLists().length;
+    if (flOldMore) flOldMore.click();
+    for (let k = 0; k < 6; k++) await tick();
+    const flAskedAfter = flLists().slice(flAskedBefore);
+    flHold = null;
+    if (flRelease) flRelease();
+    for (let k = 0; k < 6; k++) await tick();
+    const flNewest = await flGet0(FL + "?status=all&who=mine&sort=newest&limit=3");
+    const flNewIds = flIds(), flNewMore = btn(main, "Show more");
+    if (flNewMore) flNewMore.click();
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!flOldMore && flOldIds.length === 3 && JSON.stringify(flWhileLoading) === JSON.stringify([0, false, false]) && flAskedAfter.length === 0
+      && JSON.stringify(flNewIds) === JSON.stringify(flIdsOf(flNewest)) && !!flNewest.next_cursor && !!flNewMore
+      && /status=all&who=mine&sort=newest&limit=50&cursor=./.test(flLists().slice(-1)[0]),
+      "files view: a filter change drops the old list and Show more at once; the old Show more clicked while the new first page is held asks nothing, "
+      + "and the late first page is shown with its own Show more " + JSON.stringify([flOldIds, flWhileLoading, flAskedAfter, flNewIds, flLists().slice(-1)]));
     flProto.focus = flFocus; document.activeElement = undefined;
     flLimit = null;
     byId("files-status").value = "all"; byId("files-sort").value = "newest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
