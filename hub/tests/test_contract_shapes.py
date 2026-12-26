@@ -167,6 +167,8 @@ PENDING = {
     "/me/cross-chats/{}/messages",
     "/me/export",
     "/me/forge",
+    "/me/forge/credentials",  # its key is checked in test_forge_credentials
+    "/me/forge/credentials/{}",  # needs a credential's id; checked in test_forge_credentials
     "/me/notification-settings",
     "/me/notifications",
     "/me/preferences",
