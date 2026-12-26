@@ -21,10 +21,11 @@ from maity_hub import (
     clock,
     registration_accounts,
     shared_counts,
+    unconfirmed,
     unconfirmed_purge,
 )
 from maity_hub import tables as t
-from maity_hub.auth import known_sources, password_resets, passwords
+from maity_hub.auth import known_sources, password_limits, password_resets, passwords
 from maity_hub.db import metadata
 from maity_hub.ids import new_id
 from maity_hub.mail import address as addresses
@@ -98,28 +99,46 @@ def report(engine: Engine, human_id: str, by: str, status: str = "open") -> str:
     return report_id
 
 
-def counted(engine: Engine, human_id: str) -> None:
-    """Counts keyed by the account's id and handle, and one keyed by its address, as
-    PostgreSQL keeps them (`shared_counts`; SQLite counts in the process, so the test writes
-    them). The address's count is the address's, not the account's: the end leaves it."""
+REAUTHENTICATE = password_limits.REAUTHENTICATE.name  # keyed by a human's id
+RESET_HOUR = password_resets.RequestLimits().recipient_hour.name  # keyed by an address
+
+
+def write_count(engine: Engine, bucket: str, subject: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.rate_count).values(
+                bucket=bucket, subject=subject, window_start=clock.now(), count=1
+            )
+        )
+
+
+def counted(engine: Engine, human_id: str) -> tuple[tuple[str, str], ...]:
+    """Counts of the account by its id, and two that are not its own: another account's by its
+    id, and the address's (by its `known_sources.address_key`), as PostgreSQL keeps them
+    (`shared_counts`; SQLite counts in the process, so the test writes them). The address's
+    count may be another holder's: the end leaves it. Returns the two that stay."""
     with engine.begin() as conn:
         by_address = known_sources.address_key(conn, addresses.normalized(ADDRESS))
-        for bucket, subject in (
-            ("reauthenticate", human_id),
-            ("handle_lookup", "adalove"),
-            ("address_mail", by_address),
-            ("someone_else", "hum-someoneelse"),
-        ):
-            conn.execute(
-                insert(t.rate_count).values(
-                    bucket=bucket, subject=subject, window_start=clock.now(), count=1
-                )
-            )
+    write_count(engine, REAUTHENTICATE, human_id)
+    write_count(engine, unconfirmed.SENDS_BY_ACCOUNT.name, human_id)
+    write_count(engine, REAUTHENTICATE, "hum-someoneelse")
+    write_count(engine, RESET_HOUR, by_address)
+    return (REAUTHENTICATE, "hum-someoneelse"), (RESET_HOUR, by_address)
 
 
-def counts_left(engine: Engine) -> set[str]:
+def counts_left(engine: Engine) -> set[tuple[str, str]]:
     with engine.begin() as conn:
-        return set(conn.execute(select(t.rate_count.c.bucket)).scalars())
+        rows = conn.execute(select(t.rate_count.c.bucket, t.rate_count.c.subject)).all()
+    return {(row.bucket, row.subject) for row in rows}
+
+
+def own_counts_gone(engine: Engine, human_id: str, kept: tuple[tuple[str, str], ...]) -> None:
+    """None of the account's counts is left, the real ones on PostgreSQL included; the address's
+    (a peppered digest, never the address: `traces` of the address finds nothing in it) and
+    someone else's stay."""
+    left = counts_left(engine)
+    assert not {row for row in left if row[1] == human_id}, left
+    assert set(kept) <= left, left
 
 
 def handle_free(engine: Engine, handle: str) -> bool:
@@ -153,14 +172,11 @@ def test_the_deadline_ends_the_account_and_frees_the_handle(
             )
         )
     assert sweep(migrated) == {}  # not due yet: nothing happens
-    counted(migrated, ada.id)
+    kept = counted(migrated, ada.id)
     past_deadline(migrated, ada.id)
     assert sweep(migrated) == {"purge": 1}
-    # The address's count stays (`rate_count` holds it as a peppered digest, never the address,
-    # so `traces` of the address finds nothing there).
     assert traces(migrated, ada.id, "adalove", ADDRESS) <= KEPT
-    left = counts_left(migrated)  # its own go, by id and handle
-    assert {"someone_else", "address_mail"} <= left and "reauthenticate" not in left, left
+    own_counts_gone(migrated, ada.id, kept)
     assert handle_free(migrated, "adalove")
     assert ada.get("/auth/session").status_code == 401
     with migrated.begin() as conn:
@@ -179,8 +195,9 @@ def test_the_counts_of_its_address_outlive_the_end(
     """A count keyed by an address is the address's, not the account's: here the password
     reset's for the same address, spent by other sources before the end. The end leaves it to
     its own expiry, so the next reset for the address is still held back, and only the
-    account's own counts go. Guard: `_forget_counts` deletes by the account's id and handle
-    only (with the address's key among them, the reset's rows go and its limit with them)."""
+    account's own counts go. Guard: `_forget_counts` deletes only the account's id in the
+    limiters keyed by an id (with the address's key among them, the reset's rows go and its
+    limit with them)."""
     monkeypatch.setattr(password_reset, "LIMITS", password_resets.RequestLimits())
     limits = password_reset.LIMITS
     ada = signed_up(make_client, github)
@@ -196,18 +213,118 @@ def test_the_counts_of_its_address_outlive_the_end(
                         bucket=limiter.name, subject=keyed, window_start=clock.now(), count=5
                     )
                 )
-    counted(migrated, ada.id)
+    kept = counted(migrated, ada.id)
     past_deadline(migrated, ada.id)
     assert sweep(migrated) == {"purge": 1}
+    own_counts_gone(migrated, ada.id, kept)
     with migrated.begin() as conn:
-        kept = set(
+        by_address = set(
             conn.execute(
                 select(t.rate_count.c.bucket).where(t.rate_count.c.subject == keyed)
             ).scalars()
         )
-    assert {limiter.name for limiter in limits.recipient()} <= kept, kept
+    assert {limiter.name for limiter in limits.recipient()} <= by_address, by_address
     assert not limits.take(keyed, "198.51.100.200")[1]  # still held back
     assert traces(migrated, ada.id, "adalove") <= KEPT  # its own counts are gone
+
+
+def test_the_same_text_in_a_count_of_another_kind_stays(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """Only the account's id, in a limiter keyed by an id, is the account's. Another account's
+    id may read as this account's handle, and so may a key of another kind: both counts
+    stay. Guard: `_forget_counts` qualifies the subject by the limiter's bucket and takes no
+    handle (with the handle among the subjects, or every bucket taken, they are deleted)."""
+    ada = signed_up(make_client, github)
+    write_count(migrated, REAUTHENTICATE, ada.id)
+    write_count(migrated, REAUTHENTICATE, "adalove")  # an id that reads as its handle
+    write_count(migrated, RESET_HOUR, "adalove")  # a key of another kind, the same text
+    write_count(migrated, RESET_HOUR, ada.id)  # and one that reads as its id
+    past_deadline(migrated, ada.id)
+    assert sweep(migrated) == {"purge": 1}
+    assert counts_left(migrated) == {
+        (REAUTHENTICATE, "adalove"),
+        (RESET_HOUR, "adalove"),
+        (RESET_HOUR, ada.id),
+    }
+
+
+def test_every_limiter_is_sorted_by_its_key() -> None:
+    """Every limiter of the hub is either keyed by a human's id (`account_limiters`, whose
+    counts the end deletes) or listed here as keyed by something else, so a new limiter keyed
+    by an id is not left out silently: it fails here until it is sorted."""
+    import importlib
+    import pkgutil
+
+    import maity_hub
+    from tests.conftest import process_limiters
+
+    for module in pkgutil.walk_packages(maity_hub.__path__, "maity_hub."):
+        if ".migrations" not in module.name and not module.name.endswith("__main__"):
+            importlib.import_module(module.name)
+    by_id = {limiter.name for limiter in unconfirmed_purge.account_limiters()}
+    found = {limiter.name for limiter in process_limiters()}
+    assert by_id <= found and not by_id & NOT_BY_ID
+    unsorted = found - by_id - NOT_BY_ID
+    assert not unsorted, f"sort into account_limiters or NOT_BY_ID: {sorted(unsorted)}"
+    assert not NOT_BY_ID - found, sorted(NOT_BY_ID - found)  # a limiter renamed or gone
+
+
+def _request_limits(prefix: str) -> set[str]:
+    """`single_use.RequestLimits`'s nine: the source, the pairs of address key and source, and
+    the address key's."""
+    return {
+        f"{prefix}.{name}"
+        for name in (
+            "by_source",
+            "pair_quarter",
+            "pair_day",
+            "recipient_hour",
+            "recipient_day",
+            "recipient_hour_networks",
+            "recipient_day_networks",
+            "recipient_mails_hour",
+            "recipient_mails_day",
+        )
+    }
+
+
+# The limiters keyed by something other than a human's id, each with its key.
+NOT_BY_ID = {
+    *_request_limits("auth.email_links"),
+    *_request_limits("auth.password_resets"),
+    *_request_limits("routes.registration"),
+    "attachments.UPLOADS",  # a membership
+    "attachments.VOLUME",  # a membership
+    "auth.password_limits.LOGIN_FROM",  # an account and a source
+    "board.notes.POSTED",  # a membership
+    "forge_webhook.NOBODY",  # a source
+    "forge_webhook.UNVERIFIED",  # a source's bucket
+    "forge_webhook.VERIFIED",  # a project
+    "invitations.PER_PROJECT",  # a project
+    "mentions.PINGS",  # a membership
+    "notifications.verify.recipient_hour",  # an address's key
+    "notifications.verify.recipient_day",  # an address's key
+    "notifications.verify.recipient_hour_accounts",  # an address's key and an account
+    "notifications.verify.recipient_day_accounts",  # an address's key and an account
+    "notifications.verify.recipient_mails_hour",  # an address's key
+    "notifications.verify.recipient_mails_day",  # an address's key
+    "presence.CALLS",  # a session
+    "public_note.CHANGES",  # an agent
+    "public_pages.BY_ADDRESS",  # a source
+    "routes.auth.LOGIN_BY_ADDRESS",  # a source
+    "routes.badges.BY_ADDRESS",  # a source
+    "routes.badges.NOT_SERVED",  # the instance
+    "routes.device_codes.REDEEM_BY_ADDRESS",  # a source
+    "routes.device_codes.WRONG_CODES",  # the instance
+    "routes.joins.EXCHANGE_BY_ADDRESS",  # a source
+    "routes.joins.OUTSIDER_FIRST_JOINS_DAY",  # a project and a human
+    "routes.oauth.CALLBACK_BY_ADDRESS",  # a source
+    "routes.oauth.SIGNUP_PAGE_BY_ADDRESS",  # a source
+    "routes.runners.PAIR_BY_ADDRESS",  # a source
+    "routes.ticker.POSTS",  # a membership
+    "routes.ticker.POSTS_TO_ALL",  # a membership
+}
 
 
 def test_a_limit_it_wrote_on_someone_else_stays(
@@ -369,14 +486,13 @@ def test_its_own_deletion_deletes_at_once(
     assert ada.post("/auth/reauthenticate", {"password": PASSWORD}).status_code == 200
     wrong = ada.post("/me/deletion", {"confirm": "someone"})
     assert wrong.json()["error"]["details"]["fields"]["confirm"] == "mismatch"
-    counted(migrated, ada.id)
+    kept = counted(migrated, ada.id)
     answer = ada.post("/me/deletion", {"confirm": "adalove"})
     assert (answer.status_code, answer.json()) == (200, {"deleted": True}), answer.text
-    # Its counts by id and handle are gone, the real ones too (`traces` reads `rate_count`);
-    # the address's (a peppered digest, not the address) and someone else's stay.
+    # Its counts are gone, the real ones too on PostgreSQL (the re-authentication's, keyed by
+    # its id; `traces` reads `rate_count` as well).
     assert traces(migrated, ada.id, "adalove") <= KEPT
-    left = counts_left(migrated)
-    assert {"someone_else", "address_mail"} <= left and "reauthenticate" not in left, left
+    own_counts_gone(migrated, ada.id, kept)
     assert ada.get("/auth/session").status_code == 401
 
 

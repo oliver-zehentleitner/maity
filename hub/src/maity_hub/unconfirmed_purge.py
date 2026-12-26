@@ -30,6 +30,8 @@ from maity_hub import account_deletion, clock, row_purge, runners, unconfirmed
 from maity_hub import tables as t
 from maity_hub.db import metadata
 from maity_hub.deleted_accounts import DELETED_NAME
+from maity_hub.notifications import address as settings_address
+from maity_hub.ratelimit import Limiter
 
 log = logging.getLogger(__name__)
 
@@ -189,15 +191,55 @@ def _find(conn: Connection, human_id: str) -> row_purge.Doomed:
     return doomed
 
 
+def account_limiters() -> tuple[Limiter, ...]:
+    """The limiters whose key is a human's id (or a caller's `principal_id`, which is that id
+    for a human): their counts of the account are the account's own. Every other limiter keys
+    by something else (an address, a source, a membership, a credential, a session), and a
+    count of its may hold the same text as some account's id without being that account's.
+    `tests/test_unconfirmed_end.py` checks every limiter of the hub is sorted one way or the
+    other."""
+    # Here: these modules import much of the hub, this module among it.
+    from maity_hub import avatars, contacts, contract_text, cross_chats
+    from maity_hub.auth import mail_factor, password_limits, second_factor, second_factor_reset
+    from maity_hub.routes import agents, device_codes, forge_links, joins, mail_settings, me
+
+    return (
+        password_limits.LOGIN,  # an account's id, else `address:` and the address's key
+        password_limits.CHANGE,
+        password_limits.REAUTHENTICATE,
+        password_limits.ADDRESS_CHANGE,
+        second_factor.WRONG_BY_HUMAN,
+        second_factor.ENROLMENTS_BY_HUMAN,
+        second_factor_reset.BY_HUMAN,
+        mail_factor.BY_HUMAN,
+        account_deletion.PER_HUMAN,
+        unconfirmed.SENDS_BY_ACCOUNT,
+        settings_address.VERIFY_BY_HUMAN_HOUR,
+        settings_address.VERIFY_BY_HUMAN_DAY,
+        me.EXPORTS,
+        device_codes.CODES_BY_HUMAN,
+        forge_links.LISTS,
+        avatars.CHANGES,  # an avatar's owner: a human's id or an agent's
+        contacts.ADDED,
+        contract_text.BY_CALLER,
+        cross_chats.OWNER_PINGS,
+        agents.PROFILE_DELETIONS_DAY,
+        joins.OUTSIDER_JOINS_HOUR,
+        joins.OUTSIDER_JOINS_DAY,
+        mail_settings.test_limiter,
+    )
+
+
 def _forget_counts(conn: Connection, human_id: str) -> None:
-    """The limits' counts keyed by the account (`rate_count`, which PostgreSQL keeps; SQLite
-    and MariaDB count in the process): by its id or its handle, which are its own. A count
-    keyed by an address (`known_sources.address_key`) is the address's, not the account's,
-    and stays until it expires: no unconfirmed account holds a proven address, and a count of
-    that address may be another holder's."""
-    handle = conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar()
-    subjects = {human_id} | ({handle} if handle else set())
-    conn.execute(delete(t.rate_count).where(t.rate_count.c.subject.in_(subjects)))
+    """The limits' counts of the account (`rate_count`, which PostgreSQL keeps; SQLite and
+    MariaDB count in the process): those of the limiters keyed by a human's id
+    (`account_limiters`) under its id, and no other. The same text in another limiter's count
+    is not the account's (a handle, say, may read as another account's id), and a count keyed
+    by an address (`known_sources.address_key`) is the address's, which may be another
+    holder's: no unconfirmed account holds a proven address. Those stay until they expire."""
+    buckets = sorted({limiter.name for limiter in account_limiters()})
+    count = t.rate_count.c
+    conn.execute(delete(t.rate_count).where(count.bucket.in_(buckets), count.subject == human_id))
 
 
 def _remove_runners(conn: Connection, hub: Any, human_id: str) -> None:
