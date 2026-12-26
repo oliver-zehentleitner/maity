@@ -5823,7 +5823,8 @@ is complete. The expiry is the owner's decision.
   - its sessions end, and its handle and namespace are freed at once,
     with no alias kept (§6.24);
   - its identity link goes;
-  - the limits' counts kept by its id, handle or address go;
+  - the limits' counts kept by its id or handle go; counts kept by an
+    address are the address's and expire on their own;
   - the address is not blocked.
 
   Nobody had proved anything, so nothing is held back. The hub's

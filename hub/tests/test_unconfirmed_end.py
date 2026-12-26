@@ -16,12 +16,19 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, String, insert, select, update
 
-from maity_hub import account_deletion, clock, registration_accounts, unconfirmed_purge
+from maity_hub import (
+    account_deletion,
+    clock,
+    registration_accounts,
+    shared_counts,
+    unconfirmed_purge,
+)
 from maity_hub import tables as t
-from maity_hub.auth import known_sources, passwords
+from maity_hub.auth import known_sources, password_resets, passwords
 from maity_hub.db import metadata
 from maity_hub.ids import new_id
 from maity_hub.mail import address as addresses
+from maity_hub.routes import password_reset
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_oauth_sign_in import GitHub
@@ -92,8 +99,9 @@ def report(engine: Engine, human_id: str, by: str, status: str = "open") -> str:
 
 
 def counted(engine: Engine, human_id: str) -> None:
-    """Counts keyed by the account's id, handle and address, as PostgreSQL keeps them
-    (`shared_counts`; SQLite counts in the process, so the test writes them)."""
+    """Counts keyed by the account's id and handle, and one keyed by its address, as
+    PostgreSQL keeps them (`shared_counts`; SQLite counts in the process, so the test writes
+    them). The address's count is the address's, not the account's: the end leaves it."""
     with engine.begin() as conn:
         by_address = known_sources.address_key(conn, addresses.normalized(ADDRESS))
         for bucket, subject in (
@@ -148,14 +156,58 @@ def test_the_deadline_ends_the_account_and_frees_the_handle(
     counted(migrated, ada.id)
     past_deadline(migrated, ada.id)
     assert sweep(migrated) == {"purge": 1}
+    # The address's count stays (`rate_count` holds it as a peppered digest, never the address,
+    # so `traces` of the address finds nothing there).
     assert traces(migrated, ada.id, "adalove", ADDRESS) <= KEPT
-    assert counts_left(migrated) == {"someone_else"}  # its counts go, by id, handle, address
+    left = counts_left(migrated)  # its own go, by id and handle
+    assert {"someone_else", "address_mail"} <= left and "reauthenticate" not in left, left
     assert handle_free(migrated, "adalove")
     assert ada.get("/auth/session").status_code == 401
     with migrated.begin() as conn:
         assert conn.execute(select(t.registration_block)).first() is None
         assert conn.execute(select(t.limit_override)).first() is None
     factory.human(migrated, "adalove")  # the handle is anyone's again
+
+
+def test_the_counts_of_its_address_outlive_the_end(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A count keyed by an address is the address's, not the account's: here the password
+    reset's for the same address, spent by other sources before the end. The end leaves it to
+    its own expiry, so the next reset for the address is still held back, and only the
+    account's own counts go. Guard: `_forget_counts` deletes by the account's id and handle
+    only (with the address's key among them, the reset's rows go and its limit with them)."""
+    monkeypatch.setattr(password_reset, "LIMITS", password_resets.RequestLimits())
+    limits = password_reset.LIMITS
+    ada = signed_up(make_client, github)
+    with migrated.begin() as conn:
+        keyed = known_sources.address_key(conn, addresses.normalized(ADDRESS))
+    sent = [limits.take(keyed, f"198.51.100.{n}")[1] for n in range(1, 13)]
+    assert sent.count(True) == 5 and not sent[-1]  # the address's hour is spent
+    if not shared_counts.active():  # SQLite counts in the process: the rows PostgreSQL keeps
+        with migrated.begin() as conn:
+            for limiter in limits.recipient():
+                conn.execute(
+                    insert(t.rate_count).values(
+                        bucket=limiter.name, subject=keyed, window_start=clock.now(), count=5
+                    )
+                )
+    counted(migrated, ada.id)
+    past_deadline(migrated, ada.id)
+    assert sweep(migrated) == {"purge": 1}
+    with migrated.begin() as conn:
+        kept = set(
+            conn.execute(
+                select(t.rate_count.c.bucket).where(t.rate_count.c.subject == keyed)
+            ).scalars()
+        )
+    assert {limiter.name for limiter in limits.recipient()} <= kept, kept
+    assert not limits.take(keyed, "198.51.100.200")[1]  # still held back
+    assert traces(migrated, ada.id, "adalove") <= KEPT  # its own counts are gone
 
 
 def test_a_limit_it_wrote_on_someone_else_stays(
@@ -320,8 +372,11 @@ def test_its_own_deletion_deletes_at_once(
     counted(migrated, ada.id)
     answer = ada.post("/me/deletion", {"confirm": "adalove"})
     assert (answer.status_code, answer.json()) == (200, {"deleted": True}), answer.text
+    # Its counts by id and handle are gone, the real ones too (`traces` reads `rate_count`);
+    # the address's (a peppered digest, not the address) and someone else's stay.
     assert traces(migrated, ada.id, "adalove") <= KEPT
-    assert counts_left(migrated) == {"someone_else"}
+    left = counts_left(migrated)
+    assert {"someone_else", "address_mail"} <= left and "reauthenticate" not in left, left
     assert ada.get("/auth/session").status_code == 401
 
 

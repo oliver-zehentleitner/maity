@@ -9,7 +9,7 @@
   address; such a session may replace the address or delete the account with the password in
   the body. A reminder with a new link and code goes 24 hours before the 7-day deadline; at the
   deadline the account is deleted with everything it made, its handle free at once and its
-  address not blocked, by the hourly registrations pass, which closes a registration still
+  address not blocked (rate counters keyed by an address are left to expire), by the hourly registrations pass, which closes a registration still
   pending for it and never expires it at day 30 instead; from the deadline on nothing confirms
   the address. `POST /me/deletion` deletes
   an unconfirmed account at once (`200 {"deleted": true}`). The instance admin approves only a
