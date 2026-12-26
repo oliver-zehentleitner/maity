@@ -189,6 +189,16 @@ sent into a project, would end on the login. Mapping the swarm tab to
 the overview for a visitor too: the login there is what lets a member
 who follows a mail link go on to the swarm after signing in.
 
+**Note, 2026-12-25:** for a signed-in non-member this entry is out of
+date since the dashed outsider tab (shell.md f461c919, 2026-11-19): at
+`/overview` they get the member Overview read through the outsider's
+routes, not `M.visitor.page`, and `…/overview/swarm` leads to
+`…/overview` from the Overview's own tabs. What it says for a visitor
+holds. The redirect to `…/overview` with the address replaced is now
+also what a public project's view with no stored page does for such a
+reader (shell.md 7c33454d-f8f8-488e-bd56-7f1508ed6f69, the owner's
+decision req-h6sxpknx9jpy).
+
 ## `/` is the hub's start page: a click on a link to it is a page load, never a route change
 
 **Id:** 4f5c757a-98f6-44d1-adad-08fbe61b3d33

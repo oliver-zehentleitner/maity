@@ -1388,6 +1388,7 @@ runner's profile, and one reviewer saw that switch the sandbox off.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer, 2026-11-17 (req-0t1qj70vh3st): one ChatGPT reviewer on each runner, refused on a runner whose repositories grant commands and pull requests to the Claude Code coders; the lead's approval of the plan on card tsk-fgnag2jvv4fx, 2026-11-17
+**See:** runner.md#a-codex-placements-push-goes-to-the-runner-through-a-push-request-file-and-the-runner-pushes-from-outside-the-sandbox — 52fdc47f-e82e-4694-8867-7028f59ac8ae — as of 2026-12-25
 **Revisit when:** Codex gains a per-command allowlist the runner can write, or a way for one command to leave its sandbox, so that `maity gh` could run outside it
 
 With its sandbox on, a Codex placement starts on a repository whose
@@ -9368,6 +9369,137 @@ placeholders missed, and the hub cannot tell such a value from text.
 - A `pickup_refused` finding with `pickup_code: null` for a refusal without
   a code: the contract says `null` means no refusal.
 
+## The watch reports a diagnostic once per quiet spell, the session's own text included
+
+**Id:** d9bf8a57-bc98-4204-82bd-7e194b141820
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-kefw8d8nsaca, the lead's ruling of 2026-12-25 (seq 328198): a report-only diagnostic first, the stopgap restart held; the investigation on that card; owner decision request req-q97vg25agedr, 2026-12-25: the session text kept, scrubbed and bounded, its residual risk accepted; the security reviews of pull request #2847 at 6c02628d, 4b04ca6f3 and f1e5669c6; docs/api.md §15.7 ("The diagnostic")
+**See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-25
+**Revisit when:** the cause behind the silent Codex reviewers is known and fixed; the placements the runner reads carry the member's role; a secret shows up in a diagnostic despite the scrub
+
+Two interactive Codex reviewer placements went silent again and again,
+and each time a person restarted them on a fresh session. Their reported
+state held no finding and no restart, and nobody but the operator can
+read the runner's host, where the process tree and the screen are. So
+the first finding of a `not_listening` quiet spell now ends its `log`
+with a diagnostic: the watch's counts, the session's activity, the
+session's process tree and the last 40 lines of its screen, scrubbed and
+capped. Where the hub says not listening past the grace while a process
+other than `maity wait` runs below the harness, the watch counts that as
+work and acts on nothing until `tool_call_max_minutes` (120 minutes): no
+finding, no nudge, and the own check is reset by the same process. That
+is the shape the evidence pointed to, so that case files a finding of its
+own for the diagnostic, with cause `unknown` and no reaction.
+
+**Reason:** the evidence must reach the hub, where the lead and the
+owner can read it, without anyone logging into the runner's host. It
+goes into `finding.log` so the hub, its checks and its readers stay as
+they are: the lines are bounded and scrubbed like the runner's own, and
+only the runner's owner, the agent's owner and the project's owners and
+admins read them. Once per quiet spell (the record keeps the spell's
+`not_listening_since` as `diag_episode`, in actual.json, cleared with a
+new generation) keeps a quiet session from sending its screen every
+minute. The placements the runner reads carry no role, so the runner
+cannot tell a reviewer from a coder: it is on for every placement by
+default, as it only reports, and `[limits.watch] diagnose_agents` limits
+it to named agents (`diagnose = false` turns it off).
+
+This narrows the owner's decision of 2026-11-20 that a finding carries
+no text of the session (docs/api.md §15.7, "Which lines" and "Only text
+the runner wrote"). The diagnostic is the one exception, on the lead's
+ruling for this card, and the owner confirmed it through decision
+request req-q97vg25agedr: keep the session text, scrubbed and bounded.
+
+The grade is inferred because the entry's parts stand differently:
+confirmed is the owner's decision in req-q97vg25agedr to allow the
+bounded, scrubbed session text, with its residual risk accepted; inferred
+is the design reasoning the runner's side derived, such as that matching
+an assignment anywhere on a pane line would empty many ordinary output
+lines, and the other judgements of what tells about a silent session.
+
+Every check runs on whole text before any cut. The first version cut
+each argument word at 60 characters before the scrub saw it, so a URL's
+userinfo whose `@` fell past the cut, or a key left shorter than its
+length gate, went out in part; it also read the pane without joining
+the lines tmux wraps at a detached session's 80 columns, so a credential
+split across two lines passed both the scrub and the hub's guard on
+each half. Now each whole argument word is checked (one in the hub's
+credential format is withheld whole), the kept words are scrubbed
+together and only then cut, and the pane is read with `capture-pane -J`,
+each joined line checked and scrubbed before its cut at 200 characters.
+A joined line can be very long, and the scrub reads at most 4096
+characters of a line; such a line is withheld whole
+(`<line withheld: too long>`). The second version checked only its first
+4096 characters, so a credential further on did not withhold the line,
+and a quoted assignment whose closing quote fell past that head was no
+longer read as an assignment and showed the start of its value
+(maity-review-codex-001's second review of #2847, P2).
+
+**Residual risk, accepted by the owner (req-q97vg25agedr):** a secret
+with no form the runner can recognize still goes out: a random password
+as a plain positional argument within the words shown, a value printed
+alone on a pane line, a secret inside a box a program drew and broke at
+its own width (`-J` joins only tmux's own wraps), an assignment on a
+pane line further on than the rules below look (`cmd DB_PASS=…`), a
+token format the scrub does not know. The rules below also over-mask a
+little: a pane line that only names a secret flag (`see --token docs`)
+loses the rest of the line. Where it was cheap the runner narrows it: two
+argument words instead of four, an assignment `NAME=value` keeps its
+name only, and the value of a flag named for a secret and of
+`-u`/`--user user:pass` is scrubbed. Where such a value begins, nothing
+after it shows: in a command line, which `ps` prints without its quotes,
+every later word is withheld (maity-review-codex-001's second review of
+#2847, P1); on a pane line the rest of the line from the value's start
+is withheld (`DB_PASS=<withheld>`, `mysql --password <secret>`), an
+assignment counting at the line's start, after a prompt and after a
+leading `export`, `env`, `sudo` or `sudo -E` (maity-review-codex-001's
+third review of #2847, of f1e5669c6). That also covers an assignment a
+command follows (`DB_PASS="…" psql -h host`), which the second version
+left to this residual. An assignment anywhere on the line is not
+matched: `name=value` is ordinary output wording, and withholding from
+every one of them would empty many lines of what tells about a silent
+session.
+
+**Rejected alternatives:**
+- Option B, the runner's own facts only (process names, pids and run
+  times; no argument and no pane line): no session text at all, so
+  nothing to scrub and no residual risk. Rejected by the owner
+  (req-q97vg25agedr), who kept the session text for what it tells about
+  a silent session; it is kept on the branch
+  `claude003/runner-silence-diagnostic-option-b`.
+- Four argument words per process, the first version: a positional
+  value two words further on is just where an opaque password sits, and
+  the watch's own line already says where a `maity wait` runs.
+- A new `finding.diagnostic` field: a hub change, a new check and a
+  reader rule of its own, where `log` already has the bounds, the
+  scrub's place and the three readers.
+- A new cause code for the "working while not listening" case: a closed
+  list change on the hub, which an older hub refuses; `unknown` is the
+  contract's cause for what none of the others names.
+- A diagnostic at every look: a screen sent every minute while the
+  session stays quiet.
+- The whole command line of each process, or the environment: tokens
+  and paths sit there; the program's base name and two words, each
+  scrubbed and then cut, are enough to tell a test run or a proxy apart.
+- Gating on the role: the runner's read has none, and adding it is a
+  contract change the lead held back for this report-only step.
+- Checking an over-long pane line's first 4096 characters and showing
+  its cut: what lies past that head is never checked, so the promise
+  that a credential anywhere withholds the line would not hold.
+- Reading a pane line's secret value as a shell reads one word, to find
+  where it ends and keep what follows (the third version, f1e5669c6):
+  a backslash-escaped space or quote, `$'…'` and the other quoting forms
+  leave that end ambiguous, and a value read as ending too early shows
+  its tail (maity-review-codex-001's third review of #2847, P1). Each
+  form patched one at a time would leave the next; the words after the
+  value are rarely what tells about a silent session.
+- The same rest-of-line rule in the scrub itself, for every
+  `finding.log` line: the runner's own lines hold no shell text, and an
+  assignment rule there would cut ordinary `name=value` wording; the
+  scrub keeps its per-word value rule as a second layer.
+
 ## The first pane signature is Codex 0.172.0's sign-in screen, read as `login_prompt`; `question_prompt` ships with none
 
 **Id:** 0fcbbb1c-38d6-4312-a722-d6cef1d653d1
@@ -11125,6 +11257,7 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Evidence:** inferred
 **Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only) and round 3 (one state per placement under one lock; the probe that answers yes, no or nothing) and round 4 (a start whose thread cannot be started); the review round 1 of the second pull request, #2822 (the record read from the disk at every start; the record's size) and its second review (the tools of a start found as `check` finds them); card tsk-p5d5nza8vkt3 (the listing and a name that goes while it reads), 2026-12-23; the review of #2835 and card tsk-1n85bfjsd5bs (the listing by directory handle; the shape of a name read as a placement's), 2026-12-23; `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
+**See:** runner.md#a-codex-placements-push-goes-to-the-runner-through-a-push-request-file-and-the-runner-pushes-from-outside-the-sandbox — 52fdc47f-e82e-4694-8867-7028f59ac8ae — as of 2026-12-25
 **Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
 
 Decided by the owner and the lead (confirmed): the key is one per
@@ -11135,6 +11268,15 @@ not moved elsewhere; the first build is for sandboxed Claude Code
 placements on a local target; Codex and ssh hosts wait for the owner.
 The cli side, `maity git push` over ssh with a `push_ssh` record, is
 5ce144b1-b282-471c-8bda-8e7d492d3ce4.
+Amended on 2026-12-25 (the owner's decision on req-k421ae45mw90, option
+A; card tsk-jwjs3hsnjjsp): the owner decided Codex. A Codex placement
+on a local target is to get a key too, held as here by one ssh-agent
+per placement, and its push goes through the runner by a push request
+file (52fdc47f-e82e-4694-8867-7028f59ac8ae), never from inside its
+sandbox. The cli side of the request lands first; until the runner's
+side (part 2 of the card) drops the Codex line of `pushkey.excluded`,
+a Codex placement still gets no key. ssh hosts still wait for the
+owner.
 
 Built in two pull requests, in shapes of their own (inferred):
 
@@ -11502,6 +11644,7 @@ writing what maity refuses, whichever of the two changes.
 **See:** runner.md#a-sandboxed-claude-code-placement-of-a-github-repository-pushes-through-maity-git-push-and-a-public-github-repositorys-placement-and-every-gitlab-repositorys-start-without-ghs-login-directory — b791cf1a-2c28-484e-9553-ddf042a1c7be — as of 2026-12-22
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-22
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-22
+**See:** runner.md#a-codex-placements-push-goes-to-the-runner-through-a-push-request-file-and-the-runner-pushes-from-outside-the-sandbox — 52fdc47f-e82e-4694-8867-7028f59ac8ae — as of 2026-12-25
 **Revisit when:** the record's form changes (the runner reads back what it writes with `ssh_record_fields`); the hub hands out the keys instead of a file on the runner; a Codex placement is to push through maity (its maity runs inside its sandbox and its records lie in the clone); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
 
 Decided by the owner and the lead (confirmed): a push to a GitLab
@@ -11541,6 +11684,18 @@ under: where the socket cannot be reached from where maity runs, it says
 so. Under Codex, whose records lie in the clone, `maity git push` still
 does not run, for any forge; how a Codex placement pushes is not
 decided.
+Amended on 2026-12-25 (the owner's decision on req-k421ae45mw90, option
+A; card tsk-jwjs3hsnjjsp): the Revisit-when "a Codex placement is to
+push through maity" has fired. A Codex placement's push goes to the
+runner through a push request file, and the runner runs this command
+outside the sandbox, from its own records, with this entry's ssh route
+unchanged (52fdc47f-e82e-4694-8867-7028f59ac8ae). The cli side of that
+lands with this note; the runner's side in part 2 of the card. The
+rejected alternative "The runner pushing on request" below therefore
+holds for Claude Code only, whose `maity` runs outside its sandbox and
+needs no channel; for Codex it is the chosen way, the channel being one
+file with a one-line grammar that names a branch only. The Claude Code
+path of this entry stands as written.
 
 **Reason:** the owner wants the push pinned as on GitHub, with a key the
 session cannot read and that reaches one repository only. An ssh agent
@@ -11559,7 +11714,9 @@ is what the forge lets the key write: hence one key per repository.
   readable by the agents' user, as a file on its side.
 - The runner pushing on request: it needs a channel from the session to
   the runner and the runner's user running git over objects an agent
-  wrote; the largest new surface.
+  wrote; the largest new surface. (2026-12-25: rejected for Claude Code
+  only; chosen for Codex, see the note above and
+  52fdc47f-e82e-4694-8867-7028f59ac8ae.)
 - The HTTPS token as the first build: a token handed to git lies with the
   agents' user, and on GitLab it can also be an API credential; a later
   card.
@@ -11578,3 +11735,155 @@ is what the forge lets the key write: hence one key per repository.
 - Extending the `push` record with these lines: every maity in use reads
   three lines there, and the key's record would then change with the
   forge kind's.
+
+## A Codex placement's push goes to the runner through a push request file, and the runner pushes from outside the sandbox
+
+**Id:** 52fdc47f-e82e-4694-8867-7028f59ac8ae
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's decision of 2026-12-25 on request req-k421ae45mw90 (option A: the runner pushes for a Codex placement from outside the sandbox, as it does for Claude Code, one repository and one branch, the key never in the sandbox, GitLab first and GitHub where it fits), recorded on card tsk-jwjs3hsnjjsp; the live check on card tsk-5q42s9vjf25v (the Codex sandbox has no direct network and forbids the ssh agent's socket); the lead's answers of 2026-12-25 on the card's plan (no pinning to the card's branch; up to one tick of latency, no inotify; the wait capped at `gitpush.TIMEOUT` and one tick, under 660 s, the timeout unchanged; GitHub only after both pull requests and a live probe) (confirmed); the files' form, the mark `push_requests`, the request id and the answer's cut are this pull request's own (inferred); `cli/src/maity/gitpush.py` (`through_runner`, `served`, `request_fields`, `answer_bytes`, `answer_fields`, `answer_name`, `request_name`, `_put_request`, `_await_answer`, `_withdraw`); tests in `cli/tests/test_gitpush_codex.py`; the review of #2848 (maity-review-codex-012, seq 328758) and the lead's ruling on it (seq 328761), and the round-2 review (seq 328818), 2026-12-25
+**See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-25
+**See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-25
+**See:** runner.md#codex-starts-without-the-grant-parts-it-cannot-enforce — 79837674-493a-43dd-8670-e8b163309bca — as of 2026-12-25
+**Revisit when:** the runner's side lands (card tsk-jwjs3hsnjjsp, part 2) and the live probe on a runner host with a real Codex and a GitLab deploy key shows what the sandbox reaches; Codex gains a way for one command to leave its sandbox; GitHub is to use the same channel (part 3, only after parts 1 and 2 and a green probe); the lease (`--force-with-lease`) is to go through the request; a push takes longer than `gitpush.TIMEOUT`, or Codex's `background_terminal_max_timeout` changes; a wakeup is wanted instead of the tick's look
+
+Decided by the owner (confirmed): a Codex placement pushes the way a
+Claude Code placement does, through the runner, to exactly one
+repository and one branch, with a key that stays outside the sandbox and
+that the agent never sees; GitLab first. Codex coders work on GitHub
+projects only until this is built. It replaces variant B of
+tsk-5q42s9vjf25v, whose part 1 (#2837) was closed unmerged.
+
+Codex has no way for one command to leave its sandbox, so the hand-off
+is a file, and the runner does the push. The cli side, this pull
+request: under Codex (`MAITY_GIT_PRIVATE=clone`), where the runner's
+mark `push_requests` in `.git/maity` holds `v1`, `maity git push` makes
+its local checks (the words, the branch's name, the local branch),
+writes `.git/maity/push-request-<id>` (one line `v1 <id> <branch>`,
+linked into place), and waits for `.git/maity/push-answer-<id>` (`v1
+<id> <code>`, then the run's output), which it prints cleaned and whose
+code it exits with (see the amendments below for the names and the
+link). One request at a time; an answer to another id is dropped; a
+wait that ends unanswered takes its own request back. The wait is
+`gitpush.TIMEOUT` (600 s) and one supervisor tick (5 s), 605 s, under
+the 660 s Codex's terminal waits; tests hold the tick equal to
+`supervisor.TICK` and the sum under the value in `codex_config`. The
+runner's side lands in part 2 (inferred from the approved plan, not
+built here): on its tick, for a live Codex placement on a local target
+that was offered a key, it reads and removes the request through the
+clone's opened `.git`, runs the agents' user's own `maity git push
+origin <branch>` outside any sandbox with `MAITY_GIT_PRIVATE` set to the
+placement's `agents/<id>/git`, where it writes the trusted `push`,
+`push_ssh` and `git` records, and writes the answer; one thread per
+placement. Until part 2, no runner writes the mark, so a Codex
+placement's `maity git push` refuses exactly as before.
+
+Shapes of this pull request's own (inferred): the mark, so the cli waits
+only where a runner serves the channel and main changes nothing; the
+request id, so a late answer to a request whose wait ended is not taken
+for a later one; `--force-with-lease` refused under Codex for now, since
+the plan's request carries a branch only; an output longer than 64 KiB
+keeps its end, where git says what failed.
+
+**Reason:** the live check showed that ssh from inside the Codex sandbox
+cannot reach the forge. Outside the sandbox, `gitpush.run` already does
+everything the push needs for Claude Code: the runner's records, every
+check, the fixed ssh argument list, the key behind a per-placement
+ssh-agent. Running that same command for Codex reuses all of it, and
+the only new surface is one file with a strict one-line grammar, which
+names a branch and nothing else. The three files lie where the session
+can write them, so none of them decides what is pushed where: the
+runner's run reads its own records and checks the branch again. Any
+non-default branch to the same name, as for Claude Code (the lead).
+
+**Rejected alternatives:**
+- ssh from inside the Codex sandbox (variant B of tsk-5q42s9vjf25v,
+  #2837 closed unmerged): the live check found no direct network and the
+  agent's socket forbidden.
+- Forwarding the ssh agent's socket into the sandbox: denied by the same
+  sandbox.
+- `maity.runner.loop` serving the push: it runs `codex exec` one turn at
+  a time, and an interactive Codex has no loop.
+- An HTTPS token in the sandbox: on GitLab the token is also an API
+  credential.
+- A wakeup by inotify instead of the tick's look: the lead takes up to
+  5 s of latency; a second mechanism is not worth it now.
+- Pinning the push to the card's branch: the lead keeps Claude Code's
+  rule, any non-default branch to the same name.
+- A shorter `gitpush.TIMEOUT` for this path: the lead keeps it; the cap
+  is the timeout and one tick.
+- Gating the request on the clone's `push` record: that record is the
+  session's to write, and a test holds that a `push` record in the clone
+  is never read; a mark of its own says only whether to wait.
+- (2026-12-25, review of #2848) One shared `push-answer` file with a
+  reservation lock held from the request until the answer is read: a
+  lock left by a killed call would stop every later push until some
+  rule found it stale, and the runner would have to honour the lock
+  too. Per-request answer slots need no lock and no recovery beyond
+  removing old slots.
+- (2026-12-25, review of #2848) A trusted confirmation of the exit
+  code, such as a nonce or a signature the runner adds to its answer:
+  whatever the runner could put into the clone to bind the answer, the
+  session can read there, and the session can write the answer slot.
+  The lead (seq 328761): no trust machinery for this; document it.
+- (2026-12-25, review round 2 of #2848) One shared `push-request`
+  taken back by moving it aside and linking another call's back: the
+  round-1 fix. Between the move and the link a third call can take the
+  empty place, the link then fails, and the moved request was lost
+  (the review's three-call sequence, seq 328818). No move-and-restore
+  over a shared name is race-free; a file of each request's own makes
+  taking back one unlink that touches nothing else.
+
+Amended on 2026-12-25 (review of #2848 by maity-review-codex-012, seq
+328758; the lead's ruling, seq 328761) (confirmed for the findings and
+the ruling; the shapes below are this pull request's own, inferred):
+- The request is written to a file of the call's own and hard-linked
+  into place (`os.link`, which fails where a request lies), no longer
+  looked at and then renamed over: two calls that look at the same
+  moment no longer overwrite each other's request; the second is
+  refused.
+- The answer goes to a slot of the request's own,
+  `.git/maity/push-answer-<id>` (`gitpush.answer_name`), not to one
+  shared `push-answer`: no call removes an answer another call has yet
+  to read. The runner's part 2 writes there. A slot whose last change
+  is more than two waits old (`STALE_FACTOR`) belonged to a call that
+  ended (killed, or its wait over before the runner answered) and is
+  removed by the next request. A request a killed call left is served
+  on the runner's next tick.
+- A wait that ends unanswered takes its request back by renaming it
+  aside first and linking it back when it is another call's, so a
+  request that came between a look and an unlink is not removed.
+- The deadline is checked on every look, also when the look found an
+  answer with another id, so foreign answers cannot hold the call past
+  605 s.
+- The exit code is the runner's word relayed through a file the
+  session can write: the session can forge a 0 for itself. It changes
+  only what the session tells itself; the remote is unchanged and the
+  runner keeps every remote write. `maity` says so on standard error
+  after each answer, and docs/runners.md states that the remote is the
+  truth: `git ls-remote` where the network reaches, and for `maity
+  report` from a Codex sandbox, where `git ls-remote` fails, the hub's
+  probe of the card's linked pull request (`commands/report.py`,
+  `_probed_pr`), which refuses a report whose head is not that pull
+  request's head.
+
+Amended again on 2026-12-25 (review round 2 of #2848 by
+maity-review-codex-012, seq 328818: a timed-out call could lose another
+call's request; confirmed) (the shape is this pull request's own,
+inferred, along the coordinator's suggestion):
+- Each request has a file of its own, `.git/maity/push-request-<id>`
+  (`gitpush.request_name`), linked into place from a temporary file.
+  The first bullet above and the take-back by moving aside are
+  replaced: a call takes its request back with one unlink of its own
+  name, which touches no other request; where the runner took it first,
+  there is nothing left to unlink.
+- One request at a time stays the rule, now by a look: a call is
+  refused while any `push-request-<id>` lies there. Two calls that look
+  at the same moment both go in, each under its own name, and the
+  runner serves them one after another, so the later one may wait past
+  its deadline; no request is lost or overwritten.
+- For part 2: the runner takes a request by renaming it to a name of
+  its own before it reads it (a request taken back meanwhile is just
+  gone), checks that the line's id is the name's, and serves one at a
+  time, the oldest first.

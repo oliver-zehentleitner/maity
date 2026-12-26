@@ -61,7 +61,11 @@ the system and sshd.
    send the first server's job back to the hosted runner. Watch `vmstat` (`id` above 10, `wa` low, `si`/`so` zero) while the first job runs.
 9. **Taking a server away:** first remove its type from `HUB_RUNNER_TYPES` (delete `HUB_RUNNER_LABEL` only when it was the last server), then **cancel and rerun** the runs still
    queued on its label (changing the variables does not re-route them), then remove the runner (Settings → Actions → Runners) and delete the server.
-   A server a fork's job may have run on is deleted, not cleaned (pull requests run on hosted runners with the unchanged `ci.yml`, but a pull request can change the workflow itself: the approval setting of step 0 stays).
+   A server a fork's job may have run on is deleted, not cleaned (a fork's pull requests run on hosted runners with the unchanged `ci.yml`, but a pull request can change the workflow itself: the approval setting of step 0 stays).
+   Pull requests: with `pg` in `HUB_RUNNER_TYPES` the `pg` servers also run `hub-postgresql` of every pull request from a branch of this repository
+   (since 2026-12-25; for pull requests the list has no default, so without `pg` in it they stay hosted); every other pull request job, and every
+   job of a fork's pull request, stays hosted. One `pg` service per server (port 5432). A server that carries `pg` beside `maria` runs such pull
+   request code next to `main`'s MariaDB runs, and what one job leaves (caches, Docker images) the next one finds: reinstall it after a malicious job.
 
 ## What the bootstrap does and what it does not
 

@@ -118,6 +118,14 @@ class FakeTmux:
         shown = {line.strip() for line in self.screen.splitlines()}
         return frozenset(line for line in lines if line.strip() in shown)
 
+    def process_tree(
+        self, session: tmux.Session, most: int, words: int, width: int
+    ) -> list[str] | None:  # fmt: skip
+        return None if self.below is None else ["stub", "  sleep 600"]
+
+    def pane_tail(self, name: str, most: int) -> list[str] | None:
+        return None if self.screen is None else self.screen.splitlines()[-most:]
+
     def type_text(self, name: str, text: str) -> None:
         self.typed.append((name, text))
         self.screen = f"{self.screen}{text}"  # the line shows in the pane

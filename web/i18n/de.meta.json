@@ -4735,6 +4735,22 @@
     "en": "1501a909f62e3b4b",
     "text": "5308e9142419cb3b"
   },
+  "device.provider.bad_url": {
+    "en": "26f327d66271253a",
+    "text": "5fef1f3cce435f23"
+  },
+  "device.provider.label": {
+    "en": "880735bbb7b7f198",
+    "text": "fe57e8811fc9f51f"
+  },
+  "device.provider.sign_in": {
+    "en": "3b734a2ab5c051f5",
+    "text": "917a50ddd855aa89"
+  },
+  "device.provider.starting": {
+    "en": "1a6d257c0cb5173b",
+    "text": "92b40fb6bc8d15c6"
+  },
   "device.refused.code_invalid": {
     "en": "5df4edc370c153bb",
     "text": "ed5cfc4843f40b73"
@@ -18916,12 +18932,16 @@
     "text": "9e581e34ea2a4ad5"
   },
   "sessions.banner.label": {
-    "en": "687249e07313b28c",
-    "text": "8f3b1dc8d7055927"
+    "en": "620022b34fada72b",
+    "text": "50675707fd2df0cb"
   },
   "sessions.banner.new": {
     "en": "db9b9d050533184d",
     "text": "1af67846db4b692c"
+  },
+  "sessions.banner.new_provider": {
+    "en": "e6b54e105d895530",
+    "text": "4e037d76eedb9bd8"
   },
   "sessions.cannot_end.confirm_first": {
     "en": "c939ce7353b94a63",
@@ -19066,6 +19086,10 @@
   "sessions.method.password": {
     "en": "ff2bea10041cceb0",
     "text": "628d75370a066f00"
+  },
+  "sessions.method.register": {
+    "en": "45f4a10ccf7c52d7",
+    "text": "435bb973e559f1a6"
   },
   "sessions.not_done": {
     "en": "06bf0159246b4b8e",
