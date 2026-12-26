@@ -134,12 +134,14 @@ class El extends Node_ {
   matches(sel) {
     return sel.split(",").some((s) => {
       s = s.trim();
-      const m = /^([a-z][a-z0-9]*|)((?:\.[\w-]+)*)(?:\[([\w-]+)="([^"]*)"\])?$/.exec(s);
+      // tag, #id, .classes, one [attr="value"]: the forms the page's scripts use (an id: js/second-factor.js).
+      const m = /^([a-z][a-z0-9]*|)(?:#([\w-]+))?((?:\.[\w-]+)*)(?:\[([\w-]+)="([^"]*)"\])?$/.exec(s);
       if (!m) throw new Error("selector " + s);
       if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+      if (m[2] && this.id !== m[2]) return false;
       const cls = this.className.split(/\s+/);
-      if (m[2] && !m[2].split(".").filter(Boolean).every((c) => cls.includes(c))) return false;
-      if (m[3] && this.attrs[m[3]] !== m[4]) return false;
+      if (m[3] && !m[3].split(".").filter(Boolean).every((c) => cls.includes(c))) return false;
+      if (m[4] && this.attrs[m[4]] !== m[5]) return false;
       return true;
     });
   }
@@ -16120,7 +16122,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(ucBanner() && text(ucBanner()).includes("Confirm your address: we sent a link and a code to maintainer@example.org.")
         && text(ucBanner()).includes("or the account and everything in it is deleted.")
         && btn(ucBanner(), "Enter the code") && btn(ucBanner(), "Send the mail again") && btn(ucBanner(), "Use another address")
-        && main.querySelector("nav.views"),
+        && header.querySelector("nav.views"),
         "unconfirmed: the banner names the address and the deadline over a usable dashboard " + (ucBanner() ? text(ucBanner()).slice(0, 200) : "none"));
       btn(ucBanner(), "Enter the code").click(); await ucSettle(2);
       byId("unconfirmed-banner-code").value = "000000";
@@ -16232,7 +16234,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() - 15 * 60 * 1000 - 1000 });
         await go("#/all"); await go("#/account/confirm-address"); await ucSettle();
         expect(!ucPosts.length && !(ucKey in ss) && text(main).includes("Open the link from the newest mail again, or enter its code here.")
-          && byId("confirm-address-code") === null && btn(main, "Enter the code"),
+          && !byId("confirm-address-code") && btn(main, "Enter the code"),
           "provider sign-in: a stored token older than 15 minutes is ignored and removed " + JSON.stringify([ucPosts, ss]));
         // The sign-out removes it; so does a password sign-in, which keeps the token in the page instead.
         ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() });
