@@ -18,4 +18,4 @@
   come; it is served in no view yet. A migration adds the column; cards
   reported before it keep none.
 - cli: `maity say --review-file` names `model` among the review's keys in
-  its help; it is sent as given, as every key is.
+  its help and in the agent skill; it is sent as given, as every key is.
