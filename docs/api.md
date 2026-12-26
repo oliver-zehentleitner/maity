@@ -26799,11 +26799,11 @@ GitHub's when GitHub does not answer, a GitLab host's when that host
 does not, and the others are read. A refusal of one project's grant or
 read (`401`, `403`, `404`, no rate limit, a GraphQL answer with errors,
 any other refusal) leaves out only that project; a GraphQL
-`RATE_LIMITED` counts as its source's spent budget. A merge scan,
-which reads many times with one source, asks at its start and before
-each merge's reads whether that source is still the project's, from
-what the hub has stored; a change waits for the next round's choice,
-never read with the source chosen before it.
+`RATE_LIMITED` counts as its source's spent budget. A merge scan, and a project's kept deployments read before it, which
+read with one source, ask before each read (the scan also at its start)
+whether that source is still the project's, from what the hub has
+stored; a change waits for the next round's choice, never read with the
+source chosen before it.
 Work that reads many times (a project's card links) stops between two
 reads when its source's minute is used up; the links are read oldest
 read first, whatever their kind, so those not read come first in the
@@ -36990,10 +36990,21 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   one deployment as one read of it; a report's read waits once per card.
   The reads a hub process holds waiting are bounded; a verified delivery
   that finds them full is answered as any other, and its read is left to
-  the probe's interval: merges and reports are read there. No round
-  reads a deployment, so a deployment's read that finds them full is
-  dropped, and that deployment is not announced (card tsk-r2cwmh039tp9
-  takes up reading it later). The rounds that are due run between two
+  the probe's interval: merges and reports are read there, and a
+  deployment's read is kept in that process (at most 16 per project and
+  256 projects, oldest dropped first) and read in the next merge round
+  before that project's merge scan, through the same source choice,
+  shares, outage scope and per-project error boundary, let go only on a
+  definitive outcome or a vanished project (a process that does not hold
+  the merge round reads its own kept deployments through the same path
+  with scans left out). A deployment's read, queued or kept, is held to
+  the repository the project had when the delivery came: once the project
+  has another repository, or none, it reads and announces nothing, since
+  a deployment id names a deployment of one repository; reads of the
+  same id from the project's old and new repository wait apart, in
+  whatever order their deliveries came. A GitHub
+  `deployment_status` delivery for a project without a repository is
+  `ignored`, as a GitLab one is. The rounds that are due run between two
   queued reads, so queued reads never hold them off.
 - Without a probe (`probe_configured: false`), or with the ticker not
   enabled, a verified delivery is answered `202` and writes nothing: the

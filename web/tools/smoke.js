@@ -3138,8 +3138,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && tabNames.indexOf("Why") < tabNames.indexOf("Settings") && tabNames.indexOf("Why") > tabNames.indexOf("Runners"),
     "header: the project's Settings are its last tab, after Runners and Why " + JSON.stringify(tabNames));
   // The row as the maintainer set it (2026-10-31): Agents right after Team (the Members view until 2026-11-09), Jour fixe between Why and Settings.
-  expect(JSON.stringify(tabNames) === JSON.stringify(["Inbox", "Overview", "Board", "Team", "Agents", "Chat", "Messages", "Ticker", "Why", "Memory", "Jour fixe", "Settings"]),
-    "header: a human's project tabs in order, Agents beside Team, Jour fixe before Settings " + JSON.stringify(tabNames));
+  // Files (§8.7.1, tsk-yn7n6w9snsmm) after Ticker, with the views of what was said.
+  expect(JSON.stringify(tabNames) === JSON.stringify(["Inbox", "Overview", "Board", "Team", "Agents", "Chat", "Messages", "Ticker", "Files", "Why", "Memory", "Jour fixe", "Settings"]),
+    "header: a human's project tabs in order, Agents beside Team, Files after Ticker, Jour fixe before Settings " + JSON.stringify(tabNames));
   const usersLink = header.querySelectorAll("a.menu-item").find((a) => a.textContent === "Instance administration");
   expect(usersLink && usersLink.getAttribute("href") === "#/admin", "users: in the settings menu for the instance admin");
   gearButton().click(); await tick();
@@ -3257,6 +3258,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const urForm = () => main.querySelector("form.user-reset");
   const urRow = (name) => userRows().find((r) => text(r).includes(name));
   expect(!btn(urRow("(you)"), "Reset two-factor sign-in") && text(urRow("(you)")).includes("yours: a recovery code"), "user reset: not offered on one's own row");
+  {
+    // A row's buttons hold their visible text in their accessible name (WCAG 2.5.3, axe's
+    // label-content-name-mismatch, the e2e's a11y pass): Reset and Edit limits start with it, then the
+    // row's name, put together in the code; Copy's label is a catalog's sentence that holds the word, in every language.
+    const rowBad = [];
+    for (const tr of userRows()) {
+      const who = tr.querySelector(".user-name").textContent;
+      for (const b of tr.querySelectorAll("td button")) {
+        const label = String(b.getAttribute("aria-label") || ""), seen = b.textContent;
+        const composed = seen === "Reset two-factor sign-in" || seen === "Edit limits";
+        if (composed ? label !== seen + ": " + who : !label.toLowerCase().includes(seen.toLowerCase())) rowBad.push(who + " / " + seen + " / " + label);
+      }
+    }
+    const copyBad = [];
+    for (const lang of ["de", "en", "es", "fr", "it", "ja", "ko", "nl", "pt", "zh-Hans"]) {
+      const cat = JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      if (!String(cat["users.email.copy_label"]).toLowerCase().includes(String(cat["users.email.copy"]).toLowerCase())) copyBad.push(lang);
+    }
+    expect(urRow("Ops on call").querySelectorAll("td button").length === 3 && urRow("(you)").querySelectorAll("td button").length === 2
+      && !rowBad.length && !copyBad.length,
+      "users: each row's button starts its accessible name with its visible text, Copy's holds it in every language " + JSON.stringify([rowBad, copyBad]));
+  }
   btn(urRow("Ops on call"), "Reset two-factor sign-in").click(); await tick();
   expect(urForm() && text(urForm()).includes("of Ops on call") && text(urForm()).includes("the person confirms the reset by mail")
     && text(urForm()).includes("by another channel first"), "user reset: says the person confirms by mail, and to ask them first");
@@ -3293,6 +3316,69 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.post = urPost;
   btn(urForm(), "Close").click(); await tick();
   expect(!urForm(), "user reset: Close takes the form away");
+  // An account's own limit (§16.5.1, tsk-yn7n6w9snsmm A2): its attachment share per project, before the hub's
+  // value, in MiB here and bytes for the hub; the step-up, the field's refusal, back to the hub's value.
+  {
+    const ulForm = () => main.querySelector("section.user-limits");
+    const ulPatch = win.Maity.api.patch;
+    const ulCalls = [];
+    let ulAnswer = null;
+    win.Maity.api.patch = (p, b) => {
+      if (/^\/admin\/users\/[^/]+\/limits$/.test(p)) { ulCalls.push([p, b]); if (ulAnswer) return Promise.reject(ulAnswer); }
+      return ulPatch(p, b);
+    };
+    const ulSubmit = async () => { ulForm().querySelector("form.user-limits-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick(); };
+    const ulHead = main.querySelectorAll("table.users thead th").map((th) => th.textContent);
+    btn(urRow("Ops on call"), "Edit limits").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(ulHead[ulHead.length - 1] === "Limits" && ulForm() && text(ulForm()).includes("Limits of Ops on call")
+      && byId("user-limits-mode").value === "instance" && byId("user-limits-share").hidden
+      && text(ulForm()).includes("Applies now: 50 MiB. Set by: the default.") && btn(urRow("(you)"), "Edit limits"),
+      "user limits: every row opens its account's limits, the share at the hub's value with its source " + JSON.stringify(ulHead));
+    await ulSubmit();
+    expect(!ulCalls.length && text(ulForm()).includes("Nothing changed."), "user limits: the hub's value left as it was is not sent");
+    byId("user-limits-mode").value = "number"; byId("user-limits-mode").dispatch("change");
+    byId("user-limits-share").value = "0";
+    await ulSubmit();
+    expect(!ulCalls.length && !byId("user-limits-share").hidden && text(byId("user-limits-share-error")) === "A whole number of MiB from 1 to 1073741824.",
+      "user limits: a share out of range is said at its field and nothing is sent");
+    byId("user-limits-share").value = "64"; byId("user-limits-share").dispatch("input");
+    await ulSubmit();
+    expect(ulCalls.length === 1 && /^\/admin\/users\/[^/]+\/limits$/.test(ulCalls[0][0]) && JSON.stringify(ulCalls[0][1]) === JSON.stringify({ max_attachment_storage_per_human: 64 * 1024 ** 2 })
+      && text(ulForm()).includes("Saved.") && text(ulForm()).includes("Applies now: 64 MiB. Set for this account by @maintainer, ")
+      && byId("user-limits-mode").value === "number" && byId("user-limits-share").value === "64",
+      "user limits: the share goes in bytes, and the account's override is said with who set it " + JSON.stringify(ulCalls));
+    // The hub's own range check is said at the field too, not as a raw refusal.
+    ulAnswer = new win.Maity.api.ApiError("raw", 400, "/x", "invalid", { fields: { max_attachment_storage_per_human: "out_of_range" } });
+    byId("user-limits-share").value = "65"; byId("user-limits-share").dispatch("input");
+    await ulSubmit();
+    expect(text(byId("user-limits-share-error")) === "A whole number of MiB from 1 to 1073741824." && !text(ulForm()).includes("raw"),
+      "user limits: the hub's out_of_range is said at the field");
+    ulAnswer = null;
+    // A sensitive call: the step-up's question, then the call again.
+    let ulNeed = true;
+    const ulPost = win.Maity.api.post;
+    win.Maity.api.patch = (p, b) => {
+      if (/^\/admin\/users\/[^/]+\/limits$/.test(p)) { ulCalls.push([p, b]); if (ulNeed) return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "step_up_required" })); }
+      return ulPatch(p, b);
+    };
+    win.Maity.api.post = (p, b) => { if (p === "/auth/second-factor/verify") ulNeed = false; return ulPost(p, b); };
+    byId("user-limits-mode").value = "unlimited"; byId("user-limits-mode").dispatch("change");
+    await ulSubmit();
+    expect(byId("step-up-step_up_required") && text(ulForm()).includes("Changing the limits"), "user limits: the step-up says why");
+    byId("step-up-step_up_required").value = "123456"; ulForm().querySelector("form.step-up").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    expect(!ulNeed && JSON.stringify(ulCalls[ulCalls.length - 1][1]) === JSON.stringify({ max_attachment_storage_per_human: "unlimited" })
+      && text(ulForm()).includes("Applies now: no limit."), "user limits: after the code no limit is sent as unlimited");
+    win.Maity.api.post = ulPost;
+    win.Maity.api.patch = (p, b) => { if (/^\/admin\/users\/[^/]+\/limits$/.test(p)) ulCalls.push([p, b]); return ulPatch(p, b); };
+    byId("user-limits-mode").value = "instance"; byId("user-limits-mode").dispatch("change");
+    await ulSubmit();
+    expect(JSON.stringify(ulCalls[ulCalls.length - 1][1]) === JSON.stringify({ max_attachment_storage_per_human: null })
+      && text(ulForm()).includes("Applies now: 50 MiB. Set by: the default."),
+      "user limits: the hub's value again is sent as null " + JSON.stringify(ulCalls));
+    win.Maity.api.patch = ulPatch;
+    btn(ulForm(), "Close").click(); await tick();
+    expect(!ulForm(), "user limits: Close takes the form away");
+  }
   await go("#/maintainer/maity/inbox");
   // Start an agent on a runner (tsk-dsp6htj4c686, §15.6), since tsk-hdczmsq2r431 the last part of the
   // one Join an agent form, before the runners below are detached and revoked: one's own runners
@@ -9029,16 +9115,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       prj.policy.member_agents = policyWas;
     }
     // Another member's pending upload: listed and deleted by a human with members:admin only (attachments._admin_human).
+    // Another human's, not one of the fixture's agents: the owner of an uploading agent deletes its uploads (§8.7.1).
     const atts = sf["maity/attachments.json"].items;
     atts.push({ id: "att-scope", name: "scope.log", size: 1, type: "text/plain", kind: "file", sha256: "fixture", width: null, height: null,
-      uploaded_by: "agt-b", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
+      uploaded_by: "hum-scope", uploaded_at: "2026-10-22T10:30:00Z", expires_at: null, message_seq: null, deleted_at: null, deleted_by: null, deleted_reason: null });
     try {
-      const pending = async (who) => as(who, () => A.get(P + "/attachments").then((x) => { throw { code: String(x.items.length) }; }));
+      const pending = async (who) => as(who, () => A.get(P + "/attachments?status=pending").then((x) => { throw { code: String(x.items.length) }; }));
       const byOwner = Number(await pending("owner"));
       const byProxy = Number(await pending("proxy"));
       expect(byOwner === byProxy + 1, "fixture hub scopes: another member's pending upload is listed to an owner, not to a proxy " + byOwner + " " + byProxy);
       // Narrowed to that uploader (list_pending): refused, an admin agent humans_only, not an empty page.
-      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=agt-b");
+      const narrowed = () => A.get(P + "/attachments?status=pending&uploaded_by=hum-scope");
       await probe("pending uploads narrowed to another uploader", "proxy", narrowed, "forbidden:members:admin");
       await probe("pending uploads narrowed to another uploader", "adminAgent", narrowed, "forbidden:humans_only");
       const byOwnerNarrowed = await as("owner", () => narrowed().then((x) => { throw { code: x.items.map((a) => a.id).join(",") }; }));
@@ -20391,6 +20478,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "instance" }));
   await atPick("chat-files", [atFile("full.png", PNG, 100, "image/png")]);
   expect(text(main).includes("Not attached: full.png: this hub's storage for files is full; ask its operator"), "attachments: the hub's storage full in words, no numbers");
+  // One's share in the project (§8.7.1, tsk-yn7n6w9snsmm A2): its numbers, whose value it is, and where to free it.
+  // Sizes read with a decimal mark, so not the host's language.
+  const atLocale = win.Maity.i18n.locale;
+  win.Maity.i18n.locale = "en";
+  win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "human", used: 49807360, quota: 52428800, source: "instance" }));
+  await atPick("chat-files", [atFile("share.png", PNG, 100, "image/png")]);
+  const atShare = text(main);
+  win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "human", used: 49807360, quota: 41943040, source: "account_override" }));
+  await atPick("chat-files", [atFile("mine.png", PNG, 100, "image/png")]);
+  const atShareOwn = text(main);
+  win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("q", 409, "/x", "attachment_quota", { scope: "human" }));
+  await atPick("chat-files", [atFile("bare.png", PNG, 100, "image/png")]);
+  expect(atShare.includes("Not attached: share.png: your storage share in this project is full (47.5 MB of 50.0 MB); delete files in the project's Files view first")
+    && atShareOwn.includes("Not attached: mine.png: your storage share in this project, set for your account, is full (47.5 MB of 40.0 MB)")
+    && text(main).includes("Not attached: bare.png: your storage share in this project is full; delete files in the project's Files view first"),
+    "attachments: one's share full in words, with its numbers, an account's own value said, and without numbers");
+  win.Maity.i18n.locale = atLocale;
   win.Maity.api.postRaw = () => Promise.reject(new win.Maity.api.ApiError("d", 400, "/x", "invalid", { fields: { body: "dimensions" } }));
   await atPick("chat-files", [atFile("huge.png", PNG, 100, "image/png")]);
   expect(text(main).includes("the image is larger than 8192 pixels"), "attachments: an image too large in pixels in words");
@@ -22007,6 +22111,298 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "mentions: another human's earlier handle names them by the current one " + JSON.stringify(mnWolf));
     expect(JSON.stringify(mnAnna) === JSON.stringify([mnEntry("agt-s2", "shop-dev", "anna/shop-dev", null, 0, 18)]),
       "mentions: a global name with the earlier handle of an owner who is another human names that owner's agent " + JSON.stringify(mnAnna));
+  }
+
+  // The fixture hub as the hub answers the files view (docs/api.md §8.7.1, tsk-yn7n6w9snsmm, A2 fixtures), on
+  // maintainer/sample as fixtures.js holds it: the owner's files, their agent's (one in a chat between agents the
+  // owner does not read, one pending), and anna's agent's, whose share is over the 50 MiB default.
+  {
+    const fvFixtures = win.MAITY_FIXTURES, fvSearch = win.location.search;
+    const fvLoad = (search, edit) => {
+      vm.runInContext(fs.readFileSync(path.join(WEB, "fixtures/fixtures.js"), "utf8"), ctx);
+      if (edit) edit(win.MAITY_FIXTURES);
+      win.location.search = search;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    const fvTry = (call) => call().catch((err) => err);
+    const FV = "/projects/maintainer/sample/attachments";
+    const MIB = 1024 * 1024;
+    const fvFile = (size) => ({ size, type: "application/octet-stream", slice: () => ({ arrayBuffer: async () => new ArrayBuffer(0) }) });
+    const fvIds = (r) => (r.items || []).map((x) => x.id);
+    const fvFields = (e) => JSON.stringify(e && e.details && (e.details.fields || e.details));
+    const FV_REDUCED = ["conversation_id", "deleted_at", "height", "id", "kind", "message_seq", "name", "readable", "sha256", "size", "type", "uploaded_at", "uploaded_by", "width"];
+    // As the owner, a human with members:admin.
+    fvLoad("");
+    const fvMine = await win.Maity.api.get(FV + "?status=all&who=mine");
+    const fvRow = (id) => fvMine.items.find((x) => x.id === id);
+    expect(JSON.stringify(fvIds(fvMine)) === JSON.stringify(["att-s113", "att-s104", "att-s112", "att-s111", "att-s105", "att-s103", "att-s102", "att-s101"])
+      && fvRow("att-s111").readable === true && fvRow("att-s111").name === "build.log" && fvRow("att-s111").message_seq === 7003 && fvRow("att-s111").conversation_id === null
+      && fvRow("att-s112").readable === false && fvRow("att-s112").size === 6291456 && fvRow("att-s112").uploaded_by === "agt-s1"
+      && [fvRow("att-s112").name, fvRow("att-s112").type, fvRow("att-s112").message_seq, fvRow("att-s112").conversation_id].every((v) => v === null)
+      && fvRow("att-s113").readable === false && fvRow("att-s113").expires_at === "2026-10-22T13:10:00Z" && fvRow("att-s113").name === null
+      && fvMine.next_cursor === null && !fvIds(fvMine).includes("att-s106"),
+      "files fixture: who=mine is the owner's and their agent's files, newest first, a row they cannot read reduced, a deleted one not listed " + JSON.stringify(fvIds(fvMine)));
+    // A reduced row carries the contract's fields only (attachments.reduced): no deleted_by, no deleted_reason.
+    expect(JSON.stringify(Object.keys(fvRow("att-s112")).sort()) === JSON.stringify(FV_REDUCED)
+      && JSON.stringify(Object.keys(fvRow("att-s113")).sort()) === JSON.stringify(FV_REDUCED.concat("expires_at").sort()),
+      "files fixture: a reduced row carries only the contract fields, expires_at while pending " + JSON.stringify([Object.keys(fvRow("att-s112")).sort(), Object.keys(fvRow("att-s113")).sort()]));
+    const fvAll = await win.Maity.api.get(FV + "?status=all&who=all&sort=size");
+    expect(JSON.stringify(fvIds(fvAll)) === JSON.stringify(["att-s103", "att-s203", "att-s204", "att-s101", "att-s201", "att-s202", "att-s102", "att-s111", "att-s207", "att-s105", "att-s104"])
+      && fvAll.items.every((x) => x.readable),
+      "files fixture: who=all is every row the admin reads, largest first, none of a chat they are not in " + JSON.stringify(fvIds(fvAll)));
+    const fvPage1 = await win.Maity.api.get(FV + "?status=attached&sort=oldest&limit=3");
+    const fvPage2 = await win.Maity.api.get(FV + "?status=attached&sort=oldest&limit=3&cursor=" + encodeURIComponent(fvPage1.next_cursor));
+    const fvForeignCursor = await fvTry(() => win.Maity.api.get(FV + "?status=attached&sort=size&limit=3&cursor=" + encodeURIComponent(fvPage1.next_cursor)));
+    expect(JSON.stringify(fvIds(fvPage1)) === JSON.stringify(["att-s101", "att-s102", "att-s103"]) && JSON.stringify(fvIds(fvPage2)) === JSON.stringify(["att-s105", "att-s111", "att-s112"])
+      && fvPage2.next_cursor === null && fvForeignCursor.status === 400 && fvFields(fvForeignCursor) === JSON.stringify({ cursor: "invalid" }),
+      "files fixture: paged, a cursor belongs to the list it came from " + JSON.stringify([fvIds(fvPage1), fvIds(fvPage2), fvFields(fvForeignCursor)]));
+    const fvOddCursors = [];
+    for (const n of ["٣", "99999999999999999999"]) {
+      fvOddCursors.push(fvFields(await fvTry(() => win.Maity.api.get(FV + "?status=attached&sort=size&cursor=" + encodeURIComponent("files:attached:mine:size:" + n)))));
+    }
+    expect(fvOddCursors.every((f) => f === JSON.stringify({ cursor: "invalid" })),
+      "files fixture: a cursor with a non-ASCII digit or past what a number holds is invalid, as the hub's size cursor " + JSON.stringify(fvOddCursors));
+    const fvBad = [await fvTry(() => win.Maity.api.get(FV)), await fvTry(() => win.Maity.api.get(FV + "?status=gone&who=x&sort=y")),
+      await fvTry(() => win.Maity.api.get(FV + "?status=pending&who=mine&uploaded_by=agt-s1"))].map(fvFields);
+    expect(JSON.stringify(fvBad) === JSON.stringify([JSON.stringify({ status: "required" }), JSON.stringify({ status: "unknown", who: "unknown", sort: "unknown" }),
+      JSON.stringify({ uploaded_by: "extra_forbidden" })]),
+      "files fixture: a missing or unknown status, who or sort, and uploaded_by on the files list, are refused as the hub refuses them " + JSON.stringify(fvBad));
+    const fvUsage = await win.Maity.api.get(FV + "/usage");
+    expect(JSON.stringify(fvUsage) === JSON.stringify({
+      mine: { used: 49807360, quota: 52428800, source: "default", pending: { count: 1, used: 2097152, max_count: 20, max_used: 104857600 } },
+      project: { used: 104337408, quota: 209715200 },
+      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }] }),
+      "files fixture: the usage of the owner, near their share, the project's under the 200 MiB default, and anna's over hers " + JSON.stringify(fvUsage));
+    const fvProject = await win.Maity.api.get("/projects/maintainer/sample");
+    const fvLimits = await win.Maity.api.get("/admin/settings/limits");
+    expect(JSON.stringify(fvProject.attachments) === JSON.stringify({ used: 104337408, quota: 209715200 })
+      && JSON.stringify(fvLimits.max_attachment_storage_per_project) === JSON.stringify({ value: 209715200, source: "default" })
+      && JSON.stringify(fvLimits.max_attachment_storage_per_human) === JSON.stringify({ value: 52428800, source: "default" }),
+      "files fixture: 200 MiB per project and 50 MiB per human by default, the project view's attachments alike " + JSON.stringify([fvProject.attachments, fvLimits.max_attachment_storage_per_human]));
+    // An upload over the share: 409 with the human scope, its numbers and source, before the project's quota.
+    const fvOver = await fvTry(() => win.Maity.api.postRaw(FV + "?name=big.bin", fvFile(3 * MIB), "application/octet-stream"));
+    expect(fvOver.status === 409 && fvOver.code === "attachment_quota" && fvFields(fvOver) === JSON.stringify({ scope: "human", used: 49807360, quota: 52428800, source: "instance" }),
+      "files fixture: an upload over the share is attachment_quota with scope human " + fvFields(fvOver));
+    // The account's override (§16.5.1) comes first; its source is account_override, and nothing else is refused.
+    const fvOverride = await win.Maity.api.patch("/admin/users/hum-maintainer/limits", { max_attachment_storage_per_human: 100 * MIB });
+    const fvRaised = await win.Maity.api.get(FV + "/usage");
+    const fvUp = await fvTry(() => win.Maity.api.postRaw(FV + "?name=big.bin", fvFile(3 * MIB), "application/octet-stream"));
+    await win.Maity.api.patch("/admin/users/hum-maintainer/limits", { max_attachment_storage_per_human: 40 * MIB });
+    const fvLowered = await fvTry(() => win.Maity.api.postRaw(FV + "?name=small.bin", fvFile(1024), "application/octet-stream"));
+    const fvRefusedOverride = [await fvTry(() => win.Maity.api.patch("/admin/users/hum-maintainer/limits", { max_attachment_storage_per_human: 1 })),
+      await fvTry(() => win.Maity.api.patch("/admin/users/hum-maintainer/limits", { max_bots: 1 }))].map(fvFields);
+    const fvCleared = await win.Maity.api.patch("/admin/users/hum-maintainer/limits", { max_attachment_storage_per_human: null });
+    const fvOverrideField = fvOverride.max_attachment_storage_per_human;
+    expect(fvOverrideField.override === 100 * MIB && fvOverrideField.value === 100 * MIB && fvOverrideField.source === "account_override" && fvOverrideField.updated_by.id === "hum-maintainer"
+      && fvOverride.max_placements.source === "default" && fvRaised.mine.quota === 100 * MIB && fvRaised.mine.source === "account_override"
+      && fvUp.size === 3 * MIB && fvUp.uploaded_by === "hum-maintainer" && fvUp.message_seq === null
+      && fvLowered.status === 409 && fvFields(fvLowered) === JSON.stringify({ scope: "human", used: 49807360 + 3 * MIB, quota: 40 * MIB, source: "account_override" })
+      && JSON.stringify(fvRefusedOverride) === JSON.stringify([JSON.stringify({ max_attachment_storage_per_human: "out_of_range" }), JSON.stringify({ max_bots: "extra_forbidden" })])
+      && fvCleared.max_attachment_storage_per_human.override === null && fvCleared.max_attachment_storage_per_human.source === "default",
+      "files fixture: an account override of the share comes first, with source account_override, in the usage and the 409 "
+      + JSON.stringify([fvOverrideField, fvRaised.mine, fvFields(fvLowered), fvRefusedOverride]));
+    // The owner of an agent deletes what it uploaded, where they cannot read it too: the answer reduced, the share freed.
+    const fvDelSent = await win.Maity.api.del(FV + "/att-s112");
+    const fvDelPending = await win.Maity.api.del(FV + "/att-s113");
+    const fvAfter = await win.Maity.api.get(FV + "/usage");
+    expect(fvDelSent.id === "att-s112" && fvDelSent.readable === false && fvDelSent.name === null && fvDelSent.deleted_at
+      && JSON.stringify(Object.keys(fvDelSent).sort()) === JSON.stringify(FV_REDUCED)
+      && fvDelPending.id === "att-s113" && fvDelPending.name === null && fvDelPending.size === MIB
+      && fvAfter.mine.used === 49807360 + 3 * MIB - 6291456 - MIB && !fvIds(await win.Maity.api.get(FV + "?status=all&who=mine")).some((id) => ["att-s112", "att-s113"].includes(id)),
+      "files fixture: the owner deletes their agent's file in a chat they do not read and its pending one, answered reduced "
+      + JSON.stringify([Object.keys(fvDelSent).sort(), fvDelPending.name, fvAfter.mine.used]));
+    // As anna, a human member with trust member: her own share, over it; no project numbers, no totals, no who=all.
+    fvLoad("?as=hum-anna", (f) => f["sample/members.json"].items.push({ id: "hum-anna", kind: "human", handle: "anna", display_name: "Anna", trust: "member", role: "coder",
+      reports_to: null, areas: [], capabilities: [], expert_for: null, expert_sources: [], presence: "offline", paused: null, joined_at: "2026-10-21T11:00:00Z" }));
+    const fvAnna = await win.Maity.api.get(FV + "/usage");
+    const fvAnnaMine = await win.Maity.api.get(FV + "?status=all&who=mine");
+    const fvAnnaAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
+    expect(fvAnna.mine.used === 54530048 && fvAnna.mine.quota === 52428800 && fvAnna.mine.source === "default" && fvAnna.mine.pending.count === 0
+      && fvAnna.project === null && fvAnna.by_human === null
+      && JSON.stringify(fvIds(fvAnnaMine)) === JSON.stringify(["att-s206", "att-s205", "att-s207", "att-s204", "att-s203", "att-s202", "att-s201"])
+      && fvAnnaMine.items.filter((x) => !x.readable).map((x) => x.id).join() === "att-s206,att-s205"
+      && fvAnnaAll.status === 403 && fvAnnaAll.details.scope === "members:admin",
+      "files fixture: a member sees her share over its quota, her agent's files, no project numbers or totals, and no who=all "
+      + JSON.stringify([fvAnna, fvIds(fvAnnaMine), fvAnnaAll.details]));
+    // As the owner's agent with trust admin: its owner's share and its own pending cap; who=all is a human's.
+    fvLoad("?as=agt-s1", (f) => { f["sample/members.json"].items.find((x) => x.id === "agt-s1").trust = "admin"; });
+    const fvAgent = await win.Maity.api.get(FV + "/usage");
+    const fvAgentAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
+    const fvAgentProject = await win.Maity.api.get("/projects/maintainer/sample");
+    // project:admin and members:admin are a human's (scopes.HUMAN_ONLY): an admin agent gets no project numbers and no totals.
+    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null
+      && fvAgent.project === null && fvAgentProject.attachments === null
+      && fvAgentAll.status === 403 && fvAgentAll.details.reason === "humans_only",
+      "files fixture: an admin agent reads its owner's share and its own pending cap, no project numbers or totals; who=all is refused as humans_only "
+      + JSON.stringify([fvAgent, fvAgentProject.attachments, fvAgentAll.details]));
+    // As the same agent made a proxy with trust admin: no project numbers or totals either; who=all is refused for the
+    // missing members:admin, not as humans_only, since a proxy is never of the admin team (scopes.in_admin_team).
+    fvLoad("?as=agt-s1", (f) => { Object.assign(f["sample/members.json"].items.find((x) => x.id === "agt-s1"), { trust: "admin", role: "proxy" }); });
+    const fvProxy = await win.Maity.api.get(FV + "/usage");
+    const fvProxyAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
+    const fvProxyProject = await win.Maity.api.get("/projects/maintainer/sample");
+    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxyProject.attachments === null
+      && fvProxyAll.status === 403 && fvProxyAll.code === "forbidden" && fvProxyAll.details.scope === "members:admin" && fvProxyAll.details.reason === undefined,
+      "files fixture: a proxy with trust admin gets no project numbers or totals; who=all is refused for members:admin "
+      + JSON.stringify([fvProxy, fvProxyProject.attachments, fvProxyAll.details]));
+    win.MAITY_FIXTURES = fvFixtures; win.location.search = fvSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  }
+
+  // The Files view (docs/api.md §8.7.1, tsk-yn7n6w9snsmm A2) on maintainer/sample, as its owner with members:admin:
+  // the share, the project and every human's storage at the top; the files with size, uploader, date and message;
+  // filters, paging by the hub's cursor, and a delete after a confirmation.
+  {
+    const flFixtures = win.MAITY_FIXTURES, flSearch = win.location.search, flLocale = win.Maity.i18n.locale;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "fixtures/fixtures.js"), "utf8"), ctx);
+    win.location.search = "";
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    win.Maity.i18n.locale = "en"; // sizes read with a decimal mark
+    const FL = "/projects/maintainer/sample/attachments";
+    const flGet0 = win.Maity.api.get, flDel0 = win.Maity.api.del;
+    const flAsked = [], flDeleted = [];
+    let flLimit = null, flUsage = null, flHold = null, flRelease = null;
+    win.Maity.api.get = (p, ...r) => {
+      if (p.startsWith(FL)) flAsked.push(p);
+      if (flUsage && p === FL + "/usage") return flUsage();
+      const real = () => flGet0(flLimit && p.startsWith(FL + "?") ? p.replace("limit=50", "limit=" + flLimit) : p, ...r);
+      // A list read held until the test lets it answer.
+      if (flHold && p.startsWith(FL + "?") && flHold.test(p)) return new Promise((resolve, reject) => { flRelease = () => real().then(resolve, reject); });
+      return real();
+    };
+    win.Maity.api.del = (p, ...r) => { flDeleted.push(p); return flDel0(p, ...r); };
+    const flOpen = async () => { await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/files"); for (let k = 0; k < 8; k++) await tick(); };
+    const flIds = () => main.querySelectorAll("table.files-table tbody tr").map((tr) => tr.getAttribute("data-attachment"));
+    const flRow = (id) => main.querySelectorAll("table.files-table tbody tr").find((tr) => tr.getAttribute("data-attachment") === id);
+    const flLists = () => flAsked.filter((p) => p.startsWith(FL + "?"));
+    const flUsages = () => flAsked.filter((p) => p === FL + "/usage").length;
+    const flIdsOf = (r) => r.items.map((x) => x.id);
+    await flOpen();
+    const flMine = await flGet0(FL + "?status=all&who=mine&sort=newest&limit=50");
+    const flHuman = (id) => main.querySelectorAll("tr").find((tr) => tr.getAttribute("data-human") === id);
+    expect(main.querySelector("h2") && text(main.querySelector("h2")) === "Files"
+      && text(main.querySelector(".files-share")) === "Your share in this project: 47.5 MB of 50.0 MB. The hub's value for every account."
+      && text(main.querySelector(".files-pending")) === "Your uploads waiting to be sent: 1 of 20 files, 2.0 MB of 100.0 MB."
+      && text(main.querySelector(".files-project")) === "The whole project: 99.5 MB of 200.0 MB."
+      && !main.querySelector(".files-full")
+      && text(flHuman("hum-anna").querySelector("th")) === "@anna" && text(flHuman("hum-anna")).includes("52.0 MB")
+      && text(flHuman("hum-maintainer").querySelector("th")) !== "hum-maintainer"
+      && !byId("files-who").parentNode.hidden,
+      "files view: one's share, pending uploads, the project's and every human's storage, a human who is no member by their agent's owner handle "
+      + JSON.stringify([text(main.querySelector(".files-share")), text(main.querySelector(".files-project")), flHuman("hum-anna") && text(flHuman("hum-anna"))]));
+    const flSent = flRow("att-s111");
+    const flWhere = flSent && flSent.querySelectorAll("td").find((td) => td.attrs["data-label"] === "Message");
+    const flLink = flWhere && flWhere.querySelector("a");
+    const flChecks = [JSON.stringify(flIds()) === JSON.stringify(flIdsOf(flMine)), flLists()[0] === FL + "?status=all&who=mine&sort=newest&limit=50",
+      // A seeded file has no bytes in fixture mode, so its name is text, not a download (api.attachmentUrl).
+      text(flSent.querySelector("th")) === "build.log",
+      !!flLink && flLink.getAttribute("href").endsWith("/events/7003"), text(flWhere) === "In the messages",
+      !!flLink && flLink.getAttribute("aria-label") === "Open the message with build.log",
+      flRow("att-s112").className === "unreadable", text(flRow("att-s112")).includes("Not readable for you"), !flRow("att-s112").querySelector("th").querySelector("a")
+        && text(flRow("att-s112").querySelectorAll("td").find((td) => td.attrs["data-label"] === "Message")) === "—",
+      text(flRow("att-s112")).includes("6.0 MB"), text(flRow("att-s113")).includes("Waiting to be sent, expires"),
+      text(main).includes("A file your agent sent where you do not read shows only its size, uploader and date"),
+      !btn(main, "Show more")];
+    expect(flChecks.every(Boolean),
+      "files view: one's and one's agents' files, newest first, each with its message, a row one cannot read reduced "
+      + JSON.stringify([flChecks, flLink && flLink.getAttribute("href"), text(flWhere), text(flRow("att-s113"))]));
+    // All one may read, by size: the filter asks the hub anew.
+    byId("files-who").value = "all"; byId("files-who").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    byId("files-sort").value = "size"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flAll = await flGet0(FL + "?status=all&who=all&sort=size&limit=50");
+    expect(flLists().slice(-2).join() === [FL + "?status=all&who=all&sort=newest&limit=50", FL + "?status=all&who=all&sort=size&limit=50"].join()
+      && JSON.stringify(flIds()) === JSON.stringify(flIdsOf(flAll)),
+      "files view: who=all and a sort ask the hub with the filter " + JSON.stringify(flLists().slice(-2)));
+    // Paged: Show more reads the next page by its cursor, with the filter it was read with; the focus on the first new row.
+    flLimit = 3;
+    const flProto = Object.getPrototypeOf(main);
+    const flFocus = flProto.focus;
+    flProto.focus = function () { document.activeElement = this; };
+    byId("files-who").value = "mine"; byId("files-status").value = "attached"; byId("files-sort").value = "oldest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flPage1 = flIds();
+    byId("files-sort").value = "size";
+    btn(main, "Show more").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(JSON.stringify(flPage1) === JSON.stringify(["att-s101", "att-s102", "att-s103"]) && JSON.stringify(flIds()) === JSON.stringify(["att-s101", "att-s102", "att-s103", "att-s105", "att-s111", "att-s112"])
+      && /status=attached&who=mine&sort=oldest&limit=50&cursor=./.test(flLists().slice(-1)[0]) && !btn(main, "Show more")
+      && document.activeElement === flRow("att-s105").querySelector("th"),
+      "files view: Show more appends the next page, asked with its own filter, the focus on its first row " + JSON.stringify([flIds(), flLists().slice(-1)]));
+    // A filter change drops the old pager at once (review round 1 of PR 2865): while the new first page is on
+    // its way the old rows and Show more are gone, a click on the old Show more asks nothing, and the new first
+    // page, answered late, is what is shown, with a Show more of its own filter.
+    byId("files-sort").value = "oldest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flOldMore = btn(main, "Show more"), flOldIds = flIds();
+    flHold = /status=all&who=mine&sort=newest&/;
+    byId("files-status").value = "all"; byId("files-sort").value = "newest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    const flWhileLoading = [flIds().length, !!btn(main, "Show more"), !!main.querySelector(".files-more")];
+    const flAskedBefore = flLists().length;
+    if (flOldMore) flOldMore.click();
+    for (let k = 0; k < 6; k++) await tick();
+    const flAskedAfter = flLists().slice(flAskedBefore);
+    flHold = null;
+    if (flRelease) flRelease();
+    for (let k = 0; k < 6; k++) await tick();
+    const flNewest = await flGet0(FL + "?status=all&who=mine&sort=newest&limit=3");
+    const flNewIds = flIds(), flNewMore = btn(main, "Show more");
+    if (flNewMore) flNewMore.click();
+    for (let k = 0; k < 4; k++) await tick();
+    expect(!!flOldMore && flOldIds.length === 3 && JSON.stringify(flWhileLoading) === JSON.stringify([0, false, false]) && flAskedAfter.length === 0
+      && JSON.stringify(flNewIds) === JSON.stringify(flIdsOf(flNewest)) && !!flNewest.next_cursor && !!flNewMore
+      && /status=all&who=mine&sort=newest&limit=50&cursor=./.test(flLists().slice(-1)[0]),
+      "files view: a filter change drops the old list and Show more at once; the old Show more clicked while the new first page is held asks nothing, "
+      + "and the late first page is shown with its own Show more " + JSON.stringify([flOldIds, flWhileLoading, flAskedAfter, flNewIds, flLists().slice(-1)]));
+    flProto.focus = flFocus; document.activeElement = undefined;
+    flLimit = null;
+    byId("files-status").value = "all"; byId("files-sort").value = "newest"; byId("files-sort").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+    // Delete: asked first; cancelled nothing goes; then the row goes, the usage is read again.
+    const flConfirm = win.confirm;
+    let flQuestion = null, flYes = false;
+    win.confirm = (q) => { flQuestion = q; return flYes; };
+    btn(flRow("att-s111"), "Delete").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(flQuestion === "Delete build.log for everyone who can read its message? The message stays." && !flDeleted.length && flRow("att-s111"),
+      "files view: a delete is asked first, and cancelled nothing is deleted");
+    flYes = true;
+    const flUsageBefore = flUsages();
+    btn(flRow("att-s111"), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(flDeleted.join() === FL + "/att-s111" && !flRow("att-s111") && text(main.querySelector(".files-list").parentNode).includes("Deleted.")
+      && flUsages() === flUsageBefore + 1
+      && text(main.querySelector(".files-share")) === "Your share in this project: " + win.Maity.attachments.sizeOf(49807360 - flMine.items.find((x) => x.id === "att-s111").size) + " of 50.0 MB. The hub's value for every account.",
+      "files view: a deleted file leaves the list, said, and the share is read again " + JSON.stringify([flDeleted, text(main.querySelector(".files-share"))]));
+    const flS112 = flMine.items.find((x) => x.id === "att-s112");
+    btn(flRow("att-s112"), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(flQuestion === "Delete the file of 6.0 MB uploaded " + win.Maity.dom.formatTime(flS112.uploaded_at) + " for everyone who can read its message? You do not read it yourself; the message stays."
+      && flDeleted.slice(-1)[0] === FL + "/att-s112" && !flRow("att-s112"),
+      "files view: the owner deletes their agent's file they cannot read, asked by its size and date " + flQuestion);
+    btn(flRow("att-s113"), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(/^Delete your agent's file of 1\.0 MB uploaded .+\? It has not been sent yet\.$/.test(flQuestion) && !flRow("att-s113"),
+      "files view: their agent's pending file, said not sent yet " + flQuestion);
+    // A refusal is the hub's to say; the row stays.
+    win.Maity.api.del = (p) => { flDeleted.push(p); return Promise.reject(new win.Maity.api.ApiError("not a participant", 403, p, "forbidden")); };
+    const flLeft = flIds()[0];
+    btn(flRow(flLeft), "Delete").click(); for (let k = 0; k < 6; k++) await tick();
+    expect(flRow(flLeft) && !btn(flRow(flLeft), "Delete").disabled && text(main).includes("Not deleted: not a participant"),
+      "files view: a refused delete is said and the row stays");
+    win.Maity.api.del = (p, ...r) => { flDeleted.push(p); return flDel0(p, ...r); };
+    win.confirm = flConfirm;
+    // A member without members:admin: no who=all to choose, no project or totals; an account's own share, full, said so.
+    flUsage = async () => ({ mine: { used: 49807360, quota: 41943040, source: "account_override", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } }, project: null, by_human: null });
+    await flOpen();
+    expect(byId("files-who").parentNode.hidden && flLists().slice(-1)[0] === FL + "?status=all&who=mine&sort=newest&limit=50"
+      && text(main.querySelector(".files-share")) === "Your share in this project: 47.5 MB of 40.0 MB. An instance admin set it for your account."
+      && main.querySelector(".files-full") && !main.querySelector(".files-project") && !main.querySelector(".files-by-human") && !main.querySelector(".files-pending")
+      // The wrapper's grid would beat the browser's [hidden] (review round 1 of PR 2865): the stylesheet hides it.
+      && byId("files-who").parentNode.className === "field-stack"
+      && fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").includes(".field-stack[hidden] { display: none; }"),
+      "files view: a member sees their own share, full and set for their account, and no who=all, project or totals; [hidden] wins over the field's grid");
+    // Attachments not set up: said, no filters.
+    flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
+    await flOpen();
+    expect(main.querySelector("form.files-filter").hidden && !main.querySelector("table.files-table") && text(main).includes("Attachments are not set up on this instance."),
+      "files view: attachments not set up on this instance, no list and no filters");
+    flUsage = null;
+    win.Maity.api.get = flGet0; win.Maity.api.del = flDel0;
+    win.Maity.i18n.locale = flLocale;
+    win.MAITY_FIXTURES = flFixtures; win.location.search = flSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
 
   // The Keep the Why commitment (docs/api.md §6.23): the policy in Settings, the Members mark, the why on a report,
@@ -32361,11 +32757,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(JSON.stringify(lmPatches[9]) === JSON.stringify({ max_aliases: null }) && byId("limits-max_aliases-mode").value === "default",
     "limits: earlier names back to the default " + JSON.stringify(lmPatches));
-  // Each project's attachment storage (§16.5, tsk-qa9r26kb2teq PR 2): 1 GiB by default, in MiB here, bytes for the hub; no count beside it.
+  // Each project's attachment storage (§16.5, tsk-qa9r26kb2teq PR 2): 200 MiB by default since the files view (§8.7.1),
+  // in MiB here, bytes for the hub; no count beside it.
   const lmProject = byId("limits-max_attachment_storage_per_project");
-  expect(byId("limits-max_attachment_storage_per_project-mode").value === "default" && lmProject.value === "1024"
+  expect(byId("limits-max_attachment_storage_per_project-mode").value === "default" && lmProject.value === "200"
     && text(lmSection()).includes("Attachment storage per project") && !lmProject.parentNode.querySelector(".limits-at"),
-    "limits: a project's attachment storage defaults to 1 GiB, shown as 1024 MiB, with no count beside it");
+    "limits: a project's attachment storage defaults to 200 MiB, with no count beside it");
   byId("limits-max_attachment_storage_per_project-mode").value = "number"; byId("limits-max_attachment_storage_per_project-mode").dispatch("change");
   byId("limits-max_attachment_storage_per_project").value = "0";
   await lmSubmit();
@@ -32382,6 +32779,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await lmSubmit();
   expect(JSON.stringify(lmPatches.slice(11)) === JSON.stringify([{ max_attachment_storage_per_project: "unlimited" }, { max_attachment_storage_per_project: null }]),
     "limits: a project's storage takes no limit and the default " + JSON.stringify(lmPatches));
+  // Each human's share in each project (§8.7.1, §16.5, tsk-yn7n6w9snsmm A2): 50 MiB by default, in MiB here, bytes for the hub.
+  const lmShare = byId("limits-max_attachment_storage_per_human");
+  expect(lmShare && byId("limits-max_attachment_storage_per_human-mode").value === "default" && lmShare.value === "50"
+    && text(lmSection()).includes("Attachment storage per person in each project"),
+    "limits: the share per person in each project defaults to 50 MiB");
+  byId("limits-max_attachment_storage_per_human-mode").value = "number"; byId("limits-max_attachment_storage_per_human-mode").dispatch("change");
+  byId("limits-max_attachment_storage_per_human").value = "0";
+  await lmSubmit();
+  expect(lmPatches.length === 13 && text(byId("limits-max_attachment_storage_per_human-error")) === "A whole number of MiB from 1 to 1073741824.",
+    "limits: a share out of range is said at its field in MiB and nothing is sent " + JSON.stringify(lmPatches));
+  byId("limits-max_attachment_storage_per_human").value = "64";
+  await lmSubmit();
+  byId("limits-max_attachment_storage_per_human-mode").value = "default"; byId("limits-max_attachment_storage_per_human-mode").dispatch("change");
+  await lmSubmit();
+  expect(JSON.stringify(lmPatches.slice(13)) === JSON.stringify([{ max_attachment_storage_per_human: 64 * 1024 ** 2 }, { max_attachment_storage_per_human: null }])
+    && byId("limits-max_attachment_storage_per_human").value === "50",
+    "limits: the share is sent in bytes, and the default as null " + JSON.stringify(lmPatches));
   // A refusal naming only a field this form does not show is said in the status line, not swallowed.
   win.Maity.api.patch = () => Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, "/admin/settings/limits", "invalid", { fields: { max_bots: "extra_forbidden" } }));
   byId("limits-max_agents_per_human-mode").value = "unlimited"; byId("limits-max_agents_per_human-mode").dispatch("change");

@@ -98,6 +98,161 @@
    "version": "string"
   }
  },
+ "GET /admin/settings/limits": {
+  "object": {
+   "attachment_storage_used": "number",
+   "humans_at_instance_limit": "number",
+   "humans_at_limit": "number",
+   "humans_at_org_limit": "number",
+   "max_agents_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_aliases": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_attachment_storage": {
+    "object": {
+     "source": "string",
+     "value": "string"
+    }
+   },
+   "max_attachment_storage_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_attachment_storage_per_project": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_instances_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_orgs_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_projects_per_owner": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_reads_per_minute": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_starred_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "names_at_alias_limit": "number",
+   "owners_at_project_limit": "number"
+  }
+ },
+ "GET /admin/users/{human}/limits": {
+  "object": {
+   "max_agents_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_attachment_storage_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_instances": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_instances_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_open_claims": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_orgs_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_placements": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_projects_per_owner": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "member_agents_max": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   }
+  }
+ },
  "GET /agents": {
   "object": {
    "items": {
@@ -581,6 +736,68 @@
    "state_note": "null"
   }
  },
+ "GET /projects/{project}/attachments/usage": {
+  "object": {
+   "by_human": {
+    "array": {
+     "object": {
+      "count": "number",
+      "human": "string",
+      "used": "number"
+     }
+    }
+   },
+   "mine": {
+    "object": {
+     "pending": {
+      "object": {
+       "count": "number",
+       "max_count": "number",
+       "max_used": "number",
+       "used": "number"
+      }
+     },
+     "quota": "number",
+     "source": "string",
+     "used": "number"
+    }
+   },
+   "project": {
+    "object": {
+     "quota": "number",
+     "used": "number"
+    }
+   }
+  }
+ },
+ "GET /projects/{project}/attachments?status=all&who=mine": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "conversation_id": "string",
+      "deleted_at": "null",
+      "deleted_by": "null",
+      "deleted_reason": "null",
+      "expires_at": "string",
+      "height": "null",
+      "id": "string",
+      "kind": "string",
+      "message_seq": "number",
+      "name": "string",
+      "readable": "boolean",
+      "sha256": "string",
+      "size": "number",
+      "type": "string",
+      "uploaded_at": "string",
+      "uploaded_by": "string",
+      "width": "null"
+     }
+    }
+   },
+   "next_cursor": "null"
+  }
+ },
  "GET /projects/{project}/claim-requests": {
   "object": {
    "items": {
@@ -618,7 +835,17 @@
     "array": {
      "object": {
       "attachments": {
-       "array": null
+       "array": {
+        "object": {
+         "height": "null",
+         "id": "string",
+         "kind": "string",
+         "name": "string",
+         "size": "number",
+         "type": "string",
+         "width": "null"
+        }
+       }
       },
       "body": "string",
       "conversation_id": "string",

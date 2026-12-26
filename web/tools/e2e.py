@@ -3145,7 +3145,7 @@ def reset_by_mail(run: Run, browser, catcher: MailCatcher, owner: Page) -> None:
     owner.goto(run.base + "/admin")
     owner.locator("nav.admin-nav").get_by_role("button", name="Users", exact=True).click()
     row = owner.locator("table.users tbody tr").filter(has_text="@" + handle)
-    row.get_by_role("button", name="Reset two-factor sign-in of Ada", exact=True).click()
+    row.get_by_role("button", name="Reset two-factor sign-in: Ada", exact=True).click()
     form = owner.locator("form.user-reset")
     expect(form).to_contain_text("by another channel first")
     owner.locator("#user-reset-reason").fill("Ada lost the phone, we spoke on the telephone")
