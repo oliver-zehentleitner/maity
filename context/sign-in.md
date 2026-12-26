@@ -982,8 +982,14 @@ points.
   blocked; §16.4's registration row stays without address and source.
 - Rows that only describe the account's own settings go with it even
   when they name someone else (an instance admin's `limit_override` on
-  it). Every other row that is another account's refuses the end, which
-  is logged and retried at the next pass.
+  it or on one of its projects), decided by what the row describes, not
+  by who wrote it: a limit the account wrote on someone else stays,
+  without its writer. Every other row that is another account's refuses
+  the end, which is logged and retried at the next pass.
+- A registration still pending closes with the end (`rejected`,
+  `deleted` or `expired`); §2.7.5's day-30 expiry never takes up an
+  unconfirmed account's registration, so a hold keeps it and no unproved
+  address is blocked (Codex 001's review of #2866, seq 329790).
 - An open abuse report or a moderation hold blocks the end and the pass
   retries it: an account under moderation is purged only once the hold
   is resolved. Once nothing is open the end runs; a closed report keeps

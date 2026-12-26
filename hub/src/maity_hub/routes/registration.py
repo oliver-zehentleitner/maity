@@ -458,7 +458,7 @@ def _reject_unconfirmed(conn: Connection, hub: Any, row: Any, by: str, reason: s
     with no mail and no block, and the reason stays in the admin's record only. While a
     moderation hold or an open report stands, `409 conflict` with `details.reason:
     moderation_hold`, and the registration stays pending (the lead's ruling, seq 329731)."""
-    outcome = unconfirmed_purge.end(conn, hub, row.human_id)
+    outcome = unconfirmed_purge.end(conn, hub, row.human_id, ending="rejected")
     if outcome in ("blocked", "refused"):
         raise ApiError(
             409,

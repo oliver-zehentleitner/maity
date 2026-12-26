@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, String, insert, select, update
 
-from maity_hub import account_deletion, clock, unconfirmed_purge
+from maity_hub import account_deletion, clock, registration_accounts, unconfirmed_purge
 from maity_hub import tables as t
 from maity_hub.auth import passwords
 from maity_hub.db import metadata
@@ -130,6 +130,31 @@ def test_the_deadline_ends_the_account_and_frees_the_handle(
         assert conn.execute(select(t.registration_block)).first() is None
         assert conn.execute(select(t.limit_override)).first() is None
     factory.human(migrated, "adalove")  # the handle is anyone's again
+
+
+def test_a_limit_it_wrote_on_someone_else_stays(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """A limit on another account that names the ended account only as its writer stays that
+    account's, without the writer. Guard: `OWN_SETTINGS` goes by the row's subject (taken
+    table-wide, the walk deleted it with its writer)."""
+    ada = signed_up(make_client, github)
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.limit_override).values(
+                human_id=maintainer,
+                name="projects",
+                value=3,
+                updated_at=clock.now(),
+                updated_by=ada.id,
+            )
+        )
+    past_deadline(migrated, ada.id)
+    assert sweep(migrated) == {"purge": 1}
+    with migrated.begin() as conn:
+        kept = conn.execute(select(t.limit_override)).one()
+    assert (kept.human_id, kept.value, kept.updated_by) == (maintainer, 3, None)
+    assert handle_free(migrated, "adalove")
 
 
 def test_a_confirm_past_the_deadline_is_refused(
@@ -306,6 +331,46 @@ def test_its_own_deletion_during_a_hold_locks_it_until_the_sweep(
     assert handle_free(migrated, "adalove")
 
 
+def test_a_confirm_before_its_own_deletion_takes_the_lock_leaves_the_account(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A confirm that commits after the call chose the unconfirmed path and before it holds the
+    account's lock leaves a confirmed account: the call reads it again under the lock, goes
+    §2.9's way, and never answers `deleted` while the account stays. Guard: the reread in
+    `routes.me._delete_unconfirmed` (without it `end` finds it gone and the call answers
+    deleted)."""
+    ada = signed_up(make_client, github)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.human)
+            .where(t.human.c.id == ada.id)
+            .values(password_hash=passwords.hash_password(PASSWORD))
+        )
+    assert ada.post("/auth/reauthenticate", {"password": PASSWORD}).status_code == 200
+    real = account_deletion.lock_account
+
+    def confirmed_meanwhile(conn: Any, human_id: str) -> None:
+        real(conn, human_id)
+        # The confirm that held the lock committed first (SQLite has one writer, so its
+        # write is made here, as it stands once the lock is granted).
+        conn.execute(
+            t.unconfirmed_account.delete().where(t.unconfirmed_account.c.human_id == human_id)
+        )
+
+    monkeypatch.setattr(account_deletion, "lock_account", confirmed_meanwhile)
+    answer = ada.post("/me/deletion", {"confirm": "adalove"})
+    # §2.9's answer: the simulated confirm verified no address, so §2.9 has none to mail.
+    assert answer.status_code == 409, answer.text
+    assert answer.json()["error"]["code"] == "address_unverified"
+    with migrated.begin() as conn:
+        human = conn.execute(select(t.human).where(t.human.c.id == ada.id)).one()
+    assert (human.handle, human.deleted_at) == ("adalove", None)
+
+
 def signed_up_again(make_client: ClientFactory, github: GitHub) -> Any:
     from tests.test_oauth_signup import arrive, browser_of
 
@@ -433,6 +498,66 @@ def test_a_rejection_deletes_without_mail_or_block(
     )
     assert traces(migrated, human_id, "adalove") <= KEPT
     assert handle_free(migrated, "adalove")
+
+
+def registration_of(engine: Engine, human_id: str) -> Any:
+    with engine.begin() as conn:
+        return conn.execute(
+            select(t.account_registration).where(t.account_registration.c.human_id == human_id)
+        ).one()
+
+
+def thirty_days_on(engine: Engine, human_id: str) -> None:
+    """The registration's 30 days over (§2.7.5), and with them the account's 7."""
+    past_deadline(engine, human_id)
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.account_registration)
+            .where(t.account_registration.c.human_id == human_id)
+            .values(expires_at=clock.now() - timedelta(minutes=1))
+        )
+
+
+def expire(engine: Engine) -> int:
+    with engine.begin() as conn:
+        return registration_accounts.expire(conn, SETTINGS)
+
+
+def test_the_day_30_expiry_leaves_an_unconfirmed_account_under_a_hold(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """The registrations' day-30 expiry never takes an unconfirmed account's registration: it
+    would delete the account past a hold and block an address nobody proved. Its end is the
+    sweep's, which the hold keeps waiting. Guard: the unconfirmed filter in
+    `registration_accounts.expire`."""
+    human_id, _ = pending_unconfirmed(make_client, migrated, github)
+    report(migrated, human_id, maintainer)
+    thirty_days_on(migrated, human_id)
+    assert expire(migrated) == 0
+    assert sweep(migrated) == {"blocked": 1}
+    assert account(migrated, human_id) is not None
+    assert registration_of(migrated, human_id).status == "pending"
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.registration_block)).first() is None
+
+
+def test_an_ended_registration_is_not_expired_again(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """The end at the deadline closes the pending registration (`expired`), so the day-30
+    expiry does not take it up again: no second ending, no block. Guard: the registration's
+    state written in `unconfirmed_purge.end`."""
+    human_id, _ = pending_unconfirmed(make_client, migrated, github)
+    past_deadline(migrated, human_id)
+    assert sweep(migrated) == {"purge": 1}
+    ended = registration_of(migrated, human_id)
+    assert (ended.status, ended.address, ended.source_ip) == ("expired", None, None)
+    assert ended.decided_at is not None
+    thirty_days_on(migrated, human_id)
+    assert expire(migrated) == 0
+    assert registration_of(migrated, human_id).status == "expired"
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.registration_block)).first() is None
 
 
 def test_a_rejection_during_a_hold_is_refused(

@@ -212,15 +212,25 @@ def _delete_unconfirmed(
     if way_out:
         password_in_body(request, caller, body.password)
     with events.transaction(engine_of(request)) as conn:
-        if not way_out:
-            second_factor.require_proof(conn, caller)
-            second_factor.require_step_up(conn, hub, caller)
-        handle = conn.execute(
-            select(t.human.c.handle).where(t.human.c.id == caller.principal_id)
-        ).scalar()
-        if body.confirm != handle:
-            raise invalid({"confirm": "mismatch"}, "confirm with your own handle")
-        unconfirmed_purge.delete_own(conn, hub, caller.principal_id)
+        # The account's lock first (`unconfirmed_purge.end` takes it first too), and under it
+        # the account read again: a confirm that committed since the caller chose this path
+        # leaves a confirmed account, whose deletion is §2.9's.
+        account_deletion.lock_account(conn, caller.principal_id)
+        deleted = unconfirmed.is_unconfirmed(conn, caller.principal_id)
+        if deleted:
+            if not way_out:
+                second_factor.require_proof(conn, caller)
+                second_factor.require_step_up(conn, hub, caller)
+            handle = conn.execute(
+                select(t.human.c.handle).where(t.human.c.id == caller.principal_id)
+            ).scalar()
+            if body.confirm != handle:
+                raise invalid({"confirm": "mismatch"}, "confirm with your own handle")
+            deleted = unconfirmed_purge.delete_own(conn, hub, caller.principal_id)
+    if not deleted:  # confirmed meanwhile: never answered deleted while the account stays
+        with events.transaction(engine_of(request)) as conn:
+            answer = account_deletion.request(conn, hub, caller, body.confirm)
+        return JSONResponse({"deletion": answer}, status_code=202)
     from maity_hub.routes.auth import _clear_cookies  # here: `routes.auth` is the larger module
 
     response = JSONResponse({"deleted": True})

@@ -556,17 +556,23 @@ def forget_expired_blocks(conn: Connection) -> int:
 
 
 def expire(conn: Connection, hub: Any) -> int:
-    """Delete every pending account nobody decided on within 30 days (§2.7.5)."""
+    """Delete every pending account nobody decided on within 30 days (§2.7.5). An unconfirmed
+    account's is not this pass's: its address was never proved, so no block and no mail, and a
+    moderation hold keeps it; `unconfirmed_purge.sweep`, run after this in the same step, ends it
+    and its registration (§2.11.4)."""
     now = clock.now()
+    unproved = select(t.unconfirmed_account.c.human_id)
     due = conn.execute(
         select(t.account_registration.c.human_id).where(
             t.account_registration.c.status == "pending",
             t.account_registration.c.expires_at <= now,
+            t.account_registration.c.human_id.not_in(unproved),
         )
     ).scalars()
     count = 0
     for human_id in list(due):
         row = locked(conn, human_id)
+        # No account becomes unconfirmed: the filter above stands without a second read.
         if row is not None and row.status == "pending" and row.expires_at <= now:
             remove(conn, row, "expired", None, None, hub)
             count += 1

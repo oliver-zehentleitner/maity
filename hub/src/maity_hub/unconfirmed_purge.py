@@ -9,8 +9,8 @@ retries, so letting the deadline pass never erases a record against the account.
 is open, the purge runs; a closed report keeps pointing at the account as the record, so the
 human row then stays as a tombstone, with every other row gone and the handle freed. Any other
 row that is someone else's (a row that names the account and another account) refuses the
-purge, which is logged and retried, as a hold is. The rows in `OWN_SETTINGS` only describe this
-account, whoever wrote them, and go with it.
+purge, which is logged and retried, as a hold is. The rows in `OWN_SETTINGS` that describe this
+account or its projects go with it, whoever wrote them; one it only wrote stays, without it.
 
 The locks: the account's lock, then every organisation and project the deletion locks
 (`account_deletion.lock_first`), then the account's rows; the runners and their credentials go
@@ -28,19 +28,23 @@ from sqlalchemy import Connection, Engine, exists, select, update
 
 from maity_hub import account_deletion, clock, row_purge, runners, unconfirmed
 from maity_hub import tables as t
+from maity_hub.db import metadata
 from maity_hub.deleted_accounts import DELETED_NAME
 
 log = logging.getLogger(__name__)
 
 ANCHORS = ("human", "project", "agent_profile", "membership")
 WHO = "an unconfirmed account"  # how a refusal names it
-# Rows that name the account and an instance admin, and only describe the account: they go
-# with it. Each with why.
-OWN_SETTINGS = (
-    # The instance admin's limits for this account (§16.5.1): `updated_by` names the admin, but
-    # the limit is this account's, as `account_deletion` deletes it with the account.
-    "limit_override",
-)
+# Settings that describe an account or project and name whoever wrote them: they go with the
+# account only when what they describe goes with it (each table: its subject columns, and the
+# column naming its writer). Each with why.
+OWN_SETTINGS = {
+    # The instance admin's limits (§16.5.1): a limit on this account or on one of its projects
+    # is this account's, as `account_deletion` deletes it with the account, although
+    # `updated_by` names the admin. A limit this account wrote on someone else stays theirs:
+    # only its writer is forgotten.
+    "limit_override": ((("human_id", "human"), ("project_id", "project")), "updated_by"),
+}
 # The records against the account, never followed by the walk: `standing` decides on them.
 RECORDS = ("abuse_report", "moderation_hold")
 # Tables that name an account without a foreign key (as `loadtest.BY_VALUE`).
@@ -72,13 +76,24 @@ def standing(conn: Connection, human_id: str) -> str:
     return "purge"
 
 
-def end(conn: Connection, hub: Any, human_id: str, *, when_due: bool = False) -> str:
+def end(
+    conn: Connection,
+    hub: Any,
+    human_id: str,
+    *,
+    when_due: bool = False,
+    ending: str | None = None,
+) -> str:
     """End the unconfirmed account in the caller's transaction, which must be an
     `events.transaction`: the runners' removal defers work to the commit. Returns `gone` (no
     longer unconfirmed: confirmed or ended meanwhile; with `when_due`, also not due: its
     deadline not passed and no deletion asked for), `blocked` (a hold or an open report),
     `refused` (a row of someone else's; logged), `tombstone` or `purge` (done). Nothing is
-    written unless it returns one of the last two."""
+    written unless it returns one of the last two.
+
+    A registration still pending for it (§16.4) ends with it, in a state no pass takes up
+    again: `ending` (`rejected` from a rejection), else `deleted` once its own deletion was
+    asked for, else `expired`."""
     account_deletion.lock_account(conn, human_id)
     account_deletion.lock_first(conn, human_id)
     row = unconfirmed.row_of(conn, human_id, lock=True)
@@ -100,13 +115,24 @@ def end(conn: Connection, hub: Any, human_id: str, *, when_due: bool = False) ->
     keep_human = decision == "tombstone"
     if keep_human:
         doomed.rows["human"] = set()
+    for name, (_, writer) in OWN_SETTINGS.items():  # what it wrote on others stays theirs
+        table = metadata.tables[name]
+        conn.execute(update(table).where(table.c[writer] == human_id).values({writer: None}))
     row_purge.delete_all(conn, doomed)
     # The registration's row stays, as for every deleted pending account (§16.4), without the
     # address and the source; a rejection's reason the caller writes.
+    registration = t.account_registration.c
     conn.execute(
         update(t.account_registration)
-        .where(t.account_registration.c.human_id == human_id)
+        .where(registration.human_id == human_id)
         .values(address=None, address_normalized=None, source_ip=None)
+    )
+    if ending is None:
+        ending = "deleted" if row.deletion_requested_at is not None else "expired"
+    conn.execute(  # ended: the day-30 expiry (`registration_accounts.expire`) never takes it up
+        update(t.account_registration)
+        .where(registration.human_id == human_id, registration.status == "pending")
+        .values(status=ending, decided_at=clock.now())
     )
     if keep_human:
         _tombstone(conn, human_id)
@@ -141,7 +167,13 @@ def _find(conn: Connection, human_id: str) -> row_purge.Doomed:
             "membership": {(m,) for m in memberships},
         }
     )
-    row_purge.follow(conn, doomed, ANCHORS, WHO, goes_along=OWN_SETTINGS, skip=RECORDS)
+    row_purge.follow(conn, doomed, ANCHORS, WHO, skip=(*RECORDS, *OWN_SETTINGS))
+    for name, (subjects, _) in OWN_SETTINGS.items():  # by what they describe, not who wrote them
+        table = metadata.tables[name]
+        keys = doomed.rows.setdefault(name, set())
+        for column, kind in subjects:
+            rows = row_purge.select_in(conn, table, table.c[column], doomed.ids(kind))
+            keys.update(row_purge.key_of(table, row) for row in rows)
     row_purge.by_value(conn, doomed, BY_VALUE)
     from maity_hub import handles
 
@@ -188,14 +220,19 @@ def _detach_mail(conn: Connection, human_id: str) -> None:
     )
 
 
-def delete_own(conn: Connection, hub: Any, human_id: str) -> None:
+def delete_own(conn: Connection, hub: Any, human_id: str) -> bool:
     """`POST /me/deletion` of an unconfirmed account (§2.11.4), after its proof and `confirm`:
     deleted at once. While a hold or an open report stands (or a row of someone else's), the
     account is locked at once instead and the sweep deletes it once nothing is open (the lead's
-    ruling, seq 329731); the caller answers the same either way."""
-    outcome = end(conn, hub, human_id)
+    ruling, seq 329731); the caller answers the same either way. False when the account is no
+    longer unconfirmed (`end`'s `gone`): nothing was done, and the caller must not answer it
+    deleted."""
+    outcome = end(conn, hub, human_id, ending="deleted")
+    if outcome == "gone":
+        return False
     if outcome in ("blocked", "refused"):
         lock_now(conn, hub, human_id)
+    return True
 
 
 def lock_now(conn: Connection, hub: Any, human_id: str) -> None:

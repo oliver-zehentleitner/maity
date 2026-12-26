@@ -5830,10 +5830,15 @@ is complete. The expiry is the owner's decision.
   expiry); from the deadline on, neither the confirm nor the mail
   factor's verify confirms the address. A row that only describes this
   account's own settings goes with it even when it names someone else,
-  such as an instance admin's limit on the account (§16.5.1). §16.4's
-  registration row stays without its address and source, as for every
-  deleted pending account, and stored files no row names any more go
-  with §8.7's sweep.
+  such as an instance admin's limit on the account or on one of its
+  projects (§16.5.1); a limit the account itself wrote on someone else
+  stays theirs, only no longer naming its writer. §16.4's registration
+  row stays without its address and source, as for every deleted
+  pending account, and closes with the account: `rejected` on a
+  rejection, `deleted` on its own deletion, `expired` at the deadline.
+  §2.7.5's day-30 expiry never takes up an unconfirmed account's
+  registration, which only this end closes, a hold included. Stored
+  files no row names any more go with §8.7's sweep.
 
   **An account under moderation is purged only once the hold is
   resolved** (the lead's rulings, seq 329699 and seq 329731). An open
@@ -5865,6 +5870,10 @@ is complete. The expiry is the owner's decision.
     account at once: no sign-in and no call passes. The registrations
     pass deletes it once the hold is resolved (the lead's ruling, seq
     329731).
+  - The call reads the account again under the account's lock: one
+    whose address a confirm proved in the meantime is a confirmed
+    account, whose deletion is §2.9's, with §2.9's proof, checks and
+    answer. The call never answers `deleted` for an account that stays.
 
   Every other rule of §2.9 stays.
 - **Approval.** Under `approval: operator` the instance admin approves
