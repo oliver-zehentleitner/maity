@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, true, update
+from sqlalchemy import ColumnElement, Connection, Label, Update, and_, or_, select, true, update
 from starlette.requests import Request
 
 from maity_hub import availability, clock, ids, read_limits, request_stats, timing
@@ -515,6 +515,23 @@ def _cookie(
     )
 
 
+UNCONFIRMED = "address_unconfirmed"  # the label `unconfirmed.refuse_waiting` reads
+
+
+def unconfirmed_column(human_id: ColumnElement[Any]) -> Label[bool]:
+    """Whether the account `human_id` names is unconfirmed (§2.11.4), as one more column of the
+    caller's own read: a correlated EXISTS on `unconfirmed_account`'s primary key, no join and
+    no statement of its own (the lead's ruling, seq 329922). Here rather than in `unconfirmed`,
+    which imports this module through the address lifecycle."""
+    return (
+        select(t.unconfirmed_account.c.human_id)
+        .where(t.unconfirmed_account.c.human_id == human_id)
+        .correlate_except(t.unconfirmed_account)
+        .exists()
+        .label(UNCONFIRMED)
+    )
+
+
 def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
     """The session `id_hash` names with its human, read in one statement (tsk-6srccd2r1h62);
     `unauthenticated` unless it is live and its account not deleted (§2.9)."""
@@ -528,6 +545,11 @@ def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
             t.human.c.deleted_at.label("human_deleted_at"),
             t.human.c.account_status.label("human_account_status"),
             admin.c.id.is_not(None).label("human_is_instance_admin"),
+            # Whether the account is unconfirmed, for the `address_unconfirmed` gate (§2.11.4,
+            # `unconfirmed.refuse_waiting`): a correlated EXISTS on `unconfirmed_account`'s
+            # primary key, in this read as the admin flag above, so the gate adds no statement
+            # to a call (the lead's ruling, seq 329922).
+            unconfirmed_column(t.human.c.id),
         )
         .join(t.human, t.human.c.id == t.human_session.c.human_id)
         .outerjoin(admin, and_(admin.c.id == t.human.c.id, admin.c.id == instance_admin_id_query()))
@@ -832,6 +854,12 @@ def _credential(conn: Connection, credential_id: str, epoch: bool = False) -> An
             t.credential.c.last_used_via,
             t.agent_profile.c.owner_id,
             signing_required.label("signing_required"),
+            # Whether the owner's account is unconfirmed, for the `address_unconfirmed` gate
+            # (§2.11.4, `unconfirmed.refuse_waiting`): a correlated EXISTS on
+            # `unconfirmed_account`'s primary key, folded into this read so the gate adds no
+            # statement to an agent's call (the bound of test_agent_call_statements; the lead's
+            # ruling, seq 329922).
+            unconfirmed_column(t.agent_profile.c.owner_id),
             *known_since,
         )
         .select_from(t.credential)
