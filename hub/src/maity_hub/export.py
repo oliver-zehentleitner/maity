@@ -1174,6 +1174,8 @@ def _messages(
                     task=titles.card(payload.get("task_id")),
                     # What a review result judged and read (§8.4): null for every other type.
                     review=payload.get("review"),
+                    # The hub's stamp beside it (§6.36): part of the message they hold.
+                    review_stamp=payload.get("review_stamp"),
                 )
         out.append(item)
     return out
