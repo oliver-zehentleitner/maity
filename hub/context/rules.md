@@ -52,15 +52,21 @@ next unrelated bump, so a running agent would go on with the old rules.
 **Status:** active
 **Evidence:** confirmed
 
-`settings.role_rules` (§6.1, §6.9) adds a section `## Set by the project for your role` after the
-naming line and before the owner's text. For a reviewer with `subagent_per_card`, the narrowing the
+A coder, reviewer or tester reads its role lines (§6.1, §6.9) in one section, `## Rules for your
+role`, after the naming line and before the owner's text: the subagent line, then under the role's
+opening the hub's built-in quality items and the project's checklist. Until the built-in items
+(contract #2874) the section held only what the project set and was called `## Set by the project
+for your role`; with the items on by default nearly every such member reads it, mostly with the
+hub's text, so the lead renamed it rather than split it (card tsk-5hwqyew1ghf6, 2026-12-26): a
+section of the hub's items beside one of the project's lines would have to break §6.9's order,
+which puts the project's subagent line before the items. For a reviewer with `subagent_per_card`, the narrowing the
 contract asks for (the fresh context is a subagent's, never the reviewer's own) is a separate line,
 `SUBAGENT_REVIEW`, below the subagent line. The review line itself stays one text for every reviewer.
 The role a caller reads its lines for is `rules.rule_role`: a project role read as its base, a
 security team as the role it counts as (`scopes.counts_as`), and no lines for any other role.
 
-The refusals name the field with its full path, `settings.role_rules.<key>` and
-`settings.role_rules.<role>.checklist`, like every other settings error and like pydantic's own
+The refusals name the field with its full path, `settings.role_rules.<key>`,
+`settings.role_rules.<role>.builtin_off` and `settings.role_rules.<role>.checklist`, like every other settings error and like pydantic's own
 `extra_forbidden` inside the object. The contract first wrote them without `settings.`. The lead
 chose the full path and had the contract corrected in the same pull request, so contract and hub
 never disagree on main.
@@ -76,12 +82,15 @@ to form fields would need a special case.
   and any later change of the review line would all have to follow.
 - The error fields without `settings.`, exactly as first written: inconsistent with the rest of
   the settings and with the nested path pydantic reports.
+- Two sections once the built-in items came, the hub's items apart from the project's lines:
+  §6.9's order (subagent line, items, checklist) would not hold.
 
 ## Role rules: a value that adds no line is stored and announced, but moves no rules_version
 
 **Id:** 85bd0bcc-59e0-49c9-bd4d-2fbe64df6eb4
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** e93c7632-021a-4daa-80c5-033c254dc28b
 **Evidence:** inferred
 **Source:** review finding nte-w1s31e3ebxrp P3-2 at #1279; the reviews of #1486, 2026-11-08
 **See:** rules.md#role-rules-the-reviewers-narrowing-is-a-line-of-its-own-and-the-errors-carry-the-settings-path — 8b9bc48b-4f12-4082-8ca5-c8e00b04ca01 — as of 2026-11-08
@@ -104,6 +113,36 @@ and never filters silently, and a `GET` shows back what was sent.
   something other than it sent.
 - Bumping for every stored change, as before: running agents re-read unchanged rules, and the
   bump's reason named role rules that changed nothing.
+
+## Role rules: a PATCH moves rules_version when a role's rendered lines change, not its stored value
+
+**Id:** e93c7632-021a-4daa-80c5-033c254dc28b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** contract #2874 (docs/api.md §6.1 "Role rules": the hub compares each role's lines before and after the PATCH); the lead's approval of the plan on card tsk-5hwqyew1ghf6, 2026-12-26
+**See:** rules.md#role-rules-a-value-that-adds-no-line-is-stored-and-announced-but-moves-no-rules_version — 85bd0bcc-59e0-49c9-bd4d-2fbe64df6eb4 — as of 2026-12-26
+
+The `PATCH` of `settings.role_rules` renders each of the three roles' lines
+(`rules.role_rule_lines`, the function the rules text itself uses) from the value before and the
+value after, and bumps `rules_version`, with the reason `settings.role_rules`, only when they
+differ (`routes.projects._role_lines`). What 85bd0bcc settled still holds: a value without effect
+is stored as given and named in `project_updated`, and moves no version. What changed is how
+"without effect" is told: by the lines, no longer by dropping the false and empty fields of the
+stored value. With `builtin_off`, emptying a list that had switched items off brings them back and
+bumps, while the same keys in another order, or an empty list where nothing was off, bump nothing.
+
+**Reason:** since the built-in quality items the stored value and the text part ways: the absent
+key reads as every item on, and `builtin_off` is a set written as a list. Comparing the lines
+follows §6.1's wording exactly and cannot drift from what an agent reads, since it is the same
+function.
+
+**Rejected alternatives:**
+- Extending the stored-value comparison (`_effective_role_rules`) by sorting `builtin_off`: a
+  second description of what changes the text, beside `generate`, which every later field would
+  have to follow too.
+- Comparing the whole generated document per role: it depends on trust, supervision and the
+  project role as well, none of which a `role_rules` PATCH touches.
 
 ## What the rules say to a member is one call, `rules.for_member`, and the arbiter's name lives in rules.py
 
