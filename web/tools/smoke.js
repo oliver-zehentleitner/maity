@@ -10426,6 +10426,46 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
         + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
+  // A placement that creates its agent profile (`agent.id` null, tsk-t31j72f4bwzm) has its creator
+  // for the profile's owner, as the hub's profile_owner counts it (§15.5, §15.6): on a runner of
+  // someone else, the creator gets Stop and Remove (no Start: that is the runner's side) and the row
+  // in the global list; someone else, neither the creator nor the runner's owner, gets no action and
+  // no row there; the creator's row waiting for consent is listed but offers no action.
+  {
+    const crAll = win.Maity.api.getAll;
+    const me = (await plGet("/me")).member.id;
+    // Built on a fixture row, without the runner owner's fields (`logs_hint`, `session_hint`, §15.5).
+    const crRow = (base, id, creator, extra) => {
+      const row = Object.assign(JSON.parse(JSON.stringify(base)), {
+        id, agent: { id: null, handle: "fresh-" + id.slice(-1), display_name: "Fresh " + id.slice(-1), avatar_url: null },
+        runner: { id: "rnr-cr-theirs", name: "their-box" }, desired: "running", credential_id: null, instance: null,
+        reported_current: false, reported: null, created_by: creator, proposed_by: null, foreign: true }, extra);
+      delete row.logs_hint; delete row.session_hint;
+      return row;
+    };
+    win.Maity.api.getAll = (p, ...rest) => (p === "/projects/maintainer/maity/placements"
+      ? crAll(p, ...rest).then((r) => Object.assign({}, r, { items: r.items.concat([
+        crRow(r.items[0], "plc-cr1", me),
+        crRow(r.items[0], "plc-cr2", "hum-someone-else"),
+        crRow(r.items[0], "plc-cr3", me, { approval: { status: "pending", request_id: "req-cr3", pending_change: null } })]) }))
+      : crAll(p, ...rest));
+    const crButtons = (id) => {
+      const li = main.querySelector('li.placement[data-placement="' + id + '"]');
+      return li ? li.querySelectorAll(".placement-actions button").map((b) => text(b)) : null;
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 12; k++) await tick();
+      const inProject = { cr1: crButtons("plc-cr1"), cr2: crButtons("plc-cr2"), cr3: crButtons("plc-cr3") };
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const inGlobal = { cr1: crButtons("plc-cr1"), cr2: crButtons("plc-cr2"), cr3: crButtons("plc-cr3") };
+      expect(JSON.stringify(inProject) === JSON.stringify({ cr1: ["Stop", "Remove"], cr2: [], cr3: [] })
+        && JSON.stringify(inGlobal) === JSON.stringify({ cr1: ["Stop", "Remove"], cr2: null, cr3: [] }),
+      "placements: a placement that creates its profile is its creator's: Stop and Remove on another's runner, listed in /agents/placements; "
+        + "someone else gets no action and no row there; the creator's row waiting for consent no action " + JSON.stringify({ inProject, inGlobal }));
+    } finally {
+      win.Maity.api.getAll = crAll;
+    }
+  }
   // Only the projects where an agent of one's own is a member, or an agent on one's own runner runs, get a
   // section (spq4's gap at #1667): with the profiles' memberships of maintainer/sample taken away, one section.
   // With none left, the agents on one's own runners stay, as the runner's short rows (no project is read);
@@ -10831,8 +10871,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const plRunner = (owner) => Promise.resolve({ items: [{ id: "rnr-0002", name: "home-laptop", owner_id: owner }], next_cursor: null });
   // The hub sends a placement's session and logs commands to the runner's owner only (§15.5).
   const plNoHints = (r) => ({ ...r, items: r.items.map(({ session_hint, logs_hint, ...rest }) => rest) });
+  // The placements the start cases above made create their profiles (`agent.id` null), and their
+  // creator is the profile's owner (§15.5, tsk-t31j72f4bwzm): for the cases of another owner, someone
+  // else created them.
+  const plOthersCreate = (r) => ({ ...r, items: r.items.map((x) => (x.agent && !x.agent.id ? { ...x, created_by: "hum-other" } : x)) });
   win.Maity.api.getAll = (p) => (p === "/runners" ? plRunner("hum-other")
-    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints)
+    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints).then(plOthersCreate)
     : p === "/projects/maintainer/maity/members" ? plGetAll(p).then((r) => ({ items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})), next_cursor: null })) : plGetAll(p));
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? plGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})) })) : plGet(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); await openAgentCards();
@@ -10918,7 +10962,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const othersOwn = (r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})) });
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? plGet(p).then(othersOwn) : plGet(p));
   win.Maity.api.getAll = (p) => (p === "/runners" ? Promise.resolve({ items: [], next_cursor: null })
-    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints)
+    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints).then(plOthersCreate)
     : p === "/projects/maintainer/maity/members" ? plGetAll(p).then(othersOwn) : plGetAll(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); await openAgentCards();
   expect(plBox() && plBox().querySelectorAll("li.placement").length === 6 && !plActs().length,
@@ -20357,10 +20401,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && main.querySelector(".entries-box").childNodes[0] === caPointer(),
       "chat request: not in a project's inbox, whose list starts with how many personal requests wait on All projects, linked");
     const caAll = win.Maity.api.getAll;
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
+    // The project's inbox asks for its personal requests with a query (§7, `personal=true`).
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerNone = !caPointer() && !!main.querySelector(".entries-box");
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerOne = caPointer() && text(caPointer()) === "1 personal request waits on All projects.";
     win.Maity.api.getAll = caAll;
@@ -30609,7 +30654,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const waitPersonal = { id: "req-pm01", class: "info", title: "agent-b is not listening", summary: "", options: [], replies: [{ id: "seen", label: "Seen" }],
     priority: "normal", to: "human:hum-maintainer", asked_by: { member_id: "hub", display_name: "Maity" }, task_id: null, task: null,
     while_open: "proceed", personal: true, status: "open", answer: null, project: { full_name: "maintainer/maity", name: "Maity" }, created_at: "2026-10-29T10:00:00Z" };
-  win.Maity.api.getAll = (p) => (p === "/requests" ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
+  // The project's inbox reads GET /requests?status=open&personal=true (§7): only the personal requests.
+  const waitPersonalRead = (p) => p.split("?")[0] === "/requests";
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelector(".waiting-activity") && !text(main).includes("Request updates") && !text(main).includes("Reading what else is new"),
     "inbox: the requests alone, no block of other activity under them");
@@ -30625,7 +30672,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelectorAll("li.entry").some((li) => text(li).includes("agent-b is not listening")), "inbox: another project's personal request is not listed there");
   // The personal requests failing to read: the project's own are listed, the failure said, no list quietly short of the tab.
-  win.Maity.api.getAll = (p) => (p === "/requests" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelectorAll("li.entry").length > 0 && text(main).includes("Your personal requests about this project could not be read: down"),
     "inbox: a failed read of the personal requests is said, the project's own still listed");
