@@ -1244,8 +1244,9 @@ this call prints and exits with. The session can write that file, so
 the exit code is the runner's word, not a proof: the remote's branch
 (`git ls-remote`, or the hub's probe that `maity report` asks) shows
 what was pushed. One request goes at a time, and `--force-with-lease`
-is refused there for now. Without the mark, `maity git push` under Codex refuses as before. No
-runner serves push requests yet: its side is the next step
+is refused there for now. Without the mark, `maity git push` under Codex refuses as before. The
+runner sets the mark for a sandboxed Codex placement of a GitLab
+repository with a push key, on its local backend
 ([the push request](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push-request-of-a-codex-placement)).
 
 ## Exit codes

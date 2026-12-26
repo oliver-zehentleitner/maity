@@ -269,31 +269,34 @@ def excluded(ctx: adapters.Context) -> str | None:
     if kept_out is not None:
         return kept_out
     if not ctx.sandbox:
+        shown = "Codex" if ctx.harness.id == "codex" else "Claude Code"
         return (
-            "Claude Code runs without its sandbox here: a push key is offered to sandboxed "
-            "Claude Code placements only so far"
+            f"{shown} runs without its sandbox here: a push key is offered to sandboxed "
+            "Claude Code and Codex placements only"
         )
     if not ctx.as_user.here:
         return SSH_HOST_EXCLUDED
-    if not adapters.pushed_repository(ctx.harness.id, ctx.placement):
+    if not adapters.pushed_repository(ctx.harness.id, ctx.placement, ctx.forge):
         return "the placement's repository is none the push record takes (a port, or its path)"
     return path_problem(directory(ctx.agent_dir) / SOCKET)
 
 
+# The harnesses a push key is offered to (`harness_excluded`). Claude Code's `maity git push`
+# runs outside its sandbox and reaches the key's agent itself; Codex's hands the push to the
+# runner through a push request, and the runner pushes from outside the sandbox
+# (maity.runner.pushserve, tsk-jwjs3hsnjjsp).
+KEYED_HARNESSES = ("claude-code", "codex")
+
+
 def harness_excluded(harness_id: str) -> str | None:
-    """Why no placement of this harness gets a push key yet, or None for Claude Code: the
-    words `excluded` gives at a start and `maity-runner check` gives for each configured
-    harness."""
-    if harness_id == "claude-code":
+    """Why no placement of this harness gets a push key yet, or None for Claude Code and
+    Codex: the words `excluded` gives at a start and `maity-runner check` gives for each
+    configured harness."""
+    if harness_id in KEYED_HARNESSES:
         return None
-    if harness_id == "codex":
-        return (
-            "Codex: its maity runs inside its sandbox and its records lie in the clone; how "
-            "a Codex placement pushes is not decided"
-        )
     return (
-        f"{harness_id}: a push key is offered to sandboxed Claude Code placements only so "
-        "far; other harnesses follow in a later step"
+        f"{harness_id}: a push key is offered to sandboxed Claude Code and Codex placements "
+        "only so far; other harnesses follow in a later step"
     )
 
 
