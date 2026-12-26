@@ -1639,10 +1639,10 @@ def test_a_flood_of_webhook_deliveries_waits_as_one_job_per_project_and_deployme
     jobs = [worker.jobs.get_nowait() for _ in range(worker.jobs.qsize())]
     assert jobs == [
         ("merges", "prj-a"),
-        ("deploy", "prj-a", 9),
+        ("deploy", "prj-a", 9, GH_URL),
         "tsk-a",
         ("merges", "prj-b"),
-        ("deploy", "prj-a", 10),
+        ("deploy", "prj-a", 10, GH_URL),
     ]
     seen: list[tuple[Any, ...]] = []
     monkeypatch.setattr(probe, "announce_merges", lambda *args: seen.append(args[2:]))
@@ -2435,7 +2435,7 @@ def test_a_redelivery_entering_the_queue_during_an_in_flight_kept_read_keeps_the
     probe.merge_sweep(migrated, READER, None, worker.kept, False)
     assert _held(worker.kept, gh) == [1], "earlier kept read did not clear the refreshed entry"
     job = worker.jobs.get_nowait()
-    assert job == ("deploy", gh, 1)
+    assert isinstance(job, tuple) and job[:3] == ("deploy", gh, 1)
     worker._do(job)  # ordinary job hits a transient error
     assert _held(worker.kept, gh) == [1], "entry stays kept for the next merge round"
     probe.merge_sweep(migrated, READER, None, worker.kept, False)
@@ -2517,7 +2517,7 @@ def test_an_ordinary_deploy_job_is_held_to_the_repository_its_delivery_came_for(
     worker = probe.Worker(migrated, READER)
     worker.deploy_now(gh, 42, "d-42", GH_URL)  # the queue has room: an ordinary job
     job = worker.jobs.get_nowait()
-    assert job == ("deploy", gh, 42)
+    assert job == ("deploy", gh, 42, GH_URL)
     owner.patch(
         "/projects/maintainer/maity",
         {"repository": {"url": "https://github.com/acme/replacement"}},
@@ -2529,22 +2529,45 @@ def test_an_ordinary_deploy_job_is_held_to_the_repository_its_delivery_came_for(
         assert conn.execute(select(t.event).where(t.event.c.kind == "ticker")).all() == []
 
 
-def test_a_delivery_from_the_replacement_repository_takes_the_waiting_jobs_place(
-    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("old_first", [True, False])
+def test_deliveries_from_two_repositories_wait_apart_in_either_order(
+    owner: flow.Human,
+    migrated: Engine,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    old_first: bool,
 ) -> None:
-    """Re-review of #2851: two repositories can number their deployments alike. A delivery
-    from the replacement repository while the old one's job for the same id waits takes that
-    job's place, rather than joining a job the repository check then discards."""
+    """Re-reviews of #2851: two repositories can number their deployments alike, and the
+    webhook callbacks can finish in either order. The old repository's delivery and the
+    replacement's wait apart, in the queue and in the kept store alike, so neither displaces
+    nor absorbs the other: the old one reads nothing and the replacement's is read."""
     gh, _, _, _ = _kept(owner, migrated, monkeypatch)
     replacement = "https://github.com/acme/replacement"
-    worker = probe.Worker(migrated, READER)
-    worker.deploy_now(gh, 42, "d-old", GH_URL)
     owner.patch("/projects/maintainer/maity", {"repository": {"url": replacement}})
-    worker.deploy_now(gh, 42, "d-new", replacement)
+    old, new = ("d-old", GH_URL), ("d-new", replacement)
+    worker = probe.Worker(migrated, READER)
+    for delivery, repository in (old, new) if old_first else (new, old):
+        worker.deploy_now(gh, 42, delivery, repository)
+        worker.kept.keep(gh, 42, delivery, repository)  # as a delivery past a full queue
     worker.deploy_now(gh, 42, "d-again", replacement)  # same repository: joins, adds nothing
-    job = worker.jobs.get_nowait()
-    assert job == ("deploy", gh, 42) and worker.jobs.qsize() == 0
-    assert worker._taken(job) == ("d-new", replacement)
+    worker.kept.refresh(gh, 42, "d-again", replacement)
+    jobs = [worker.jobs.get_nowait() for _ in range(worker.jobs.qsize())]
+    assert all(isinstance(job, tuple) for job in jobs)
+    deploys = [job for job in jobs if isinstance(job, tuple)]
+    assert sorted(deploys) == sorted([("deploy", gh, 42, GH_URL), ("deploy", gh, 42, replacement)])
+    assert sorted((d, v, r) for d, v, r, _ in worker.kept.of(gh)) == [
+        (42, "d-new", replacement),
+        (42, "d-old", GH_URL),
+    ]
+    github.calls.clear()
+    for job in deploys:
+        assert worker._pending[job] == ("d-old" if job[3] == GH_URL else "d-new")
+        worker._do(job)
+    reads = [c for c in github.calls if "deployments/42" in c and "statuses" not in c]
+    assert reads == ["/repos/acme/replacement/deployments/42"], github.calls
+    probe.merge_sweep(migrated, READER, None, worker.kept, False)
+    assert GH_URL not in [r for _, _, r, _ in worker.kept.of(gh)], "the old entry let go"
+    assert not any("/repos/acme/maity/deployments" in c for c in github.calls), github.calls
 
 
 def test_a_project_without_a_repository_matches_no_kept_deployment(

@@ -131,7 +131,7 @@ def jobs(owner: flow.Human) -> list[Any]:
             named = [("merges", job[1], d, n) for n, d in carried.items()]
             found += named or [("merges", job[1], None, None)]
         elif isinstance(job, tuple) and job[0] == "deploy":
-            found.append((*job, *carried))
+            found.append((*job[:3], carried, job[3]))
         else:
             found.append(job)
     return found

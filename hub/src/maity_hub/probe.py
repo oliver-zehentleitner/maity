@@ -1246,7 +1246,7 @@ def merge_sweep(
                     or row.repository_url is None
                     or row.repository_url != repository_url
                 ):
-                    kept.forget(row.id, deployment_id, generation)
+                    kept.forget(row.id, deployment_id, repository_url, generation)
             if row.id not in scanned and not kept.of(row.id):
                 continue
         try:
@@ -1320,7 +1320,7 @@ def _read_kept(
             kept.drop_project(project_id)
             return False
         if answered is True and not outcome:  # definitive outcome
-            kept.forget(project_id, deployment_id, generation)
+            kept.forget(project_id, deployment_id, repository_url, generation)
     return True
 
 
@@ -1414,14 +1414,16 @@ DEPLOY_PROJECTS_KEPT = 256  # projects with deployments kept so
 
 class KeptDeploys:
     """Deployments whose delivery found the queue full, per project, read by the merge round
-    (`merge_sweep`). Each carries its first delivery, its originating repository URL and a
-    generation: a new delivery for a kept id raises the generation (even when the queue has
-    room, via `refresh`), so a read that began before it lets go of nothing (`forget`)."""
+    (`merge_sweep`), keyed by deployment id and originating repository URL: two repositories
+    can number their deployments alike, so their entries stay apart, whatever order their
+    deliveries come in. Each carries its first delivery and a generation: a new delivery for
+    a kept entry raises the generation (even when the queue has room, via `refresh`), so a
+    read that began before it lets go of nothing (`forget`)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # project -> deployment id -> (delivery, repository_url, generation)
-        self._kept: OrderedDict[str, OrderedDict[int, tuple[Any, str, int]]] = OrderedDict()
+        # project -> (deployment id, repository_url) -> (delivery, generation)
+        self._kept: OrderedDict[str, OrderedDict[tuple[int, str], tuple[Any, int]]] = OrderedDict()
         self._generations = itertools.count(1)
 
     def keep(self, project_id: str, deployment_id: int, delivery: Any, repository_url: str) -> int:
@@ -1431,11 +1433,11 @@ class KeptDeploys:
         with self._lock:
             kept = self._kept.setdefault(project_id, OrderedDict())
             self._kept.move_to_end(project_id)
-            existing = kept.get(deployment_id)
-            same = existing is not None and existing[1] == repository_url
-            first = existing[0] if same and existing is not None else delivery
-            kept[deployment_id] = (first, repository_url, next(self._generations))
-            kept.move_to_end(deployment_id)
+            entry = (deployment_id, repository_url)
+            existing = kept.get(entry)
+            first = existing[0] if existing is not None else delivery
+            kept[entry] = (first, next(self._generations))
+            kept.move_to_end(entry)
             dropped = 0
             while len(kept) > DEPLOYS_KEPT:
                 kept.popitem(last=False)
@@ -1447,17 +1449,16 @@ class KeptDeploys:
     def refresh(
         self, project_id: str, deployment_id: int, delivery: Any, repository_url: str
     ) -> bool:
-        """If `(project_id, deployment_id)` is already kept, raise its generation so an
+        """If this deployment of this repository is already kept, raise its generation so an
         in-flight kept read cannot clear it before the newer delivery is satisfied. A delivery
-        for another repository replaces the entry: it is held to the newer repository."""
+        from another repository touches no entry of the first: each waits on its own."""
         with self._lock:
             kept = self._kept.get(project_id)
-            if kept is None or deployment_id not in kept:
+            entry = (deployment_id, repository_url)
+            if kept is None or entry not in kept:
                 return False
-            existing = kept[deployment_id]
-            first = existing[0] if existing[1] == repository_url else delivery
-            kept[deployment_id] = (first, repository_url, next(self._generations))
-            kept.move_to_end(deployment_id)
+            kept[entry] = (kept[entry][0], next(self._generations))
+            kept.move_to_end(entry)
             return True
 
     def projects(self) -> list[str]:
@@ -1468,14 +1469,17 @@ class KeptDeploys:
         """The project's kept deployments as `(id, delivery, repository_url, generation)`,
         oldest first."""
         with self._lock:
-            return [(d, v, r, g) for d, (v, r, g) in self._kept.get(project_id, {}).items()]
+            return [(d, v, r, g) for (d, r), (v, g) in self._kept.get(project_id, {}).items()]
 
-    def forget(self, project_id: str, deployment_id: int, generation: int) -> None:
+    def forget(
+        self, project_id: str, deployment_id: int, repository_url: str, generation: int
+    ) -> None:
         """Let one go, unless a delivery for it came since its read began (`generation`)."""
         with self._lock:
             kept = self._kept.get(project_id)
-            if kept is not None and kept.get(deployment_id, (None, None, -1))[2] == generation:
-                del kept[deployment_id]
+            entry = (deployment_id, repository_url)
+            if kept is not None and kept.get(entry, (None, -1))[1] == generation:
+                del kept[entry]
                 if not kept:
                     del self._kept[project_id]
 
@@ -1628,7 +1632,8 @@ class Worker:
 
     def __init__(self, engine: Engine, fg: forge.Forge, interval: float = INTERVAL) -> None:
         self.engine, self.fg, self.interval = engine, fg, interval
-        # A card id to probe, (LINKS, project), ("merges", project) or ("deploy", project, id);
+        # A card id to probe, (LINKS, project), ("merges", project) or
+        # ("deploy", project, id, repository_url);
         # what it carries waits in `_pending` under the same key.
         self.jobs: queue.Queue[str | tuple[Any, ...] | None] = queue.Queue(maxsize=QUEUE_MAX)
         self.stopping = threading.Event()
@@ -1654,16 +1659,12 @@ class Worker:
         key: str | tuple[Any, ...],
         payload: Any = None,
         join: Callable[[Any], None] | None = None,
-        supersedes: Callable[[Any], bool] | None = None,
     ) -> None:
-        """Queue `key` unless it waits already (then `join` adds to what it carries, or
-        `payload` takes the place of what it carries when `supersedes` says the waiting one
-        is obsolete); never waits, and leaves a job out when the queue is full."""
+        """Queue `key` unless it waits already (then `join` adds to what it carries); never
+        waits, and leaves a job out when the queue is full."""
         with self._pending_lock:
             if key in self._pending:
-                if supersedes is not None and supersedes(self._pending[key]):
-                    self._pending[key] = payload
-                elif join is not None:
+                if join is not None:
                     join(self._pending[key])
                 return
             try:
@@ -1678,9 +1679,11 @@ class Worker:
             # No round reads a deployment of its own: one the queue has no room for is kept,
             # and the merge round reads it (`merge_sweep`).
             deploy = full and isinstance(key, tuple) and key[0] == "deploy"
-        # A deploy job carries `(delivery, repository_url)` (`deploy_now`).
+        # A deploy job is `("deploy", project, id, repository_url)` carrying its delivery.
         dropped = (
-            self.kept.keep(key[1], key[2], *payload) if deploy and isinstance(key, tuple) else 0
+            self.kept.keep(key[1], key[2], payload, key[3])
+            if deploy and isinstance(key, tuple)
+            else 0
         )
         if full:
             log.warning("probe: the queue is full; a %s job waits for the next round", _kind(key))
@@ -1724,18 +1727,13 @@ class Worker:
         entry carry it, and the read announces nothing once the project has another one. A
         delivery while the project has none is dropped: a deployment id names a deployment of
         one repository, so it cannot be held to a repository attached later. Two repositories
-        can number their deployments alike, so a delivery from another repository than the
-        waiting job's takes that job's place (the waiting one would read nothing)."""
+        can number their deployments alike, so the repository is part of the job's key (and of
+        a kept entry's): deliveries from two repositories wait apart, whatever order they come
+        in, and each is checked against the project's repository on its own."""
         if repository_url is None:
             return
         self.kept.refresh(project_id, deployment_id, delivery, repository_url)
-
-        def supersedes(waiting: tuple[str | None, str]) -> bool:
-            return waiting[1] != repository_url
-
-        self._offer(
-            ("deploy", project_id, deployment_id), (delivery, repository_url), None, supersedes
-        )
+        self._offer(("deploy", project_id, deployment_id, repository_url), delivery)
 
     def links_added(self, project_id: str) -> None:
         """Called after a link was added and committed: read that project's links soon
@@ -1812,19 +1810,9 @@ class Worker:
         elif job[0] == "merges":
             _guarded(announce_merges, self.engine, self.fg, job[1], None, None, carried)
         else:
-            # `(delivery, repository_url)`, from `deploy_now`: the read is held to the
-            # repository the delivery came for, as a kept read is (`_deploy_once`).
-            delivery, repository_url = carried
-            _guarded(
-                announce_deploy,
-                self.engine,
-                self.fg,
-                job[1],
-                job[2],
-                delivery,
-                None,
-                repository_url,
-            )
+            # `("deploy", project, id, repository_url)` carrying its delivery (`deploy_now`):
+            # the read is held to the repository the delivery came for, as a kept read is.
+            _guarded(announce_deploy, self.engine, self.fg, job[1], job[2], carried, None, job[3])
 
 
 def _kind(key: str | tuple[Any, ...]) -> str:

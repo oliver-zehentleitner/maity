@@ -1655,8 +1655,8 @@ the worker stops.
 
 A deployment's job that finds the queue full is kept in `Worker.kept` (`KeptDeploys`, at most
 `DEPLOYS_KEPT` = 16 per project and `DEPLOY_PROJECTS_KEPT` = 256 projects, oldest dropped first
-with a count-only log line), keyed by project and deployment id, holding its first delivery id,
-its originating repository URL and a generation; any repeat delivery for an already-kept id
+with a count-only log line), keyed by project, deployment id and originating repository URL,
+holding its first delivery id and a generation; any repeat delivery for an already-kept entry
 raises the generation even when the queue has room (`KeptDeploys.refresh`), so an in-flight
 kept read cannot clear the entry before a newer obligation is satisfied.
 Kept deployments are read in the merge round inside `merge_sweep` before each project's merge
@@ -1678,19 +1678,24 @@ refusal, share used, changed choice, hub stopping, or non-forge error) (card tsk
 2026-12-25).
 
 A deployment's read is held to the repository the project had when its delivery came, the
-queued job as much as a kept entry (third round of #2851, 2026-12-26). The job carries
-`(delivery, repository_url)` and `_do` passes it to `announce_deploy` as `expected_repository`.
+queued job as much as a kept entry (third round of #2851, 2026-12-26). The job is
+`("deploy", project, id, repository_url)` carrying its delivery, and `_do` passes the repository
+to `announce_deploy` as `expected_repository`.
 `None` is never a wildcard: a GitHub `deployment_status` delivery for a project without a
 repository is `ignored` (as GitLab's `same_repository` already does), `Worker.deploy_now` drops
 one, `KeptDeploys` takes a repository always, `merge_sweep` lets an entry go when the project now
 has another repository or none, and `announce_deploy` reads nothing for an expected `None`. Only
 `UNCHECKED`, a direct call that names no repository, skips the check. Two repositories can
-number their deployments alike, so a delivery from another repository than a waiting job's
-takes that job's place under `_pending_lock` (`_offer(..., supersedes=...)`). Joining it would
-leave only the obsolete payload, which the check then discards, so the valid delivery would be
-read by nothing (re-review of #2851). Putting the repository in the queue key was the other
-option; it was not taken, because the replaced job is obsolete anyway and one job per
-deployment id keeps the queue bound as it was. Reason: a deployment id
+number their deployments alike, so the repository is part of the key in the queue and in
+`KeptDeploys` alike: deliveries from the old and the new repository wait apart, and each is
+checked on its own. Rejected: one job per deployment id, the later delivery replacing the waiting
+one's payload when its repository differs (tried in the fourth round). The webhook callbacks can
+finish in either order, so a delivery that captured the old repository could arrive last and
+displace the valid one, which the check then discards, leaving nothing read (re-reviews of
+#2851). Rejected as well: picking by a configuration generation, which the hub does not keep
+for the repository URL. A project with a repository change can hold one extra job or entry for
+the same id at most per repository seen, within the existing bounds (`QUEUE_MAX`,
+`DEPLOYS_KEPT`). Reason: a deployment id
 names a deployment of one repository. Before, a redelivery that also entered the queue read the
 old id against a replacement repository after the kept copy was let go (Codex review), and an
 entry kept while the project had no repository matched whatever repository came next, so a
