@@ -51,7 +51,7 @@ def test_without_an_override_every_ceiling_is_its_default(admin: flow.Human) -> 
     storage = view["max_attachment_storage_per_project"]
     assert (storage["override"], storage["value"], storage["source"]) == (
         None,
-        1024**3,
+        200 * 1024**2,
         "default",
     )
     account = admin.get(f"/admin/users/{admin.id}/limits").json()

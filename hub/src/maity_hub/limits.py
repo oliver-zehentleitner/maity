@@ -2,9 +2,9 @@
 owned by a human, the live instances of all their profiles (`max_instances_per_human`, counted
 and checked in `owner_instances`), projects in one namespace (a human's or an organisation's),
 the aliases of one id (`max_aliases`, 1–8, never `unlimited`), the starred projects of one human
-(`max_starred_per_human`, 1–1000, never `unlimited`), the attachment storage of each project
-and of the whole instance, and the reads one credential may make per minute
-(`max_reads_per_minute`, 60–100000, read through `read_limits`' cache), each from the
+(`max_starred_per_human`, 1–1000, never `unlimited`), the attachment storage of each project,
+of one human in one project and of the whole instance, and the reads one credential may make
+per minute (`max_reads_per_minute`, 60–100000, read through `read_limits`' cache), each from the
 environment, else from the instance admin, else its
 default, by `instance_settings.effective`. A cap on an account is a whole number from 1 to
 10000, a project's storage a number of bytes from 1 MiB to 1 PiB, the instance's from 1 GiB
@@ -29,6 +29,7 @@ from maity_hub.errors import ApiError, invalid
 UNLIMITED = "unlimited"
 STORAGE = "max_attachment_storage"
 PROJECT_STORAGE = "max_attachment_storage_per_project"
+HUMAN_STORAGE = "max_attachment_storage_per_human"
 ALIASES = "max_aliases"
 STARRED = "max_starred_per_human"
 READS = "max_reads_per_minute"
@@ -46,7 +47,9 @@ DEFAULTS: dict[str, object] = {
     "max_projects_per_owner": 10,
     ALIASES: 3,
     STARRED: 100,
-    PROJECT_STORAGE: 1024**3,
+    # 200 MiB with the files view, where a member sees and frees what they store (§8.7.1).
+    PROJECT_STORAGE: 200 * 1024**2,
+    HUMAN_STORAGE: 50 * 1024**2,
     READS: READS_PER_MINUTE_DEFAULT,
     STORAGE: UNLIMITED,
 }
@@ -164,6 +167,26 @@ def project_storages(
             instance.append(of(conn, hub, PROJECT_STORAGE))
         found[project_id] = instance[0]
     return found
+
+
+def human_storage(conn: Connection, hub: Settings, human_id: str) -> tuple[int | None, str]:
+    """(cap, source) of `max_attachment_storage_per_human` for one human (§8.7.1, §16.5.1), as
+    `attachment_quota` names its source: `account_override`, else `instance` for the
+    instance's value from any source; None is no cap."""
+    return for_account(conn, HUMAN_STORAGE, human_id, of(conn, hub, HUMAN_STORAGE))
+
+
+def human_storage_shown(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, str]:
+    """(value, source) of `max_attachment_storage_per_human` for one human as the account's
+    limits show it (§16.5.1): the override with `account_override`, else the instance's value
+    with `default`, `env` or `admin`. The value is `unlimited` or bytes."""
+    from maity_hub import ceilings
+
+    row = ceilings.overrides(conn, human_id=human_id, name=HUMAN_STORAGE).get(HUMAN_STORAGE)
+    if row is not None:
+        return row.value, "account_override"
+    value, source = resolve(conn, hub)[HUMAN_STORAGE]
+    return value, source
 
 
 def _refusal(code: str, message: str) -> Callable[[int, int, str], ApiError]:
@@ -284,6 +307,8 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
         # No count beside it: the stars are private, nobody counts them (§5.1, §16.5).
         STARRED: _answer(values[STARRED]),
         PROJECT_STORAGE: _answer(values[PROJECT_STORAGE]),
+        # No count beside it: what one human holds is in the files view (§8.7.1, §16.5).
+        HUMAN_STORAGE: _answer(values[HUMAN_STORAGE]),
         READS: _answer(values[READS]),
         STORAGE: _answer(values[STORAGE]),
         "attachment_storage_used": attachments.used(conn),

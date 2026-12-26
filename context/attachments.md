@@ -232,6 +232,9 @@ and that override comes before the instance's value from any of these sources,
 a set variable included. "The variable wins" no longer holds for such a
 project; it holds for the instance's value, which every other project takes
 (entry 7d8669c6).
+Changed with the files view (card tsk-yn7n6w9snsmm, part A in the hub): the
+default is 200 MiB, the maintainer's answer of 2026-12-04 (entry 34f8dfab); the
+rest of this entry holds.
 
 **Reason:** the operator sets every other limit in the admin area, and this one
 was the only one that needed a restart and a deployment change. The name
@@ -250,7 +253,7 @@ smaller project quota refuses almost every upload.
 
 **Id:** 34f8dfab-caf1-4f84-acca-ab2906dba047
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the maintainer's decision of 2026-12-04 (request req-jqfmfwv78pzp, option 2), recorded on card tsk-yn7n6w9snsmm; his design notes of 2026-10-29 on the same card
 **Revisit when:** the contract draft (`docs/api.md` §8.7.1, §8.7.2) is adopted or changed, or plans (§2.7) set storage per account

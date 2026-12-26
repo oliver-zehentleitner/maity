@@ -210,6 +210,10 @@ class Settings:
     # MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT (§16.5, §8.7): bytes of attachments one project
     # may store, from 1 MiB to 1 PiB, or `unlimited`; None leaves it to the instance admin.
     max_attachment_storage_per_project: int | str | None = None
+    # MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN (§16.5, §8.7.1): bytes of attachments one human,
+    # their agents' uploads included, may store in one project, from 1 MiB to 1 PiB, or
+    # `unlimited`; None leaves it to the instance admin.
+    max_attachment_storage_per_human: int | str | None = None
     # MAITY_MAX_ALIASES (§16.5, §6.24): the aliases one human, organisation, agent profile or
     # project may hold, 1–8 and never `unlimited`; None leaves it to the instance admin.
     max_aliases: int | None = None
@@ -382,6 +386,9 @@ class Settings:
             max_attachment_storage=parse_limit(env, "MAITY_MAX_ATTACHMENT_STORAGE"),
             max_attachment_storage_per_project=parse_limit(
                 env, "MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT"
+            ),
+            max_attachment_storage_per_human=parse_limit(
+                env, "MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN"
             ),
             # No `unlimited` for these two: other bounds rest on 8 aliases (§6.25), and the
             # stars are at most 1000 (§16.5).
@@ -687,6 +694,7 @@ CAP_RANGES: dict[str, tuple[int, int]] = {
     "max_aliases": (1, 8),
     "max_starred_per_human": (1, 1000),
     "max_attachment_storage_per_project": (1024**2, 1024**5),
+    "max_attachment_storage_per_human": (1024**2, 1024**5),
     "max_reads_per_minute": (60, 100000),
     "max_attachment_storage": (1024**3, 1024**5),
 }

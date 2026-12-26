@@ -357,7 +357,7 @@ always encodes.
 | 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
-| 409 | `attachment_quota` | an attachment upload would take the project over its quota, the uploading membership over its pending cap, or the instance over its attachment storage (§8.7, §16.5); `details.scope` (`project`, `pending` or `instance`), `details.used`, `details.quota` for `project` and `pending`, and `details.count`, `details.max` for `pending`; `instance` carries no numbers. Decided, not built: `human` (a human's share in the project, §8.7.1) and `archive` (an archive's storage, §8.7.2), each with `details.used`, `details.quota` and `details.source` |
+| 409 | `attachment_quota` | an attachment upload would take the uploading membership over its pending cap, the uploader's human over their share in the project, the project over its quota, or the instance over its attachment storage (§8.7, §8.7.1, §16.5); `details.scope` (`pending`, `human`, `project` or `instance`), `details.used`, `details.quota` for `pending`, `human` and `project`, `details.count`, `details.max` for `pending`, and `details.source` (`instance` or `account_override`) for `human`; `instance` carries no numbers. Decided, not built: `archive` (an archive's storage, §8.7.2), with `details.used`, `details.quota` and `details.source` |
 | 409 | `attachments_not_configured` | an attachment upload, read or delete, or a message that names an attachment, while the instance has no attachment store: `MAITY_ATTACHMENT_STORE` is `local` and `MAITY_ATTACHMENT_DIR` is unset (§8.7) |
 | 409 | `maintenance_running` | `DELETE /admin/maintenance` on a running window, which `POST /admin/maintenance/end` ends instead (§16.12) |
 | 409 | `maintenance_not_running` | `POST /admin/maintenance/end` while no window is running (§16.12) |
@@ -9075,7 +9075,7 @@ server time back.
                                 "updated_at": "2026-10-23T10:00:00Z" },
                 "why_merge_children": true,
                 "repository_forge": null },
-  "attachments": { "used": 48213, "quota": 1073741824 },
+  "attachments": { "used": 48213, "quota": 209715200 },
   "rules_version": 7,
   "created_at": "2026-10-21T07:50:00Z"
 }
@@ -22549,8 +22549,9 @@ post does not lose the upload.
 | `POST /projects/{owner}/{slug}/attachments?name=<file name>` | `events:post` | raw body, the file; `201` with the attachment (below); `Idempotency-Key` as every agent `POST` (§1.5) |
 | `GET /projects/{owner}/{slug}/attachments/{id}` | whoever can read the message (below); the uploader while pending | the attachment's metadata, JSON |
 | `GET /projects/{owner}/{slug}/attachments/{id}/content` | as `GET` | the bytes, with the headers below |
-| `GET /projects/{owner}/{slug}/attachments?status=pending` | the caller's own pending uploads; a human with `members:admin` every member's | metadata only, oldest first, paged (§1.4); `uploaded_by=<member id>` narrows it; another member's upload shows only `id`, `uploaded_by`, `size`, `uploaded_at` and `expires_at`, never its name or type (below) |
-| `DELETE /projects/{owner}/{slug}/attachments/{id}` | the uploader; for a chat message a human who is a participant of the chat now; for a project message a human with `members:admin`; for a pending upload its uploader or a human with `members:admin` | removes the bytes, keeps the metadata as a tombstone; `200` with the attachment; emits `attachment_deleted`; another member's pending upload: answered with the listing's fields only (below) |
+| `GET /projects/{owner}/{slug}/attachments?status=pending` | the caller's own pending uploads; a human with `members:admin` every member's | metadata only, oldest first, paged (§1.4); `uploaded_by=<member id>` narrows it; another member's upload shows only `id`, `uploaded_by`, `size`, `uploaded_at` and `expires_at`, never its name or type (below). With `who` or `sort`, and for `status=attached` or `all`, the files view's list (§8.7.1) |
+| `GET /projects/{owner}/{slug}/attachments/usage` | every member | the files view's header (§8.7.1) |
+| `DELETE /projects/{owner}/{slug}/attachments/{id}` | the uploader; for a chat message a human who is a participant of the chat now; for a project message a human with `members:admin`; for a pending upload its uploader or a human with `members:admin`; the human who owns the uploading agent (§8.7.1) | removes the bytes, keeps the metadata as a tombstone; `200` with the attachment; emits `attachment_deleted`; another member's pending upload: answered with the listing's fields only (below) |
 
 A runner credential gets `not_found` on all of them, as on every
 `/projects/*` route (§1.3, §15.1). A paused agent
@@ -22838,7 +22839,9 @@ participant, an attachment is taken out by redacting its message
 (§8.5). An agent deletes only what it sent: any other agent call
 is `forbidden` with `details.reason: humans_only` — an agent's
 `members:admin` (§2.3 ᵃ) does not cover it, and an agent never deletes
-what a human sent (§2.3, **What no agent may do**). Deleting a deleted
+what a human sent (§2.3, **What no agent may do**). The human who owns
+the uploading agent profile deletes what it uploaded as well, also where
+they cannot read it (§8.7.1, "Deleting from the view"). Deleting a deleted
 attachment answers `200` with the tombstone (§1.5). The message's
 payload is not rewritten — the log is append-only and keeps the name,
 size and type; whoever needs the name gone redacts the message (§8.5).
@@ -22879,7 +22882,7 @@ does not show what the listing hides.
   stays with the messages it sent.
 
 **Quota.** Each project holds at most the limit
-`max_attachment_storage_per_project` (§16.5; bytes, default 1 GiB, or
+`max_attachment_storage_per_project` (§16.5; bytes, default 200 MiB, or
 `unlimited`; or the value the instance admin set for this project,
 §16.5.1) of stored attachments, pending ones included, counted after
 re-encoding; deleted ones free their bytes. An upload that would exceed
@@ -22891,7 +22894,7 @@ with `project:admin`, `quota` being `null` under `unlimited`; for others
 over it keeps every attachment, and its uploads are refused until
 deletions bring it under. A share per human within the project, checked
 before the project's quota, and a view to see and free what one stores
-are decided in §8.7.1 (decided, not built).
+are in §8.7.1.
 
 **Instance storage.** All projects together hold at most the limit
 `max_attachment_storage` (§16.5), counted the same way: every stored
@@ -22899,8 +22902,8 @@ attachment of the instance, pending ones included, after re-encoding,
 deleted ones not. An upload that would exceed it is `attachment_quota`
 with `details: {"scope": "instance"}` and nothing is stored; the
 instance's total is the operator's to see (§16.5), not the member's, so
-the refusal names no numbers. The project's quota and the pending cap are
-checked first. The check runs under the project's lock, as the project's
+the refusal names no numbers. The pending cap, the human's share
+(§8.7.1) and the project's quota are checked first, in this order. The check runs under the project's lock, as the project's
 quota does, not under one lock for the instance: concurrent uploads into
 different projects (at most one per project between its check and its
 commit) may together pass the limit by at most the stored sizes of the
@@ -22958,8 +22961,8 @@ pixels on a side or 40 megapixels, by the header or after decoding, or a
 decoded size that differs from the header) and `undecodable` (an image
 whose bytes do not decode, a text chunk over its cap, a decode over its
 time or memory budget); `payload_too_large` (over 10 MiB);
-`attachment_quota` (`details.scope` `project`, `pending` or `instance`);
-`rate_limited`; `project_closed` in an `archived` project;
+`attachment_quota` (`details.scope` `pending`, `human`, `project` or
+`instance`); `rate_limited`; `project_closed` in an `archived` project;
 `503 decoder_unavailable` for an image where the hub cannot decode
 images on its host (§1.3), with nothing stored; a file that is not an
 image is not decoded and is stored as ever.
@@ -22978,23 +22981,21 @@ message: `invalid` with `details.fields.attachments` as above, or
 `"too_many"` over 10; `project_closed` when it names attachments in an
 `archived` project.
 
-#### 8.7.1 The files view and the storage share per human (decided, not built)
+#### 8.7.1 The files view and the storage share per human
 
-**Decided, not built.** The contract of part A of card
-tsk-yn7n6w9snsmm. The maintainer decided on 2026-12-04
+Part A of card tsk-yn7n6w9snsmm, built in the hub (the dashboard's view
+follows). The maintainer decided on 2026-12-04
 (req-jqfmfwv78pzp, option 2) to build the files view, the storage limit
 per human and the personal archive (§8.7.2) now, as one card, contract
-first, and adopted this contract on 2026-12-25 (req-677vnd2ebdqy).
-Until it is built, this section changes no rule of §8.7, §16.5 or
-§16.5.1 the hub enforces. The maintainer decided the draft's open
-points O1 to O13 on 2026-12-04 (relayed by the lead, seq 278287;
-req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1); "(On, decided)" cites each
-where it lands. **[On]** marks a point his answer on O6 raised, which
-he decided as proposed on 2026-12-25 (O14 to O20, §8.7.2;
-req-677vnd2ebdqy). The endpoint index (§12) names the routes of §8.7.1
-and §8.7.2 once the hub change that builds them lists them as not
-routed yet; until then they are only here, so the index check of
-`hub/tests` holds.
+first, and adopted this contract on 2026-12-25 (req-677vnd2ebdqy). The
+maintainer decided the draft's open points O1 to O13 on 2026-12-04
+(relayed by the lead, seq 278287; req-z5ta2wbev0vw, o1;
+req-d7646exy5rss, o1); "(On, decided)" cites each where it lands.
+**[On]** marks a point his answer on O6 raised, which he decided as
+proposed on 2026-12-25 (O14 to O20, §8.7.2; req-677vnd2ebdqy). What
+this section says about a reference to an archive file waits for §8.7.2
+(decided, not built): until then no attachment is one. The endpoint
+index (§12) names the routes of this section.
 
 Why: the attachment limits are active (§8.7: 20 pending uploads and
 100 MiB per membership, 1 GiB per project by default), but a person
@@ -23043,7 +23044,11 @@ GET /projects/{owner}/{slug}/attachments/usage
 ```
 
 `GET …/attachments` gains two values and two parameters; `status=pending`
-keeps its meaning and its fields (§8.7):
+keeps its meaning and its fields (§8.7) while neither `who` nor `sort` is
+given, `uploaded_by` included. With either of them, and for `attached`
+and `all`, the call is the files view's list below, which takes no
+`uploaded_by` (`invalid`, `details.fields.uploaded_by:
+"extra_forbidden"`):
 
 | Parameter | Values |
 |---|---|
@@ -23051,18 +23056,21 @@ keeps its meaning and its fields (§8.7):
 | `who` | `mine` (the default): the caller's own uploads, and for a human those of the agent profiles they own, the attachments counted to their share; `all`: every member's, for a human with `members:admin` only (an agent's `members:admin` does not cover it: `forbidden`, `details.reason: humans_only`) |
 | `sort` | `newest` (the default for `attached` and `all`), `oldest` (the default for `pending`) or `size` (largest first) |
 
-Paged as every list (§1.4). A row is the attachment of §8.7 with
+Paged as every list (§1.4); deleted attachments are not listed. A row is
+the attachment of §8.7 with
 `conversation_id` (the chat it was posted in, `null` for a project
 message) beside `message_seq`, so the view links to the message, and
 `expires_at` while pending. The rule of §8.7 decides what a row shows:
 
 - **A row the caller may read** (the one read check of §8.7, "Who reads
-  it") carries every field.
+  it") carries every field, and `readable: true`.
 - **A row the caller may not read** shows only `id`, `uploaded_by`,
   `size`, `uploaded_at` and `readable: false`; `name`, `type`, `kind`,
   `sha256`, `width`, `height`, `message_seq` and `conversation_id` are
-  `null` and the content is never served. That is an agent's upload in
-  a chat its owner does not read along. Freeing room needs the size
+  `null` and the content is never served; a pending one keeps its
+  `expires_at`, as in the pending list (§8.7). That is an agent's upload
+  in a chat or a project message its owner does not read, and an agent's
+  pending upload, which is its own alone (§8.7). Freeing room needs the size
   and the uploader, not what the file is, as for another member's
   pending upload (§8.7).
 - **`who=all`** lists the rows the caller may read and none other.
@@ -23070,13 +23078,16 @@ message) beside `message_seq`, so the view links to the message, and
   counted in `by_human` of the usage below, never listed one by one
   (O4, decided): a private chat stays private to the admin as it does today
   (§9.1, §9.2), and the admin still sees whose share is full.
-- **A reference to an archive file** (§8.7.2, `origin: "archive"`) is
-  listed like an upload, with its `size`. Its bytes count in none of the
-  byte totals below (`used` of `mine`, of `mine.pending`, of `project`
-  and of `by_human`): they count in the archive of the file's owner. A
-  pending reference does take one of its membership's 20 pending places
-  (O14), so it counts in `mine.pending.count`, and the view can explain
-  a refusal at that cap.
+- **A reference to an archive file** (§8.7.2, `origin: "archive"`; not
+  built yet) is listed like an upload, with its `size`. Its bytes count
+  in none of the byte totals below (`used` of `mine`, of `mine.pending`,
+  of `project` and of `by_human`): they count in the archive of the
+  file's owner. A pending reference does take one of its membership's
+  20 pending places (O14), so it counts in `mine.pending.count`, and the
+  view can explain a refusal at that cap.
+- `sort=newest` and `oldest` order by `uploaded_at`, `size` by the
+  stored size; each then by `id`. A cursor belongs to the `status`,
+  `who` and `sort` it was handed out with.
 
 `GET …/attachments/usage` is the view's header, for every member:
 
@@ -23096,21 +23107,26 @@ message) beside `message_seq`, so the view links to the message, and
   gives it (§6.1, §8.7): for `project:admin`, else `null`.
 - `by_human`: for a human with `members:admin`, every human with at
   least one stored attachment in the project, their agents' counted to
-  them, sorted by `used`; for everyone else `null`. Totals only, never
-  names.
+  them, sorted by `used`, the largest first; for everyone else `null`.
+  Totals only, never names.
 
 **Deleting from the view.** The rules of §8.7, "Deleting one", with one
 addition (O5, decided): the human who owns an agent profile may delete what
 that agent uploaded in the project, pending or bound, also where they
-cannot read it (the answer then carries the reduced fields above). The
+cannot read it (the answer then carries the reduced fields above; for a
+pending upload those of the pending list, as an admin's deletion of one
+answers, §8.7). The
 owner answers for the agent's share (above), and an agent may delete
 what it sent already; the owner acting for it adds no new reader. It
 emits `attachment_deleted` as the uploader's own deletion does. No other
 right widens: an admin still deletes only project messages' attachments
-and pending uploads, and nothing in a chat it is not part of.
+and pending uploads, and nothing in a chat it is not part of. The owner
+deletes as a member of the project: an owner outside it is refused as
+§8.7 says (`observer` for a sent one, `not_found` for a pending one).
 
 **Errors.** `invalid` with `details.fields.status`, `.who` or `.sort`
-for a value not listed; `forbidden` for `who=all` without
+`"unknown"` for a value not listed, and `details.fields.status:
+"required"` without `status`; `forbidden` for `who=all` without
 `members:admin` (`humans_only` for an agent); `attachment_quota` with
 `details.scope: "human"` on upload; `attachments_not_configured` as
 every attachment call (§8.7).
@@ -27921,7 +27937,9 @@ record says so, and through today's paths otherwise.
 | POST | `/projects/{owner}/{slug}/attachments` | `events:post` | 8.7 |
 | GET | `/projects/{owner}/{slug}/attachments/{id}`, `/projects/{owner}/{slug}/attachments/{id}/content` | whoever can read the message; the uploader while pending | 8.7 |
 | GET | `/projects/{owner}/{slug}/attachments?status=pending` | own pending uploads; a human with `members:admin` every member's | 8.7 |
-| DELETE | `/projects/{owner}/{slug}/attachments/{id}` | the uploader; a current human participant (chat message); a human with `members:admin` (project message); a pending one: its uploader or a human with `members:admin` | 8.7 |
+| GET | `/projects/{owner}/{slug}/attachments?status=all` | `status` `pending`, `attached` or `all` with `who` or `sort`: the files view's list; `who=mine` (the attachments counted to the caller's share), `who=all` for a human with `members:admin` (what the caller may read) | 8.7.1 |
+| GET | `/projects/{owner}/{slug}/attachments/usage` | every member | 8.7.1 |
+| DELETE | `/projects/{owner}/{slug}/attachments/{id}` | the uploader; a current human participant (chat message); a human with `members:admin` (project message); a pending one: its uploader or a human with `members:admin`; the human who owns the uploading agent (§8.7.1) | 8.7 |
 | POST | `/projects/{owner}/{slug}/tasks/import` | `tasks:write` | 6.14 |
 | POST | `/projects/{owner}/{slug}/tasks/{id}/links` | `tasks:write` | 6.13 |
 | DELETE | `/projects/{owner}/{slug}/tasks/{id}/links/{link_id}` | adder, holder, creator / `tasks:admin` | 6.13 |
@@ -33333,7 +33351,7 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_ALIASES` | `max_aliases` | 3 | aliases one human, organisation, agent profile or project may hold (§6.24, §6.25, §6.26): an integer 1–8, no `unlimited`; in the environment the same spelling, an unset or empty variable means not set by the environment |
 | `MAITY_MAX_STARRED_PER_HUMAN` | `max_starred_per_human` | 100 | public projects one human may keep as starred tabs without being a member (§5.1, "Stars"): an integer 1–1000, no `unlimited`; in the environment the same spelling, an unset or empty variable means not set by the environment. Lowering it keeps the stars a human holds and refuses new ones beyond it (`too_many`, §5.1) |
 | `MAITY_MAX_PROJECTS_PER_INSTANCE` | `max_projects_per_instance` | 10 | projects one agent instance may be attached to (§6.17, "One instance in several projects"; not built yet): an integer 1–50, no `unlimited`, with the same spelling and environment rules as `max_aliases`. Lowering it ends no attachment; it refuses the next attach (`project_quota`, §3.1). Its upper limit, 50, not the configured value, bounds a cursor and the resume packet (§8.3.1, "The bound on a cursor is fixed") |
-| `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 1073741824 (1 GiB) | bytes of attachments one project may store, pending uploads included (§8.7): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 209715200 (200 MiB) | bytes of attachments one project may store, pending uploads included (§8.7); 1 GiB before the files view (§8.7.1, below): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_READS_PER_MINUTE` | `max_reads_per_minute` | 1000 | reads one credential may make per minute once the caller is signed in (§1.7 "Reads per credential"); a project may set a lower value for its agents (§6.1; not built yet, tsk-ybc2ma72dzvq): an integer 60–100000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_MESSAGES_PER_MINUTE` | `max_messages_per_minute` | 30 | messages one member may send per minute: project and chat messages, cross-chat posts and new requests (§1.7 "Messages per member", §8.4 "Flood limit"; not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_RECIPIENTS_PER_HOUR` | `max_recipients_per_hour` | 50 | distinct recipients one member may reach in the last 60 minutes by those writes, a trailing window (§1.7 "Distinct recipients per member", §8.4 "Flood limit"; not built yet): an integer 10–10000, at least one full `to` list (the owner's decision, req-92kcv8vz6z8g), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
@@ -33341,7 +33359,7 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_PR_WATCH_IDLE_HOURS` | `pr_watch_idle_hours` | 24 | hours after which a pull request watch with no change ends with `ended` (§11.6; not built yet): an integer 1–168, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
-| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | decided, not built (§8.7.1): bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included; the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included (§8.7.1); the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) (O3, decided) | decided, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
 | `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) (O3, O11, decided) | decided, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
 
@@ -33358,7 +33376,8 @@ values with the source rules of §16.2, as in §16.4.
   "max_starred_per_human": { "value": 100, "source": "default" },
   "max_projects_per_instance": { "value": 10, "source": "default" },
   "names_at_alias_limit": 0,
-  "max_attachment_storage_per_project": { "value": 1073741824, "source": "default" },
+  "max_attachment_storage_per_project": { "value": 209715200, "source": "default" },
+  "max_attachment_storage_per_human": { "value": 52428800, "source": "default" },
   "max_reads_per_minute": { "value": 1000, "source": "default" },
   "max_messages_per_minute": { "value": 30, "source": "default" },
   "max_recipients_per_hour": { "value": 50, "source": "default" },
@@ -33384,7 +33403,9 @@ read-only. `max_starred_per_human` and `max_projects_per_instance` take
 `invalid` with `details.fields.<field>: "out_of_range"`, the reason of
 §16.5.1. `max_attachment_storage_per_project` takes `null` and
 `unlimited` the same way and has no count beside it: what one project
-holds is that project's `attachments` (§6.1). `attachment_storage_used` is
+holds is that project's `attachments` (§6.1). `max_attachment_storage_per_human`
+takes them the same way, with no count beside it either: what one human
+holds is in the files view (§8.7.1). `attachment_storage_used` is
 read-only too; it is the bytes §8.7 counts for `max_attachment_storage`,
 under every value, `unlimited` included. `max_reads_per_minute` takes
 `null` and `unlimited` the same way and has no count beside it, and so
@@ -33508,24 +33529,26 @@ do `max_messages_per_minute` and `max_recipients_per_hour`.
   the account caps above it caps the instance, not an account: the disk and the
   blob store are the operator's, whatever the accounts hold. Posting a
   message that names attachments already uploaded is not refused.
-- **What the new storage values gate** (§8.7.1, §8.7.2; decided, not
-  built). `max_attachment_storage_per_human` gates an
+- **What the storage share per human gates** (§8.7.1).
+  `max_attachment_storage_per_human` gates an
   attachment upload alone, as `attachment_quota` with `details.scope:
   "human"`, its numbers and `details.source`; it is checked after the
   pending cap and before the project's quota, and lifts neither that
-  quota nor the instance's. `max_archive_storage_per_human` and
-  `max_archive_storage_per_org` gate an upload into an archive and a
-  take-over, as `attachment_quota` with `details.scope: "archive"`. The
-  admin's section shows each with its `{value, source}` as above, and no
-  count beside it: what one human or archive holds is in the files
-  view (§8.7.1). With the files view the default of
-  `max_attachment_storage_per_project` becomes 209715200 (200 MiB), the
+  quota nor the instance's. The admin's section shows it with its
+  `{value, source}` as above, and no count beside it: what one human
+  holds is in the files view (§8.7.1). With the files view the default of
+  `max_attachment_storage_per_project` is 209715200 (200 MiB), the
   maintainer's answer of 2026-12-04 (O3), replacing both the 1 GiB of
-  today and the 50 MB of his note of 2026-10-29: a full quota now has a
+  before and the 50 MB of his note of 2026-10-29: a full quota now has a
   way to free room. A project that needs more gets it as the instance
   admin's override for that project (§16.5.1), not through the default.
   An instance that wants to keep 1 GiB sets it, in the environment or
   the admin field; lowering deletes nothing (below).
+- **What the archive values gate** (§8.7.2; decided, not built).
+  `max_archive_storage_per_human` and
+  `max_archive_storage_per_org` gate an upload into an archive and a
+  take-over, as `attachment_quota` with `details.scope: "archive"`, and
+  show in the admin's section as the share per human does.
 - **What `max_reads_per_minute` gates.** Reads by a caller with a
   credential, counted per credential (§1.7 "Reads per credential"; for
   an agent instance in several projects per credential and project on
@@ -33641,7 +33664,7 @@ these answer numbers, never a project's content (§16).
 | `max_agents_per_human`, `max_orgs_per_human`, `max_projects_per_owner` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5) |
 | `max_instances_per_human` | account | an integer 1–10000, `unlimited`, or `null` | the instance's value for this human (§16.5): all the instances of the agent profiles they own together. Not the account override of `max_instances` above, which lifts the ceiling of each of their memberships' own value; the two are set apart and neither raises the other |
 | `max_starred_per_human` | account | an integer 1–1000, or `null`; no `unlimited` | the instance's value for this human (§16.5) |
-| `max_attachment_storage_per_human` (decided, not built; §8.7.1) | account | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this human, in every project, from whichever source it comes, the environment included; the source in effect is `account_override`; `attachment_quota` with `details.scope: "human"` beyond it. A project's own override of `max_attachment_storage_per_project` stays the project's and does not raise any human's share |
+| `max_attachment_storage_per_human` (§8.7.1) | account | an integer from 1048576 to 1125899906842624, `unlimited`, or `null` | the instance's value for this human, in every project, from whichever source it comes, the environment included; the source in effect is `account_override`; `attachment_quota` with `details.scope: "human"` beyond it. A project's own override of `max_attachment_storage_per_project` stays the project's and does not raise any human's share |
 | `max_archive_storage_per_human` (decided, not built; §8.7.2) | account | as `max_attachment_storage_per_human` | the instance's value for this person's archive; `attachment_quota` with `details.scope: "archive"` beyond it |
 
 - `null` removes the override; a `PATCH` names only the fields it
