@@ -307,14 +307,17 @@ window.Maity = window.Maity || {};
     }
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
-    // owner creates such a placement, so its creator is the owner (§15.5 `created_by`).
+    // owner creates such a placement, so its creator is the owner (§15.5 `created_by`). One that
+    // creates its profile (`agent.id` null) has its creator for the owner, as the hub's
+    // profile_owner counts it for the stop, the DELETE and `foreign` (§15.5, §15.6).
     // Not M.trust.ownAgent (tsk-kgph82yystd8): a removed agent's placement stays one's own here,
     // with its actions, and the `created_by` fallback is this list's alone.
     const owns = (at, p) => {
       const id = p.agent && p.agent.id;
-      const m = id && at.memberById ? at.memberById[id] : null;
+      if (!id) return p.created_by === at.me.id;
+      const m = at.memberById ? at.memberById[id] : null;
       if (m) return m.owner_id === at.me.id;
-      return !!id && !p.proposed_by && p.created_by === at.me.id;
+      return !p.proposed_by && p.created_by === at.me.id;
     };
     // `logs_hint` reaches the runner's owner only (§15.5): the hub's own word on it.
     const ownsRunner = (p) => ctx.me.kind === "human" && (mine.has(p.runner.id) || !!p.logs_hint);
