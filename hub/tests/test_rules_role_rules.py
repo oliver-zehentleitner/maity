@@ -1,5 +1,6 @@
-"""Role rules: rule lines a project sets per role (docs/api.md §6.1 "Role rules", §6.9;
-tsk-ebvf65axtwes)."""
+"""Role rules: the hub's built-in quality items and the rule lines a project sets per role
+(docs/api.md §6.1 "Role rules", §6.9 "The built-in quality items"; tsk-ebvf65axtwes,
+tsk-5hwqyew1ghf6)."""
 
 from __future__ import annotations
 
@@ -20,7 +21,39 @@ SET = {
     "reviewer": {"subagent_per_card": True, "checklist": ["a test fails without it", "changelog"]},
     "tester": {"checklist": ["run the e2e suite against the head"]},
 }
-HEADING = "## Set by the project for your role"
+HEADING = "## Rules for your role"
+OPENING = {
+    "coder": "In every change, make sure:",
+    "reviewer": "In every review, check:",
+    "tester": "In every test, check:",
+}
+# The contract's table (§6.9 "The built-in quality items"), in its order: key, roles, text.
+CONTRACT_ITEMS = [
+    ("no_duplication", ("coder", "reviewer"),
+     "no logic is duplicated: existing helpers are searched for and reused, and equal logic "
+     "is merged"),
+    ("card_scope", ("coder", "reviewer"),
+     "the change does only what the card asks: no speculative extension, no dead leftovers"),
+    ("fix_has_test", ("coder", "reviewer", "tester"),
+     "pure logic is testable, and every fix has a test that fails without it"),
+    ("module_style", ("coder", "reviewer"),
+     "names and structure follow what the module already does"),
+    ("bounded_load", ("coder", "reviewer", "tester"),
+     "no load grows with history or with open tabs"),
+    ("decision_context", ("coder", "reviewer"),
+     "each decision has its `context/` entry in the same pull request"),
+    ("catalog_texts", ("coder", "reviewer", "tester"),
+     "user-facing texts are in the catalog, none hard-coded"),
+]  # fmt: skip
+
+
+def _items(role: str, off: tuple[str, ...] = ()) -> str:
+    """The built-in item lines `role` reads, each under its opening, without the keys `off`."""
+    return "".join(
+        f"- {OPENING[role]} {text}\n"
+        for key, roles, text in CONTRACT_ITEMS
+        if role in roles and key not in off
+    )
 
 
 def _project(**overrides: object) -> SimpleNamespace:
@@ -40,18 +73,97 @@ def _section(text: str) -> str:
 
 
 def test_each_role_reads_its_own_lines_after_the_naming_line() -> None:
+    """In the contract's order (§6.9): the subagent line, the reviewer's narrowing, the
+    built-in items, then the project's checklist, items and checklist under one opening."""
     coder = rules.generate(_project(), "member", "coder", "x")
     assert coder.index("## Naming members") < coder.index(HEADING)
     assert coder.index(HEADING) < coder.index("## From the owner")
-    assert _section(coder) == f"{HEADING}\n\n{rules.SUBAGENT}\n\n"
+    assert _section(coder) == f"{HEADING}\n\n{rules.SUBAGENT}\n\n{_items('coder')}\n"
     reviewer = _section(rules.generate(_project(), "member", "reviewer", "x"))
     assert reviewer == (
-        f"{HEADING}\n\n{rules.SUBAGENT}\n\n{rules.SUBAGENT_REVIEW}\n\n"
+        f"{HEADING}\n\n{rules.SUBAGENT}\n\n{rules.SUBAGENT_REVIEW}\n\n{_items('reviewer')}"
         "- In every review, check: a test fails without it\n"
         "- In every review, check: changelog\n\n"
     )
     tester = _section(rules.generate(_project(), "member", "tester", "x"))
-    assert tester == f"{HEADING}\n\n- In every test, check: run the e2e suite against the head\n\n"
+    assert tester == (
+        f"{HEADING}\n\n{_items('tester')}"
+        "- In every test, check: run the e2e suite against the head\n\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [None, {}, {"role_rules": {}}, {"role_rules": {"coder": {}}},
+     {"role_rules": {"coder": {"subagent_per_card": False, "builtin_off": [], "checklist": []},
+                     "tester": {"checklist": []}}}],
+)  # fmt: skip
+def test_every_item_is_on_by_default(stored: Any) -> None:
+    """§6.1: an absent `role_rules`, or a value that sets nothing, reads as every built-in item
+    on for each role and nothing added."""
+    project = _project(settings=stored)
+    for role, count in (("coder", 7), ("reviewer", 7), ("tester", 3)):
+        section = _section(rules.generate(project, "member", role, "x"))
+        assert section == f"{HEADING}\n\n{_items(role)}\n"
+        assert section.count(f"- {OPENING[role]} ") == count
+
+
+def test_the_items_are_the_contracts() -> None:
+    """Keys, roles, texts and order as §6.9's table has them; the keys are stable."""
+    assert [
+        (key, tuple(roles), text) for key, (roles, text) in rules.BUILTIN_ITEMS.items()
+    ] == CONTRACT_ITEMS
+    assert _items("coder").startswith(
+        "- In every change, make sure: no logic is duplicated: existing helpers"
+    )
+
+
+def test_builtin_off_switches_off_exactly_the_keys_it_names() -> None:
+    off = ("decision_context", "no_duplication")
+    project = _project(settings={"role_rules": {
+        "coder": {"builtin_off": list(off)},
+        "tester": {"builtin_off": ["bounded_load"], "checklist": ["e2e"]},
+    }})  # fmt: skip
+    coder = _section(rules.generate(project, "member", "coder", "x"))
+    assert coder == f"{HEADING}\n\n{_items('coder', off)}\n"
+    assert "no logic is duplicated" not in coder and "`context/` entry" not in coder
+    tester = _section(rules.generate(project, "member", "tester", "x"))
+    assert (
+        tester
+        == f"{HEADING}\n\n{_items('tester', ('bounded_load',))}- In every test, check: e2e\n\n"
+    )
+    # A role the value does not name reads every item.
+    reviewer = _section(rules.generate(project, "member", "reviewer", "x"))
+    assert reviewer == f"{HEADING}\n\n{_items('reviewer')}\n"
+
+
+def test_every_item_switched_off_and_nothing_added_leaves_no_section() -> None:
+    every = [key for key, roles, _ in CONTRACT_ITEMS if "tester" in roles]
+    project = _project(settings={"role_rules": {"tester": {"builtin_off": every}}})
+    assert HEADING not in rules.generate(project, "member", "tester", "x")
+    assert HEADING in rules.generate(project, "member", "coder", "x")
+
+
+def test_an_item_the_hub_adds_later_is_on_where_every_earlier_one_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§6.9: a later item reads as on in every project, also one that switched every earlier
+    item off; there is no switch that covers items yet to come."""
+    every = [key for key, roles, _ in CONTRACT_ITEMS if "coder" in roles]
+    project = _project(settings={"role_rules": {"coder": {"builtin_off": every}}})
+    monkeypatch.setattr(
+        rules, "BUILTIN_ITEMS", {**rules.BUILTIN_ITEMS, "later": (("coder",), "a later item")}
+    )
+    assert _section(rules.generate(project, "member", "coder", "x")) == (
+        f"{HEADING}\n\n- In every change, make sure: a later item\n\n"
+    )
+
+
+def test_a_coder_checklist_follows_the_items() -> None:
+    project = _project(settings={"role_rules": {"coder": {"checklist": ["no new dependency"]}}})
+    assert _section(rules.generate(project, "member", "coder", "x")) == (
+        f"{HEADING}\n\n{_items('coder')}- In every change, make sure: no new dependency\n\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -78,17 +190,6 @@ def test_a_role_that_is_none_of_the_three_gets_no_lines(role: str) -> None:
     assert HEADING not in rules.generate(_project(), "member", role, "x")
 
 
-@pytest.mark.parametrize(
-    "stored",
-    [None, {}, {"role_rules": {}}, {"role_rules": {"coder": {}}},
-     {"role_rules": {"coder": {"subagent_per_card": False}, "tester": {"checklist": []}}}],
-)  # fmt: skip
-def test_nothing_set_adds_no_section(stored: Any) -> None:
-    project = _project(settings=stored)
-    for role in ("coder", "tester"):
-        assert HEADING not in rules.generate(project, "member", role, "x")
-
-
 def test_the_lines_say_what_the_contract_says() -> None:
     for kept in (
         "a subagent with a fresh context, one subagent per card",
@@ -100,10 +201,7 @@ def test_the_lines_say_what_the_contract_says() -> None:
     ):
         assert kept in rules.SUBAGENT
     assert "never in your own" in rules.SUBAGENT_REVIEW
-    assert rules.CHECKLIST == {
-        "reviewer": "In every review, check:",
-        "tester": "In every test, check:",
-    }
+    assert rules.CHECKLIST == OPENING
 
 
 @pytest.fixture
@@ -131,6 +229,8 @@ def test_set_read_and_served_to_the_role(
     reviewer = flow.agent(make_client, owner, role="reviewer")
     coder = flow.agent(make_client, owner, role="coder")
     assert "role_rules" not in owner.get(BASE).json()["settings"]
+    assert _items("coder") in coder.get(f"{BASE}/rules").text  # on without role_rules
+    assert _items("coder") in coder.resume().json()["rules"]["markdown"]
     before = _version(migrated)
     response = owner.patch(BASE, {"settings": {"role_rules": SET}})
     assert response.status_code == 200, response.text
@@ -184,9 +284,10 @@ def test_the_same_value_again_changes_nothing_and_null_removes(
 def test_a_value_without_effect_is_kept_but_moves_no_rules_version(
     owner: flow.Human, migrated: Engine
 ) -> None:
-    """`false` and `[]` read as every rule off, as an absent key does: stored as given (the hub
-    never filters silently), announced as a settings change, but the rules text is the same,
-    so `rules_version` stays (c47w at #1279: {} → false → [] went 1 → 4)."""
+    """`false` and `[]` read like an absent key, every built-in item on and nothing added:
+    stored as given (the hub never filters silently), announced as a settings change, but the
+    rules text is the same, so `rules_version` stays (c47w at #1279: {} → false → [] went
+    1 → 4)."""
     before = _version(migrated)
     count = len(_events(migrated, "rules_changed"))
     announced = len(_events(migrated, "project_updated"))
@@ -216,6 +317,58 @@ def test_a_value_without_effect_is_kept_but_moves_no_rules_version(
     ]
     assert owner.patch(BASE, {"settings": {"role_rules": SET}}).status_code == 200
     assert _version(migrated) == before + 1  # a value with effect still moves it
+
+
+def test_switching_items_off_and_on_again_bumps_and_is_announced_as_stored(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.1: `builtin_off` is named in `project_updated` as stored; switching an item off
+    changes the role's lines and bumps once with the reason `settings.role_rules`, and emptying
+    the list brings the items back, which is a change as well."""
+    coder = flow.agent(make_client, owner, role="coder")
+    before = _version(migrated)
+    value = {"coder": {"builtin_off": ["decision_context", "no_duplication"]}}
+    response = owner.patch(BASE, {"settings": {"role_rules": value}})
+    assert response.status_code == 200, response.text
+    assert response.json()["settings"]["role_rules"] == value
+    assert _version(migrated) == before + 1
+    assert _events(migrated, "project_updated")[-1].payload == {
+        "fields": {"settings.role_rules": value}
+    }
+    assert _events(migrated, "rules_changed")[-1].payload == {
+        "version": before + 1,
+        "reason": "settings.role_rules",
+    }
+    text = coder.get(f"{BASE}/rules").text
+    assert _items("coder", ("decision_context", "no_duplication")) in text
+    assert "no logic is duplicated" not in text
+    emptied: dict[str, Any] = {"coder": {"builtin_off": []}}
+    assert owner.patch(BASE, {"settings": {"role_rules": emptied}}).status_code == 200
+    assert _version(migrated) == before + 2
+    assert _items("coder") in coder.get(f"{BASE}/rules").text
+
+
+def test_a_builtin_off_that_reads_the_same_moves_no_rules_version(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """§6.1: the hub compares each role's lines as they read before and after the PATCH, so a
+    list in another order, beside values without effect, changes no line and bumps nothing;
+    it is still stored and announced."""
+    first = {"coder": {"builtin_off": ["card_scope", "bounded_load"]}}
+    assert owner.patch(BASE, {"settings": {"role_rules": first}}).status_code == 200
+    before = _version(migrated)
+    count = len(_events(migrated, "rules_changed"))
+    announced = len(_events(migrated, "project_updated"))
+    reordered = {
+        "coder": {"builtin_off": ["bounded_load", "card_scope"], "subagent_per_card": False},
+        "tester": {"builtin_off": []},
+    }
+    response = owner.patch(BASE, {"settings": {"role_rules": reordered}})
+    assert response.status_code == 200, response.text
+    assert response.json()["settings"]["role_rules"] == reordered
+    assert _version(migrated) == before
+    assert len(_events(migrated, "rules_changed")) == count
+    assert len(_events(migrated, "project_updated")) == announced + 1
 
 
 def test_one_patch_with_other_rules_inputs_bumps_once_with_its_own_reason(
@@ -336,7 +489,13 @@ def test_an_item_with_a_character_the_plain_text_rule_refuses_is_multiline(
     [
         ("designer", {"subagent_per_card": True}, "", "unknown_role"),
         ("purple-team", {}, "", "unknown_role"),
-        ("coder", {"checklist": ["x"]}, ".checklist", "not_allowed"),
+        ("coder", {"builtin_off": ["made_up"]}, ".builtin_off", "unknown_item"),
+        ("tester", {"builtin_off": ["no_duplication"]}, ".builtin_off", "unknown_item"),
+        ("coder", {"builtin_off": ["Card_Scope"]}, ".builtin_off", "unknown_item"),
+        ("coder", {"builtin_off": [" card_scope"]}, ".builtin_off", "unknown_item"),
+        ("coder", {"builtin_off": ["card_scope", "card_scope"]}, ".builtin_off", "duplicate"),
+        ("coder", {"builtin_off": ["x", "x"]}, ".builtin_off", "unknown_item"),
+        ("coder", {"builtin_off": "card_scope"}, ".builtin_off", "list_type"),
         ("tester", {"checklist": ["x", "   "]}, ".checklist", "empty_item"),
         ("tester", {"checklist": ["a\nb"]}, ".checklist", "multiline"),
         ("tester", {"checklist": ["a\tb"]}, ".checklist", "multiline"),
@@ -367,7 +526,26 @@ def test_the_hub_refuses_what_it_would_otherwise_drop(
     assert _version(migrated) == before
 
 
-@pytest.mark.parametrize("given", [{"role_rules": SET}, {"role_rules": None}])
+def test_a_coder_checklist_is_stored_and_served(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """§6.1: `checklist` is allowed for `coder` too; its items follow the built-in items."""
+    coder = flow.agent(make_client, owner, role="coder")
+    value = {"coder": {"checklist": ["  no new dependency  "]}}
+    response = owner.patch(BASE, {"settings": {"role_rules": value}})
+    assert response.status_code == 200, response.text
+    assert response.json()["settings"]["role_rules"] == {
+        "coder": {"checklist": ["no new dependency"]}
+    }
+    text = coder.get(f"{BASE}/rules").text
+    assert f"{_items('coder')}- In every change, make sure: no new dependency\n" in text
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"role_rules": SET}, {"role_rules": None}, {"role_rules": {"coder": {"builtin_off": []}}},
+     {"role_rules": {"reviewer": {"builtin_off": ["card_scope"]}}}],
+)  # fmt: skip
 def test_an_agent_never_writes_the_rules_it_works_under(
     owner: flow.Human, make_client: ClientFactory, given: dict[str, Any]
 ) -> None:
@@ -387,7 +565,8 @@ def test_a_member_human_may_not_write_them_either(
     with migrated.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
     factory.membership(migrated, project_id, "member", human_id=member.id)
-    response = member.patch(BASE, {"settings": {"role_rules": SET}})
-    assert response.status_code == 403, response.text
-    assert response.json()["error"]["details"]["scope"] == "project:admin"
+    for value in (SET, {"coder": {"builtin_off": ["card_scope"]}}):
+        response = member.patch(BASE, {"settings": {"role_rules": value}})
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["details"]["scope"] == "project:admin"
     assert "role_rules" not in owner.get(BASE).json()["settings"]
