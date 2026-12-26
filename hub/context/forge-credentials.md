@@ -94,6 +94,40 @@ later.
 - A removal that keeps the denial (a removed blocking entry still
   blocks): a hidden state the owner cannot see or clear.
 
+## A deleted credential leaves no row, and a delete of an id that is not the caller's answers 204
+
+**Id:** f1c50b8e-a58d-4821-b7c8-036a2f8ba5a9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the store's build, tsk-jba3579ve828 P1a part 1 (hub/src/maity_hub/forge_credentials.py `remove`, routes/forge_credentials.py `delete_credential`), 2026-12-25; contract `docs/api.md` §11.8
+**Revisit when:** something has to name a deleted credential later (an audit that shows its name after the deletion, a restore)
+
+The contract gives the delete `204`, and `204` again for a credential
+already deleted (§11.8, "Endpoints"), and speaks of "live" credentials;
+it does not say what stays of a deleted one.
+`DELETE /me/forge/credentials/{id}` deletes the row with its sealed
+token; nothing of it stays. So "already deleted" cannot be told from
+"never the caller's": every id that is not one of the caller's
+credentials answers `204` too, after the step-up, and deletes nothing.
+A credential is "live" while its row exists. The record of the deletion
+keeps the credential's id and name for the owner.
+
+**Reason:** a row kept after the deletion would keep a token or a
+tombstone column every read must skip, and the store would hold
+something of a credential its owner deleted. Answering `204` for any id
+not the caller's tells nobody whether another human's id exists, as
+`not_found` on the reads does.
+
+**Rejected alternatives:**
+- A tombstone (`deleted_at`, the token cleared): tells an already
+  deleted credential apart from an unknown id, but keeps the name and
+  login of a credential the owner wanted gone, and every read, count
+  and uniqueness check must leave it out.
+- `404` for an id that was never the caller's: needs the tombstone to
+  tell it from one already deleted, and against another human's id it
+  answers the same as for an unknown one anyway.
+
 ## The hub accepts whatever token type the forge accepts; it reports the type and warns, the owner decides
 
 **Id:** 313f9856-e4f2-41d4-8f5b-62d18d2e3a62

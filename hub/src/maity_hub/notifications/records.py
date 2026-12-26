@@ -50,7 +50,16 @@ SECURITY = (
 # was added, and a link on a forge organisation whose linking human the forge no longer
 # reports as an owner of it (§11.4, written when the link becomes `not_admin`).
 FORGE_ADDED = ("linked", "token_set")
-FORGE_SECURITY = (*FORGE_ADDED, "not_admin")
+# The changes of a forge write credential (`source: write_credential`, §11.8) that are a
+# `security` item, each with its title's word: every change a write with the step-up makes,
+# as each can change which credential an agent acts with. `token_rejected` is none.
+WRITE_CREDENTIAL_TITLES = {
+    "credential_created": "forge_credential_created",
+    "token_replaced": "forge_credential_replaced",
+    "repositories_changed": "forge_credential_repositories",
+    "credential_deleted": "forge_credential_deleted",
+}
+FORGE_SECURITY = (*FORGE_ADDED, "not_admin", *WRITE_CREDENTIAL_TITLES)
 # Records that are `inbox` items, open until their matter is closed (§18.1).
 INBOX = ("registration_pending", "mail_disabled", "agents_not_listening")
 # Records that are `inbox` items read by a read mark, as any notice (§18.1).

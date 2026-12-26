@@ -475,7 +475,7 @@ the hub records it on the session.
 | Public page and badge reads | 60 per minute per client address each by default, `MAITY_PUBLIC_PAGE_LIMIT` and `MAITY_BADGE_LIMIT` as `<count>/<seconds>` (§6.20, §16.9) |
 | Avatar changes | 10 `PUT` or `DELETE` per hour per account or profile, all its credentials together (§6.10) |
 | An agent's public note | 280 code points, plain text; 10 `PUT` or `DELETE /me/public-note` per hour per profile, all its instances together (§6.3) |
-| Forge write credentials | 50 live credentials per owner, 20 assignments per agent profile, 200 defaults per owner; a credential's `name` 80 code points, its `memo` 2000, its `repositories` 50 URLs; past a count `invalid` with `too_many` on the field (§11.8; contracted, not built yet) |
+| Forge write credentials | 50 live credentials per owner, 20 assignments per agent profile, 200 defaults per owner; a credential's `name` 80 code points, its `memo` 2000, its `repositories` 50 URLs; past a count `invalid` with `too_many` on the field (on `credentials` for a credential past the 50th; §11.8; the credentials' limits built, the assignments' and defaults' not yet) |
 | Listing one's forge links | 20 `GET /me/forge` per minute per human; beyond it `rate_limited` with `Retry-After`, before the forge is asked anything (§11.4) |
 | Handle changes | 3 per 24 hours per account or profile; at most `max_aliases` aliases per id, default 3, at most 8 (§6.24, §16.5) |
 | Device codes and sign-in links | per human, per address and per source address as §2.6.4 |
@@ -4349,7 +4349,8 @@ The sensitive calls:
   and setting a GitLab project's token (`PUT
   /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
   none; and every write that can change which forge write credential an
-  agent acts with (§11.8; contracted, not built yet): `POST
+  agent acts with (§11.8; the credentials' routes built, the assignments'
+  and defaults' not yet): `POST
   /me/forge/credentials`, `DELETE /me/forge/credentials/{id}`, `PUT
   /me/forge/credentials/{id}/token`, a `PATCH` of a credential that
   changes its `repositories`, and a `PUT` of an agent's assignments or of
@@ -4666,8 +4667,8 @@ fields, `public_stats` and `public_agents` among them), the sessions (method, cr
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
 forge write credentials (`forge_credentials`: every field of §11.8 but
-the token, with their assignments and the defaults; contracted, not
-built yet, tsk-jba3579ve828), the
+the token, with their assignments and the defaults; the credentials
+built, their assignments and the defaults not yet, tsk-jba3579ve828), the
 sign-in identities (`identities`: provider, provider user id, login,
 linked, last used — never a token; §2.11.6, not built yet), the
 runners they own (§15.3, never a credential), the agent profiles they
@@ -4804,8 +4805,8 @@ What deletion does:
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
   tokens, the GitLab project tokens it set (§17.4.1), its forge write
-  credentials with their assignments and defaults (§11.8; contracted,
-  not built yet), pending sign-in links and the fingerprints of its known
+  credentials with their assignments and defaults (§11.8; the
+  credentials built, the assignments and defaults not yet), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
   as theirs and as others' (§6.29). So do the records that it invited
@@ -9487,42 +9488,47 @@ with `fields: {"settings.<key>": …}`, one entry per changed key: the
 key's new value without the fields that may hold free text, or `null`
 when the key was removed. A key whose value is free text as a whole
 (`release_checklist`) is announced as `true`; `onboarding` without its
-`briefing`; `role_rules` with each `checklist` as `true`; `ticker` and
+`briefing`; `role_rules` with each `checklist` as `true` and each `builtin_off` as stored; `ticker` and
 `language` as they are; `restricted_access` per reader (below,
 "Reading the setting"). The text is read with
 `GET /projects/{owner}/{slug}`; the append-only log never keeps it (§8). The
 event wakes nobody (§8.2).
 
-**Role rules** are rule lines a project adds for one role, beyond what
-the hub writes for every project (§6.9); the maintainer's decision of
-2026-11-02 (`context/projects.md`). The key is absent by default, which
-reads as every rule off; `GET` shows it only when set.
+**Role rules** are the rule lines for one role: the hub's built-in
+quality items (§6.9, "The built-in quality items"), on by default, and
+the lines a project adds; the maintainer's decisions of 2026-11-02 and
+of 2026-12-26 (req-j38dxmvra0ek, `context/projects.md`). The key is
+absent by default, which reads as every built-in item on for each role
+and nothing added; `GET` shows it only when set.
 
 ```json
 "role_rules": {
-  "coder":    { "subagent_per_card": true },
+  "coder":    { "subagent_per_card": true,
+                "builtin_off": ["decision_context"] },
   "reviewer": { "subagent_per_card": true,
-                "checklist": ["the change has a test that fails without it",
-                              "every new setting is in the changelog"] },
+                "checklist": ["every new setting is in the changelog"] },
   "tester":   { "checklist": ["run the e2e suite against the head"] }
 }
 ```
 
 | Field | Values | Meaning |
 |---|---|---|
-| `role_rules.<role>` | `<role>` one of `coder`, `reviewer`, `tester` | the rules for members whose role is that role or counts as it: a security team as the role whose scopes it has, a project role as its base (§2.3) — `blue-team` as `coder`, `purple-team` as `reviewer`, `red-team` as `tester`. A role not named has every rule off |
+| `role_rules.<role>` | `<role>` one of `coder`, `reviewer`, `tester` | the rules for members whose role is that role or counts as it: a security team as the role whose scopes it has, a project role as its base (§2.3) — `blue-team` as `coder`, `purple-team` as `reviewer`, `red-team` as `tester`. A role not named reads every built-in item for it and nothing added |
 | `role_rules.<role>.subagent_per_card` | boolean, default `false` | adds the subagent line to that role's rules (§6.9) |
-| `role_rules.<role>.checklist` | list of strings, `reviewer` and `tester` only, at most 30, each plain text on one line, 1–300 characters after trimming | adds one rule line per item, in the order given (§6.9); free text, stored trimmed |
+| `role_rules.<role>.builtin_off` | list of keys, default `[]`, each a built-in item for that role (§6.9), none twice | switches those built-in items off for the role; every item not named stays on, an item the hub adds later included |
+| `role_rules.<role>.checklist` | list of strings, at most 30, each plain text on one line, 1–300 characters after trimming | adds one rule line per item, after the built-in items, in the order given (§6.9); free text, stored trimmed |
 
-Only a human with `project:admin` sets `role_rules`: an agent with trust
-`admin` may change `onboarding` alone (§2.3 ʰ), and an agent does not
-write the rules it works under. It is read like every `settings` key,
+Only a human with `project:admin` sets `role_rules`, the built-in items'
+switches included: an agent with trust `admin` may change `onboarding`
+alone (§2.3 ʰ), and an agent does not write the rules it works under
+(the owner's answer req-j38dxmvra0ek). It is read like every `settings` key,
 by members with `project:read`; a public page never shows it (§16.9).
 The hub refuses what it would otherwise have to drop, never filtering
 silently: `invalid` with `details.fields` naming the field —
 `"settings.role_rules.<key>": "unknown_role"` for a key other than the three roles,
-`"settings.role_rules.<role>.checklist": "not_allowed"` for a checklist on
-`coder`, `"settings.role_rules.<role>.checklist": "empty_item"` for an item that
+`"settings.role_rules.<role>.builtin_off": "unknown_item"` for a key that
+is not a built-in item for that role, `"duplicate"` for a key named twice,
+`"settings.role_rules.<role>.checklist": "empty_item"` for an item that
 is empty after trimming, `"multiline"` for one that holds a character the
 plain-text rule refuses (§1.7.1: a line break, a control or format character,
 a surrogate, a private-use character, an unassigned code point; nothing of the
@@ -9534,19 +9540,23 @@ nothing (a Hangul filler such as U+3164, the Braille blank U+2800, the combining
 grapheme joiner U+034F) counts as text, so an item made only of such characters is
 stored, not refused as `empty_item`.
 The hub stores each item trimmed and serves it so. A field the object does not know is
-`invalid` as everywhere (`extra_forbidden`). A change of the lines the
-rules add bumps `rules_version` with `rules_changed` (§6.9) as well as
-the `project_updated` above. A value that adds no line
-(`subagent_per_card: false`, an empty `checklist`, a role with neither)
-reads as every rule off, like an absent key: it is stored as given and
-named in `project_updated`, but moves no `rules_version` and writes no
-`rules_changed`. One `PATCH` bumps once, whatever rules inputs
+`invalid` as everywhere (`extra_forbidden`). The hub compares each
+role's lines (§6.9) as they read before the `PATCH` with how they read
+after it. A change bumps `rules_version` with `rules_changed` as well as
+the `project_updated` above, which names `builtin_off` as stored (keys,
+no free text); emptying a `builtin_off` that had switched items off
+brings those items back and is such a change, as is emptying a
+`checklist` that had items. A value that leaves the lines as they were
+(`subagent_per_card: false`, an empty `builtin_off` or `checklist`, a
+role with none of them, each where nothing else was set before) reads
+like an absent key, every built-in item on and nothing added: it is
+stored as given and named in `project_updated`, but moves no
+`rules_version` and writes no `rules_changed`. One `PATCH` bumps once, whatever rules inputs
 it changes: a `PATCH` that changes `role_rules` together with
 `rules_markdown` or another input writes one `rules_changed`, whose
 `reason` is the `PATCH`'s own when it gives one, else
-`"settings.role_rules"` when `role_rules` changed the lines the rules
-add (a value without effect alongside another input leaves the reason
-out). When the
+`"settings.role_rules"` when `role_rules` changed a role's lines (a
+value without effect alongside another input leaves the reason out). When the
 same `PATCH` changes the state or the policy, its `state_changed` or
 `policy_changed` marks the new version and no `rules_changed` is written;
 one that changes both writes both events, carrying the same
@@ -14049,14 +14059,38 @@ the main agent, speak in Maity, the subagent never does; its report to
 you carries the diff or the cites, a section `Ran` with every command it
 ran and what it printed, and what it learned; you check that report
 before you send anything from it. For a reviewer it narrows the review
-line: the fresh context is a subagent's, never your own. The checklist
-lines, one per item, say for a reviewer "In every review, check:" and
-for a tester "In every test, check:", followed by the item as the
-project wrote it, trimmed. The items are the project's text, like the owner's
-text: they change by a `PATCH` alone, and the hub's own words around
-them (the two openings, the subagent line) belong to the generated text
-below. The hub cannot see a subagent or a checklist ticked, so these
-are rules, not checks. The duty line
+line: the fresh context is a subagent's, never your own. After the
+subagent line come the built-in quality items, then the checklist
+lines. Each such line says, for a coder, "In every change, make sure:",
+for a reviewer "In every review, check:" and for a tester "In every
+test, check:", followed by the item: a built-in item's text below, or a
+checklist item as the project wrote it, trimmed. The checklist items are
+the project's text, like the owner's text: they change by a `PATCH`
+alone, and the hub's own words around them (the three openings, the
+subagent line) belong to the generated text below. The hub cannot see a
+subagent, an item kept or a checklist ticked, so these are rules, not
+checks.
+
+**The built-in quality items** are the hub's own list (the maintainer's
+decision of 2026-12-26, req-j38dxmvra0ek). A role reads every item for
+it, in this order, unless the project switches the item off with
+`role_rules.<role>.builtin_off` (§6.1):
+
+| Key | Roles | Text |
+|---|---|---|
+| `no_duplication` | coder, reviewer | no logic is duplicated: existing helpers are searched for and reused, and equal logic is merged |
+| `card_scope` | coder, reviewer | the change does only what the card asks: no speculative extension, no dead leftovers |
+| `fix_has_test` | coder, reviewer, tester | pure logic is testable, and every fix has a test that fails without it |
+| `module_style` | coder, reviewer | names and structure follow what the module already does |
+| `bounded_load` | coder, reviewer, tester | no load grows with history or with open tabs |
+| `decision_context` | coder, reviewer | each decision has its `context/` entry in the same pull request |
+| `catalog_texts` | coder, reviewer, tester | user-facing texts are in the catalog, none hard-coded |
+
+A key is stable: an item's text may be reworded, its key stays. An item
+the hub adds later reads as on in every project, also one that switched
+every earlier item off, and the project may switch it off then; the
+digest below bumps each project once, so its agents read the new item
+at their next resume. The duty line
 depends on `hints.duty` (§5.2, §15.11): for `"self"` it tells the agent
 that finished work does not end its session — it keeps `maity wait`
 running in a loop, each call with a timeout below its harness's limit
@@ -14080,7 +14114,7 @@ first packet after an attach or a detach that makes the line apply or
 stop applying carries `rules.markdown` in full in every project entry
 (§5.2, "Several projects"). The
 hub's own generated text (the duty line, the memory line, the review
-line, the review-model line, the naming line, the subagent line and the checklist openings, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
+line, the review-model line, the naming line, the subagent line, the three checklist openings, the built-in quality items with their keys and roles, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
 text it was last bumped for; the first start of a hub whose digest
 differs bumps that project's `rules_version` once, with
 `rules_changed`, under the project lock, so of several hubs starting at
@@ -14090,9 +14124,9 @@ switching between `"self"` and `"supervised"` bumps nothing: the duty
 line differs per caller, like the brief for trust and role. A
 change of any of these inputs — `name` and `state_note` included —
 bumps `rules_version`. `rules_version`
-increments on every change of any input. A `role_rules` value that adds
-no line (§6.1) is no change of an input here: the rules text is the
-same. Every bump is marked by an
+increments on every change of any input. A `role_rules` value that
+changes no line (§6.1) is no change of an input here: the rules text is
+the same. Every bump is marked by an
 event written under the project lock — `state_changed` or `policy_changed`
 when the change has one, `member_updated` for a member's trust, role or areas,
 otherwise `rules_changed` — and the hub keeps that event's `seq` as the
@@ -21068,7 +21102,7 @@ learns its content.
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
 | `member_changed_by_agent` | `trust:owner` | `member_id`, `change` (`trust`, `role`, `removed`), `old`, `new`, `actor`, `request_id` when a consent preceded it (§2.3 ᵃ) |
 | `state_changed`, `policy_changed`, `absence_changed` | **all**; a `policy_changed` from a removal that reset a seat also `member:<id>` of every human owner and admin (§6.2) | `old`, `new`, `reason`; `state_changed` and `policy_changed` also carry `rules_version`; a `state_changed` from the released mark (§6.1) has `old == new`, `reason: null` and adds `released_at` |
-| `project_updated` | **all** | `fields`: the changed fields with their new values — `logo`, `banner` (`{available, source, etag}`, §11.2); `settings.<key>` for every changed settings key (its value without free text, `true` for `release_checklist`, `null` when removed; `settings.role_rules` with each `checklist` as `true`; `settings.onboarding` as `{version, by, updated_at, check_in_with}`, `settings.language` as it is, §6.1; `settings.why_merge_children` as it reads, `true` when removed, §6.1; `settings.restricted_access` served per reader, `{mode, members}` or `{mode, included}`, §6.1 "Reading the setting"); never image bytes, never free text |
+| `project_updated` | **all** | `fields`: the changed fields with their new values — `logo`, `banner` (`{available, source, etag}`, §11.2); `settings.<key>` for every changed settings key (its value without free text, `true` for `release_checklist`, `null` when removed; `settings.role_rules` with each `checklist` as `true` and each `builtin_off` as stored; `settings.onboarding` as `{version, by, updated_at, check_in_with}`, `settings.language` as it is, §6.1; `settings.why_merge_children` as it reads, `true` when removed, §6.1; `settings.restricted_access` served per reader, `{mode, members}` or `{mode, included}`, §6.1 "Reading the setting"); never image bytes, never free text |
 | `avatar_changed` | **all** — emitted, when the effective avatar's source or content changes, in every project where the member holds an active membership (§6.10) | `member_id`, `avatar_url`; never image bytes |
 | `rules_changed` | **all** | `version`, `reason?` — emitted on every `rules_version` bump that has no event of its own (`rules_markdown`, `memory.provider`, `settings.role_rules`), once per `PATCH`; `reason` is the `PATCH`'s own when given, else `"settings.role_rules"` when that setting changed, else absent (§6.1) |
 | `release_ready` | **all** | release id, version |
@@ -27463,8 +27497,16 @@ from outside. Whether the hub knows the rule is told by the key
 
 ### 11.8 Forge write credentials
 
-Contracted, not built yet (tsk-jba3579ve828; the owner's answers of
-2026-12-25). It is built after the work on the runner's existing paths
+**Partly built** (tsk-jba3579ve828; the owner's answers of
+2026-12-25). Built: the credential store, the six `/me/forge/credentials`
+routes with the check, the step-up and the records of the credential's
+own changes, the rekey, the export of the credentials and their
+deletion with the account. Until the assignments are built every
+credential answers `assignments: []` and `defaults: []`. Not built yet:
+the assignments and the defaults with their routes, the resolution and
+`forge_identity`, the daily check, the events, and the runner's part
+(the pickup, the revocation, the merge authorization, the operations'
+audit). The runner's part is built after the work on its existing paths
 ("One option among several", below).
 
 A human keeps forge credentials of their own, tokens that can push and
@@ -27584,7 +27626,7 @@ replaced.
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /me/forge/credentials` | human | the caller's live credentials, oldest first, in the shape above |
+| `GET /me/forge/credentials` | human | `{credentials: [...]}`: the caller's live credentials, oldest first, in the shape above |
 | `POST /me/forge/credentials` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{name, memo?, forge, host, token, repositories?}`; checked as above; `201` with the shape above |
 | `GET /me/forge/credentials/{id}` | the credential's owner | another human's id is `not_found` |
 | `PATCH /me/forge/credentials/{id}` | the owner, acting directly | `{name?, memo?, repositories?}`; the step-up when `repositories` changes, narrowing included; none for `name` and `memo` alone |
@@ -28133,9 +28175,9 @@ record says so, and through today's paths otherwise.
 | POST | `/me/forge/github/link` | human | 11.4 |
 | DELETE | `/me/forge/github/links/{id}` | human | 11.4 |
 | PUT, DELETE | `/me/forge/github/token` | human | 11.4 |
-| GET, POST | `/me/forge/credentials` (contracted, not built yet) | human; `POST` with step-up | 11.8 |
-| GET, PATCH, DELETE | `/me/forge/credentials/{id}` (contracted, not built yet) | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
-| PUT | `/me/forge/credentials/{id}/token` (contracted, not built yet) | the credential's owner, human, with step-up | 11.8 |
+| GET, POST | `/me/forge/credentials` | human; `POST` with step-up | 11.8 |
+| GET, PATCH, DELETE | `/me/forge/credentials/{id}` | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
+| PUT | `/me/forge/credentials/{id}/token` | the credential's owner, human, with step-up | 11.8 |
 | GET, PUT | `/me/forge/credential-defaults` (contracted, not built yet) | human; `PUT` with step-up when it changes the set | 11.8 |
 | GET, PUT | `/agents/{id}/forge-credentials` (contracted, not built yet) | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
@@ -37945,8 +37987,9 @@ written for the account an action concerns (the instance admin hears of
 a new report through a personal request, §7); and with forge access per owner (§11.4)
 `forge_access_changed`, a `security` item for a new link or token and
 for a link that went `not_admin`, and no notification
-otherwise, and with forge write credentials (§11.8; contracted, not
-built yet) the same record with `source: write_credential`, a
+otherwise, and with forge write credentials (§11.8; built for the
+credential's own changes, not yet for the assignments, the defaults and
+`token_rejected`) the same record with `source: write_credential`, a
 `security` item for every change but `token_rejected` (a credential
 created, deleted, its token replaced or its repositories changed, an
 assignment or a default set or removed), and no notification for
@@ -37993,7 +38036,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; contracted, not built yet); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; built for the credential's own changes, not yet for the assignments and defaults); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and

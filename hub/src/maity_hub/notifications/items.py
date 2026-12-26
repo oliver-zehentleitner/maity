@@ -997,18 +997,26 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
             change = data.get("change")
             if change not in records.FORGE_SECURITY:
                 continue  # a record, no notification (§18.1)
+            credential = data.get("credential")
+            if change in records.WRITE_CREDENTIAL_TITLES and isinstance(credential, dict):
+                # A forge write credential's change (§11.8): its name and login.
+                title = where.say(
+                    records.WRITE_CREDENTIAL_TITLES[change],
+                    name=credential.get("name") or "",
+                    login=data.get("login") or where.say("an_account"),
+                )
+            else:
+                title = where.say(
+                    "forge_not_admin" if change == "not_admin" else "forge_added",
+                    login=data.get("login") or where.say("an_account"),
+                    source=data.get("source"),
+                )
             items.append(
                 Item(
                     kind="security",
                     at=row.at,
                     record=row.n,
-                    title=_cut(
-                        where.say(
-                            "forge_not_admin" if change == "not_admin" else "forge_added",
-                            login=data.get("login") or where.say("an_account"),
-                            source=data.get("source"),
-                        )
-                    ),
+                    title=_cut(title),
                     target={"type": "settings", "id": "forge"},
                     url=_url(where, "/settings/forge"),
                     read=row.read_at is not None,

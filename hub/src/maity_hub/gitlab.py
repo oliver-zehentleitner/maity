@@ -118,7 +118,7 @@ class GitLab:
     def __init__(
         self,
         host: str,
-        path: str,
+        path: str | None,
         token: str,
         hosts: Iterable[tuple[str, str]],
         *,
@@ -133,13 +133,16 @@ class GitLab:
         `granted`, when given, is asked right before every request for the token to send: the
         project's grant as it stands then (§17.4.1). It raises (`forge.NotCoveredError`) when
         there is none any more, and nothing is sent; a token other than the one held replaces
-        it, with its own budget."""
+        it, with its own budget.
+
+        `path` None makes a reader of no project: only the token's own reads (`token_self`,
+        `user`), for the check of a forge write credential (§11.8, `read_credential`)."""
         if not host.isascii():
             raise forge.NotCoveredError("host_not_listed")
         host = host.lower()
         if not forge.dns_host(host) or not listed(host, hosts):
             raise forge.NotCoveredError("host_not_listed")
-        if not valid_path(path):
+        if path is not None and not valid_path(path):
             raise forge.InvalidRepositoryError(
                 "the project's repository URL names no valid project"
             )
@@ -324,8 +327,14 @@ class GitLab:
 
     # --- the project ------------------------------------------------------------------------
 
+    def _project_path(self) -> str:
+        """The project's full path; a reader of no project reads no project."""
+        if self.path is None:
+            raise ValueError("this reader names no project")
+        return self.path
+
     def _in_project(self, rest: str) -> str:
-        return f"/projects/{_quoted(self.path)}{rest}"
+        return f"/projects/{_quoted(self._project_path())}{rest}"
 
     def project(self) -> dict[str, Any]:
         """The project, read once per client. GitLab answers a moved project under its old
@@ -339,7 +348,7 @@ class GitLab:
             if (
                 not isinstance(named, str)
                 or not named.isascii()  # `lower()` folds some other characters into ASCII
-                or named.lower() != self.path.lower()
+                or named.lower() != self._project_path().lower()
             ):
                 raise forge.NotCoveredError("repository_moved")
             self._project = found
@@ -655,4 +664,52 @@ def read_token(host: str, path: str, token: str, hosts: Iterable[tuple[str, str]
         token_project_id=token_project_id,
         project_id=_number(project.get("id")),
         access_level=_access_level(project),
+    )
+
+
+# --- the check of a forge write credential before it is stored (§11.8) ----------------------
+
+
+@dataclass(frozen=True)
+class CredentialRead:
+    """What GitLab says of a forge write credential's token: its own reads, no project's.
+    Every field is GitLab's answer, read as data; the credential store keeps them for the
+    owner to read (`forge_credentials`)."""
+
+    scopes: tuple[str, ...]
+    expires_at: date | None
+    active: bool  # False for a revoked or expired token GitLab still describes
+    kind: str  # `personal`, `project`, `group` or `other`, by the token's user (`_owner`)
+    login: str  # the token's user's `username`
+
+
+def read_credential(host: str, token: str, hosts: Iterable[tuple[str, str]]) -> CredentialRead:
+    """Ask `https://{host}/api/v4` about a write credential's `token`, with the token and
+    nowhere else (§11.8): `/personal_access_tokens/self` (scopes, expiry, whether it is active)
+    and `/user` (whose it is), the two reads `read_token` makes before the project's.
+
+    `TokenRefusedError` when GitLab refuses the token (a 401, a 403 that is no rate limit, a
+    404 on either read); `forge.ForgeUnavailableError` when it does not answer, is rate
+    limited, or answers in a shape the hub does not read, a user without a `username`
+    included."""
+    reader = GitLab(host, None, token, hosts)
+    try:
+        own = reader.token_self()
+        if own is None:
+            raise TokenRefusedError
+        scopes, expires_at, active = _scopes(own), _expiry(own), _active(own)
+        user = reader.user()
+        if user is None:
+            raise TokenRefusedError
+        _same_user(own, user)
+    except forge.ForgeUnavailableError as failed:
+        if failed.status in (401, 403) and not failed.rate_limited:
+            raise TokenRefusedError from None
+        raise
+    login = user.get("username")
+    if not isinstance(login, str) or not login:
+        raise _shape()
+    kind, _ = _owner(user)
+    return CredentialRead(
+        scopes=scopes, expires_at=expires_at, active=active, kind=kind, login=login
     )
