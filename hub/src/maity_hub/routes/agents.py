@@ -18,6 +18,7 @@ from maity_hub import (
     chat_access,
     clock,
     events,
+    forge_identity,
     handles,
     idempotency,
     join_revocation,
@@ -557,6 +558,9 @@ def delete_profile(
     # Placements that would admit it where it is no member yet: no pickup makes one (§6.3).
     placements.profile_deleted(conn, agent_id, actor_in, by)
     avatars.remove_upload(conn, agent_id)  # the generated one applies (§6.10)
+    # Its forge write credential assignments go with it (§6.3, §11.8); its memberships are
+    # removed above, so no identity is left to change and no record is written for them.
+    forge_identity.forget_agent(conn, agent_id)
     conn.execute(
         update(t.agent_profile)
         .where(t.agent_profile.c.id == agent_id)

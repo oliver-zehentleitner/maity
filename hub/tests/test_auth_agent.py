@@ -108,6 +108,15 @@ def test_bearer_over_tls_answers_the_agents_me(
             "isolated": None,
             "paused": None,
             "dormant": None,
+            # its own resolved identity (§11.8): no credential, no repository, so all null
+            "forge_identity": {
+                "credential": None,
+                "forge": None,
+                "host": None,
+                "login": None,
+                "status": None,
+                "source": "none",
+            },
         }
     ]
     assert "open_requests" not in body["projects"][0]

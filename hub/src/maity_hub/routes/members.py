@@ -25,6 +25,7 @@ from maity_hub import (
     clock,
     cross_owner,
     foreign_agent,
+    forge_identity,
     group_chats,
     idempotency,
     instance_counts,
@@ -253,6 +254,8 @@ def member_as_read(
         links=person_links.Reader(mine.row.human_id if mine.kind == "human" else None),
     )
     view["manages"] = instance_counts.for_member(conn, row)
+    if not access.reads_from_outside(mine) and not isinstance(mine, access.OutsideOwner):
+        view.update(forge_identity.member_fields(conn, [row], admin=admin).get(row.id, {}))
     return view
 
 
@@ -660,6 +663,12 @@ def members_body(
     counted = instance_counts.manages(rows, by_id, by_id)
     for membership_id, view in by_id.items():
         view["manages"] = counted[membership_id]
+    if not outside:
+        # Who pushes as whom (§6.2, §11.8 "Who sees what"): `forge_identity` without the
+        # credential's id for `members:admin`, `forge_login` alone for every other member;
+        # nothing for a reader from outside, an agent with trust `outside` included.
+        for membership_id, fields in forge_identity.member_fields(conn, rows, admin=admin).items():
+            by_id[membership_id].update(fields)
     if outside:
         views = [
             v if r.id == own else outside_member_view(v, r, named, picture=pictures.get(r.id))
