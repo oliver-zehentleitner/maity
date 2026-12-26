@@ -9539,15 +9539,18 @@ nothing (a Hangul filler such as U+3164, the Braille blank U+2800, the combining
 grapheme joiner U+034F) counts as text, so an item made only of such characters is
 stored, not refused as `empty_item`.
 The hub stores each item trimmed and serves it so. A field the object does not know is
-`invalid` as everywhere (`extra_forbidden`). A change of the role's
-lines (§6.9) bumps `rules_version` with `rules_changed` as well as
+`invalid` as everywhere (`extra_forbidden`). The hub compares each
+role's lines (§6.9) as they read before the `PATCH` with how they read
+after it. A change bumps `rules_version` with `rules_changed` as well as
 the `project_updated` above, which names `builtin_off` as stored (keys,
-no free text). A value that changes no line
-(`subagent_per_card: false`, an empty `builtin_off` or `checklist`, a role
-with none of them) reads like an absent key, every built-in item on and
-nothing added: it is stored as given and
-named in `project_updated`, but moves no `rules_version` and writes no
-`rules_changed`. One `PATCH` bumps once, whatever rules inputs
+no free text); emptying a `builtin_off` that had switched items off
+brings those items back and is such a change, as is emptying a
+`checklist` that had items. A value that leaves the lines as they were
+(`subagent_per_card: false`, an empty `builtin_off` or `checklist`, a
+role with none of them, each where nothing else was set before) reads
+like an absent key, every built-in item on and nothing added: it is
+stored as given and named in `project_updated`, but moves no
+`rules_version` and writes no `rules_changed`. One `PATCH` bumps once, whatever rules inputs
 it changes: a `PATCH` that changes `role_rules` together with
 `rules_markdown` or another input writes one `rules_changed`, whose
 `reason` is the `PATCH`'s own when it gives one, else
