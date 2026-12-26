@@ -22158,9 +22158,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     fvLoad("?as=agt-s1", (f) => { f["sample/members.json"].items.find((x) => x.id === "agt-s1").trust = "admin"; });
     const fvAgent = await win.Maity.api.get(FV + "/usage");
     const fvAgentAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
+    const fvAgentProject = await win.Maity.api.get("/projects/maintainer/sample");
+    // project:admin and members:admin are a human's (scopes.HUMAN_ONLY): an admin agent gets no project numbers and no totals.
     expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null
+      && fvAgent.project === null && fvAgentProject.attachments === null
       && fvAgentAll.status === 403 && fvAgentAll.details.reason === "humans_only",
-      "files fixture: an agent reads its owner's share and its own pending cap; who=all is refused as humans_only " + JSON.stringify([fvAgent.mine, fvAgentAll.details]));
+      "files fixture: an admin agent reads its owner's share and its own pending cap, no project numbers or totals; who=all is refused as humans_only "
+      + JSON.stringify([fvAgent, fvAgentProject.attachments, fvAgentAll.details]));
+    // As the same agent made a proxy with trust admin: no project numbers or totals either; who=all is refused for the
+    // missing members:admin, not as humans_only, since a proxy is never of the admin team (scopes.in_admin_team).
+    fvLoad("?as=agt-s1", (f) => { Object.assign(f["sample/members.json"].items.find((x) => x.id === "agt-s1"), { trust: "admin", role: "proxy" }); });
+    const fvProxy = await win.Maity.api.get(FV + "/usage");
+    const fvProxyAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
+    const fvProxyProject = await win.Maity.api.get("/projects/maintainer/sample");
+    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxyProject.attachments === null
+      && fvProxyAll.status === 403 && fvProxyAll.code === "forbidden" && fvProxyAll.details.scope === "members:admin" && fvProxyAll.details.reason === undefined,
+      "files fixture: a proxy with trust admin gets no project numbers or totals; who=all is refused for members:admin "
+      + JSON.stringify([fvProxy, fvProxyProject.attachments, fvProxyAll.details]));
     win.MAITY_FIXTURES = fvFixtures; win.location.search = fvSearch;
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }
@@ -22304,8 +22318,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await flOpen();
     expect(byId("files-who").parentNode.hidden && flLists().slice(-1)[0] === FL + "?status=all&who=mine&sort=newest&limit=50"
       && text(main.querySelector(".files-share")) === "Your share in this project: 47.5 MB of 40.0 MB. An instance admin set it for your account."
-      && main.querySelector(".files-full") && !main.querySelector(".files-project") && !main.querySelector(".files-by-human") && !main.querySelector(".files-pending"),
-      "files view: a member sees their own share, full and set for their account, and no who=all, project or totals");
+      && main.querySelector(".files-full") && !main.querySelector(".files-project") && !main.querySelector(".files-by-human") && !main.querySelector(".files-pending")
+      // The wrapper's grid would beat the browser's [hidden] (review round 1 of PR 2865): the stylesheet hides it.
+      && byId("files-who").parentNode.className === "field-stack"
+      && fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").includes(".field-stack[hidden] { display: none; }"),
+      "files view: a member sees their own share, full and set for their account, and no who=all, project or totals; [hidden] wins over the field's grid");
     // Attachments not set up: said, no filters.
     flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
     await flOpen();

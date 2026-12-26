@@ -1048,9 +1048,10 @@ window.Maity = window.Maity || {};
   // project:admin and to a member in the set, `{mode, included}` to every other (§6.1).
   function servedProject(slug, p) {
     const value = (p.settings || {}).restricted_access;
-    // §8.7 "Quota": what the project stores and its quota, null under unlimited, for project:admin; null for others.
+    // §8.7 "Quota": what the project stores and its quota, null under unlimited, for project:admin
+    // (a human's scope: an admin agent and a proxy get null, as mine.may answers); null for others.
     const as = fixtureAs && ((fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === fixtureAs) || {});
-    p = Object.assign({}, p, { attachments: ["owner", "admin"].includes(as ? as.trust : trustIn(slug))
+    p = Object.assign({}, p, { attachments: scopeIn(slug, "project:admin", as || null)
       ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null });
     if (!value) return p;
     const who = caller(slug, "").member;
@@ -2326,9 +2327,10 @@ window.Maity = window.Maity || {};
     // ASCII digits a number holds exactly, else no cursor of ours (the hub's size cursor, events.bigint).
     if (cursor !== null && !(cursor.startsWith(bound) && /^[0-9]+$/.test(cursor.slice(bound.length)) && Number.isSafeInteger(Number(cursor.slice(bound.length))))) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
     const reader = caller(slug, path).member;
-    const trust = fixtureAs ? reader.trust : trustIn(slug);
-    if (who === "all" && !(reader.kind === "human" && ["owner", "admin"].includes(trust))) {
-      if (reader.kind === "agent" && ["owner", "admin"].includes(trust)) fail(403, "forbidden", "an agent never reads what other members store", path, { reason: "humans_only" });
+    // _refuse_all: who=all for a human with members:admin; an agent of the admin team (never a
+    // proxy, in_admin_team) humans_only, anyone else members:admin.
+    if (who === "all" && !scopeIn(slug, "members:admin", fixtureAs ? reader : null)) {
+      if (reader.kind === "agent" && governing(fixtureAs ? reader : mineIn(slug))) fail(403, "forbidden", "an agent never reads what other members store", path, { reason: "humans_only" });
       fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
     }
     const counted = (id) => (reader.kind === "human" ? shareHolder(slug, id) === reader.id : id === reader.id);
@@ -2345,7 +2347,6 @@ window.Maity = window.Maity || {};
   // The files view's header (§8.7.1), for every member.
   function filesUsage(slug, path) {
     const reader = caller(slug, path).member;
-    const trust = fixtureAs ? reader.trust : trustIn(slug);
     const human = shareHolder(slug, reader.id);
     const share = humanShare(human);
     const pending = storedOf(slug).filter((a) => a.uploaded_by === reader.id && a.message_seq === null);
@@ -2357,12 +2358,14 @@ window.Maity = window.Maity || {};
       totals[h].used += a.size;
       totals[h].count += 1;
     });
-    const admin = ["owner", "admin"].includes(trust);
+    // project for project:admin, by_human for members:admin: both a human's scopes (mine.may), so an
+    // admin agent and a proxy get null for both.
+    const as = fixtureAs ? reader : null;
     return {
       mine: { used: humanUsed(slug, human), quota: capOf(share.value), source: share.source,
         pending: { count: pending.length, used: sizeOf(pending), max_count: 20, max_used: 100 * 1024 * 1024 } },
-      project: admin ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null,
-      by_human: admin && reader.kind === "human" ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null,
+      project: scopeIn(slug, "project:admin", as) ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null,
+      by_human: scopeIn(slug, "members:admin", as) ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null,
     };
   }
   // The ids a message names, each a pending upload of the poster; bound to it.
