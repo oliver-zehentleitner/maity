@@ -4,7 +4,8 @@
 // sign-in address (§16.1, `email`), with a copy button. Searchable by current or
 // earlier handle, name or address; paged by the hub's cursor.
 // "Reset two-factor sign-in" (§2.8.3, §2.8.7) mails the person a link; only
-// their press on its button changes anything.
+// their press on its button changes anything. "Edit limits" sets the account's
+// own attachment storage per project (§16.5.1, §8.7.1).
 // Being the instance admin opens no project: this view links nowhere into
 // one.
 "use strict";
@@ -65,6 +66,111 @@ window.Maity = window.Maity || {};
     return { form, reason };
   }
 
+  // The limits of one account (§16.5.1), under the list as the reset is: the share of attachment
+  // storage this human, their agents' uploads included, may hold in each project (§8.7.1). A value
+  // set here comes before the hub's, wherever that is set; the hub's value again is null. In MiB
+  // here, bytes for the hub, 1 MiB to 1 PiB, or no limit. Only a change is sent, through the
+  // password or a code where the hub asks for it (§2.8.4). The account's other overrides of
+  // §16.5.1 are not edited here yet.
+  const MIB = 1024 * 1024;
+  const SHARE = "max_attachment_storage_per_human";
+  const SHARE_MAX = 1024 * 1024 * 1024; // 1 PiB in MiB
+  const inMib = (bytes) => Math.round((bytes / MIB) * 100) / 100;
+  function limitsForm(user, opener, close) {
+    const path = "/admin/users/" + encodeURIComponent(user.id) + "/limits";
+    const status = M.statusLine();
+    const slot = h("div", { class: "step-up-slot" });
+    slot.hidden = true;
+    const body = h("div");
+    const leave = () => { close(); if (opener.isConnected !== false) opener.focus(); };
+    const title = h("h3", { id: "user-limits-title", tabindex: "-1" }, M.t("users.limits.title", { name: user.display_name }));
+    const box = h("section", { class: "user-limits", "aria-labelledby": "user-limits-title" },
+      title, h("p", null, M.t("users.limits.intro")), status.el, slot, body,
+      h("div", { class: "actions" }, h("button", { type: "button", onclick: leave }, M.t("users.reset.close"))));
+    // The save's steps as every settings form takes them (js/admin-parts.js, M.settingsForm).
+    const sf = M.settingsForm({ path, label: () => M.t("users.limits.title", { name: user.display_name }), status,
+      words: { stepUp: () => M.t("limits.step_up") } });
+
+    function draw(view, said) {
+      clear(body);
+      const v = view[SHARE] || { override: null, value: null, source: "default" };
+      const mode = h("select", { id: "user-limits-mode" },
+        h("option", { value: "instance" }, M.t("users.limits.mode.instance")),
+        h("option", { value: "number" }, M.t("limits.mode.number")),
+        h("option", { value: "unlimited" }, M.t("limits.mode.unlimited")));
+      mode.value = v.override === null ? "instance" : v.override === "unlimited" ? "unlimited" : "number";
+      const number = h("input", { id: "user-limits-share", type: "number", min: "1", max: String(SHARE_MAX), step: "1",
+        "aria-describedby": "user-limits-share-hint user-limits-share-error" });
+      // An override that is no whole MiB (set in bytes) is shown rounded and kept unless typed into.
+      const shown = typeof v.override === "number" ? String(inMib(v.override)) : "";
+      number.value = shown;
+      let touched = false;
+      number.addEventListener("input", () => { touched = true; });
+      const showNumber = () => { number.hidden = mode.value !== "number"; };
+      mode.addEventListener("change", showNumber);
+      showNumber();
+      const now = v.value === "unlimited" ? M.t("users.limits.now_unlimited")
+        : typeof v.value === "number" ? M.t("users.limits.now", { size: M.fmt.number(inMib(v.value), { maximumFractionDigits: 2 }) }) : "";
+      const who = v.updated_by ? (v.updated_by.handle ? "@" + v.updated_by.handle : v.updated_by.id) : null;
+      const from = v.source === "account_override"
+        ? (who && v.updated_at ? M.t("users.limits.override_by", { who, when: formatTime(v.updated_at) }) : M.t("users.limits.override"))
+        // The instance's value and its source; one the environment sets is overridden here too (§16.5.1).
+        : M.t("settings.source", { source: M.settingsForm.source(v.source) });
+      const error = h("p", { class: "field-error", id: "user-limits-share-error", role: "alert" });
+      const formStatus = M.statusLine();
+      const save = h("button", { type: "submit", class: "primary" }, M.t("users.limits.save"));
+      append(body, h("form", { class: "user-limits-form", novalidate: true, onsubmit: sf.submit({
+        button: save, line: formStatus, slot,
+        collect: () => {
+          error.textContent = "";
+          number.removeAttribute("aria-invalid");
+          let want;
+          if (mode.value === "instance") want = null;
+          else if (mode.value === "unlimited") want = "unlimited";
+          else if (typeof v.override === "number" && !touched && number.value === shown) want = v.override;
+          else {
+            const n = Number(number.value);
+            if (!Number.isInteger(n) || n < 1 || n > SHARE_MAX) {
+              error.textContent = M.t("limits.error.invalid_project_storage");
+              number.setAttribute("aria-invalid", "true");
+              return { bad: number };
+            }
+            want = n * MIB;
+          }
+          return { patch: want === v.override ? {} : { [SHARE]: want } };
+        },
+        // Out of range is said at the field; any other refusal in the form's status line.
+        refused: (err) => {
+          if ((M.dom.invalidFields(err) || {})[SHARE] !== "out_of_range") return false;
+          error.textContent = M.t("limits.error.invalid_project_storage");
+          return true;
+        },
+        saved: (answer) => draw(answer, M.t("settings.saved")),
+      }) },
+      h("fieldset", { class: "limits-field field-stack" },
+        h("legend", null, M.t("users.limits.share")),
+        h("label", { for: "user-limits-mode" }, M.t("limits.mode")), mode,
+        h("label", { for: "user-limits-share", class: "visually-hidden" }, M.t("users.limits.share")), number,
+        h("p", { class: "hint", id: "user-limits-share-hint" }, M.t("users.limits.share.hint")),
+        h("p", { class: "muted user-limits-now" }, now, " ", from),
+        error),
+      save, formStatus.el));
+      if (said) append(body, h("p", { class: "ok", role: "status" }, said));
+    }
+
+    async function load() {
+      status.busy(M.t("users.loading"));
+      try {
+        const view = await M.api.get(path);
+        status.done();
+        draw(view);
+      } catch (err) {
+        status.fail(M.t("users.limits.read_failed"), err);
+      }
+    }
+    return { box, title, load };
+  }
+
   async function section(ctx, root) {
     const status = M.statusLine();
     const box = h("div", { class: "users-box" });
@@ -82,9 +188,27 @@ window.Maity = window.Maity || {};
       reason.focus();
     }
 
+    // A row's button says whose row it acts on: its accessible name is its visible text, then
+    // the name (WCAG 2.5.3, axe's label-content-name-mismatch), put together here so that no
+    // translation can word the two apart.
+    function rowButton(user, visible, onclick) {
+      return h("button", { type: "button", class: "small", "aria-label": visible + ": " + user.display_name, onclick }, visible);
+    }
+
     function resetButton(user) {
-      const button = h("button", { type: "button", class: "small", "aria-label": M.t("users.reset.label", { name: user.display_name }),
-        onclick: () => openReset(user, button) }, M.t("users.reset.button"));
+      const button = rowButton(user, M.t("users.reset.button"),() => openReset(user, button));
+      return button;
+    }
+
+    // The account's limits in the same place, the one form open at a time.
+    function openLimits(user, opener) {
+      const { box: limits, title, load: read } = limitsForm(user, opener, () => clear(resetBox));
+      append(clear(resetBox), limits);
+      title.focus();
+      read();
+    }
+    function limitsButton(user) {
+      const button = rowButton(user, M.t("users.limits.button"),() => openLimits(user, button));
       return button;
     }
 
@@ -109,7 +233,7 @@ window.Maity = window.Maity || {};
         n ? h("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-label": M.t("users.table") },
           h("table", { class: "users card-table", role: "table", "aria-label": M.t("users.table") },
             h("thead", { role: "rowgroup" }, h("tr", { role: "row" },
-              [col.name, col.email, col.admin, col.status, col.created, col.last_signin, col.last_seen, col.projects, col.agents, M.t("users.reset.column")]
+              [col.name, col.email, col.admin, col.status, col.created, col.last_signin, col.last_seen, col.projects, col.agents, M.t("users.reset.column"), M.t("users.limits.column")]
                 .map((t) => h("th", { scope: "col", role: "columnheader" }, t)))),
             h("tbody", { role: "rowgroup" }, rows.map((u) => h("tr", { role: "row", class: u.disabled ? "disabled" : "" },
               h("th", { scope: "row", role: "rowheader", "data-label": col.name, tabindex: "-1" },
@@ -125,7 +249,8 @@ window.Maity = window.Maity || {};
               h("td", { role: "cell", "data-label": col.agents }, String(u.agents)),
               h("td", { role: "cell", "data-label": M.t("users.reset.column") }, u.id === ctx.me.id
                 ? h("span", { class: "muted" }, M.t("users.reset.own"))
-                : resetButton(u))))))) : null);
+                : resetButton(u)),
+              h("td", { role: "cell", "data-label": M.t("users.limits.column") }, limitsButton(u))))))) : null);
     }
 
     // Paged by the hub's cursor; a newer search wins over an older answer still on its way (js/admin-parts.js).

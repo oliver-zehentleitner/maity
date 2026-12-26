@@ -1,4 +1,8 @@
 {
+ "GET /admin/settings/limits": [
+  ".max_reads_per_minute: the fixture leaves it out",
+  ".max_starred_per_human: the fixture leaves it out"
+ ],
  "GET /agents": [
   ".items[].aliases: the fixture leaves it out",
   ".items[].allowed_projects: the fixture leaves it out",
@@ -27,7 +31,6 @@
   ".items[].participants[].name: the fixture leaves it out"
  ],
  "GET /projects/{project}": [
-  ".attachments: the fixture leaves it out",
   ".banner.etag: the hub sends no such key",
   ".logo.etag: the hub sends no such key",
   ".policy.coordinator: the fixture leaves it out",

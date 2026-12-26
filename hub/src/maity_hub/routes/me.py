@@ -321,11 +321,10 @@ def confirm_address(body: AddressConfirmIn, request: Request, caller: AnyCaller)
     human_id = _own_session(caller, "confirming an address is a human's own")
     if (body.token is None) == (body.code is None):
         raise invalid({"body": "token_or_code"})
-    addresses.prepare(engine_of(request), settings_of(request).secret_key)  # before the lock
+    hub = settings_of(request)
+    addresses.prepare(engine_of(request), hub.secret_key)  # before the lock
     with engine_of(request).begin() as conn:
-        result = unconfirmed.confirm(
-            conn, settings_of(request), human_id, token=body.token, code=body.code
-        )
+        result = unconfirmed.confirm(conn, hub, human_id, token=body.token, code=body.code)
     # Answered after the commit: a wrong code is counted although the call is refused.
     if result == "confirmed_already":
         raise ApiError(409, "conflict", "the address is confirmed", {"reason": "address_confirmed"})

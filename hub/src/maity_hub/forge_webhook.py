@@ -318,8 +318,10 @@ def _dispatch(scope: Scope, project: Any, body: bytes) -> str:
         return "ok"
     if kind == "deployment_status":
         deployment_id = _object(payload, "deployment").get("id")
-        if isinstance(deployment_id, int):
-            worker.deploy_now(project.id, deployment_id, delivery)
+        # A project without a repository reads no deployment: its id would be held to no
+        # repository, and so read against one attached later (as GitLab's `same_repository`).
+        if isinstance(deployment_id, int) and project.repository_url is not None:
+            worker.deploy_now(project.id, deployment_id, delivery, project.repository_url)
             return "ok"
     return "ignored"
 
@@ -432,7 +434,7 @@ def _dispatch_gitlab(
         deployment_id = payload.get("deployment_id")
         if not enabled or payload.get("status") != "success" or not _integer(deployment_id):
             return "ignored"
-        worker.deploy_now(project.id, deployment_id, delivery)
+        worker.deploy_now(project.id, deployment_id, delivery, project.repository_url)
         return "ok"
     attributes = _object(payload, "object_attributes")
     iid, action = attributes.get("iid"), attributes.get("action")

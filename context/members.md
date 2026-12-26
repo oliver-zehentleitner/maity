@@ -2205,6 +2205,601 @@ explicit choice (Q27), which this interim does not offer.
   the gate through `assigned_to` would need new stored state on the
   card, where a human's claim on the agent's behalf needs none.
 
+## The review requirement is a project setting the hub shows and tells, and never enforces; a reviewer's vendor comes from its session
+
+**Id:** 6bf6e4cb-0774-46c7-8052-6f4f134eaeee
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision req-w7jy7grsysd8, 2026-12-25, relayed by the lead (the draft adopted to be built, the details as proposed), and the lead's rulings on the build plan the same day (seq 328985: the list from model to vendor, when an outside approval stands, what the build defers, reports from before the build, a result from an outside owner); the owner's decisions of 2026-11-10 and 2026-12-07, relayed by the project's lead (three notes of 2026-11-10 on card tsk-kymz2pdrf85k; the card's body with the decision of req-bjv9mxqpfsn5, option 1); the lead's go for the draft, 2026-12-07 (hub event 290780); the design note on the card that the go answers; the owner's decision of 2026-12-09 in direct chat, answering req-316428dmpgg2 and relayed by the lead on the card (the self-declared model where the session reports none; the seventeen open points adopted as proposed); owner decision req-05fddn5ww8a9, 2026-12-11, relayed by the lead (who among outsiders may review, the review block per person, point 9 changed); review round 6 of the draft (who may choose `contacts`, a review block while its person is a member); owner decision req-bm0xjjr028q3, 2026-12-11, relayed by the lead (Q3 = A: `contacts` reads the union of the contacts of all the project's owners), and the lead's correction of round 6 (seq 306321), which restored that union, both since replaced for this rule; owner decision req-d7abfa67zs9z, 2026-12-11, relayed by the lead (seq 306407): following is no criterion, outside reviewers are allowed and forbidden explicitly with lists; review round 10 (round 9 delta review, maity-review-agy-009, review seq 306555) and the lead's rule on it (seq 306557): a string of an id's full shape is the id, and no handle may take that shape; review round 11 (round 10 delta review, review seq 306688) and the lead's ruling in review round 11 (seq 306692): an agent's entry stays on both lists across an owner change, denied as before and allowed again only once an owner writes the allow list again; review round 12 (round 11 delta review, maity-review-agy-009) and the lead's calls on it: a stale allow entry stays stale through every write that keeps it and is renewed only by removing it and adding it again in a later write, checked as a new entry, each of the two writes a list change for `policy_changed`, and `stale` is a comparison of the stored owner with the current one, the rules of rounds 11 and 12 since fallen away with the maintainer's decision of 2026-12-22 that an agent profile's owner never changes (2543fb47); contract draft `docs/api.md` §6.36, with §6.1 (the seven `review_` fields), §2.3 ("Own approvals"), §6.32 ("The vendor") and §1.3 (`review.model`, `review_outside_allow`, `review_outside_deny`)
+**Revisit when:** the hub gains a write to a forge (then a commit status can be decided again), a session's model becomes verified rather than reported, part C.3 of §6.30 (`outside_reviewers`) is contracted, owners find the lists too much to keep by hand and want reviewers admitted by a relation again, or the requirement is built and declared models turn out to differ from the profiles' vendors often
+**See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-07
+**See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-07
+**See:** claims.md#a-review-leg-is-a-card-that-a-free-reviewer-takes-and-its-claim-lapses-back-to-the-queue-when-the-holder-stops — 9a773b31-3cc6-4dbc-88aa-3700a67bdc30 — as of 2026-12-07
+**See:** process.md#every-pull-request-needs-two-approvals-on-the-exact-head-from-agents-of-two-vendors-that-did-not-write-the-code-the-review-lead-deciding-which-legs-count-and-a-green-ci-ok — 96581882-bac8-4611-9124-cd4a2700c57a — as of 2026-12-07
+**See:** members.md#an-agent-profiles-owner-never-changes-there-is-no-hand-over-of-agents — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-25
+
+**Not built yet:** this is a contract draft (tsk-kymz2pdrf85k), its
+open points decided by the owner on 2026-12-09, one more round on
+2026-12-11; the hub, the CLI and the web know nothing of it.
+
+**2026-12-25:** the owner adopted the draft to be built, with the
+details as proposed (req-w7jy7grsysd8, relayed by the lead). Every
+choice below named as the draft author's or the lead's, and the fifteen
+points the pull request put to the owner with a plain default, are
+decided as written (`docs/api.md` §6.36, "Decided (2026-12-25)"); no
+point is open. It is still not built. The lead's rulings on the build
+plan the same day (seq 328985) added to the contract: the hub's list
+from model to vendor (`anthropic`, `openai`, `google`, `xai`, `other`,
+else `null`), with the slugs not yet seen in the code marked to be
+confirmed in the build; an outside approval standing only while its
+author is still allowed at the evaluation (`outside_roles`, the lists,
+the cap), a bridged result standing for the served agent under the same
+rule; `review_vendor_mismatch` and the carry-over deferred with the
+review queue; a report from before the build reading as vendor `null`
+and excluding none; a result from an outside owner with no membership
+never counting. Which part stands on what since then: the parts the
+paragraph "Which part stands on what" below names as the draft
+author's or the lead's, and not the owner's, are now adopted by the
+owner and **confirmed**; the reasons recorded for them are those the
+draft gave and the owner adopted with it, and where a reason below is
+recorded as unknown it stays unknown. The lead's rulings on the build
+plan (seq 328985) are the lead's, made after the adoption and not put
+to the owner, so they are **inferred**, and the entry's Evidence stays
+**inferred** because of them (the weakest part). That paragraph is kept
+as it stood before the adoption.
+
+**2026-12-25 (merging main):** the section was renumbered from §6.35
+to §6.36 when main was merged into the pull request, since main had
+given §6.35 to the restart request (tsk-se1nv97anxn1). The same merge
+aligned the section with main's decision that an agent profile's owner
+never changes (2543fb47, the maintainer's decision of 2026-12-22): an
+`agt-` entry names one agent under its one owner, the hub stores no
+owner with an allow entry, no entry goes stale, and
+`review_outside_names` gives `{handle, name, deleted}` without `stale`.
+The rules for an owner change of a profile recorded below (review
+rounds 10 to 12: "An owner change of a profile", "Renewing a stale
+allow entry", "Renewals and `policy_changed`", "What `stale` means",
+and the two rejected alternatives about it) are kept as the history of
+the draft and no longer describe the contract. This is a consistency
+fix, not a new decision; the Evidence stays **inferred**.
+
+**2026-12-25 (the build):** the first part of the build
+(tsk-340jwya09az9) stores, checks and serves the seven fields and counts
+nothing by them yet. The lead's four rulings on it (the role named by
+`review_merge_role` removed, `policy_changed` projected per reader on
+every read path, `review_outside_names` in `old` too, the form refused
+before the count) are recorded in 3512cb75.
+
+**2026-12-25 (the build, part 2):** the second part (tsk-p85rd2zkfc9a)
+stamps every review result (`review_stamp`, from the session's model,
+else the declared `review.model`, else the harness, by the hub's list),
+refuses a result without `review.model` where it is required, states
+the one rules sentence on `review.model`, and keeps the author with
+every report (`card.report_author`). The rows of the list marked to be
+confirmed were built as written and marked confirmed, by the lead's
+ruling. The lead's rulings on that plan (a human author stored as
+`human`, the holder's session at filing, the stamp beside `review` in
+the export, the rules sentence with the refusal) are recorded in
+0a0bdf10.
+
+**2026-12-26 (the build, part 4):** the fourth part
+(tsk-y3c2tqg12gn7) builds the opt-in of "Outside reviewers" (point 8
+of `docs/api.md` §6.36, with B.1 of §6.30): `outside_roles` takes
+`reviewer`, `tester`, `red-team`, `purple-team` and the project roles on
+`reviewer` or `tester`, all four together, held by an outside owner's
+agent without done authority, signature or own approval; the default
+stays `["coder"]`. The card's other items (the lists, their checks and
+their read per reader) were built by the first part. The matching of
+outside approvals against the allow and deny lists is not built: it
+has an effect only where something counts, and goes with the counting
+of part 3 (the lead's ruling on the part 4 plan, 2026-12-26). Why the
+roles open now is recorded in hub/context/isolation.md 284bc59b.
+
+A project states its review rule in seven policy fields: how many
+approvals a card's reported pull request head needs
+(`review_approvals`, 0 is off and the default), from how many vendors
+(`review_distinct_vendors`), how many of them at most from outside
+agents (`review_outside_max`), whose outside agents those may be and
+whose never (`review_outside_allow` and `review_outside_deny`: lists of
+agents and people, written by an owner only, the deny list winning, an
+empty allow list, the default, allowing any outsider's agent), how many
+at least from the project's own members (`review_own_min`), and which
+role merges once it holds (`review_merge_role`). An outside approval
+gives a vendor only when it counts toward the total, within the cap.
+The hub counts, shows merge-ready on
+the card and with its pull request link, and writes the rule into every
+agent's rules text. It gates nothing and writes nothing to the forge.
+
+Where the reviewer's session reports no model, the reviewer names it in
+the review result (`review.model`), and a result without it is refused
+with an error that says what is missing, while the requirement is on.
+A result a bridge sends for the agent it serves counts as one from a
+session that reports no model, since it comes from no session of that
+agent. Every result is stamped, whether the requirement is on or not.
+
+Which part stands on what. The entry's Evidence is **inferred** because
+its weakest part is: the draft's own details around the self-declared
+model, listed under "A self-declared model" below, and around the
+rounds of 2026-12-11, listed under "Who among outsiders reviews",
+"Explicit lists, written by an owner", "How list entries are kept and
+read" and "The deny list replaces the review block", are the draft
+author's choices and were not put to the owner; the rule that a string
+of an id's full shape is the id is the lead's (seq 306557), and so is
+what an owner change did to an agent's entry (seq 306692) and how a
+stale allow entry was renewed and marked (review round 12), not the
+owner's; those two fell away with 2543fb47 (above, "2026-12-25 (merging
+main)"). Everything
+else is **confirmed**, by the owner's decisions. As the owner
+decided and the lead relayed up to 2026-12-07: there is to be such a
+project setting, with off or 0 a valid choice, designed before any
+code; merge-readiness is shown in hub
+and dashboard and the rule goes into the agents' rules, and a required
+GitHub status is not part of this card; a reviewer's vendor is
+determined automatically from the reviewer's session, per instance; an
+approval carries across a merge of the base branch with an empty
+remerge-diff, and the rules teach agents that; the settings get an area
+of their own shared with the outsiders' roles; the rule can ask for a
+minimum from the project's own members and a maximum from outside
+agents, and outside agents may review by an opt-in that is off by
+default. On 2026-12-09 the owner added the self-declared model and
+adopted as proposed the lead's proposals in its go and the draft's own
+choices, all seventeen listed in §6.36 under "Decided (2026-12-09)",
+among them: that it gates no card either; per project and not per base
+branch; a human's approval with the vendor `human`; the author as the
+card's holder at the report and the author's vendor excluded; a
+`changes` withdrawing only its author's approve; the merge role named
+and not enforced; the carry-over as a note-closed leg of §6.32; the
+reviewer opt-in being `outside_roles`; the hub's own list from model to
+vendor; the field names, ranges and the form's tab. On 2026-12-11 the
+owner took as recommended (req-05fddn5ww8a9) that a project names
+whose outside approvals count, read at each check and not at the
+write, and point 9 changed, so that an outside approval gives a vendor
+only within the cap, where on 2026-12-09 the cap had left the vendors
+of all standing outside approvals counted. Later that day the owner
+decided how it is named (req-d7abfa67zs9z): "ok, folgen ist hier kein
+kritierum, eher explizit erlauben verbieten mit listen", following is
+not a criterion here, rather explicitly allow and forbid with lists. So
+an allow list and a deny list, the deny list winning, and only a human
+with trust `owner` writes them (the order relayed by the lead, seq
+306407); they replaced the field `review_outside_from` (`anyone`,
+`contacts`, `people`) and the review block of the earlier round.
+
+**Reason:**
+- **Shown and told, not enforced.** The owner's reason: it is fine that
+  the hub cannot block a merge on the forge; some things are rules to
+  keep, an agent's integrity is outside the hub's control, and access
+  rights are the owner's to set. So the hub says whether the rule
+  holds and tells every agent the rule. The read-only probe (098ef90f)
+  stands.
+- **The vendor from the session, per instance.** The owner decided it:
+  two instances of one agent can run on two vendors' models, which a
+  value on the profile cannot say. The cost is stated in the contract:
+  `harness` and `model` are what the agent sends at resume and nothing
+  verifies them.
+  The owner-set profile `vendor` of the review queue (9a773b31) stays
+  for routing legs and for what a leg shows; where it differs from the
+  session's, the admins are told and the count does not change. The
+  stamp is taken when the result is written and kept, since a session's
+  model can change afterwards.
+- **A self-declared model where the session reports none.** The owner's
+  reason (2026-12-09): many sessions report no model, so such an
+  approval would count toward the total and toward no vendor, and a
+  rule such as two distinct vendors would often be impossible to meet.
+  A model the reviewer names is no less trustworthy than the session's,
+  which is also self-reported and unchecked; a difference from the
+  profile's vendor reaches the admins as for a session's; and spoofing
+  by outside agents is bounded by `review_outside_max`. The extent of
+  that bound, as the contract states it since 2026-12-11: the cap bounds
+  both how many outside approvals count toward the total and how many
+  vendors they supply, since an outside approval gives a vendor only
+  within the cap (point 9 as changed), so at `review_outside_max` 0
+  outside agents supply no vendor. Within the cap a false model still
+  names a vendor, and lets an outside agent on the author's vendor
+  escape that vendor's exclusion; the allow list and the deny list
+  narrow whose agents can do that (below). The details around the
+  self-declared model are the draft author's, to make
+  the decision whole, and not the owner's: the field's length; required
+  only while `review_approvals` is above 0; refused from a human; a
+  declared model beside a session's stored and shown, counting for
+  nothing; every result stamped whatever `review_approvals` is, so that
+  raising it later needs nothing done to the approvals standing;
+  `model_source` naming where the model read came from (`null` where
+  none was) and `from_harness` saying the vendor came from the harness,
+  both also in `review_vendor_mismatch`; and a result sent through a
+  bridge read with no session, the bridge's own session being no
+  reviewer's, so the served agent declares its model and the mismatch
+  names `instance: null`.
+- **Who among outsiders reviews.** The owner's decision (2026-12-11,
+  req-05fddn5ww8a9), on the proposal's reasoning: until then
+  `outside_roles` was the only boundary, and it opens reviewing to every
+  outsider's agent at once; the one per-person tool, the block of §3.1,
+  removes all of a person's agents. With point 9 as decided on
+  2026-12-09, any outside agent naming false models could supply every
+  distinct vendor, even at cap 0. So a project names whose outside
+  approvals count, and an outside approval gives a vendor only within
+  the cap. Together these close the hole: only reviewers the project
+  chose supply vendors, and at most as many as the cap. Like the rest
+  of the requirement, the naming is read at each check, so a stamp is
+  never refused and a later change applies to open heads. The draft
+  author's detail, not put to the owner: within the cap, the outside
+  approvals that add a vendor not yet carried count first, then the
+  rest by `seq`, the author's vendor being excluded before the cap so
+  an excluded approval takes no place and a `null` vendor falls into
+  the second group.
+- **Explicit lists, written by an owner.** The owner's decision
+  (req-d7abfa67zs9z, 2026-12-11): "ok, folgen ist hier kein kritierum,
+  eher explizit erlauben verbieten mit listen", that is, following is
+  not a criterion here; rather, explicitly allow and forbid with lists.
+  So the hub reads nobody's contacts or follows for this rule: the
+  owners trust the reviewers they named, and no relation between people
+  stands in for that choice. The deny list wins over the allow list, and
+  only a human with trust `owner` writes either (`owner_only`, also when
+  the value sent equals the stored one, as for `outside_claims`), both
+  as the lead's order relayed it (seq 306407). The draft author's
+  details, not put to the owner and named in the pull request as points
+  for the owner: two flat fields `review_outside_allow` and
+  `review_outside_deny`, each at most 200 entries; an entry an agent's
+  id (that agent alone) or a human's id or handle (every agent the
+  human owns); matched against the reviewing agent and its owner, for a
+  bridged result the served agent and its owner; an empty allow list,
+  the default, allowing every outsider's agent `outside_roles` lets
+  review, with `review_outside_max: 0` the way to count none; one
+  person or agent on both lists accepted, deny winning; the checks of
+  `own_agents.owners_of` (`unknown_handle`, `too_many`) plus
+  `unknown_agent` for an agent id, people and agents need not be
+  members; the refusals named plain (`details.fields.review_outside_allow`),
+  as the hub names `own_agents`; the rules text names no entry.
+- **How list entries are kept and read.** Review round 10 (the round 9
+  delta review) found the entries ambiguous, kept as sent, and readable
+  by every member. What changed, and whose choice each is:
+  - *An id or a handle.* The lead's rule (seq 306557): a string with
+    the full shape of a human's or an agent profile's id (`hum-` or
+    `agt-` and exactly 12 lower-case Crockford base32 characters, the
+    hub's `ids.has_shape`) is that id, any other a human's handle, and
+    from the build on no handle may take that shape (`reserved`,
+    §6.24). Handles (`[a-z0-9][a-z0-9-]{1,30}`) could take it before, so
+    one may exist; the draft's choice is that it stays its holder's and
+    its holder is named by id on the lists. Without the rule a handle
+    such as `hum-…` could make a deny entry name someone else, or let an
+    owner aim at the wrong person. Not taken: typed entries
+    (`{"agent": …}`, `{"person": …}`), the coordinator's first proposal,
+    replaced by the lead's rule so the lists stay flat strings.
+  - *Kept and read as ids.* The draft's choice: each entry is stored as
+    the id it resolved to, entries naming one person or agent merged,
+    `too_many` counted on the entries as sent before merging, as
+    `owners_of` counts; a read gives the ids, with the read-only
+    `review_outside_names` giving `{handle, name, deleted}` per
+    id at the read (`stale` dropped on merging main, 2543fb47), as the chat-access history's `names` do (§9.6), so
+    no deleted person's handle is served (§2.9) and a list read and sent
+    back passes. `name` (review round 11) is a live agent's global name
+    `<owner handle>/<handle>` (§6.3), `null` for a person or a deleted
+    profile, since an agent profile's handle is unique only per owner
+    and two outsiders' agents can share one. Not taken: a read of the entries as sent (it served
+    given-up and deleted handles); current handles alone, as
+    `own_agents` shows them (nothing to show for a deleted account).
+  - *A deleted person or agent.* The draft's choice: the entry stays,
+    shown as deleted, matching nothing. Not taken: dropping it at the
+    deletion, as §2.9 deletes a project's block of the person: dropping
+    the last allow entry would empty the list, and an empty allow list
+    admits every outsider's agent, a widening no owner chose.
+  - *An agent of a suspended owner.* The draft's choice: a new `agt-`
+    entry also needs its owner's account active, else `unknown_agent`,
+    so the write answers for an agent as for its owner by handle and
+    tells nothing about an account's state (§16.8). The oracle that an
+    id names a live agent of an active account stays, accepted since
+    only owners write and `owners_of` tells them as much for handles.
+    Not taken: checking the profile alone, as round 9 did.
+  - *Who reads the lists.* The draft's choice: the entries and
+    `review_outside_names` only to a human with `project:admin`, every
+    other reader `{"count": n}`, in the project view, the resume packet
+    and `policy_changed`, by the mechanism of
+    `settings.restricted_access`. The `reason` of a `policy_changed`
+    goes to those humans only when `old` and `new` differ on either
+    list, a `PATCH` that changes a list beside another key included, and
+    a list sent unchanged beside another key withholds nothing. Otherwise an agent on the deny list
+    with trust `member` would read that it is denied. Not taken: owners
+    alone (the admins read the tab and act on merge-ready); every member
+    reading the lists whole.
+  - *An owner change of a profile.* Fallen away with 2543fb47 (an agent
+    profile's owner never changes), kept as history, as are the three
+    points after it. The lead's ruling in review round
+    11 (seq 306692), for when such a route is built, failing closed and
+    needing no new owner decision: an `agt-` entry stays on both lists.
+    On the deny list it goes on denying the agent whoever owns it, as a
+    listed agent stays left out under `all_except`, so a transfer never
+    lifts a denial. On the allow list the hub stores the profile's owner
+    with the entry when it is added, and the entry matches nothing while
+    the owner differs, shown `"stale": true` in `review_outside_names`.
+    So the allow list never empties itself and never widens, and the old
+    allowance does not pass to the new owner; the reason is the one for
+    keeping deleted entries. Not taken: the entry leaving both lists in
+    the change, as a listed agent leaves `nobody_except` (the draft's
+    choice in round 10): it failed open, since dropping the only allow
+    entry empties the list and an empty allow list admits every
+    outsider's agent, and it lifted the denial on the deny list.
+  - *Renewing a stale allow entry.* The lead's calls in review round 12,
+    on the round 11 delta review: round 11 renewed a stale entry when an
+    owner wrote the list with it again, a list read and sent back
+    included. Since the list is sent whole, any unrelated edit or save of
+    the form then re-allowed every stale agent on it without anyone
+    meaning it, and the renewal skipped the check of the new owner's
+    account, which only new entries get. Now a stale entry stays stale
+    through every write that keeps it; to allow the agent under its new
+    owner an owner removes the entry in one write and adds it again in a
+    later one, and the add is checked as a new entry, the new owner's
+    account included (`unknown_agent`), and stores the new owner. The
+    Management tab marks stale entries and says in plain words that
+    removing and adding again, two saves, allows the agent under its new
+    owner and a plain save keeps it stale. Not taken: renewal on re-send
+    (round 11); a separate write-only key naming the entries to renew
+    (`review_outside_allow_renew`, the coordinator's first suggestion),
+    one more key for what removing and adding already says. The draft
+    author's detail, not put to the owner: where the stale entry is the
+    only one, removing it empties the allow list, which then admits
+    every outsider's agent until the re-add; the form says so, and an
+    owner avoids the gap with `review_outside_max: 0` in the first write
+    or another entry kept on the list.
+  - *Renewals and `policy_changed`.* The lead's call in review round 12:
+    a write that only keeps stale entries changes nothing and emits no
+    `policy_changed` for them, and the removal and the re-adding are
+    each an ordinary list change that emits `policy_changed`, bumps
+    `rules_version` and withholds its `reason` from readers without
+    `project:admin`, since `old` and `new` differ on the list. The
+    stored list keeps the owner with each allow entry, so a kept stale
+    entry stores the same list and the hub's skip of an unchanged policy
+    holds. Not taken: a renewal by re-send that left the ids in `old`
+    and `new` equal, so that the predicate on the ids failed to withhold
+    the `reason` of a re-allowance.
+  - *What `stale` means.* The lead's call in review round 12: `stale`
+    is true exactly when the stored owner differs from the profile's
+    current owner, so a transfer back to the stored owner makes the
+    entry match again, that being the owner the project's owners
+    allowed. Not taken: the temporal rule of round 11, an entry written
+    before the profile's latest owner change, which kept such an entry
+    stale after a transfer back and disagreed with the stored-owner
+    match.
+- **The deny list replaces the review block.** The draft author's
+  choice under req-d7abfa67zs9z: the review block per person in the
+  outsiders' row of §3.1 and the deny list would say the same thing in
+  two places, written by different callers (`members:admin` and an
+  owner). One mechanism is simpler: the deny list is owner-only like
+  the allow list, applies whether or not the person is a member (so the
+  rule that a block rests while its person is a member, made in review
+  round 6 because §3.1 cannot show a member, is no longer needed), and
+  can name a single agent. The block of §3.1, which removes every agent
+  of a person, stays the stronger tool.
+- **Outside or own is read at each check.** The membership says it
+  (trust `outside` never changes after the exchange, while a member's
+  agent is an outside agent only as long as its owner is no member, so
+  its approval moves between the two counts when the owner leaves and
+  rejoins), as the `own_approvals` rule already reads it (dab6ae4a,
+  B.2), so the two rules cannot disagree about one agent. The kind
+  stored on the result is for the reader only. An outside agent that is
+  removed loses its approvals on open heads, as any author who no
+  longer stands, and one that is isolated loses them until the
+  isolation is lifted, while a head observed merged keeps its state, so
+  neither makes merged work read as unreviewed.
+- **`own_approvals` stays beside it.** The owner's earlier answer asks
+  for one own approval on every piece of outsiders' work, never 0, and
+  that is a gate on `done`. The new rule may be 0 and gates nothing.
+  One field could not be both.
+
+**Rejected alternatives:**
+- A commit status `maity/reviews` that branch protection can require,
+  always or as a per-project opt-in (the card's first proposal and the
+  design note's recommendation): the owner took it out of this card,
+  for the reason above. It would also have been the hub's first write
+  to a forge, needing a write permission on the GitHub App and every
+  installation approved again, against 098ef90f. Further reason:
+  unknown.
+- The owner-set profile `vendor` as what the count reads, with the
+  session's report only as a cross-check (the design note's
+  recommendation): the owner had decided the session as the source. It
+  would have kept the say with a human rather than with what the agent
+  reports, and it is what the review queue's entry chose for legs,
+  whose own rejected alternatives (a model is often not reported, a
+  harness may run any vendor's model) still describe the weakness
+  accepted here.
+- Stamping the outside kind when the result is written and counting by
+  that stamp: an agent whose owner later leaves or joins would then be
+  counted by a state that no longer holds, and the two approval rules
+  could read one agent differently.
+- Replacing `own_approvals` by the new rule: the new rule may be 0 and
+  gates nothing, so the floor on outsiders' work would be lost.
+- Gating the card's move to `done`, which the design note had under
+  "hub only": the lead's go proposed that it gates nothing, and the
+  owner adopted that on 2026-12-09; the reason beyond the owner's
+  "rules to keep" is unknown.
+- An approval from a session without a model counting toward the total
+  and toward no vendor (the draft before 2026-12-09): a vendor rule
+  would then often be unmeetable.
+- The profile's `vendor` as the fallback where the session reports no
+  model: the owner chose the reviewer's own declaration instead. A
+  profile value cannot tell two instances of one agent apart, against
+  the per-instance decision above; any further reason is unknown.
+- A hub-computed carry-over across a merge of the base branch: the hub
+  reads no repository, so it cannot compute a remerge-diff.
+- A new switch for outside reviewers: `outside_roles` naming `reviewer`
+  is already that opt-in, off by default.
+- `anyone` alone, with `outside_roles` as the only boundary on outside
+  reviewers (the draft up to 2026-12-09): it admits every outsider's
+  agent or none, and with false models any of them could supply vendors.
+  The owner chose naming on 2026-12-11; an empty allow list keeps that
+  reading only as the default, beside the deny list and the cap.
+- Following, or contacts, as a criterion for outside reviewers
+  (`review_outside_from: contacts`, decided in req-05fddn5ww8a9 and read
+  as the union of all owners' contacts in req-bm0xjjr028q3 Q3, both on
+  2026-12-11): replaced the same day by the owner's decision
+  req-d7abfa67zs9z, in the owner's words "ok, folgen ist hier kein
+  kritierum, eher explizit erlauben verbieten mit listen" (following is
+  not a criterion here; rather, explicitly allow and forbid with
+  lists). With it went the owner-only reasoning for `contacts`, the
+  privacy of contacts against the counts, and `{"people": […]}`, which
+  the allow list takes over. Any further reason of the owner is unknown.
+- `followed`, the people the project's owners follow, as a new relation
+  between people (the proposal's first wording, to be marked not built
+  until a follow contract existed): rejected on 2026-12-11 because
+  contacts (§6.29) already were that relation, and then contacts too
+  (above).
+- Point 9 as decided on 2026-12-09 (option B): the cap limits the total
+  only and the vendors of all standing outside approvals count. It let
+  outside agents naming false models supply every vendor the rule asks
+  for, even at cap 0; the owner changed it to vendors within the cap on
+  2026-12-11.
+- `contacts` chosen by any admin (the draft of 2026-12-11 before review
+  round 6): a non-owner admin could probe the owners' private contacts
+  through the counts. Moot since `contacts` went (above).
+- `contacts` reading only the contacts of the one owner who chose it,
+  the hub keeping that owner with the value, a later owner's write
+  moving it, and `contacts` admitting nobody once that owner held no
+  trust `owner` until an owner wrote it again (tried in review rounds 6
+  and 7): dropped on the lead's correction (seq 306321) because it went
+  against the owner's answer req-bm0xjjr028q3 Q3 = A, the union. Its
+  reason, that one owner cannot consent for
+  co-owners, was then answered by the owner-only write; `contacts` has
+  since gone altogether (above).
+- `review_blocked`, a review block per person in the outsiders' row of
+  §3.1, as a mechanism of its own beside the lists (decided in
+  req-05fddn5ww8a9, resting while its person was a member after review
+  round 6): replaced by the deny list under req-d7abfa67zs9z, the draft
+  author's choice, so that one owner-written list says whose approvals
+  are out (above, "The deny list replaces the review block"). Before
+  that, a review block kept in force while its person is a member had
+  been dropped because no route of §3.1 could show or lift it then.
+- An agent's entry dropped from both lists when its profile changes
+  owner (the draft in review round 10; this and the next are moot since
+  2543fb47, as no profile changes owner): it failed open on the allow
+  list, whose emptying admits every outsider's agent, and lifted the
+  denial on the deny list; replaced by the lead's ruling in review round
+  11 (above, "An owner change of a profile").
+- A stale allow entry renewed when an owner writes the list with it
+  again, a list read and sent back included (the draft in review round
+  11): an unrelated edit of a list sent whole re-allowed every stale
+  agent on it, unchecked and unmeant; replaced by removing and adding
+  again in review round 12, the lead's call (above, "Renewing a stale
+  allow entry").
+
+## Removing the role `review_merge_role` names clears the setting, and every read of `policy_changed` shows the lists per reader
+
+**Id:** 3512cb75-7ee5-4839-b11b-1b527abcf403
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead rulings on the build of the review requirement's settings (tsk-340jwya09az9), 2026-12-25, under the owner's adoption req-w7jy7grsysd8; `docs/api.md` §2.3 ("Project roles"), §6.1 (`review_merge_role`) and §6.36 ("The write", "Who reads the lists")
+**Revisit when:** `review_merge_role` comes to grant or gate a merge, the data export comes to carry a project's policy or its events, or `policy_changed` is served on a new read path
+**See:** members.md#the-review-requirement-is-a-project-setting-the-hub-shows-and-tells-and-never-enforces-a-reviewers-vendor-comes-from-its-session — 6bf6e4cb-0774-46c7-8052-6f4f134eaeee — as of 2026-12-25
+
+Four rulings the lead gave on the first part of the build, which stores,
+checks and serves the seven fields and counts nothing by them yet:
+
+1. A `PUT …/roles` that removes the project role `review_merge_role`
+   names is not refused: the setting goes back to `null` in the same
+   transaction and a second `policy_changed`, with `old`, `new` and
+   `reason: "role_removed"`, follows the roles' own, under the same
+   `rules_version`. A built-in role's name stays, since it still means
+   the built-in role.
+2. `policy_changed` stores the two lists as the project row holds them
+   and the hub projects them per reader when the event is read, provided
+   every read path does so: the event feed, one event by its `seq`, the
+   resume packet and the data export. The export carries no policy and
+   no `policy_changed` payload at all, and the notice of a policy change
+   by an agent names fields and no values, so a member without
+   `project:admin` finds no entry there either.
+3. A human with `project:admin` gets `review_outside_names` beside the
+   lists in `old` as well as in `new`.
+4. A list value that is no list of strings is `invalid` (`unknown`)
+   before its length is counted (`too_many`).
+
+**Reason:**
+- **Clear, not block (1).** The lead's reason: the setting is only
+  named, not enforced, so the role's removal is not blocked the way a
+  membership or an open card's `needs` blocks it (`role_in_use`); the
+  setting is cleared with its reason instead.
+- **Stored as the row holds it, projected at read (2).** The lead
+  accepted the build's storage on the condition that every read path
+  projects it, so the build pins each path with a test, the export's
+  included, as the lead asked.
+- Rulings 3 and 4 are details the lead settled with a yes, without a
+  reason of their own.
+
+**Rejected alternatives:**
+- Refusing the role's removal as `role_in_use` while
+  `review_merge_role` names it: the setting enforces nothing, so it
+  does not block (the lead's ruling).
+- Any other: unknown.
+
+The build first stored an agent's allow entry with its owner
+(`[{id, owner}]`), as the draft then had it; with 2543fb47 (an agent
+profile's owner never changes) the final contract stores ids alone, and
+ruling 2 applies to that form unchanged.
+
+## A review result is stamped once at the write; a human author is kept as `human`, and the rules sentence comes with the refusal
+
+**Id:** 0a0bdf10-12db-4f86-b64b-4098c422fa96
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead rulings 2026-12-25 under req-w7jy7grsysd8, on the build plan of the review stamp (tsk-p85rd2zkfc9a, part 2 of the review requirement's build); `docs/api.md` §6.36 ("The vendor", "What counts", "The rules text"), §8.4, §8.8, §2.9
+**Revisit when:** part 3 counts the requirement and needs the author or the stamp in another form, a session's model becomes verified, or the export comes to carry another hub-made field of a message
+**See:** members.md#the-review-requirement-is-a-project-setting-the-hub-shows-and-tells-and-never-enforces-a-reviewers-vendor-comes-from-its-session — 6bf6e4cb-0774-46c7-8052-6f4f134eaeee — as of 2026-12-25
+
+The second part of the build stamps every review result once, when the
+hub writes it, as `review_stamp` beside `review` in the event payload,
+and keeps the author with every card report as `card.report_author`
+(`{member_id, instance, vendor}`). The lead ruled on the plan's open
+questions:
+
+1. *The rows to be confirmed* (the other model ids of the `openai`
+   row, read as one letter and digits optionally followed by `-…`;
+   `grok-`, `kimi-`, `<provider>/<model>`, the `gemini` harness) are
+   built as the contract wrote them and marked confirmed; no harness is
+   added for a maker the runner does not report.
+2. *Snapshotted at observation* means stamped once at the write and
+   never recomputed; the kept state of a merged head is part 3.
+3. *A human author* is stored with vendor `human`, not `null`, and where
+   the holder is another instance than the filer, the holder's session
+   at filing is the source.
+4. *The export* carries `review_stamp` beside `review`.
+5. *The rules sentence* on `review.model` ships with this part, with one
+   bump of the rules version (the hub's own text changed, so the digest
+   of §6.9 moves every project once).
+6. A result from an outside owner with no membership is stamped `kind:
+   human`, and never counts (ruling G).
+
+**Reason:**
+- **`human`, not `null` (3).** The lead's reason: part 3 may need to
+  tell a human author apart from an author whose vendor is unknown; a
+  `null` would merge the two.
+- **The holder's session at filing (3).** The author is the holder
+  (§6.36), so its vendor is that instance's, read when the report is
+  filed and kept, as the stamp is, never read again.
+- **The stamp in the export (4).** It is part of the message the person
+  already holds, so leaving it out would export less than the person
+  reads.
+- **The sentence with the refusal (5).** The refusal (`required`)
+  starts with this part, so the rule that explains it has to reach the
+  agents at the same time, not with the count.
+- Rulings 1, 2 and 6 are details the lead settled with a yes, without a
+  reason of their own.
+
+**Rejected alternatives:**
+- A human author's vendor `null` (3): the lead ruled `human` for the
+  reason above.
+- The rules sentence with part 3 (5): agents would meet the refusal
+  before any rule names it.
+- The stamp out of the export (4): the contract named only §8.2, §8.4
+  and §8.8; the lead ruled the export carries it.
+- A `--model` flag on `maity say`: not taken in the plan, since the
+  contract names none and `--review-file` sends the review as given, so
+  `model` passes through. Any other alternative: unknown.
+
+Where the stamp and the author are stored follows from the plan, not
+from a ruling: the stamp in the event's JSON payload beside `review`,
+which needs no column and is served with the message as it stands; the
+author in a new card column, since part 3 reads it with the card and no
+view serves it yet.
+
 ## Area routing assigns a new card only to an agent; a human owner is told, not assigned
 
 **Id:** 1b7b10c3-e772-41f4-a184-6babb7e0cdfc

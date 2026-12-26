@@ -49,6 +49,7 @@ from maity_hub import (
     public_people,
     public_projects,
     ranks,
+    review_lists,
     rules,
     seen_release,
     stars,
@@ -57,6 +58,7 @@ from maity_hub import (
     ticker,
     told,
     unconfirmed,
+    vendors,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
@@ -126,8 +128,7 @@ WAIT_TIMEOUTS = {name: seconds for seconds, names in _WAIT_TIMEOUTS.items() for 
 def wait_timeout(harness: str | None) -> int:
     """The hint for a declared harness, by name as agents write it ("Claude Code",
     "claude-code", "Oh-My-Pi"): case, hyphens, underscores and spacing do not matter."""
-    name = " ".join((harness or "").lower().replace("-", " ").replace("_", " ").split())
-    return WAIT_TIMEOUTS.get(name, WAIT_TIMEOUT_DEFAULT)
+    return WAIT_TIMEOUTS.get(vendors.harness_key(harness), WAIT_TIMEOUT_DEFAULT)
 
 
 # The operations an agent may call, by scope, or by any of several; each slice adds its
@@ -780,7 +781,13 @@ def _packet(
                 namespace.owner_of(conn, project)["handle"],
                 confirmed_by_of(conn, [project])[project.id],
             ),
-            "policy": policy_shown(conn, policy_of(project)),  # own_agents by handle (§6.1)
+            # `own_agents` by handle; the review lists as counts, since only a human with
+            # `project:admin` reads their entries (§6.1, §6.36).
+            "policy": review_lists.served(
+                conn,
+                policy_shown(conn, policy_of(project)),
+                review_lists.reads_lists(mine),
+            ),
             "absence": absence(project),
             "memory": memory_of(project),
             "rules_version": project.rules_version,

@@ -34,6 +34,7 @@ from maity_hub import (
     contacts,
     cross_chats,
     first_steps,
+    forge_credentials,
     group_chats,
     handles,
     inbox,
@@ -85,6 +86,7 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
             "recovery_codes_left": second_factor.recovery_codes_left(conn, human_id),
         },
         "forge_links": _forge_links(conn, human_id),
+        "forge_credentials": _forge_credentials(conn, human_id),
         "organisations": _organisations(conn, human_id),
         "abuse_reports": _abuse_reports(conn, human_id),
         # While the hub still keeps it, null otherwise: it ends with the first agent exchange or
@@ -518,6 +520,16 @@ def _forge_links(conn: Connection, human_id: str) -> list[dict[str, Any]]:
             }
         )
     return found
+
+
+def _forge_credentials(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The caller's forge write credentials (§11.8, §2.9): every field the owner reads, oldest
+    first, never the token."""
+    c = t.forge_credential.c
+    rows = conn.execute(
+        select(t.forge_credential).where(c.human_id == human_id).order_by(c.created_at, c.id)
+    ).all()
+    return [forge_credentials.view(row) for row in rows]
 
 
 def _runners(conn: Connection, human_id: str) -> list[dict[str, Any]]:
@@ -1178,6 +1190,8 @@ def _messages(
                     task=titles.card(payload.get("task_id")),
                     # What a review result judged and read (§8.4): null for every other type.
                     review=payload.get("review"),
+                    # The hub's stamp beside it (§6.36): part of the message they hold.
+                    review_stamp=payload.get("review_stamp"),
                 )
         out.append(item)
     return out

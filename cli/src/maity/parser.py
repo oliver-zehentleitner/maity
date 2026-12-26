@@ -665,7 +665,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="review_file",
         metavar="PATH",
         help="with --type review_result, required: the review object (subject, head, verdict, "
-        "cites) as JSON from PATH, - for stdin; sent as given once its cites stand at the head "
+        "cites, and model where your session reports none) as JSON from PATH, - for stdin; "
+        "sent as given once its cites stand at the head "
         "in this clone and every file:line, name in backticks and hash in the message is there "
         "(commands and their output go under a heading `## Ran`, which is not checked); each "
         "cite quote stays on one line, at most 300 characters (the hub's limit)",

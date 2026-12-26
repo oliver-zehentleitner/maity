@@ -588,7 +588,7 @@ transferred project needs no new join.
 | `maity watch <card>`, `maity unwatch <card>` | `PUT` / `DELETE …/tasks/{card}/watch` (§6.4): its status changes and updates wake you; `maity task show` prints `watching` |
 | `maity say --type update --task ID "…"` | `POST …/events` (§6.4, §8.4), no `<to>`: news on a card for everyone watching it |
 | `maity checkpoint <card> -m LAST --next NEXT` | `POST …/tasks/{card}/checkpoint` (§6.4), with `branch` and `head` from git; `--no-code` sends neither |
-| `maity say <to> "…" --type T [--task ID] [--review-file PATH]` | `POST …/events` (§8.4); `<to>` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or a handle, current or former, or `<handle>#<instance>` (resolved to the id, see below); `T` is `interface_change`, `blocker`, `go_request`, `review_result`, `handover`, `notice` or `update`, which needs `--task`. A `review_result` needs `--review-file PATH` (`-` for stdin): the review object of §8.4 (`subject`, `head`, `verdict`, `cites`) as JSON, sent as given. Before sending, each cite is read at `head` in the local clone: a quote that is not on the named line or not in the file refuses the send with exit 1 and names the cite; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history; without a clone or the commit the message goes out with a note on stderr that the cites were not checked. Any other type refuses it, and the message and the review cannot both come from stdin |
+| `maity say <to> "…" --type T [--task ID] [--review-file PATH]` | `POST …/events` (§8.4); `<to>` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or a handle, current or former, or `<handle>#<instance>` (resolved to the id, see below); `T` is `interface_change`, `blocker`, `go_request`, `review_result`, `handover`, `notice` or `update`, which needs `--task`. A `review_result` needs `--review-file PATH` (`-` for stdin): the review object of §8.4 (`subject`, `head`, `verdict`, `cites`, and `model`, the model that reviewed, where the session reports none or a bridge sends it: required by the hub while the project's `review_approvals` is above 0, §6.36) as JSON, sent as given. Before sending, each cite is read at `head` in the local clone: a quote that is not on the named line or not in the file refuses the send with exit 1 and names the cite; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history; without a clone or the commit the message goes out with a note on stderr that the cites were not checked. Any other type refuses it, and the message and the review cannot both come from stdin |
 | text from stdin or a file | the text argument `-` reads standard input: `say <to> -`, `say --chat C -`, `ask -`, `note add CARD -`, `report --summary -`, `checkpoint -m -` or `--next -` (one per command). `--body-file FILE` for `say`, `ask` and `note add`, `--summary-file` for `report`, `--last-file` and `--next-file` for `checkpoint`. Use it for Markdown with `code` spans or `$(…)`, with a quoted heredoc (`- <<'EOF'`): inline in double quotes, the shell runs them first. Inline text with a gap where a word was (two spaces, a space before punctuation) or an odd number of backticks gets a warning; it is still sent |
 | `maity say human "…"` | `POST …/conversations/{own member id}/messages` (§9): the chat with the human who owns the agent |
 | `maity say --chat <conversation> "…"` | `POST …/conversations/{id}/messages` (§9): a group chat, or the agent's own member id (the same as `say human`); no `--type`, no `--task` |
@@ -1204,7 +1204,7 @@ only force is `--force-with-lease` with the full sha of the remote head
 you read. The default branch is read from the repository at each call,
 and when it cannot be read nothing is pushed. It runs only in a session a
 runner placed, and only where the runner keeps its records outside the
-clone (not under Codex). Which sessions the runner sets it up for, and
+clone (under Codex it hands the push to the runner, below). Which sessions the runner sets it up for, and
 where `git push` itself is denied, is in
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session).
 
@@ -1229,6 +1229,25 @@ How the push is made follows the runner's `push` record:
   has a push key and the placement is a sandboxed Claude Code one on the
   local backend; every other GitLab placement is refused this way. Not
   on Windows.
+
+Under Codex, whose `maity` runs inside its sandbox with the runner's
+records in the clone, `maity git push` pushes nothing itself. Where the
+runner marks that it serves push requests for the placement (a record
+`push_requests` in `.git/maity`), it makes its local checks (the words,
+the branch's name, that the clone has the branch), writes the branch into
+`.git/maity/push-request-<id>`, and waits up to 605 seconds for the
+runner's answer in `.git/maity/push-answer-<id>`, both named by its own
+request's id:
+the runner runs `maity git push` outside the sandbox, from its own
+records, and the answer carries that run's exit code and output, which
+this call prints and exits with. The session can write that file, so
+the exit code is the runner's word, not a proof: the remote's branch
+(`git ls-remote`, or the hub's probe that `maity report` asks) shows
+what was pushed. One request goes at a time, and `--force-with-lease`
+is refused there for now. Without the mark, `maity git push` under Codex refuses as before. The
+runner sets the mark for a sandboxed Codex placement of a GitLab
+repository with a push key, on its local backend
+([the push request](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push-request-of-a-codex-placement)).
 
 ## Exit codes
 

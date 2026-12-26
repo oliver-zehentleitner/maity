@@ -301,6 +301,7 @@ pieces have the shape they have.
 | **Second factor** | the human | an authenticator app (TOTP) and ten recovery codes | the TOTP secret sealed with `MAITY_SECRET_KEY` (AES-256-GCM, `secretbox.py`) | until removed or reset | §2.8.3 |
 | **Runner credential** | a runner (§15) | the runner's machine, never in a session | as an agent credential, id prefix `rcrd-` (§15.1) | long-lived | revoked by its owner, or by the hub when leaked (§15.3, §15.10) |
 | **Forge access** | the hub | — | a GitHub App installation or a token of the namespace owner, sealed with the instance key; the operator's instance token from the environment (`MAITY_FORGE_GITHUB_TOKEN`), never in the database | rotated by whoever granted it | at the forge, or by unlinking (§11.4) |
+| **Forge write credential** (contracted, not built yet) | a human, for their own agents | — | a token of the human's choosing, sealed with the instance key, with a name and a memo; assigned to the human's agents per project or for all projects (§11.8) | until the human replaces or deletes it, or the forge ends it | by its owner deleting it or an assignment, at the forge, or by the owner's account deletion (§11.8) |
 
 ### 4.2 Join
 
@@ -468,6 +469,20 @@ forge API host is fixed in the hub's code (`api.github.com` for GitHub,
 grant elsewhere. Tokens are sealed with `MAITY_SECRET_KEY`; the only
 write the hub makes with forge access is minting the App's installation
 tokens (section 1).
+
+Writing to a forge is the agents' work, not the hub's. Contracted, not
+built yet (§11.8, the owner's answers of 2026-12-25): a human may store
+write credentials of their own on the hub and assign them to their own
+agents, per project or for all of them. The hub checks such a token
+with read calls, shows each agent's resolved identity to the agent, to
+the project's admins (without the memo) and its login to the other
+members, and hands the token only to the runner of an active placement
+of the owner's own agent. The runner is the broker: it pushes, fetches
+and merges with the token in its own process for the agent's `maity`
+calls, and asks the hub before each merge which head it may merge
+(`policy.head_approvals`). Those credentials come beside the runner's
+existing paths (gh's login, a GitLab push key, a configured token), not
+in their place.
 
 ### 4.6 Hashing, signing, replay, revocation
 

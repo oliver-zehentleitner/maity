@@ -2103,6 +2103,8 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 /* A field's wrapper inside a form (a label and its control, a hint, an error): one column, the label above the
    control. One class for every such wrapper (tsk-jpaqk8m7j52v), so none runs label and field inline. */
 .field-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+/* The grid above beats the browser's own [hidden]: a wrapper hidden by a view stays hidden (the Files view's Whose). */
+.field-stack[hidden] { display: none; }
 .sign-in-form button, .register-form button { justify-self: end; }
 /* The reset of a forgotten password (js/password-reset.js) lays out as registration does. */
 .reset-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }

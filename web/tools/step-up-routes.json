@@ -42,6 +42,20 @@
       "route": "PUT /me/forge/github/token"
     },
     {
+      "route": "POST /me/forge/credentials"
+    },
+    {
+      "route": "PATCH /me/forge/credentials/{credential_id}",
+      "body": "repositories",
+      "when": "a change of repositories"
+    },
+    {
+      "route": "PUT /me/forge/credentials/{credential_id}/token"
+    },
+    {
+      "route": "DELETE /me/forge/credentials/{credential_id}"
+    },
+    {
       "route": "POST /runners/enrollments",
       "when": "mints a credential"
     },

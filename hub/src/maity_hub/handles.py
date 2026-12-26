@@ -245,8 +245,9 @@ def holder(conn: Connection, scope: str, handle: str) -> str | None:
 
 def _only_kept_from_new_claims(handle: str) -> bool:
     """Whether the only reservation that hits `handle` is one its holder keeps (§16.11): the
-    load-test pattern, the length or a product word. A word of `RESERVED_FIRST` or a
-    misleading handle is still reserved when it is an own alias."""
+    load-test pattern, the length or a product word. A word of `RESERVED_FIRST`, a
+    misleading handle or an id-shaped one (`paths.id_shaped`, §6.24) is still reserved when it
+    is an own alias."""
     return (
         paths.kept_from_new_claims(handle)
         and handle not in paths.RESERVED_FIRST

@@ -15,7 +15,7 @@ the table and the columns; a pending provider registration then completes as one
 whose page asks for the handle and the display name again.
 
 Revision ID: 20261225120000_oauth_signup
-Revises: 20261223120000_note_confirm
+Revises: 20261225120000_forge_credential
 Create Date: 2026-12-25
 """
 
@@ -26,7 +26,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261225120000_oauth_signup"
-down_revision: str | None = "20261223120000_note_confirm"
+down_revision: str | None = "20261225120000_forge_credential"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -40,6 +40,7 @@ from maity_hub import (
     project_roles,
     review_delivery,
     reviews,
+    vendors,
     wakeups,
 )
 from maity_hub import tables as t
@@ -672,6 +673,7 @@ def post_message(
     agent: Any = None  # a direct chat's parties (`chat_parties`)
     human: Any = None
     review: dict[str, Any] | None = None
+    review_stamp: dict[str, Any] | None = None
     if body.type == "review_result":
         review, problems = reviews.check(body.review)
         if problems:
@@ -688,6 +690,8 @@ def post_message(
         # route's check on the row read first, decides whether it may post at all.
         mine = _locked(conn, mine)
         mine.require("events:post")
+        assert review is not None
+        review_stamp = _review_stamp(conn, mine, caller, review)
     # Presence, not value: an explicit null is refused like any other non-integer (§8.4).
     answered = _answered(conn, mine, body) if "in_reply_to" in body.model_fields_set else None
     if body.to_instance is not None and (
@@ -924,6 +928,8 @@ def post_message(
     record: tuple[bool, int | None] | None = None
     if review is not None:  # what a review result judged and read, and what it answers (§8.4)
         payload["review"] = review
+        # Beside `review`, not inside it: the hub's stamp, never the sender's (§6.36).
+        payload["review_stamp"] = review_stamp
         payload["in_reply_to"] = answered.seq if answered is not None else None
         # §2.3 "Own approvals": whether its author stands as a signer now, under the project
         # lock, recorded with the event and never reconstructed; and the pull request its
@@ -995,6 +1001,30 @@ def _locked(conn: Connection, mine: Membership) -> Membership:
     if row is None:  # the membership ended meanwhile
         raise not_found()
     return replace(mine, project=project, row=row)
+
+
+def _review_stamp(
+    conn: Connection, mine: Membership, caller: Caller, review: dict[str, Any]
+) -> dict[str, Any]:
+    """`review_stamp` for the review result `mine` writes now (§6.36, "The vendor"), read under
+    the project lock `_locked` took: the project's `review_approvals` and the sender's row as
+    they stand when the event is written. A human names no model (`not_allowed`); an agent whose
+    session reports none, or a bridge for the agent it serves, names one while the project asks
+    for approvals (`required`), and nothing is stored then. `kind` is the sender's standing then,
+    for display only: `human`, `outside` (an outside agent, §2.3 "Own approvals") or `own`."""
+    declared = vendors.declared_model(review)  # a blank one counts as none (§6.36)
+    if mine.row.human_id is not None:
+        if review.get("model") is not None:  # a human names none, blank or not
+            raise invalid({"review.model": "not_allowed"}, "a human names no model")
+        return vendors.stamp(caller, None, vendors.HUMAN)
+    if (
+        declared is None
+        and vendors.session_model(caller) is None
+        and (mine.project.review_approvals or 0) > 0
+    ):
+        raise invalid({"review.model": "required"}, vendors.REQUIRED_MESSAGE)
+    outside = own_approvals.outside_agent(conn, mine.project, str(mine.row.agent_id))
+    return vendors.stamp(caller, declared, "outside" if outside else "own")
 
 
 def _answered(conn: Connection, mine: Membership, body: MessageIn) -> Any:

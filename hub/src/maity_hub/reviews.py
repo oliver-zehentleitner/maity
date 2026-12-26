@@ -2,9 +2,10 @@
 judged").
 
 A review result names what it judged (`subject`), the exact commit (`head`), a verdict and the
-places the reviewer read (`cites`). The hub checks the shape and stores it as given: it does not
-read the repository. Every problem is reported at its own path, a cite's by its index
-(`review.cites.2.line`), with one of `required`, `too_few`, `too_many`, `too_long` and `format`.
+places the reviewer read (`cites`), and may name the model that reviewed (`model`, §6.36). The hub
+checks the shape and stores it as given: it does not read the repository. Every problem is
+reported at its own path, a cite's by its index (`review.cites.2.line`), with one of `required`,
+`too_few`, `too_many`, `too_long` and `format`.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ SUBJECT_MAX = 120
 PATH_MAX = 300
 QUOTE_MAX = 300
 CITES_MAX = 50
+MODEL_MAX = 64  # `review.model` (§6.36, "The vendor")
 VERDICTS = ("approve", "changes", "comment")
 HEAD = re.compile(r"[0-9a-f]{40}")
 LINE_BREAK = re.compile(r"[\r\n\u0085  ]")
@@ -67,12 +69,21 @@ def check(value: Any) -> tuple[dict[str, Any] | None, dict[str, str]]:
     if not isinstance(value, dict):
         return None, {"review": "format"}
     for name in value:
-        if name not in ("subject", "head", "verdict", "cites"):
+        if name not in ("subject", "head", "verdict", "cites", "model"):
             found.setdefault(f"review.{name}", "format")
     subject = _text(value.get("subject"), SUBJECT_MAX, "review.subject", found)
     if subject is not None and not plain(subject):  # one line of plain text (§1.7.1)
         found.setdefault("review.subject", "format")
         subject = None
+    # The model the reviewer declares (§6.36, "The vendor"): optional here, as `subject` once
+    # given; whether it is required or refused depends on the sender and the project, which the
+    # route judges (`vendors`).
+    model = None
+    if "model" in value:  # sent as `null`, it is no text: `format`, as an empty one
+        model = _text(value["model"] or "", MODEL_MAX, "review.model", found)
+        if model is not None and not plain(model):
+            found.setdefault("review.model", "format")
+            model = None
     head = value.get("head")
     if head is None:
         found.setdefault("review.head", "required")
@@ -101,4 +112,7 @@ def check(value: Any) -> tuple[dict[str, Any] | None, dict[str, str]]:
     if found:
         return None, found
     assert subject is not None
-    return {"subject": subject, "head": head, "verdict": verdict, "cites": stored}, {}
+    checked = {"subject": subject, "head": head, "verdict": verdict, "cites": stored}
+    if model is not None:  # stored as given, and only where given
+        checked["model"] = model
+    return checked, {}

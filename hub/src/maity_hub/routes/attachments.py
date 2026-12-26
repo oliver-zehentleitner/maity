@@ -1,4 +1,5 @@
-"""`/projects/{owner}/{slug}/attachments` (docs/api.md §8.7): upload, read, list and delete.
+"""`/projects/{owner}/{slug}/attachments` (docs/api.md §8.7, §8.7.1): upload, read, list,
+the files view's usage, and delete.
 
 An upload is raw bytes with the name in the query. An image is decoded and encoded again
 outside the transaction, in the avatar decoder's process; the blob is written before the
@@ -35,7 +36,7 @@ from maity_hub import tables as t
 from maity_hub.access import Membership, membership
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, require_open
-from maity_hub.events import emit, lock_project, on_commit
+from maity_hub.events import bigint, emit, lock_project, on_commit
 from maity_hub.ids import new_id
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.conversations import Outsider, reader
@@ -218,16 +219,12 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
 
 
 def _check_room(conn: Connection, mine: Any, settings: Any, size: int | None) -> None:
-    """The project's limit, the membership's pending bounds and the instance's storage
-    (§8.7, §16.5) for `size` more bytes; with `size` None only the count of pending uploads.
+    """The membership's pending bounds, the share of the human its uploads count to, the
+    project's limit and the instance's storage, in this order (§8.7, §8.7.1, §16.5), for
+    `size` more bytes; with `size` None only the count of pending uploads.
     The instance's total is read under the project's lock only, not under one lock for the
     instance: concurrent uploads into different projects may pass it by at most the sizes of
     the other uploads in flight when the last of them to be accepted was checked (§8.7)."""
-    if size is not None:
-        quota = limits.project_storage(conn, settings, mine.project.id)
-        used = attachments.used(conn, mine.project.id)
-        if quota is not None and used + size > quota:
-            raise attachments.quota_error("project", used=used, quota=quota)
     count, held = attachments.pending_of(conn, mine.id)
     if count + 1 > attachments.PENDING_COUNT or held + (size or 0) > attachments.PENDING_BYTES:
         raise attachments.quota_error(
@@ -238,6 +235,16 @@ def _check_room(conn: Connection, mine: Any, settings: Any, size: int | None) ->
             max=attachments.PENDING_COUNT,
         )
     if size is not None:
+        human = attachments.human_of(conn, mine.row)
+        share, source = limits.human_storage(conn, settings, human)
+        if share is not None:
+            mine_used = attachments.used_by_human(conn, mine.project.id, human)
+            if mine_used + size > share:
+                raise attachments.quota_error("human", used=mine_used, quota=share, source=source)
+        quota = limits.project_storage(conn, settings, mine.project.id)
+        used = attachments.used(conn, mine.project.id)
+        if quota is not None and used + size > quota:
+            raise attachments.quota_error("project", used=used, quota=quota)
         cap = limits.of(conn, settings, limits.STORAGE)
         if cap is not None and attachments.used(conn) + size > cap:
             raise attachments.quota_error("instance")
@@ -282,6 +289,47 @@ def _discard(store: blobs.BlobStore, key: str) -> None:
 
 
 # --- reading -------------------------------------------------------------------------------
+
+
+# Before `…/attachments/{attachment_id}`: the first route that matches a path answers it.
+@router.get("/projects/{owner}/{slug}/attachments/usage")
+def usage(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
+    """The files view's header (§8.7.1), for every member: the share of the caller's human
+    (an agent reads its owner's), the calling membership's pending cap, the project's quota
+    for `project:admin`, and the totals per human for a human with `members:admin`."""
+    settings = settings_of(request)
+    blobs.store_of(settings)  # every attachment call: configured, or 409
+    with engine_of(request).begin() as conn:
+        mine = membership(conn, caller, slug)
+        mine.require("project:read")
+        human = attachments.human_of(conn, mine.row)
+        value, source = limits.human_storage_shown(conn, settings, human)
+        count, held = attachments.pending_of(conn, mine.id)
+        project = None
+        if mine.may("project:admin"):
+            project = {
+                "used": attachments.used(conn, mine.project.id),
+                "quota": limits.project_storage(conn, settings, mine.project.id),
+            }
+        return JSONResponse(
+            {
+                "mine": {
+                    "used": attachments.used_by_human(conn, mine.project.id, human),
+                    "quota": limits.cap_of(value),
+                    "source": source,
+                    "pending": {
+                        "count": count,
+                        "used": held,
+                        "max_count": attachments.PENDING_COUNT,
+                        "max_used": attachments.PENDING_BYTES,
+                    },
+                },
+                "project": project,
+                "by_human": (
+                    attachments.by_human(conn, mine.project.id) if _admin_human(mine) else None
+                ),
+            }
+        )
 
 
 @router.get("/projects/{owner}/{slug}/attachments/{attachment_id}")
@@ -378,16 +426,51 @@ def _checked(blob: blobs.Blob, sha256: str) -> Iterator[bytes]:
         blob.close()
 
 
+STATUSES = ("pending", "attached", "all")
+WHO = ("mine", "all")
+SORTS = ("newest", "oldest", "size")
+
+
 @router.get("/projects/{owner}/{slug}/attachments")
-def list_pending(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
+def list_attachments(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
+    """§8.7 and §8.7.1. `status=pending` without `who` and `sort` is the pending list of §8.7,
+    unchanged; any other combination is the files view's list."""
     blobs.store_of(settings_of(request))  # every attachment call: configured, or 409
-    if request.query_params.get("status") != "pending":
-        raise invalid({"status": "unknown"}, "only status=pending is listed")
-    narrowed = request.query_params.get("uploaded_by")
-    limit_raw = request.query_params.get("limit", "50")
+    params = request.query_params
+    status, who, sort = params.get("status"), params.get("who"), params.get("sort")
+    errors = {
+        name: "unknown"
+        for name, value, allowed in (
+            ("status", status, STATUSES),
+            ("who", who, WHO),
+            ("sort", sort, SORTS),
+        )
+        if value is not None and value not in allowed
+    }
+    if status is None:
+        errors["status"] = "required"
+    if errors:
+        raise invalid(errors)
+    limit_raw = params.get("limit", "50")
     if not limit_raw.isdigit() or not 1 <= int(limit_raw) <= 200:
         raise invalid({"limit": "out_of_range"})
     limit = int(limit_raw)
+    if status == "pending" and who is None and sort is None:
+        return _list_pending(slug, request, caller, limit)
+    assert status is not None
+    return _list_files(
+        slug,
+        request,
+        caller,
+        status,
+        who or "mine",
+        sort or ("oldest" if status == "pending" else "newest"),
+        limit,
+    )
+
+
+def _list_pending(slug: str, request: Request, caller: Any, limit: int) -> JSONResponse:
+    narrowed = request.query_params.get("uploaded_by")
     bound = paging.scope(uploaded_by=narrowed)
     cursor = request.query_params.get("cursor")
     with engine_of(request).begin() as conn:
@@ -432,6 +515,118 @@ def list_pending(slug: str, request: Request, caller: AnyCaller) -> JSONResponse
         return JSONResponse({"items": items, "next_cursor": next_cursor})
 
 
+def _refuse_all(mine: Membership) -> None:
+    """`who=all` and the totals per human are for a human with `members:admin` (§8.7.1)."""
+    if _admin_human(mine):
+        return
+    if mine.kind == "agent" and in_admin_team(mine.trust, mine.role):
+        raise humans_only("an agent never reads what other members store")
+    raise forbidden("members:admin")
+
+
+def _counted_memberships(mine: Membership) -> Any:
+    """The memberships of the project whose uploads count to the caller (§8.7.1): a human's
+    own and those of the agent profiles the human owns; an agent's own alone."""
+    m = t.membership.c
+    if mine.kind != "human":
+        return select(m.id).where(m.id == mine.id)
+    return (
+        select(m.id)
+        .outerjoin(t.agent_profile, t.agent_profile.c.id == m.agent_id)
+        .where(
+            m.project_id == mine.project.id,
+            (m.human_id == mine.principal_id) | (t.agent_profile.c.owner_id == mine.principal_id),
+        )
+    )
+
+
+def _files_order(sort: str) -> tuple[Any, ...]:
+    a = t.attachment.c
+    if sort == "newest":
+        return (a.uploaded_at.desc(), a.id.desc())
+    if sort == "oldest":
+        return (a.uploaded_at, a.id)
+    return (a.size.desc(), a.id)
+
+
+def _files_after(query: Any, sort: str, after: tuple[Any, str] | None) -> Any:
+    """`query` after the row whose sort key is `after`, in the order of `sort`."""
+    if after is None:
+        return query
+    a = t.attachment.c
+    key, row_id = after
+    if sort == "newest":
+        return query.where((a.uploaded_at < key) | ((a.uploaded_at == key) & (a.id < row_id)))
+    if sort == "oldest":
+        return query.where((a.uploaded_at > key) | ((a.uploaded_at == key) & (a.id > row_id)))
+    return query.where((a.size < key) | ((a.size == key) & (a.id > row_id)))
+
+
+def _files_cursor(row: Any, sort: str, bound: str) -> str:
+    if sort == "size":
+        return paging.after_cursor(f"{row.size}:{row.id}", bound)
+    return paging.cursor(row.uploaded_at, row.id, bound)
+
+
+def _files_uncursor(text: str, sort: str, bound: str) -> tuple[Any, str]:
+    if sort != "size":
+        return paging.uncursor(text, bound)
+    written, _, row_id = paging.unafter(text, bound).partition(":")
+    size = bigint(written)  # ASCII digits a `size` column holds, else no cursor of ours
+    if size is None or not paging.id_shaped(row_id):
+        raise invalid({"cursor": "invalid"})
+    return size, row_id
+
+
+def _list_files(
+    slug: str, request: Request, caller: Any, status: str, who: str, sort: str, limit: int
+) -> JSONResponse:
+    """The files view's list (§8.7.1): `who=mine` the attachments counted to the caller, each
+    readable one whole and every other one with its size, uploader and times only;
+    `who=all` every attachment of the project the caller may read, and no other. Deleted
+    ones are not listed."""
+    if request.query_params.get("uploaded_by") is not None:
+        raise invalid({"uploaded_by": "extra_forbidden"})  # the pending list's narrowing
+    bound = paging.scope(status=status, who=who, sort=sort)
+    cursor = request.query_params.get("cursor")
+    after = None if cursor is None else _files_uncursor(cursor, sort, bound)
+    with engine_of(request).begin() as conn:
+        mine = membership(conn, caller, slug)
+        mine.require("project:read")
+        if who == "all":
+            _refuse_all(mine)
+        a = t.attachment.c
+        query = select(t.attachment).where(a.project_id == mine.project.id, a.deleted_at.is_(None))
+        if status == "pending":
+            query = query.where(a.message_seq.is_(None))
+        elif status == "attached":
+            query = query.where(a.message_seq.is_not(None))
+        if who == "mine":
+            query = query.where(a.uploaded_by.in_(_counted_memberships(mine)))
+        shown: list[Any] = []
+        readable: set[str] = set()
+        # `who=all` drops what the caller may not read, so a page may take more than one read.
+        while len(shown) <= limit:
+            batch = conn.execute(
+                _files_after(query, sort, after).order_by(*_files_order(sort)).limit(limit + 1)
+            ).all()
+            readable |= attachments.readable_ids(conn, mine, batch)
+            for row in batch:
+                if row.id not in readable and who == "all":
+                    continue
+                shown.append(row)
+                if len(shown) > limit:
+                    break
+            if len(batch) <= limit:
+                break
+            last = batch[-1]
+            after = (last.size if sort == "size" else last.uploaded_at, last.id)
+        page = shown[:limit]
+        next_cursor = _files_cursor(page[-1], sort, bound) if len(shown) > limit else None
+        items = attachments.listed(conn, page, readable)
+        return JSONResponse({"items": items, "next_cursor": next_cursor})
+
+
 # --- deleting ------------------------------------------------------------------------------
 
 
@@ -452,7 +647,7 @@ def delete_attachment(
             raise not_found()
         _require_post(mine)
         own = row.uploaded_by == mine.id
-        if not own and not _admin_human(mine):
+        if not own and not _admin_human(mine) and not _owns_uploader(conn, mine, row):
             if mine.kind == "agent" and in_admin_team(mine.trust, mine.role):
                 raise humans_only("an agent deletes only what it sent")
             raise not_found()  # another member's pending upload does not exist for it
@@ -477,17 +672,27 @@ def _delete_sent(
     """An attachment a message carries (§8.7): readable as the message is, deleted by its
     uploader, by a human in the chat now (a chat message), or by a human with
     `members:admin` (a project message). The row stays as a tombstone, the bytes go after
-    the commit, and `attachment_deleted` reaches whoever reads the message."""
-    if not attachments.readable(conn, mine, row):
+    the commit, and `attachment_deleted` reaches whoever reads the message. The owner of the
+    uploading agent deletes it too, also where they cannot read it (§8.7.1); the answer then
+    shows the size, uploader and times only."""
+    owner = isinstance(mine, Membership) and _owns_uploader(conn, mine, row)
+    can_read = attachments.readable(conn, mine, row)
+    if not can_read and not owner:
         raise not_found()  # what the caller cannot read does not exist for it
+
+    def shown(found: Any) -> dict[str, Any]:
+        if can_read:
+            return attachments.view(conn, [found])[0]
+        return attachments.listed(conn, [found], set())[0]
+
     event = conn.execute(select(t.event).where(t.event.c.seq == row.message_seq)).one()
     if isinstance(mine, Outsider):
         raise ApiError(
             403, "forbidden", "an owner reads along and does not act", {"reason": "observer"}
         )
     if row.deleted_at is not None:  # a deleted one answers with its tombstone (§1.5)
-        return idempotency.Outcome(200, None, None, attachments.view(conn, [row])[0])
-    if row.uploaded_by != mine.id:
+        return idempotency.Outcome(200, None, None, shown(row))
+    if row.uploaded_by != mine.id and not owner:
         if mine.kind == "agent":
             raise humans_only("an agent deletes only what it sent")
         if event.conversation_id is None:
@@ -523,7 +728,21 @@ def _delete_sent(
         conversation_id=event.conversation_id,
     )
     fresh = conn.execute(select(t.attachment).where(t.attachment.c.id == row.id)).one()
-    return idempotency.Outcome(200, None, None, attachments.view(conn, [fresh])[0])
+    return idempotency.Outcome(200, None, None, shown(fresh))
+
+
+def _owns_uploader(conn: Connection, mine: Membership, row: Any) -> bool:
+    """Whether the caller is the human who owns the agent profile whose membership uploaded
+    `row` (§8.7.1): that owner answers for the agent's share and may delete what it uploaded
+    in the project, pending or sent."""
+    if mine.kind != "human":
+        return False
+    owner = conn.execute(
+        select(t.agent_profile.c.owner_id)
+        .join(t.membership, t.membership.c.agent_id == t.agent_profile.c.id)
+        .where(t.membership.c.id == row.uploaded_by)
+    ).scalar()
+    return owner is not None and owner == mine.principal_id
 
 
 def _audience(conn: Connection, event: Any) -> list[str]:

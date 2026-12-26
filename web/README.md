@@ -277,7 +277,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/all/whats-new` | What's new, from the header's help menu (`?`): the releases of this hub newest first, each with its date, its highlights and All changes (`js/all-pages.js`, from `js/whats-new.js`, built by `tools/whats_new.py` from `../CHANGELOG.md` and `whats-new.json`); opening it stores the newest as `seen_release` (`PATCH /me`, docs/api.md §5.1), and the `?` carries a dot while a release is newer than that |
 | `/all` | the inbox across every project, each entry with its project's badge (logo or monogram, name, state) before it, as a link to the project; filterable by project and groupable by project (each group a heading with its own list; the filter holds in `/all` only, and answering opens the next entry as it stands on screen); the landing page with more than one project, and with none (then it offers **Create a project**) |
 | `/new` | create a project; also **Project** in the header's **"+"** menu. Where the hub takes `owner` and the human is in an organisation that lets them create projects, **Owner** chooses between them and that organisation (`docs/api.md` §6.26); the address is then `<organisation>/<slug>`. **Private** is unticked for the namespace owner and ticked and fixed for anyone else in an organisation (§16.9); the next page says what the hub made of it |
-| `/login` | the login page, always; signed in, the dashboard's start (the root without a session is the hub's own landing page where one is on, §16.7), with links to the legal pages that are set. `/login?next=<route>` signs in and goes on to that dashboard path (a path on this host, not one of the hub's own, `docs/api.md` §2.6.5), passed to the password, mail-link and device sign-in calls; the page offers **Create an account** where `GET /auth/methods` says the instance registers. Without a session it, like `/register`, stands in the frame of the pages without a session (`js/site-chrome.js`, `docs/api.md` §16.7.5): the landing page's header and footer from `GET /site/chrome`, asked with the address's `?lang=` or, without one, the last one this page saw (`M.i18n.frameAddress`), the page's language then following the answer unless a language was chosen on this page, which comes first (`web/context/rendering.md`), the hub's two stylesheets under `/assets/landing/` on only while the page stands, the app's own bar hidden meanwhile; when that read fails, the page stands without the frame, with the app's bar and the legal links under the form |
+| `/login` | the login page, always; signed in, the dashboard's start (the root without a session is the hub's own landing page where one is on, §16.7), with links to the legal pages that are set. `/login?next=<route>` signs in and goes on to that dashboard path (a path on this host, not one of the hub's own, `docs/api.md` §2.6.5), passed to the password, mail-link and device sign-in calls and to a provider's start (§2.11.2); the page offers **Create an account** where `GET /auth/methods` says the instance registers. Without a session it, like `/register`, stands in the frame of the pages without a session (`js/site-chrome.js`, `docs/api.md` §16.7.5): the landing page's header and footer from `GET /site/chrome`, asked with the address's `?lang=` or, without one, the last one this page saw (`M.i18n.frameAddress`), the page's language then following the answer unless a language was chosen on this page, which comes first (`web/context/rendering.md`), the hub's two stylesheets under `/assets/landing/` on only while the page stands, the app's own bar hidden meanwhile; when that read fails, the page stands without the frame, with the app's bar and the legal links under the form |
 | `/invite/<token>` | an invitation (`js/invite.js`, §3.4), with or without a session, as one centred card like sign-in and register: the project's logo or monogram, who invites to which project as what, the note, until when, whether it is for one address; signed out **Sign in to accept** and, where the hub registers or the invitation admits, **Create one**, both returning here; signed in **Join <project> as <you>** (`POST …/accept`), then the way into the project; a refusal (address mismatch, already a member, void, project closed, account pending) said in the hub's words with its reason; an unknown, used, expired or revoked link one answer. Its token is in the path, so no link or request on it sends a `Referer`: the hub's `Referrer-Policy: no-referrer` on the shell under `/invite/`, and the page's own `<meta name="referrer">`, also while a maintenance window stands instead |
 | `/invite` | **Invite a person** (`js/invitations.js`, §16.11), from the header's **"+"** → **User** and Members' **Invite user**: the projects where the human adds members (a trust that governs); the one chosen (`?project=<owner>/<slug>`, else the first) with the invitation form and its invitations as on the list (§3.4: trust, role, the person's **Handle** first or an **Email address**, validity, note, **Link via <join host>** where the hub names one, the link once with **Copy**; by handle no link and no address, the person answers in their inbox, and a refused handle is said in words; the last 30 days with their state, the handle or address each is for, and **Revoke** on an open one), the other projects' invitations below without a form; choosing again while the page reads draws each project once. Someone who adds members nowhere is told so; an organisation's invitations (§6.26) are not here |
 | `/register?next=<route>` | registration (`js/register.js`, §2.7.1): the address and a password (at least 12 characters, asked twice), `POST /auth/register` with the `next`, then "check your mail" — the same for every address; the address starts filled in when the registration link's page sent the person here with **Register again** after a wrong password (from a dead link's page it starts empty, since that page names no address): the hub hands it over in the `maity_register_again` cookie (`Path=/register`, ten minutes), which the page reads once and removes, so it never stands in the address; where the hub has terms (`terms` in `GET /auth/methods`), the form names them with their version, linked when the address is plain `https`, since they are accepted on the link's page; offered where the instance registers, or where the invitation in `next` admits (§3.4, `registration: sign_in_or_register`), else it says the hub does not create accounts on request. The account is made from the mailed link, which returns to `next`. An account that waits for approval (§2.7.5) sees one page, "Your account waits for the operator's approval", and Sign out |
@@ -285,7 +285,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/agents`, `/agents/<id>`, `/agents/placements`, `/agents/maintenance`, `/agents/chat-access` | **Your agents**, from the **Agents** tab under **All projects**, the header's **"+"** → **Agent** and the gear menu. A profile's settings hold **Allowed projects** (§6.3): **Any project**, or a checkbox per project and names typed in; the join panel and **Add to a project** offer only what the list allows. At the head **New agent profile** and **Join an agent**, each form closed until clicked. Join: a project chosen (`?project=<owner>/<slug>` chooses it and opens the panel) and that project's join panel (`js/join.js`). Below, the profiles as a list like Members (picture, name and global handle, projects, active instances, presence), each with **Manage**, which opens under the row what follows, and per membership the instances with their credentials and revocation (§6.17); a profile just made, or the one in `/agents/<id>`, opens its row. Every agent profile of the human (`docs/api.md` §6.3) with its picture, its memberships (trust, role, instances against the team's limit, the rulebook linked), its name, git identity and handle (a rename keeps the old handle as an earlier one), its deletion. **Add to a project** opens that project's Agents with the join panel open and the profile chosen (`/<owner>/<slug>/agents/join?agent=<id>`); a membership links to its card there and to its rulebook. `/agents/<id>` marks one profile. The page has four tabs (§16.11, tsk-3s3eb6bsp15n): the list at `/agents`; **Managed agents** at `/agents/placements`, one section per project the human reads where one of their agents is a member, each listing only those agents' placements with the project's actions (`js/placements.js`, `GET …/placements` per project, read when the tab opens; starting an agent stays in the project's **Join an agent** form, its part on a runner); and **Maintenance notices** at `/agents/maintenance` (`js/broadcasts.js`, `docs/api.md` §16.12, `/me/broadcasts`): all of one's agents, none, only those ticked, or all but those ticked get the hub's notice of a maintenance window; the 503 during a window reaches every agent all the same; and **Chat access** at `/agents/chat-access` (`js/chat-access.js`, `docs/api.md` §9.6, `/me/chat-access`): the allow and deny entries for one's agents, an allow edited in place (only what changed is sent; a new time starts from the edit), each entry removed after a confirmation, and a form for each kind; whom a new entry names is chosen among the members of one's projects, a project among one's projects; under the lists, **History** (`/me/chat-access/history`): each change of an entry and each answer to a chat request, newest first, 50 a page with **Show more**, a request named by its id and an entry still there shown in the lists |
 | `/runners`, `/runners/pair` | the runners (`/runners/pair` with the pairing form open): small services on the operator's machines that start agents for the projects they are allowed in; **Runners**, the last tab under **All projects** (a human's, as **Agents**), **Runners** in the header's gear menu and **Runner** in its **"+"** menu (they belong to the person, not to a project, so not in the projects' row) |
 | `/observe/<owner>/<slug>`, `/observe/<owner>/<slug>/<id>` | reading along in the group chats your agents are in, in a project you are not a member of (`docs/api.md` §9.2), and one of those chats by its id; named on `/all` |
-| `/admin` | instance administration: statistics, users, abuse reports, limits, mail settings, registration, sign-in methods (with the reset of a forgotten password by mail, `docs/api.md` §2.10, and why it is not offered while it is on: switched off, mail incomplete, no signing key), pages (`/admin/pages[/landing|legal|sign-in|sign-up|site]`: landing and legal pages, the pitch of sign-in and sign-up, the whole site's file), maintenance (`/admin/maintenance`, `js/admin-maintenance.js`, `docs/api.md` §16.12: announce a window in one's own time zone, change it, cancel it before it starts or end it early, every change listed newest first; while a window runs this section is reached alone from the full page) and health, for the instance admin only (`member.instance_admin` on `/me`); opened from **Settings → Instance administration**. **Reports** (`js/admin-reports.js`, `docs/api.md` §16.8): open reports first, newest first, filtered by status and type and paged; one opened shows the reporter's text and the snapshot (what was reported, as the reporter could read it) as plain text, and is resolved with **Dismiss**, **Hide**, **Remove** or **Suspend** and a note, each action's effect said under the choice, a suspension asked first; a resolved report is resolved again to replace its action. **Limits** (`js/admin-limits.js`, `docs/api.md` §16.5): agent profiles per person, organisations owned per person and projects per namespace (a person's or an organisation's), each as a number (1–10000), earlier names per handle or project (`max_aliases`, 1–8, never no limit), each project's attachment storage in MiB (1 MiB to 1 PiB, sent as bytes), and the attachment storage of the whole hub in whole GiB (1 GiB to 1 PiB, sent as bytes; a stored value that is no whole GiB is shown rounded and kept until a value is typed), each also as no limit or the default, with its source and, for the first four, how many people, namespace owners or names are at or over it, for the storage how much is stored (in MiB below 1 GiB); a value set by the environment is shown locked; only what changed is sent, `null` for the default, after the password or a code where the hub asks (§2.8.4) |
+| `/admin` | instance administration: statistics, users, abuse reports, limits, mail settings, registration, sign-in methods (with the reset of a forgotten password by mail, `docs/api.md` §2.10, and why it is not offered while it is on: switched off, mail incomplete, no signing key), pages (`/admin/pages[/landing|legal|sign-in|sign-up|site]`: landing and legal pages, the pitch of sign-in and sign-up, the whole site's file), maintenance (`/admin/maintenance`, `js/admin-maintenance.js`, `docs/api.md` §16.12: announce a window in one's own time zone, change it, cancel it before it starts or end it early, every change listed newest first; while a window runs this section is reached alone from the full page) and health, for the instance admin only (`member.instance_admin` on `/me`); opened from **Settings → Instance administration**. **Reports** (`js/admin-reports.js`, `docs/api.md` §16.8): open reports first, newest first, filtered by status and type and paged; one opened shows the reporter's text and the snapshot (what was reported, as the reporter could read it) as plain text, and is resolved with **Dismiss**, **Hide**, **Remove** or **Suspend** and a note, each action's effect said under the choice, a suspension asked first; a resolved report is resolved again to replace its action. **Limits** (`js/admin-limits.js`, `docs/api.md` §16.5): agent profiles per person, organisations owned per person and projects per namespace (a person's or an organisation's), each as a number (1–10000), earlier names per handle or project (`max_aliases`, 1–8, never no limit), each project's attachment storage in MiB (1 MiB to 1 PiB, sent as bytes), one person's share of attachment storage in each project in MiB alike (`max_attachment_storage_per_human`, §8.7.1; one account's own value under **Users**), and the attachment storage of the whole hub in whole GiB (1 GiB to 1 PiB, sent as bytes; a stored value that is no whole GiB is shown rounded and kept until a value is typed), each also as no limit or the default, with its source and, for the first four, how many people, namespace owners or names are at or over it, for the storage how much is stored (in MiB below 1 GiB); a value set by the environment is shown locked; only what changed is sent, `null` for the default, after the password or a code where the hub asks (§2.8.4) |
 | `/sign-in/code#c=…` | the login page with a device code filled in: the URL in the QR of Sign in another device; sent only on the human's tap |
 | `/sign-in/second-factor`, `/sign-in/second-factor/email#<token>` | the **second step of a sign-in** (`js/second-factor.js`, `docs/api.md` §2.8.2, §2.8.8): any page shows it while the session owes the second factor, and nothing else. With TOTP: the app's code or a recovery code. With the mail as the factor: what the mail is doing (sent to `address_hint` or "your address"; how long until the next when rate-limited; unavailable), the mailed code and **Send again**; **Sign out and start again** ends it. The mail's link posts its token from the page (`?token=` in fixture mode) and drops it from the address; opened in a browser without that session it says to open it where the sign-in started, or to type the code there. A step-up of a human without TOTP under the mail factor mails a code and asks for it (`js/step-up.js`) |
 | `/account/security/device` | Sign in another device (`docs/api.md` §2.6.2): the code, its QR, the time left, then the approval; a tab of Security |
@@ -307,6 +307,7 @@ a human moderator writes the statement, adds a further step and files the report
 an eligible member posts once per topic in the open step;
 an invited human removes a text from the report.
 The series (§20.1) with their moderators (§20.2) are kept at the top of this view, under **Jour fixe series**, folded until opened and read only then, for a human with project:admin; Project settings link there |
+| `/<owner>/<slug>/files` | **Files** (§8.7.1), a tab after Ticker for every human member: one's share in the project and the files counted to it, for `members:admin` every file they may read and what each human stores; **Delete** after a confirmation (see **Attachments** below). `files` is among the hub's project views (`hub/src/maity_hub/paths.py`), so a reload there is the shell's `200` |
 | `/<owner>/<slug>/memory` | **Memory** (§19), a tab after Why: team, role and community entries as the hub lets the reader read them, by store, agent, role and text or tag, paged; add to a role's or, with `project:admin`, the community's; Delete with a reason where allowed, the row staying as "Deleted by … because …". Below it, one's own agents' souls, read and written by their owner only. |
 | `/<owner>/<slug>/settings`, `/<owner>/<slug>/settings/<tab>` | the project's **Settings** (for the namespace owner also the **Public page**, §16.9, `js/public-page.js`; the person's **Public profile** and links are on `/account`), its last tab (after Why), one view in sub-tabs (§16.11, `web/context/settings.md`), each at an address of its own and shown only where it has a section for the reader: **General** at `settings`, **Members and agents** at `settings/members`, **Way of working** at `settings/work`, **Moderation** at `settings/moderation` and **Runners** at `settings/runners` (see **Runners** below; `/<owner>/<slug>/runners` is gone, no redirect), for a member with `project:admin` (anyone else who opens one gets the first tab they are shown, `settings/mine`; `settings/general` leads to `settings`), and **Mine** at `settings/mine`, one's own settings for this project and, for the owner, the absence, for every human member (an agent without `project:admin` is offered no Settings; its address is not found) — each either **Use my default** (the personal value from the account, sent as `null`) or a value for this project, "Applies now" with the value the hub uses; on the project's tabs what one may change is a form, the rest is read only (the language, the project memory); language, state, onboarding, repository (sent exactly as typed, the stored URL with a trailing slash or surrounding spaces counting as unchanged, only an empty field removing it; the hub judges it and its answer is said at the field: the words for `details.hint`, an SSH address or a page under a repository, else the rule), the forge kind of the repository's host (`settings.repository_forge`: host and GitLab, Gitea or Bitbucket, or From the address, which sends `null`; links only; a human admin only; the hub's `not_a_host`, `github_not_remapped` and `unknown_forge` at their fields, and a setting that names another host said so), memory, Keep the Why commitment, badge, the change ticker (on or off, the contract files, who implements which section as lines `<section>: <token> …`, tokens that name nobody said as unresolved; read by every member, changed by a human admin; `js/ticker-settings.js`), the forge webhook (whether a secret is set and the last delivery with its result in words, `not_read` included; create, rotate after a confirm, remove; a new secret shown once with the payload URL; on a GitLab repository GitLab's steps, the secret as the Secret token and the triggers Merge request events and Deployment events, and the GitLab admin's step for a hub on a local or private address, then what a delivery has the hub do, a deploy reaching the ticker through it alone; a human admin only), a GitLab repository's project token (`js/forge.js`, `docs/api.md` §17.4.1: set by the namespace owner after the second factor with the repository URL shown, removed by them or a human admin without one; when and by whom it was set, its scopes, GitLab's expiry date with a warning from 14 days before it, the last check; only a project access token is taken; each refusal said; what the hub reads with it: the merge requests and their pipelines for the cards' reports, the card links, the merges for the ticker and the deploys the webhook reports), signing, logo and banner, uploads, blind removal — each for whom it is; a save stays on the tab and says so **Links** (`docs/api.md` §6.11): five fields for issues, wiki, discussions, docs and chat, only the changed ones sent, each refusal at its field; the set links show beside the repository in the header and on the overview |
 
@@ -1017,8 +1018,9 @@ too.
      the composer are the browser's, as before.
    - **Refused before sending:** over 10 MiB, or more than ten in one
      message. The hub's own refusals (the 20-file or 100 MiB pending
-     cap, the project's quota, an image's size in pixels, a closed
-     project) are said in words.
+     cap, the reader's share in the project with its numbers and, where
+     set for the account, so said, pointing to **Files**, the project's
+     quota, an image's size in pixels, a closed project) are said in words.
    - **Showing.** A message's image (PNG, JPEG or WebP, as the hub
      re-encodes it) is shown inline from the hub's own path
      (`…/attachments/{id}/content`). Every other file is its name, size
@@ -1034,6 +1036,26 @@ too.
      pending uploads of everyone and deletes them. Another member's shows
      only its size, uploader and expiry. A closed project offers no new
      file; the ones there stay readable.
+   - **Files** (`/<owner>/<slug>/files`, `js/files.js`, `docs/api.md`
+     §8.7.1), a tab for every human member: at the top the reader's share
+     in the project against its quota (the hub's value or one set for the
+     account, a full share flagged), their own uploads waiting to be sent,
+     the project's storage for `project:admin`, and for `members:admin`
+     what each human stores, their agents' included, by name where the
+     project lists them, else by the handle their agent's name starts
+     with, else by id (`by_human` gives ids only). Below, the files
+     counted to the reader's share (own uploads and their agents'),
+     **Whose** offering every file the reader may read where the hub
+     answered `by_human`; **Show** sent, waiting or both, **Order** newest,
+     oldest or largest first, **Show more** by the hub's cursor, which
+     belongs to the filter it came with. A row has its file as a download
+     link, size, uploader, date and a link to its message (the event's
+     page, which opens it where it lives), or for one waiting when it
+     expires; a row the reader may not read says so and shows its size,
+     uploader and date only. **Delete** asks first, then the hub decides
+     (the uploader, the owner of the uploading agent, an admin as §8.7
+     says); a refusal is said in the status line, the usage read again
+     after a deletion.
    - **Off on the instance.** A hub without an attachment store answers
      `409 attachments_not_configured`: no **Attach files**, no **Delete**,
      the files already there stay as links; a 404 is an error like
@@ -1364,6 +1386,13 @@ reason and sends the person a mail, after a step-up where the hub asks one; only
 person's press on its button resets anything. The form says so, and to
 confirm the request by another channel first, and says the hub's refusals in
 words. Not on one's own row: that is a recovery code or the operator's command.
+**Edit limits** on every row (`docs/api.md` §16.5.1, §8.7.1) opens the account's
+own attachment storage per project under the list, one form at a time with the reset:
+what applies now and where it comes from (the hub's value with its source, or
+the override with who set it and when), and the choice of the hub's value
+(`null`), a number of MiB (1 MiB to 1 PiB, sent as bytes) or no limit; only a
+change is sent, after a step-up where the hub asks one. The account's other
+overrides of §16.5.1 have no form yet.
 
 **Pictures** (on Profile, `/account`, `docs/api.md` §6.10). The account
 shows the human's picture as it shows now, where it comes from (uploaded,
@@ -1399,8 +1428,19 @@ versions**, read when opened.
 
 **Signing in without a password** (`docs/api.md` §2.6, `js/device-sign-in.js`,
 `js/qr.js`). The login page reads `GET /auth/methods` and, below the password
-form, offers what the hub has on: **Have a code?** and **Email me a sign-in
-link**; when that read fails, the password alone.
+form, offers what the hub has on: **Have a code?**, **Email me a sign-in
+link** and **Sign in with GitHub** or **GitLab** for each provider in its
+`providers` (§2.11; none while every provider is off, the default); when that
+read fails, the password alone.
+- *Sign in with GitHub* (or GitLab) posts `POST /auth/oauth/{provider}/start`
+  with the page's `next` and sends the browser to the `authorize_url` it gets,
+  only when that is a plain https address; the provider sends it back to the
+  hub's callback. A provider switched off meanwhile or not known to the hub
+  says "this hub does not offer it", a rate limit to wait a minute. The
+  provider's name comes from one map (`M.sessions.providerLabel`: `github` is
+  GitHub, `gitlab` GitLab, any other its id), shared with the sessions.
+  In fixture mode `?providers=github,gitlab` lists the providers and their
+  start names the provider's page.
 - *Sign in another device* (Security's **Another device**, `/account/security/device`) makes a
   code (`POST /auth/device-codes`) and shows it in three groups (`K7QM-4XPR-9D2F`), a
   QR of its URL and the time left by the hub's clock, with **Cancel**. Once the
@@ -1447,7 +1487,9 @@ link**; when that read fails, the password alone.
 
 **Sessions** (Security's tab, `/account/security/sessions`, `docs/api.md` §2.6.5, `js/sessions.js`):
 where the human is signed in, newest first, from `GET /auth/sessions?ended=true`.
-- Each says the browser and system it claimed, how it signed in, where
+- Each says the browser and system it claimed, how it signed in (a provider
+  sign-in by the provider's name, from the same map as the login page's
+  buttons, an unknown provider by its id; a completed registration in words), where
   from and when, which session approved a device code, and whether it is
   confirmed (`good_standing`) and passed the second factor (§2.8.7). The
   current one is marked.
@@ -1477,7 +1519,8 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   (`conflict`) is said, not approved, and the change that replaced it is
   shown. Where the settings that carry it cannot be read, a line says the
   page could not check for it, with the hub's reason, in the block's place.
-- **The mail sign-in banner**: while a sign-in by mail is unconfirmed and
+- **The sign-in banner**: while a sign-in by mail or with a provider
+  (§2.11.3: "New sign-in with GitHub: …") is unconfirmed and
   its session, or a session it approved by device code, is active, every
   other session shows it at the top of every page, and says which
   approved session is still active. **End this session** (one click)
@@ -1830,7 +1873,9 @@ the mock take membership changes as coming from that member, to show how
 the hub answers an admin agent (`docs/api.md` §2.3 ᵃ: a reviewer's role or
 pause and any removal answer 202 with a consent request to the owner);
 `?attachments=off` is an instance without an attachment store (every
-attachment call answers 409 `attachments_not_configured`). A project created there
+attachment call answers 409 `attachments_not_configured`); `?providers=github,gitlab`
+switches those sign-in providers on (§2.11: listed by `GET /auth/methods`, their
+start answering the provider's page). A project created there
 gets empty fixtures and the github.com forge rule.
 
 The fixtures are in `fixtures/`: `me.json`, `auth-session.json`,
@@ -2194,6 +2239,10 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     no longer offers the link by mail, a sign-in goes on by the mail's link
     (in another browser it says where to open it) and by its code, and a
     session from before the switch is asked for a mailed code.
+22. on a hub of its own with a made-up GitHub client in its environment, the
+    login page offers **Sign in with GitHub** alone, and its click goes to
+    github.com's authorization page with the hub's client and callback; the
+    test answers that navigation itself, so nothing reaches GitHub.
 
 **Accessibility:** axe-core (`AXE_VERSION` in the script, the npm tarball
 checked against its pinned sha512 and read without npm; `context/stack.md`)
@@ -2305,6 +2354,7 @@ web/
 ├── js/paths.js                 the organisation's Paths face: reporting lines and where an event goes
 ├── js/org.js                   (5) the organisation tree: the Organisation tab of Team, one's own agents on Agents' tab
 ├── js/attachments.js           files on messages: attach, show, delete; the admin's pending list
+├── js/files.js                 the project's Files view: one's share, the files counted to it, delete (§8.7.1)
 ├── js/meat-proxy.js            the meat-proxy switch of one chat (§9.3)
 ├── js/public-page.js           the public pages one decides on: a project's, a person's (§16.9)
 ├── js/visitor.js               a public project as a reader who is no member sees it (§16.9)
@@ -2338,8 +2388,8 @@ web/
 ├── js/project-mine.js          a project's Settings → Mine: one's own not-listening minutes, the start tab, leaving the project
 ├── js/languages.js             the hub's list of languages, the interface and personal language pickers, a language's own name
 ├── js/qr.js                    QR codes in the dashboard's own code (byte mode, level M, versions 1–40)
-├── js/device-sign-in.js        a code from another device and a link by mail on the login page; Sign in another device
-├── js/sessions.js              the account's sessions, This was me, the mail sign-in banner
+├── js/device-sign-in.js        a code from another device, a link by mail and the providers' buttons on the login page; Sign in another device
+├── js/sessions.js              the account's sessions, This was me, the sign-in banner, the providers' names
 ├── js/memory.js                the project's Memory: entries, and one's own agents' souls
 ├── js/step-up.js               sensitive calls: the password or a code where the hub asks, then the call again (§2.8)
 ├── js/restricted.js            a card's restricted text and the project's restricted-access set

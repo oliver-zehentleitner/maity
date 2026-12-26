@@ -43,6 +43,9 @@ VOLUME = Limiter(1600, RATE_WINDOW, name="attachments.VOLUME")
 _TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$")
 # Pending uploads show another member's admin these fields only (§8.7).
 HIDDEN = ("name", "type", "kind", "sha256", "width", "height")
+# A row of the files view the caller may not read carries these as null (§8.7.1): where the
+# message is says what chat it is in. `reduced` builds that row from its own fields alone.
+UNREADABLE = (*HIDDEN, "message_seq", "conversation_id")
 
 
 def file_type(declared: str) -> str:
@@ -174,7 +177,68 @@ def pending_of(conn: Connection, membership_id: int) -> tuple[int, int]:
     return int(count), int(size)
 
 
-QUOTA_OF = {"project": "project", "pending": "membership", "instance": "instance"}
+def counted_to() -> Any:
+    """The human each membership's uploads count to (§8.7.1): the human's own membership, or
+    the owner of the agent profile a membership is for, a deleted profile's owner included
+    (its uploads still hold their bytes). A column to select beside `attachment`, joined by
+    `with_counted`."""
+    return func.coalesce(t.membership.c.human_id, t.agent_profile.c.owner_id)
+
+
+def with_counted(query: Any) -> Any:
+    """`query` on `attachment` joined to the uploading membership and its agent profile, so
+    that `counted_to()` names the human."""
+    return query.join(t.membership, t.membership.c.id == t.attachment.c.uploaded_by).outerjoin(
+        t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id
+    )
+
+
+def human_of(conn: Connection, membership_row: Any) -> str:
+    """The human a membership's uploads count to: its own human, or its agent's owner."""
+    if membership_row.human_id is not None:
+        return str(membership_row.human_id)
+    owner = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == membership_row.agent_id)
+    ).scalar_one()
+    return str(owner)
+
+
+def used_by_human(conn: Connection, project_id: str, human_id: str) -> int:
+    """Bytes a human's share holds in a project (§8.7.1): what the human's membership and the
+    memberships of the agent profiles the human owns uploaded there, counted as `used`
+    counts the project's."""
+    total = conn.execute(
+        with_counted(
+            select(func.coalesce(func.sum(t.attachment.c.size), 0)).select_from(t.attachment)
+        ).where(
+            t.attachment.c.project_id == project_id,
+            t.attachment.c.deleted_at.is_(None),
+            counted_to() == human_id,
+        )
+    ).scalar()
+    return int(total or 0)
+
+
+def by_human(conn: Connection, project_id: str) -> list[dict[str, Any]]:
+    """Every human with at least one stored attachment in a project, their agents' counted to
+    them, with bytes and count, the largest share first (§8.7.1 `by_human`)."""
+    human = counted_to().label("human")
+    size = func.sum(t.attachment.c.size).label("used")
+    rows = conn.execute(
+        with_counted(select(human, size, func.count().label("files")).select_from(t.attachment))
+        .where(t.attachment.c.project_id == project_id, t.attachment.c.deleted_at.is_(None))
+        .group_by(human)
+    ).all()
+    shown = [{"human": r.human, "used": int(r.used or 0), "count": int(r.files)} for r in rows]
+    return sorted(shown, key=lambda r: (-r["used"], r["human"]))
+
+
+QUOTA_OF = {
+    "project": "project",
+    "pending": "membership",
+    "instance": "instance",
+    "human": "human's share",
+}
 
 
 def quota_error(scope: str, **details: Any) -> ApiError:
@@ -267,6 +331,80 @@ def view(conn: Connection, rows: list[Any], *, whole: bool = True) -> list[dict[
             item["expires_at"] = expires_at(row)
         if not whole:
             item |= dict.fromkeys(HIDDEN)
+        shown.append(item)
+    return shown
+
+
+def readable_ids(conn: Connection, mine: Membership, rows: Sequence[Any]) -> set[str]:
+    """The ids of `rows` a member reads, as `readable` judges each (§8.7), with one read of
+    their messages and one batch of `events.hidden_redactions`, so a list costs the same
+    statements for 3 rows as for 30. For a member's own membership only: an owner outside
+    the project reads through `readable`."""
+    shown = {
+        r.id
+        for r in rows
+        if r.message_seq is None and r.deleted_at is None and r.uploaded_by == mine.id
+    }
+    messages: dict[int, Any] = {}
+    for part in chunks(r.message_seq for r in rows if r.message_seq is not None):
+        found = conn.execute(
+            select(t.event).where(t.event.c.seq.in_(part), t.event.c.project_id == mine.project.id)
+        )
+        messages.update((e.seq, e) for e in found if not e.redacted)
+    if not messages:
+        return shown
+    seen = reader_row(mine)
+    hidden = events.hidden_redactions(conn, list(messages.values()), seen)
+    carried = bool(getattr(mine, "bridged", False))  # a bridge's read for an agent (§2.3)
+    for row in rows:
+        message = messages.get(row.message_seq) if row.message_seq is not None else None
+        if message is not None and events.readable_by(
+            message, seen, mine.principal_id, hidden, carried=carried
+        ):
+            shown.add(row.id)
+    return shown
+
+
+def reduced(row: Any, uploaded_by: str | None) -> dict[str, Any]:
+    """A row the caller may not read, as the files view lists it and as an owner's deletion of
+    it answers (§8.7.1): its id, uploader (`uploaded_by`, the principal), size and times,
+    `UNREADABLE` as null, `readable: false`, and `expires_at` while pending. Built from these
+    fields alone, never from the whole attachment."""
+    item: dict[str, Any] = {
+        "id": row.id,
+        "size": row.size,
+        "uploaded_by": uploaded_by,
+        "uploaded_at": ts(row.uploaded_at),
+        "deleted_at": ts(row.deleted_at),
+        **dict.fromkeys(UNREADABLE),
+        "readable": False,
+    }
+    if row.message_seq is None and row.deleted_at is None:
+        item["expires_at"] = expires_at(row)
+    return item
+
+
+def listed(conn: Connection, rows: list[Any], readable_ids: set[str]) -> list[dict[str, Any]]:
+    """The rows of the files view (§8.7.1): the attachment of §8.7 with `conversation_id` (the
+    chat its message was posted in, null for a project message or a pending upload) and
+    `readable`; a row whose id is not in `readable_ids` is `reduced`."""
+    whole = [r for r in rows if r.id in readable_ids]
+    chats: dict[int, str | None] = {}
+    for part in chunks(r.message_seq for r in whole if r.message_seq is not None):
+        found = conn.execute(
+            select(t.event.c.seq, t.event.c.conversation_id).where(t.event.c.seq.in_(part))
+        )
+        chats.update((r.seq, r.conversation_id) for r in found)
+    views = dict(zip((r.id for r in whole), view(conn, whole), strict=True))
+    members = principal_ids(conn, (r.uploaded_by for r in rows if r.id not in views))
+    shown = []
+    for row in rows:
+        item = views.get(row.id)
+        if item is None:
+            shown.append(reduced(row, members.get(row.uploaded_by)))
+            continue
+        item["conversation_id"] = chats.get(row.message_seq)
+        item["readable"] = True
         shown.append(item)
     return shown
 
