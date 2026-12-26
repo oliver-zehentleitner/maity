@@ -946,11 +946,16 @@ def test_a_deployment_hook_queues_the_read_and_a_success_is_announced(
     assert response.status_code == 202, response.text
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
     job = worker.jobs.get_nowait()
-    assert job == ("deploy", project_id(migrated), 11)
+    assert job[:3] == ("deploy", project_id(migrated), 11)
+    repository = job[3]
+    assert repository is not None  # held to the project's repository
     delivery = worker._taken(job)
     assert delivery == UUID
     lab.answers[f"{P}/deployments/11"] = gitlab_deployment()
-    assert probe.announce_deploy(migrated, worker.fg, job[1], job[2], delivery) is True
+    assert (
+        probe.announce_deploy(migrated, worker.fg, job[1], job[2], delivery, None, repository)
+        is True
+    )
     [item] = items(owner)
     payload = item["payload"]
     assert payload["text"] == f"Deployed {SHA[:7]} to production"
