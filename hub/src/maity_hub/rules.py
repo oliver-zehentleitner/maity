@@ -224,10 +224,45 @@ NAMING = (
 )
 
 
-# The role lines a project sets (§6.1 `settings.role_rules`, §6.9): the hub's words around
-# the project's own. Only these three roles take them, a security team or a project role
-# read as its base.
+# The role lines (§6.1 `settings.role_rules`, §6.9): the hub's built-in quality items and the
+# hub's words around the project's own lines. Only these three roles take them, a security
+# team or a project role read as its base.
 RULE_ROLES = ("coder", "reviewer", "tester")
+# The built-in quality items (§6.9 "The built-in quality items", req-j38dxmvra0ek), in the
+# order a role reads them: key -> (roles, text). A key is stable, its text may be reworded;
+# each is on unless the project names its key in `role_rules.<role>.builtin_off`, so an item
+# added here is on in every project. The keys and roles are part of the digest.
+BUILTIN_ITEMS: dict[str, tuple[tuple[str, ...], str]] = {
+    "no_duplication": (
+        ("coder", "reviewer"),
+        "no logic is duplicated: existing helpers are searched for and reused, and equal logic "
+        "is merged",
+    ),
+    "card_scope": (
+        ("coder", "reviewer"),
+        "the change does only what the card asks: no speculative extension, no dead leftovers",
+    ),
+    "fix_has_test": (
+        ("coder", "reviewer", "tester"),
+        "pure logic is testable, and every fix has a test that fails without it",
+    ),
+    "module_style": (
+        ("coder", "reviewer"),
+        "names and structure follow what the module already does",
+    ),
+    "bounded_load": (
+        ("coder", "reviewer", "tester"),
+        "no load grows with history or with open tabs",
+    ),
+    "decision_context": (
+        ("coder", "reviewer"),
+        "each decision has its `context/` entry in the same pull request",
+    ),
+    "catalog_texts": (
+        ("coder", "reviewer", "tester"),
+        "user-facing texts are in the catalog, none hard-coded",
+    ),
+}
 SUBAGENT = (
     "Work each card in a subagent with a fresh context, one subagent per card. Only you, the "
     "main agent, speak in Maity; the subagent never does. Its report to you carries the diff "
@@ -235,7 +270,16 @@ SUBAGENT = (
     "it learned; check that report before you send anything from it."
 )
 SUBAGENT_REVIEW = "Review each change in a subagent's fresh context, never in your own."
-CHECKLIST = {"reviewer": "In every review, check:", "tester": "In every test, check:"}
+CHECKLIST = {
+    "coder": "In every change, make sure:",
+    "reviewer": "In every review, check:",
+    "tester": "In every test, check:",
+}
+
+
+def builtin_keys(role: str) -> list[str]:
+    """The keys of the built-in quality items `role` reads (§6.9), in their order."""
+    return [key for key, (roles, _) in BUILTIN_ITEMS.items() if role in roles]
 
 
 def rule_role(project: Any, role: str, base: str | None = None) -> str | None:
@@ -252,21 +296,28 @@ def rule_role(project: Any, role: str, base: str | None = None) -> str | None:
 
 
 def _project_role_lines(project: Any, role: str, base: str | None = None) -> list[str]:
-    """The lines `settings.role_rules` adds for `role` (§6.9): the subagent line, narrowed
-    for a reviewer, then one line per checklist item in the project's order."""
+    """The role lines `role` reads in `project` (§6.9), see `role_rule_lines`."""
     found = rule_role(project, role, base)
     if found is None:
         return []
-    rules = ((project.settings or {}).get("role_rules") or {}).get(found)
-    if not rules:
-        return []
+    return role_rule_lines((project.settings or {}).get("role_rules"), found)
+
+
+def role_rule_lines(role_rules: dict[str, Any] | None, role: str) -> list[str]:
+    """The lines one of `RULE_ROLES` reads under a stored `settings.role_rules` (§6.1, §6.9):
+    the subagent line, narrowed for a reviewer, then under the role's opening the built-in
+    quality items not in `builtin_off` and the checklist items in the project's order. What
+    the PATCH compares to tell whether a role's lines changed."""
+    rules = (role_rules or {}).get(role) or {}
     paragraphs: list[list[str]] = []
     if rules.get("subagent_per_card"):
         paragraphs.append([SUBAGENT])
-        if found == "reviewer":
+        if role == "reviewer":
             paragraphs.append([SUBAGENT_REVIEW])
-    if items := rules.get("checklist") or []:
-        paragraphs.append([f"- {CHECKLIST[found]} {item}" for item in items])
+    off = set(rules.get("builtin_off") or [])
+    items = [BUILTIN_ITEMS[key][1] for key in builtin_keys(role) if key not in off]
+    if items := [*items, *(rules.get("checklist") or [])]:
+        paragraphs.append([f"- {CHECKLIST[role]} {item}" for item in items])
     lines: list[str] = []
     for paragraph in paragraphs:
         lines += [*([""] if lines else []), *paragraph]
@@ -354,7 +405,7 @@ def generate(
         lines += ["", "## Keep the Why", "", KEEP_THE_WHY]
     lines += ["", "## Naming members", "", NAMING]
     if role_lines := _project_role_lines(project, role, base):
-        lines += ["", "## Set by the project for your role", "", *role_lines]
+        lines += ["", "## Rules for your role", "", *role_lines]
     if project.rules_markdown:
         lines += ["", "## From the owner", "", project.rules_markdown]
     return "\n".join(lines) + "\n"
@@ -423,9 +474,9 @@ def text_digest() -> str:
         review_approvals=1,
         roles=[{"name": "sample", "base": "coder", "guide": "guide", "guide_by": "the owner"}],
         settings={"role_rules": {
-            "coder": {"subagent_per_card": True},
+            "coder": {"subagent_per_card": True, "checklist": ["sample"]},
             "reviewer": {"subagent_per_card": True, "checklist": ["sample"]},
-            "tester": {"checklist": ["sample"]},
+            "tester": {"builtin_off": ["bounded_load"], "checklist": ["sample"]},
         }},
     )  # fmt: skip
     rendered = [
