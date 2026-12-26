@@ -5843,6 +5843,10 @@
     "en": "8f7fbdf0aed5a637",
     "text": "d3987e0fc4347fb8"
   },
+  "forge.back.unknown": {
+    "en": "3f7a4bc03e74becd",
+    "text": "96b8c3e5f2553d6e"
+  },
   "forge.checked": {
     "en": "b9f2ab7c2e511c41",
     "text": "fc5a21117807c6f6"
@@ -6798,6 +6802,86 @@
   "header.while_away": {
     "en": "e68a1b814e519d87",
     "text": "6767a465c1be3c09"
+  },
+  "identities.gone": {
+    "en": "dcb4c22bbfee2ee1",
+    "text": "e7f5824388eba612"
+  },
+  "identities.hint": {
+    "en": "bc326c5cff78a91f",
+    "text": "5159ab561a45a180"
+  },
+  "identities.link": {
+    "en": "be3317c937cf949d",
+    "text": "dc2e026a9aee18ff"
+  },
+  "identities.link.what": {
+    "en": "f80d5fc1b8d1197f",
+    "text": "838bfe778933b5fa"
+  },
+  "identities.never_used": {
+    "en": "f83ff657bcc76fa9",
+    "text": "6123b76bf91abc68"
+  },
+  "identities.none": {
+    "en": "f92fbe46351f04b3",
+    "text": "f2ac00b20a659a92"
+  },
+  "identities.not_done": {
+    "en": "06bf0159246b4b8e",
+    "text": "244ac71284c66a24"
+  },
+  "identities.read_failed": {
+    "en": "237127154ad907a3",
+    "text": "59207193a338f33b"
+  },
+  "identities.refused.last": {
+    "en": "0ae7d30099e04f62",
+    "text": "3c821f8ff8fb8010"
+  },
+  "identities.refused.provider_linked": {
+    "en": "3177313c3e13e546",
+    "text": "e9bdf87b353b3396"
+  },
+  "identities.refused.rate": {
+    "en": "e3bd4e10180f0484",
+    "text": "f7e218ac75aff9a8"
+  },
+  "identities.refused.standing": {
+    "en": "b34526230a9b02ac",
+    "text": "377a7e9283e5308f"
+  },
+  "identities.starting": {
+    "en": "556b464ad95c9ff8",
+    "text": "19dd0aadd29ee4c1"
+  },
+  "identities.title": {
+    "en": "b4c237f52e321c85",
+    "text": "26787e177f78afc7"
+  },
+  "identities.unlink": {
+    "en": "a10d0f4ca94d4ca8",
+    "text": "2f1762eb38fce89f"
+  },
+  "identities.unlink.what": {
+    "en": "d72070b6dd8f2532",
+    "text": "889a4ca42608b5d3"
+  },
+  "identities.unlink_label": {
+    "en": "a6e167b8960e1c09",
+    "text": "1b124b6be13ce89d"
+  },
+  "identities.unlinked": {
+    "en": "dc531480661c1eef",
+    "text": "7568b20e3b6223d6"
+  },
+  "identities.unlinking": {
+    "en": "20a5cb4d7d26ff77",
+    "text": "7bc1ba21809697cf"
+  },
+  "identities.used": {
+    "en": "57e2252486e7ec6e",
+    "text": "803259f8794b8468"
   },
   "inbox.action.as_sent": {
     "en": "3e71fe2dffdff445",
@@ -12751,14 +12835,6 @@
     "en": "ba4c3985e0e7fe45",
     "text": "24629b0dc59125bd"
   },
-  "menu.later": {
-    "en": "03fa3c711c3abd7a",
-    "text": "8c87c272e8dfa91d"
-  },
-  "menu.linked_accounts": {
-    "en": "b4c237f52e321c85",
-    "text": "26787e177f78afc7"
-  },
   "menu.notifications": {
     "en": "bf6b93906d73e810",
     "text": "7f2c3fa74985e130"
@@ -16942,6 +17018,126 @@
   "register.passwords_differ": {
     "en": "bc20b19fc50c24b2",
     "text": "731b25a5a87dc02c"
+  },
+  "register.provider.address_hint": {
+    "en": "877489f57a4aa677",
+    "text": "1a64425c36bbe3df"
+  },
+  "register.provider.display_name": {
+    "en": "18c4fcd40ad3a751",
+    "text": "4c79140eb20d0a8b"
+  },
+  "register.provider.display_name_hint": {
+    "en": "611f207d22530eaf",
+    "text": "d4a9a4c4082e75e4"
+  },
+  "register.provider.display_name_invalid": {
+    "en": "4c39917f3fd97ff9",
+    "text": "baf4b0beb4a9054d"
+  },
+  "register.provider.follow": {
+    "en": "599c676e9630f9f0",
+    "text": "334a7ea3582f9782"
+  },
+  "register.provider.gone": {
+    "en": "b9ae8972db8285e7",
+    "text": "9df418594bdaf92d"
+  },
+  "register.provider.gone_next": {
+    "en": "972e986432ff9e7f",
+    "text": "ffc69c4050ec38b2"
+  },
+  "register.provider.handle": {
+    "en": "41483b645efc0c65",
+    "text": "41483b645efc0c65"
+  },
+  "register.provider.handle_hint": {
+    "en": "b83f07916d982f95",
+    "text": "a34447dca0ded776"
+  },
+  "register.provider.handle_invalid": {
+    "en": "1a7251a7700bae5e",
+    "text": "ba797da9f252a5da"
+  },
+  "register.provider.handle_reserved": {
+    "en": "47853b5666dd29e0",
+    "text": "6fa6a0710bc24876"
+  },
+  "register.provider.handle_taken": {
+    "en": "ebaf03718bb305ce",
+    "text": "e11c59f9b08ea933"
+  },
+  "register.provider.has_account": {
+    "en": "4b7f24c15f92b8fd",
+    "text": "26489b42db918806"
+  },
+  "register.provider.intro": {
+    "en": "49888e771f4617cb",
+    "text": "d267140712cc5cf1"
+  },
+  "register.provider.later": {
+    "en": "2675d4a7d25abf24",
+    "text": "b0cefddab1c95fc6"
+  },
+  "register.provider.need_handle": {
+    "en": "7d16258bdb8d057a",
+    "text": "5bf4edda91f9cdea"
+  },
+  "register.provider.need_name": {
+    "en": "4bc62f51546ec104",
+    "text": "9b979d9e7637f3bc"
+  },
+  "register.provider.no_mail": {
+    "en": "2e742249e92b97e2",
+    "text": "a94da1a3f8735f6f"
+  },
+  "register.provider.not_made": {
+    "en": "bb3af839c1c8d031",
+    "text": "952b127ff7944b83"
+  },
+  "register.provider.page_title": {
+    "en": "3bf5c2b4fffd3a4d",
+    "text": "25c43e4a333c165c"
+  },
+  "register.provider.password_hint": {
+    "en": "9f34b58b0da84c96",
+    "text": "f8d59d20fc518105"
+  },
+  "register.provider.read_failed": {
+    "en": "3fedbbf87b6521d5",
+    "text": "e60b66b718dc2d43"
+  },
+  "register.provider.sending": {
+    "en": "917703cb11a0cdb8",
+    "text": "43f87b6fcb5393e9"
+  },
+  "register.provider.start_again": {
+    "en": "f86ad912581bb93f",
+    "text": "f5f548d94a7b4755"
+  },
+  "register.provider.submit": {
+    "en": "e63588a861737d67",
+    "text": "352933d5c56c9238"
+  },
+  "register.provider.terms": {
+    "en": "7a1d75dd9ef65e13",
+    "text": "8cca3c23b43fe17a"
+  },
+  "register.provider.terms_changed": {
+    "en": "c77b80e8212e12e4",
+    "text": "2ce8b6fcdb395ecd"
+  },
+  "register.provider.terms_required": {
+    "en": "89c71e1f5a396594",
+    "text": "5ede7e5c032a203e"
+  },
+  "register.provider.title": {
+    "en": "27a5e501ee26f874",
+    "text": "0443a2085c20d015"
+  },
+  "register.provider.with_address": {
+    "en": "fb9558950367e5cb",
+    "text": "76a5641c7ea3aa4f"
   },
   "register.read_failed": {
     "en": "052f5932bfadde94",
