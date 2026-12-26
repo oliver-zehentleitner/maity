@@ -131,10 +131,11 @@ def handle_reserved(handle: str, *, of_agent: bool = False, by_operator: bool = 
 # no view since the Team view moved to `team`, and stays reserved (the maintainer, 2026-11-10);
 # `runners` likewise since the project's runners became the Settings tab `settings/runners`
 # (tsk-ert2k23kr5m4, no redirect).
-# `placements` is the tab "Where they run" (tsk-3s3eb6bsp15n, context/routing.md).
+# `placements` is the tab "Where they run" (tsk-3s3eb6bsp15n, context/routing.md); `files` the
+# Files view (§8.7.1, tsk-mkrqjk6ebz4m).
 PROJECT_VIEWS = frozenset(
     {
-        "agents", "board", "chat", "contract", "events", "inbox", "jour-fixe", "members",
+        "agents", "board", "chat", "contract", "events", "files", "inbox", "jour-fixe", "members",
         "memory", "message", "messages", "organisation", "overview", "placements", "runners",
         "settings", "tasks", "team", "ticker", "why",
     }
