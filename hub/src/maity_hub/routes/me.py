@@ -42,6 +42,7 @@ from maity_hub.errors import (
     rate_limited,
     unauthenticated,
 )
+from maity_hub.mail import address as mail_address
 from maity_hub.member_views import (
     agent_member,
     human_member,
@@ -222,8 +223,10 @@ def send_address_confirmation(
     """A new confirmation mail, the earlier link and code void, with `address` first replacing
     the unconfirmed address (§2.11.4). `202` whatever the address: the mail alone differs."""
     human_id = _own_session(caller, "confirming an address is a human's own")
+    hub = settings_of(request)
+    mail_address.prepare(engine_of(request), hub.secret_key)  # the lock's key, before
     with engine_of(request).begin() as conn:
-        shown = unconfirmed.send_again(conn, settings_of(request), human_id, body.address)
+        shown = unconfirmed.send_again(conn, hub, human_id, body.address)
     return JSONResponse({"address_confirmation": shown}, status_code=202)
 
 
@@ -234,10 +237,10 @@ def confirm_address(body: AddressConfirmIn, request: Request, caller: AnyCaller)
     human_id = _own_session(caller, "confirming an address is a human's own")
     if (body.token is None) == (body.code is None):
         raise invalid({"body": "token_or_code"})
+    hub = settings_of(request)
+    mail_address.prepare(engine_of(request), hub.secret_key)  # the lock's key, before
     with engine_of(request).begin() as conn:
-        result = unconfirmed.confirm(
-            conn, settings_of(request), human_id, token=body.token, code=body.code
-        )
+        result = unconfirmed.confirm(conn, hub, human_id, token=body.token, code=body.code)
     # Answered after the commit: a wrong code is counted although the call is refused.
     if result == "confirmed_already":
         raise ApiError(409, "conflict", "the address is confirmed", {"reason": "address_confirmed"})

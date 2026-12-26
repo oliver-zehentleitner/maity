@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.routing import iter_route_contexts
-from sqlalchemy import Engine, func, insert, select
+from sqlalchemy import Engine, delete, func, insert, select
 
 from maity_hub import clock, deps, instance_settings, registration_accounts, unconfirmed
 from maity_hub import tables as t
@@ -494,6 +494,30 @@ def test_sending_again_voids_the_earlier_link(
     assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
     new_code, _ = code_and_token(migrated)
     assert ada.post(f"{CONFIRM}/confirm", {"code": new_code}).status_code == 200
+
+
+def _no_lock_pepper(engine: Engine) -> None:
+    """The address lock's pepper not made yet, as on an instance without `MAITY_SECRET_KEY`
+    whose first route to lock an address is this one (no fixture makes it)."""
+    with engine.begin() as conn:
+        conn.execute(
+            delete(t.instance_secret).where(t.instance_secret.c.name == mail_addresses.LOCK_PEPPER)
+        )
+
+
+def test_sending_and_confirming_make_the_lock_pepper_they_need(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """Both routes take the address's lock, so each prepares its key first, as every route
+    that locks an address does. Guard: `mail_addresses.prepare` in `send_address_confirmation`
+    and in `confirm_address` (without it the lock finds no pepper and the call fails)."""
+    ada = signed_up(make_client, github)
+    _no_lock_pepper(migrated)
+    assert ada.post(CONFIRM, {}).status_code == 202
+    code, _ = code_and_token(migrated)
+    _no_lock_pepper(migrated)
+    assert ada.post(f"{CONFIRM}/confirm", {"code": code}).status_code == 200
+    assert account(migrated, ada.id) is None  # confirmed
 
 
 def _meanwhile(monkeypatch: pytest.MonkeyPatch, **values: Any) -> None:
