@@ -2264,6 +2264,13 @@ and the two rejected alternatives about it) are kept as the history of
 the draft and no longer describe the contract. This is a consistency
 fix, not a new decision; the Evidence stays **inferred**.
 
+**2026-12-25 (the build):** the first part of the build
+(tsk-340jwya09az9) stores, checks and serves the seven fields and counts
+nothing by them yet. The lead's four rulings on it (the role named by
+`review_merge_role` removed, `policy_changed` projected per reader on
+every read path, `review_outside_names` in `old` too, the form refused
+before the count) are recorded in 3512cb75.
+
 A project states its review rule in seven policy fields: how many
 approvals a card's reported pull request head needs
 (`review_approvals`, 0 is off and the default), from how many vendors
@@ -2647,6 +2654,60 @@ with trust `owner` writes them (the order relayed by the lead, seq
   agent on it, unchecked and unmeant; replaced by removing and adding
   again in review round 12, the lead's call (above, "Renewing a stale
   allow entry").
+
+## Removing the role `review_merge_role` names clears the setting, and every read of `policy_changed` shows the lists per reader
+
+**Id:** 3512cb75-7ee5-4839-b11b-1b527abcf403
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead rulings on the build of the review requirement's settings (tsk-340jwya09az9), 2026-12-25, under the owner's adoption req-w7jy7grsysd8; `docs/api.md` §2.3 ("Project roles"), §6.1 (`review_merge_role`) and §6.36 ("The write", "Who reads the lists")
+**Revisit when:** `review_merge_role` comes to grant or gate a merge, the data export comes to carry a project's policy or its events, or `policy_changed` is served on a new read path
+**See:** members.md#the-review-requirement-is-a-project-setting-the-hub-shows-and-tells-and-never-enforces-a-reviewers-vendor-comes-from-its-session — 6bf6e4cb-0774-46c7-8052-6f4f134eaeee — as of 2026-12-25
+
+Four rulings the lead gave on the first part of the build, which stores,
+checks and serves the seven fields and counts nothing by them yet:
+
+1. A `PUT …/roles` that removes the project role `review_merge_role`
+   names is not refused: the setting goes back to `null` in the same
+   transaction and a second `policy_changed`, with `old`, `new` and
+   `reason: "role_removed"`, follows the roles' own, under the same
+   `rules_version`. A built-in role's name stays, since it still means
+   the built-in role.
+2. `policy_changed` stores the two lists as the project row holds them
+   and the hub projects them per reader when the event is read, provided
+   every read path does so: the event feed, one event by its `seq`, the
+   resume packet and the data export. The export carries no policy and
+   no `policy_changed` payload at all, and the notice of a policy change
+   by an agent names fields and no values, so a member without
+   `project:admin` finds no entry there either.
+3. A human with `project:admin` gets `review_outside_names` beside the
+   lists in `old` as well as in `new`.
+4. A list value that is no list of strings is `invalid` (`unknown`)
+   before its length is counted (`too_many`).
+
+**Reason:**
+- **Clear, not block (1).** The lead's reason: the setting is only
+  named, not enforced, so the role's removal is not blocked the way a
+  membership or an open card's `needs` blocks it (`role_in_use`); the
+  setting is cleared with its reason instead.
+- **Stored as the row holds it, projected at read (2).** The lead
+  accepted the build's storage on the condition that every read path
+  projects it, so the build pins each path with a test, the export's
+  included, as the lead asked.
+- Rulings 3 and 4 are details the lead settled with a yes, without a
+  reason of their own.
+
+**Rejected alternatives:**
+- Refusing the role's removal as `role_in_use` while
+  `review_merge_role` names it: the setting enforces nothing, so it
+  does not block (the lead's ruling).
+- Any other: unknown.
+
+The build first stored an agent's allow entry with its owner
+(`[{id, owner}]`), as the draft then had it; with 2543fb47 (an agent
+profile's owner never changes) the final contract stores ids alone, and
+ruling 2 applies to that form unchanged.
 
 ## Area routing assigns a new card only to an agent; a human owner is told, not assigned
 

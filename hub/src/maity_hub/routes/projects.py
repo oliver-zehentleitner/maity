@@ -44,10 +44,12 @@ from maity_hub import (
     policy,
     project_links,
     project_names,
+    project_roles,
     public_pages,
     public_projects,
     releases,
     restricted,
+    review_lists,
     rules,
     seats,
     setup_cards,
@@ -124,6 +126,17 @@ class PolicyIn(Strict):
     own_agents: Any = None
     # §6.1: an integer from 0 (off) up, never null, checked in `_apply_policy` as the count above.
     head_approvals: Any = None
+    # §6.1, §6.36, the review requirement: each checked in `_apply_policy` so that every
+    # refusal is named under the field, as for the counts above. `review_outside_names` is
+    # read-only and taken here only to be refused by name.
+    review_approvals: Any = None
+    review_distinct_vendors: Any = None
+    review_outside_max: Any = None
+    review_outside_allow: Any = None
+    review_outside_deny: Any = None
+    review_outside_names: Any = None
+    review_own_min: Any = None
+    review_merge_role: Any = None
     # §6.1, an outsider's claim: two choices, and `null` or an integer ≥ 1, checked in
     # `_apply_policy` so that a bool or a string is named `out_of_range` as for `own_approvals`.
     # The two choices take anything here, so that `null` and a value that is no string are
@@ -719,9 +732,10 @@ def _apply_policy(
     # The project's row, read once for the checks that need it: the ceilings, the roles of
     # outsiders' agents and the stored `own_agents` list. Nothing below writes it.
     needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
+    by_row = {"own_agents", "review_merge_role"}
     project = (
         conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if any(value is not None for value in needs_row) or "own_agents" in change.model_fields_set
+        if any(value is not None for value in needs_row) or by_row & change.model_fields_set
         else None
     )
     ceiling_hit: list[int] = []
@@ -774,6 +788,7 @@ def _apply_policy(
             errors["head_approvals"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["head_approvals"] = approvals
+    _apply_review(conn, project, current, change, proposed, errors)
     if "outside_claims_max" in change.model_fields_set:
         cap = change.outside_claims_max
         # `null` (no cap) or an integer from 1 to the column's width (§6.1).
@@ -838,6 +853,59 @@ def _apply_policy(
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
+
+
+REVIEW_COUNTS = ("review_approvals", "review_distinct_vendors", "review_own_min")
+# Never above `review_approvals` once the whole PATCH is applied (§6.1 `above_approvals`).
+REVIEW_BELOW_APPROVALS = ("review_distinct_vendors", "review_own_min")
+
+
+def _apply_review(
+    conn: Connection,
+    project: Any,
+    current: dict[str, Any],
+    change: PolicyIn,
+    proposed: dict[str, Any],
+    errors: dict[str, str],
+) -> None:
+    """The review requirement's fields of a `PATCH` (§6.1, §6.36), named plain as
+    `own_approvals` is. Who may write each is `_authorise_patch`'s; nothing here is refused
+    for a value the project cannot meet, only for one outside the field's form."""
+    named = change.model_fields_set
+    if policy.REVIEW_NAMES in named:
+        errors[policy.REVIEW_NAMES] = "read_only"
+    for name in REVIEW_COUNTS:
+        if name in named:
+            value = getattr(change, name)
+            if _int_in(value, 0, policy.REVIEW_COUNT_MAX):
+                proposed[name] = value
+            else:
+                errors[name] = "out_of_range"
+    if "review_outside_max" in named:
+        cap = change.review_outside_max
+        # `null` (no cap) or an integer from 0, which counts none, to 100.
+        if cap is None or _int_in(cap, 0, policy.REVIEW_COUNT_MAX):
+            proposed["review_outside_max"] = cap
+        else:
+            errors["review_outside_max"] = "out_of_range"
+    if named & set(REVIEW_COUNTS) and "review_approvals" not in errors:
+        for name in REVIEW_BELOW_APPROVALS:
+            if name not in errors and proposed[name] > proposed["review_approvals"]:
+                errors[name] = "above_approvals"
+    for name in policy.REVIEW_LISTS:
+        if name in named:
+            checked = review_lists.checked(conn, getattr(change, name), current[name])
+            if isinstance(checked, str):
+                errors[name] = checked
+            else:
+                proposed[name] = checked
+    if "review_merge_role" in named:
+        role = change.review_merge_role
+        # `null`, or a role the project offers, built in or its own (§2.3).
+        if role is None or (isinstance(role, str) and project_roles.base_of(project, role)):
+            proposed["review_merge_role"] = role
+        else:
+            errors["review_merge_role"] = "unknown_role"
 
 
 def _int_in(value: Any, low: int, high: int) -> bool:
@@ -983,11 +1051,13 @@ def _serve_restricted(
     """`settings.restricted_access` per reader (§6.1 "Reading the setting"): `null` without
     the key, `{mode, members, included, cards_with_text}` to a human with `project:admin` and
     to a member in the set, `{mode, included}` to every other."""
-    view["settings"]["restricted_access"] = restricted.served(
-        conn, project, _reader(conn, project, request) if isinstance(mine, _Unread) else mine
+    reader = _reader(conn, project, request) if isinstance(mine, _Unread) else mine
+    view["settings"]["restricted_access"] = restricted.served(conn, project, reader)
+    # Every member read passes here: `own_agents` names the picked people by handle, and the
+    # review lists are read whole only by a human with `project:admin` (§6.1, §6.36).
+    view["policy"] = review_lists.served(
+        conn, policy.shown(conn, view["policy"]), review_lists.reads_lists(reader)
     )
-    # Every member read passes here: `own_agents` names the picked people by handle (§6.1).
-    view["policy"] = policy.shown(conn, view["policy"])
     return view
 
 
@@ -1890,6 +1960,15 @@ HUMANS_ONLY_POLICY = {
     "own_approvals",  # set by a human with project:admin (§6.1)
     "own_agents",  # set by a human with trust owner (§6.1, checked in `_authorise_patch`)
     "head_approvals",  # set by a human with project:admin (§6.1)
+    # The review requirement (§6.1, §6.36): a human with project:admin; the two lists a human
+    # with trust owner (checked in `_authorise_patch`).
+    "review_approvals",
+    "review_distinct_vendors",
+    "review_outside_max",
+    "review_outside_allow",
+    "review_outside_deny",
+    "review_own_min",
+    "review_merge_role",
     # An outsider's claim (§6.1): a human with project:admin; `outside_claims` `agent` and
     # `direct` a human with trust owner (checked in `_authorise_patch`).
     "looking_for_coders",
@@ -1991,6 +2070,15 @@ def _authorise_patch(mine: Membership, body: ProjectPatch, given: set[str]) -> N
     named = body.policy.model_fields_set if "policy" in given and body.policy else set()
     if "own_agents" in named and (mine.trust != "owner" or mine.kind != "human"):
         raise ApiError(403, "forbidden", "own_agents is set by an owner", {"reason": "owner_only"})
+    # And whose outside approvals count or never count, whatever the value sent (§6.1, §6.36).
+    lists = named & set(policy.REVIEW_LISTS)
+    if lists and (mine.trust != "owner" or mine.kind != "human"):
+        raise ApiError(
+            403,
+            "forbidden",
+            f"{sorted(lists)[0]} is set by an owner",
+            {"reason": "owner_only"},
+        )
     # So is letting an agent, or nobody, confirm an outsider's claim (§6.1 `outside_claims`):
     # a body that names `agent` or `direct`, the stored value too. `human` back is any
     # `project:admin` human's (the lead's ruling of 2026-11-25, Q9).
