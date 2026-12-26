@@ -20,7 +20,7 @@ from maity_hub.access import Membership
 from maity_hub.errors import ApiError
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_bridges import _agent, connect
+from tests.test_bridges import _agent, answer, connect
 from tests.test_outside_reads import _app_routes
 from tests.test_outsider_join import NOT_FOUND, P, _exchange, _join, _policy
 from tests.test_outsider_join import make_client as make_client  # noqa: F401  (fixtures)
@@ -577,6 +577,49 @@ def test_a_project_role_a_kept_agent_holds_is_not_moved_to_a_new_base(
     assert _fields(moved) == {"custom[0].base": "outside_roles"}
     assert owner.delete(f"{P}/members/{kept.agent_id}").status_code == 200
     _roles(owner, [{"name": "doc-writer", "base": base}])
+
+
+@pytest.mark.parametrize("base", ["reviewer", "tester"])
+def test_a_rebase_onto_a_new_base_ends_a_bridge_of_an_owner_who_is_no_member(
+    on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, base: str
+) -> None:
+    """A member's own agent at trust `member` on a listed project role, served by a live bridge
+    of an owner who is no member: moving the role onto `reviewer` or `tester` puts it beyond the
+    bridge's limits, so `PUT …/roles` ends the connection (`member_removed`), as a role `PATCH`
+    or a policy change does (§2.3, "The bridge"). A role moved onto `coder` keeps its bridge
+    (the counter-check)."""
+    _roles(
+        owner, [{"name": "doc-writer", "base": "writer"}, {"name": "helper", "base": "designer"}]
+    )
+    _open(owner, "doc-writer", "helper")
+    friend = flow.human(make_client, migrated, "friend")
+    bridge = _agent(migrated, friend)
+    served = {}
+    for name, was in (("doc-writer", "writer"), ("helper", "designer")):
+        served[name] = _agent(migrated, owner)
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.agent_id == served[name])
+                .values(role=name, role_base=was)
+            )
+        asked = connect(owner, served[name], bridge)
+        assert asked.status_code == 202, asked.text
+        assert answer(friend, asked.json()["id"], "go").status_code == 200
+    moved = [{"name": "doc-writer", "base": base}, {"name": "helper", "base": "coder"}]
+    done = flow.put_roles(owner, P, moved)
+    assert done.status_code == 200, done.text
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.bridge, t.membership.c.agent_id).join(
+                t.membership, t.membership.c.id == t.bridge.c.served
+            )
+        ).all()
+    state = {row.agent_id: (row.live, row.end_reason) for row in rows}
+    assert state == {
+        served["doc-writer"]: (None, "member_removed"),
+        served["helper"]: (True, None),
+    }
 
 
 # --- `releases:write`: no release card from outside ----------------------------------------------

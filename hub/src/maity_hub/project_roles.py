@@ -261,7 +261,8 @@ def held_kept(conn: Connection, project: Any, name: str) -> bool:
 def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any) -> None:
     """The memberships of a role whose base a `PUT` changed take the new base, in the
     same transaction (§2.3); a signature a new base no longer gives goes (§6.4), and so does
-    a review lead seat the new base may not hold (§6.2)."""
+    a review lead seat the new base may not hold (§6.2), and a connection across owners the
+    new base puts beyond the limits (§2.3, "The bridge")."""
     old = {r["name"]: r["base"] for r in of(project)}
     moved = [r for r in new if r["name"] in old and old[r["name"]] != r["base"]]
     if not moved:
@@ -286,6 +287,11 @@ def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any
     from maity_hub import seats  # seats imports availability and rules, which read this module
 
     seats.rebased(conn, project.id, actor)  # a review lead whose base no longer reviews (§6.2)
+    from maity_hub import bridges
+
+    # A connection across owners the new base puts beyond the limits ends, as after a role
+    # `PATCH` or a policy change (§2.3, "The bridge"): read from the rows as they are now.
+    bridges.after_policy_change(conn, project.id, actor)
 
 
 def _case(moved: list[dict[str, Any]]) -> Any:
