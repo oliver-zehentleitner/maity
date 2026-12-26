@@ -11,15 +11,16 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import clock, forge_identity, forge_recheck
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.routes import me
-from tests import flow
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.forge_fakes import FakeOpener, WithHeaders
+from tests.list_rows import flat_rows, rows_under, same_for_3_and_30
 from tests.test_forge_credentials import FINE, LAB, PATH, USER, create, records, titles
 from tests.test_forge_credentials import github as github  # noqa: F401  (the fixtures)
 from tests.test_forge_credentials import human as human  # noqa: F401
@@ -371,6 +372,74 @@ def test_another_owners_default_never_applies(
             )
         )
     assert resolved(human, placed.id)["source"] == "none"
+
+
+# --- the cost of the lists ---------------------------------------------------------------------
+
+
+@flat_rows("/agents/{}/forge-credentials")
+def test_an_agents_assignments_and_resolution_cost_the_same_for_3_and_for_30(
+    human: flow.Human, placed: flow.Agent, migrated: Engine
+) -> None:
+    """`resolved` grows with the profile's memberships, one more project each, and
+    `assignments` with it up to its cap of 20 (§1.7): one for each new project."""
+    credential_id = credential(human, "coder bot")
+    count = [0]
+
+    def grow(n: int) -> None:
+        for _ in range(n):
+            count[0] += 1
+            project_id = factory.project(
+                migrated, f"grown-{count[0]}", repository_url=f"https://github.com/acme/r{count[0]}"
+            )
+            factory.membership(migrated, project_id, "coder", agent_id=placed.id)
+            if count[0] <= forge_identity.ASSIGNMENTS_MAX:
+                with migrated.begin() as conn:
+                    conn.execute(
+                        insert(t.forge_assignment).values(
+                            agent_id=placed.id,
+                            credential_id=credential_id,
+                            project_id=project_id,
+                            created_at=clock.now(),
+                        )
+                    )
+
+    path = assignments_path(placed.id)
+    same_for_3_and_30(
+        migrated,
+        "/agents/{}/forge-credentials",
+        lambda: human.get(path),
+        grow,
+        rows=rows_under("resolved"),
+    )
+
+
+@flat_rows("/me/forge/credential-defaults")
+def test_the_defaults_cost_the_same_for_3_and_for_30(
+    human: flow.Human, github: FakeOpener, migrated: Engine
+) -> None:
+    """One default in one more project each, all naming one credential."""
+    credential_id = credential(human, "coder bot")
+    count = [0]
+
+    def grow(n: int) -> None:
+        for _ in range(n):
+            count[0] += 1
+            project_id = factory.project(migrated, f"grown-{count[0]}")
+            with migrated.begin() as conn:
+                conn.execute(
+                    insert(t.forge_default).values(
+                        human_id=human.id,
+                        project_id=project_id,
+                        role="coder",
+                        credential_id=credential_id,
+                        created_at=clock.now(),
+                    )
+                )
+
+    same_for_3_and_30(
+        migrated, DEFAULTS, lambda: human.get(DEFAULTS), grow, rows=rows_under("defaults")
+    )
 
 
 # --- who sees what ---------------------------------------------------------------------------
