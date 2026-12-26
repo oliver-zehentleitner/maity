@@ -604,23 +604,32 @@ def _open_signup(request: Request, body: SignupIn, hashed: str) -> JSONResponse:
             raise not_found()  # another `POST` with this draft acted first
         normalized = registration.normalized(draft.address)
         registration_routes.lock_address(conn, hub.secret_key, normalized)
-        if handles.FORMAT.fullmatch(body.handle):
-            handles.lock(conn, handles.HUMANS, body.handle)  # a rename to it waits (§6.24)
-        errors = registration_accounts.check_names(conn, body.handle, body.display_name)
-        if errors:
-            raise invalid(errors)  # a taken handle too, under `open` (§2.11.3)
         now = clock.now()
-        if registration_accounts.over_budget(
-            conn, hub.secret_key, resolved.value("max_new_accounts_per_hour"), now
-        ):
-            raise ApiError(
-                429,
-                "rate_limited",
-                "the instance takes no more new accounts this hour",
-                {"reason": "new_accounts_per_hour", "retry_after": 3600},
-                headers={"Retry-After": "3600"},
-            )
-        outcome = _made(conn, request, body, hashed, draft, resolved, normalized, now)
+        # The registration's own checks (§2.11.3, §2.7): a blocked address, or an instance
+        # whose operator has no account yet, gets the `allowlist` page's answer, the draft
+        # used and nothing made or sent, as a registration's completion makes nothing then.
+        held = registration_accounts.held_back(conn, normalized, now)
+        if not held:
+            if handles.FORMAT.fullmatch(body.handle):
+                handles.lock(conn, handles.HUMANS, body.handle)  # a rename to it waits (§6.24)
+            errors = registration_accounts.check_names(conn, body.handle, body.display_name)
+            if errors:
+                raise invalid(errors)  # a taken handle too, under `open` (§2.11.3)
+            if registration_accounts.over_budget(
+                conn, hub.secret_key, resolved.value("max_new_accounts_per_hour"), now
+            ):
+                raise ApiError(
+                    429,
+                    "rate_limited",
+                    "the instance takes no more new accounts this hour",
+                    {"reason": "new_accounts_per_hour", "retry_after": 3600},
+                    headers={"Retry-After": "3600"},
+                )
+            outcome = _made(conn, request, body, hashed, draft, resolved, normalized, now)
+    if held:
+        response = JSONResponse({"expires_in": int(registration.PENDING_FOR.total_seconds())}, 202)
+        _clear_signup_cookie(response, request)
+        return response
     if outcome == "address_has_account":
         raise ApiError(
             409, "conflict", "this address has an account", {"reason": "address_has_account"}

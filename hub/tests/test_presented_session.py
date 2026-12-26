@@ -6,7 +6,6 @@ not all answer alike: that is pinned here, so a change of the shared reader show
 
 from __future__ import annotations
 
-import re
 import sys
 from datetime import timedelta
 from typing import Any
@@ -23,7 +22,7 @@ from maity_hub.net import Origin
 from maity_hub.routes import auth as auth_routes
 from tests import factory
 from tests.conftest import ClientFactory
-from tests.statements import listening
+from tests.statements import listening, outer_table
 from tests.test_email_sign_in import setup as email_setup
 
 # Raw bytes, since the client encodes a str header as ASCII; Starlette reads the cookie header
@@ -211,9 +210,6 @@ def test_a_mail_sign_in_refuses_a_wrong_csrf_token_only_of_a_live_session(
         assert client.post("/api/v1/auth/email-link", json=body, headers=right).status_code == 202
 
 
-# A standalone SELECT, by the first table after FROM (as `tests/test_auth_statements.py`).
-_FROM = re.compile(r"^\s*SELECT\b.*?\bFROM\s+(\w+)", re.IGNORECASE | re.DOTALL)
-
 # The three public sign-in calls whose `_anonymous` runs before the IP limit (`LOGIN_BY_ADDRESS`,
 # `_page_limit`): `POST /auth/email-code`, `POST /auth/password-reset/check` and `/complete`.
 ANONYMOUS_CALLS: list[tuple[str, dict[str, Any]]] = [
@@ -339,8 +335,7 @@ def test_an_empty_cookie_is_refused_without_a_statement(migrated: Engine) -> Non
             seen = [0]
 
             def count(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
-                found = _FROM.match(statement)
-                if found and found.group(1) == "human_session":
+                if outer_table(statement) == "human_session":  # by its own FROM
                     seen[0] += 1
 
             with listening(migrated, count):

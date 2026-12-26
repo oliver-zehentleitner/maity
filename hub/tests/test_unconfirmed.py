@@ -40,6 +40,7 @@ from tests.test_oauth_signup import (
     drafts,
     hub,
     outbox,
+    signup_cleared,
     verified,
 )
 from tests.test_oauth_signup import github as github  # noqa: F401  (the fake GitHub)
@@ -263,6 +264,46 @@ def test_open_loses_to_an_identity_linked_meanwhile(
         assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).first() is None
 
 
+def _held_back(answer: Any, migrated: Engine) -> None:
+    """The `allowlist` page's answer (§2.11.3), and nothing made or sent: no human with the
+    handle, no unconfirmed account, no mail, no session; the draft used, its cookie cleared."""
+    assert (answer.status_code, answer.json()) == (202, {"expires_in": 86400}), answer.text
+    assert signup_cleared(answer)
+    assert "maity_session" not in answer.cookies
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).first() is None
+        assert conn.execute(select(t.unconfirmed_account)).first() is None
+        assert conn.execute(select(t.sign_in_identity)).first() is None
+        assert conn.execute(select(t.account_made)).first() is None
+    assert mailed(migrated, ADDRESS) == []
+    assert drafts(migrated)[0].used_at is not None
+
+
+def test_open_holds_a_blocked_address_back(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """A blocked address (§16.4) gets the `allowlist` page's `202` under `open` too, and no
+    account. Guard: `registration_accounts.held_back` in `oauth._open_signup` (without it the
+    account is made)."""
+    browser = browser_of(make_client, hub("open"))
+    assert arrive(browser, github).status_code == 303
+    with migrated.begin() as conn:
+        registration_accounts.block(conn, ADDRESS, clock.now() + timedelta(days=1))
+    _held_back(browser.post(SIGNUP, json=BODY), migrated)
+
+
+def test_open_makes_no_account_before_the_operator_s(
+    make_client: ClientFactory, migrated: Engine, github: GitHub
+) -> None:
+    """With no human yet, the first account would be the instance admin (§16): the `open`
+    path makes none, as a registration's completion makes none. Guard: as above."""
+    browser = browser_of(make_client, hub("open"))
+    assert arrive(browser, github).status_code == 303
+    _held_back(browser.post(SIGNUP, json=BODY), migrated)
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.human)).first() is None
+
+
 def test_the_hour_s_budget_counts_accounts_made(
     make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
@@ -353,6 +394,36 @@ def test_the_token_confirms_and_another_account_s_token_is_not_found(
     assert other.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 404
     assert account(migrated, other.id) is not None
     assert ada.post(f"{CONFIRM}/confirm", {"token": token}).status_code == 200
+
+
+def test_a_code_after_the_address_was_taken_meanwhile_is_not_found(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The address taken by another account between the first read and the lock leaves the
+    account no address: a code is `not_found`, as after the claim (§2.11.4), not a wrong code
+    that counts. Guard: the reread under the lock in `unconfirmed.confirm` checks for no address
+    before it compares (without it, `400` and a counted wrong code)."""
+    ada = signed_up(make_client, github)
+    code, _ = code_and_token(migrated)
+    locked = mail_addresses.lock
+
+    def taken_meanwhile(conn: Any, *args: Any) -> Any:
+        found = locked(conn, *args)
+        conn.execute(  # what a claim of the address on another account leaves (`void_claimed`)
+            t.unconfirmed_account.update()
+            .where(t.unconfirmed_account.c.human_id == ada.id)
+            .values(address=None, address_normalized=None, address_taken=True)
+        )
+        return found
+
+    monkeypatch.setattr(mail_addresses, "lock", taken_meanwhile)  # the module `unconfirmed` uses
+    answer = ada.post(f"{CONFIRM}/confirm", {"code": code})
+    assert answer.status_code == 404, answer.text
+    assert account(migrated, ada.id).wrong_codes == 0
 
 
 def test_five_wrong_codes_void_the_link(

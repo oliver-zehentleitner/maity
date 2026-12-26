@@ -108,6 +108,14 @@ def _blocked(conn: Connection, normalized: str, now: Any) -> bool:
     )
 
 
+def held_back(conn: Connection, normalized: str, now: Any) -> bool:
+    """What makes no account of an address in any mode (§2.11.3, §2.7): the instance's operator
+    has no account yet (the first account would be the instance admin, §16), or the address
+    is blocked (§16.4). The provider sign-up's `open` path asks it in the transaction that
+    would make the account, under the address's lock."""
+    return instance_admin_id(conn) is None or _blocked(conn, normalized, now)
+
+
 def check_names(conn: Connection, handle: str, display_name: str) -> dict[str, str]:
     """§2.7.4: the handle's syntax and uniqueness among humans, the display name."""
     errors: dict[str, str] = {}
