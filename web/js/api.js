@@ -3238,6 +3238,24 @@ window.Maity = window.Maity || {};
     github: "https://github.com/login/oauth/authorize?client_id=fixture-client&state=fixture-state",
     gitlab: "https://gitlab.com/oauth/authorize?client_id=fixture-client&state=fixture-state",
   };
+  // §2.11.3: a sign-up draft, as the callback leaves one for an identity no account has.
+  // ?signup=github (or gitlab, read on each call) stands for the draft's cookie in this browser; a
+  // POST uses it once, and without the query, or once used, the draft is gone (not_found). The
+  // GitHub login suggests its lower case, GitLab's has an underscore and suggests none.
+  const SIGNUP_LOGINS = { github: "Ada-Lovelace", gitlab: "ada_lovelace" };
+  const SIGNUP_TERMS = { url: "https://example.org/terms", version: "2026-12" };
+  const SIGNUP_RESERVED = ["account", "agents", "explore", "invite", "notifications", "register", "runners", "settings"];
+  const signupUsed = new Set();
+  function signupDraft(path) {
+    const id = new URLSearchParams(window.location.search).get("signup");
+    if (!Object.hasOwn(SIGNUP_LOGINS, id || "") || signupUsed.has(id)) fail(404, "not_found", "Not found", path);
+    return id;
+  }
+  // §2.11.5: the identities linked to the fixture human, GitHub's from the start; an unlink takes
+  // it off, a start for a provider not linked answers its page (the link itself is the hub's).
+  const identities = [{ id: "idn-fixture0github", provider: "github", label: "GitHub", login: "maintainer-gh",
+    linked_at: "2026-12-01T09:30:00Z", last_used_at: "2026-12-20T08:15:00Z" }];
+  const unlinkedIds = new Set();
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
@@ -3569,6 +3587,45 @@ window.Maity = window.Maity || {};
       if (!Object.hasOwn(PROVIDER_LABELS, m[1])) fail(404, "not_found", "Not found", path);
       if (!signInProviders()[m[1]].available) fail(403, "forbidden", "this sign-in provider is off", path, { reason: "method_disabled" });
       return { authorize_url: AUTHORIZE_AT[m[1]] };
+    }],
+    // §2.11.3: the sign-up page's draft, and its POST as under `allowlist` and `closed`: the
+    // fields checked as the hub checks them there (the handle's syntax and fixed reservations, a
+    // taken one is the completion's), then 202, the same for every address.
+    ["GET", /^\/auth\/oauth\/signup$/, (m, body, path) => {
+      const id = signupDraft(path);
+      const login = SIGNUP_LOGINS[id];
+      const lower = login.toLowerCase();
+      return { provider: id, label: PROVIDER_LABELS[id], login, address: "ada@example.org",
+        handle_suggestion: /^[a-z0-9][a-z0-9-]{5,30}$/.test(lower) && !SIGNUP_RESERVED.includes(lower) ? lower : null, terms: SIGNUP_TERMS };
+    }],
+    ["POST", /^\/auth\/oauth\/signup$/, (m, body, path) => {
+      const id = signupDraft(path);
+      const fields = {};
+      const handle = String(body.handle || "").trim();
+      if (!/^[a-z0-9][a-z0-9-]{5,30}$/.test(handle)) fields.handle = "invalid";
+      else if (SIGNUP_RESERVED.includes(handle)) fields.handle = "reserved";
+      const name = String(body.display_name || "").trim();
+      if (!name || [...name].length > 64) fields.display_name = "invalid";
+      if ([...(body.password || "")].length < 12) fields.password = "string_too_short";
+      if (!body.terms_version) fields.terms_version = "required";
+      else if (body.terms_version !== SIGNUP_TERMS.version) fields.terms_version = "changed";
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      signupUsed.add(id);
+      return { expires_in: 86400 };
+    }],
+    ["GET", /^\/me\/identities$/, () => ({ items: identities.map((x) => Object.assign({}, x)) })],
+    ["POST", /^\/me\/identities\/([^/]+)\/start$/, (m, body, path) => {
+      if (!Object.hasOwn(PROVIDER_LABELS, m[1])) fail(404, "not_found", "Not found", path);
+      if (!signInProviders()[m[1]].available) fail(403, "forbidden", "this sign-in provider is off", path, { reason: "method_disabled" });
+      if (identities.some((x) => x.provider === m[1])) fail(409, "conflict", "this sign-in provider is already linked", path, { reason: "provider_linked" });
+      return { authorize_url: AUTHORIZE_AT[m[1]] };
+    }],
+    // Idempotent for one's own ids, not_found for any other (§2.11.5).
+    ["DELETE", /^\/me\/identities\/([^/]+)$/, (m, body, path) => {
+      const at = identities.findIndex((x) => x.id === m[1]);
+      if (at < 0 && !unlinkedIds.has(m[1])) fail(404, "not_found", "Not found", path);
+      if (at >= 0) { unlinkedIds.add(m[1]); identities.splice(at, 1); }
+      return null;
     }],
     // §2.10 a forgotten password. The fixture's links: reset-plain (no second factor), reset-totp
     // (its code 123456, a recovery code ABCD-EFGH-JKMN), reset-email (the mail is the factor);
@@ -8255,7 +8312,7 @@ window.Maity = window.Maity || {};
       // The hub serves its machine form and the landing page without a session.
       // Signed out, the fixture hub still answers what a visitor calls, and the
       // device codes, whose other side this one tab plays too.
-      if (!fixtureSignedIn && !/^\/auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|device-codes(\/.*)?|oauth\/[^/]+\/start)$/.test(path) && path !== "/legal" && path !== "/openapi.json" && path !== "/maintenance" && !path.startsWith("/invitations/")
+      if (!fixtureSignedIn && !/^\/auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|device-codes(\/.*)?|oauth\/[^/]+\/start|oauth\/signup)$/.test(path) && path !== "/legal" && path !== "/openapi.json" && path !== "/maintenance" && !path.startsWith("/invitations/")
         && path !== "/site/chrome" && !/^\/auth\/pages\/[^/]+$/.test(path)) {
         fail(401, "unauthenticated", "Not signed in", fullPath);
       }
@@ -8510,7 +8567,7 @@ window.Maity = window.Maity || {};
   // visitor by design; every other /auth/* call is the session's own.
   // The path carries its query (the device-login wait, ?wait=0): a public
   // route ends at the path, whatever query follows.
-  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|oauth\/[^/?]+\/start)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
+  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|oauth\/[^/?]+\/start|oauth\/signup)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
 
   // Every page of a list, following next_cursor (docs/api.md §1.4). first, where given, is called
   // with the first page's items as soon as it is in, before the next is asked, and whether more

@@ -435,6 +435,14 @@
     "en": "ddf80171e6c30d8e",
     "text": "aa9d8d7bb247fb4b"
   },
+  "notify.leaked_agent": {
+    "en": "865c6730d7ca3e63",
+    "text": "e6cccd7a119d5ce8"
+  },
+  "notify.leaked_runner": {
+    "en": "a1f1fb806f9a08bf",
+    "text": "1770b31f624cf347"
+  },
   "notify.mail_disabled": {
     "en": "9bb8fee2e033a643",
     "text": "a7e5dd066b31ca86"
@@ -467,6 +475,10 @@
     "en": "ee4080c05d6b2f77",
     "text": "79a1f28fbd8b287f"
   },
+  "notify.policy_by_agent": {
+    "en": "57e2c71701b02794",
+    "text": "84f6800415f27701"
+  },
   "notify.reported": {
     "en": "d9954ef211d54ced",
     "text": "d4f094c41fd93671"
@@ -478,6 +490,10 @@
   "notify.restricted_text": {
     "en": "801fe79d8edfbe65",
     "text": "84b1c76049883cbe"
+  },
+  "notify.sandbox_off": {
+    "en": "f6b0725882bdb422",
+    "text": "a2adff3dc31c8044"
   },
   "notify.sign_in": {
     "en": "a01714534ab0e36a",
@@ -526,6 +542,10 @@
   "notify.tf_reset": {
     "en": "515f3177da9bc9f0",
     "text": "c233da54e88aa186"
+  },
+  "notify.trust_raised": {
+    "en": "f9a9b056368f2bd0",
+    "text": "0f75715aa5ba95f4"
   },
   "notify.unknown_os": {
     "en": "761c4d589d9d161f",

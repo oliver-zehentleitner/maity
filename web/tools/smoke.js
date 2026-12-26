@@ -15437,14 +15437,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   pb.click(); await tick();
   const pMenu = header.querySelector(".profile-menu").parentNode.querySelector("ul.menu");
   const pItems = pMenu.querySelectorAll(".menu-item").map((el) => text(el));
-  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", "Sign out"])
+  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Sign out"])
     && document.activeElement === pMenu.querySelectorAll(".menu-item")[0], "header: the profile menu opens with its items, the first focused");
   pMenu.dispatch("keydown", { key: "ArrowDown" });
   expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[1] && pMenu.querySelectorAll(".menu-item")[1].getAttribute("href") === "#/account/settings",
     "header: arrows move through the items; Settings goes to the account's Settings tab");
-  for (let k = 0; k < 5; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
-  expect(pMenu.querySelectorAll(".menu-item")[6].attrs["aria-disabled"] === "true" && document.activeElement === pMenu.querySelectorAll(".menu-item")[6],
-    "header: one still to come is disabled and still reached");
+  // Linked accounts are on Security's Sign-in (req-jtr733a4gr5p): no greyed entry for them any more.
+  for (let k = 0; k < 4; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
+  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[5] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
+    "header: the arrows reach Reports, and no entry is disabled");
   pMenu.dispatch("keydown", { key: "End" });
   expect(text(document.activeElement) === "Sign out", "header: End goes to the last item");
   pMenu.dispatch("keydown", { key: "Escape" });
@@ -15941,6 +15942,79 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!text(secBox()).includes("stop working soon"), "security: no codes warning while the instance has the factor off");
   win.Maity.api.get = secGet;
   await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
+  // Linked accounts on Security's Sign-in (§2.11.5, req-jtr733a4gr5p; tsk-y6y2m7hb3sgc): the identities named by the one
+  // label map, Link <provider> for each provider the hub offers that none is, both asking through the step-up.
+  {
+    const idBox = () => main.querySelector("section.identities");
+    const idBtn = (name) => idBox().querySelectorAll("button").find((x) => x.textContent === name);
+    const idSaid = () => text(idBox().querySelector(".send-status"));
+    const idSearch = win.location.search;
+    await go("#/account/security"); await secPass();
+    expect(idBox() && idBtn("Unlink") && !idBtn("Link GitHub") && !idBtn("Link GitLab"), "identities: with no provider on, the list alone, no link offered");
+    win.location.search = "?providers=github,gitlab";
+    await go("#/account/security"); await secPass();
+    const idHeads = main.querySelectorAll("h3").map((x) => text(x));
+    expect(idHeads[0] === "Two-factor sign-in" && idHeads[idHeads.length - 1] === "Linked accounts" && text(idBox()).includes("GitHub") && text(idBox()).includes("maintainer-gh")
+      && idBtn("Unlink").getAttribute("aria-label") === "Unlink GitHub (maintainer-gh)" && idBtn("Link GitLab") && !idBtn("Link GitHub"),
+      "identities: on Sign-in after the password, GitHub linked, Link GitLab offered " + JSON.stringify(idHeads));
+    const idAssigned = [];
+    win.location.assign = (u) => { idAssigned.push(u); };
+    const idPost = win.Maity.api.post;
+    const idPosts = [];
+    let idAsk = true;
+    // The password re-given (§2.11.5: within 10 minutes) is asked for once, as the hub refuses before it.
+    win.Maity.api.post = (p, b) => {
+      if (p === "/auth/reauthenticate" || p === "/auth/second-factor/verify") return Promise.resolve({});
+      if (!p.startsWith("/me/identities/")) return idPost(p, b);
+      idPosts.push(p);
+      if (idAsk) { idAsk = false; return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "reauthentication_required" })); }
+      return idPost(p, b);
+    };
+    idBtn("Link GitLab").click(); await secPass();
+    expect(byId("step-up-reauthentication_required") && !idAssigned.length, "identities: a link asks for the password where the hub wants it");
+    byId("step-up-reauthentication_required").value = "a long password";
+    idBox().querySelector("form.step-up").dispatch("submit"); await secPass();
+    expect(JSON.stringify(idPosts) === JSON.stringify(["/me/identities/gitlab/start", "/me/identities/gitlab/start"])
+      && JSON.stringify(idAssigned) === JSON.stringify(["https://gitlab.com/oauth/authorize?client_id=fixture-client&state=fixture-state"]),
+      "identities: then the link flow starts again and goes to GitLab's page " + JSON.stringify([idPosts, idAssigned]));
+    // The address is followed only when it is plain https; the hub's refusals said in words, the buttons usable again.
+    const idRefuse = (answer) => { win.Maity.api.post = (p, b) => (p === "/me/identities/gitlab/start" ? answer(p) : idPost(p, b)); };
+    for (const [answer, words] of [
+      [() => Promise.resolve({ authorize_url: "http://gitlab.com/oauth/authorize" }), "Not done: the hub's answer is no https address"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 409, p, "conflict", { reason: "provider_linked" })), "Not done: a GitLab account is linked already; unlink it first"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 429, p, "rate_limited", {})), "Not done: too many links started in the last hour; try again later"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "method_disabled" })), "Not done: this hub does not offer it"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "not_in_good_standing" })), "Not done: this session is not confirmed yet; confirm it from another session, or sign in with your password"],
+    ]) {
+      idAssigned.length = 0;
+      await go("#/account/security"); await secPass();
+      idRefuse(answer);
+      idBtn("Link GitLab").click(); await secPass();
+      expect(!idAssigned.length && idSaid() === words && !idBtn("Link GitLab").disabled && !idBtn("Unlink").disabled, "identities: " + words + " / " + idSaid());
+    }
+    win.Maity.api.post = (p, b) => (p === "/auth/second-factor/verify" ? Promise.resolve({}) : idPost(p, b));
+    // Unlink: the last way in stays (403 last_sign_in_method); otherwise after the code, and the list follows.
+    const idDel = win.Maity.api.del;
+    const idDels = [];
+    let idDelAnswer = (p) => Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "last_sign_in_method" }));
+    win.Maity.api.del = (p, b) => { if (!p.startsWith("/me/identities/")) return idDel(p, b); idDels.push(p); return idDelAnswer(p, b); };
+    idBtn("Unlink").click(); await secPass();
+    expect(idSaid() === "Not done: it is your last way to sign in, so it stays linked" && text(idBox()).includes("maintainer-gh"), "identities: the last way in is not unlinked, said in words");
+    let idCode = true;
+    idDelAnswer = (p, b) => {
+      if (idCode) { idCode = false; return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "step_up_required" })); }
+      return idDel(p, b);
+    };
+    idBtn("Unlink").click(); await secPass();
+    expect(byId("step-up-step_up_required") && text(idBox()).includes("maintainer-gh"), "identities: Unlink asks for the code, and nothing is unlinked yet");
+    byId("step-up-step_up_required").value = "123456";
+    idBox().querySelector("form.step-up").dispatch("submit"); await secPass();
+    expect(JSON.stringify(idDels.slice(-2)) === JSON.stringify(["/me/identities/idn-fixture0github", "/me/identities/idn-fixture0github"])
+      && text(idBox()).includes("GitHub (maintainer-gh) is unlinked.") && text(idBox()).includes("No GitHub or GitLab account is linked.")
+      && idBtn("Link GitHub") && idBtn("Link GitLab") && !idBtn("Unlink"),
+      "identities: unlinked after the code, said, and both providers offered " + JSON.stringify(idDels));
+    win.Maity.api.post = idPost; win.Maity.api.del = idDel; win.location.search = idSearch; delete win.location.assign;
+  }
   // A view left open when the hub moves the session into enrolment (§2.8.5): a real refusal, through the
   // api, draws the setup; a late one leaves it as it is; away from it, the next one draws it again.
   const enrolRefused = () => win.Maity.api.get("/me").then(() => false, (err) => err.details.reason === "second_factor_enrolment_required");
@@ -18425,6 +18499,86 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     document.cookie = "";
   }
   win.Maity.api.get = rgGet;
+  // The sign-up from GitHub or GitLab (§2.11.3, tsk-y6y2m7hb3sgc): /register/provider reads the draft the callback left,
+  // names the provider and the login, shows the address read-only, starts the handle with the suggestion, asks the
+  // name, a password and the terms with their version; under allowlist and closed the POST answers 202 alike.
+  {
+    const spSearch = win.location.search;
+    const spPost = win.Maity.api.post;
+    const spPosts = [];
+    win.Maity.api.post = (p, b) => { if (p === "/auth/oauth/signup") spPosts.push(Object.assign({}, b)); return spPost(p, b); };
+    const spForm = () => main.querySelector("article.register-provider form.register-form");
+    const spVisit = async (q) => { win.location.search = q; await go("#/login"); await go("#/register/provider"); for (let k = 0; k < 6; k++) await tick(); };
+    const spFill = (handle, name, pw, terms) => {
+      byId("provider-handle").value = handle; byId("provider-name").value = name;
+      byId("provider-password").value = pw; byId("provider-repeat").value = pw; byId("provider-terms").checked = terms;
+    };
+    const spSend = async () => { spForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); };
+    await spVisit("");
+    expect(!spForm() && text(main).includes("This sign-up can no longer be used: it lasts 10 minutes and works once.")
+      && main.querySelectorAll("a").some((a) => text(a) === "Start again from the login page" && a.getAttribute("href") === "#/login"),
+      "provider sign-up: without a draft (none, expired or used) it says so and leads back to the login page");
+    await spVisit("?signup=github");
+    const spTerms = () => main.querySelectorAll("label").find((l) => l.getAttribute("for") === "provider-terms");
+    expect(spForm() && text(main).includes("Create your account with GitHub") && text(main).includes("You signed in at GitHub as Ada-Lovelace")
+      && byId("provider-address").value === "ada@example.org" && byId("provider-address").getAttribute("readonly") === ""
+      && text(main).includes("We will send a mail to confirm it.") && byId("provider-handle").value === "ada-lovelace"
+      && spTerms() && text(spTerms()).includes("I accept this hub's terms (version 2026-12).") && spTerms().querySelector("a").getAttribute("href") === "https://example.org/terms",
+      "provider sign-up: the provider, the login, the address read-only, the handle suggested, the terms with their version");
+    spFill("ada-lovelace", "", "a long enough password", false);
+    await spSend();
+    expect(!spPosts.length && text(spForm()).includes("Enter the name others see.") && text(spForm()).includes("Accept the terms to create the account."),
+      "provider sign-up: a missing name and unticked terms are said at their fields before anything is sent");
+    spFill("register", "Ada", "a long enough password", true);
+    await spSend();
+    expect(spPosts.length === 1 && text(byId("provider-handle-error")).startsWith("This handle is reserved") && byId("provider-handle").getAttribute("aria-invalid") === "true" && spForm(),
+      "provider sign-up: the hub's field error is said at the handle, and the form stays for another try");
+    spFill("ada-lovelace", "Ada", "a long enough password", true);
+    await spSend();
+    expect(JSON.stringify(spPosts[1]) === JSON.stringify({ handle: "ada-lovelace", display_name: "Ada", password: "a long enough password", terms_version: "2026-12" })
+      && text(main).includes("Check your mail") && text(main).includes("ada@example.org") && text(main).includes("works for 24 hours")
+      && text(main).includes("enter the password you just chose"),
+      "provider sign-up: sent with the terms' version, then 'check your mail' for every address alike " + JSON.stringify(spPosts[1]));
+    await spVisit("?signup=github");
+    expect(!spForm() && text(main).includes("This sign-up can no longer be used"), "provider sign-up: a used draft is gone");
+    // GitLab's login does not fit a handle: no suggestion. The hub's other answers, in words.
+    await spVisit("?signup=gitlab");
+    expect(spForm() && text(main).includes("Create your account with GitLab") && byId("provider-handle").value === "",
+      "provider sign-up: no suggestion where the login does not fit a handle");
+    const spAnswer = (answer) => { win.Maity.api.post = (p, b) => (p === "/auth/oauth/signup" ? answer() : spPost(p, b)); };
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 400, "/auth/oauth/signup", "invalid", { fields: { terms_version: "changed" } })));
+    spFill("ada-lovelace", "Ada", "a long enough password", true);
+    await spSend();
+    expect(text(byId("provider-terms-error")) === "The terms changed while this page was open. Read them again and confirm.", "provider sign-up: terms changed meanwhile are said at the terms");
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 429, "/auth/oauth/signup", "rate_limited", { reason: "new_accounts_per_hour" })));
+    await spSend();
+    expect(text(spForm().querySelector(".send-status")) === "Not created: too many accounts were made in the last hour; try again later" && !btn(spForm(), "Create account").disabled,
+      "provider sign-up: the hour's limit of new accounts is said, the form usable again");
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 409, "/auth/oauth/signup", "conflict", { reason: "address_has_account" })));
+    await spSend();
+    expect(!spForm() && text(main).includes("This address already has an account here. Sign in as usual and link GitLab under Account → Security → Sign-in."),
+      "provider sign-up: an address with an account is told to sign in and link the provider");
+    await spVisit("?signup=gitlab");
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 404, "/auth/oauth/signup", "not_found", {})));
+    spFill("ada-lovelace", "Ada", "a long enough password", true);
+    await spSend();
+    expect(!spForm() && text(main).includes("This sign-up can no longer be used"), "provider sign-up: a draft gone by the POST is said as on the read");
+    // Under `open` (part 2b) the account is made at once: on to its next, or to the start for a second factor still owed.
+    await spVisit("?signup=gitlab");
+    const spRouteGo = win.Maity.route.go;
+    const spWent = [];
+    win.Maity.route.go = (to, opts) => { spWent.push(to); };
+    for (const answer of [{ member: { id: "hum-new" }, next: "/maintainer/maity/board" }, { second_factor: "required", via: "email", expires_in: 900 }]) {
+      spAnswer(() => Promise.resolve(answer));
+      spFill("ada-lovelace", "Ada", "a long enough password", true);
+      await spSend();
+    }
+    win.Maity.route.go = spRouteGo;
+    expect(JSON.stringify(spWent) === JSON.stringify(["/maintainer/maity/board", "/"]),
+      "provider sign-up: an account made at once goes on to its next, a second factor owed to the start where it is asked " + JSON.stringify(spWent));
+    win.Maity.api.post = spPost; win.location.search = spSearch;
+    await go("#/login"); for (let k = 0; k < 4; k++) await tick();
+  }
   // A forgotten password (docs/api.md §2.10, tsk-yksxdpd2pk0m): "Forgot password?" under the
   // password field where the hub offers it, one answer for every address; the mailed link's page.
   {
