@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import types
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -562,6 +563,17 @@ def test_codex_on_github_keeps_its_push_record_and_forge_login_as_before(
 # --- the tick ----------------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def no_push_worker_left(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every push worker a test starts (`maity-push-<pid>`) is done when the test ends: joined
+    here, before the test's patches are undone, so none runs on into a later test."""
+    yield
+    workers = [t for t in threading.enumerate() if t.name.startswith("maity-push-")]
+    for worker in workers:
+        worker.join(5)
+    assert [t.name for t in workers if t.is_alive()] == []
+
+
 def stand_in(tmp_path: Path) -> tuple[Any, list[str], pushserve.Channel]:
     """A supervisor reduced to what `_serve_pushes` uses, with one Codex placement whose start
     offered a key and whose agent is settled."""
@@ -706,6 +718,9 @@ def test_a_slow_clear_holds_up_neither_the_tick_nor_another_placement(
     assert calls.count(("clear", PID)) == 1 and ("serve", PID2) in calls
     release.set()
     sup.push_serving[PID].join(5)
+    # The second tick started a fresh serve worker for PID2 (its first was done): joined too.
+    sup.push_serving[PID2].join(5)
+    assert not sup.push_serving[PID2].is_alive()
     assert sup.records[PID].push_channel is None and sup.push_pending == {}
 
 
