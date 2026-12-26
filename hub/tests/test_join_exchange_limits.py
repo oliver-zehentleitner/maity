@@ -1,7 +1,8 @@
 """docs/api.md §3.3 the exchange, §6.1 `agent_owners` / `outside_roles`, §6.2 "An agent whose
-owner is no member": the exchange re-checks the join's creator under the project lock, so a
-join exchanged after its creator's seat ended makes no membership, and one exchanged after the
-limits changed makes only what `agent_owners.reconcile` keeps (tsk-h40bx3vnkrkw)."""
+owner is no member": the exchange re-checks the join's creator, so a join exchanged after its
+creator's seat ended makes no membership, and one exchanged after the limits changed makes only
+what `agent_owners.reconcile` keeps (tsk-h40bx3vnkrkw). Each change is committed before the
+exchange starts; concurrent ordering is not exercised here."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_join_pickup import exchange as pickup_exchange
-from tests.test_join_pickup import pick_up, setup  # noqa: F401 (the fixture)
+from tests.test_join_pickup import pick_up, placement_row, setup  # noqa: F401 (the fixture)
 from tests.test_placements import Setup, _as_member_with_member_agents, placed
 
 PROJECT = "/projects/maintainer/maity"
@@ -65,9 +66,7 @@ def _join_row(engine: Engine, join_id: str) -> Any:
         return conn.execute(select(t.join_link).where(t.join_link.c.id == join_id)).one()
 
 
-def _active(engine: Engine, agent_id: str | None) -> Any:
-    if agent_id is None:
-        return None
+def _active(engine: Engine, agent_id: str) -> Any:
     with engine.connect() as conn:
         return conn.execute(
             select(t.membership).where(
@@ -108,10 +107,21 @@ def _reconcile_keeps(engine: Engine, agent_id: str) -> bool:
     )
 
 
-def _refused(engine: Engine, answer: Any, agent_id: str | None) -> None:
-    """The exchange answers as a join that no longer works (§1.1) and makes no membership."""
-    assert answer.status_code == 404, answer.text
-    assert _active(engine, agent_id) is None
+def _rows(engine: Engine) -> tuple[set[int], set[str]]:
+    """Every membership id and every agent profile id the hub holds."""
+    with engine.connect() as conn:
+        memberships = set(conn.execute(select(t.membership.c.id)).scalars())
+        profiles = set(conn.execute(select(t.agent_profile.c.id)).scalars())
+    return memberships, profiles
+
+
+def _refused(engine: Engine, answer: Any, before: tuple[set[int], set[str]]) -> None:
+    """The exchange answers as a join that no longer works (§1.1) and adds no membership and
+    no profile: `before` is `_rows` as read just before the exchange."""
+    after = _rows(engine)
+    assert after[0] == before[0], f"memberships added: {after[0] - before[0]}"
+    assert after[1] == before[1], f"profiles added: {after[1] - before[1]}"
+    assert answer.status_code == 404, answer.status_code
 
 
 # --- the creator's seat ---------------------------------------------------------------------
@@ -128,8 +138,8 @@ def test_the_exchange_rechecks_a_members_join_after_the_creator_left(
     assert owner.delete(f"{PROJECT}/members/{friend.id}").status_code == 200
     assert _join_row(migrated, made["id"]).revoked_at is not None
     _unrevoke(migrated)
-    agent_id = _join_row(migrated, made["id"]).agent_id
-    _refused(migrated, flow.exchange(make_client(), made), agent_id)
+    before = _rows(migrated)
+    _refused(migrated, flow.exchange(make_client(), made), before)
 
 
 @pytest.mark.parametrize("setting", ["members", "anyone"])
@@ -146,8 +156,8 @@ def test_the_exchange_rechecks_an_admins_join_after_the_creator_left(
     made = flow.join(friend, "maity", **join)
     assert owner.delete(f"{PROJECT}/members/{friend.id}").status_code == 200
     _unrevoke(migrated)
-    agent_id = _join_row(migrated, made["id"]).agent_id
-    _refused(migrated, flow.exchange(make_client(), made), agent_id)
+    before = _rows(migrated)
+    _refused(migrated, flow.exchange(make_client(), made), before)
 
 
 @pytest.mark.parametrize("creator", ["member", "admin"])
@@ -159,8 +169,8 @@ def test_the_exchange_rechecks_the_creators_seat_itself(
     _set(owner, agent_owners=setting)
     made = flow.join(friend, "maity", role="designer")
     _end_seat(migrated, friend.id)
-    agent_id = _join_row(migrated, made["id"]).agent_id
-    _refused(migrated, flow.exchange(make_client(), made), agent_id)
+    before = _rows(migrated)
+    _refused(migrated, flow.exchange(make_client(), made), before)
 
 
 @pytest.mark.parametrize(
@@ -177,25 +187,20 @@ def test_the_exchange_rechecks_a_pickups_creator(
     the exchange creates). A member places only a profile of their own that exists (§15.6)."""
     if creator == "member_rule":
         _as_member_with_member_agents(setup)
-    agent_id: str | None = None
     agent: dict[str, Any] = {"handle": "agent-new", "display_name": "New"}
     if profile == "admitted":
         made = setup.owner.post("/agents", {"handle": "agent-own", "display_name": "Own"})
         assert made.status_code == 201, made.text
-        agent_id = made.json()["id"]
-        agent = {"id": agent_id}
+        agent = {"id": made.json()["id"]}
     placement = placed(setup, agent=agent, role="designer")
     picked = pick_up(setup, placement)
     assert picked.status_code == 201, picked.text
     with setup.engine.begin() as conn:
         conn.execute(update(t.project).values(agent_owners="members"))
     _end_seat(setup.engine, setup.owner.id)
-    answer = pickup_exchange(make_client(), picked.json())
-    assert answer.status_code == 404, answer.text
-    _refused(setup.engine, answer, agent_id)
-    with setup.engine.connect() as conn:
-        handles = conn.execute(select(t.agent_profile.c.handle)).scalars().all()
-    assert "agent-new" not in handles
+    before = _rows(setup.engine)
+    _refused(setup.engine, pickup_exchange(make_client(), picked.json()), before)
+    assert placement_row(setup, placement["id"]).membership_id is None
 
 
 @pytest.mark.parametrize("setting", ["members", "anyone"])
@@ -217,7 +222,8 @@ def test_the_exchange_refuses_a_join_of_a_deleted_account(
         ).one()
     assert profile.owner_id == friend.id and profile.deleted_at is not None
     _unrevoke(migrated)
-    _refused(migrated, flow.exchange(make_client(), made), agent_id)
+    before = _rows(migrated)
+    _refused(migrated, flow.exchange(make_client(), made), before)
 
 
 # --- the project's limits -------------------------------------------------------------------
@@ -280,5 +286,5 @@ def test_the_exchange_reads_an_outsiders_role_base_as_it_is_now(
             for r in (project.roles or [])
         ]
         conn.execute(update(t.project).values(roles=stored))
-    agent_id = _join_row(migrated, created.json()["id"]).agent_id
-    _refused(migrated, flow.exchange(make_client(), created.json()), agent_id)
+    before = _rows(migrated)
+    _refused(migrated, flow.exchange(make_client(), created.json()), before)
