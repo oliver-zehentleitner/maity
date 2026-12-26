@@ -30,7 +30,7 @@ from maity_hub.db import metadata
 from maity_hub.ids import new_id
 from maity_hub.mail import address as addresses
 from maity_hub.routes import password_reset
-from tests import factory, flow
+from tests import factory, flow, stored_keys
 from tests.conftest import ClientFactory
 from tests.test_oauth_sign_in import GitHub
 from tests.test_oauth_signup import github as github  # noqa: F401  (the fake GitHub)
@@ -141,6 +141,52 @@ def own_counts_gone(engine: Engine, human_id: str, kept: tuple[tuple[str, str], 
     assert set(kept) <= left, left
 
 
+RateRow = tuple[str, str, Any, int]
+
+
+def as_postgres_keeps(engine: Engine) -> None:
+    """The counts the limiters hold, as `rate_count` rows the way PostgreSQL keeps them
+    (`shared_counts`): under the limiter's bucket and the very key it was taken with, an id, a
+    source, an address's key or the pair of address key and source (`single_use.recipient_over`).
+    SQLite counts in the process, so here they are written from the limiters' own keys; on
+    PostgreSQL they are there already. A row the test wrote itself stays as it is."""
+    if shared_counts.active():
+        return
+    from tests.conftest import process_limiters
+
+    with engine.begin() as conn:
+        present = {
+            (row.bucket, row.subject)
+            for row in conn.execute(select(t.rate_count.c.bucket, t.rate_count.c.subject))
+        }
+        held: dict[tuple[str, str], int] = {}
+        for limiter in process_limiters():
+            if limiter.local:
+                continue
+            for key, hits in list(limiter._hits.items()):
+                if hits and (limiter.name, key) not in present:
+                    held[(limiter.name, key)] = len(hits)
+        for (bucket, subject), count in held.items():
+            conn.execute(
+                insert(t.rate_count).values(
+                    bucket=bucket, subject=subject, window_start=clock.now(), count=count
+                )
+            )
+
+
+def rate_rows(engine: Engine) -> set[RateRow]:
+    c = t.rate_count.c
+    with engine.begin() as conn:
+        rows = conn.execute(select(c.bucket, c.subject, c.window_start, c.count)).all()
+    return {(str(bucket), str(subject), start, int(n)) for bucket, subject, start, n in rows}
+
+
+def own_rows(rows: set[RateRow], human_id: str) -> set[RateRow]:
+    """The rows of the account: its id, in a limiter keyed by an id."""
+    buckets = {limiter.name for limiter in unconfirmed_purge.account_limiters()}
+    return {row for row in rows if row[0] in buckets and row[1] == human_id}
+
+
 def handle_free(engine: Engine, handle: str) -> bool:
     with engine.begin() as conn:
         taken = conn.execute(select(t.human.c.id).where(t.human.c.handle == handle)).first()
@@ -195,7 +241,8 @@ def test_the_counts_of_its_address_outlive_the_end(
     """A count keyed by an address is the address's, not the account's: here the password
     reset's for the same address, spent by other sources before the end. The end leaves it to
     its own expiry, so the next reset for the address is still held back, and only the
-    account's own counts go. Guard: `_forget_counts` deletes only the account's id in the
+    account's own counts go: every other row, the sign-up's counts by source included, stays as
+    it was. Guard: `_forget_counts` deletes only the account's id in the
     limiters keyed by an id (with the address's key among them, the reset's rows go and its
     limit with them)."""
     monkeypatch.setattr(password_reset, "LIMITS", password_resets.RequestLimits())
@@ -205,25 +252,23 @@ def test_the_counts_of_its_address_outlive_the_end(
         keyed = known_sources.address_key(conn, addresses.normalized(ADDRESS))
     sent = [limits.take(keyed, f"198.51.100.{n}")[1] for n in range(1, 13)]
     assert sent.count(True) == 5 and not sent[-1]  # the address's hour is spent
-    if not shared_counts.active():  # SQLite counts in the process: the rows PostgreSQL keeps
-        with migrated.begin() as conn:
-            for limiter in limits.recipient():
-                conn.execute(
-                    insert(t.rate_count).values(
-                        bucket=limiter.name, subject=keyed, window_start=clock.now(), count=5
-                    )
-                )
-    kept = counted(migrated, ada.id)
+    counted(migrated, ada.id)
+    # The sign-up's counts and the reset's, as their limiters keyed them.
+    as_postgres_keeps(migrated)
     past_deadline(migrated, ada.id)
+    before = rate_rows(migrated)
+    own = own_rows(before, ada.id)
+    # Each of the reset's limiters under the keys it took (the address's, or for the networks
+    # the pair of address and source), read from the limiter rather than spelled here.
+    keys = {
+        limiter.name: set(stored_keys.stored(migrated, limiter)) for limiter in limits.recipient()
+    }
+    assert own and all(keys.values()), (own, keys)
     assert sweep(migrated) == {"purge": 1}
-    own_counts_gone(migrated, ada.id, kept)
-    with migrated.begin() as conn:
-        by_address = set(
-            conn.execute(
-                select(t.rate_count.c.bucket).where(t.rate_count.c.subject == keyed)
-            ).scalars()
-        )
-    assert {limiter.name for limiter in limits.recipient()} <= by_address, by_address
+    after = rate_rows(migrated)
+    assert after == before - own, after  # every other row stays, unchanged
+    for bucket, held in keys.items():
+        assert held <= {row[1] for row in after if row[0] == bucket}, bucket
     assert not limits.take(keyed, "198.51.100.200")[1]  # still held back
     assert traces(migrated, ada.id, "adalove") <= KEPT  # its own counts are gone
 
@@ -240,9 +285,15 @@ def test_the_same_text_in_a_count_of_another_kind_stays(
     write_count(migrated, REAUTHENTICATE, "adalove")  # an id that reads as its handle
     write_count(migrated, RESET_HOUR, "adalove")  # a key of another kind, the same text
     write_count(migrated, RESET_HOUR, ada.id)  # and one that reads as its id
+    as_postgres_keeps(migrated)  # and the sign-up's own counts, by source and by address
     past_deadline(migrated, ada.id)
+    before = rate_rows(migrated)
+    own = own_rows(before, ada.id)
+    assert {(row[0], row[1]) for row in own} >= {(REAUTHENTICATE, ada.id)}, own
     assert sweep(migrated) == {"purge": 1}
-    assert counts_left(migrated) == {
+    after = rate_rows(migrated)
+    assert after == before - own, after  # every other row stays, unchanged
+    assert {(row[0], row[1]) for row in after} >= {
         (REAUTHENTICATE, "adalove"),
         (RESET_HOUR, "adalove"),
         (RESET_HOUR, ada.id),
