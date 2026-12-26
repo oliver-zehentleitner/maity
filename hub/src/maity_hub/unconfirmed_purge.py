@@ -21,10 +21,11 @@ lock and then finds the account gone, or commits first and the end finds it conf
 from __future__ import annotations
 
 import logging
+from contextlib import suppress
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, exists, select, update
+from sqlalchemy import Connection, Engine, delete, exists, select, update
 
 from maity_hub import account_deletion, clock, row_purge, runners, unconfirmed
 from maity_hub import tables as t
@@ -115,6 +116,7 @@ def end(
     keep_human = decision == "tombstone"
     if keep_human:
         doomed.rows["human"] = set()
+    _forget_counts(conn, human_id, row.address_normalized)
     for name, (_, writer) in OWN_SETTINGS.items():  # what it wrote on others stays theirs
         table = metadata.tables[name]
         conn.execute(update(table).where(table.c[writer] == human_id).values({writer: None}))
@@ -186,6 +188,26 @@ def _find(conn: Connection, human_id: str) -> row_purge.Doomed:
     own = row_purge.select_in(conn, t.handle_lock, t.handle_lock.c.scope, {human_id})
     doomed.rows["handle_lock"].update(row_purge.key_of(t.handle_lock, row) for row in own)
     return doomed
+
+
+def _forget_counts(conn: Connection, human_id: str, address: str | None) -> None:
+    """The limits' counts keyed by the account (`rate_count`, which PostgreSQL keeps; SQLite
+    and MariaDB count in the process): by its id, its handle, or its address, which every
+    limit keys by `known_sources.address_key`. Without that key no count by address was ever
+    written, so none is looked for."""
+    from maity_hub.auth import known_sources
+
+    handle = conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar()
+    registered = conn.execute(
+        select(t.account_registration.c.address_normalized).where(
+            t.account_registration.c.human_id == human_id
+        )
+    ).scalar()
+    subjects = {human_id} | ({handle} if handle else set())
+    for normalized in {address, registered} - {None}:
+        with suppress(RuntimeError):  # no pepper yet: nothing was counted by address
+            subjects.add(known_sources.address_key(conn, str(normalized)))
+    conn.execute(delete(t.rate_count).where(t.rate_count.c.subject.in_(subjects)))
 
 
 def _remove_runners(conn: Connection, hub: Any, human_id: str) -> None:

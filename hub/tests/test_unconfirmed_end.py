@@ -18,9 +18,10 @@ from sqlalchemy import Engine, String, insert, select, update
 
 from maity_hub import account_deletion, clock, registration_accounts, unconfirmed_purge
 from maity_hub import tables as t
-from maity_hub.auth import passwords
+from maity_hub.auth import known_sources, passwords
 from maity_hub.db import metadata
 from maity_hub.ids import new_id
+from maity_hub.mail import address as addresses
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_oauth_sign_in import GitHub
@@ -90,6 +91,29 @@ def report(engine: Engine, human_id: str, by: str, status: str = "open") -> str:
     return report_id
 
 
+def counted(engine: Engine, human_id: str) -> None:
+    """Counts keyed by the account's id, handle and address, as PostgreSQL keeps them
+    (`shared_counts`; SQLite counts in the process, so the test writes them)."""
+    with engine.begin() as conn:
+        by_address = known_sources.address_key(conn, addresses.normalized(ADDRESS))
+        for bucket, subject in (
+            ("reauthenticate", human_id),
+            ("handle_lookup", "adalove"),
+            ("address_mail", by_address),
+            ("someone_else", "hum-someoneelse"),
+        ):
+            conn.execute(
+                insert(t.rate_count).values(
+                    bucket=bucket, subject=subject, window_start=clock.now(), count=1
+                )
+            )
+
+
+def counts_left(engine: Engine) -> set[str]:
+    with engine.begin() as conn:
+        return set(conn.execute(select(t.rate_count.c.bucket)).scalars())
+
+
 def handle_free(engine: Engine, handle: str) -> bool:
     with engine.begin() as conn:
         taken = conn.execute(select(t.human.c.id).where(t.human.c.handle == handle)).first()
@@ -121,9 +145,11 @@ def test_the_deadline_ends_the_account_and_frees_the_handle(
             )
         )
     assert sweep(migrated) == {}  # not due yet: nothing happens
+    counted(migrated, ada.id)
     past_deadline(migrated, ada.id)
     assert sweep(migrated) == {"purge": 1}
     assert traces(migrated, ada.id, "adalove", ADDRESS) <= KEPT
+    assert counts_left(migrated) == {"someone_else"}  # its counts go, by id, handle, address
     assert handle_free(migrated, "adalove")
     assert ada.get("/auth/session").status_code == 401
     with migrated.begin() as conn:
@@ -291,9 +317,11 @@ def test_its_own_deletion_deletes_at_once(
     assert ada.post("/auth/reauthenticate", {"password": PASSWORD}).status_code == 200
     wrong = ada.post("/me/deletion", {"confirm": "someone"})
     assert wrong.json()["error"]["details"]["fields"]["confirm"] == "mismatch"
+    counted(migrated, ada.id)
     answer = ada.post("/me/deletion", {"confirm": "adalove"})
     assert (answer.status_code, answer.json()) == (200, {"deleted": True}), answer.text
     assert traces(migrated, ada.id, "adalove") <= KEPT
+    assert counts_left(migrated) == {"someone_else"}
     assert ada.get("/auth/session").status_code == 401
 
 
@@ -555,6 +583,54 @@ def test_an_ended_registration_is_not_expired_again(
     assert ended.decided_at is not None
     thirty_days_on(migrated, human_id)
     assert expire(migrated) == 0
+    assert registration_of(migrated, human_id).status == "expired"
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.registration_block)).first() is None
+
+
+def test_the_admin_routes_answer_with_a_held_account_past_day_30(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """The admin list and decisions run the day-30 expiry first; a held unconfirmed account past
+    its 30 days does not break them: the list shows it unconfirmed, the approval waits for the
+    address, the rejection for the hold. Guard: the unconfirmed filter in
+    `registration_accounts.expire` (without it every one of them answers 500)."""
+    human_id, admin = pending_unconfirmed(make_client, migrated, github)
+    report(migrated, human_id, maintainer)
+    thirty_days_on(migrated, human_id)
+    listed = admin.get("/admin/registrations")
+    assert listed.status_code == 200, listed.text
+    [item] = listed.json()["items"]
+    assert (item["id"], item["address_confirmed"]) == (human_id, False)
+    approve = admin.post(f"/admin/registrations/{human_id}/approve", {})
+    assert approve.status_code == 409, approve.text
+    assert approve.json()["error"]["details"]["reason"] == "address_unconfirmed"
+    reject = admin.post(f"/admin/registrations/{human_id}/reject", {"reason": "not us"})
+    assert reject.status_code == 409, reject.text
+    assert reject.json()["error"]["details"]["reason"] == "moderation_hold"
+    assert account(migrated, human_id) is not None
+
+
+@pytest.mark.parametrize("closed_report", [False, True], ids=["purged", "tombstone"])
+def test_an_ended_account_leaves_the_admin_list(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    closed_report: bool,
+) -> None:
+    """An ended account, purged or kept as a tombstone, is no longer pending: the list does not
+    show it (as pending and confirmed, its unconfirmed row gone), and past its 30 days the list
+    still answers, never blocking an address it no longer holds. Guard: the registration's
+    state written in `unconfirmed_purge.end`."""
+    human_id, admin = pending_unconfirmed(make_client, migrated, github)
+    if closed_report:
+        report(migrated, human_id, maintainer, status="resolved")
+    past_deadline(migrated, human_id)
+    assert sweep(migrated) == {"tombstone" if closed_report else "purge": 1}
+    thirty_days_on(migrated, human_id)
+    listed = admin.get("/admin/registrations")
+    assert (listed.status_code, listed.json()["items"]) == (200, []), listed.text
     assert registration_of(migrated, human_id).status == "expired"
     with migrated.begin() as conn:
         assert conn.execute(select(t.registration_block)).first() is None
