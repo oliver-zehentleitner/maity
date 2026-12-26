@@ -8435,8 +8435,9 @@ window.Maity = window.Maity || {};
         && path !== "/site/chrome" && !/^\/auth\/pages\/[^/]+$/.test(path)) {
         fail(401, "unauthenticated", "Not signed in", fullPath);
       }
-      // The fixture hub holds this session in enrolment (§2.8.5): outside /auth/* it refuses.
-      if (window.MAITY_FIXTURE_ENROLMENT && !path.startsWith("/auth/")) fail(403, "forbidden", "set up the second factor", fullPath, { reason: "second_factor_enrolment_required" });
+      // The fixture hub holds this session in enrolment (§2.8.5): outside /auth/* and the address
+      // confirmation's two calls (§2.11.4) it refuses.
+      if (window.MAITY_FIXTURE_ENROLMENT && !path.startsWith("/auth/") && !(method === "POST" && /^\/me\/address-confirmation(\/confirm)?$/.test(path))) fail(403, "forbidden", "set up the second factor", fullPath, { reason: "second_factor_enrolment_required" });
       // §2.11.4: an unconfirmed account's second-factor session reaches its step and the two ways
       // out; a full session is refused what waits for the confirmation, before any side effect.
       const waiting = fixtureSignedIn ? unconfirmedState() : null;

@@ -999,8 +999,8 @@ reading, not stated by the owner.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the owner's decision req-jtr733a4gr5p (card tsk-y6y2m7hb3sgc, part 4 PR3, 2026-12): (2) a confirmation link opened signed out forwards to the login, keeps the link and confirms after the sign-in; (3) an unconfirmed address leaves everything usable, "please confirm your address first" only where the hub refuses (`address_unconfirmed`), plus a banner at the top; the lead's ruling on Q6 (after `address_taken` the address is null, the deadline stays, "enter another one" sent with `POST /me/address-confirmation`); docs/api.md §2.11.4
-**Revisit when:** the hub refuses more than a few writes with `address_unconfirmed`, the deadline or the three mails a day change, or a provider sign-in can carry the link's token through its round trip
+**Source:** the owner's decision req-jtr733a4gr5p (card tsk-y6y2m7hb3sgc, part 4 PR3, 2026-12): (2) a confirmation link opened signed out forwards to the login, keeps the link and confirms after the sign-in; (3) an unconfirmed address leaves everything usable, "please confirm your address first" only where the hub refuses (`address_unconfirmed`), plus a banner at the top; the lead's ruling on Q6 (after `address_taken` the address is null, the deadline stays, "enter another one" sent with `POST /me/address-confirmation`); docs/api.md §2.11.4; for the token kept across a provider's sign-in, the lead's ruling, hub message seq 330888, 2026-12-26 (sessionStorage, one key, 15 minutes, read and removed once, removed at the sign-out, at a password sign-in and at the confirm), after the review of #2879; for the link during the enrolment, docs/api.md §2.8.5 and §2.11.4 ("…/confirm also work from an enrolment session, so neither waits on the other")
+**Revisit when:** the hub refuses more than a few writes with `address_unconfirmed`, the deadline or the three mails a day change, the hub's OAuth flow comes to carry such a token itself, or an enrolment session comes to reach `GET /me`
 **See:** account.md#linked-accounts-are-on-securitys-sign-in-not-a-tab-of-their-own — 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63 — as of 2026-12-26
 **See:** account.md#the-second-step-of-a-sign-in-is-a-page-of-its-own-for-both-ways-the-mails-link-is-posted-from-the-page — 4fdf4cc1-e916-44d7-9064-5b07989b0d06 — as of 2026-12-26
 
@@ -1014,15 +1014,25 @@ address first." wherever the page makes it. The link `/account/confirm-address#<
 token with the account's own session. Opened signed out, it goes to `/login?next=/account/confirm-address`:
 the token stays in the login page's fragment and in the page (`held`), never in `next` or a
 request line, and the page comes back to the link and confirms after the sign-in, a second factor
-included. A sign-in at a provider leaves the page and loses what it held; the link's page then
-offers the code from the mail. The same block stands on the pending page (§2.7.5), and a
-second-factor session by mail offers another address and the deletion, each with the password.
+included. A sign-in at GitHub or GitLab leaves the document and with it what the page held: when
+it starts from that login page, the token is written to the tab's `sessionStorage` under one key
+(`maity.confirm-address`, with the time), read and removed in one step when the link's page loads
+after the callback, which returns to `next`, and ignored after 15 minutes; it is removed at the
+sign-out, at a password sign-in (which keeps the token in the page) and at the confirm. In an
+enrolment session (§2.8.5) the link's page is drawn instead of the setup, since the confirm works
+there: it posts the token, or takes the code, and then leads to the setup; every other page stays
+the setup. It knows no address or deadline there, since `GET /me` is out of reach. The same block
+stands on the pending page (§2.7.5), and a second-factor session by mail offers another address
+and the deletion, each with the password.
 
 **Reason:** the owner decided both (req-jtr733a4gr5p): the account is to be used from the first
 minute, and the link opened in a browser without the session is to confirm all the same, not to
 send the person to a page that only says where to open it. The fragment over the query keeps the
-token out of the hub's logs and of the Referer. The reasons given below for the rejected
-alternatives are this change's reading, not stated by the owner.
+token out of the hub's logs and of the Referer. The storage for a provider's sign-in is the lead's
+ruling (seq 330888): it fulfils "keeps the link" of (2) for that sign-in too, without a change to
+the hub; the review of #2879 had rated a provider sign-in that ends in typing the code a P2. The
+reasons given below for the rejected alternatives are this change's reading, not stated by the
+owner, except those for the storage, which are the lead's.
 
 **Rejected alternatives:**
 - Blocking the dashboard until the address is confirmed: contradicts (3); the hub itself leaves
@@ -1033,3 +1043,12 @@ alternatives are this change's reading, not stated by the owner.
   forwards to the login instead.
 - The token in `next` or in the query: `next` is sent to the hub with the sign-in, and a query
   goes into the hub's logs.
+- Carrying the token through the hub's OAuth flow (in `next` or the flow's state): it needs a
+  change of the hub, and the raw token would sit in a hub table or in request logs, where the hub
+  keeps only hashes of such tokens.
+- `localStorage` or a cookie: either outlives the tab, and a cookie goes to the hub with every
+  request.
+- No storage, the code from the mail after a provider's sign-in (the first version): the person
+  types what the link was to spare them, which the review of #2879 rated a P2.
+- Holding the link until the enrolment is done: §2.8.5 lets the confirm work from an enrolment
+  session so that neither waits on the other.

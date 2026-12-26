@@ -3928,6 +3928,10 @@ def confirm_address_link_round(run: Run, browser) -> None:
         page.wait_for_url(run.base + "/account/confirm-address")
         expect(page.locator("main")).to_contain_text("Your address is confirmed already. There is nothing more to do here.")
         assert "#" not in page.url, page.url
+        # Only a provider's sign-in stores the token for its round trip (lead's ruling, seq 330888); the
+        # password's keeps it in the page, and nothing stays in the tab.
+        stored = page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')")
+        assert stored is None, stored
         leaked = [u for u in urls if token in u]
         assert not leaked, leaked
         no_problems(run, "the address confirmation's link")

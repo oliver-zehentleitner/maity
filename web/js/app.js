@@ -739,6 +739,9 @@ window.Maity = window.Maity || {};
           const next = routeNext();
           const answer = await M.api.post("/auth/login", Object.assign({ email: email.value.trim(), password: password.value }, next ? { next } : {}));
           password.value = "";
+          // The address confirmation's link keeps its token in the page for this sign-in: none
+          // stored for a provider's stays behind (js/unconfirmed.js).
+          if (M.unconfirmed) M.unconfirmed.unstore();
           goNext(answer && answer.next);
         } catch (err) {
           password.value = "";
@@ -800,6 +803,14 @@ window.Maity = window.Maity || {};
     enrolling = true;
     M.security.enrolPage(main, render, logout);
   }
+  // The address confirmation's link in an enrolment session (js/unconfirmed.js): as the setup, a
+  // late refusal leaves it alone; its button leads to the setup, at the dashboard's start.
+  function renderEnrolmentConfirm(main) {
+    append(clear(document.getElementById("header")), h("div", { class: "bar" }, brandTitle(false), themeMenu()));
+    enrolling = true;
+    document.title = M.t("unconfirmed.confirm.title") + " · Maity";
+    M.unconfirmed.enrolmentView(main, () => M.route.go("/all", { replace: true }));
+  }
   function renderStepElsewhere(main, signedIn) {
     append(clear(document.getElementById("header")), h("div", { class: "bar" }, brandTitle(false), themeMenu()));
     M.secondFactor.elsewhere(main, signedIn);
@@ -837,6 +848,7 @@ window.Maity = window.Maity || {};
       await ending;
     } finally {
       if (M.clearChatDrafts) M.clearChatDrafts();
+      if (M.unconfirmed) M.unconfirmed.forget();
       M.notify.stopBrowser();
       M.notify.state.settings = null;
       // The start page is the hub's to answer (§16.7): signed out, `/` may be the landing page, so
@@ -2681,6 +2693,8 @@ window.Maity = window.Maity || {};
       if (session && session.second_factor === "enrolment_required" && M.security) {
         if (seq !== renderSeq) return;
         if (M.maintenance.running()) M.maintenance.fullPage(main, document.getElementById("header"), { me: null, brand: brandTitle(true), tools: [themeMenu(), maintenanceSignOut()] });
+        // The address confirmation's link works there too (§2.8.5, §2.11.4): its page, then the setup.
+        else if (where.scope === "confirm-address" && M.unconfirmed) renderEnrolmentConfirm(main);
         else renderEnrolment(main);
         return;
       }

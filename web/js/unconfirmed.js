@@ -7,7 +7,8 @@
 //   - the link /account/confirm-address#<token>, posted from the page in the account's own
 //     session; opened signed out it goes to the login page with the token kept in the fragment
 //     and in this page, never in a request line, and confirms after the sign-in (the owner's
-//     decision req-jtr733a4gr5p, (2));
+//     decision req-jtr733a4gr5p, (2)), a provider's too, for which the tab stores it a while; in
+//     an enrolment session (§2.8.5) it confirms before the setup, which it leads on to;
 //   - the two ways out of a `via: email` second-factor session (another address, or the
 //     account's deletion, each with the password), drawn by js/second-factor.js;
 //   - the same block on the one page of an account that waits for approval (§2.7.5).
@@ -23,6 +24,36 @@ window.Maity = window.Maity || {};
   // The link's token between the signed-out redirect, the sign-in and the confirm: read once from
   // the address, then held here, as the device code is (js/device-sign-in.js).
   let held = null;
+  // A sign-in at GitHub or GitLab leaves the document, and with it `held`: for that round trip
+  // alone the token waits in this tab's sessionStorage, under one key with the time it was put
+  // there, written only when that sign-in starts from the login page the link led to, read and
+  // removed in one step at the link, void after 15 minutes, and removed at a password sign-in,
+  // at the sign-out and at the confirm. Never in a query, `next` or a log (the lead's ruling, hub
+  // message seq 330888; web/context/account.md, 5b9e1d47-2c8a-4f63-a0d1-7e4c93b2f6a8).
+  const STORED = "maity.confirm-address";
+  const STORED_FOR = 15 * 60 * 1000;
+  function unstore() {
+    try { window.sessionStorage.removeItem(STORED); } catch (err) { /* no storage: nothing kept */ }
+  }
+  // The provider's sign-in starts (js/device-sign-in.js) with `next`: the token held kept for it.
+  function keepForProvider(next) {
+    if (next !== LINK || !held) return;
+    try { window.sessionStorage.setItem(STORED, JSON.stringify({ token: held, at: Date.now() })); } catch (err) { /* the code from the mail then */ }
+  }
+  // The stored token, read and removed in one step; null when none, not ours or older than 15 minutes.
+  function takeStored() {
+    let raw = null;
+    try { raw = window.sessionStorage.getItem(STORED); } catch (err) { return null; }
+    if (raw === null) return null;
+    unstore();
+    try {
+      const v = JSON.parse(raw);
+      const age = v && typeof v.at === "number" ? Date.now() - v.at : -1;
+      return v && typeof v.token === "string" && v.token && age >= 0 && age < STORED_FOR ? v.token : null;
+    } catch (err) { return null; }
+  }
+  // A sign-out: neither the held token nor the stored one stays for the next person in this tab.
+  function forget() { held = null; unstore(); }
 
   const isLink = () => M.route.current().path === LINK;
 
@@ -33,10 +64,11 @@ window.Maity = window.Maity || {};
     return (M.route.fixture ? at.query.get("token") : at.fragment) || null;
   }
 
-  // The token for the confirm: the address's, else the one held; read once, then gone from the
-  // address and from this page.
+  // The token for the confirm: the address's, else the one held, else the one stored for a
+  // provider's sign-in; read once, then gone from the address, from this page and from the tab.
   function takeToken() {
-    const token = (isLink() && inAddress()) || held;
+    const stored = takeStored();
+    const token = (isLink() && inAddress()) || held || (isLink() ? stored : null);
     held = null;
     if (isLink()) M.route.dropFragment();
     return token;
@@ -145,6 +177,7 @@ window.Maity = window.Maity || {};
           return;
         }
         keep(null);
+        unstore();
         o.confirmed();
       });
     }
@@ -209,8 +242,8 @@ window.Maity = window.Maity || {};
   }
 
   // /account/confirm-address in a full session: the token posted with the account's own session,
-  // then what the hub said. Without a token (opened again, or after a sign-in that left the page,
-  // a provider's), the code from the mail. Confirmed already: said so.
+  // then what the hub said. Without a token (opened again, or a provider's sign-in that took more
+  // than 15 minutes), the code from the mail. Confirmed already: said so.
   async function confirmView(ctx, root) {
     const token = takeToken();
     const heading = h("h2", { tabindex: "-1" }, M.t("unconfirmed.confirm.title"));
@@ -238,6 +271,46 @@ window.Maity = window.Maity || {};
     }
     ctx.me.address_confirmation = null;
     confirmed();
+  }
+
+  // /account/confirm-address in an enrolment session (§2.8.5, §2.11.4): the confirm works there,
+  // so neither waits on the other, but GET /me does not, so the page knows no address or deadline.
+  // The token posted, else the code from the mail; then on to the setup (toSetup), which the
+  // session still owes.
+  function enrolmentView(main, toSetup) {
+    const token = takeToken();
+    const heading = h("h2", { tabindex: "-1" }, M.t("unconfirmed.confirm.title"));
+    const box = h("section", { class: "door confirm-address" }, heading);
+    const onward = h("p", null, h("button", { type: "button", class: "btn btn-primary", onclick: toSetup }, M.t("security.enrol.title")));
+    append(clear(main), box);
+    const ok = (already) => {
+      const words = already ? M.t("unconfirmed.confirm.already") : M.t("unconfirmed.confirmed");
+      clear(box);
+      append(box, heading, h("p", { class: "send-status", role: "status" }, h("span", { class: "ok" }, words)), onward);
+    };
+    const code = field("enrol-confirm-code", M.t("unconfirmed.code.label"), { autocomplete: "one-time-code", inputmode: "numeric", spellcheck: "false" });
+    const form = inlineForm("unconfirmed-code", [code], M.t("unconfirmed.code.submit"), async (error) => {
+      try {
+        await M.api.post("/me/address-confirmation/confirm", { code: code.input.value.replace(/\s+/g, "") });
+      } catch (err) {
+        if (err.details && err.details.reason === "address_confirmed") { ok(true); return; }
+        error.textContent = said(err, null).message;
+        code.input.value = "";
+        code.input.focus();
+        return;
+      }
+      ok(false);
+    });
+    const rest = (line) => append(box, line, form, onward);
+    if (!token) { rest(h("p", null, M.t("unconfirmed.confirm.no_token"))); return Promise.resolve(); }
+    const status = M.statusLine();
+    append(box, status.el);
+    status.busy(M.t("unconfirmed.confirming"));
+    return M.api.post("/me/address-confirmation/confirm", { token }).then(() => ok(false), (err) => {
+      if (err.details && err.details.reason === "address_confirmed") { ok(true); return; }
+      status.fail("", { message: told(err, null, M.t("unconfirmed.not_confirmed")) });
+      rest(null);
+    });
   }
 
   // The deletion of an unconfirmed account (§2.11.4, "Its own deletion"): at once, no mail. In a
@@ -345,5 +418,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.unconfirmed = { LINK, isLink, takeToken, toSignIn, atLogin, carry, said, banner, confirmView, wayOut, deletedPage, pendingPart, deleteNow };
+  M.unconfirmed = { LINK, isLink, takeToken, toSignIn, atLogin, carry, keepForProvider, unstore, forget, said, banner, confirmView, enrolmentView, wayOut, deletedPage, pendingPart, deleteNow };
 })(window.Maity);
