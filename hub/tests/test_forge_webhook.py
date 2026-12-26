@@ -120,7 +120,8 @@ UNKNOWN = "/api/v1/projects/maintainer/nope/forge/webhook"
 def jobs(owner: flow.Human) -> list[Any]:
     """The queued reads, each with what it carries: a merge scan as one
     `("merges", project, delivery, number)` per pull request a delivery named (or one with
-    both `None`), a deployment as `("deploy", project, id, delivery)`, a report by its card."""
+    both `None`), a deployment as `("deploy", project, id, delivery, repository_url)`, a report
+    by its card."""
     worker = owner.client.app.state.probe  # type: ignore[attr-defined]
     found: list[Any] = []
     while not worker.jobs.empty():
@@ -130,7 +131,7 @@ def jobs(owner: flow.Human) -> list[Any]:
             named = [("merges", job[1], d, n) for n, d in carried.items()]
             found += named or [("merges", job[1], None, None)]
         elif isinstance(job, tuple) and job[0] == "deploy":
-            found.append((*job, carried))
+            found.append((*job, *carried))
         else:
             found.append(job)
     return found
@@ -265,9 +266,9 @@ def test_a_successful_deployment_is_announced_once_to_everyone_waking_no_one(
     [job] = jobs(owner)
     with migrated.connect() as conn:
         pid = conn.execute(select(t.project.c.id)).scalar_one()
-    assert probe.announce_deploy(migrated, READER, pid, job[2], job[3]) is True
+    assert probe.announce_deploy(migrated, READER, pid, job[2], job[3], None, job[4]) is True
     assert (
-        probe.announce_deploy(migrated, READER, pid, job[2], job[3]) is False
+        probe.announce_deploy(migrated, READER, pid, job[2], job[3], None, job[4]) is False
     ), "one item per deploy"
     with migrated.connect() as conn:
         row = conn.execute(select(t.event).where(t.event.c.kind == "ticker")).one()
@@ -286,6 +287,25 @@ def test_a_deployment_the_forge_does_not_call_successful_writes_nothing(
     with migrated.connect() as conn:
         pid = conn.execute(select(t.project.c.id)).scalar_one()
     assert probe.announce_deploy(migrated, READER, pid, 43, "d-2") is False
+
+
+def test_a_deployment_delivery_for_a_project_without_a_repository_queues_nothing(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """Review of #2851: a repository detached from the project (its webhook secret kept)
+    still signs deliveries. The deployment id names a deployment of that old repository, so
+    it is ignored rather than queued or kept with no repository, where it would later be read
+    against a repository attached afterwards."""
+    key = secret(owner)
+    owner.patch("/projects/maintainer/maity", {"settings": {"ticker": {"enabled": True}}})
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=None))
+    body = {"deployment": {"id": 42}, "deployment_status": {"state": "success"}}
+    assert deliver(owner.client, body, key, "deployment_status").status_code == 202
+    assert jobs(owner) == []
+    worker = owner.client.app.state.probe  # type: ignore[attr-defined]
+    assert worker.kept.projects() == []
+    assert owner.get("/projects/maintainer/maity/forge/webhook").json()["last_result"] == "ignored"
 
 
 def test_a_body_over_one_mebibyte_is_refused(owner: flow.Human) -> None:
@@ -1156,7 +1176,11 @@ def test_a_successful_gitlab_deployment_is_read_with_the_ticker_on(
         assert gitlab(owner.client, body, lab, "Deployment Hook").status_code == 202
     assert jobs(owner) == []
     assert gitlab(owner.client, deployment(), lab, "Deployment Hook").status_code == 202
-    assert jobs(owner) == [("deploy", pid_of(migrated, "lab"), 11, UUID)]
+    with migrated.connect() as conn:
+        repository = conn.execute(
+            select(t.project.c.repository_url).where(t.project.c.id == pid_of(migrated, "lab"))
+        ).scalar_one()
+    assert jobs(owner) == [("deploy", pid_of(migrated, "lab"), 11, UUID, repository)]
     assert last_result(owner) == "ok"
 
 

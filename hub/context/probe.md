@@ -1677,6 +1677,22 @@ any excluded source (`NotCoveredError`, `not chosen.probes`, spent budget, silen
 refusal, share used, changed choice, hub stopping, or non-forge error) (card tsk-r2cwmh039tp9,
 2026-12-25).
 
+A deployment's read is held to the repository the project had when its delivery came, the
+queued job as much as a kept entry (third round of #2851, 2026-12-26). The job carries
+`(delivery, repository_url)` and `_do` passes it to `announce_deploy` as `expected_repository`.
+`None` is never a wildcard: a GitHub `deployment_status` delivery for a project without a
+repository is `ignored` (as GitLab's `same_repository` already does), `Worker.deploy_now` drops
+one, `KeptDeploys` takes a repository always, `merge_sweep` lets an entry go when the project now
+has another repository or none, and `announce_deploy` reads nothing for an expected `None`. Only
+`UNCHECKED`, a direct call that names no repository, skips the check. Reason: a deployment id
+names a deployment of one repository. Before, a redelivery that also entered the queue read the
+old id against a replacement repository after the kept copy was let go (Codex review), and an
+entry kept while the project had no repository matched whatever repository came next, so a
+detached repository that still held the webhook secret could have a deployment announced against
+its replacement (Google review, security). Rejected: avoiding the duplicate job instead. That
+leaves the queued job unchecked whenever no kept entry exists, while carrying the repository
+covers both paths with one rule.
+
 The merge scan reads with the reader the merge round chose for the project
 (`announce_merges(…, reader=…)`), and only while it is still the project's choice:
 `Forge.still_chosen` reads again from the database everything the choice rests on
