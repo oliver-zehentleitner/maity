@@ -22405,6 +22405,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && text(flHuman("hum-anna").querySelector("th")) === "@anna-renamed",
       "files view: names give a non-member owner's handle, not the id, before an agent's name; a deleted account is said so "
       + JSON.stringify(["hum-zoe", "hum-gone", "hum-anna"].map((id) => flHuman(id) && text(flHuman(id).querySelector("th")))));
+    // Review of PR 2875: the member list is read apart from the usage, so it may still hold an account the usage
+    // already marks deleted; the current marker wins over the cached member, whose name is never shown then.
+    const flStaleUsage = (names) => async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } },
+      project: null, by_human: [{ human: "hum-maintainer", used: 1024, count: 1 }], names });
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: "maintainer", deleted: false } });
+    await flOpen();
+    const flLive = flHuman("hum-maintainer");
+    const flLiveRef = flLive && flLive.querySelector("th").querySelector(".member-ref");
+    const flLiveText = flLive && text(flLive.querySelector("th"));
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: null, deleted: true } });
+    await flOpen();
+    const flStale = flHuman("hum-maintainer");
+    const flStaleText = flStale && text(flStale.querySelector("th"));
+    // The same id while live is drawn from the member list (its member ref, not the bare @handle): the cache holds it.
+    expect(flLive && !!flLiveRef && flLiveRef.getAttribute("data-member") === "hum-maintainer" && flLiveText !== "Deleted account" && flLiveText !== "hum-maintainer" && flLiveText !== "@maintainer"
+      && flStaleText === "Deleted account" && flStaleText !== flLiveText,
+      "files view: a member still in the cached member list whom the usage marks deleted shows as deleted, not by the cached name "
+      + JSON.stringify([flLiveText, !!flLiveRef, flStaleText]));
     // Attachments not set up: said, no filters.
     flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
     await flOpen();
