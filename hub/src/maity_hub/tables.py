@@ -722,7 +722,13 @@ unconfirmed_account = Table(
     Column("link_expires_at", UtcDateTime),
     Column("wrong_codes", Integer, nullable=False, server_default="0"),
     Column("updated_at", UtcDateTime, nullable=False),
+    # When the reminder 24 hours before the deadline went (or was skipped): it goes once.
+    Column("reminded_at", UtcDateTime),
+    # When the account asked for its own deletion while a moderation hold stood: the account
+    # is locked from then on, and the sweep deletes it once nothing is open (§2.11.4).
+    Column("deletion_requested_at", UtcDateTime),
     Index("ix_unconfirmed_account_address", "address_normalized"),
+    Index("ix_unconfirmed_account_deadline", "deadline"),
     **MYSQL_TABLE,
 )
 

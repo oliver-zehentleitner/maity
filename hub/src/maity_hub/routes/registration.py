@@ -21,8 +21,10 @@ from sqlalchemy import Connection, Engine, and_, delete, insert, or_, select, up
 from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
+    account_deletion,
     campaigns,
     clock,
+    events,
     landing,
     languages,
     paging,
@@ -30,6 +32,8 @@ from maity_hub import (
     registration,
     registration_accounts,
     registration_mail,
+    unconfirmed,
+    unconfirmed_purge,
 )
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
@@ -413,6 +417,15 @@ def approve_registration(human_id: str, request: Request, caller: HumanCaller) -
     with engine_of(request).begin() as conn:
         require_instance_admin(conn, caller.principal_id)
         row = _decidable(conn, human_id, settings_of(request))
+        if unconfirmed.is_unconfirmed(conn, human_id):
+            # Only a proved address is approved (§2.11.4, §16.4); the item shows
+            # `address_confirmed: false`.
+            raise ApiError(
+                409,
+                "conflict",
+                "the account's address is not confirmed",
+                {"reason": "address_unconfirmed"},
+            )
         registration_accounts.approve(conn, row, caller.principal_id, settings_of(request))
         return JSONResponse({**registration_accounts.item(conn, row), "account_status": "active"})
 
@@ -423,10 +436,38 @@ def reject_registration(
 ) -> JSONResponse:
     if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in body.reason):
         raise invalid({"reason": "invalid"})
-    with engine_of(request).begin() as conn:
+    hub = settings_of(request)
+    with events.transaction(engine_of(request)) as conn:
         require_instance_admin(conn, caller.principal_id)
-        row = _decidable(conn, human_id, settings_of(request))
-        registration_accounts.remove(
-            conn, row, "rejected", caller.principal_id, body.reason, settings_of(request)
-        )
+        # The account's lock before the registration's row: an unconfirmed account's end takes
+        # it first and then writes that row (`unconfirmed_purge.end`), as its own deletion and
+        # the sweep do.
+        account_deletion.lock_account(conn, human_id)
+        row = _decidable(conn, human_id, hub)
+        if unconfirmed.is_unconfirmed(conn, human_id):
+            _reject_unconfirmed(conn, hub, row, caller.principal_id, body.reason)
+        else:
+            registration_accounts.remove(
+                conn, row, "rejected", caller.principal_id, body.reason, hub
+            )
         return JSONResponse({"id": human_id, "status": "rejected"})
+
+
+def _reject_unconfirmed(conn: Connection, hub: Any, row: Any, by: str, reason: str) -> None:
+    """A rejection before the address is proved (§2.11.4): the account ends as at its deadline,
+    with no mail and no block, and the reason stays in the admin's record only. While a
+    moderation hold or an open report stands, `409 conflict` with `details.reason:
+    moderation_hold`, and the registration stays pending (the lead's ruling, seq 329731)."""
+    outcome = unconfirmed_purge.end(conn, hub, row.human_id, ending="rejected")
+    if outcome in ("blocked", "refused"):
+        raise ApiError(
+            409,
+            "conflict",
+            "a moderation hold stands on the account",
+            {"reason": "moderation_hold"},
+        )
+    conn.execute(
+        update(t.account_registration)
+        .where(t.account_registration.c.human_id == row.human_id)
+        .values(status="rejected", decided_at=clock.now(), decided_by=by, reason=reason)
+    )

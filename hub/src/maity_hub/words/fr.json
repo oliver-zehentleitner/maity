@@ -174,6 +174,8 @@
   "register_page.title": "Créez votre compte Maity",
   "address_confirmation.subject": "[Maity] Confirmez votre adresse",
   "address_confirmation.mail": "Un compte Maity a été créé sur {url} avec cette adresse.\n\nConfirmez-la dans le navigateur où vous êtes connecté à ce compte : {link}\n\nOu saisissez-y ce code : {code}\n\nLe lien et le code sont valables jusqu'au {until}.\n\nSi vous n'avez pas créé de compte Maity, ignorez ce message.\n",
+  "address_confirmation.reminder_subject": "[Maity] Confirmez votre adresse dans les 24 heures",
+  "address_confirmation.reminder": "Un compte Maity a été créé sur {url} avec cette adresse, et l'adresse n'est pas encore confirmée.\n\nConfirmez-la avant le {deadline}. Si l'adresse n'est pas confirmée d'ici là, le compte et tout ce qu'il contient sont supprimés.\n\nConfirmez-la dans le navigateur où vous êtes connecté à ce compte : {link}\n\nOu saisissez-y ce code : {code}\n\nSi vous n'avez pas créé de compte Maity, ignorez ce message.\n",
   "registration_mail.approved": "Votre compte Maity sur {url} est approuvé.\n\nConnectez-vous : {login}\n",
   "registration_mail.approved_subject": "[Maity] Votre compte Maity est approuvé",
   "registration_mail.confirm": "Quelqu'un a demandé la création d'un compte Maity avec cette adresse sur {url}.\n\nConfirmez votre adresse et choisissez votre nom : {link}\n\nLe lien est valable 24 heures.\n\nDemandé : {time}, depuis {browser} sur {os}, adresse {ip}.\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail ; aucun compte n'est créé sans le lien et le mot de passe choisi avec lui.\n",

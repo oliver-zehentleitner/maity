@@ -174,6 +174,8 @@
   "register_page.title": "创建你的 Maity 账户",
   "address_confirmation.subject": "[Maity] 确认你的地址",
   "address_confirmation.mail": "有人用这个地址在 {url} 上创建了 Maity 账户。\n\n请在已登录该账户的浏览器中确认：{link}\n\n或者在那里输入此代码：{code}\n\n链接和代码在 {until} 之前有效。\n\n如果你没有创建 Maity 账户，请忽略这封邮件。\n",
+  "address_confirmation.reminder_subject": "[Maity] 请在 24 小时内确认你的地址",
+  "address_confirmation.reminder": "有人用这个地址在 {url} 上创建了 Maity 账户，该地址尚未确认。\n\n请在 {deadline} 之前确认。如果届时地址仍未确认，该账户及其中的所有内容都将被删除。\n\n请在已登录该账户的浏览器中确认：{link}\n\n或者在那里输入此代码：{code}\n\n如果你没有创建 Maity 账户，请忽略这封邮件。\n",
   "registration_mail.approved": "你在 {url} 上的 Maity 账户已获批准。\n\n登录：{login}\n",
   "registration_mail.approved_subject": "[Maity] 你的 Maity 账户已获批准",
   "registration_mail.confirm": "有人在 {url} 上请求用此地址创建 Maity 账户。\n\n请确认你的地址并选择你的名称：{link}\n\n此链接 24 小时内有效。\n\n请求时间：{time}，来自 {os} 上的 {browser}，地址 {ip}。\n\n如果这不是你发起的，请忽略这封邮件；没有此链接和随之选择的密码，不会创建任何账户。\n",

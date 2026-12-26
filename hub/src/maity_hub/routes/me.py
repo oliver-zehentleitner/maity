@@ -27,10 +27,11 @@ from maity_hub import (
     stars,
     start_tabs,
     unconfirmed,
+    unconfirmed_purge,
 )
 from maity_hub import tables as t
 from maity_hub.admin import is_instance_admin
-from maity_hub.auth import second_factor
+from maity_hub.auth import password_limits, passwords, second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import (
@@ -42,6 +43,7 @@ from maity_hub.errors import (
     rate_limited,
     unauthenticated,
 )
+from maity_hub.mail import address as addresses
 from maity_hub.member_views import (
     agent_member,
     human_member,
@@ -52,7 +54,7 @@ from maity_hub.member_views import (
 from maity_hub.models import Strict
 from maity_hub.notifications import preferences
 from maity_hub.principals import handles_of
-from maity_hub.ratelimit import Limiter
+from maity_hub.ratelimit import Attempt, Limiter
 
 router = APIRouter()
 
@@ -168,6 +170,9 @@ def human_body(conn: Connection, human_id: str) -> dict[str, Any]:
 
 class DeletionIn(Strict):
     confirm: str = Field(max_length=256)
+    # Only an unconfirmed account's `via: email` second-factor session, whose proof it is
+    # (§2.11.4).
+    password: str | None = Field(default=None, max_length=1024)
 
 
 def _deleting_human(caller: Caller) -> None:
@@ -180,11 +185,57 @@ def _deleting_human(caller: Caller) -> None:
 
 @router.post("/me/deletion")
 def request_deletion(body: DeletionIn, request: Request, caller: AnyCaller) -> JSONResponse:
-    """Step one of deleting the account (§2.9): records the request and mails the link."""
+    """Step one of deleting the account (§2.9): records the request and mails the link. An
+    unconfirmed account is deleted at once instead (§2.11.4)."""
     _deleting_human(caller)
+    hub = settings_of(request)
+    with engine_of(request).begin() as conn:
+        mine = unconfirmed.is_unconfirmed(conn, caller.principal_id)
+        way_out = mine and second_factor.is_way_out(conn, hub, caller)
+    if mine:
+        return _delete_unconfirmed(request, caller, body, way_out=way_out)
     with events.transaction(engine_of(request)) as conn:
-        answer = account_deletion.request(conn, settings_of(request), caller, body.confirm)
+        answer = account_deletion.request(conn, hub, caller, body.confirm)
     return JSONResponse({"deletion": answer}, status_code=202)
+
+
+def _delete_unconfirmed(
+    request: Request, caller: Caller, body: DeletionIn, *, way_out: bool
+) -> JSONResponse:
+    """An unconfirmed account's own deletion (§2.11.4): it cannot receive §2.9's mail, so it is
+    deleted at once, without the `namespace_owner` check, and the session ends: `200
+    {"deleted": true}`. From a `via: email` second-factor session the password in the body is
+    the proof, checked and counted before `confirm` is compared; from a full session §2.9's
+    proof and step-up. During a moderation hold the account is locked at once and deleted once
+    the hold is resolved, with the same answer (the lead's ruling, seq 329731)."""
+    hub = settings_of(request)
+    if way_out:
+        password_in_body(request, caller, body.password)
+    with events.transaction(engine_of(request)) as conn:
+        # The account's lock first (`unconfirmed_purge.end` takes it first too), and under it
+        # the account read again: a confirm that committed since the caller chose this path
+        # leaves a confirmed account, whose deletion is §2.9's.
+        account_deletion.lock_account(conn, caller.principal_id)
+        deleted = unconfirmed.is_unconfirmed(conn, caller.principal_id)
+        if deleted:
+            if not way_out:
+                second_factor.require_proof(conn, caller)
+                second_factor.require_step_up(conn, hub, caller)
+            handle = conn.execute(
+                select(t.human.c.handle).where(t.human.c.id == caller.principal_id)
+            ).scalar()
+            if body.confirm != handle:
+                raise invalid({"confirm": "mismatch"}, "confirm with your own handle")
+            deleted = unconfirmed_purge.delete_own(conn, hub, caller.principal_id)
+    if not deleted:  # confirmed meanwhile: never answered deleted while the account stays
+        with events.transaction(engine_of(request)) as conn:
+            answer = account_deletion.request(conn, hub, caller, body.confirm)
+        return JSONResponse({"deletion": answer}, status_code=202)
+    from maity_hub.routes.auth import _clear_cookies  # here: `routes.auth` is the larger module
+
+    response = JSONResponse({"deleted": True})
+    _clear_cookies(response, request)  # the session ended with the account
+    return response
 
 
 @router.delete("/me/deletion")
@@ -198,6 +249,8 @@ def withdraw_deletion(request: Request, caller: AnyCaller) -> JSONResponse:
 
 class AddressConfirmationIn(Strict):
     address: str | None = Field(default=None, max_length=254)
+    # Only from a `via: email` second-factor session, whose proof it is (§2.11.4).
+    password: str | None = Field(default=None, max_length=1024)
 
 
 class AddressConfirmIn(Strict):
@@ -222,9 +275,43 @@ def send_address_confirmation(
     """A new confirmation mail, the earlier link and code void, with `address` first replacing
     the unconfirmed address (§2.11.4). `202` whatever the address: the mail alone differs."""
     human_id = _own_session(caller, "confirming an address is a human's own")
+    hub = settings_of(request)
+    addresses.prepare(engine_of(request), hub.secret_key)  # before the lock's transaction
     with engine_of(request).begin() as conn:
-        shown = unconfirmed.send_again(conn, settings_of(request), human_id, body.address)
+        way_out = second_factor.is_way_out(conn, hub, caller)
+    if way_out:
+        # From a `via: email` second-factor session: another address, and the password in the
+        # body as the proof such a session can give (§2.11.4).
+        if body.address is None:
+            raise invalid({"address": "required"})
+        password_in_body(request, caller, body.password)
+    with engine_of(request).begin() as conn:
+        shown = unconfirmed.send_again(
+            conn,
+            hub,
+            human_id,
+            body.address,
+            factor_session=caller.human_session if way_out else None,
+        )
     return JSONResponse({"address_confirmation": shown}, status_code=202)
+
+
+def password_in_body(request: Request, caller: Caller, password: str | None) -> None:
+    """The account's password given in the body, checked and counted as `POST
+    /auth/reauthenticate` checks it, in its bucket: `invalid` with `details.fields.password:
+    "mismatch"` (§2.11.4). Committed before the call goes on, so a wrong one counts."""
+    with (
+        engine_of(request).begin() as conn,
+        Attempt(password_limits.REAUTHENTICATE, caller.principal_id) as attempt,
+    ):
+        human = conn.execute(select(t.human).where(t.human.c.id == caller.principal_id)).one()
+        if (
+            password is None
+            or not second_factor.has_password(human)
+            or not passwords.verify_password(password, human.password_hash)
+        ):
+            attempt.wrong()
+            raise invalid({"password": "mismatch"}, "the password is wrong")
 
 
 @router.post("/me/address-confirmation/confirm")
@@ -234,6 +321,7 @@ def confirm_address(body: AddressConfirmIn, request: Request, caller: AnyCaller)
     human_id = _own_session(caller, "confirming an address is a human's own")
     if (body.token is None) == (body.code is None):
         raise invalid({"body": "token_or_code"})
+    addresses.prepare(engine_of(request), settings_of(request).secret_key)  # before the lock
     with engine_of(request).begin() as conn:
         result = unconfirmed.confirm(
             conn, settings_of(request), human_id, token=body.token, code=body.code

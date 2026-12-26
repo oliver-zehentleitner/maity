@@ -174,6 +174,8 @@
   "register_page.title": "Maak je Maity-account aan",
   "address_confirmation.subject": "[Maity] Bevestig je adres",
   "address_confirmation.mail": "Met dit adres is een Maity-account op {url} aangemaakt.\n\nBevestig het in de browser waarin je bij dat account bent ingelogd: {link}\n\nOf voer daar deze code in: {code}\n\nDe link en de code zijn geldig tot {until}.\n\nAls je geen Maity-account hebt aangemaakt, negeer dan deze mail.\n",
+  "address_confirmation.reminder_subject": "[Maity] Bevestig je adres binnen 24 uur",
+  "address_confirmation.reminder": "Met dit adres is een Maity-account op {url} aangemaakt, en het adres is nog niet bevestigd.\n\nBevestig het vóór {deadline}. Als het adres dan niet bevestigd is, worden het account en alles erin verwijderd.\n\nBevestig het in de browser waarin je bij dat account bent ingelogd: {link}\n\nOf voer daar deze code in: {code}\n\nAls je geen Maity-account hebt aangemaakt, negeer dan deze mail.\n",
   "registration_mail.approved": "Je Maity-account op {url} is goedgekeurd.\n\nLog in: {login}\n",
   "registration_mail.approved_subject": "[Maity] Je Maity-account is goedgekeurd",
   "registration_mail.confirm": "Iemand heeft gevraagd een Maity-account aan te maken met dit adres op {url}.\n\nBevestig je adres en kies je naam: {link}\n\nDe link is 24 uur geldig.\n\nAangevraagd: {time}, vanuit {browser} op {os}, adres {ip}.\n\nAls jij hier niet om hebt gevraagd, negeer dan deze e-mail; zonder de link en het daarbij gekozen wachtwoord wordt er geen account aangemaakt.\n",

@@ -282,9 +282,10 @@ def _standing(conn: Connection, normalized: str, human_id: str) -> str:
     return "ok"
 
 
-def _issue(conn: Connection, hub: Any, row: Any) -> None:
+def _issue(conn: Connection, hub: Any, row: Any, *, reminder: bool = False) -> None:
     """A new link and code for the account's address, the earlier ones void, and the mail with
-    both, in the account's language, on the registration budget (§16.2)."""
+    both, in the account's language, on the registration budget (§16.2). The `reminder` 24
+    hours before the deadline says the deadline, in the account's time zone, else in UTC."""
     key = hub.mail.signing_key
     nonce = secrets.token_urlsafe(16)
     code = totp.new_six()
@@ -313,16 +314,63 @@ def _issue(conn: Connection, hub: Any, row: Any) -> None:
     )
     words = catalog.section("address_confirmation", text_language(conn, row.human_id))
     base = hub.public_url.rstrip("/")
-    body = words["mail"].format(
-        url=base, link=f"{base}{CONFIRM_PAGE}#{token}", code=code, until=clock.rfc3339(until)
+    body = words["reminder" if reminder else "mail"].format(
+        url=base,
+        link=f"{base}{CONFIRM_PAGE}#{token}",
+        code=code,
+        until=clock.rfc3339(until),
+        deadline=_local_deadline(conn, row),
     )
     outbox.enqueue(
         conn,
         kind="registration",
         to=row.address,
         human_id=row.human_id,
-        subject=words["subject"],
+        subject=words["reminder_subject" if reminder else "subject"],
         body=body,
+    )
+
+
+def _local_deadline(conn: Connection, row: Any) -> str:
+    """The deadline as the reminder writes it: in the account's time zone (§18.4), else UTC."""
+    from maity_hub.notifications import preferences
+
+    zone = preferences.mail_zone(preferences.preferences(conn, row.human_id)["email"])
+    return f"{row.deadline.astimezone(zone):%Y-%m-%d %H:%M} ({zone.key})"
+
+
+def remind(conn: Connection, hub: Any, human_id: str) -> bool:
+    """The reminder 24 hours before the deadline (§2.11.4), once: a new link and code, the
+    earlier ones void, outside the account's 3 a day, with the check at the moment of sending
+    (a blocked address or another account's gets nothing, and no link or code is made). Skipped
+    when an `address_taken` left no address. True when a mail went."""
+    from maity_hub.auth.mail_factor import mail_ready
+
+    row = row_of(conn, human_id)
+    if row is None or row.reminded_at is not None or row.deletion_requested_at is not None:
+        return False
+    if row.address_normalized is None:
+        _mark_reminded(conn, human_id)
+        return False
+    addresses.lock(conn, hub.secret_key, row.address_normalized)  # the address, then the row
+    row = row_of(conn, human_id, lock=True)
+    if row is None or row.reminded_at is not None or row.address_normalized is None:
+        return False
+    _mark_reminded(conn, human_id)
+    if not mail_ready(conn, hub) or hub.mail.signing_key is None:
+        return False
+    _void_link(conn, human_id)
+    if _standing(conn, row.address_normalized, human_id) != "ok":
+        return False
+    _issue(conn, hub, row, reminder=True)
+    return True
+
+
+def _mark_reminded(conn: Connection, human_id: str) -> None:
+    conn.execute(
+        update(t.unconfirmed_account)
+        .where(t.unconfirmed_account.c.human_id == human_id)
+        .values(reminded_at=clock.now())
     )
 
 
@@ -345,11 +393,24 @@ def first_mail(conn: Connection, hub: Any, human_id: str) -> None:
         _issue(conn, hub, row)
 
 
-def send_again(conn: Connection, hub: Any, human_id: str, address: str | None) -> dict[str, Any]:
+def send_again(
+    conn: Connection,
+    hub: Any,
+    human_id: str,
+    address: str | None,
+    *,
+    factor_session: str | None = None,
+) -> dict[str, Any]:
     """`POST /me/address-confirmation` (§2.11.4): a new mail, the earlier link and code void,
     with `address` first replacing the unconfirmed address. The answer is the same in every
     case: the requested address shows as the account's, whether a link went to it, the note to
-    an address that has an account went instead, or nothing (a blocked address)."""
+    an address that has an account went instead, or nothing (a blocked address).
+
+    From a `via: email` second-factor session (`factor_session`, its id hash) the replaced
+    address gets that session's mail factor anew instead of a confirmation mail: its earlier
+    link and code void, §2.8.6's limits applying, held back as every mail factor to an
+    unconfirmed address is when the address is blocked or another account's."""
+    from maity_hub.auth import mail_factor
     from maity_hub.auth.mail_factor import mail_ready
 
     row = row_of(conn, human_id)
@@ -399,10 +460,15 @@ def send_again(conn: Connection, hub: Any, human_id: str, address: str | None) -
         row = row_of(conn, human_id, lock=True)
     _void_link(conn, human_id)
     standing = _standing(conn, normalized, human_id)
-    if standing == "ok":
-        _issue(conn, hub, row)
-    elif standing == "taken":
+    if standing == "taken":
         _existing_account_mail(conn, hub, human_id, row.address, normalized)
+    if factor_session is not None:
+        session = conn.execute(
+            select(t.human_session).where(t.human_session.c.id_hash == factor_session)
+        ).one()
+        mail_factor.send(conn, hub, session)  # checks the address again, and holds back
+    elif standing == "ok":
+        _issue(conn, hub, row)
     # A blocked address gets no mail at all (§16.4).
     shown = view(conn, human_id)
     assert shown is not None
@@ -429,6 +495,59 @@ def _existing_account_mail(
         language=text_language(conn, human_id),
         hub=hub,
     )
+
+
+# --- the mail factor to the unconfirmed address (§2.8.8, §2.11.3) ----------------------------
+
+
+def factor_target(conn: Connection, human_id: str) -> tuple[str, bool] | None:
+    """Where the mail factor of an unconfirmed account goes, and whether it is held back: its
+    unconfirmed address, checked at the moment of sending (blocked, or another account's
+    verified address: held back, §2.11.4). None for an account that is not unconfirmed, or
+    whose address an `address_taken` voided."""
+    row = row_of(conn, human_id)
+    if row is None or row.address is None:
+        return None
+    return row.address, _standing(conn, row.address_normalized, human_id) != "ok"
+
+
+def lock_for_factor(conn: Connection, hub: Any, human_id: str) -> str | None:
+    """Before the mail factor's verify reads the session's code: the unconfirmed address's
+    lock, which the verify that confirms needs, taken first as every claim takes it (the
+    global order of context/sign-in.md, 0863d7b3: the address, then the account's rows, the
+    session's among them). The normalized address it locked, or None for an account that is
+    not unconfirmed or has no address left."""
+    row = row_of(conn, human_id)
+    if row is None or row.address_normalized is None:
+        return None
+    addresses.lock(conn, hub.secret_key, row.address_normalized)
+    return str(row.address_normalized)
+
+
+def blocked_for_factor(conn: Connection, normalized: str) -> bool:
+    """A blocked address is never confirmed, by a code issued before the block too (§2.11.4):
+    the verify refuses it as a wrong code."""
+    return _blocked(conn, normalized)
+
+
+def confirm_by_factor(conn: Connection, human_id: str, normalized: str) -> str:
+    """The mail factor's verify that confirms the unconfirmed address (§2.11.3), in the
+    verify's transaction, under the lock `lock_for_factor` took: `confirmed`, `wrong` (the
+    address changed meanwhile: the code was another address's), or `taken` (another account
+    claimed it meanwhile: `409 address_taken`, the session stays a second-factor session)."""
+    row = row_of(conn, human_id, lock=True)
+    if row is None:
+        return "confirmed"  # confirmed meanwhile, by the link: nothing left to confirm
+    if row.address_normalized != normalized or clock.now() >= row.deadline:
+        return "wrong"  # another address's code, or past the deadline (§2.11.4)
+    if settings_address.holder_of(conn, normalized) not in (None, human_id):
+        return "taken"
+    if not _claim(conn, human_id, row.address, normalized, clock.now()):
+        return "taken"
+    conn.execute(delete(t.unconfirmed_account).where(t.unconfirmed_account.c.human_id == human_id))
+    records.write(conn, human_id, "address_confirmed", {})
+    void_claimed(conn, normalized, human_id)
+    return "confirmed"
 
 
 # --- confirming ------------------------------------------------------------------------------
@@ -463,6 +582,8 @@ def confirm(
     key = hub.mail.signing_key
     live = (
         key is not None
+        and now < row.deadline  # past it the account is deleted at the next sweep (§2.11.4)
+        and row.deletion_requested_at is None
         and row.link_nonce is not None
         and row.link_expires_at is not None
         and now < row.link_expires_at

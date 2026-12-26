@@ -29,12 +29,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Column, Connection, Engine, Table, and_, delete, insert, select, update
+from sqlalchemy import Connection, Engine, insert, select
 
 from maity_hub import (
     avatars,
@@ -44,14 +43,13 @@ from maity_hub import (
     namespace,
     paths,
     policy,
+    row_purge,
     rules,
     setup_cards,
     write_guard,
 )
 from maity_hub import tables as t
 from maity_hub.auth import credentials, sessions, verifiers
-from maity_hub.chunks import chunks
-from maity_hub.db import metadata
 from maity_hub.ids import new_id
 
 PREFIX = "lt-"
@@ -253,33 +251,13 @@ BY_VALUE = (
 )
 
 
-@dataclass
-class Doomed:
-    """The rows `purge` deletes, by table: each row as its primary key."""
-
-    rows: dict[str, set[tuple[Any, ...]]] = field(default_factory=dict)
-
-    def ids(self, table: str) -> set[Any]:
-        """The single-column primary keys of a table's rows."""
-        return {key[0] for key in self.rows.get(table, set())}
-
-    def count(self) -> dict[str, int]:
-        return {name: len(keys) for name, keys in sorted(self.rows.items()) if keys}
-
-
-class Refused(Exception):
-    """`purge` would touch something the seed did not make."""
-
-
-def _key(table: Table, row: Any) -> tuple[Any, ...]:
-    return tuple(row._mapping[c.name] for c in table.primary_key.columns)
-
-
-def _select_in(conn: Connection, table: Table, column: Column[Any], values: set[Any]) -> list[Any]:
-    found: list[Any] = []
-    for chunk in chunks(values):
-        found.extend(conn.execute(select(table).where(column.in_(chunk))).all())
-    return found
+# The walk and the deletion are `row_purge`'s, shared with the end of an unconfirmed account.
+Doomed = row_purge.Doomed
+Refused = row_purge.Refused  # `purge` would touch something the seed did not make
+delete_all = row_purge.delete_all
+_key = row_purge.key_of
+_select_in = row_purge.select_in
+WHO = "a load test account"  # how a refusal names the seed's accounts
 
 
 def find(conn: Connection) -> Doomed:
@@ -330,122 +308,14 @@ def find(conn: Connection) -> Doomed:
             "membership": {(m,) for m in memberships},
         }
     )
-    tables = list(metadata.tables.values())
-    grew = True
-    while grew:
-        grew = False
-        for table in tables:
-            for fk in table.foreign_keys:
-                target = fk.column.table
-                referenced = {key[0] for key in doomed.rows.get(target.name, set())}
-                if not referenced or len(target.primary_key.columns) != 1:
-                    continue
-                if fk.column is not list(target.primary_key.columns)[0]:
-                    continue
-                keys = doomed.rows.setdefault(table.name, set())
-                for row in _select_in(conn, table, fk.parent, referenced):
-                    key = _key(table, row)
-                    if key not in keys:
-                        _only_ours(table, row, doomed)
-                        keys.add(key)
-                        grew = True
-    for name, column_name, kinds in BY_VALUE:
-        named = metadata.tables[name]
-        values = set().union(*(doomed.ids(kind) for kind in kinds))
-        rows = _select_in(conn, named, named.c[column_name], values)
-        doomed.rows.setdefault(name, set()).update(_key(named, row) for row in rows)
+    row_purge.follow(conn, doomed, ANCHORS, WHO)
+    row_purge.by_value(conn, doomed, BY_VALUE)
     names = {row.handle for row in _select_in(conn, t.human, t.human.c.id, doomed.ids("human"))}
     locks = _select_in(conn, t.handle_lock, t.handle_lock.c.handle, names)
     doomed.rows.setdefault("handle_lock", set()).update(
         _key(t.handle_lock, row) for row in locks if row.scope == handles.HUMANS
     )
     return doomed
-
-
-def _only_ours(table: Table, row: Any, doomed: Doomed) -> None:
-    """A row that refers to an account must not refer to anyone else's: deleting it would take
-    something of theirs with it."""
-    if table.name in ANCHORS:
-        raise Refused(f"{table.name} {_key(table, row)} refers to a load test account")
-    for fk in table.foreign_keys:
-        target = fk.column.table.name
-        value = row._mapping[fk.parent.name]
-        if target in ANCHORS and value is not None and value not in doomed.ids(target):
-            raise Refused(f"a row of {table.name} refers to a load test account and to {value}")
-
-
-def delete_all(conn: Connection, doomed: Doomed) -> None:
-    """Delete what `find` found, children before parents. A foreign key on a cycle of the tables
-    (credential, join link and placement refer to each other) is nullable; on the rows that go it
-    is set to null first, which breaks the cycle."""
-    tables = {name: metadata.tables[name] for name, keys in doomed.rows.items() if keys}
-    refers = {  # table → the tables it refers to, among those that lose rows
-        name: {fk.column.table.name for fk in table.foreign_keys} & set(tables)
-        for name, table in tables.items()
-    }
-
-    def reaches(start: str, goal: str) -> bool:
-        seen, todo = set(), [start]
-        while todo:
-            here = todo.pop()
-            if here == goal:
-                return True
-            if here not in seen:
-                seen.add(here)
-                todo.extend(refers[here])
-        return False
-
-    cut: set[tuple[str, str]] = set()  # (table, column) set to null first
-    for name, table in tables.items():
-        for fk in table.foreign_keys:
-            target = fk.column.table.name
-            if target in tables and reaches(target, name):
-                if not fk.parent.nullable:
-                    raise Refused(f"{name}.{fk.parent.name} is on a cycle and cannot be null")
-                cut.add((name, fk.parent.name))
-    for name, column in sorted(cut):
-        table = tables[name]
-        _each(conn, table, doomed.rows[name], _nulling(table, column))
-    after = {  # a table goes after every other table that still refers to it
-        name: {
-            other
-            for other, table_ in tables.items()
-            for fk in table_.foreign_keys
-            if fk.column.table.name == name and other != name and (other, fk.parent.name) not in cut
-        }
-        for name in tables
-    }
-    gone: set[str] = set()
-    while len(gone) < len(tables):
-        ready = sorted(name for name in tables if name not in gone and after[name] <= gone)
-        if not ready:
-            raise Refused(f"no order to delete {sorted(set(tables) - gone)}")
-        for name in ready:
-            _each(conn, tables[name], doomed.rows[name], _deleting(tables[name]))
-            gone.add(name)
-
-
-def _nulling(table: Table, column: str) -> Any:
-    return lambda where: update(table).where(where).values({table.c[column]: None})
-
-
-def _deleting(table: Table) -> Any:
-    return lambda where: delete(table).where(where)
-
-
-def _each(conn: Connection, table: Table, keys: set[tuple[Any, ...]], statement: Any) -> None:
-    """Run `statement(where)` over `keys` in chunks."""
-    pk = list(table.primary_key.columns)
-    if len(pk) == 1:
-        for chunk in chunks({k[0] for k in keys}):
-            conn.execute(statement(pk[0].in_(chunk)))
-    else:
-        for key in keys:
-            conn.execute(statement(_match(table, key)))
-
-
-def _match(table: Table, key: tuple[Any, ...]) -> Any:
-    return and_(*(c == v for c, v in zip(table.primary_key.columns, key, strict=True)))
 
 
 def purge(engine: Engine, *, change: bool) -> dict[str, int]:
