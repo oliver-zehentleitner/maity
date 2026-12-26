@@ -19,6 +19,7 @@ from sqlalchemy import Engine, func, insert, select
 from maity_hub import clock, deps, instance_settings, registration_accounts, unconfirmed
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.ids import new_id
 from maity_hub.mail import address as mail_addresses
 from maity_hub.notifications import address as account_addresses
 from maity_hub.routes import oauth
@@ -706,6 +707,63 @@ def test_its_agents_wait_too(make_client: ClientFactory, migrated: Engine) -> No
         agent.client.put("/api/v1/people/maintainer/contact", headers=agent.auth | agent.key())
     )
     assert agent.post("/projects/ada/mine/tasks", {"title": "A card"}).status_code == 201
+
+
+def _carried(make_client: ClientFactory, migrated: Engine) -> tuple[Any, str, str, str]:
+    """A bridge of one owner serving an agent of another, in a third owner's project; the
+    bridge's calls, the served agent's id and the two owners' ids."""
+    from tests.test_bridge_calls import Calls
+
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    with migrated.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    served_owner, bridge_owner = factory.human(migrated, "sam"), factory.human(migrated, "bea")
+    served = factory.agent(migrated, project_id, served_owner, "coder")
+    bridge = factory.agent(migrated, project_id, bridge_owner, "coder", instance="brg1")
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.bridge).values(
+                id=new_id("bridge"),
+                project_id=project_id,
+                served=served.membership_id,
+                bridge=bridge.membership_id,
+                purpose="git for the designer",
+                cross_owner=True,
+                created_by=served_owner,
+                created_at=clock.now(),
+            )
+        )
+    return Calls(make_client(), bridge), served.agent_id, served_owner, bridge_owner
+
+
+def _notice(calls: Any, served: str) -> Any:
+    body = {"kind": "message", "type": "notice", "to": "all", "body": "hello"}
+    return calls.post("/projects/maintainer/maity/events", body, served)
+
+
+def test_a_carried_call_waits_for_the_served_owner(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """With `Maity-For` the call is the served agent's, so the gate asks about the served
+    agent's owner, not the bridge's: a confirmed bridge for an unconfirmed owner's agent
+    waits. Guard: the flag of the caller's read used only for the principal it was read for
+    (`refuse_waiting`; the bridge's credential row stays on a carried call)."""
+    calls, served, served_owner, _ = _carried(make_client, migrated)
+    mark_unconfirmed(migrated, served_owner)
+    assert refused(_notice(calls, served))
+
+
+def test_a_carried_call_for_a_confirmed_owner_passes(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The other way round: an unconfirmed bridge owner's bridge, carrying a call for a
+    confirmed owner's agent, is not held to the list. Guard: as above."""
+    calls, served, _, bridge_owner = _carried(make_client, migrated)
+    mark_unconfirmed(migrated, bridge_owner)
+    answer = _notice(calls, served)
+    assert answer.status_code == 201, answer.text
+    assert refused(calls.post("/reports", {"bogus": 1}))  # its own call still waits
 
 
 def test_a_pending_unconfirmed_account_reaches_its_confirmation(
