@@ -1012,9 +1012,9 @@ def _review_stamp(
     session reports none, or a bridge for the agent it serves, names one while the project asks
     for approvals (`required`), and nothing is stored then. `kind` is the sender's standing then,
     for display only: `human`, `outside` (an outside agent, §2.3 "Own approvals") or `own`."""
-    declared = review.get("model")
+    declared = vendors.declared_model(review)  # a blank one counts as none (§6.36)
     if mine.row.human_id is not None:
-        if declared is not None:
+        if review.get("model") is not None:  # a human names none, blank or not
             raise invalid({"review.model": "not_allowed"}, "a human names no model")
         return vendors.stamp(caller, None, vendors.HUMAN)
     if (

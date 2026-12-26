@@ -174,6 +174,26 @@ def test_a_bridge_reads_neither_its_session_model_nor_its_harness() -> None:
     assert vendors.session_model(bridged) is None
 
 
+@pytest.mark.parametrize("blank", ["", " ", "\t \t"])
+def test_a_blank_declared_model_is_none(blank: str) -> None:
+    """§6.36: a model that is empty or blank counts as none, the declared one too."""
+    assert vendors.declared_model({"model": blank}) is None
+    assert vendors.declared_model({"model": " gpt-5 "}) == " gpt-5 "
+    assert vendors.declared_model({}) is None
+    assert vendors.stamp(_caller(harness="codex"), blank, "own") == {
+        "vendor": "openai",
+        "kind": "own",
+        "model_source": None,
+        "from_harness": True,
+    }
+    assert vendors.stamp(_caller(harness="codex", bridged=True), blank, "own") == {
+        "vendor": None,
+        "kind": "own",
+        "model_source": None,
+        "from_harness": False,
+    }
+
+
 def test_a_human_is_stamped_human() -> None:
     assert vendors.stamp(_caller(), None, "human") == {
         "vendor": "human",

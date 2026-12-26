@@ -118,6 +118,12 @@ def session_model(caller: Any) -> str | None:
     return _reported(getattr(caller, "model", None))
 
 
+def declared_model(review: dict[str, Any]) -> str | None:
+    """`review.model` as it counts for the stamp and for `required`: a blank one is none
+    (§6.36, "The vendor"), though `review` still carries it as given."""
+    return _reported(review.get("model"))
+
+
 def stamp(caller: Any, declared: str | None, kind: str) -> dict[str, Any]:
     """`review_stamp` for a review result `caller` writes now: `{vendor, kind, model_source,
     from_harness}` (§6.36). `declared` is `review.model` as sent, `kind` the sender's standing
@@ -128,10 +134,13 @@ def stamp(caller: Any, declared: str | None, kind: str) -> dict[str, Any]:
     bridged = getattr(caller, "bridge", None) is not None
     harness = None if bridged else _reported(getattr(caller, "harness", None))
     own = session_model(caller)
+    named = _reported(declared)  # a blank declaration is none
+    model: str | None
+    source: str | None
     if own is not None:
         model, source = own, "session"
-    elif declared is not None:
-        model, source = declared, "declared"
+    elif named is not None:
+        model, source = named, "declared"
     else:
         model, source = None, None
     vendor, from_harness = place(model, harness, read_harness=not bridged)

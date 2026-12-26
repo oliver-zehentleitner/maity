@@ -195,6 +195,61 @@ def test_a_bridge_names_the_model_and_its_own_session_is_never_read(
     }
 
 
+BLANK = "   "
+
+
+def test_a_blank_declared_model_counts_as_none(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.36, "The vendor": a model that is blank counts as none, for `required` and for the
+    stamp's source; `review` still carries it as given. An empty one is no text (`format`)."""
+    agent = _reviewer(make_client, owner, harness="claude-code")
+    sent = post(agent, review(model=BLANK))
+    assert _stamp(sent) == {
+        "vendor": "anthropic",
+        "kind": "own",
+        "model_source": None,
+        "from_harness": True,
+    }
+    assert sent.json()["payload"]["review"]["model"] == BLANK
+    assert fields(post(agent, review(model=""))) == {"review.model": "format"}
+    _approvals(owner, 1)
+    before = _count(migrated)
+    assert fields(post(agent, review(model=BLANK))) == {"review.model": "required"}
+    assert fields(post(agent, review(model=""))) == {"review.model": "format"}
+    assert _count(migrated) == before
+    # nonblank text around which blanks stand is a declaration, stored as given
+    padded = post(agent, review(model=" gpt-5 "))
+    assert _stamp(padded) == {
+        "vendor": "openai",
+        "kind": "own",
+        "model_source": "declared",
+        "from_harness": False,
+    }
+    assert padded.json()["payload"]["review"]["model"] == " gpt-5 "
+
+
+def test_a_blank_model_from_a_bridge_counts_as_none(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    served, bridge, _ = _pair(migrated, owner)
+    calls = Calls(make_client(), bridge)
+    body = {"kind": "message", "type": "review_result", "to": "all", "body": "Approved."}
+
+    def send(value: dict[str, Any]) -> Any:
+        return calls.post(f"{PROJECT}/events", {**body, "review": value}, served.agent_id)
+
+    assert _stamp(send(review(model=BLANK))) == {
+        "vendor": None,
+        "kind": "own",
+        "model_source": None,
+        "from_harness": False,
+    }
+    _approvals(owner, 1)
+    assert fields(send(review(model=BLANK))) == {"review.model": "required"}
+    assert fields(send(review(model=""))) == {"review.model": "format"}
+
+
 def test_an_outside_agent_is_stamped_outside(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
