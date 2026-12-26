@@ -2304,10 +2304,15 @@ window.Maity = window.Maity || {};
     const where = messageOfSeq(slug, a.message_seq);
     return where ? (where.group ? where.group.view.id : where.direct) : null;
   }
-  // A row of the files view (§8.7.1): whole with readable: true, else its size, uploader and times only.
+  // A row of the files view (§8.7.1): whole with readable: true, else built from the contract's
+  // reduced fields alone, as attachments.reduced does: id, uploader, size, times, the null fields,
+  // readable: false and expires_at while pending (no deleted_by, no deleted_reason).
   function filesRow(slug, a, who) {
-    const row = Object.assign({}, a, { conversation_id: a.message_seq === null ? null : attachmentChat(slug, a), readable: attachmentReadable(slug, a, who) });
-    return row.readable ? row : Object.assign(row, { name: null, type: null, kind: null, sha256: null, width: null, height: null, message_seq: null, conversation_id: null });
+    if (attachmentReadable(slug, a, who)) return Object.assign({}, a, { conversation_id: a.message_seq === null ? null : attachmentChat(slug, a), readable: true });
+    const row = { id: a.id, size: a.size, uploaded_by: a.uploaded_by, uploaded_at: a.uploaded_at, deleted_at: a.deleted_at || null,
+      name: null, type: null, kind: null, sha256: null, width: null, height: null, message_seq: null, conversation_id: null, readable: false };
+    if (a.message_seq === null && !a.deleted_at) row.expires_at = a.expires_at;
+    return row;
   }
   // The files view's list (§8.7.1): who=mine what counts to the reader's share, who=all what a
   // human with members:admin reads and no other row; deleted ones never. Paged by an offset the
@@ -2318,7 +2323,8 @@ window.Maity = window.Maity || {};
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) fail(400, "invalid", "limit is 1 to 200", path, { fields: { limit: "out_of_range" } });
     const bound = ["files", status, who, sort].join(":") + ":";
     const cursor = query.get("cursor");
-    if (cursor !== null && !(cursor.startsWith(bound) && /^[0-9]+$/.test(cursor.slice(bound.length)))) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+    // ASCII digits a number holds exactly, else no cursor of ours (the hub's size cursor, events.bigint).
+    if (cursor !== null && !(cursor.startsWith(bound) && /^[0-9]+$/.test(cursor.slice(bound.length)) && Number.isSafeInteger(Number(cursor.slice(bound.length))))) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
     const reader = caller(slug, path).member;
     const trust = fixtureAs ? reader.trust : trustIn(slug);
     if (who === "all" && !(reader.kind === "human" && ["owner", "admin"].includes(trust))) {

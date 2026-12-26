@@ -22060,6 +22060,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvFile = (size) => ({ size, type: "application/octet-stream", slice: () => ({ arrayBuffer: async () => new ArrayBuffer(0) }) });
     const fvIds = (r) => (r.items || []).map((x) => x.id);
     const fvFields = (e) => JSON.stringify(e && e.details && (e.details.fields || e.details));
+    const FV_REDUCED = ["conversation_id", "deleted_at", "height", "id", "kind", "message_seq", "name", "readable", "sha256", "size", "type", "uploaded_at", "uploaded_by", "width"];
     // As the owner, a human with members:admin.
     fvLoad("");
     const fvMine = await win.Maity.api.get(FV + "?status=all&who=mine");
@@ -22071,6 +22072,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && fvRow("att-s113").readable === false && fvRow("att-s113").expires_at === "2026-10-22T13:10:00Z" && fvRow("att-s113").name === null
       && fvMine.next_cursor === null && !fvIds(fvMine).includes("att-s106"),
       "files fixture: who=mine is the owner's and their agent's files, newest first, a row they cannot read reduced, a deleted one not listed " + JSON.stringify(fvIds(fvMine)));
+    // A reduced row carries the contract's fields only (attachments.reduced): no deleted_by, no deleted_reason.
+    expect(JSON.stringify(Object.keys(fvRow("att-s112")).sort()) === JSON.stringify(FV_REDUCED)
+      && JSON.stringify(Object.keys(fvRow("att-s113")).sort()) === JSON.stringify(FV_REDUCED.concat("expires_at").sort()),
+      "files fixture: a reduced row carries only the contract fields, expires_at while pending " + JSON.stringify([Object.keys(fvRow("att-s112")).sort(), Object.keys(fvRow("att-s113")).sort()]));
     const fvAll = await win.Maity.api.get(FV + "?status=all&who=all&sort=size");
     expect(JSON.stringify(fvIds(fvAll)) === JSON.stringify(["att-s103", "att-s203", "att-s204", "att-s101", "att-s201", "att-s202", "att-s102", "att-s111", "att-s207", "att-s105", "att-s104"])
       && fvAll.items.every((x) => x.readable),
@@ -22081,6 +22086,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(fvIds(fvPage1)) === JSON.stringify(["att-s101", "att-s102", "att-s103"]) && JSON.stringify(fvIds(fvPage2)) === JSON.stringify(["att-s105", "att-s111", "att-s112"])
       && fvPage2.next_cursor === null && fvForeignCursor.status === 400 && fvFields(fvForeignCursor) === JSON.stringify({ cursor: "invalid" }),
       "files fixture: paged, a cursor belongs to the list it came from " + JSON.stringify([fvIds(fvPage1), fvIds(fvPage2), fvFields(fvForeignCursor)]));
+    const fvOddCursors = [];
+    for (const n of ["٣", "99999999999999999999"]) {
+      fvOddCursors.push(fvFields(await fvTry(() => win.Maity.api.get(FV + "?status=attached&sort=size&cursor=" + encodeURIComponent("files:attached:mine:size:" + n)))));
+    }
+    expect(fvOddCursors.every((f) => f === JSON.stringify({ cursor: "invalid" })),
+      "files fixture: a cursor with a non-ASCII digit or past what a number holds is invalid, as the hub's size cursor " + JSON.stringify(fvOddCursors));
     const fvBad = [await fvTry(() => win.Maity.api.get(FV)), await fvTry(() => win.Maity.api.get(FV + "?status=gone&who=x&sort=y")),
       await fvTry(() => win.Maity.api.get(FV + "?status=pending&who=mine&uploaded_by=agt-s1"))].map(fvFields);
     expect(JSON.stringify(fvBad) === JSON.stringify([JSON.stringify({ status: "required" }), JSON.stringify({ status: "unknown", who: "unknown", sort: "unknown" }),
@@ -22124,11 +22135,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvDelSent = await win.Maity.api.del(FV + "/att-s112");
     const fvDelPending = await win.Maity.api.del(FV + "/att-s113");
     const fvAfter = await win.Maity.api.get(FV + "/usage");
-    expect(fvDelSent.id === "att-s112" && fvDelSent.readable === false && fvDelSent.name === null && fvDelSent.deleted_at && fvDelSent.deleted_by === "hum-maintainer"
+    expect(fvDelSent.id === "att-s112" && fvDelSent.readable === false && fvDelSent.name === null && fvDelSent.deleted_at
+      && JSON.stringify(Object.keys(fvDelSent).sort()) === JSON.stringify(FV_REDUCED)
       && fvDelPending.id === "att-s113" && fvDelPending.name === null && fvDelPending.size === MIB
       && fvAfter.mine.used === 49807360 + 3 * MIB - 6291456 - MIB && !fvIds(await win.Maity.api.get(FV + "?status=all&who=mine")).some((id) => ["att-s112", "att-s113"].includes(id)),
       "files fixture: the owner deletes their agent's file in a chat they do not read and its pending one, answered reduced "
-      + JSON.stringify([fvDelSent.readable, fvDelPending.name, fvAfter.mine.used]));
+      + JSON.stringify([Object.keys(fvDelSent).sort(), fvDelPending.name, fvAfter.mine.used]));
     // As anna, a human member with trust member: her own share, over it; no project numbers, no totals, no who=all.
     fvLoad("?as=hum-anna", (f) => f["sample/members.json"].items.push({ id: "hum-anna", kind: "human", handle: "anna", display_name: "Anna", trust: "member", role: "coder",
       reports_to: null, areas: [], capabilities: [], expert_for: null, expert_sources: [], presence: "offline", paused: null, joined_at: "2026-10-21T11:00:00Z" }));
