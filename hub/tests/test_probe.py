@@ -2529,6 +2529,24 @@ def test_an_ordinary_deploy_job_is_held_to_the_repository_its_delivery_came_for(
         assert conn.execute(select(t.event).where(t.event.c.kind == "ticker")).all() == []
 
 
+def test_a_delivery_from_the_replacement_repository_takes_the_waiting_jobs_place(
+    owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-review of #2851: two repositories can number their deployments alike. A delivery
+    from the replacement repository while the old one's job for the same id waits takes that
+    job's place, rather than joining a job the repository check then discards."""
+    gh, _, _, _ = _kept(owner, migrated, monkeypatch)
+    replacement = "https://github.com/acme/replacement"
+    worker = probe.Worker(migrated, READER)
+    worker.deploy_now(gh, 42, "d-old", GH_URL)
+    owner.patch("/projects/maintainer/maity", {"repository": {"url": replacement}})
+    worker.deploy_now(gh, 42, "d-new", replacement)
+    worker.deploy_now(gh, 42, "d-again", replacement)  # same repository: joins, adds nothing
+    job = worker.jobs.get_nowait()
+    assert job == ("deploy", gh, 42) and worker.jobs.qsize() == 0
+    assert worker._taken(job) == ("d-new", replacement)
+
+
 def test_a_project_without_a_repository_matches_no_kept_deployment(
     owner: flow.Human, migrated: Engine, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

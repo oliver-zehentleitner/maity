@@ -1654,12 +1654,16 @@ class Worker:
         key: str | tuple[Any, ...],
         payload: Any = None,
         join: Callable[[Any], None] | None = None,
+        supersedes: Callable[[Any], bool] | None = None,
     ) -> None:
-        """Queue `key` unless it waits already (then `join` adds to what it carries); never
-        waits, and leaves a job out when the queue is full."""
+        """Queue `key` unless it waits already (then `join` adds to what it carries, or
+        `payload` takes the place of what it carries when `supersedes` says the waiting one
+        is obsolete); never waits, and leaves a job out when the queue is full."""
         with self._pending_lock:
             if key in self._pending:
-                if join is not None:
+                if supersedes is not None and supersedes(self._pending[key]):
+                    self._pending[key] = payload
+                elif join is not None:
                     join(self._pending[key])
                 return
             try:
@@ -1719,11 +1723,19 @@ class Worker:
         `repository_url` is the project's repository when the delivery came. The job and a kept
         entry carry it, and the read announces nothing once the project has another one. A
         delivery while the project has none is dropped: a deployment id names a deployment of
-        one repository, so it cannot be held to a repository attached later."""
+        one repository, so it cannot be held to a repository attached later. Two repositories
+        can number their deployments alike, so a delivery from another repository than the
+        waiting job's takes that job's place (the waiting one would read nothing)."""
         if repository_url is None:
             return
         self.kept.refresh(project_id, deployment_id, delivery, repository_url)
-        self._offer(("deploy", project_id, deployment_id), (delivery, repository_url))
+
+        def supersedes(waiting: tuple[str | None, str]) -> bool:
+            return waiting[1] != repository_url
+
+        self._offer(
+            ("deploy", project_id, deployment_id), (delivery, repository_url), None, supersedes
+        )
 
     def links_added(self, project_id: str) -> None:
         """Called after a link was added and committed: read that project's links soon

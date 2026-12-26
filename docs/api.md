@@ -36882,7 +36882,9 @@ POST /api/v1/projects/{owner}/{slug}/forge/webhook
   with scans left out). A deployment's read, queued or kept, is held to
   the repository the project had when the delivery came: once the project
   has another repository, or none, it reads and announces nothing, since
-  a deployment id names a deployment of one repository. A GitHub
+  a deployment id names a deployment of one repository; a delivery from
+  the project's new repository replaces a waiting read of the same id
+  from its old one. A GitHub
   `deployment_status` delivery for a project without a repository is
   `ignored`, as a GitLab one is. The rounds that are due run between two
   queued reads, so queued reads never hold them off.

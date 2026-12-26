@@ -1684,7 +1684,13 @@ queued job as much as a kept entry (third round of #2851, 2026-12-26). The job c
 repository is `ignored` (as GitLab's `same_repository` already does), `Worker.deploy_now` drops
 one, `KeptDeploys` takes a repository always, `merge_sweep` lets an entry go when the project now
 has another repository or none, and `announce_deploy` reads nothing for an expected `None`. Only
-`UNCHECKED`, a direct call that names no repository, skips the check. Reason: a deployment id
+`UNCHECKED`, a direct call that names no repository, skips the check. Two repositories can
+number their deployments alike, so a delivery from another repository than a waiting job's
+takes that job's place under `_pending_lock` (`_offer(..., supersedes=...)`). Joining it would
+leave only the obsolete payload, which the check then discards, so the valid delivery would be
+read by nothing (re-review of #2851). Putting the repository in the queue key was the other
+option; it was not taken, because the replaced job is obsolete anyway and one job per
+deployment id keeps the queue bound as it was. Reason: a deployment id
 names a deployment of one repository. Before, a redelivery that also entered the queue read the
 old id against a replacement repository after the kept copy was let go (Codex review), and an
 entry kept while the project had no repository matched whatever repository came next, so a
