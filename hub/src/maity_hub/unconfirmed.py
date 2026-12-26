@@ -283,9 +283,10 @@ def _standing(conn: Connection, normalized: str, human_id: str) -> str:
     return "ok"
 
 
-def _issue(conn: Connection, hub: Any, row: Any) -> None:
+def _issue(conn: Connection, hub: Any, row: Any, *, reminder: bool = False) -> None:
     """A new link and code for the account's address, the earlier ones void, and the mail with
-    both, in the account's language, on the registration budget (§16.2)."""
+    both, in the account's language, on the registration budget (§16.2). The `reminder` 24
+    hours before the deadline says the deadline, in the account's time zone, else in UTC."""
     key = hub.mail.signing_key
     nonce = secrets.token_urlsafe(16)
     code = totp.new_six()
@@ -314,16 +315,63 @@ def _issue(conn: Connection, hub: Any, row: Any) -> None:
     )
     words = catalog.section("address_confirmation", text_language(conn, row.human_id))
     base = hub.public_url.rstrip("/")
-    body = words["mail"].format(
-        url=base, link=f"{base}{CONFIRM_PAGE}#{token}", code=code, until=clock.rfc3339(until)
+    body = words["reminder" if reminder else "mail"].format(
+        url=base,
+        link=f"{base}{CONFIRM_PAGE}#{token}",
+        code=code,
+        until=clock.rfc3339(until),
+        deadline=_local_deadline(conn, row),
     )
     outbox.enqueue(
         conn,
         kind="registration",
         to=row.address,
         human_id=row.human_id,
-        subject=words["subject"],
+        subject=words["reminder_subject" if reminder else "subject"],
         body=body,
+    )
+
+
+def _local_deadline(conn: Connection, row: Any) -> str:
+    """The deadline as the reminder writes it: in the account's time zone (§18.4), else UTC."""
+    from maity_hub.notifications import preferences
+
+    zone = preferences.mail_zone(preferences.preferences(conn, row.human_id)["email"])
+    return f"{row.deadline.astimezone(zone):%Y-%m-%d %H:%M} ({zone.key})"
+
+
+def remind(conn: Connection, hub: Any, human_id: str) -> bool:
+    """The reminder 24 hours before the deadline (§2.11.4), once: a new link and code, the
+    earlier ones void, outside the account's 3 a day, with the check at the moment of sending
+    (a blocked address or another account's gets nothing, and no link or code is made). Skipped
+    when an `address_taken` left no address. True when a mail went."""
+    from maity_hub.auth.mail_factor import mail_ready
+
+    row = row_of(conn, human_id)
+    if row is None or row.reminded_at is not None or row.deletion_requested_at is not None:
+        return False
+    if row.address_normalized is None:
+        _mark_reminded(conn, human_id)
+        return False
+    addresses.lock(conn, hub.secret_key, row.address_normalized)  # the address, then the row
+    row = row_of(conn, human_id, lock=True)
+    if row is None or row.reminded_at is not None or row.address_normalized is None:
+        return False
+    _mark_reminded(conn, human_id)
+    if not mail_ready(conn, hub) or hub.mail.signing_key is None:
+        return False
+    _void_link(conn, human_id)
+    if _standing(conn, row.address_normalized, human_id) != "ok":
+        return False
+    _issue(conn, hub, row, reminder=True)
+    return True
+
+
+def _mark_reminded(conn: Connection, human_id: str) -> None:
+    conn.execute(
+        update(t.unconfirmed_account)
+        .where(t.unconfirmed_account.c.human_id == human_id)
+        .values(reminded_at=clock.now())
     )
 
 
@@ -493,8 +541,8 @@ def confirm_by_factor(conn: Connection, human_id: str, normalized: str) -> str:
     row = row_of(conn, human_id, lock=True)
     if row is None:
         return "confirmed"  # confirmed meanwhile, by the link: nothing left to confirm
-    if row.address_normalized != normalized:
-        return "wrong"
+    if row.address_normalized != normalized or clock.now() >= row.deadline:
+        return "wrong"  # another address's code, or past the deadline (§2.11.4)
     if holder_of(conn, normalized) not in (None, human_id):
         return "taken"
     if not _claim(conn, human_id, row.address, normalized, clock.now()):
@@ -537,6 +585,8 @@ def confirm(
     key = hub.mail.signing_key
     live = (
         key is not None
+        and now < row.deadline  # past it the account is deleted at the next sweep (§2.11.4)
+        and row.deletion_requested_at is None
         and row.link_nonce is not None
         and row.link_expires_at is not None
         and now < row.link_expires_at

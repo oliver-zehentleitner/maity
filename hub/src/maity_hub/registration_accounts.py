@@ -390,11 +390,17 @@ def items(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         if wanted
         else {}
     )
-    return [_item(row, people.get(row.human_id)) for row in rows]
+    c = t.unconfirmed_account.c
+    query = select(c.human_id).where(c.human_id.in_(wanted))
+    waiting = {row.human_id for row in conn.execute(query)} if wanted else set()
+    confirmed = {row.human_id: row.human_id not in waiting for row in rows}
+    return [_item(row, people.get(row.human_id), confirmed=confirmed[row.human_id]) for row in rows]
 
 
-def _item(row: Any, human: Any) -> dict[str, Any]:
+def _item(row: Any, human: Any, *, confirmed: bool) -> dict[str, Any]:
     return {
+        # False while the account is unconfirmed (§2.11.4): approval waits for it.
+        "address_confirmed": confirmed,
         "id": row.human_id,
         "handle": human.handle if human is not None else None,
         "display_name": human.display_name if human is not None else None,
@@ -573,7 +579,8 @@ INTERVAL = 3600.0  # seconds between expiry sweeps
 class Worker(worker_runs.SweepWorker):
     """Runs `expire` in the background: an undecided account goes after 30 days whether
     or not an instance admin looks (§2.7.5). The same pass deletes the blocks that have run
-    out (`forget_expired_blocks`, §16.4)."""
+    out (`forget_expired_blocks`, §16.4), and reminds and ends the unconfirmed accounts
+    (`unconfirmed_purge.sweep`, §2.11.4)."""
 
     claim_name, thread_name, logger = "registrations", "maity-registrations", log
     failed = "the registration expiry sweep failed"
@@ -590,3 +597,9 @@ class Worker(worker_runs.SweepWorker):
             forget_expired_blocks(conn)
             forget_made(conn)
             campaigns.purge(conn)  # the origins after 30 days, the sums after 400
+        # Unconfirmed accounts (§2.11.4): the reminder a day before the deadline, and the end
+        # at it; each account in a transaction of its own. Until the end runs, a confirm past
+        # the deadline is refused (`unconfirmed.confirm`).
+        from maity_hub import unconfirmed_purge
+
+        unconfirmed_purge.sweep(self.engine, self.hub)

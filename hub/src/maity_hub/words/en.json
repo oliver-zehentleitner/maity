@@ -179,6 +179,8 @@
   "register_page.title": "Create your Maity account",
   "address_confirmation.subject": "[Maity] Confirm your address",
   "address_confirmation.mail": "A Maity account on {url} was created with this address.\n\nConfirm it in the browser where you are signed in to that account: {link}\n\nOr enter this code there: {code}\n\nThe link and the code are valid until {until}.\n\nIf you did not create a Maity account, ignore this mail.\n",
+  "address_confirmation.reminder_subject": "[Maity] Confirm your address within 24 hours",
+  "address_confirmation.reminder": "A Maity account on {url} was created with this address, and the address is not confirmed yet.\n\nConfirm it by {deadline}. If the address is not confirmed by then, the account and everything in it is deleted.\n\nConfirm it in the browser where you are signed in to that account: {link}\n\nOr enter this code there: {code}\n\nIf you did not create a Maity account, ignore this mail.\n",
   "registration_mail.approved": "Your Maity account on {url} is approved.\n\nSign in: {login}\n",
   "registration_mail.approved_subject": "[Maity] Your Maity account is approved",
   "registration_mail.confirm": "Someone asked to create a Maity account with this address on {url}.\n\nConfirm your address and choose your name: {link}\n\nThe link is valid for 24 hours.\n\nRequested: {time}, from {browser} on {os}, address {ip}.\n\nIf you did not ask for this, ignore this mail; no account is created without the link and the password chosen with it.\n",
