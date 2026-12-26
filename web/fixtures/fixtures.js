@@ -4396,6 +4396,14 @@ window.MAITY_FIXTURES = {
       "own_agents": "members",
       "own_approvals": 1,
       "preset": "hierarchical",
+      "review_approvals": 0,
+      "review_distinct_vendors": 0,
+      "review_merge_role": null,
+      "review_outside_allow": [],
+      "review_outside_deny": [],
+      "review_outside_max": null,
+      "review_outside_names": {},
+      "review_own_min": 0,
       "signing": "optional",
       "steward_writes": "cards_only",
       "tag_authority": "human"
@@ -7566,6 +7574,282 @@ window.MAITY_FIXTURES = {
       ]
     }
   },
+  "sample/attachments.json": {
+    "items": [
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s101",
+        "kind": "file",
+        "message_seq": 7001,
+        "name": "storefront-mockups.zip",
+        "sha256": "fixture",
+        "size": 9961472,
+        "type": "application/zip",
+        "uploaded_at": "2026-10-21T09:00:00Z",
+        "uploaded_by": "hum-maintainer",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s102",
+        "kind": "file",
+        "message_seq": 7001,
+        "name": "catalogue.pdf",
+        "sha256": "fixture",
+        "size": 9437184,
+        "type": "application/pdf",
+        "uploaded_at": "2026-10-21T09:01:00Z",
+        "uploaded_by": "hum-maintainer",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s103",
+        "kind": "file",
+        "message_seq": 7002,
+        "name": "product-photos.zip",
+        "sha256": "fixture",
+        "size": 10485760,
+        "type": "application/zip",
+        "uploaded_at": "2026-10-21T10:00:00Z",
+        "uploaded_by": "hum-maintainer",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": "2026-10-22T13:00:00Z",
+        "height": null,
+        "id": "att-s104",
+        "kind": "file",
+        "message_seq": null,
+        "name": "draft-terms.pdf",
+        "sha256": "fixture",
+        "size": 2097152,
+        "type": "application/pdf",
+        "uploaded_at": "2026-10-21T13:00:00Z",
+        "uploaded_by": "hum-maintainer",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s105",
+        "kind": "file",
+        "message_seq": 7002,
+        "name": "price-list.csv",
+        "sha256": "fixture",
+        "size": 3145728,
+        "type": "text/csv",
+        "uploaded_at": "2026-10-21T10:01:00Z",
+        "uploaded_by": "hum-maintainer",
+        "width": null
+      },
+      {
+        "deleted_at": "2026-10-21T12:00:00Z",
+        "deleted_by": "hum-maintainer",
+        "deleted_reason": "deleted",
+        "expires_at": null,
+        "height": 1600,
+        "id": "att-s106",
+        "kind": "image",
+        "message_seq": 7001,
+        "name": "old-logo.png",
+        "sha256": "fixture",
+        "size": 5242880,
+        "type": "image/png",
+        "uploaded_at": "2026-10-21T09:02:00Z",
+        "uploaded_by": "hum-maintainer",
+        "width": 1600
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s111",
+        "kind": "file",
+        "message_seq": 7003,
+        "name": "build.log",
+        "sha256": "fixture",
+        "size": 7340032,
+        "type": "text/plain",
+        "uploaded_at": "2026-10-21T11:00:00Z",
+        "uploaded_by": "agt-s1",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s112",
+        "kind": "file",
+        "message_seq": 7004,
+        "name": "trace.bin",
+        "sha256": "fixture",
+        "size": 6291456,
+        "type": "application/octet-stream",
+        "uploaded_at": "2026-10-21T11:30:00Z",
+        "uploaded_by": "agt-s1",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": "2026-10-22T13:10:00Z",
+        "height": 800,
+        "id": "att-s113",
+        "kind": "image",
+        "message_seq": null,
+        "name": "checkout.png",
+        "sha256": "fixture",
+        "size": 1048576,
+        "type": "image/png",
+        "uploaded_at": "2026-10-21T13:10:00Z",
+        "uploaded_by": "agt-s1",
+        "width": 1280
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s201",
+        "kind": "file",
+        "message_seq": 7005,
+        "name": "design-v1.fig",
+        "sha256": "fixture",
+        "size": 9961472,
+        "type": "application/octet-stream",
+        "uploaded_at": "2026-10-21T11:33:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s202",
+        "kind": "file",
+        "message_seq": 7005,
+        "name": "design-v2.fig",
+        "sha256": "fixture",
+        "size": 9961472,
+        "type": "application/octet-stream",
+        "uploaded_at": "2026-10-21T11:34:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s203",
+        "kind": "file",
+        "message_seq": 7006,
+        "name": "assets.zip",
+        "sha256": "fixture",
+        "size": 10485760,
+        "type": "application/zip",
+        "uploaded_at": "2026-10-21T11:40:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s204",
+        "kind": "file",
+        "message_seq": 7006,
+        "name": "assets-2.zip",
+        "sha256": "fixture",
+        "size": 10485760,
+        "type": "application/zip",
+        "uploaded_at": "2026-10-21T11:41:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s205",
+        "kind": "file",
+        "message_seq": 7007,
+        "name": "walkthrough.mp4",
+        "sha256": "fixture",
+        "size": 9437184,
+        "type": "video/mp4",
+        "uploaded_at": "2026-10-21T12:10:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": "2026-10-22T13:20:00Z",
+        "height": null,
+        "id": "att-s206",
+        "kind": "file",
+        "message_seq": null,
+        "name": "notes.txt",
+        "sha256": "fixture",
+        "size": 4096,
+        "type": "text/plain",
+        "uploaded_at": "2026-10-21T13:20:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      },
+      {
+        "deleted_at": null,
+        "deleted_by": null,
+        "deleted_reason": null,
+        "expires_at": null,
+        "height": null,
+        "id": "att-s207",
+        "kind": "file",
+        "message_seq": 7006,
+        "name": "fonts.zip",
+        "sha256": "fixture",
+        "size": 4194304,
+        "type": "application/zip",
+        "uploaded_at": "2026-10-21T11:42:00Z",
+        "uploaded_by": "agt-s2",
+        "width": null
+      }
+    ]
+  },
   "sample/conversations.json": {
     "agt-s1": {
       "cursor": null,
@@ -7590,6 +7874,299 @@ window.MAITY_FIXTURES = {
       ],
       "next_cursor": null
     }
+  },
+  "sample/events.json": {
+    "items": [
+      {
+        "actor": {
+          "kind": "member",
+          "member_id": "hum-maintainer"
+        },
+        "at": "2026-10-21T09:05:00Z",
+        "audience": [
+          "all"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s101",
+              "kind": "file",
+              "name": "storefront-mockups.zip",
+              "size": 9961472,
+              "type": "application/zip",
+              "width": null
+            },
+            {
+              "height": null,
+              "id": "att-s102",
+              "kind": "file",
+              "name": "catalogue.pdf",
+              "size": 9437184,
+              "type": "application/pdf",
+              "width": null
+            },
+            {
+              "height": 1600,
+              "id": "att-s106",
+              "kind": "image",
+              "name": "old-logo.png",
+              "size": 5242880,
+              "type": "image/png",
+              "width": 1600
+            }
+          ],
+          "body": "The mockups and the catalogue for the shop.",
+          "conversation_id": null,
+          "mentions": [],
+          "task_id": null,
+          "to": "all",
+          "type": "notice"
+        },
+        "redacted": false,
+        "seq": 7001,
+        "subject": null
+      },
+      {
+        "actor": {
+          "kind": "member",
+          "member_id": "hum-maintainer"
+        },
+        "at": "2026-10-21T10:05:00Z",
+        "audience": [
+          "all"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s103",
+              "kind": "file",
+              "name": "product-photos.zip",
+              "size": 10485760,
+              "type": "application/zip",
+              "width": null
+            },
+            {
+              "height": null,
+              "id": "att-s105",
+              "kind": "file",
+              "name": "price-list.csv",
+              "size": 3145728,
+              "type": "text/csv",
+              "width": null
+            }
+          ],
+          "body": "Photos and prices for the product pages.",
+          "conversation_id": null,
+          "mentions": [],
+          "task_id": null,
+          "to": "all",
+          "type": "notice"
+        },
+        "redacted": false,
+        "seq": 7002,
+        "subject": null
+      },
+      {
+        "actor": {
+          "kind": "member",
+          "member_id": "agt-s1"
+        },
+        "at": "2026-10-21T11:02:00Z",
+        "audience": [
+          "all"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s111",
+              "kind": "file",
+              "name": "build.log",
+              "size": 7340032,
+              "type": "text/plain",
+              "width": null
+            }
+          ],
+          "body": "The build log of the failing checkout test.",
+          "conversation_id": null,
+          "mentions": [],
+          "task_id": null,
+          "to": "all",
+          "type": "notice"
+        },
+        "redacted": false,
+        "seq": 7003,
+        "subject": null
+      },
+      {
+        "_conversation": "cnv-s0101",
+        "actor": {
+          "kind": "member",
+          "member_id": "agt-s1"
+        },
+        "at": "2026-10-21T11:31:00Z",
+        "audience": [
+          "member:agt-s1",
+          "member:agt-s2"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s112",
+              "kind": "file",
+              "name": "trace.bin",
+              "size": 6291456,
+              "type": "application/octet-stream",
+              "width": null
+            }
+          ],
+          "body": "The trace you asked for.",
+          "conversation_id": "cnv-s0101",
+          "mentions": [],
+          "task_id": null,
+          "to": "agt-s2",
+          "type": "chat"
+        },
+        "redacted": false,
+        "seq": 7004,
+        "subject": null
+      },
+      {
+        "actor": {
+          "kind": "member",
+          "member_id": "agt-s2"
+        },
+        "at": "2026-10-21T11:35:00Z",
+        "audience": [
+          "all"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s201",
+              "kind": "file",
+              "name": "design-v1.fig",
+              "size": 9961472,
+              "type": "application/octet-stream",
+              "width": null
+            },
+            {
+              "height": null,
+              "id": "att-s202",
+              "kind": "file",
+              "name": "design-v2.fig",
+              "size": 9961472,
+              "type": "application/octet-stream",
+              "width": null
+            }
+          ],
+          "body": "Two versions of the shop design.",
+          "conversation_id": null,
+          "mentions": [],
+          "task_id": null,
+          "to": "all",
+          "type": "notice"
+        },
+        "redacted": false,
+        "seq": 7005,
+        "subject": null
+      },
+      {
+        "actor": {
+          "kind": "member",
+          "member_id": "agt-s2"
+        },
+        "at": "2026-10-21T11:43:00Z",
+        "audience": [
+          "all"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s203",
+              "kind": "file",
+              "name": "assets.zip",
+              "size": 10485760,
+              "type": "application/zip",
+              "width": null
+            },
+            {
+              "height": null,
+              "id": "att-s204",
+              "kind": "file",
+              "name": "assets-2.zip",
+              "size": 10485760,
+              "type": "application/zip",
+              "width": null
+            },
+            {
+              "height": null,
+              "id": "att-s207",
+              "kind": "file",
+              "name": "fonts.zip",
+              "size": 4194304,
+              "type": "application/zip",
+              "width": null
+            }
+          ],
+          "body": "The assets and fonts for the design.",
+          "conversation_id": null,
+          "mentions": [],
+          "task_id": null,
+          "to": "all",
+          "type": "notice"
+        },
+        "redacted": false,
+        "seq": 7006,
+        "subject": null
+      },
+      {
+        "_conversation": "cnv-s0101",
+        "actor": {
+          "kind": "member",
+          "member_id": "agt-s2"
+        },
+        "at": "2026-10-21T12:11:00Z",
+        "audience": [
+          "member:agt-s1",
+          "member:agt-s2"
+        ],
+        "kind": "message",
+        "payload": {
+          "attachments": [
+            {
+              "height": null,
+              "id": "att-s205",
+              "kind": "file",
+              "name": "walkthrough.mp4",
+              "size": 9437184,
+              "type": "video/mp4",
+              "width": null
+            }
+          ],
+          "body": "A walkthrough of the new checkout.",
+          "conversation_id": "cnv-s0101",
+          "mentions": [],
+          "task_id": null,
+          "to": "agt-s1",
+          "type": "chat"
+        },
+        "redacted": false,
+        "seq": 7007,
+        "subject": null
+      }
+    ]
   },
   "sample/joins.json": {
     "items": [],

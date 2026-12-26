@@ -393,8 +393,8 @@ def _releases(team: Team) -> set[str]:
 
 
 def _make_reviewer(team: Team) -> None:
-    """No join gives an outsider's agent a role with `releases:write` today
-    (`policy.OUTSIDE_BASES`), so its row is given `reviewer`, as a later `outside_roles` would."""
+    """Its row is given `reviewer`, as a join under an `outside_roles` that names it would
+    (`policy.OUTSIDE_BASES`): the role with `releases:write`."""
     with team.engine.begin() as conn:
         conn.execute(
             update(t.membership)

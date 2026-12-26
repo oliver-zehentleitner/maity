@@ -148,6 +148,11 @@ LONG = "x" * 301
         (review(cites=[CITE, CITE, {**CITE, "line": 0}]), "review.cites.2.line", "format"),
         (review(cites=[{**CITE, "extra": 1}]), "review.cites.0.extra", "format"),
         (review(extra="x"), "review.extra", "format"),
+        # §6.36: the declared model, 1–64 characters of one line, checked before the sender
+        (review(model=""), "review.model", "format"),
+        (review(model=None), "review.model", "format"),
+        (review(model="m" * 65), "review.model", "too_long"),
+        (review(model="a\nb"), "review.model", "format"),
     ],
 )
 def test_a_malformed_review_names_its_field_and_reason(

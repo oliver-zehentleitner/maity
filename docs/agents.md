@@ -436,7 +436,12 @@ upstream (`adapters.SANDBOX_GIT_CONFIG`, `git_config`, `writes_denied`,
 `maity git push origin <branch>` instead and `git push` is denied: the
 branch goes to the same name on the clone's own repository, never to the
 default branch, and never a tag
-([`maity git push`](../cli/README.md#maity-git-push)).
+([`maity git push`](../cli/README.md#maity-git-push)). Under Codex, whose
+`git push` reaches nothing from its sandbox, `maity git push` writes a
+push request into `.git/maity`, the runner pushes from outside the
+sandbox, and the command waits up to 605 s for its answer
+([The push request of a Codex placement](runners.md#the-push-request-of-a-codex-placement);
+`adapters.CODEX_PUSH_PROMPT`, `pushserve` in `maity.runner`).
 
 **The sandbox's empty placeholders.** Claude Code's sandbox leaves empty
 files and directories in a clone it ran in, to guard the paths it
