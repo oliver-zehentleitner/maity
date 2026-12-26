@@ -533,14 +533,12 @@ def confirm_by_factor(conn: Connection, human_id: str, normalized: str) -> str:
     verify's transaction, under the lock `lock_for_factor` took: `confirmed`, `wrong` (the
     address changed meanwhile: the code was another address's), or `taken` (another account
     claimed it meanwhile: `409 address_taken`, the session stays a second-factor session)."""
-    from maity_hub.notifications.address import holder_of
-
     row = row_of(conn, human_id, lock=True)
     if row is None:
         return "confirmed"  # confirmed meanwhile, by the link: nothing left to confirm
     if row.address_normalized != normalized or clock.now() >= row.deadline:
         return "wrong"  # another address's code, or past the deadline (§2.11.4)
-    if holder_of(conn, normalized) not in (None, human_id):
+    if settings_address.holder_of(conn, normalized) not in (None, human_id):
         return "taken"
     if not _claim(conn, human_id, row.address, normalized, clock.now()):
         return "taken"
