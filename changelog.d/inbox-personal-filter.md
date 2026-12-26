@@ -7,6 +7,8 @@
   and are applied in the database, so pages stay full. A `project` that is no
   `<owner>/<slug>` is `invalid`; one that names no project lists nothing,
   and a bad cursor or other bad value is refused alike whatever it names.
+  A NUL in `class`, `asked_by` or `to`, which PostgreSQL cannot bind and
+  answered 500 on this route, is `invalid` (`control_character`).
   Without them the list is as before (tsk-zvhhdv1z8w3k).
 
 ### Fixed

@@ -2037,6 +2037,18 @@ def list_all_requests(
         # for a project that exists and listed as empty for one that does not, telling
         # private names apart (the review of PR 2872).
         _cursor_key(cursor, sort)
+    # The free-text filters reach SQL as bound text, after the name is resolved; a NUL, which
+    # PostgreSQL cannot bind, failed there for a project that exists and never for a name of
+    # none (the second review of PR 2872). Refused before, as a soul text with one is
+    # (`memory.check_soul_text`). `status`, `sort` and `project` are checked against their
+    # sets or shape above and below; `scope` and the numbers by their types.
+    unbindable = {
+        name: "control_character"
+        for name, value in (("class", class_), ("asked_by", asked_by), ("to", to))
+        if value is not None and not paging.bindable(value)
+    }
+    if unbindable:
+        raise invalid(unbindable, "a filter holds no NUL or lone surrogate")
     if project is not None and namespace.FULL_NAME.fullmatch(project) is None:
         raise invalid({"project": "malformed"})
     with read_transaction(engine_of(request)) as conn:

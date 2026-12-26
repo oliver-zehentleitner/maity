@@ -237,6 +237,11 @@ def test_every_project_name_gets_the_same_answer_whatever_else_the_query_holds(
         {"to": "role:nope"},
         {"asked_by": "agt-nobody00000"},
         {"class": "x"},
+        # Text PostgreSQL cannot bind (the second review of PR 2872): refused before the name
+        # is resolved, never bound for one project and not for another.
+        {"class": "x\x00"},
+        {"asked_by": "agt-\x00"},
+        {"to": "role:\x00"},
     ]
     refused = 0
     for query in queries:
@@ -256,7 +261,15 @@ def test_every_project_name_gets_the_same_answer_whatever_else_the_query_holds(
                 # The caller's own project, with requests: refused the same way.
                 own = _answer(seeded, {**params, "project": "maintainer/alpha"})
                 assert own[:2] == first_answer[:2], (params, own)
-    assert refused == 3 * 9  # cursor x2, personal, limit x3, status, sort, scope
+    # cursor x2, personal, limit x3, status, sort, scope, and the three NUL filters
+    assert refused == 3 * 12
+
+
+@pytest.mark.parametrize("name", ["class", "asked_by", "to"])
+def test_a_filter_with_a_nul_is_invalid(seeded: Seeded, name: str) -> None:
+    response = seeded.client.get("/requests", params={name: "a\x00b"})
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["details"]["fields"] == {name: "control_character"}
 
 
 def test_a_projects_personal_inbox_costs_the_same_however_many_projects(
