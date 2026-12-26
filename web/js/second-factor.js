@@ -4,7 +4,8 @@
 // the code of the mail the hub sent at the first factor (`email`), with Send again. The
 // mail's link, /sign-in/second-factor/email#<token>, is posted from the page: only the
 // browser that did the first factor holds the session it completes, so a link opened
-// anywhere else says where to open it instead.
+// anywhere else says where to open it instead. An unconfirmed account's step (§2.11.4) also
+// offers another address and the account's deletion, each with the password (js/unconfirmed.js).
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -30,14 +31,20 @@ window.Maity = window.Maity || {};
   // (js/admin-sign-in.js says its own rate limit with it too).
   const minutes = (seconds) => Math.max(1, Math.ceil(Number(seconds || 0) / 60));
 
-  // The hub's refusals of the step in words (§2.8.2, §2.8.6, §2.8.8).
-  function said(err, email) {
+  // The hub's refusals of the step in words (§2.8.2, §2.8.6, §2.8.8). waiting: the session's
+  // `unconfirmed` (§2.11.4), whose address another account may have taken meanwhile: the verify
+  // then answers 409 `address_taken`, and sending the mail again `address_unverified`.
+  function said(err, email, waiting) {
     if (err.code === "code_invalid") return { message: email ? M.t("sf.wrong.email") : M.t("sf.wrong.totp") };
     if (err.code === "rate_limited") return { message: M.t("sf.rate_limited", { minutes: minutes(err.details && err.details.retry_after) }) };
     if (err.code === "mail_not_configured") return { message: M.t("sf.mail.not_configured") };
-    if (err.code === "address_unverified") return { message: M.t("sf.mail.address_lost") };
+    if (err.details && err.details.reason === "address_taken") return { message: M.t("unconfirmed.refused.taken") };
+    if (err.code === "address_unverified") return { message: waiting ? M.t("unconfirmed.refused.taken") : M.t("sf.mail.address_lost") };
     return err;
   }
+  // Whether a refusal says the unconfirmed address is another account's now: the page reads the
+  // session again and offers another address (§2.11.4, "A sign-in after `address_taken`").
+  const lostAddress = (err, waiting) => !!waiting && ((err.details && err.details.reason === "address_taken") || err.code === "address_unverified");
 
   // What the mail of the step is doing, as GET /auth/session says it (`mail`), to whom
   // (`address_hint` where the hub gives it; until then "your address").
@@ -49,16 +56,32 @@ window.Maity = window.Maity || {};
   }
 
   // session: GET /auth/session's answer; done(next): the sign-in is complete, go on;
-  // signOut(): end the second-factor session, back to the first factor.
-  function page(main, session, done, signOut) {
+  // signOut(): end the second-factor session, back to the first factor; note: { words, failed }
+  // to say at once, from the step drawn before.
+  function page(main, session, done, signOut, note) {
     document.title = M.t("sf.title") + " · Maity";
     const email = session.via === "email";
+    // An unconfirmed account's mail factor goes to its unconfirmed address (§2.11.3, §2.11.4); after
+    // `address_taken` there is none, and no code can come: the step offers another address and
+    // the deletion instead of the code.
+    const waiting = email && session.unconfirmed ? session.unconfirmed : null;
+    const taken = !!(waiting && waiting.address_taken);
     const status = M.statusLine();
     const input = h("input", { id: "sf-code", autocomplete: "one-time-code", spellcheck: "false", "aria-describedby": "sf-hint" });
     const submit = h("button", { type: "submit", class: "primary" }, M.t("sf.verify"));
     const lead = h("p", { id: "sf-hint", class: "sf-lead" });
-    const draw = (s) => { lead.textContent = email ? mailWords(s) : M.t("sf.totp.lead"); };
+    const draw = (s) => { lead.textContent = taken ? M.t("unconfirmed.sf.taken") : email ? mailWords(s) : M.t("sf.totp.lead"); };
     draw(session);
+    // The session read again and the step drawn anew, with what the hub says now.
+    const again = async (words) => {
+      let fresh;
+      try {
+        fresh = await M.api.get("/auth/session");
+      } catch (err) {
+        return;
+      }
+      if (fresh && fresh.second_factor === "required") page(main, fresh, done, signOut, words);
+    };
 
     async function verify(body) {
       status.busy(M.t("sf.verifying"));
@@ -68,9 +91,10 @@ window.Maity = window.Maity || {};
         answer = await M.api.post("/auth/second-factor/verify", body);
       } catch (err) {
         submit.disabled = false;
-        status.fail(M.t("sf.not_verified"), said(err, email));
+        status.fail(M.t("sf.not_verified"), said(err, email, waiting));
         input.value = "";
         input.focus();
+        if (lostAddress(err, waiting)) again({ words: said(err, email, waiting).message, failed: true });
         return;
       }
       status.done();
@@ -86,7 +110,8 @@ window.Maity = window.Maity || {};
         draw(await M.api.get("/auth/session"));
         status.ok(M.t("sf.mail.sent_again"));
       } catch (err) {
-        status.fail(M.t("sf.mail.not_sent"), said(err, true));
+        status.fail(M.t("sf.mail.not_sent"), said(err, true, waiting));
+        if (lostAddress(err, waiting)) again({ words: said(err, true, waiting).message, failed: true });
       }
     }
 
@@ -102,18 +127,26 @@ window.Maity = window.Maity || {};
       },
     },
     h("h2", null, M.t("sf.title")), lead,
-    h("label", { for: "sf-code" }, email ? M.t("sf.email.label") : M.t("sf.totp.label")), input,
-    submit,
-    email ? h("button", { type: "button", class: "sf-resend", onclick: resend }, M.t("sf.mail.send_again")) : null,
+    taken ? null : [h("label", { for: "sf-code" }, email ? M.t("sf.email.label") : M.t("sf.totp.label")), input, submit],
+    email && !taken ? h("button", { type: "button", class: "sf-resend", onclick: resend }, M.t("sf.mail.send_again")) : null,
     h("button", { type: "button", class: "link-button sf-sign-out", onclick: signOut }, M.t("sf.sign_out")),
     status.el);
-    append(clear(main), form);
+    // The two ways out of an unconfirmed account's step (§2.8.2, §2.11.4): another address, whose
+    // mail factor follows, or the account given up; each with the password.
+    const out = waiting && M.unconfirmed ? M.unconfirmed.wayOut({
+      taken,
+      replaced: (address) => again({ words: M.t("unconfirmed.sent", { address }) }),
+      deleted: () => M.unconfirmed.deletedPage(main),
+    }) : null;
+    append(clear(main), form, out);
+    if (note && note.failed) status.fail("", { message: note.words });
+    else if (note) status.ok(note.words);
 
     // The mail's link opened in this browser: posted at once, the human typed nothing. Read
     // either way, so that no token stays in the address under a TOTP step.
     const token = tokenFromAddress();
-    if (email && token) verify({ email_token: token });
-    else window.setTimeout(() => input.focus(), 0);
+    if (email && token && !taken) verify({ email_token: token });
+    else window.setTimeout(() => (taken ? main.querySelector("#sf-other-address") : input).focus(), 0);
   }
 
   // The mail's link opened in a browser that holds no second-factor session for it: it

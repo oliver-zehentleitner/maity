@@ -87,6 +87,8 @@ window.Maity = window.Maity || {};
       busy: M.t("data.delete.asking"),
       run: async () => {
         const answer = await M.stepUp.run(() => M.api.post("/me/deletion", { confirm: ctx.me.handle }), ask, M.t("data.delete.step_up"));
+        // An unconfirmed account is deleted at once (§2.11.4): 200 {deleted: true}, the session gone.
+        if (answer && answer.deleted === true) { M.onSessionEnded(null, undefined, M.t("unconfirmed.deleted")); return; }
         ctx.deletion = (answer && answer.deletion) || null;
         redraw(M.t("data.delete.mailed"));
       },
@@ -95,10 +97,12 @@ window.Maity = window.Maity || {};
         else line.fail(M.t("data.delete.not_asked"), said(err, true));
       },
     });
+    // Unconfirmed, no mail can confirm it: the deletion is at once (§2.11.4).
+    const now = !!(ctx.me && ctx.me.address_confirmation);
     return h("div", { class: "data-deletion" },
       h("h4", null, M.t("data.delete.title")),
       h("p", { class: "hint" }, M.t("data.delete.hint")),
-      h("p", { class: "hint" }, M.t("data.delete.steps")),
+      h("p", { class: "hint" }, now ? M.t("unconfirmed.delete.hint") : M.t("data.delete.steps")),
       form);
   }
 

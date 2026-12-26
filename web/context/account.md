@@ -992,3 +992,44 @@ reading, not stated by the owner.
 **Rejected alternatives:**
 - Keeping a separate Linked accounts tab (the greyed one, made live): a third place for a way to
   sign in beside Sign-in and Sessions, and a tab for a list of at most two rows.
+
+## An unconfirmed account stays usable: one banner at the top, words only where the hub refuses, and its link confirms after a sign-in
+
+**Id:** 5b9e1d47-2c8a-4f63-a0d1-7e4c93b2f6a8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-jtr733a4gr5p (card tsk-y6y2m7hb3sgc, part 4 PR3, 2026-12): (2) a confirmation link opened signed out forwards to the login, keeps the link and confirms after the sign-in; (3) an unconfirmed address leaves everything usable, "please confirm your address first" only where the hub refuses (`address_unconfirmed`), plus a banner at the top; the lead's ruling on Q6 (after `address_taken` the address is null, the deadline stays, "enter another one" sent with `POST /me/address-confirmation`); docs/api.md §2.11.4
+**Revisit when:** the hub refuses more than a few writes with `address_unconfirmed`, the deadline or the three mails a day change, or a provider sign-in can carry the link's token through its round trip
+**See:** account.md#linked-accounts-are-on-securitys-sign-in-not-a-tab-of-their-own — 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63 — as of 2026-12-26
+**See:** account.md#the-second-step-of-a-sign-in-is-a-page-of-its-own-for-both-ways-the-mails-link-is-posted-from-the-page — 4fdf4cc1-e916-44d7-9064-5b07989b0d06 — as of 2026-12-26
+
+An account made from GitHub or GitLab under `open` is signed in at once with its address
+unconfirmed (`member.address_confirmation` of `GET /me`, §2.11.4). `js/unconfirmed.js` draws one
+banner at the top of every page from that /me, with no read of its own: the address, the deadline
+in the reader's zone, Enter the code, Send the mail again and Use another address; after
+`address_taken` only the field for another address. Nothing else is held back: a write the hub
+makes wait answers 403 `address_unconfirmed`, which `js/errors.js` says as "Please confirm your
+address first." wherever the page makes it. The link `/account/confirm-address#<token>` posts the
+token with the account's own session. Opened signed out, it goes to `/login?next=/account/confirm-address`:
+the token stays in the login page's fragment and in the page (`held`), never in `next` or a
+request line, and the page comes back to the link and confirms after the sign-in, a second factor
+included. A sign-in at a provider leaves the page and loses what it held; the link's page then
+offers the code from the mail. The same block stands on the pending page (§2.7.5), and a
+second-factor session by mail offers another address and the deletion, each with the password.
+
+**Reason:** the owner decided both (req-jtr733a4gr5p): the account is to be used from the first
+minute, and the link opened in a browser without the session is to confirm all the same, not to
+send the person to a page that only says where to open it. The fragment over the query keeps the
+token out of the hub's logs and of the Referer. The reasons given below for the rejected
+alternatives are this change's reading, not stated by the owner.
+
+**Rejected alternatives:**
+- Blocking the dashboard until the address is confirmed: contradicts (3); the hub itself leaves
+  most of the account usable, and a page held back would refuse what the hub allows.
+- A "please confirm your address" message on every page or before every write: contradicts (3);
+  it would say it where the hub does not refuse, and the banner says it once already.
+- The docs' first text, a signed-out link page that only says "Sign in with <provider>": (2)
+  forwards to the login instead.
+- The token in `next` or in the query: `next` is sent to the hub with the sign-in, and a query
+  goes into the hub's logs.

@@ -1,0 +1,349 @@
+// Unconfirmed accounts (docs/api.md §2.11.4, tsk-y6y2m7hb3sgc part 4 PR3): an account made from
+// GitHub or GitLab under `open` is usable at once, its address confirmed later by the mail's link
+// or code within 7 days. `member.address_confirmation` of GET /me (`{address, deadline}`, the
+// address null once another account claimed it) is what every part here stands on:
+//   - the banner at the top of every page, with the address, the deadline, Enter the code, Send
+//     the mail again and Use another address; after `address_taken` "enter another one";
+//   - the link /account/confirm-address#<token>, posted from the page in the account's own
+//     session; opened signed out it goes to the login page with the token kept in the fragment
+//     and in this page, never in a request line, and confirms after the sign-in (the owner's
+//     decision req-jtr733a4gr5p, (2));
+//   - the two ways out of a `via: email` second-factor session (another address, or the
+//     account's deletion, each with the password), drawn by js/second-factor.js;
+//   - the same block on the one page of an account that waits for approval (§2.7.5).
+// The refusal `address_unconfirmed` is said in words everywhere (js/errors.js); nothing else is
+// held back here: the account stays usable (req-jtr733a4gr5p, (3)).
+"use strict";
+
+window.Maity = window.Maity || {};
+
+(function (M) {
+  const { h, append, clear, formatTime } = M.dom;
+  const LINK = "/account/confirm-address";
+  // The link's token between the signed-out redirect, the sign-in and the confirm: read once from
+  // the address, then held here, as the device code is (js/device-sign-in.js).
+  let held = null;
+
+  const isLink = () => M.route.current().path === LINK;
+
+  // The token in the address: the fragment over http(s), which no browser sends to a server; in
+  // fixture mode the fragment holds the route, so the token is its query there.
+  function inAddress() {
+    const at = M.route.current();
+    return (M.route.fixture ? at.query.get("token") : at.fragment) || null;
+  }
+
+  // The token for the confirm: the address's, else the one held; read once, then gone from the
+  // address and from this page.
+  function takeToken() {
+    const token = (isLink() && inAddress()) || held;
+    held = null;
+    if (isLink()) M.route.dropFragment();
+    return token;
+  }
+
+  // The link opened without a session: to the login page, next the link's path alone (the hub
+  // checks next, and the token never goes to it), the token kept in the fragment over http(s), so
+  // that a reload of the login page keeps it, and in this page. Then the login draws.
+  function toSignIn() {
+    const token = inAddress();
+    if (token) held = token;
+    // quiet: the address changes without a drawing, the fragment kept (js/route.js).
+    M.route.go("/login?next=" + encodeURIComponent(LINK), { replace: true, quiet: true });
+  }
+
+  // The login page drawn with the link as its next (a reload of it, too): its fragment is the
+  // token, held for the confirm. True when the login page leads to the link.
+  function atLogin(next) {
+    if (next !== LINK) return false;
+    const fragment = M.route.fixture ? null : M.route.current().fragment;
+    if (fragment) held = fragment;
+    return true;
+  }
+
+  // Signed in, on to the link: over http(s) the login page's fragment goes along (quiet, then the
+  // caller draws). True when it went.
+  function carry(next) {
+    if (next !== LINK) return false;
+    M.route.go(LINK, { replace: true, quiet: true });
+    return true;
+  }
+
+  // The hub's refusals of the confirm, of sending again and of the deletion, each a sentence of
+  // its own (§2.11.4); any other refusal as it came.
+  function said(err, waiting) {
+    const fields = M.dom.invalidFields(err) || {};
+    const reason = err && err.details && err.details.reason;
+    const own = (message) => ({ message, own: true });
+    if (fields.code === "mismatch") return own(M.t("unconfirmed.refused.mismatch"));
+    if (fields.password) return own(M.t("unconfirmed.refused.password"));
+    if (fields.address === "required") return own(M.t("unconfirmed.refused.address_required"));
+    if (fields.address) return own(M.t("unconfirmed.refused.address_invalid"));
+    if (fields.confirm) return own(M.t("unconfirmed.refused.handle"));
+    if (reason === "address_taken") return own(M.t("unconfirmed.refused.taken"));
+    if (reason === "address_confirmed") return own(M.t("unconfirmed.refused.confirmed"));
+    if (err && err.code === "not_found") {
+      const past = waiting && waiting.deadline && Date.parse(waiting.deadline) <= M.api.now();
+      return own(past ? M.t("unconfirmed.refused.past") : M.t("unconfirmed.refused.gone"));
+    }
+    if (err && err.code === "rate_limited") return own(M.t("unconfirmed.refused.rate"));
+    return err;
+  }
+  // The refusal as one line: its own sentence, or the hub's words in `sentence` ("Not sent: …").
+  function told(err, waiting, sentence) {
+    const s = said(err, waiting);
+    return s.own ? s.message : M.reasonIn(sentence, s.message);
+  }
+
+  // One small form: its fields, a submit, and its own error line, which says the refusal.
+  function inlineForm(cls, fields, label, onSubmit) {
+    const error = h("p", { class: "field-error", role: "alert" });
+    const submit = h("button", { type: "submit", class: "small" }, label);
+    const form = h("form", {
+      class: "unconfirmed-form inline-form " + cls,
+      novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        const empty = fields.find((f) => !f.input.value.trim());
+        if (empty) { empty.input.focus(); return; }
+        submit.disabled = true;
+        try {
+          await onSubmit(error);
+        } finally {
+          submit.disabled = false;
+        }
+      },
+    }, fields.map((f) => [h("label", { for: f.input.id }, f.label), f.input]), submit, error);
+    form.focusFirst = () => window.setTimeout(() => fields[0].input.focus(), 0);
+    return form;
+  }
+  const field = (id, label, attrs) => ({ label, input: h("input", Object.assign({ id }, attrs)) });
+
+  // The block of the banner and of the pending page: what the account waits for, and the three
+  // ways on. o: { ctx (its me is kept current), confirmed() once the address is confirmed, idp }.
+  function panel(waiting, o) {
+    const box = h("div", { class: "flag unconfirmed-panel" });
+    const status = M.statusLine();
+    const slot = h("div", { class: "unconfirmed-forms" });
+    const idp = o.idp || "unconfirmed";
+    let now = waiting;
+    const keep = (value) => { now = value; if (o.ctx && o.ctx.me) o.ctx.me.address_confirmation = value; };
+
+    function codeForm() {
+      const code = field(idp + "-code", M.t("unconfirmed.code.label"), { autocomplete: "one-time-code", inputmode: "numeric", spellcheck: "false" });
+      return inlineForm("unconfirmed-code", [code], M.t("unconfirmed.code.submit"), async (error) => {
+        status.busy(M.t("unconfirmed.confirming"));
+        try {
+          await M.api.post("/me/address-confirmation/confirm", { code: code.input.value.replace(/\s+/g, "") });
+        } catch (err) {
+          status.done();
+          error.textContent = said(err, now).message;
+          if (err.details && err.details.reason === "address_taken") { keep(Object.assign({}, now, { address: null })); draw(); }
+          code.input.value = "";
+          code.input.focus();
+          return;
+        }
+        keep(null);
+        o.confirmed();
+      });
+    }
+
+    function addressForm() {
+      const address = field(idp + "-address", M.t("unconfirmed.address.label"), { type: "email", autocomplete: "email", spellcheck: "false" });
+      return inlineForm("unconfirmed-address", [address], M.t("unconfirmed.address.submit"), async (error) => {
+        await send(address.input.value.trim(), error);
+      });
+    }
+
+    // Send the mail again, with another address where one is given (§2.11.4): 202, the same for
+    // every address; the answer is what GET /me shows next.
+    async function send(address, error) {
+      status.busy(M.t("unconfirmed.sending"));
+      let answer;
+      try {
+        answer = await M.api.post("/me/address-confirmation", address ? { address } : {});
+      } catch (err) {
+        if (error) { status.done(); error.textContent = said(err, now).message; } else status.fail("", { message: told(err, now, M.t("unconfirmed.not_sent")) });
+        return;
+      }
+      keep((answer && answer.address_confirmation) || Object.assign({}, now, address ? { address } : null));
+      draw();
+      status.ok(M.t("unconfirmed.sent", { address: now.address || address || "" }));
+    }
+
+    function open(form) {
+      append(clear(slot), form);
+      form.focusFirst();
+    }
+
+    function draw() {
+      const deadline = formatTime(now.deadline);
+      const taken = !now.address;
+      clear(box);
+      append(box,
+        h("p", null, taken ? M.t("unconfirmed.banner.taken", { deadline }) : M.t("unconfirmed.banner.sent", { address: now.address, deadline })),
+        taken ? null : h("div", { class: "actions" },
+          h("button", { type: "button", class: "small", onclick: () => open(codeForm()) }, M.t("unconfirmed.enter_code")), " ",
+          h("button", { type: "button", class: "small", onclick: () => send(null, null) }, M.t("unconfirmed.send_again")), " ",
+          h("button", { type: "button", class: "small", onclick: () => open(addressForm()) }, M.t("unconfirmed.other_address"))),
+        slot, status.el);
+      clear(slot);
+      // After address_taken there is nothing to send again to: the form for another one stands open.
+      if (taken) append(slot, addressForm());
+    }
+    draw();
+    return box;
+  }
+
+  // The banner at the top of every page of an unconfirmed account (§2.11.4), drawn from GET /me's
+  // member, which the page has read already: no read of its own. Null for every other account,
+  // and on the link's own page, which says it there.
+  function banner(ctx) {
+    const waiting = ctx && ctx.me && ctx.me.address_confirmation;
+    if (!waiting || ctx.scope === "confirm-address") return null;
+    const box = h("div", { class: "unconfirmed-banner", role: "region", "aria-label": M.t("unconfirmed.banner.label") });
+    append(box, panel(waiting, { ctx, idp: "unconfirmed-banner",
+      confirmed: () => append(clear(box), h("p", { class: "flag", role: "status" }, h("span", { class: "ok" }, M.t("unconfirmed.confirmed")))) }));
+    return box;
+  }
+
+  // /account/confirm-address in a full session: the token posted with the account's own session,
+  // then what the hub said. Without a token (opened again, or after a sign-in that left the page,
+  // a provider's), the code from the mail. Confirmed already: said so.
+  async function confirmView(ctx, root) {
+    const token = takeToken();
+    const heading = h("h2", { tabindex: "-1" }, M.t("unconfirmed.confirm.title"));
+    const box = h("section", { class: "confirm-address" }, heading);
+    append(root, box);
+    const toDashboard = () => h("p", null, h("a", { href: "/all" }, M.t("unconfirmed.confirm.to_dashboard")));
+    const confirmed = () => append(box, h("p", { class: "send-status", role: "status" }, h("span", { class: "ok" }, M.t("unconfirmed.confirmed"))), toDashboard());
+    const waiting = ctx.me && ctx.me.address_confirmation;
+    if (!waiting) { append(box, h("p", null, M.t("unconfirmed.confirm.already")), toDashboard()); return; }
+    const rest = () => append(box, panel(ctx.me.address_confirmation || waiting, { ctx, idp: "confirm-address",
+      confirmed: () => { clear(box); append(box, heading); confirmed(); } }));
+    if (!token || !waiting.address) {
+      if (waiting.address) append(box, h("p", null, M.t("unconfirmed.confirm.no_token")));
+      rest();
+      return;
+    }
+    try {
+      await M.api.post("/me/address-confirmation/confirm", { token });
+    } catch (err) {
+      append(box, h("p", { class: "send-status failed", role: "status" }, told(err, waiting, M.t("unconfirmed.not_confirmed"))));
+      if (err.details && err.details.reason === "address_confirmed") { ctx.me.address_confirmation = null; append(box, toDashboard()); return; }
+      if (err.details && err.details.reason === "address_taken") ctx.me.address_confirmation = Object.assign({}, waiting, { address: null });
+      rest();
+      return;
+    }
+    ctx.me.address_confirmation = null;
+    confirmed();
+  }
+
+  // The deletion of an unconfirmed account (§2.11.4, "Its own deletion"): at once, no mail. In a
+  // `via: email` second-factor session the password in the body is the proof and nothing more is
+  // asked; from a full session the hub asks for the password or a code first, which the step-up
+  // asks in `slot`. Resolves once deleted (200 {deleted: true}).
+  function deleteNow(body, slot) {
+    return M.stepUp.run(() => M.api.post("/me/deletion", body), slot, M.t("unconfirmed.delete.what"));
+  }
+
+  // The two ways out of a `via: email` second-factor session of an unconfirmed account (§2.8.2,
+  // §2.11.4): another address with the password, which gets the mail factor anew, and the
+  // account's deletion with the handle and the password. After `address_taken` both stand open;
+  // otherwise under "Wrong address, or no mail arrives?". o: { taken, replaced() after another
+  // address, deleted() once the account is gone }.
+  function wayOut(o) {
+    const slot = h("div", { class: "step-up-slot", hidden: true });
+    const address = field("sf-other-address", M.t("unconfirmed.address.label"), { type: "email", autocomplete: "email", spellcheck: "false" });
+    const password = field("sf-other-password", M.t("unconfirmed.password.label"), { type: "password", autocomplete: "current-password" });
+    const replaceStatus = M.statusLine();
+    const replace = inlineForm("unconfirmed-replace", [address, password], M.t("unconfirmed.address.submit"), async (error) => {
+      replaceStatus.busy(M.t("unconfirmed.sending"));
+      try {
+        await M.api.post("/me/address-confirmation", { address: address.input.value.trim(), password: password.input.value });
+      } catch (err) {
+        replaceStatus.done();
+        error.textContent = err.code === "rate_limited" && err.details && err.details.retry_after
+          ? M.t("sf.rate_limited", { minutes: M.secondFactor.minutes(err.details.retry_after) }) : said(err, null).message;
+        password.input.value = "";
+        return;
+      }
+      replaceStatus.done();
+      o.replaced(address.input.value.trim());
+    });
+    const handle = field("sf-delete-handle", M.t("unconfirmed.delete.handle"), { autocomplete: "username", spellcheck: "false", autocapitalize: "none" });
+    const deletePassword = field("sf-delete-password", M.t("unconfirmed.password.label"), { type: "password", autocomplete: "current-password" });
+    const deleteStatus = M.statusLine();
+    const remove = inlineForm("unconfirmed-delete", [handle, deletePassword], M.t("unconfirmed.delete.submit"), async (error) => {
+      deleteStatus.busy(M.t("unconfirmed.deleting"));
+      try {
+        await deleteNow({ confirm: handle.input.value.trim(), password: deletePassword.input.value }, slot);
+      } catch (err) {
+        deleteStatus.done();
+        if (err.code !== "cancelled") error.textContent = said(err, null).message;
+        deletePassword.input.value = "";
+        return;
+      }
+      o.deleted();
+    });
+    const parts = [
+      h("h3", null, M.t("unconfirmed.other_address")), h("p", { class: "hint" }, M.t("unconfirmed.other.hint")), replace, replaceStatus.el,
+      h("h3", null, M.t("unconfirmed.delete.title")), h("p", { class: "hint" }, M.t("unconfirmed.delete.hint")), remove, slot, deleteStatus.el,
+    ];
+    if (o.taken) return h("section", { class: "unconfirmed-way-out" }, parts);
+    return h("details", { class: "unconfirmed-way-out" }, h("summary", null, M.t("unconfirmed.way_out")), parts);
+  }
+
+  // The page after the account was deleted from a second-factor session: the session ended with
+  // it; the start page is a page load the hub answers (§16.7).
+  function deletedPage(main) {
+    M.api.endSession();
+    append(clear(main), h("section", { class: "door unconfirmed-deleted" },
+      h("h2", null, M.t("unconfirmed.deleted")),
+      h("p", null, h("a", { href: "/" }, M.t("unconfirmed.deleted.home")))));
+  }
+
+  // The part of the one page of an account that waits for approval (§2.7.5) while its address is
+  // unconfirmed: it reaches the confirm, sending again and its own deletion (§2.11.4). token: the
+  // link's, when the page was opened from it.
+  function pendingPart(me, token, deleted) {
+    const waiting = me.address_confirmation;
+    if (!waiting) return null;
+    const ctx = { me };
+    const box = h("div", { class: "pending-unconfirmed" });
+    const done = () => {
+      clear(box);
+      append(box, h("p", { class: "send-status", role: "status" }, h("span", { class: "ok" }, M.t("unconfirmed.confirmed"))));
+      if (isLink()) M.route.go("/account/pending", { replace: true, quiet: true });
+    };
+    const slot = h("div", { class: "step-up-slot", hidden: true });
+    const remove = M.dom.typedConfirm({
+      id: "pending-delete-confirm",
+      className: "account-delete inline-form",
+      handle: me.handle,
+      label: M.t("data.delete.confirm", { handle: "@" + me.handle }),
+      button: M.t("unconfirmed.delete.submit"),
+      busy: M.t("unconfirmed.deleting"),
+      run: async () => {
+        await deleteNow({ confirm: me.handle }, slot);
+        deleted();
+      },
+      onError: (err, line) => {
+        if (err.code === "cancelled") line.done();
+        else line.fail("", { message: told(err, waiting, M.t("unconfirmed.not_deleted")) });
+      },
+    });
+    append(box, panel(waiting, { ctx, idp: "pending", confirmed: done }),
+      h("h3", null, M.t("unconfirmed.delete.title")), h("p", { class: "hint" }, M.t("unconfirmed.delete.hint")), remove, slot);
+    if (token && waiting.address) {
+      const status = M.statusLine();
+      append(box, status.el);
+      status.busy(M.t("unconfirmed.confirming"));
+      M.api.post("/me/address-confirmation/confirm", { token }).then(done, (err) => status.fail("", { message: told(err, waiting, M.t("unconfirmed.not_confirmed")) }));
+    } else if (isLink()) M.route.go("/account/pending", { replace: true, quiet: true });
+    return box;
+  }
+
+  M.unconfirmed = { LINK, isLink, takeToken, toSignIn, atLogin, carry, said, banner, confirmView, wayOut, deletedPage, pendingPart, deleteNow };
+})(window.Maity);

@@ -913,8 +913,15 @@ window.Maity = window.Maity || {};
     // §5.1 "First steps", as hub/first_steps.py `visible`: a project one is no member of now
     // (left, removed, deleted) reads as null; the stored state keeps it.
     const steps = data.member.first_steps;
-    const member = steps && steps.project && !data.projects.some((p) => p.id === steps.project)
+    let member = steps && steps.project && !data.projects.some((p) => p.id === steps.project)
       ? Object.assign({}, data.member, { first_steps: Object.assign({}, steps, { project: null }) }) : data.member;
+    // §2.11.4: `{address, deadline}` while unconfirmed, the address null after address_taken; the
+    // key only then, as the recorded shape of GET /me has none yet (tools/hub-shapes.json).
+    const waiting = data.member.kind === "human" ? unconfirmedState() : null;
+    if (waiting) {
+      member = Object.assign({}, member, { address_confirmation: { address: waiting.address, deadline: waiting.deadline } },
+        waiting.pending ? { account_status: "pending" } : null);
+    }
     // A renamed project: its directory stays, its slug is the project's now (§6.25).
     return Object.assign({}, data, { member, projects: data.projects.map((p) => Object.assign({}, p, { slug: project(p.slug, "").slug })) });
   }
@@ -3245,6 +3252,47 @@ window.Maity = window.Maity || {};
     if (!Object.hasOwn(SIGNUP_LOGINS, id || "") || signupUsed.has(id)) fail(404, "not_found", "Not found", path);
     return id;
   }
+  // §2.11.4: the fixture human as an unconfirmed account. ?unconfirmed=1 (read on each call; a new
+  // value starts the state again) is one whose address waits, ?unconfirmed=taken one whose address
+  // another account took, ?unconfirmed=sf and ?unconfirmed=sf-taken the same in a `via: email`
+  // second-factor session, ?unconfirmed=pending one that also waits for approval (§2.7.5). An open
+  // sign-up (?signup=…&signup_mode=open, or signup_mode=email for the mail factor) starts it too.
+  // The confirmation's code is 482913 and the link's token confirm-ok (confirm-taken loses to
+  // another account); the mail factor's code 654321 (111000 loses so); the password, sent in the
+  // body by a second-factor session, "correct horse", as the re-authentication's.
+  const UNCONFIRMED_MODES = ["1", "taken", "sf", "sf-taken", "pending"];
+  const UNCONFIRMED_PASSWORD = "correct horse";
+  const ADDRESS_SYNTAX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  let unconfirmedSeen = null;
+  let unconfirmedNow = null;
+  function newUnconfirmed(mode, address) {
+    return { address: mode.endsWith("taken") ? null : address || "maintainer@example.org", sf: mode.startsWith("sf"), pending: mode === "pending",
+      deadline: new Date(Date.now() + 5 * 86400000).toISOString().replace(/\.\d{3}Z$/, "Z"), wrong: 0, voided: false, sent: 0 };
+  }
+  function unconfirmedState() {
+    const mode = new URLSearchParams(window.location.search).get("unconfirmed");
+    if (mode !== unconfirmedSeen) {
+      unconfirmedSeen = mode;
+      unconfirmedNow = UNCONFIRMED_MODES.includes(mode || "") ? newUnconfirmed(mode) : null;
+    }
+    return unconfirmedNow;
+  }
+  function startUnconfirmed(mode, address) {
+    unconfirmedState();
+    unconfirmedNow = newUnconfirmed(mode, address);
+  }
+  // The masked address of a second-factor session (§2.8.7).
+  const addressHint = (a) => a.slice(0, 1) + "•••" + a.slice(a.indexOf("@"));
+  // What a `via: email` second-factor session reaches (§2.8.2), the two ways out among it (§2.11.4).
+  const SECOND_STEP_REACHES = /^(GET \/(auth\/session|auth\/methods|maintenance|legal|site\/chrome|languages|auth\/pages\/[^/]+)|POST \/auth\/(second-factor\/(verify|email)|logout)|POST \/me\/(address-confirmation|deletion))$/;
+  // What waits for the confirmation (§2.11.4, "What waits"), as far as the fixture hub has it.
+  function unconfirmedWaits(method, path, body) {
+    if (method === "POST" && /^\/(orgs|reports|contacts)$/.test(path)) return true;
+    if (method === "POST" && /^\/projects\/[^/]+\/[^/]+\/(invitations|members)$/.test(path)) return true;
+    if (method !== "GET" && /^\/me\/identities(\/|$)/.test(path)) return true;
+    const b = body || {};
+    return method === "PATCH" && path === "/me" && (b.handle !== undefined || b.public_profile === true || b.public_presence === true);
+  }
   // §2.11.5: the identities linked to the fixture human, GitHub's from the start; an unlink takes
   // it off, a start for a provider not linked answers its page (the link itself is the hub's).
   const identities = [{ id: "idn-fixture0github", provider: "github", label: "GitHub", login: "maintainer-gh",
@@ -3605,6 +3653,14 @@ window.Maity = window.Maity || {};
       else if (body.terms_version !== SIGNUP_TERMS.version) fields.terms_version = "changed";
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
       signupUsed.add(id);
+      // Under `open` (?signup_mode=open) the account is made at once, unconfirmed, and signed in;
+      // under `second_factor: email` (?signup_mode=email) in a second-factor session (§2.11.3).
+      const mode = new URLSearchParams(window.location.search).get("signup_mode");
+      if (mode === "open" || mode === "email") {
+        startUnconfirmed(mode === "email" ? "sf" : "1", "ada@example.org");
+        fixtureSignedIn = true;
+        return mode === "email" ? { second_factor: "required", via: "email", expires_in: 900 } : { member: me().member, next: "/" };
+      }
       return { expires_in: 86400 };
     }],
     ["GET", /^\/me\/identities$/, () => ({ items: identities.map((x) => Object.assign({}, x)) })],
@@ -3828,8 +3884,16 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/auth\/session$/, (m, body, path) => {
       if (!fixtureSignedIn) fail(401, "unauthenticated", "Not signed in", path);
+      // §2.8.2, §2.11.4: an unconfirmed account's `unconfirmed`, and its second-factor session.
+      const waiting = unconfirmedState();
+      const unconfirmed = waiting ? { deadline: waiting.deadline, address_taken: !waiting.address } : null;
+      if (waiting && waiting.sf) {
+        return Object.assign({ second_factor: "required", via: "email", session_id: fixtures()["sessions.json"].current, csrf_token: "fixture-csrf",
+          expires_at: new Date(Date.now() + 900000).toISOString().replace(/\.\d{3}Z$/, "Z"), mail: waiting.address ? "sent" : "unavailable" },
+        waiting.address ? { address_hint: addressHint(waiting.address) } : null, { unconfirmed });
+      }
       return Object.assign({ session_id: fixtures()["sessions.json"].current }, fixtures()["auth-session.json"],
-        window.MAITY_FIXTURE_ENROLMENT ? { second_factor: "enrolment_required" } : null);
+        window.MAITY_FIXTURE_ENROLMENT ? { second_factor: "enrolment_required" } : null, unconfirmed ? { unconfirmed } : null);
     }],
     // §2.6.5: the human's sessions, newest first; ended ones of 30 days on ask.
     ["GET", /^\/auth\/sessions$/, (m, body, path, query) => {
@@ -4311,7 +4375,16 @@ window.Maity = window.Maity || {};
     }],
     ["POST", /^\/me\/deletion$/, (m, body, path) => {
       if (me().member.kind !== "human") fail(403, "forbidden", "a human's own account", path, { reason: "humans_only" });
+      // §2.11.4 "Its own deletion": an unconfirmed account goes at once, the session with it. From
+      // a second-factor session the password in the body first, then `confirm`.
+      const waiting = unconfirmedState();
+      if (waiting && waiting.sf && body.password !== UNCONFIRMED_PASSWORD) fail(400, "invalid", "the password is wrong", path, { fields: { password: "mismatch" } });
       if (body.confirm !== me().member.handle) fail(400, "invalid", "the request does not validate", path, { fields: { confirm: "mismatch" } });
+      if (waiting) {
+        unconfirmedNow = null;
+        fixtureSignedIn = false;
+        return { deleted: true };
+      }
       const at = new Date();
       me().deletion = { requested_at: at.toISOString().replace(/\.\d{3}Z$/, "Z"),
         expires_at: new Date(at.getTime() + 86400000).toISOString().replace(/\.\d{3}Z$/, "Z") };
@@ -4346,13 +4419,65 @@ window.Maity = window.Maity || {};
     // The hub answers a step-up with valid_until and a sign-in's step with {member, next}, next "/"
     // without a stored one (§2.8.2); the mock cannot tell the two apart and answers both.
     ["POST", /^\/auth\/second-factor\/verify$/, (m, body, path) => {
+      // §2.11.3: an unconfirmed account's mail factor also confirms its address, or loses it to
+      // another account (409 address_taken, the session stays); with none left nothing verifies.
+      const waiting = unconfirmedState();
+      if (waiting && waiting.sf) {
+        if (waiting.address && body.email_code === "111000") {
+          waiting.address = null;
+          fail(409, "conflict", "another account has this address", path, { reason: "address_taken" });
+        }
+        if (!waiting.address || (body.email_code !== "654321" && body.email_token !== "mailtoken")) fail(403, "code_invalid", "the code is wrong or was used", path);
+        unconfirmedNow = null;
+        return { member: me().member, next: "/" };
+      }
       if (body.code !== "123456" && body.recovery_code !== "abcde-fghij" && body.email_code !== "654321" && body.email_token !== "mailtoken") {
         fail(403, "code_invalid", "the code is wrong or was used", path);
       }
       mockSteppedAt = Date.now();
       return { valid_until: new Date(Date.now() + 600000).toISOString().replace(/\.\d{3}Z$/, "Z"), member: me().member, next: "/" };
     }],
-    ["POST", /^\/auth\/second-factor\/email$/, () => ({ mail: "sent" })],
+    // §2.11.4: after address_taken no mail can go: 409 address_unverified.
+    ["POST", /^\/auth\/second-factor\/email$/, (m, body, path) => {
+      const waiting = unconfirmedState();
+      if (waiting && waiting.sf && !waiting.address) fail(409, "address_unverified", "this account has no address to send to", path);
+      return { mail: "sent" };
+    }],
+    // §2.11.4: sending again, with another address where one is given; 202, the same for every
+    // address. From a second-factor session the address is required and the password the proof.
+    ["POST", /^\/me\/address-confirmation$/, (m, body, path) => {
+      const waiting = unconfirmedState();
+      if (!waiting) fail(409, "conflict", "the address is confirmed", path, { reason: "address_confirmed" });
+      if (waiting.sf && !body.address) fail(400, "invalid", "the request does not validate", path, { fields: { address: "required" } });
+      if (waiting.sf && body.password !== UNCONFIRMED_PASSWORD) fail(400, "invalid", "the password is wrong", path, { fields: { password: "mismatch" } });
+      if (body.address != null && !ADDRESS_SYNTAX.test(String(body.address).trim())) fail(400, "invalid", "the request does not validate", path, { fields: { address: "invalid" } });
+      if (!body.address && !waiting.address) fail(400, "invalid", "the request does not validate", path, { fields: { address: "required" } });
+      if (waiting.sent >= 3) fail(429, "rate_limited", "three mails a day", path, {});
+      waiting.sent += 1;
+      if (body.address) waiting.address = String(body.address).trim();
+      Object.assign(waiting, { wrong: 0, voided: false });
+      return { address_confirmation: { address: waiting.address, deadline: waiting.deadline } };
+    }],
+    // The confirm by the link's token or the mail's code (§2.11.4): 200 with GET /me's body.
+    ["POST", /^\/me\/address-confirmation\/confirm$/, (m, body, path) => {
+      const waiting = unconfirmedState();
+      if (!waiting) fail(409, "conflict", "the address is confirmed", path, { reason: "address_confirmed" });
+      if ((body.token == null) === (body.code == null)) fail(400, "invalid", "the request does not validate", path, { fields: { body: "token_or_code" } });
+      if (!waiting.address || waiting.voided) fail(404, "not_found", "Not found", path);
+      if (body.token != null) {
+        if (body.token === "confirm-taken") {
+          waiting.address = null;
+          fail(409, "conflict", "another account has this address", path, { reason: "address_taken" });
+        }
+        if (body.token !== "confirm-ok") fail(404, "not_found", "Not found", path);
+      } else if (String(body.code).replace(/\s+/g, "") !== "482913") {
+        waiting.wrong += 1;
+        if (waiting.wrong >= 5) waiting.voided = true;
+        fail(400, "invalid", "the request does not validate", path, { fields: { code: "mismatch" } });
+      }
+      unconfirmedNow = null;
+      return meView();
+    }],
     ["GET", /^\/languages$/, () => ({ items: FIXTURE_LANGUAGES })],
     ["PATCH", /^\/me\/notification-settings$/, (m, body, path) => {
       const set = fixtures()["notifications.json"].settings;
@@ -8312,7 +8437,13 @@ window.Maity = window.Maity || {};
       }
       // The fixture hub holds this session in enrolment (§2.8.5): outside /auth/* it refuses.
       if (window.MAITY_FIXTURE_ENROLMENT && !path.startsWith("/auth/")) fail(403, "forbidden", "set up the second factor", fullPath, { reason: "second_factor_enrolment_required" });
-      if (stepUpOwed(method, path, body)) fail(403, "forbidden", "this call needs your second factor first", fullPath, { reason: "step_up_required" });
+      // §2.11.4: an unconfirmed account's second-factor session reaches its step and the two ways
+      // out; a full session is refused what waits for the confirmation, before any side effect.
+      const waiting = fixtureSignedIn ? unconfirmedState() : null;
+      if (waiting && waiting.sf && !SECOND_STEP_REACHES.test(method + " " + path)) fail(403, "forbidden", "this session owes the second factor", fullPath, { reason: "second_factor_required" });
+      if (waiting && !waiting.sf && unconfirmedWaits(method, path, body)) fail(403, "forbidden", "this waits until the account's address is confirmed", fullPath, { reason: "address_unconfirmed" });
+      // A second-factor session's ways out prove themselves with the password in the body (§2.11.4).
+      if (!(waiting && waiting.sf) && stepUpOwed(method, path, body)) fail(403, "forbidden", "this call needs your second factor first", fullPath, { reason: "step_up_required" });
       // A public project read from outside (§2.3): its own routes, before any other.
       const outside = outsideRead(method, path, query, fullPath, body);
       if (outside !== undefined) return withCanConfirm(null, JSON.parse(JSON.stringify(outside)), true);

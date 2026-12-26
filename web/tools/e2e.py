@@ -3903,6 +3903,38 @@ def provider_link_round(run: Run, browser, work: Path, artifacts: Path) -> None:
         run.base = first_base
 
 
+@ROUNDS.step(2920)
+def confirm_address_link_round(run: Run, browser) -> None:
+    """The address confirmation's link opened signed out (§2.11.4, req-jtr733a4gr5p (2);
+    tsk-y6y2m7hb3sgc, part 4 PR3): /account/confirm-address#<token> goes to the login page with the
+    link's path as next and says why; the token stays in the fragment, never in a request line, not
+    even in next. Signed in, the page comes back to the link with the fragment gone. The owner's
+    address is confirmed, so the page says so and posts nothing: the round needs no unconfirmed
+    account, which only a sign-up from a provider makes."""
+    run.step("the address confirmation's link signed out: login, the token kept, back after the sign-in")
+    token = "e2e-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    try:
+        urls: list[str] = []
+        page.on("request", lambda request: urls.append(request.url))
+        page.goto(run.base + "/account/confirm-address#" + token)
+        expect(page.locator("#login-email")).to_be_visible()
+        page.wait_for_url(re.compile(r"/login\?next=%2Faccount%2Fconfirm-address#"))
+        expect(page.locator("main")).to_contain_text(
+            "Sign in to confirm your address. The link from your mail is kept and used once you are signed in."
+        )
+        run.a11y(page, "the login page for the address confirmation's link")
+        fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+        page.wait_for_url(run.base + "/account/confirm-address")
+        expect(page.locator("main")).to_contain_text("Your address is confirmed already. There is nothing more to do here.")
+        assert "#" not in page.url, page.url
+        leaked = [u for u in urls if token in u]
+        assert not leaked, leaked
+        no_problems(run, "the address confirmation's link")
+    finally:
+        context.close()
+
+
 # Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,
 # so where a line breaks does not depend on which monospace font the machine has. #mixed puts a 12 px
 # word and 16 px words on its first line: their text rects start at different tops, one line all the same

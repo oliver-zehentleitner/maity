@@ -1778,6 +1778,14 @@ a.bell:hover, .menu-button.bell:hover { border-color: var(--accent); }
 .factor-banner { margin: 0 0 12px; }
 .factor-banner .flag { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .factor-banner .flag p { flex: 1 1 20em; margin: 0; }
+/* An unconfirmed account's banner and its forms (js/unconfirmed.js, §2.11.4). */
+.unconfirmed-banner { margin: 0 0 12px; }
+.unconfirmed-panel > p { margin: 0 0 6px; }
+.unconfirmed-panel .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.unconfirmed-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; margin-top: 8px; }
+.unconfirmed-form .field-error { flex-basis: 100%; margin: 0; }
+.unconfirmed-way-out { margin-top: 16px; }
+.unconfirmed-way-out h3 { font-size: 1rem; margin: 12px 0 4px; }
 
 /* The first steps (js/first-steps.js): the welcome box and the step bar above the view, their
    pictures in both themes by the page's theme rule (web/context/brand.md). */
