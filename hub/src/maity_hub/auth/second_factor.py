@@ -93,6 +93,12 @@ ENROLMENT_CALLS = Calls(
     ("POST", "/auth/second-factor/totp"),
     ("POST", "/auth/second-factor/totp/confirm"),
 )
+# An unconfirmed account's enrolment session also reaches its address's confirmation, so that
+# neither waits on the other (§2.8.5, §2.11.4); a confirmed account's does not.
+UNCONFIRMED_ENROLMENT_CALLS = Calls(
+    ("POST", "/me/address-confirmation"),
+    ("POST", "/me/address-confirmation/confirm"),
+)
 
 
 # --- reading -------------------------------------------------------------------------
@@ -244,8 +250,20 @@ def gate(conn: Connection, hub: Settings, caller: Caller, method: str, path: str
         raise refused("second_factor_required", "this session owes the second factor")
     if current == "enrolment" and _moved_call(conn, caller, row, method, below):
         return  # a session in good standing moved into enrolment keeps "This was me" (§2.8.5)
+    if current == "enrolment" and _unconfirmed_call(conn, row, method, below):
+        return  # its address's confirmation (§2.11.4)
     if current == "enrolment" and not ENROLMENT_CALLS.admits(method, below):
         raise refused("second_factor_enrolment_required", "set up the second factor first")
+
+
+def _unconfirmed_call(conn: Connection, row: Any, method: str, path: str) -> bool:
+    """Whether the call is one of an unconfirmed account's two confirmation calls, which its
+    enrolment session reaches (§2.8.5, §2.11.4)."""
+    if not UNCONFIRMED_ENROLMENT_CALLS.admits(method, path):
+        return False
+    from maity_hub import unconfirmed  # here: `unconfirmed` imports from the auth package
+
+    return unconfirmed.is_unconfirmed(conn, row.human_id)
 
 
 def _moved_call(conn: Connection, caller: Caller, row: Any, method: str, path: str) -> bool:

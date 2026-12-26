@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import Connection, select
 
-from maity_hub import clock, events
+from maity_hub import clock, events, unconfirmed
 from maity_hub import tables as t
 from maity_hub.auth import password_limits, second_factor
 from maity_hub.auth.caller import Caller
@@ -89,6 +89,15 @@ def patch_settings(
     def run() -> tuple[dict[str, Any], int]:
         with events.transaction(engine_of(request)) as conn:
             human, session = _context(conn, caller, session_hash)
+            email = body.get("email")
+            if (
+                isinstance(email, dict)
+                and "address" in email
+                and unconfirmed.is_unconfirmed(conn, human.id)
+            ):
+                # Its address changes only through `POST /me/address-confirmation`, before any
+                # side effect (§2.11.4).
+                raise unconfirmed.refusal()
 
             def password_attempt() -> Attempt:
                 # A current password counts in the address change's own bucket (§2.1).

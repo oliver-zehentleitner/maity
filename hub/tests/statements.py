@@ -21,6 +21,7 @@ own (`pragmas=True`) takes it in."""
 
 from __future__ import annotations
 
+import re
 import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -32,6 +33,26 @@ from sqlalchemy.engine import URL
 
 # The block being counted, as the context its statements run in sees it; None outside one.
 _measured: ContextVar[object | None] = ContextVar("measured_call", default=None)
+
+_SELECT = re.compile(r"^\s*SELECT\b", re.IGNORECASE)
+_TOKEN = re.compile(r"[()]|\bFROM\s+(\w+)", re.IGNORECASE)
+
+
+def outer_table(statement: str) -> str | None:
+    """The first table of a standalone SELECT's own FROM: the first `FROM` at no depth of
+    parentheses, so a subquery in its select list (an EXISTS, a scalar subquery) is not taken
+    for it. None for any other statement, or a SELECT whose FROM is a subquery."""
+    if not _SELECT.match(statement):
+        return None
+    depth = 0
+    for token in _TOKEN.finditer(statement):
+        if token.group(0) == "(":
+            depth += 1
+        elif token.group(0) == ")":
+            depth -= 1
+        elif depth == 0:
+            return token.group(1)
+    return None
 
 
 def _database(url: URL) -> tuple[Any, ...]:

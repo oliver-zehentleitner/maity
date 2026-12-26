@@ -181,6 +181,8 @@
   "register_page.terms": "I accept the terms ({url}, version {version})",
   "register_page.terms_changed": "The terms changed while this page was open. Read them again and confirm.",
   "register_page.title": "Create your Maity account",
+  "address_confirmation.subject": "[Maity] Confirm your address",
+  "address_confirmation.mail": "A Maity account on {url} was created with this address.\n\nConfirm it in the browser where you are signed in to that account: {link}\n\nOr enter this code there: {code}\n\nThe link and the code are valid until {until}.\n\nIf you did not create a Maity account, ignore this mail.\n",
   "registration_mail.approved": "Your Maity account on {url} is approved.\n\nSign in: {login}\n",
   "registration_mail.approved_subject": "[Maity] Your Maity account is approved",
   "registration_mail.confirm": "Someone asked to create a Maity account with this address on {url}.\n\nConfirm your address and choose your name: {link}\n\nThe link is valid for 24 hours.\n\nRequested: {time}, from {browser} on {os}, address {ip}.\n\nIf you did not ask for this, ignore this mail; no account is created without the link and the password chosen with it.\n",

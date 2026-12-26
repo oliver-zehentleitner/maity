@@ -381,6 +381,7 @@
    "member": {
     "object": {
      "account_status": "string",
+     "address_confirmation": "null",
      "aliases": {
       "array": null
      },

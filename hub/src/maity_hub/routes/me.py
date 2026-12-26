@@ -26,13 +26,22 @@ from maity_hub import (
     namespace,
     stars,
     start_tabs,
+    unconfirmed,
 )
 from maity_hub import tables as t
 from maity_hub.admin import is_instance_admin
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, settings_of
-from maity_hub.errors import forbidden, humans_only, rate_limited, unauthenticated
+from maity_hub.errors import (
+    ApiError,
+    forbidden,
+    humans_only,
+    invalid,
+    not_found,
+    rate_limited,
+    unauthenticated,
+)
 from maity_hub.member_views import (
     agent_member,
     human_member,
@@ -141,6 +150,9 @@ def human_body(conn: Connection, human_id: str) -> dict[str, Any]:
             ),
             # The human's own limit, with the reason other readers may not see (§6.12).
             "limit": limit_view(human),
+            # §2.11.4: `{address, deadline}` while the account is unconfirmed, else null; the
+            # address null once another account claimed it (`address_taken`).
+            "address_confirmation": unconfirmed.view(conn, human.id),
             # Only while a moderation hold stands on the profile (§16.8).
             **(
                 {"moderation": held}
@@ -182,6 +194,63 @@ def withdraw_deletion(request: Request, caller: AnyCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
         account_deletion.withdraw(conn, caller.principal_id, "deletion_withdrawn")
     return JSONResponse({"deletion": None})
+
+
+class AddressConfirmationIn(Strict):
+    address: str | None = Field(default=None, max_length=254)
+
+
+class AddressConfirmIn(Strict):
+    token: str | None = Field(default=None, max_length=2048)
+    code: str | None = Field(default=None, max_length=16)
+
+
+def _own_session(caller: Caller, what: str) -> str:
+    """The account's own dashboard session: the confirmation works only in a browser signed in
+    to the account (§2.11.4); an agent never."""
+    if caller.kind == "agent":
+        raise humans_only(what)
+    if caller.kind != "human" or caller.human_session is None or caller.human_id is None:
+        raise unauthenticated("this endpoint needs a dashboard session")
+    return caller.human_id
+
+
+@router.post("/me/address-confirmation", status_code=202)
+def send_address_confirmation(
+    body: AddressConfirmationIn, request: Request, caller: AnyCaller
+) -> JSONResponse:
+    """A new confirmation mail, the earlier link and code void, with `address` first replacing
+    the unconfirmed address (§2.11.4). `202` whatever the address: the mail alone differs."""
+    human_id = _own_session(caller, "confirming an address is a human's own")
+    with engine_of(request).begin() as conn:
+        shown = unconfirmed.send_again(conn, settings_of(request), human_id, body.address)
+    return JSONResponse({"address_confirmation": shown}, status_code=202)
+
+
+@router.post("/me/address-confirmation/confirm")
+def confirm_address(body: AddressConfirmIn, request: Request, caller: AnyCaller) -> JSONResponse:
+    """Confirm the unconfirmed address by the mail's link (`token`) or code, from the account's
+    own session (§2.11.4). A token of another account is `not_found`, as an invalid one."""
+    human_id = _own_session(caller, "confirming an address is a human's own")
+    if (body.token is None) == (body.code is None):
+        raise invalid({"body": "token_or_code"})
+    with engine_of(request).begin() as conn:
+        result = unconfirmed.confirm(
+            conn, settings_of(request), human_id, token=body.token, code=body.code
+        )
+    # Answered after the commit: a wrong code is counted although the call is refused.
+    if result == "confirmed_already":
+        raise ApiError(409, "conflict", "the address is confirmed", {"reason": "address_confirmed"})
+    if result == "not_found":
+        raise not_found()
+    if result == "wrong_code":
+        raise invalid({"code": "mismatch"})
+    if result == "taken":
+        raise ApiError(
+            409, "conflict", "another account has this address", {"reason": "address_taken"}
+        )
+    with engine_of(request).begin() as conn:
+        return JSONResponse(human_body(conn, human_id))
 
 
 def limit_view(human: Any) -> dict[str, Any] | None:

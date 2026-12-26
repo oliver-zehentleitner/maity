@@ -1,4 +1,12 @@
 {
+  "address_confirmation.mail": {
+    "en": "40697f043ff178bb",
+    "text": "efa901168bb63ac0"
+  },
+  "address_confirmation.subject": {
+    "en": "014f0bfcc0649e56",
+    "text": "74331f302049625f"
+  },
   "explore.heading": {
     "en": "1a72c10edf3e3765",
     "text": "4bc745b89a35568d"

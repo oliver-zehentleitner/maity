@@ -424,6 +424,7 @@ def verify(
             )
     except IntegrityError:  # the unique constraint caught what the lock did not
         return False
+    _void_unconfirmed(conn, claimed, owner)
     if previous is not None and previous != row.pending_address:
         _epoch_moved(conn, owner)
         from maity_hub import account_deletion
@@ -461,7 +462,16 @@ def claim_verified(
             )
     except IntegrityError:  # the unique constraint caught what the lock did not
         return False
+    _void_unconfirmed(conn, normalized, human_id)
     return True
+
+
+def _void_unconfirmed(conn: Connection, normalized: str, claimer: str) -> None:
+    """The address is verified on `claimer` now: an unconfirmed account holding it loses it, in
+    this claim's transaction and under its per-address lock (§2.11.4, "What voids it")."""
+    from maity_hub import unconfirmed
+
+    unconfirmed.void_claimed(conn, normalized, claimer)
 
 
 def has_verified_address(conn: Connection, normalized: str) -> bool:
