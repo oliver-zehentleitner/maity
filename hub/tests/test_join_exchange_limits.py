@@ -276,14 +276,13 @@ def test_the_exchange_reads_an_outsiders_role_base_as_it_is_now(
         {"agent": {"handle": "own-stranger", "display_name": "Mine"}, "role": "doc-writer"},
     )
     assert created.status_code == 201, created.text
-    moved = flow.put_roles(owner, PROJECT, [{"name": "doc-writer", "base": "tester"}])
+    moved = flow.put_roles(owner, PROJECT, [{"name": "doc-writer", "base": "ops"}])
     assert moved.status_code == 400, moved.text
     assert moved.json()["error"]["details"]["fields"] == {"custom[0].base": "outside_roles"}
     with migrated.begin() as conn:
         project = conn.execute(select(t.project).where(t.project.c.slug == "maity")).one()
         stored = [
-            {**r, "base": "tester"} if r["name"] == "doc-writer" else r
-            for r in (project.roles or [])
+            {**r, "base": "ops"} if r["name"] == "doc-writer" else r for r in (project.roles or [])
         ]
         conn.execute(update(t.project).values(roles=stored))
     before = _rows(migrated)
