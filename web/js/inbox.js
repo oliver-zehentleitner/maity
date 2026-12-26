@@ -582,8 +582,9 @@ window.Maity = window.Maity || {};
         h("label", { for: textId }, replies.length ? M.t("inbox.note_label") : M.t("inbox.free_text_label", { keys: M.dom.SEND_KEYS })),
         text,
         // @ offers this project's members; the hub links them, it pings nobody (§8.6).
-        // Not for a personal request: its project may be one the human is not in.
-        req.personal ? null : M.mentionPicker(text, () => M.api.getAll("/projects/" + M.api.projectPath(req.slug) + "/members").then((r) => r.items), ctx.me.id)),
+        // Not for a personal request: its project may be one the human is not in. The list this
+        // drawing read already (M.membersOnce), not a read at each opening.
+        req.personal ? null : M.mentionPicker(text, () => M.membersOnce(ctx, req.slug).then((r) => r.items), ctx.me.id)),
       // Right-aligned, the secondary ones first: Later, Talk, then the replies.
       h("div", { class: "replies" },
         h("button", {
@@ -662,7 +663,8 @@ window.Maity = window.Maity || {};
 
   async function load(ctx) {
     if (outside(ctx)) {
-      const mine = await M.api.getAll("/requests?status=all");
+      // Only this project's personal requests (§7): the hub leaves the rest of the inbox out.
+      const mine = await M.api.getAll("/requests?status=all&personal=true&project=" + encodeURIComponent(ctx.slug));
       const here = mine.items.filter(outsideAsk(ctx));
       here.forEach((r) => { r.slug = ctx.slug; });
       await Promise.all(here.filter((r) => r.status === "open").map(readInFull));
@@ -676,10 +678,13 @@ window.Maity = window.Maity || {};
       // personalError), never an empty list short of the tab.
       // The open personal requests about no project (a request to chat with one's agents, §9.6)
       // are answered on All projects only: counted from the same answer, for the line that says so.
+      // Only the open personal requests are asked for (§7, `personal=true`): the other projects'
+      // lists are not read for this one (tsk-zvhhdv1z8w3k). Not `project=` too: the ones about
+      // no project are counted from this answer.
       let personalError = null;
       let elsewhere = 0;
       const [requests, personal] = await Promise.all([M.api.getAll(ctx.base + "/requests?status=open"),
-        M.api.getAll("/requests").then((r) => {
+        M.api.getAll("/requests?status=open&personal=true").then((r) => {
           elsewhere = r.items.filter((x) => x.personal && x.status === "open" && !x.project).length;
           return r.items.filter((x) => x.personal && x.status === "open" && x.project && x.project.full_name === ctx.slug);
         }, (err) => { personalError = err; return []; })]);
