@@ -73,6 +73,10 @@ window.Maity = window.Maity || {};
     "POST /me/notification-settings/email/address-change/reject",
     "POST /me/forge/github/link",
     "PUT /me/forge/github/token",
+    "POST /me/forge/credentials",
+    "PATCH /me/forge/credentials/{credential_id}",
+    "PUT /me/forge/credentials/{credential_id}/token",
+    "DELETE /me/forge/credentials/{credential_id}",
     "POST /runners/enrollments",
     "DELETE /orgs/{org}",
     "PATCH /projects/{owner}/{slug}",
@@ -96,13 +100,15 @@ window.Maity = window.Maity || {};
   ];
   // Where the hub asks only in some cases: a change of restricted_access, of the address, a mail
   // path (sign_in_link, password_reset) that is off turned back on, a go (the hub on a project
-  // transfer's go only), never on a reject.
+  // transfer's go only), never on a reject, a forge write credential's repositories (§11.8; the
+  // hub asks only when they change, the fixture whenever they are sent).
   const mailPathOn = (e) => ["sign_in_link", "password_reset"].some((k) => e[k] === true
     && fixtures()["notifications.json"].settings.email[k] === false);
   const STEP_UP_WHEN = {
     "PATCH /projects/{owner}/{slug}": (b) => !!(b.settings && "restricted_access" in b.settings),
     "PATCH /me/notification-settings": (b) => !!(b.email && ("address" in b.email || mailPathOn(b.email))),
     "POST /me/notification-settings/email/address-change/reject": () => false,
+    "PATCH /me/forge/credentials/{credential_id}": (b) => "repositories" in b,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",
   };

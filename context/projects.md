@@ -991,6 +991,47 @@ checklist they reach every reviewer through the rules they already read.
 - The hub enforcing either rule: it sees neither the subagent nor the
   checklist being worked through.
 
+## The hub ships built-in quality items per role, on by default, switched off per project by key
+
+**Id:** 108d692c-ab47-4441-a7be-ff1da0b76651
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer in chat, 2026-11-02 (seq 40902, 41024), and request req-cm0z18dm9thk; the proposal on card tsk-73bn1h4s6fc9 (note nte-p1869rrzdvv7) and the owner's answer to req-j38dxmvra0ek, 2026-12-26 (option 1, both points as recommended); contract `docs/api.md` §6.1 "Role rules", §6.9 "The built-in quality items"
+**See:** projects.md#a-project-adds-rule-lines-per-role-a-subagent-per-card-and-a-checklist-for-reviewers-and-testers — 3f91d19a-b103-49e7-a908-09274d4c5fd2 — as of 2026-12-26
+**Revisit when:** a project asks to switch off items it has not seen yet, or a role beyond coder, reviewer and tester needs quality items
+
+The hub writes seven quality items into the rules of coders, reviewers
+and testers (no duplication, only what the card asks, a test for every
+fix, the module's own style, no load that grows with history, a
+`context/` entry per decision, texts in the catalog), each under the
+role's opening and each with a stable key. A role reads every item for
+it unless the project names the key in `role_rules.<role>.builtin_off`;
+a project without `role_rules` reads them all. Coders get a `checklist`
+of their own too. Only a human with `project:admin` changes either. An
+item the hub adds later is on in every project, also one that switched
+every earlier item off, until the project switches it off. The items are
+the hub's generated text, so shipping or rewording one bumps every
+project's `rules_version` once through the digest.
+
+**Reason:** the maintainer holds such rules to be close to mandatory and
+part of the harness, yet adjustable per project. On by default makes
+them reach every agent without a project having to know they exist; a
+key per item lets a project drop one it does not follow without losing
+the rest.
+
+**Rejected alternatives:**
+- Off by default, as the project's own role rules are: the items would
+  reach only the projects that look for them, against the maintainer's
+  wish that they belong to the harness.
+- `builtin_off: "all"`, a switch that also covers items added later: a
+  project would never read a new item, and the bump through the digest
+  already shows it once, after which the project may switch it off; the
+  owner chose the list alone.
+- Admin agents changing the items, as the card first proposed: an agent
+  would write the rules it works under, the reason the entry above keeps
+  `role_rules` to humans; the owner kept it so.
+
 ## The Why view shows the whole Keep the Why family as one state, behind a project setting that is on by default
 
 **Id:** 0bf261f7-a7b7-460d-b0d2-06bff858051c

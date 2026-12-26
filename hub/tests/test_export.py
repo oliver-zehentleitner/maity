@@ -78,6 +78,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "sessions",
         "second_factor",
         "forge_links",
+        "forge_credentials",  # §11.8: every field but the token
         "organisations",
         "abuse_reports",
         "campaign_origin",
