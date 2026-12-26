@@ -3953,6 +3953,8 @@ window.Maity = window.Maity || {};
         fail(401, "unauthenticated", "the address or password is wrong", path);
       }
       fixtureSignedIn = true;
+      // §2.8.5: a session that must set the factor up first is told so, and no next.
+      if (window.MAITY_FIXTURE_ENROLMENT) return { second_factor: "enrolment_required" };
       return { member: me().member, next: body.next || "/" };
     }],
     // §2.7.1: always 202 for a well-formed request; what follows is in the mail.

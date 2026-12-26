@@ -16265,6 +16265,61 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           "enrolment, unconfirmed: the code confirms during the enrolment " + JSON.stringify(ucLast()));
         await go("#/all"); await ucSettle();
         expect(main.querySelector(".security-enrol"), "enrolment, unconfirmed: every other page is still the setup");
+        // The link signed out, then a password sign-in that must enrol (§2.8.5): the hub answers no next, so the page goes on
+        // to the link with the token it holds (never in next or a query), confirms, then leads to the setup.
+        await ucFresh();
+        await win.Maity.api.post("/auth/logout");
+        ucPosts.length = 0;
+        await go("#/all"); await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+        expect(byId("login-email") && win.location.hash === "#/login?next=" + encodeURIComponent("/account/confirm-address"),
+          "enrolment, password sign-in: the link signed out goes to the login page " + win.location.hash);
+        const ucLogins = [];
+        const ucPostLogin = win.Maity.api.post;
+        win.Maity.api.post = (p, b) => { const r = ucPostLogin(p, b); if (p === "/auth/login") r.then((a) => ucLogins.push([JSON.stringify(b), JSON.stringify(a)]), () => {}); return r; };
+        byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
+        main.querySelector("form").dispatch("submit"); await ucSettle(14);
+        win.Maity.api.post = ucPostLogin;
+        expect(ucLogins.length === 1 && JSON.parse(ucLogins[0][1]).second_factor === "enrolment_required" && !("next" in JSON.parse(ucLogins[0][1]))
+          && !ucLogins[0][0].includes("confirm-ok") && win.location.hash === "#/account/confirm-address"
+          && !main.querySelector(".security-enrol") && main.querySelector("section.confirm-address") && text(main).includes("Your address is confirmed.")
+          && JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+          && btn(main, "Set up two-factor sign-in") && !(ucKey in ss),
+          "enrolment, password sign-in: answered enrolment_required, on to the link, which confirms with the held token "
+          + JSON.stringify([ucLogins, win.location.hash, ucPosts]));
+        btn(main, "Set up two-factor sign-in").click(); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/all", "enrolment, password sign-in: then on to the setup " + win.location.hash);
+        // A password sign-in from a login page without the link's next stays on the setup.
+        await win.Maity.api.post("/auth/logout");
+        await go("#/login"); await ucSettle();
+        byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
+        main.querySelector("form").dispatch("submit"); await ucSettle(14);
+        expect(main.querySelector(".security-enrol") && !main.querySelector("section.confirm-address") && ucPosts.length === 1,
+          "enrolment, password sign-in: without the link the setup, as before " + win.location.hash);
+        // A provider's sign-in that must enrol lands at `/` (hub routes/oauth.py), the token stored for it: the link's page
+        // first, which takes it once; then the setup, and `/` again is the setup with nothing left.
+        await ucFresh();
+        ucPosts.length = 0;
+        win.Maity.unconfirmed.forget();
+        ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() });
+        await go("#/"); await ucSettle();
+        expect(win.location.hash === "#/account/confirm-address" && !main.querySelector(".security-enrol") && text(main).includes("Your address is confirmed.")
+          && JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+          && !(ucKey in ss) && btn(main, "Set up two-factor sign-in"),
+          "enrolment, provider sign-in: at `/` the stored token leads to the link's page, which confirms and removes it "
+          + JSON.stringify([win.location.hash, ucPosts, ss]));
+        btn(main, "Set up two-factor sign-in").click(); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/all", "enrolment, provider sign-in: then on to the setup " + win.location.hash);
+        await go("#/"); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/" && ucPosts.length === 1,
+          "enrolment, provider sign-in: `/` again is the setup, the token used once " + JSON.stringify(ucPosts));
+        // A stored value older than 15 minutes, or not ours: the setup, and the value removed.
+        for (const ucVoid of [JSON.stringify({ token: "confirm-ok", at: Date.now() - 15 * 60 * 1000 - 1000 }), "{not json"]) {
+          ss[ucKey] = ucVoid;
+          await go("#/all"); await ucSettle();
+          expect(main.querySelector(".security-enrol") && win.location.hash === "#/all" && !(ucKey in ss) && ucPosts.length === 1,
+            "enrolment, provider sign-in: a void stored value is removed, the setup drawn " + JSON.stringify([ucVoid, ss]));
+          await go("#/"); await ucSettle();
+        }
         win.MAITY_FIXTURE_ENROLMENT = false;
         win.Maity.api.post = ucPostOuter; delete win.location.assign;
         win.sessionStorage = ssBefore;

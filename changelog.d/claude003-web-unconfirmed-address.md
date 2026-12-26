@@ -10,8 +10,8 @@
   Opened signed out it goes to the login page, keeps the link and confirms once signed in
   (req-jtr733a4gr5p), a sign-in with GitHub or GitLab included, for which the tab keeps the
   token in `sessionStorage` for at most 15 minutes; the token is never sent in a request line.
-  It also works while a project owner must still set up the second factor, and then leads to
-  the setup. A wrong code, a link that no longer works, a deadline passed, an address another
+  It also works while a project owner must still set up the second factor, a sign-in from the
+  link that must set it up first included, and then leads to the setup. A wrong code, a link that no longer works, a deadline passed, an address another
   account took and the day's limit of three mails are said in words.
 - web: the second step of a sign-in by mail of such an account offers another address and the
   account's deletion, each with the password; an account waiting for approval can confirm,

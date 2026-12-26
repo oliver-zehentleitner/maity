@@ -1018,10 +1018,15 @@ included. A sign-in at GitHub or GitLab leaves the document and with it what the
 it starts from that login page, the token is written to the tab's `sessionStorage` under one key
 (`maity.confirm-address`, with the time), read and removed in one step when the link's page loads
 after the callback, which returns to `next`, and ignored after 15 minutes; it is removed at the
-sign-out, at a password sign-in (which keeps the token in the page) and at the confirm. In an
-enrolment session (§2.8.5) the link's page is drawn instead of the setup, since the confirm works
-there: it posts the token, or takes the code, and then leads to the setup; every other page stays
-the setup. It knows no address or deadline there, since `GET /me` is out of reach. The same block
+sign-out, at a password sign-in (which keeps the token in the page) and at the confirm; a void
+one (older than 15 minutes, or not ours) is also removed at every start of the dashboard, so a
+tab left open does not keep it until it closes. In an enrolment session (§2.8.5) the link's page
+is drawn instead of the setup, since the confirm works there: it posts the token, or takes the
+code, and then leads to the setup; every other page stays the setup. A sign-in that must enrol does not come back to `next`: the password's answer
+`{"second_factor": "enrolment_required"}` has none, so the login page the link led to goes on to
+the link itself while it holds the token; a provider's lands at `/` (hub `routes/oauth.py`), so
+there, while a fresh stored token waits, the router draws the link's page first, which takes it
+once. In an enrolment session that page knows no address or deadline, since `GET /me` is out of reach. The same block
 stands on the pending page (§2.7.5), and a second-factor session by mail offers another address
 and the deletion, each with the password.
 
@@ -1052,3 +1057,8 @@ owner, except those for the storage, which are the lead's.
   types what the link was to spare them, which the review of #2879 rated a P2.
 - Holding the link until the enrolment is done: §2.8.5 lets the confirm work from an enrolment
   session so that neither waits on the other.
+- A `next` in the enrolment answers of the password and of the provider's callback: it needs a
+  change of the hub; the page already knows where it was going (the login page's `next`, the
+  stored token), and the review of #2879 (round 3) rated the setup in place of the link a P2.
+- The router taking the stored token at `/` and handing it on: the link's page is the one place
+  that takes it, so it stays read and removed once, at one place; the router only reads it.

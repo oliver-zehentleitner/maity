@@ -742,6 +742,9 @@ window.Maity = window.Maity || {};
           // The address confirmation's link keeps its token in the page for this sign-in: none
           // stored for a provider's stays behind (js/unconfirmed.js).
           if (M.unconfirmed) M.unconfirmed.unstore();
+          // A sign-in that must set the factor up first answers no next (§2.8.5): from the link's
+          // login page, on to the link, whose page confirms before the setup.
+          if (answer && answer.second_factor === "enrolment_required" && M.unconfirmed && M.unconfirmed.carryToEnrolment(next)) { render(); return; }
           goNext(answer && answer.next);
         } catch (err) {
           password.value = "";
@@ -2695,6 +2698,9 @@ window.Maity = window.Maity || {};
         if (M.maintenance.running()) M.maintenance.fullPage(main, document.getElementById("header"), { me: null, brand: brandTitle(true), tools: [themeMenu(), maintenanceSignOut()] });
         // The address confirmation's link works there too (§2.8.5, §2.11.4): its page, then the setup.
         else if (where.scope === "confirm-address" && M.unconfirmed) renderEnrolmentConfirm(main);
+        // A provider's sign-in that must set the factor up lands at `/` (§2.8.5), the link's token
+        // stored for it: the link's page first, which takes it once; every other page the setup.
+        else if (M.unconfirmed && M.unconfirmed.waiting()) { M.route.go(M.unconfirmed.LINK, { replace: true, quiet: true }); renderEnrolmentConfirm(main); }
         else renderEnrolment(main);
         return;
       }

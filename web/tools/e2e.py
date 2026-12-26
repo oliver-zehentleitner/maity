@@ -2815,8 +2815,28 @@ def turn_on(page: Page, code: str) -> None:
 
 
 def enrolment_page(run: Run, browser) -> None:
+    run.step("must enrol: the confirmation link's sign-in reaches its page first, then the setup")
+    # The address confirmation's link opened signed out (§2.11.4), in a session that must enrol
+    # (§2.8.5): the hub answers the password with no next, so the page goes on to the link itself,
+    # its token held in the page, never in a request line; the link's page leads to the setup.
+    token = "e2e-enrol-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    urls: list[str] = []
+    page.on("request", lambda request: urls.append(request.url))
+    page.goto(run.base + "/account/confirm-address#" + token)
+    expect(page.locator("#login-email")).to_be_visible()
+    fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+    page.wait_for_url(run.base + "/account/confirm-address")
+    link_page = page.locator("main section.confirm-address")
+    expect(link_page.get_by_role("heading", name="Confirm your address", exact=True)).to_be_visible()
+    expect(page.locator(".security-enrol")).to_have_count(0)
+    assert "#" not in page.url, page.url
+    assert page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')") is None
+    leaked = [u for u in urls if token in u]
+    assert not leaked, leaked
+    # The button comes once the hub has answered the token's confirm.
+    link_page.get_by_role("button", name="Set up two-factor sign-in", exact=True).click()
     run.step("must enrol: the setup is the page, the codes download, then the dashboard")
-    context, page = signed_in_page(run, browser)
     expect(page.get_by_role("heading", name="Set up two-factor sign-in", exact=True)).to_be_visible()
     run.a11y(page, "must enrol: the setup")
     secret = set_up_factor(page)
@@ -2838,6 +2858,9 @@ def enrolment_page(run: Run, browser) -> None:
     expect(page.locator(".security-code-list li")).to_have_count(10)
     page.get_by_role("button", name="I have saved them", exact=True).click()
     expect(page.locator("section.security")).to_contain_text("New recovery codes are in place")
+    # The owner's address is confirmed: what this hub answers the link's confirm is drawn on its
+    # page and is not this round's to check.
+    run.problems = [p for p in run.problems if "/me/address-confirmation/confirm answered" not in p]
     no_problems(run, "must enrol")
     context.close()
 

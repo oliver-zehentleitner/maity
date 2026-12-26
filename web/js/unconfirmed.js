@@ -28,7 +28,9 @@ window.Maity = window.Maity || {};
   // alone the token waits in this tab's sessionStorage, under one key with the time it was put
   // there, written only when that sign-in starts from the login page the link led to, read and
   // removed in one step at the link, void after 15 minutes, and removed at a password sign-in,
-  // at the sign-out and at the confirm. Never in a query, `next` or a log (the lead's ruling, hub
+  // at the sign-out and at the confirm (a void one at every start, too). An enrolment session
+  // after that sign-in lands at `/`, where the router sees it waiting (waiting()) and draws the
+  // link's page, which takes it. Never in a query, `next` or a log (the lead's ruling, hub
   // message seq 330888; web/context/account.md, 5b9e1d47-2c8a-4f63-a0d1-7e4c93b2f6a8).
   const STORED = "maity.confirm-address";
   const STORED_FOR = 15 * 60 * 1000;
@@ -40,18 +42,37 @@ window.Maity = window.Maity || {};
     if (next !== LINK || !held) return;
     try { window.sessionStorage.setItem(STORED, JSON.stringify({ token: held, at: Date.now() })); } catch (err) { /* the code from the mail then */ }
   }
-  // The stored token, read and removed in one step; null when none, not ours or older than 15 minutes.
-  function takeStored() {
+  // The stored value as it stands: undefined when none (or no storage), null when not ours or
+  // older than 15 minutes, else its token.
+  function readStored() {
     let raw = null;
-    try { raw = window.sessionStorage.getItem(STORED); } catch (err) { return null; }
-    if (raw === null) return null;
-    unstore();
+    try { raw = window.sessionStorage.getItem(STORED); } catch (err) { return undefined; }
+    if (raw === null) return undefined;
     try {
       const v = JSON.parse(raw);
       const age = v && typeof v.at === "number" ? Date.now() - v.at : -1;
       return v && typeof v.token === "string" && v.token && age >= 0 && age < STORED_FOR ? v.token : null;
     } catch (err) { return null; }
   }
+  // The stored token, read and removed in one step; null when none, not ours or older than 15 minutes.
+  function takeStored() {
+    const token = readStored();
+    if (token === undefined) return null;
+    unstore();
+    return token;
+  }
+  // A void value (not ours, or older than 15 minutes) removed, a fresh one left for the link: at
+  // every start of the dashboard, so a tab left open does not keep one until it closes.
+  function sweep() {
+    if (readStored() === null) unstore();
+  }
+  // A fresh stored token waits for the link's page, which takes it (an enrolment session after a
+  // provider's sign-in lands at `/`, §2.8.5): read, not removed; a void one is removed.
+  function waiting() {
+    sweep();
+    return typeof readStored() === "string";
+  }
+  sweep();
   // A sign-out: neither the held token nor the stored one stays for the next person in this tab.
   function forget() { held = null; unstore(); }
 
@@ -99,6 +120,14 @@ window.Maity = window.Maity || {};
     if (next !== LINK) return false;
     M.route.go(LINK, { replace: true, quiet: true });
     return true;
+  }
+
+  // A password sign-in from the link's login page that must set the factor up first (§2.8.5):
+  // the hub answers no next, so the page goes on to the link itself while it holds the token
+  // (in the page, never in a query or next); the link's page confirms, then leads to the setup.
+  // True when it went (quiet, then the caller draws).
+  function carryToEnrolment(next) {
+    return !!held && carry(next);
   }
 
   // The hub's refusals of the confirm, of sending again and of the deletion, each a sentence of
@@ -418,5 +447,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.unconfirmed = { LINK, isLink, takeToken, toSignIn, atLogin, carry, keepForProvider, unstore, forget, said, banner, confirmView, enrolmentView, wayOut, deletedPage, pendingPart, deleteNow };
+  M.unconfirmed = { LINK, isLink, takeToken, toSignIn, atLogin, carry, carryToEnrolment, keepForProvider, unstore, waiting, forget, said, banner, confirmView, enrolmentView, wayOut, deletedPage, pendingPart, deleteNow };
 })(window.Maity);
