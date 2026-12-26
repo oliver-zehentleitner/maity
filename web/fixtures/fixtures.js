@@ -6640,6 +6640,7 @@ window.MAITY_FIXTURES = {
   "me.json": {
     "deletion": null,
     "member": {
+      "address_confirmation": null,
       "aliases": [],
       "display_name": "Maintainer",
       "experiment_notice_understood_at": null,
