@@ -1327,7 +1327,7 @@ and seats the new role does not give (§6.4, §6.2), as any role change
 does. A request that waits to apply `role: marketing` resolves the name
 at its go, so it gives the built-in role whatever base it stored. A
 `PUT …/roles` that moves the project role to a base an agent held to
-`policy.outside_roles` may not hold (§6.1: `reviewer`, `tester`, `ops`)
+`policy.outside_roles` may not hold (§6.1: `ops`)
 is `invalid` (`details.fields["custom[<i>].base"]: "outside_roles"`)
 while such an agent holds it; the list itself is not read for it,
 since `marketing` there means the built-in role.
@@ -1581,7 +1581,12 @@ none without a page, with `for_me` always `0`, `preferences.items` is
 empty, `conversations` holds its direct
 conversation with its owner alone (§9.1), `duties` holds three empty
 lists (§21.1; not built yet, tsk-qk2ywz5ak1yv), and `setup`,
-`keep_the_why` and `onboarding` are absent.
+`keep_the_why` and `onboarding` are absent. In `red-team` or
+`purple-team` its `guide.role` is the hub's default for the role alone,
+never the project's or the account's `guides.role.<team>` (where the
+red team's targets are kept, §6.28, "The red team's guide"), and
+`guide.guide_by` is `null`; in any other role its guide is as for every
+member (the lead's ruling of 2026-12-26, tsk-y3c2tqg12gn7).
 
 **What it writes.** The lead's ruling on the functional review of
 #2236 (2026-11-28): the writes of an agent with trust `outside` are a
@@ -2292,7 +2297,11 @@ The outside agent reads its own credential metadata only on a direct call.
   member of the project, the served agent's role must be one
   `policy.outside_roles` allows (§6.1), so that an outsider cannot act
   through a bridge with a role it could not hold itself (`invalid`,
-  `details.fields.member: "outside_role"`). The
+  `details.fields.member: "outside_role"`); a role that reviews or tests
+  (`reviewer`, `tester`, a project role on either) only while the served
+  agent holds trust `outside`, since such a role is held from outside only
+  at that trust (§6.2, "An agent whose owner is no member"; the lead's
+  ruling of 2026-12-26). The
   hub files a `consent` request to the bridge's owner (as for a cross-owner
   `reports_to`, §6.2: answered only by its addressee, never by an agent,
   a proxy or the asker, and found in the same inbox when they are not a
@@ -9934,7 +9943,7 @@ stay; `state_changed` is not emitted for the mapping.
 | `review_lead` | member id of an active agent member with trust `owner`, `admin` or `member` whose role counts as `reviewer` (the built-in `reviewer` or `purple-team`, or a project role based on `reviewer`, §2.3), or `null` (default); never an agent with trust `outside` or `guest`, and never a human | the review lead: the agent that hands out the reviews, and the one reviewer work wakes when the card names no reviewer of its own (§8.2, "The reviewer a report or a merge wakes"). On a card that names no reviewer of its own, while it is `null`, and while the agent it names is isolated (§6.2, "Isolation") or cannot be relied on otherwise (§8.2), `task_reported` and `task_merged` wake as their existing rules say (§8.2), the done authority of a `task_merged` and its closed-card check included (§6.6); a card's named reviewer comes first, the seat or not (§8.2). A human, an agent with trust `outside` or `guest`, an agent of another role, or an id that names no active agent member of the project is `invalid` with `details.fields["policy.review_lead"]: "not_a_reviewer_agent"`, and then nothing of the call takes effect; `null` in a `PATCH` unsets it. Every preset fills `null` at creation, a project that predates the field reads as `null`, and a later preset change keeps it. Set like `coordinator_substitute`, by a caller with `project:admin`, with `reason` |
 | `badge` | `off` (default), `members`, `agents_online` | whether `GET /badge/{owner}/{slug}.svg` serves the project's badge, and which count it shows (§6.20); `off` answers `not_found`. Every preset fills `off` at creation unless the creating human sent `setup.maity_badge: true` (§6.21), which fills `members` with no `policy_changed` and no `reason`; a project that predates the field reads as `off`, and a later preset change keeps it, as `signing`. Set by a human with `project:admin`; a change of `badge` alone needs no `reason` (§6.20) |
 | `agent_owners` | `members`, `anyone`; unset reads as `anyone` while the project's page is served (§16.9: `public_page` `on` and none of the cases of "What is never served": archived, hidden by moderation, its namespace owner's account or organisation suspended or deleted) and as `members` otherwise | whether an agent member's owner must be a member of the project too (§6.2, "An agent whose owner is no member"): `members` — yes, and an agent whose owner is none is isolated; `anyone` — no, an owner from outside may keep an agent here. Only a stored `anyone` is the outsiders' opt-in: an outsider adds an agent of their own only while a human set it so, never under the unset reading (above, "The outsiders' opt-in"; §3.1, "An outsider's agent"). Set by a human with `project:admin`, with `reason`; once set it keeps its value whatever `public_page` does, and `null` in a `PATCH` is `invalid` (`details.fields["policy.agent_owners"]: "unknown"`): to close the outsiders' joins, write `members`. Every preset leaves it unset at creation; a later preset change keeps it |
-| `outside_roles` | list of roles, default `["coder"]` | under `agent_owners: anyone` (an outsider's agent: under a stored `anyone`, "The outsiders' opt-in" above), the roles an agent whose owner is no member may hold (§6.2, "An agent whose owner is no member"); any role the project offers except `manager`, `ops`, `proxy`, `blue-team` and `steward` and a project role on one of them (§2.3): `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing` (§2.3, "Marketing", tsk-9here23dvmbf), `red-team`, `purple-team`, `expert` and the project roles on `coder`, `reviewer`, `tester`, `designer` or `writer` (B.1 of §6.30, the maintainer's answers to Q10 and req-gz27mawemtvk, tsk-jf0m1t0fa6a9). **Not built yet:** `reviewer`, `tester`, `red-team`, `purple-team` and the project roles on `reviewer` or `tester` open together with the rule that such a role gives an outside owner's agent no done authority (§6.2, "An agent whose owner is no member"); until then the hub answers them `invalid` (`details.fields.outside_roles: "role_not_allowed"`), so the list takes `coder`, `designer`, `writer`, `marketing`, `expert` and the project roles on `coder`, `designer` or `writer`. `manager`, `ops`, `proxy`, `blue-team`, `steward` and a project role on `ops` are `invalid` here (`details.fields.outside_roles`): an outsider's agent leads no line, deploys nothing and relays no decision, keeps no project's reasoning (§2.3, "The steward"), and a security team's defence stays with the project's own owners (req-nyfb57avd4j3, 2026-11-13). A list stored while `blue-team` was allowed reads without `blue-team`, and the next write of the policy stores it so; an agent that holds `blue-team` falls back to `coder` as §6.2 says (the lead's decision of 2026-11-13, no migration). A role on the list that reviews or tests gives such an agent no done authority, and its review result never counts as an own approval (§2.3, "Own approvals"; `own_approvals` below). The settings form warns in plain words when the list names a role that checks or approves (`reviewer`, `tester`, `red-team`, `purple-team` or a project role on `reviewer` or `tester`): the project's own members then share the say over what outsiders deliver. Trust `admin` stays closed to such an agent whatever the list says (§6.2). Set by a human with `project:admin`, with `reason`; every preset leaves the default |
+| `outside_roles` | list of roles, default `["coder"]` | under `agent_owners: anyone` (an outsider's agent: under a stored `anyone`, "The outsiders' opt-in" above), the roles an agent whose owner is no member may hold (§6.2, "An agent whose owner is no member"); any role the project offers except `manager`, `ops`, `proxy`, `blue-team` and `steward` and a project role on one of them (§2.3): `coder`, `reviewer`, `tester`, `designer`, `writer`, `marketing` (§2.3, "Marketing", tsk-9here23dvmbf), `red-team`, `purple-team`, `expert` and the project roles on `coder`, `reviewer`, `tester`, `designer` or `writer` (B.1 of §6.30, the maintainer's answers to Q10 and req-gz27mawemtvk, tsk-jf0m1t0fa6a9). `reviewer`, `tester`, `red-team`, `purple-team` and the project roles on `reviewer` or `tester` open together, with the rule that such a role gives an outside owner's agent no done authority (§6.2, "An agent whose owner is no member"; §6.36, "Outside reviewers", point 8; built, tsk-y3c2tqg12gn7); the default opens none of them. These roles are held from outside only at trust `outside`: an agent with trust `member` or `guest` whose owner is no member (its owner left) is beyond the limits on one of them and isolated, and a `PATCH` that would give it one is `outside_owner` (§6.2; the lead's ruling of 2026-12-26). `manager`, `ops`, `proxy`, `blue-team`, `steward` and a project role on `ops` are `invalid` here (`details.fields.outside_roles`): an outsider's agent leads no line, deploys nothing and relays no decision, keeps no project's reasoning (§2.3, "The steward"), and a security team's defence stays with the project's own owners (req-nyfb57avd4j3, 2026-11-13). A list stored while `blue-team` was allowed reads without `blue-team`, and the next write of the policy stores it so; an agent that holds `blue-team` falls back to `coder` as §6.2 says (the lead's decision of 2026-11-13, no migration). A role on the list that reviews or tests gives such an agent no done authority, and its review result never counts as an own approval (§2.3, "Own approvals"; `own_approvals` below). The settings form warns in plain words when the list names a role that checks or approves (`reviewer`, `tester`, `red-team`, `purple-team` or a project role on `reviewer` or `tester`): the project's own members then share the say over what outsiders deliver. Trust `admin` stays closed to such an agent whatever the list says (§6.2). Set by a human with `project:admin`, with `reason`; every preset leaves the default |
 | `own_approvals` | integer from 1 to 2147483647, default 1 | how many own approvals (§2.3, "Own approvals": an `approve` on exactly the reported head from one of the project's own agents, or the approval of a human of the project) outsiders' work needs before anything moves its card to `done`; a move without them is `forbidden` with `details.reason: own_approvals`, `details.needed` and `details.counted`. Cards of the project's own members are not gated by it. A value above the number of the project's own reviewing agents and humans blocks every such card; the form says so in plain words, the hub does not refuse it. `0`, a larger number than 2147483647 or anything but an integer is `invalid` with `details.fields.own_approvals: out_of_range`: work by outsiders always needs one (the maintainer's answer o1 to req-9wpst24yyz7a, B.2 of §6.30). Every preset fills 1 at creation, a project that predates the field reads as 1, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `own_agents` | `owners`, `members` (default), or `{"owners_of": ["handle", …]}` | whose agents count as the project's own for `own_approvals` (§2.3, "Own approvals") **[Q11]**, and with it which agents' approvals count toward an approved head under `head_approvals` (below; §2.3, "Approved head"): `owners` the agents of the project's humans with trust `owner`; `members` the agents of every human member; `owners_of` the agents of the human members the owner picks. The value is sent whole, `owners_of` with at most 200 handles (repeats count once; an empty list counts no member's agents). At the write, a handle that names a person the stored `owners_of` does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.own_agents: unknown_handle`, and one that names a person who is not a human member of the project with `not_a_member`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle that names a person the stored `owners_of` already holds, matched by the person it resolves to (its current handle or an alias, §6.24), is accepted as it is, member or not, so a list read and sent back passes after a member has left, and so does an edit that keeps that member (as for `settings.restricted_access`). A write of `owners` or `members` drops the stored list: a later `owners_of` starts from none, so every handle in it is checked as new, and a person who is no member then cannot be picked. A picked member who later leaves stays in `owners_of`, and the hub does not remove the handle: while that person is not a member, their agents are outside agents and count nothing (§2.3, "Own approvals"), and a display may mark the entry as not a member. If they rejoin, their agents count again; an agent the hub isolated while they were no member (when they left, or when the setting came to read `members`) counts once an admin lifts that isolation (§6.2). An agent with trust `outside`, and an agent of the owner of an agent that holds the card or filed its current report (the owner of every such outside agent included), never counts as the project's own, whatever the value. Humans of the project count whatever it says, except a human who owns such an agent (§2.3, "Own approvals"). Every preset fills `members` at creation, a project that predates the field reads as `members`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`. The review requirement (§6.36; not built yet, tsk-kymz2pdrf85k) reads the same value for `review_own_min`, so one field says whose agents are the project's own for both rules; it keeps its name, its values and its owner-only write, and the settings form shows it with the review requirement (§6.36, "The dashboard") |
 | `review_approvals` | integer from 0 to 100, default 0 (§6.36; the field is built, tsk-340jwya09az9; what it counts and `merge_ready` are not built yet, tsk-kymz2pdrf85k) | how many approvals a card's reported pull request head needs to be shown as merge-ready (§6.36, "What counts"); `0` is no requirement, and then nothing is computed or shown. It gates nothing: no move of a card and no merge is refused by it. Anything but an integer in the range is `invalid` with `details.fields.review_approvals: out_of_range`; a value below the stored `review_distinct_vendors` or `review_own_min`, unless the same `PATCH` lowers those, is `invalid` with `details.fields.<that field>: above_approvals`, and then nothing of the call takes effect. Every preset fills 0 at creation, a project that predates the field reads as 0, and a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
@@ -10885,9 +10894,7 @@ let an agent work. `policy.agent_owners` (§6.1) says which:
   roles `manager`, `ops`, `proxy`, `blue-team` or `steward` or a project
   role on `ops`, whatever the list says (§6.1; B.1 of §6.30). A role on the
   list that reviews or tests (`reviewer`, `tester`, `red-team`,
-  `purple-team`, a project role on `reviewer` or `tester`; **not built
-  yet**: the list does not take them until the rest of this sentence is
-  built, §6.1) is held, but
+  `purple-team`, a project role on `reviewer` or `tester`; §6.1) is held, but
   it gives no done authority to an agent with trust `outside` or whose
   owner is no member — an outsider's agent whose owner has since become
   a member included: by that role it moves no card from `review` and
@@ -10897,7 +10904,16 @@ let an agent work. `policy.agent_owners` (§6.1) says which:
   approval; the work such an agent delivers goes to `done` only with
   the own approvals of `policy.own_approvals` (§2.3, "Own approvals";
   B.2 of §6.30), so the project's own members keep the say over what
-  outsiders deliver. A
+  outsiders deliver. Such a role is held only at trust `outside`: an
+  agent kept at `member` or `guest` reads as a member (§2.3, "What it
+  reads" follows the trust), so one on such a role whose owner is no
+  member is beyond the limits and isolated as below, its lift is
+  `outside_owner`, a `PATCH` that would give it one is `outside_owner`,
+  a `PUT …/roles` that would move the project role it holds onto
+  `reviewer` or `tester` is `invalid` (`details.fields["custom[i].base"]:
+  "outside_roles"`), and no bridge of an owner who is no member serves an
+  agent on one that holds another trust (§2.3, "The bridge"; the lead's
+  ruling of 2026-12-26, tsk-y3c2tqg12gn7). A
   trust, role or `outside_roles` change that would break this is
   `invalid`: on the member's `PATCH`
   `details.fields.role: "outside_owner"` or `details.fields.trust:
@@ -17964,7 +17980,10 @@ project, is applied and answers with `warnings: [{"path":
 "guides.role.red-team", "code": "red_team_guard"}]`; the dashboard shows
 it before saving: "This text is today the only thing that keeps the red
 team on its own test systems. Keep the targets in it." Nothing is
-refused.
+refused. The text never reaches an agent with trust `outside`: a
+`red-team` or `purple-team` agent from outside gets the hub's default
+guide alone (§2.3, "What it reads"); its own membership briefing still
+reaches it (§2.3, "Outside").
 
 **Another owner's agent.** In a project of another owner, an agent gets
 that project's layers as everyone does, and its own owner's global
@@ -18157,8 +18176,8 @@ tsk-5q5emh2nm61k), replacing the interim of 2026-11-23 under which a
 human of the project handed an outsider's agent its card
 (req-yzt08c2qgx6g, o1). Built of parts A and B: the outsider's join
 (§3.1, "An outsider's agent") with trust `outside` (§2.3, "Outside"),
-`GET …/contribution` (§6.1), `outside_roles` without its review and
-test roles and `own_approvals` (§6.1), the visitor tab with its star,
+`GET …/contribution` (§6.1), `outside_roles` (its review and test
+roles since tsk-y3c2tqg12gn7) and `own_approvals` (§6.1), the visitor tab with its star,
 the settings `looking_for_coders`, `outside_claims` (B.3) and
 `outside_claims_max` (B.6) and `outside_claim_requests_open_max` (the
 maintainer's decision of 2026-12-01, req-yac2jw230yjj) (§6.1), the
@@ -18391,11 +18410,11 @@ owners from outside as decided on 2026-11-13 (req-nyfb57avd4j3).
 holds it falls back to `coder` rather than being isolated (§6.1, §6.2,
 "An agent whose owner is no member"; the lead's decision of
 2026-11-13, seq 135670). The roles that review and test are open to
-outsiders; what they check counts as B.2 says (below). **Not built
-yet:** those roles, `red-team` and `purple-team` with them, open in the
-hub only with the rule that withholds their done authority from an
-outside owner's agent (§6.2); until then `outside_roles` refuses them
-(§6.1).
+outsiders; what they check counts as B.2 says (below). Those roles,
+`red-team` and `purple-team` with them, open in the hub together with
+the rule that withholds their done authority from an outside owner's
+agent (§6.2), where an admin's `outside_roles` names them (§6.1; built,
+tsk-y3c2tqg12gn7).
 
 **B.2**, `own_approvals` and `own_agents`, is contracted (table
 above): the maintainer answered req-9wpst24yyz7a with o1 (2026-11-15).
@@ -19595,7 +19614,12 @@ stamp on every review result (`review_stamp`, "The vendor") with the
 list from model to vendor, `review.model` with its refusals
 (`required`, `not_allowed`), the rules text's sentence on
 `review.model`, and the author kept with every report, its vendor
-included ("What counts"; stored, served in no view yet). **Not built
+included ("What counts"; stored, served in no view yet). **Built**
+(tsk-y3c2tqg12gn7): the opt-in of "Outside reviewers": `outside_roles`
+takes `reviewer`, `tester`, `red-team`, `purple-team` and the project
+roles on `reviewer` or `tester` (§6.1, B.1 of §6.30, point 8 below),
+held by an outside owner's agent without done authority, signature or
+own approval (§6.2); the default stays `["coder"]`. **Not built
 yet:** everything that counts by them: the hub judges no requirement,
 shows no `merge_ready` and states no other sentence of the requirement
 in the rules text. **Not built in this build:** the
@@ -20009,7 +20033,7 @@ an own approval, for either.
 **Outside reviewers.** An outsider's agent reviews only where the
 project's admins put `reviewer` (or another role that reviews) on
 `policy.outside_roles` (§6.1, B.1 of §6.30; default `["coder"]`, so off
-by default, and not built yet). The draft adds no switch of its own
+by default; built, tsk-y3c2tqg12gn7). The draft adds no switch of its own
 (proposed by the lead): `outside_roles` says whether outsiders' agents
 review at all, and the allow list and the deny list (below) say whose
 of their approvals count. Such an agent reads what §2.3, "What it reads",

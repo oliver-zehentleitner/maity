@@ -177,6 +177,21 @@ def kept_name(custom: dict[str, Any] | None, role: str) -> bool:
     return custom is not None and role in scopes.ROLES
 
 
+# The security teams an agent with trust `outside` may hold (§6.1 `outside_roles`): their guide
+# is the hub's default alone, never the project's or the owner's account text, which §6.28 asks
+# to name the red team's targets (the lead's ruling of 2026-12-26; isolation.md 284bc59b).
+OUTSIDE_TEAMS = ("red-team", "purple-team")
+
+
+def outside_team(row: Any) -> str | None:
+    """The security team an agent with trust `outside` holds, by its role's base, else None.
+    No project role is built on a security team (§2.3), so the base is the built-in role."""
+    if getattr(row, "trust", None) != scopes.OUTSIDE:
+        return None
+    base = getattr(row, "role_base", None) or getattr(row, "role", None)
+    return base if base in OUTSIDE_TEAMS else None
+
+
 def current(ctx: Context, row: Any, agent: Agent | None) -> dict[str, Source]:
     """Each layer's source as it applies now, before any hold and before the fixed sentences
     that end the role's guide (`with_sentences`): the layers of §6.28's table. The `agent`
@@ -197,7 +212,8 @@ def current(ctx: Context, row: Any, agent: Agent | None) -> dict[str, Source]:
             _stored(pt.get(key)), _stored(ot.get(key)), _hub(guide.TRUST.get(trust))
         )
     if trust != "guest":  # a guest takes no cards (§5.2)
-        found["guide_role"] = _role_guide(ctx, role, base)
+        team = outside_team(row)
+        found["guide_role"] = _hub(guide.ROLE.get(team)) if team else _role_guide(ctx, role, base)
     if agent is not None and foreign(ctx, agent.owner_id):
         found["own_owner_global"] = _stored(ctx.others.get(agent.owner_id or "", {}).get("global"))
     found["owner_global"] = _stored(ot.get("global"))
@@ -363,6 +379,14 @@ def assemble(
                 absent.add(hold.layer)
             else:
                 now[hold.layer] = held
+    team = outside_team(row)
+    if team is not None:
+        # No hold keeps a project or account version of its role guide either (above).
+        default = _hub(guide.ROLE.get(team))
+        if default is not None:
+            now["guide_role"] = default
+        pending.pop("guide_role", None)
+        absent.discard("guide_role")
     return Assembled(
         with_sentences(now, bridging=bridging, restricted=restricted),
         pending,

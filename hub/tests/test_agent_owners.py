@@ -76,10 +76,10 @@ def test_the_fields_default_and_are_checked(owner: flow.Human, make_client: Clie
     shown = owner.get(PROJECT).json()["policy"]
     assert shown["agent_owners"] is None and shown["outside_roles"] == ["coder"]
     assert _fields(_set(owner, agent_owners="everyone")) == {"policy.agent_owners": "unknown"}
-    assert _fields(_set(owner, outside_roles=["coder", "reviewer"])) == {
+    assert _fields(_set(owner, outside_roles=["coder", "manager"])) == {
         "outside_roles": "role_not_allowed"
     }
-    for forbidden in ("tester", "red-team", "purple-team", "manager", "ops", "proxy"):
+    for forbidden in ("blue-team", "manager", "ops", "proxy", "steward"):
         assert _fields(_set(owner, outside_roles=[forbidden])) == {
             "outside_roles": "role_not_allowed"
         }
@@ -100,9 +100,9 @@ def _roles(owner: flow.Human, custom: list[dict[str, str]]) -> None:
 
 
 def test_a_project_role_on_a_working_base_may_be_named(owner: flow.Human) -> None:
-    _roles(owner, [{"name": "doc-writer", "base": "writer"}, {"name": "qa", "base": "tester"}])
+    _roles(owner, [{"name": "doc-writer", "base": "writer"}, {"name": "deployer", "base": "ops"}])
     assert _set(owner, outside_roles=["doc-writer"]).status_code == 200
-    assert _fields(_set(owner, outside_roles=["qa"])) == {"outside_roles": "role_not_allowed"}
+    assert _fields(_set(owner, outside_roles=["deployer"])) == {"outside_roles": "role_not_allowed"}
 
 
 # --- members: an agent leaves with its owner ----------------------------------------------------
@@ -408,7 +408,7 @@ def test_a_project_role_in_outside_roles_keeps_a_working_base(
 ) -> None:
     _roles(owner, [{"name": "doc-writer", "base": "writer"}])
     assert _set(owner, outside_roles=["doc-writer"]).status_code == 200
-    rebased = flow.put_roles(owner, PROJECT, [{"name": "doc-writer", "base": "reviewer"}])
+    rebased = flow.put_roles(owner, PROJECT, [{"name": "doc-writer", "base": "ops"}])
     assert rebased.status_code == 400
     assert _fields(rebased) == {"custom[0].base": "outside_roles"}
     removed = flow.put_roles(owner, PROJECT, [])
@@ -491,16 +491,14 @@ def test_blue_team_is_not_allowed_on_the_list(owner: flow.Human) -> None:
     assert _set(owner, outside_roles=["coder", "writer", "expert"]).status_code == 200
 
 
-def test_the_reviewing_and_testing_roles_stay_closed_until_they_carry_no_done_authority(
-    owner: flow.Human,
-) -> None:
-    """Not built yet (docs/api.md §6.1 `outside_roles`): the contract opens them together with
-    the rule that withholds their done authority from an outside owner's agent, and until that
-    rule is built they stay `invalid` (hub/context/isolation.md)."""
-    for role in ("reviewer", "tester", "red-team", "purple-team"):
-        assert _fields(_set(owner, outside_roles=["coder", role])) == {
-            "outside_roles": "role_not_allowed"
-        }, role
+def test_the_reviewing_and_testing_roles_open_together(owner: flow.Human) -> None:
+    """docs/api.md §6.1 `outside_roles`, §6.36 point 8, B.1 of §6.30: the four open together,
+    held without done authority (tests/test_outside_review_roles.py); the default stays
+    `["coder"]` (hub/context/isolation.md 284bc59b)."""
+    roles = ["coder", "reviewer", "tester", "red-team", "purple-team"]
+    done = _set(owner, outside_roles=roles)
+    assert done.status_code == 200, done.text
+    assert done.json()["policy"]["outside_roles"] == roles
 
 
 def test_a_stored_list_reads_without_blue_team_and_the_next_write_stores_it_so(
@@ -648,15 +646,17 @@ _LISTED = SimpleNamespace(
         (None, "coder", None, False),
         ("member", "designer", None, False),  # a working base, but not on the list
         ("member", "doc-writer", None, True),  # the project role's base
-        ("member", "doc-writer", "reviewer", False),  # the given base wins over the stored one
+        ("member", "doc-writer", "ops", False),  # the given base wins over the stored one
         ("member", "doc-writer", "designer", True),
-        ("member", "coder", "reviewer", False),  # for a built-in role too
+        ("member", "coder", "ops", False),  # for a built-in role too
+        ("member", "coder", "reviewer", False),  # held only at trust `outside` (2026-12-26)
+        ("outside", "coder", "reviewer", True),  # a base the hub opens (tsk-y3c2tqg12gn7)
         ("member", "ghost", None, False),  # no base at all
         ("member", "ghost", "coder", True),
         ("member", "blue-team", None, False),  # read without it
         ("outside", "coder", None, True),
         ("outside", "designer", None, False),
-        ("outside", "doc-writer", "reviewer", False),
+        ("outside", "doc-writer", "ops", False),
         ("outside", "ghost", "coder", True),
         ("outside", "blue-team", "blue-team", False),
     ],
@@ -716,7 +716,7 @@ def test_check_assignment_answers_each_refusal_as_before(
         ({"trust": None}, (400, "invalid", _OUTSIDER, trust)),
         ({"role": "reviewer"}, (400, "invalid", _OUTSIDER, role)),
         ({"role": "designer"}, (400, "invalid", _OUTSIDER, role)),  # not on the list
-        ({"role": "doc-writer", "role_base": "reviewer"}, (400, "invalid", _OUTSIDER, role)),
+        ({"role": "doc-writer", "role_base": "ops"}, (400, "invalid", _OUTSIDER, role)),
         ({"role": "reviewer", "trust": "admin"}, (400, "invalid", _OUTSIDER, trust + role)),
     ):
         assert _assignment(migrated, lent, values) == answer, values
@@ -741,7 +741,7 @@ def test_check_assignment_answers_each_refusal_as_before(
         ({"role": "doc-writer"}, None),
         ({"trust": "admin", "role": "reviewer"}, (400, "invalid", _OUTSIDE_TRUST, role)),
         ({"role": "designer"}, (400, "invalid", _OUTSIDE_TRUST, role)),
-        ({"role": "doc-writer", "role_base": "reviewer"}, (400, "invalid", _OUTSIDE_TRUST, role)),
+        ({"role": "doc-writer", "role_base": "ops"}, (400, "invalid", _OUTSIDE_TRUST, role)),
     ):
         assert _assignment(migrated, mine, values) == answer, values
 

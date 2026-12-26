@@ -37,6 +37,7 @@ from maity_hub.ids import new_id
 from maity_hub.member_views import member_view
 from maity_hub.plain_text import plain_line
 from maity_hub.principals import principal_id
+from maity_hub.scopes import OUTSIDE
 
 OWNER_KIND = "bridge_owner"  # the personal consent of the bridge's owner
 PROJECT_KIND = "bridge_project"  # the project's consent, any human with members:admin
@@ -330,14 +331,18 @@ def check(
 def limits(conn: Connection, project: Any, served: Any, bridge_owner: str | None) -> None:
     """The two limits across owners, whatever the answers (§2.3): no security-team agent is
     served by another owner's agent, and with a bridge's owner who is no member the served
-    agent's role must be one `outside_roles` allows."""
+    agent's role must be one `outside_roles` allows, and one on `policy.OUTSIDE_ONLY_BASES`
+    only while the served agent holds trust `outside`: the bridge reads and acts as the
+    served agent, at its trust, and those bases are held from outside only at trust `outside`
+    (the lead's ruling of 2026-12-26)."""
     if served.role_base in SECURITY_TEAMS:
         raise invalid(
             {"member": "security_team"},
             "a security team's agent gets no bridge of another owner",
         )
-    if not _owner_is_member(conn, project.id, bridge_owner) and served.role not in (
-        policy.outside_roles(project)
+    if not _owner_is_member(conn, project.id, bridge_owner) and (
+        served.role not in policy.outside_roles(project)
+        or (served.role_base in policy.OUTSIDE_ONLY_BASES and served.trust != OUTSIDE)
     ):
         raise invalid(
             {"member": "outside_role"},
