@@ -1059,6 +1059,16 @@
       "expert_sources": {
        "array": null
       },
+      "forge_identity": {
+       "object": {
+        "credential": "null",
+        "forge": "string",
+        "host": "string",
+        "login": "null",
+        "source": "string",
+        "status": "null"
+       }
+      },
       "handle": "string",
       "handover": "null",
       "harness": "string",
@@ -2180,6 +2190,16 @@
    "expert_for": "null",
    "expert_sources": {
     "array": null
+   },
+   "forge_identity": {
+    "object": {
+     "credential": "null",
+     "forge": "string",
+     "host": "string",
+     "login": "null",
+     "source": "string",
+     "status": "null"
+    }
    },
    "handle": "string",
    "handover": "null",
