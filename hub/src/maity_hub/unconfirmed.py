@@ -160,15 +160,18 @@ def refuse_waiting(conn: Connection, caller: Any, method: str, path: str) -> Non
     if method in READS or not path.startswith(API + "/"):
         return
     if caller.kind == "human":
-        read, human_id = caller.session_row, caller.human_id
+        read, human_id, read_for = caller.session_row, caller.human_id, "human_id"
     elif caller.kind == "agent":
-        read, human_id = caller.credential_row, caller.owner_id
+        read, human_id, read_for = caller.credential_row, caller.owner_id, "owner_id"
     else:
         return
-    if read is None:  # a caller not made by `auth.caller`: read it here
-        unconfirmed = is_unconfirmed(conn, human_id)
-    else:
+    # The flag holds only for the account its read was made for. A call carried by a bridge
+    # (`Maity-For`, `bridges.carry`) acts as the served agent's owner but keeps the bridge's
+    # credential row: that owner is read here, one statement on a carried write only.
+    if read is not None and getattr(read, read_for, None) == human_id:
         unconfirmed = bool(getattr(read, UNCONFIRMED))
+    else:
+        unconfirmed = is_unconfirmed(conn, human_id)
     if not unconfirmed:
         return
     handle = conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar()
