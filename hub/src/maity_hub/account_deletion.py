@@ -740,6 +740,8 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     )
     conn.execute(delete(t.forge_link_state).where(t.forge_link_state.c.human_id == human_id))
     conn.execute(delete(t.forge_token).where(t.forge_token.c.human_id == human_id))
+    # The forge write credentials with their tokens (§11.8), no record: the account goes.
+    conn.execute(delete(t.forge_credential).where(t.forge_credential.c.human_id == human_id))
     conn.execute(delete(t.forge_link).where(t.forge_link.c.human_id == human_id))
     if hub.github_app is not None:  # an installation's cached token, as an unlink drops it
         for installation_id in installations:

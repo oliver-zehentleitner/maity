@@ -75,6 +75,10 @@ NOT_LISTS = {
     "/me/briefings": "the account's texts, one per key of a fixed set (§6.28)",
     "/me/cross-chats/{}": "one chat",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
+    "/me/forge/credentials/{}": (
+        "one credential; `scopes`, `repositories` (at most 50), `warnings`, `assignments`, "
+        "`defaults`: its own"
+    ),
     "/me/notification-settings": "a setting; `kinds`: the catalog",
     "/me/public-note": "one text",
     "/me/soul": "one text",
@@ -136,6 +140,7 @@ LIST_KEYS: dict[str, set[str]] = {
     "/auth/methods": {"providers"},
     "/avatars/motifs": {"motifs"},
     "/me/forge": {"links"},
+    "/me/forge/credentials/{}": {"assignments", "defaults", "repositories", "scopes", "warnings"},
     "/me/notification-settings": {"kinds"},
     "/projects/{}/{}": {"aliases"},
     "/projects/{}/{}/attachments/usage": {"by_human"},
