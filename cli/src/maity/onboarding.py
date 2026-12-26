@@ -644,6 +644,19 @@ def _is_for_me(event: dict[str, Any], tokens: set[str], member: Any) -> bool:
     return isinstance(changed, list) and bool(_MEMBER_CHANGES_FOR_ME.intersection(changed))
 
 
+def _own_checkpoint(event: dict[str, Any], me: dict[str, Any]) -> bool:
+    """A `task_checkpoint` this very instance wrote (same member, same instance): the card's
+    latest checkpoint is in the work section already. A sibling's stays, a team instance may take
+    over from it; anything missing keeps the event (an empty wake is better than a missed one)."""
+    if event.get("kind") != "task_checkpoint":
+        return False
+    actor = obj(event.get("actor"))
+    return all(
+        isinstance(mine := actor.get(key), str) and mine and mine == me.get(key)
+        for key in ("member_id", "instance")
+    )
+
+
 def _not_shown(left: list[dict[str, Any]], earlier: int) -> str:
     """`Not shown: <n> events (<k> <kind>, …; <m> earlier for you)`, kinds by count."""
     counts: dict[str, int] = {}
@@ -662,6 +675,8 @@ def _events(
 ) -> list[str]:
     events = obj(packet.get("events"))
     items = [e for e in _items(events.get("items")) if e.get("kind") != "ticker"]
+    me = obj(packet.get("me"))
+    items = [e for e in items if not _own_checkpoint(e, me)]  # neither shown nor counted
     left: list[dict[str, Any]] = []
     if compact:
         tokens = _for_me(packet)
