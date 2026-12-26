@@ -3,6 +3,8 @@ with other text bumps every project's `rules_version` once."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from sqlalchemy import Engine, select
 
@@ -33,6 +35,29 @@ def test_the_digest_is_stable_and_follows_the_text(monkeypatch: pytest.MonkeyPat
     assert rules.text_digest() != digest
     monkeypatch.undo()
     assert rules.text_digest() == digest
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda items: {**items, "card_scope": (("coder",), items["card_scope"][1])},
+        lambda items: {**items, "card_scope": (items["card_scope"][0], "reworded")},
+        lambda items: {**items, "later": (("tester",), "a later item")},
+    ],
+    ids=["roles", "text", "a later item"],
+)
+def test_the_digest_covers_the_built_in_items(monkeypatch: pytest.MonkeyPatch, change: Any) -> None:
+    """§6.9: the built-in quality items with their keys and roles are the hub's generated text,
+    so changing one, or adding one, bumps each project once through the digest."""
+    digest = rules.text_digest()
+    monkeypatch.setattr(rules, "BUILTIN_ITEMS", change(rules.BUILTIN_ITEMS))
+    assert rules.text_digest() != digest
+
+
+def test_the_digest_covers_the_coder_opening(monkeypatch: pytest.MonkeyPatch) -> None:
+    digest = rules.text_digest()
+    monkeypatch.setitem(rules.CHECKLIST, "coder", "In every change, check:")
+    assert rules.text_digest() != digest
 
 
 def test_a_project_that_never_counted_the_text_is_bumped_once(migrated: Engine) -> None:
