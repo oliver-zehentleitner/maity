@@ -2031,6 +2031,12 @@ def list_all_requests(
     project with nothing in this inbox, so the filter tells nobody which projects exist."""
     _check_sort(sort)
     _check_status(status)
+    if cursor is not None:
+        # Read before the project is resolved: a name of no project answers before
+        # `_all_page` reads the cursor, so a bad cursor checked only there would be refused
+        # for a project that exists and listed as empty for one that does not, telling
+        # private names apart (the review of PR 2872).
+        _cursor_key(cursor, sort)
     if project is not None and namespace.FULL_NAME.fullmatch(project) is None:
         raise invalid({"project": "malformed"})
     with read_transaction(engine_of(request)) as conn:

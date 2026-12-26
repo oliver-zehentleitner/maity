@@ -178,6 +178,87 @@ def test_a_project_the_caller_is_no_member_of_lists_only_their_personal_requests
     assert [i["id"] for i in shown] == ["req-prsdelta001"]
 
 
+# Headers that differ between any two calls, whatever they answer.
+VOLATILE_HEADERS = {"date", "server-timing", "x-request-id", "maity-server-time"}
+
+
+def _answer(seeded: Seeded, params: dict[str, Any]) -> tuple[int, Any, dict[str, str]]:
+    response = seeded.client.get("/requests", params=params)
+    headers = {k.lower(): v for k, v in response.headers.items()}
+    kept = {k: v for k, v in headers.items() if k not in VOLATILE_HEADERS}
+    return response.status_code, response.json(), kept
+
+
+def test_every_project_name_gets_the_same_answer_whatever_else_the_query_holds(
+    seeded: Seeded, migrated: Engine
+) -> None:
+    """A name of no project, a private project of another owner the caller has nothing in,
+    an old name of that project, and a project the caller is in where nothing waits for them
+    (`to=me`): the same status, body and headers for every query, a bad value of each
+    parameter that can be refused included. Otherwise the filter would tell which private
+    names exist (the review of PR 2872: a malformed cursor was read only after a name of no
+    project had answered empty). The caller's own project with a bad value is refused the
+    same way."""
+    with migrated.begin() as conn:
+        bob = factory_id(conn, "bob")
+    private = factory.project(migrated, "delta", owner_id=bob)
+    factory.membership(migrated, private, "owner", human_id=bob)
+    empty = factory.project(migrated, "epsilon", owner_id=bob)
+    factory.membership(migrated, empty, "owner", human_id=bob)
+    factory.membership(migrated, empty, "member", human_id=seeded.client.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.project_alias).values(
+                project_id=private,
+                owner_id=bob,
+                owner_human_id=bob,
+                slug="old-delta",
+                created_at=clock.now() - timedelta(days=1),
+            )
+        )
+    first = seeded.client.get("/requests", params={"limit": 1, "status": "all"}).json()
+    valid = first["next_cursor"]
+    assert valid is not None
+    other_sort = seeded.client.get("/requests", params={"limit": 1, "sort": "date"}).json()
+    names = ("bob/nothing", "bob/delta", "bob/old-delta", "bob/epsilon")
+    queries: list[dict[str, Any]] = [
+        {},
+        {"cursor": valid},
+        {"cursor": "x"},
+        {"cursor": other_sort["next_cursor"]},
+        {"personal": "maybe"},
+        {"limit": 0},
+        {"limit": 201},
+        {"limit": "x"},
+        {"status": "x"},
+        {"sort": "x"},
+        {"scope": "x"},
+        {"to": "profile_owner:agt-x"},
+        {"to": "role:nope"},
+        {"asked_by": "agt-nobody00000"},
+        {"class": "x"},
+    ]
+    refused = 0
+    for query in queries:
+        for personal in (None, "true", "false"):
+            params = {**query, **({"personal": personal} if personal else {})}
+            if "personal" in query:
+                params["personal"] = query["personal"]
+            answers = {name: _answer(seeded, {**params, "project": name}) for name in names}
+            first_answer = answers[names[0]]
+            for name, answer in answers.items():
+                assert answer == first_answer, (params, name, answer, first_answer)
+            status, body, _headers = first_answer
+            if status == 200:
+                assert body == {"items": [], "next_cursor": None}, params
+            else:
+                refused += 1
+                # The caller's own project, with requests: refused the same way.
+                own = _answer(seeded, {**params, "project": "maintainer/alpha"})
+                assert own[:2] == first_answer[:2], (params, own)
+    assert refused == 3 * 9  # cursor x2, personal, limit x3, status, sort, scope
+
+
 def test_a_projects_personal_inbox_costs_the_same_however_many_projects(
     seeded: Seeded, migrated: Engine
 ) -> None:

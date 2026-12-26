@@ -5,7 +5,8 @@
   `project=<owner>/<slug>` (only that project's requests, by its current name
   or an old one). They combine with `status`, the other filters and paging,
   and are applied in the database, so pages stay full. A `project` that is no
-  `<owner>/<slug>` is `invalid`; one that names no project lists nothing.
+  `<owner>/<slug>` is `invalid`; one that names no project lists nothing,
+  and a bad cursor or other bad value is refused alike whatever it names.
   Without them the list is as before (tsk-zvhhdv1z8w3k).
 
 ### Fixed
