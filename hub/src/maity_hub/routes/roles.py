@@ -123,6 +123,19 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
                     {f"custom[{index}].base": "outside_roles"},
                     f"an agent held to policy.outside_roles holds the role {role['name']}",
                 )
+            if (
+                stored is not None
+                and stored["base"] != role["base"]
+                and role["base"] in policy.OUTSIDE_ONLY_BASES
+                and project_roles.held_kept(conn, project, role["name"])
+            ):
+                # A kept agent of an owner who is no member, at trust `member` or `guest`,
+                # holds the reviewing and testing bases never (§6.2): the rebase would give
+                # it one (the lead's ruling of 2026-12-26).
+                raise invalid(
+                    {f"custom[{index}].base": "outside_roles"},
+                    f"an agent of an owner who is no member holds the role {role['name']}",
+                )
         for name in old.keys() - {r["name"] for r in parsed}:
             found = project_roles.uses(conn, project, name)
             if found:

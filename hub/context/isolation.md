@@ -226,18 +226,53 @@ the project roles on `reviewer` or `tester`; `manager`, `ops`, `proxy`, `steward
 role on `ops` stay `role_not_allowed`. The default stays `["coder"]`, so nothing opens without an admin's
 list. Held by an outside owner's agent the roles give no done authority and no signature (`outside_caller` in
 `has_done_authority` and `sign`), its `approve` is never an own approval (`own_approvals._own_agent` refuses an
-outside agent) and its review result is stamped `outside`. A security team among them reads only what an agent
-with trust `outside` reads: the reads, the events and the resume packet are cut by the trust, never by the role
-(`access.OUTSIDE_AGENT_READS`, `events._outside_reads`, `told.member_parts_given`), and a served security team
-still gets no bridge of another owner. The entry above (382a0e40) no longer holds in its sentence that an
+outside agent) and its review result is stamped `outside`. A security team among them held from outside reads
+only what an agent with trust `outside` reads: the reads, the events and the resume packet are cut by the trust,
+never by the role (`access.OUTSIDE_AGENT_READS`, `events._outside_reads`, `told.member_parts_given`), and since
+the amendment below only that trust holds these roles from outside; a served security team still gets no bridge
+of another owner. The entry above (382a0e40) no longer holds in its sentence that an
 outside agent's roles carry neither `tasks:review` nor `tasks:test`; what it relied on is now the done-authority
 rule. The dashboard is not part of this step: its settings form keeps offering `coder`, `designer`, `writer`
 and `marketing` (with what a stored list already names), and the form's warning comes with part 5.
+
+**Amended again 2026-12-26 (the PR's review, lead's ruling the same day):** the review found the claim above
+too wide as first built. §6.2 keeps an agent whose owner leaves at its trust `member` or `guest` ("never
+converted to `outside`"), and the reads follow the trust, so a kept agent on a listed reviewing, testing or
+security role read as a member: every card (security cards not done included), its team's messages and memory,
+and with `reviewer` or `purple-team` it wrote release cards (`releases:write`; the release refusal asks trust
+`outside` only). Done authority, signature and own approval were already refused, since they ask the owner too.
+The lead ruled that these bases are held from outside only at trust `outside` (`policy.OUTSIDE_ONLY_BASES`):
+`agent_owners.kept_role_ok` leaves them out for an agent at `member` or `guest` whose owner is no member, so
+`reconcile` isolates such an agent when its owner leaves (no fall back: §6.2 isolates "one beyond them", the fall
+back is `blue-team`'s alone), `refuse_lift` refuses its lift `outside_owner`, a `PATCH` to one is `outside_owner`,
+`PUT …/roles` refuses moving a project role such an agent holds onto `reviewer` or `tester`
+(`project_roles.held_kept`), and `bridges.limits` gives no bridge of an owner who is no member to a served agent
+on one at another trust than `outside`, since a bridge reads and acts at the served agent's trust. The old bases
+keep the kept agent's member reads, as §6.2 chose.
+
+**Amended 2026-12-26 (the role guide of an outside security team, lead's ruling the same day):** a second
+review found that the packet still gave an agent with trust `outside` its role guide as every member gets it
+(`briefing_layers._role_guide`: the project's `guides.role.<role>`, else the project owner's account text, with
+`guide_by`), while §6.28 "The red team's guide" tells owners to keep the red team's targets, staging hosts
+included, in `guides.role.red-team`. For `red-team` and `purple-team` at trust `outside`
+(`briefing_layers.outside_team`) the `guide_role` layer is now the hub's default alone, in `current` (so the
+firewall sees no change to report either) and over any hold in `assemble`; `guide_by` is `null`. An outside
+`coder`, `reviewer` or `tester` keeps the project's guide as before: their guides carry no targets the contract
+asks for. No project role is built on a security team, so the base is the built-in role. The outside red team
+then reads no target from the guide and none from the rules (closed to it); the hub's default limits it to the
+targets the rules name, so it is given none unless its own membership briefing names one.
+- Rejected: leaving the guide as it was and only warning in the settings form of part 5. A warning leaves the
+  targets with every outsider an admin lets in on the list; the contract itself tells owners to put them there.
 
 **Rejected alternatives (2026-12-26):**
 - Opening `reviewer` alone first: rejected by the lead's ruling; §6.1 and B.1 open the four together, and the
   security teams count as `tester` and `reviewer` on the same done paths, so a split would guard nothing more.
 - Asking the owner again: not needed, §6.36 point 8 with B.1 is the owner's decision of 2026-12-25.
+- Moving a kept agent's reads to the outsider set (its trust turned `outside` when its owner leaves, or the read
+  filters asking the owner as well as the trust): rejected by the lead's ruling of 2026-12-26. Turning the trust
+  contradicts §6.2 ("keeps its trust, never converted to `outside`") and §2.3 "Outside" (only the outsider's join
+  gives it); asking the owner in every read would strip the member reads of kept coders too, a change of the old
+  bases that would need the owner's ruling.
 
 **Reason:** opening the reviewing and testing roles before the rule that strips their done authority would hand
 an outsider the say over the project's own cards, which is what the contract's own condition exists to prevent;

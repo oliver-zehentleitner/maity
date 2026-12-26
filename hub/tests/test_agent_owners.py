@@ -649,7 +649,8 @@ _LISTED = SimpleNamespace(
         ("member", "doc-writer", "ops", False),  # the given base wins over the stored one
         ("member", "doc-writer", "designer", True),
         ("member", "coder", "ops", False),  # for a built-in role too
-        ("member", "coder", "reviewer", True),  # a base the hub opens (tsk-y3c2tqg12gn7)
+        ("member", "coder", "reviewer", False),  # held only at trust `outside` (2026-12-26)
+        ("outside", "coder", "reviewer", True),  # a base the hub opens (tsk-y3c2tqg12gn7)
         ("member", "ghost", None, False),  # no base at all
         ("member", "ghost", "coder", True),
         ("member", "blue-team", None, False),  # read without it

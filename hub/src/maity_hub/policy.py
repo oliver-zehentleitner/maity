@@ -129,6 +129,12 @@ OUTSIDE_BASES = (
     "purple-team",
     "expert",
 )
+# Of those, the bases held only at trust `outside` (§6.1, §6.2): an agent with trust `member`
+# or `guest` whose owner is no member (its owner left) is beyond the limits on one of them and
+# isolated, since its reads follow its trust (`access.reads_from_outside`) and would be a
+# member's. A project role on `reviewer` or `tester` follows by its base (the lead's ruling of
+# 2026-12-26; hub/context/isolation.md 284bc59b).
+OUTSIDE_ONLY_BASES = ("reviewer", "tester", "red-team", "purple-team")
 OUTSIDE_DEFAULT = ["coder"]
 # Closed after lists were stored with it (§6.1): read without it, an agent on it falls back.
 OUTSIDE_CLOSED = "blue-team"

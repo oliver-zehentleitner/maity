@@ -14,11 +14,11 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import access, cards, clock, own_approvals
+from maity_hub import access, cards, clock, guide, own_approvals
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError
-from tests import flow
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_bridges import _agent, connect
 from tests.test_outside_reads import _app_routes
@@ -472,12 +472,193 @@ def test_a_listed_security_team_still_gets_no_bridge_of_another_owner(
     on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """§2.3 "The bridge": the security-team limit holds whatever `outside_roles` says; a listed
-    `reviewer` follows the list (B.1 of §6.30)."""
+    `reviewer` or `tester` at trust `member` is no bridge's of an owner who is no member either,
+    since the bridge reads and acts as the served agent at its trust (the lead's ruling of
+    2026-12-26); a listed `coder` follows the list (B.1 of §6.30, the counter-check)."""
     _open(owner, *OPENED)
     friend = flow.human(make_client, migrated, "friend")
     bridge = _agent(migrated, friend)
     for team in TEAMS:
         refused = connect(owner, _agent(migrated, owner, team), bridge)
         assert _fields(refused) == {"member": "security_team"}, team
-    asked = connect(owner, _agent(migrated, owner, "reviewer"), bridge)
+    for role in ("reviewer", "tester"):
+        refused = connect(owner, _agent(migrated, owner, role), bridge)
+        assert _fields(refused) == {"member": "outside_role"}, role
+    asked = connect(owner, _agent(migrated, owner, "coder"), bridge)
     assert asked.status_code == 202, asked.text
+
+
+# --- held only at trust `outside` (the lead's ruling of 2026-12-26) -----------------------------
+#
+# Reads follow the trust (`access.reads_from_outside`): an agent kept at `member` or `guest`
+# after its owner left reads as a member. So the new bases are held from outside only at trust
+# `outside`; a kept agent on one is beyond the limits (§6.1, §6.2; isolation.md 284bc59b).
+
+KEPT_PROJECT_ROLES = [{"name": "qa", "base": "tester"}, {"name": "auditor", "base": "reviewer"}]
+
+
+def _friends_agent(
+    migrated: Engine, owner: flow.Human, make_client: ClientFactory, role: str
+) -> Any:
+    """A member's agent in `role` at trust `member`, its owner `friend` a member for now."""
+    friend = flow.human(make_client, migrated, "friend")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "member", human_id=friend.id)
+    agent_id = factory.agent(migrated, project_id, friend.id, role).agent_id
+    return SimpleNamespace(friend=friend, agent_id=agent_id)
+
+
+def _row(migrated: Engine, agent_id: str) -> Any:
+    with migrated.connect() as conn:
+        return conn.execute(
+            select(t.membership).where(
+                t.membership.c.agent_id == agent_id, t.membership.c.active.is_(True)
+            )
+        ).one()
+
+
+@pytest.mark.parametrize("role", OPENED)
+def test_a_kept_agent_on_a_new_base_is_isolated_when_its_owner_leaves(
+    on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, role: str
+) -> None:
+    """Listed, the role is still beyond the limits for an agent at trust `member` whose owner
+    left: the hub isolates it and its lift is `outside_owner` (§6.2). A kept `coder` stays (the
+    counter-check)."""
+    _open(owner, role)
+    kept = _friends_agent(migrated, owner, make_client, role)
+    coder = factory.agent(migrated, _row(migrated, kept.agent_id).project_id, kept.friend.id)
+    assert owner.delete(f"{P}/members/{kept.friend.id}").status_code == 200
+    row = _row(migrated, kept.agent_id)
+    assert (row.trust, row.role, row.isolated_by) == ("member", role, "hub")
+    assert row.isolated_since is not None
+    assert _row(migrated, coder.agent_id).isolated_since is None
+    refused = owner.delete(f"{P}/members/{kept.agent_id}/isolate")
+    assert _fields(refused) == {"member": "outside_owner"}
+
+
+@pytest.mark.parametrize("role", [*OPENED, "qa", "auditor"])
+def test_a_kept_coder_is_never_set_to_a_new_base(
+    on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, role: str
+) -> None:
+    """A `PATCH` of a kept agent at trust `member` to a listed role on a new base, a project
+    role on `reviewer` or `tester` included, is `outside_owner` (§6.2); to a listed `designer`
+    it is not (the counter-check)."""
+    _roles(owner, KEPT_PROJECT_ROLES)
+    _open(owner, role, "designer")
+    kept = _friends_agent(migrated, owner, make_client, "coder")
+    assert owner.delete(f"{P}/members/{kept.friend.id}").status_code == 200
+    assert _row(migrated, kept.agent_id).isolated_since is None
+    refused = owner.patch(f"{P}/members/{kept.agent_id}", {"role": role})
+    assert _fields(refused) == {"role": "outside_owner"}
+    asked = owner.patch(f"{P}/members/{kept.agent_id}", {"role": "designer"})
+    assert asked.status_code in (200, 202), asked.text
+
+
+@pytest.mark.parametrize("base", ["reviewer", "tester"])
+def test_a_project_role_a_kept_agent_holds_is_not_moved_to_a_new_base(
+    on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, base: str
+) -> None:
+    """`PUT …/roles` would give the kept agent a new base by moving its project role: refused
+    `outside_roles` (§2.3, §6.2); with no kept holder the move goes through (the
+    counter-check)."""
+    _roles(owner, [{"name": "doc-writer", "base": "writer"}])
+    _open(owner, "doc-writer")
+    kept = _friends_agent(migrated, owner, make_client, "coder")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == kept.agent_id)
+            .values(role="doc-writer", role_base="writer")
+        )
+    assert owner.delete(f"{P}/members/{kept.friend.id}").status_code == 200
+    assert _row(migrated, kept.agent_id).isolated_since is None
+    moved = flow.put_roles(owner, P, [{"name": "doc-writer", "base": base}])
+    assert _fields(moved) == {"custom[0].base": "outside_roles"}
+    assert owner.delete(f"{P}/members/{kept.agent_id}").status_code == 200
+    _roles(owner, [{"name": "doc-writer", "base": base}])
+
+
+# --- `releases:write`: no release card from outside ----------------------------------------------
+
+
+@pytest.mark.parametrize("role", ["reviewer", "purple-team"])
+def test_an_outside_releaser_writes_no_release_card(
+    on: None,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    role: str,
+) -> None:
+    """Its role gives `releases:write`, yet at trust `outside` it creates no release card
+    (`forbidden` `outside_trust`, §2.3 "What it writes", §6.7), edits no release field and ticks
+    no checklist item: both routes are on its write list, but a release card is not one it reads
+    (`public_cards.outside_clause`), so both answer `not_found` before `releases:write` is asked
+    (§2.3). A member's agent of the role does all three (the counter-check)."""
+    _open(owner, role)
+    agent = _outsiders_agent(make_client, owner, outsider, role)
+    release = {"kind": "release", "title": "9.9.9", "release": {"version": "9.9.9"}}
+    refused = agent.post(f"{P}/tasks", release)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"] == {"reason": "outside_trust", "field": "kind"}
+    members = flow.agent(make_client, owner, role=role)
+    made = members.post(f"{P}/tasks", release)
+    assert made.status_code == 201, made.text
+    path = f"{P}/tasks/{made.json()['id']}"
+    listed = members.patch(path, {"release": {"checklist": [{"text": "notes"}]}})
+    assert listed.status_code == 200, listed.text
+    before = listed.json()["release"]
+    tick = f"{path}/checklist/{before['checklist'][0]['id']}"
+    edit = {"release": {"checklist": [{"text": "from outside"}]}}
+    assert agent.patch(path, edit).status_code == 404
+    assert agent.post(tick, {"done": True}).status_code == 404
+    assert owner.get(path).json()["release"] == before
+    assert members.post(tick, {"done": True}).status_code == 200
+    assert members.patch(path, edit).status_code == 200
+
+
+# --- a security team's role guide from outside: the hub's default alone ------------------------
+
+
+def _guides(owner: flow.Human, role: str) -> None:
+    """The role's guide in the project and on the project owner's account, both set."""
+    texts = {"guides": {"role": {role: {"markdown": f"{role}: staging is at 10.0.0.9."}}}}
+    for path in ("/me/briefings", f"{P}/briefings"):
+        set_ = owner.patch(path, texts)
+        assert set_.status_code == 200, set_.text
+
+
+@pytest.mark.parametrize("role", TEAMS)
+def test_an_outside_security_team_gets_the_hubs_default_guide_alone(
+    on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory, role: str
+) -> None:
+    """The project's and the account's `guides.role.<team>`, where §6.28 asks the owner to keep
+    the red team's targets, never reach an agent with trust `outside`: its packet's guide is the
+    hub's default, with no `guide_by` (the lead's ruling of 2026-12-26). Without the project's
+    text it still does not fall back to the account's. A member's agent of the team gets the
+    project's text (the counter-check)."""
+    _open(owner, role)
+    _guides(owner, role)
+    agent = _outsiders_agent(make_client, owner, outsider, role)
+    expected = {"role": guide.ROLE[role], "guide_by": None}
+    assert {k: agent.resume().json()["membership"]["guide"][k] for k in expected} == expected
+    removed = owner.patch(f"{P}/briefings", {"guides": {"role": {role: None}}})
+    assert removed.status_code == 200, removed.text
+    assert {k: agent.resume().json()["membership"]["guide"][k] for k in expected} == expected
+    _guides(owner, role)
+    members = flow.agent(make_client, owner, role=role)
+    theirs = members.resume().json()["membership"]["guide"]
+    assert theirs["role"].startswith(f"{role}: staging") and theirs["guide_by"] == "maintainer"
+
+
+def test_an_outside_reviewer_keeps_the_projects_role_guide(
+    on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
+) -> None:
+    """Only the security teams read the default alone: an outside `reviewer` gets the project's
+    `guides.role.reviewer` with its `guide_by`, as before."""
+    _open(owner, "reviewer")
+    _guides(owner, "reviewer")
+    agent = _outsiders_agent(make_client, owner, outsider, "reviewer")
+    got = agent.resume().json()["membership"]["guide"]
+    assert got["role"].startswith("reviewer: staging") and got["guide_by"] == "maintainer"
