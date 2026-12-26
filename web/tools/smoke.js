@@ -20401,10 +20401,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && main.querySelector(".entries-box").childNodes[0] === caPointer(),
       "chat request: not in a project's inbox, whose list starts with how many personal requests wait on All projects, linked");
     const caAll = win.Maity.api.getAll;
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
+    // The project's inbox asks for its personal requests with a query (§7, `personal=true`).
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerNone = !caPointer() && !!main.querySelector(".entries-box");
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerOne = caPointer() && text(caPointer()) === "1 personal request waits on All projects.";
     win.Maity.api.getAll = caAll;
@@ -30623,7 +30624,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const waitPersonal = { id: "req-pm01", class: "info", title: "agent-b is not listening", summary: "", options: [], replies: [{ id: "seen", label: "Seen" }],
     priority: "normal", to: "human:hum-maintainer", asked_by: { member_id: "hub", display_name: "Maity" }, task_id: null, task: null,
     while_open: "proceed", personal: true, status: "open", answer: null, project: { full_name: "maintainer/maity", name: "Maity" }, created_at: "2026-10-29T10:00:00Z" };
-  win.Maity.api.getAll = (p) => (p === "/requests" ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
+  // The project's inbox reads GET /requests?status=open&personal=true (§7): only the personal requests.
+  const waitPersonalRead = (p) => p.split("?")[0] === "/requests";
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelector(".waiting-activity") && !text(main).includes("Request updates") && !text(main).includes("Reading what else is new"),
     "inbox: the requests alone, no block of other activity under them");
@@ -30639,7 +30642,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelectorAll("li.entry").some((li) => text(li).includes("agent-b is not listening")), "inbox: another project's personal request is not listed there");
   // The personal requests failing to read: the project's own are listed, the failure said, no list quietly short of the tab.
-  win.Maity.api.getAll = (p) => (p === "/requests" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelectorAll("li.entry").length > 0 && text(main).includes("Your personal requests about this project could not be read: down"),
     "inbox: a failed read of the personal requests is said, the project's own still listed");
