@@ -5335,6 +5335,13 @@ window.Maity = window.Maity || {};
       // §6.25: a rename is an owner's (project_names.rename, :149-152), after the authorisation; an agent was
       // refused humans_only above, a human without project:admin the scope.
       if ("slug" in body && body.slug != null && !whoOwner) fail(403, "forbidden", "a project is renamed by an owner", path);
+      // §6.1, §6.28: the project's briefing moved to its `project` text; after the authorisation
+      // (onboarding.replace_setting reads the setting after _authorise_patch) and before any
+      // change, so the PATCH fails whole.
+      const onboardingBody = sets.onboarding;
+      if (onboardingBody && typeof onboardingBody === "object" && "briefing" in onboardingBody) {
+        fail(400, "invalid", "the request does not validate", path, { fields: { "settings.onboarding.briefing": "moved" } });
+      }
       // §6.25: a rename; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
         const owner = p.full_name.split("/")[0];
@@ -5410,7 +5417,6 @@ window.Maity = window.Maity || {};
       }
       if (body.settings && "onboarding" in body.settings) {
         const value = body.settings.onboarding || { check_in_with: "coordinator" };
-        if (value.briefing && [...value.briefing].length > BRIEFING_CHARS) fail(400, "invalid", "Briefing too long", path);
         const old = (p.settings || {}).onboarding || {};
         p.settings = Object.assign({}, p.settings, { onboarding: Object.assign({}, value, {
           version: (old.version || 0) + 1, by: me().member, updated_at: nowIso(),

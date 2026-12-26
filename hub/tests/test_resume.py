@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import Engine, func, select
 
-from maity_hub import CLI_VERSION, catalog, guide
+from maity_hub import CLI_VERSION, briefing_layers, catalog, guide
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -81,16 +81,32 @@ def test_the_packet_has_every_part_of_the_contract(
         "reports_to": owner.id,
         "areas": ["hub/"],
         "capabilities": [],
-        "guide": {
-            "trust": guide.TRUST["member"],
-            "role": guide.ROLE["coder"],
-            "guide_by": None,
-        },
         "scopes": ["project:read", "tasks:write", "requests:ask", "events:post"],
         "paused": None,
         "isolated": None,  # §6.2
-        "briefing": None,
-        "briefing_source": None,
+        # §5.2, §6.28: the layers; with no text written, the hub's two guides alone, and no
+        # `guide` or one-text fields beside them (the break of req-yg92aqzf1knw).
+        "briefing": {
+            "notice": briefing_layers.NOTICE,
+            "layers": [
+                {
+                    "layer": "guide_trust",
+                    "scope": "hub",
+                    "markdown": guide.TRUST["member"],
+                    "by": {"kind": "hub"},
+                    "version": None,
+                    "updated_at": None,
+                },
+                {
+                    "layer": "guide_role",
+                    "scope": "hub",
+                    "markdown": guide.ROLE["coder"],
+                    "by": {"kind": "hub"},
+                    "version": None,
+                    "updated_at": None,
+                },
+            ],
+        },
         "discuss_first": {"on": False, "source": "preference"},  # §19.4: the owner's switch
         "chat_url": f"https://hub.example/maintainer/maity/chat/{agent.id}",  # §5.2
         "bridges": [],  # §2.3: nobody lends it their hands

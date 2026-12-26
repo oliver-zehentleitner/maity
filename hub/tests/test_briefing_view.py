@@ -56,7 +56,10 @@ def test_the_owner_reads_the_parts_that_say_who_it_is_and_nothing_of_its_work(
     assert {"generated_at", "me", "membership", "rules", "preferences", "memory"} <= set(view)
     assert "keep_the_why" in view and view["rules"]["markdown"]
     assert view["me"]["member_id"] == agent.id and "session" not in view["me"]
-    assert view["membership"]["guide"]["role"]
+    # The layers of §6.28, as the packet carries them (§19.3.1); no `guide` beside them.
+    assert flow.text_of(view["membership"], "guide_role")
+    assert "guide" not in view["membership"] and "briefing_source" not in view["membership"]
+    assert view["membership"]["briefing"] == agent.resume().json()["membership"]["briefing"]
     for work in ("events", "claims", "assigned", "requests", "handover", "ticker", "session"):
         assert work not in view
 

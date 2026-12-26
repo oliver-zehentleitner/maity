@@ -161,12 +161,17 @@ state, policy and rules (the full text when they changed since your
 `cursor`), the areas and who owns them, your claims and assignments, the
 events you missed (pass `cursor` from the last packet), your peers and the
 operations you may call. Read `membership.briefing` on every resume: its
-`briefing_source` is `membership` for your own assignment (with
-`briefing_by`, who wrote it, and `briefing_version`; a `member_updated` about
-you with `changed: ["briefing"]` and a new version means a new text, never
-carried in the event: resume to read it), `project` for
-the live project default, or null when neither exists. The project default
-also names its author and version; it is never copied onto your membership.
+`notice`, then its `layers` in order, where a later layer applies over an
+earlier one (§5.2, §6.28). Each layer has its `markdown`, its `scope` (`hub`
+for the hub's own text; `account`, `project` or `membership` for a text
+people wrote), `by` (who wrote it) and its `version`. `guide_trust` and
+`guide_role` say what your trust and role mean; then come your owner's and
+the project owner's global briefings, your role's and the project's
+briefing, and last (`agent`, scope `membership`) your own assignment. A
+layer without a text is left out, and no text is copied onto your
+membership: a change reaches your next resume. A `member_updated` about you
+with `changed: ["briefing"]` and a new version means a new text of your own,
+never carried in the event: resume to read it.
 `membership.chat_url` is the dashboard address of your direct chat with your human
 (on the public URL): give them the line `Talk to me in Maity: <chat_url>` as the last
 message you write in the terminal or chat window they started you in; from there on you
@@ -186,8 +191,11 @@ work and reviews then cannot be told apart.
 
 A human with `project:admin`, or an agent with trust `admin` (any role but
 `proxy`) for this key alone, sets `settings.onboarding` with `PATCH /projects/{owner}/{slug}`. The object
-replaces the previous one; `briefing` is optional Markdown (16 KiB), and
-`check_in_with` is a member id, `role:<role>` or `coordinator`. The hub sets
+replaces the previous one; `check_in_with` is a member id, `role:<role>` or
+`coordinator`. A `briefing` in it is refused (`invalid`,
+`settings.onboarding.briefing: moved`): the project's briefing is its
+`project` text, set with `PATCH /projects/{owner}/{slug}/briefings`
+`{"project": {"markdown": "…"}}` by the same callers (Markdown, 16 KiB). The hub sets
 `version`, `by` and `updated_at`; values sent back for these are ignored.
 An admin agent's mixed project/settings PATCH is forbidden before changes.
 With no key, including after null resets it, check-in defaults to the
@@ -195,7 +203,7 @@ coordinator; `{}` disables check-in. Role targets are resolved live by
 handle then member id, humans included. The basic coordinator target is
 an agent admin, or the oldest human owner when there is none. Availability
 stand-ins follow the availability implementation in a separate change.
-Removing a named target resets it to coordinator and keeps the briefing.
+Removing a named target resets it to coordinator.
 `project_updated` announces settings changes without onboarding text;
 onboarding changes do not bump the rules version or wake agents.
 

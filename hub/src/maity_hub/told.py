@@ -67,12 +67,12 @@ def setup_block(conn: Connection, project: Any) -> dict[str, Any]:
     return {"setup": waiting} if waiting else {}
 
 
-def guide_block(
-    conn: Connection, project: Any, mine: Membership, *, bridging: bool
+def briefing_block(
+    conn: Connection, project: Any, mine: Membership, *, bridging: bool, view: bool = False
 ) -> tuple[briefing_layers.Assembled, dict[str, Any]]:
-    """The membership's assembled layers (§6.28) and, from them, the packet's `guide` and
-    one-text `briefing` (`briefing_layers.legacy`); an agent from outside gets its own text only
-    (§2.3)."""
+    """The membership's assembled layers (§6.28) and, from them, `membership.briefing` as layers
+    (`briefing_layers.layers`, §5.2); `view` for the view of §19.3.1. An agent from outside reads
+    none of the project's briefings (§2.3)."""
     built = briefing_layers.assemble(
         conn,
         project,
@@ -80,7 +80,8 @@ def guide_block(
         bridging=bridging,
         restricted=mine.id in restricted.resolve(conn, project),
     )
-    return built, briefing_layers.legacy(conn, built, outside=access.reads_from_outside(mine))
+    shown = briefing_layers.layers(conn, built, view=view, outside=access.reads_from_outside(mine))
+    return built, shown
 
 
 def keep_the_why_block(project: Any, settings: Settings, credential: Any) -> dict[str, Any]:

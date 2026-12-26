@@ -95,7 +95,7 @@ def test_the_stored_by_carries_no_name(owner: flow.Human, make_client: ClientFac
         make_client, owner, role="admin", agent={"handle": "agent-a", "display_name": "A"}
     )
     written = admin.patch(
-        "/projects/maintainer/maity", {"settings": {"onboarding": {"briefing": "hi"}}}
+        "/projects/maintainer/maity", {"settings": {"onboarding": {"check_in_with": "trust:owner"}}}
     )
     assert written.status_code == 200, written.text
     by = owner.get("/projects/maintainer/maity").json()["settings"]["onboarding"]["by"]

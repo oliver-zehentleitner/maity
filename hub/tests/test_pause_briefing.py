@@ -138,8 +138,9 @@ def test_the_briefing_reaches_the_agent_in_every_packet_and_never_the_join_page(
     page = make_client().get(f"/join/{token}").text
     assert "second pair of eyes" not in page
     agent = flow.agent(make_client, owner, briefing=BRIEFING)
-    assert agent.resume().json()["membership"]["briefing"] == BRIEFING
-    assert agent.resume().json()["membership"]["briefing"] == BRIEFING  # every time
+    # The `agent` layer of the briefing (§5.2, §6.28).
+    assert flow.text_of(agent.resume().json()["membership"], "agent") == BRIEFING
+    assert flow.text_of(agent.resume().json()["membership"], "agent") == BRIEFING  # every time
 
 
 def test_the_briefing_is_shown_to_the_member_and_the_admins_only(
@@ -170,7 +171,9 @@ def test_an_admin_edits_the_briefing_and_the_event_leaves_it_out(
     )
     assert changed.status_code == 200, changed.text
     assert changed.json()["briefing"] == "Now: the release checklist."
-    assert agent.resume().json()["membership"]["briefing"] == "Now: the release checklist."
+    assert (
+        flow.text_of(agent.resume().json()["membership"], "agent") == "Now: the release checklist."
+    )
     updated = _events(migrated, "member_updated")[-1]
     assert updated.audience[0] == "all" and "briefing" not in updated.payload
     cleared = owner.patch(f"/projects/maintainer/maity/members/{agent.id}", {"briefing": None})
