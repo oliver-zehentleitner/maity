@@ -199,6 +199,8 @@ window.Maity = window.Maity || {};
     if (parts[0] === "explore" && !parts[1]) return { scope: "explore" };
     // /account/orgs[/<handle>]: organisations (§6.26), under the account (organisations.md).
     if (parts[0] === "account" && parts[1] === "orgs") return { scope: "orgs", args: parts.slice(2) };
+    // The mail's link that confirms an unconfirmed account's address (§2.11.4, js/unconfirmed.js).
+    if (parts[0] === "account" && parts[1] === "confirm-address" && !parts[2]) return { scope: "confirm-address" };
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
     if (parts[0] === "account") return { scope: "account", args: parts.slice(1) };
@@ -653,6 +655,9 @@ window.Maity = window.Maity || {};
   }
   function goNext(next) {
     const n = safeNext(next);
+    // The address confirmation's link (§2.11.4): its token goes along in the fragment, which a
+    // route change would drop; the address changes quietly and the view is drawn here.
+    if (n && M.unconfirmed && M.unconfirmed.carry(n)) { render(); return; }
     // Replacing the login page's entry: Back does not lead to it again. The
     // root is no place of its own: a sign-in shown in place of a view stays there.
     if (n && n !== "/" && M.route.current().path !== n) M.route.go(n, { replace: true });
@@ -672,7 +677,9 @@ window.Maity = window.Maity || {};
   M.onEnrolmentRequired = () => { if (!enrolling) { enrolling = true; render(); } };
   // Signing in again returns to the same route.
   let sessionEnded = false;
-  M.onSessionEnded = (path, epoch) => {
+  // note: what the sign-in page says instead of "your session ended" (an unconfirmed account
+  // deleted at once, §2.11.4).
+  M.onSessionEnded = (path, epoch, note) => {
     if (sessionEnded || (epoch !== undefined && epoch !== (M.sessionEpoch || 0))) return;
     sessionEnded = true;
     kept = null;
@@ -686,12 +693,15 @@ window.Maity = window.Maity || {};
     // As a sign-out does: the next human in this tab starts with their own settings.
     M.notify.stopBrowser();
     M.notify.state.settings = null;
-    renderLogin(document.getElementById("main"), M.t("login.session_ended"));
+    renderLogin(document.getElementById("main"), note || M.t("login.session_ended"));
   };
 
   let keptEmail = "";
   function renderLogin(main, note) {
     document.title = M.t("login.page_title");
+    // Signed out at the address confirmation's link (req-jtr733a4gr5p, (2)): the login page leads
+    // back to it, its token kept (js/unconfirmed.js), and says why it is here.
+    if (M.unconfirmed && M.unconfirmed.atLogin(routeNext()) && !note) note = M.t("unconfirmed.login_note");
     // The app's bar stands where the frame cannot be read (§16.7.4); js/site-chrome.js hides it meanwhile.
     append(clear(document.getElementById("header")), h("div", { class: "bar" },
       brandTitle(false, "div"),
@@ -729,6 +739,12 @@ window.Maity = window.Maity || {};
           const next = routeNext();
           const answer = await M.api.post("/auth/login", Object.assign({ email: email.value.trim(), password: password.value }, next ? { next } : {}));
           password.value = "";
+          // The address confirmation's link keeps its token in the page for this sign-in: none
+          // stored for a provider's stays behind (js/unconfirmed.js).
+          if (M.unconfirmed) M.unconfirmed.unstore();
+          // A sign-in that must set the factor up first answers no next (§2.8.5): from the link's
+          // login page, on to the link, whose page confirms before the setup.
+          if (answer && answer.second_factor === "enrolment_required" && M.unconfirmed && M.unconfirmed.carryToEnrolment(next)) { render(); return; }
           goNext(answer && answer.next);
         } catch (err) {
           password.value = "";
@@ -790,18 +806,30 @@ window.Maity = window.Maity || {};
     enrolling = true;
     M.security.enrolPage(main, render, logout);
   }
+  // The address confirmation's link in an enrolment session (js/unconfirmed.js): as the setup, a
+  // late refusal leaves it alone; its button leads to the setup, at the dashboard's start.
+  function renderEnrolmentConfirm(main) {
+    append(clear(document.getElementById("header")), h("div", { class: "bar" }, brandTitle(false), themeMenu()));
+    enrolling = true;
+    document.title = M.t("unconfirmed.confirm.title") + " · Maity";
+    M.unconfirmed.enrolmentView(main, () => M.route.go("/all", { replace: true }));
+  }
   function renderStepElsewhere(main, signedIn) {
     append(clear(document.getElementById("header")), h("div", { class: "bar" }, brandTitle(false), themeMenu()));
     M.secondFactor.elsewhere(main, signedIn);
   }
 
-  // The one page of a pending account (§2.7.5): it may sign out, nothing else.
-  function renderPending(main) {
+  // The one page of a pending account (§2.7.5): it may sign out, nothing else; while its address is
+  // unconfirmed also confirm it, send the mail again or to another address, and delete itself
+  // (§2.11.4). token: the confirmation link's, when the page was opened from it.
+  function renderPending(main, member, token) {
     document.title = M.t("pending.page_title");
     append(clear(document.getElementById("header")), h("div", { class: "bar" }, brandTitle(false), themeMenu()));
+    const deleted = () => M.onSessionEnded(null, undefined, M.t("unconfirmed.deleted"));
     append(clear(main), h("section", { class: "pending-account" },
       h("h2", null, M.t("pending.title")),
       h("p", null, M.t("pending.text")),
+      member && M.unconfirmed ? M.unconfirmed.pendingPart(member, token, deleted) : null,
       h("button", { type: "button", onclick: logout }, M.t("pending.sign_out"))));
   }
 
@@ -823,6 +851,7 @@ window.Maity = window.Maity || {};
       await ending;
     } finally {
       if (M.clearChatDrafts) M.clearChatDrafts();
+      if (M.unconfirmed) M.unconfirmed.forget();
       M.notify.stopBrowser();
       M.notify.state.settings = null;
       // The start page is the hub's to answer (§16.7): signed out, `/` may be the landing page, so
@@ -1704,6 +1733,8 @@ window.Maity = window.Maity || {};
     explore: { header: () => M.t("tabs.explore"), title: () => M.t("tabs.explore"), view: (ctx, root) => exploreView(ctx, root) },
     account: { header: () => M.t("header.account"), title: () => M.t("view.account"),
       view: (ctx, root, where) => M.views.account(ctx, root, where.args) },
+    "confirm-address": { header: () => M.t("header.account"), title: () => M.t("unconfirmed.confirm.title"),
+      view: (ctx, root) => M.unconfirmed.confirmView(ctx, root) },
     orgs: { header: () => M.t("header.orgs"),
       title: (where) => (where.args && where.args[0] ? M.t("view.org", { handle: M.orgs.handleOf(where.args[0]) }) : M.t("view.orgs")),
       view: (ctx, root, where) => M.views.orgs(ctx, root, where.args) },
@@ -2634,6 +2665,9 @@ window.Maity = window.Maity || {};
           // sign-in is (js/visitor.js); otherwise the login. A drawing overtaken while it read the
           // session asks for no page: a click during the first drawing went elsewhere.
           if (seq !== renderSeq) return;
+          // The address confirmation's link signed out (req-jtr733a4gr5p, (2)): to the login page,
+          // which leads back to it with its token once signed in (js/unconfirmed.js).
+          if (where.scope === "confirm-address" && M.unconfirmed) { M.unconfirmed.toSignIn(); renderLogin(main); return; }
           const shown = M.visitor ? await M.visitor.page(main, document.getElementById("header"), where, wherePath, { signedIn: false, brand: brandTitle(false), tools: themeMenu(), live: () => seq === renderSeq }) : false;
           if (shown) return;
           // The hub's own page in <main> stands when its data could not be read. A dashboard
@@ -2662,6 +2696,11 @@ window.Maity = window.Maity || {};
       if (session && session.second_factor === "enrolment_required" && M.security) {
         if (seq !== renderSeq) return;
         if (M.maintenance.running()) M.maintenance.fullPage(main, document.getElementById("header"), { me: null, brand: brandTitle(true), tools: [themeMenu(), maintenanceSignOut()] });
+        // The address confirmation's link works there too (§2.8.5, §2.11.4): its page, then the setup.
+        else if (where.scope === "confirm-address" && M.unconfirmed) renderEnrolmentConfirm(main);
+        // A provider's sign-in that must set the factor up lands at `/` (§2.8.5), the link's token
+        // stored for it: the link's page first, which takes it once; every other page the setup.
+        else if (M.unconfirmed && M.unconfirmed.waiting()) { M.route.go(M.unconfirmed.LINK, { replace: true, quiet: true }); renderEnrolmentConfirm(main); }
         else renderEnrolment(main);
         return;
       }
@@ -2678,15 +2717,21 @@ window.Maity = window.Maity || {};
       M.notify.resume();
       // An account that waits for approval (§2.7.5) sees that, and nothing else.
       if (me.member && me.member.account_status === "pending") {
+        // The address confirmation's link (§2.11.4) is confirmed on that page, at the link's
+        // address until it is done (js/unconfirmed.js).
+        const token = where.scope === "confirm-address" && M.unconfirmed ? M.unconfirmed.takeToken() : null;
         // Its one page has its own address (§16.11): /account/pending.
-        if (M.route.current().path !== "/account/pending") M.route.go("/account/pending", { replace: true });
-        renderPending(main);
+        if (!token && M.route.current().path !== "/account/pending") M.route.go("/account/pending", { replace: true });
+        renderPending(main, me.member, token);
         return;
       }
       // The tab's presence for the mail hold (§18.4); js/presence.js decides whether this page sends it.
       M.presence.start(me);
       if (where.scope === null || where.scope === "login") {
         const next = where.scope === "login" ? routeNext() : null;
+        // Signed in already at a login page that leads to the address confirmation's link: on to
+        // it with the token in the fragment (js/unconfirmed.js).
+        if (next && M.unconfirmed && M.unconfirmed.carry(next)) { render(); return; }
         M.route.go(next || (me.projects.length === 1 ? projectLink(me.projects[0].full_name, "inbox") : "/all"), { replace: true });
         return;
       }
@@ -2861,6 +2906,9 @@ window.Maity = window.Maity || {};
     root.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); scrollCue(nav); });
     renderBanner(ctx, bannerReads);
     renderFactorBanner(ctx);
+    // An unconfirmed account's banner (§2.11.4), from the /me this drawing read: at the very top.
+    const unconfirmed = M.unconfirmed ? M.unconfirmed.banner(ctx) : null;
+    if (unconfirmed) main.insertBefore(unconfirmed, main.firstChild);
     // The first steps (js/first-steps.js): the welcome box or the step bar, right above the view.
     if (M.firstSteps) M.firstSteps.draw(ctx, { scope: where.scope, route: item ? item.route : null }, factorSession, root, here);
     // A page that acts once it is shown (What's new: the newest seen), never for one left meanwhile.

@@ -2,7 +2,8 @@
 // form asks for the address and a password; the hub answers the same for
 // every address, and the account is made from the link it mails. Offered
 // where the instance registers (GET /auth/methods), or where the
-// invitation the person comes from admits them (§3.4).
+// invitation the person comes from admits them (§3.4). /register/provider
+// is the sign-up of a GitHub or GitLab identity no account has (§2.11.3).
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -37,6 +38,7 @@ window.Maity = window.Maity || {};
   }
 
   async function register(main, header, next) {
+    if (M.route.current().path === "/register/provider") { await fromProvider(main, header); return; }
     if (!drawnBox || main.querySelector("article.register") !== drawnBox) handed = null;
     // Signed in, there is nothing to register: on to next, or the start.
     const session = await M.api.get("/auth/session").then(() => true, () => false);
@@ -175,6 +177,161 @@ window.Maity = window.Maity || {};
     if (err.code === "rate_limited") return { message: M.t("register.refused.rate_limited") };
     const refused = M.fieldRefusal(err, { anyCode: true });
     return refused ? { message: refused.message } : err;
+  }
+
+  // /register/provider (§2.11.3): where the hub's callback sends a GitHub or GitLab identity no
+  // account has. The draft it stored is bound to this browser by a cookie the page never sees
+  // (maity_signup) and lives 10 minutes: GET /auth/oauth/signup reads it, POST uses it once. The
+  // provider is named by the one label map (M.sessions.providerLabel), not the hub's label.
+  async function fromProvider(main, header) {
+    const session = await M.api.get("/auth/session").then(() => true, () => false);
+    if (session) { M.route.go("/all", { replace: true }); return; }
+    M.authPages.bar(header);
+    document.title = M.t("register.provider.page_title") + " · Maity";
+    const box = h("article", { class: "register register-provider" });
+    const legal = M.legal.links();
+    const page = M.authPages.door(null, [box, legal]);
+    append(clear(main), page);
+    M.siteChrome.enter("/register", () => { legal.remove(); });
+    const toLogin = () => h("a", { href: "/login" }, M.t("register.provider.start_again"));
+    // A draft that is gone (expired, used, voided by a new start or a provider switched off) is
+    // one answer, 404, here and on the POST.
+    const gone = () => append(clear(box), h("h1", null, M.t("register.provider.page_title")),
+      h("p", { class: "flag", role: "status" }, M.t("register.provider.gone")),
+      h("p", null, M.tn("register.provider.gone_next", { login: toLogin(), register: h("a", { href: "/register" }, M.t("register.provider.with_address")) })));
+    let draft;
+    try {
+      draft = await M.api.get("/auth/oauth/signup");
+    } catch (err) {
+      if (err.status === 404) { gone(); return; }
+      append(box, h("h1", null, M.t("register.provider.page_title")),
+        h("p", { class: "send-status failed" }, M.t("register.provider.read_failed", { reason: providerWords(err).message })));
+      return;
+    }
+    const provider = M.sessions.providerLabel(draft.provider);
+    const field = (id, label, input, hint) => {
+      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+      input.setAttribute("aria-describedby", (hint ? id + "-hint " : "") + id + "-error");
+      return { input, error, nodes: [h("label", { for: id }, label), input, hint ? h("p", { class: "hint", id: id + "-hint" }, hint) : null, error] };
+    };
+    const address = h("input", { id: "provider-address", type: "email", readonly: true });
+    address.value = draft.address || "";
+    const handle = field("provider-handle", M.t("register.provider.handle"),
+      h("input", { id: "provider-handle", autocomplete: "username", spellcheck: "false", autocapitalize: "none", required: true }), M.t("register.provider.handle_hint"));
+    handle.input.value = draft.handle_suggestion || "";
+    const name = field("provider-name", M.t("register.provider.display_name"),
+      h("input", { id: "provider-name", autocomplete: "name", required: true }), M.t("register.provider.display_name_hint"));
+    const password = field("provider-password", M.t("register.password", { min: PASSWORD_MIN }),
+      h("input", { id: "provider-password", type: "password", autocomplete: "new-password", required: true, minlength: String(PASSWORD_MIN) }), M.t("register.provider.password_hint"));
+    const repeat = field("provider-repeat", M.t("register.repeat"), h("input", { id: "provider-repeat", type: "password", autocomplete: "new-password", required: true }));
+    // The terms (§2.7.2), with the version the GET named: it is the one sent, so terms changed
+    // meanwhile are the POST's field error. A link only when plain https.
+    const terms = draft.terms && draft.terms.version ? draft.terms : null;
+    const termsUrl = terms && M.dom.safeUrl(terms.url);
+    const termsBox = terms ? h("input", { id: "provider-terms", type: "checkbox", required: true }) : null;
+    const termsPart = terms ? field("provider-terms", null, termsBox) : null;
+    const all = [handle, name, password, repeat].concat(termsPart ? [termsPart] : []);
+    const show = (errors) => {
+      all.forEach((f) => { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); });
+      errors.forEach(([f, words]) => { f.error.textContent = words; f.input.setAttribute("aria-invalid", "true"); });
+      if (errors.length) errors[0][0].input.focus();
+    };
+    const status = M.statusLine();
+    const submit = h("button", { type: "submit", class: "btn btn-primary" }, M.t("register.provider.submit"));
+    const form = h("form", {
+      class: "register-form",
+      novalidate: true,
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const errors = [];
+        if (!handle.input.value.trim()) errors.push([handle, M.t("register.provider.need_handle")]);
+        if (!name.input.value.trim()) errors.push([name, M.t("register.provider.need_name")]);
+        if ([...password.input.value].length < PASSWORD_MIN) errors.push([password, M.t("register.short_password", { min: PASSWORD_MIN })]);
+        else if (password.input.value !== repeat.input.value) errors.push([repeat, M.t("register.passwords_differ")]);
+        if (termsBox && !termsBox.checked) errors.push([termsPart, M.t("register.provider.terms_required")]);
+        show(errors);
+        if (errors.length) { status.done(); return; }
+        submit.disabled = true;
+        status.busy(M.t("register.provider.sending"));
+        const chosenSite = M.i18n.explicit();
+        let answer;
+        try {
+          answer = await M.api.post("/auth/oauth/signup", Object.assign({ handle: handle.input.value.trim(), display_name: name.input.value.trim(),
+            password: password.input.value }, terms ? { terms_version: terms.version } : {}, chosenSite ? { interface_language: chosenSite } : {}));
+        } catch (err) {
+          submit.disabled = false;
+          if (err.status === 404) { gone(); return; }
+          const at = { handle, display_name: name, password, terms_version: termsPart };
+          const fields = M.dom.invalidFields(err);
+          const said = fields ? Object.entries(fields).filter(([k]) => at[k]).map(([k, reason]) => [at[k], fieldWords(k, reason)]) : [];
+          if (said.length) { show(said); status.done(); return; }
+          if (err.status === 409 && err.details && err.details.reason === "address_has_account") {
+            append(clear(box), h("h1", null, M.t("register.provider.page_title")),
+              h("p", { class: "flag", role: "status" }, M.t("register.provider.has_account", { provider })),
+              h("p", null, h("a", { href: "/login" }, M.t("register.have_account.link"))));
+            return;
+          }
+          status.fail(M.t("register.provider.not_made"), providerWords(err));
+          return;
+        }
+        // Under `open` the account is made at once (§2.11.3), unconfirmed (§2.11.4): 200 and the
+        // session set. Signed in, on to the answer's next, where the banner asks to confirm the
+        // address. Under `second_factor: email` a second-factor session instead, whose mail went to
+        // the unconfirmed address: its step's own address, as after a sign-in link (§2.8.2), and
+        // the next kept on the session.
+        if (answer && answer.second_factor) {
+          M.route.go("/sign-in/second-factor", { replace: true });
+          return;
+        }
+        if (answer && answer.member) {
+          M.route.go(M.safeNext(answer.next) || "/", { replace: true });
+          return;
+        }
+        // Otherwise 202, the same for every address (allowlist, closed, a blocked address).
+        const hours = Math.round(((answer && answer.expires_in) || 86400) / 3600);
+        clear(box);
+        const done = h("h2", { tabindex: "-1" }, M.t("register.check_mail"));
+        append(box, h("span", { class: "sent-icon", "aria-hidden": "true" }), done,
+          h("p", null, M.t("register.link_sent", { address: draft.address, count: hours })),
+          h("p", null, M.t("register.provider.follow")),
+          h("p", { class: "muted" }, M.t("register.provider.no_mail")));
+        window.setTimeout(() => done.focus(), 0);
+      },
+    },
+    h("label", { for: "provider-address" }, M.t("register.address")), address,
+    h("p", { class: "hint" }, M.t("register.provider.address_hint")),
+    handle.nodes, name.nodes, password.nodes, repeat.nodes,
+    termsPart ? h("label", { class: "check", for: "provider-terms" }, termsBox, " ",
+      M.tn("register.provider.terms", { terms: termsUrl ? h("a", { href: termsUrl, target: "_blank", rel: "noopener noreferrer" }, M.t("register.terms.word")) : M.t("register.terms.word"), version: terms.version })) : null,
+    termsPart ? termsPart.error : null,
+    submit, status.el);
+    append(box, h("h1", null, M.t("register.provider.title", { provider })),
+      h("p", null, M.t("register.provider.intro", { provider, login: draft.login || "" })),
+      form,
+      h("p", { class: "muted alt" }, M.tn("register.have_account", { link: h("a", { href: "/login" }, M.t("register.have_account.link")) })));
+  }
+
+  // A field the POST refused (§2.11.3, as §2.7.1's completion): the handle's syntax, a reserved
+  // or (under `open`) a taken one, the display name, a short password, the terms.
+  function fieldWords(field, reason) {
+    if (field === "handle") {
+      if (reason === "reserved") return M.t("register.provider.handle_reserved");
+      if (reason === "taken") return M.t("register.provider.handle_taken");
+      return M.t("register.provider.handle_invalid");
+    }
+    if (field === "display_name") return M.t("register.provider.display_name_invalid");
+    if (field === "password") return M.t("register.short_password", { min: PASSWORD_MIN });
+    if (field === "terms_version") return reason === "changed" ? M.t("register.provider.terms_changed") : M.t("register.provider.terms_required");
+    return String(reason);
+  }
+
+  // The hub's other answers: a rate limit (§2.11.7; new accounts per hour under `open`), as
+  // §2.7.3's are said; anything else as it came (a maintenance window among them).
+  function providerWords(err) {
+    if (err.code === "rate_limited") {
+      return { message: err.details && err.details.reason === "new_accounts_per_hour" ? M.t("register.provider.later") : M.t("register.refused.rate_limited") };
+    }
+    return err;
   }
 
   M.register = { page: register };

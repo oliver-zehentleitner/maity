@@ -5139,6 +5139,10 @@
     "en": "eb225fd04f71a530",
     "text": "a3fea6582157a34d"
   },
+  "error.reason.address_unconfirmed": {
+    "en": "45052f51192ccf93",
+    "text": "8f43f9e945f3046e"
+  },
   "error.reason.email_link": {
     "en": "daacd2a8b64c5175",
     "text": "2b24a3aea5453730"
@@ -5842,6 +5846,10 @@
   "forge.back.organisation_installation": {
     "en": "8f7fbdf0aed5a637",
     "text": "ccee1581190ff5de"
+  },
+  "forge.back.unknown": {
+    "en": "3f7a4bc03e74becd",
+    "text": "06a74f5115134661"
   },
   "forge.checked": {
     "en": "b9f2ab7c2e511c41",
@@ -6798,6 +6806,86 @@
   "header.while_away": {
     "en": "e68a1b814e519d87",
     "text": "0ebedd8fd5b10b4c"
+  },
+  "identities.gone": {
+    "en": "dcb4c22bbfee2ee1",
+    "text": "778aa2dfaf1278f3"
+  },
+  "identities.hint": {
+    "en": "bc326c5cff78a91f",
+    "text": "461723ee23959030"
+  },
+  "identities.link": {
+    "en": "be3317c937cf949d",
+    "text": "be11f5b1d63ad1bb"
+  },
+  "identities.link.what": {
+    "en": "f80d5fc1b8d1197f",
+    "text": "c44650c73b1aff9b"
+  },
+  "identities.never_used": {
+    "en": "f83ff657bcc76fa9",
+    "text": "42e9e6c2e4d879ed"
+  },
+  "identities.none": {
+    "en": "f92fbe46351f04b3",
+    "text": "7d4c8c9002b7ec26"
+  },
+  "identities.not_done": {
+    "en": "06bf0159246b4b8e",
+    "text": "dc7c918304a0f409"
+  },
+  "identities.read_failed": {
+    "en": "237127154ad907a3",
+    "text": "64e62e574b88b558"
+  },
+  "identities.refused.last": {
+    "en": "0ae7d30099e04f62",
+    "text": "19b53a6397c65866"
+  },
+  "identities.refused.provider_linked": {
+    "en": "3177313c3e13e546",
+    "text": "4c5576725708083a"
+  },
+  "identities.refused.rate": {
+    "en": "e3bd4e10180f0484",
+    "text": "b40f166d26926bed"
+  },
+  "identities.refused.standing": {
+    "en": "b34526230a9b02ac",
+    "text": "c31c7f23c21fb782"
+  },
+  "identities.starting": {
+    "en": "556b464ad95c9ff8",
+    "text": "1c4c45081367741b"
+  },
+  "identities.title": {
+    "en": "b4c237f52e321c85",
+    "text": "85a0423f406f6c82"
+  },
+  "identities.unlink": {
+    "en": "a10d0f4ca94d4ca8",
+    "text": "f14279dd431ed442"
+  },
+  "identities.unlink.what": {
+    "en": "d72070b6dd8f2532",
+    "text": "b416ae4aa1d2bda6"
+  },
+  "identities.unlink_label": {
+    "en": "a6e167b8960e1c09",
+    "text": "f962bafdaa885fd1"
+  },
+  "identities.unlinked": {
+    "en": "dc531480661c1eef",
+    "text": "8ab552c0237e04e2"
+  },
+  "identities.unlinking": {
+    "en": "20a5cb4d7d26ff77",
+    "text": "be1ad2a7a4c98f02"
+  },
+  "identities.used": {
+    "en": "57e2252486e7ec6e",
+    "text": "fc5ed6bf68f15a14"
   },
   "inbox.action.as_sent": {
     "en": "3e71fe2dffdff445",
@@ -12751,14 +12839,6 @@
     "en": "ba4c3985e0e7fe45",
     "text": "0fdf8cc8a0eadb13"
   },
-  "menu.later": {
-    "en": "03fa3c711c3abd7a",
-    "text": "31ba55119b51b627"
-  },
-  "menu.linked_accounts": {
-    "en": "b4c237f52e321c85",
-    "text": "85a0423f406f6c82"
-  },
   "menu.notifications": {
     "en": "bf6b93906d73e810",
     "text": "fa0b9d8f64d8c2eb"
@@ -16942,6 +17022,126 @@
   "register.passwords_differ": {
     "en": "bc20b19fc50c24b2",
     "text": "0bb83052a4f986d5"
+  },
+  "register.provider.address_hint": {
+    "en": "877489f57a4aa677",
+    "text": "120724f04fe0cf9c"
+  },
+  "register.provider.display_name": {
+    "en": "18c4fcd40ad3a751",
+    "text": "ea9b82c680e41a36"
+  },
+  "register.provider.display_name_hint": {
+    "en": "611f207d22530eaf",
+    "text": "e33a866fe84793f5"
+  },
+  "register.provider.display_name_invalid": {
+    "en": "4c39917f3fd97ff9",
+    "text": "2d6c272fbcc333f2"
+  },
+  "register.provider.follow": {
+    "en": "599c676e9630f9f0",
+    "text": "8c11b3a9ebd09978"
+  },
+  "register.provider.gone": {
+    "en": "b9ae8972db8285e7",
+    "text": "8f3e439a1ed56c68"
+  },
+  "register.provider.gone_next": {
+    "en": "972e986432ff9e7f",
+    "text": "a8b6b79a82d52464"
+  },
+  "register.provider.handle": {
+    "en": "41483b645efc0c65",
+    "text": "41483b645efc0c65"
+  },
+  "register.provider.handle_hint": {
+    "en": "b83f07916d982f95",
+    "text": "aafaa93530c86964"
+  },
+  "register.provider.handle_invalid": {
+    "en": "1a7251a7700bae5e",
+    "text": "2435b0acede8ab31"
+  },
+  "register.provider.handle_reserved": {
+    "en": "47853b5666dd29e0",
+    "text": "b19e99e142bcf5fa"
+  },
+  "register.provider.handle_taken": {
+    "en": "ebaf03718bb305ce",
+    "text": "1b3795a0f74db93f"
+  },
+  "register.provider.has_account": {
+    "en": "4b7f24c15f92b8fd",
+    "text": "c4ea61af2dbc674e"
+  },
+  "register.provider.intro": {
+    "en": "49888e771f4617cb",
+    "text": "a09216af312220c0"
+  },
+  "register.provider.later": {
+    "en": "2675d4a7d25abf24",
+    "text": "a291f8ed0cf5c1e7"
+  },
+  "register.provider.need_handle": {
+    "en": "7d16258bdb8d057a",
+    "text": "68d0806b96dcbf87"
+  },
+  "register.provider.need_name": {
+    "en": "4bc62f51546ec104",
+    "text": "40c86dfc4364ed1c"
+  },
+  "register.provider.no_mail": {
+    "en": "2e742249e92b97e2",
+    "text": "dcd3d6fd5c354d98"
+  },
+  "register.provider.not_made": {
+    "en": "bb3af839c1c8d031",
+    "text": "6f37c5bdd5d8384c"
+  },
+  "register.provider.page_title": {
+    "en": "3bf5c2b4fffd3a4d",
+    "text": "5125df8532f74053"
+  },
+  "register.provider.password_hint": {
+    "en": "9f34b58b0da84c96",
+    "text": "5dc4d8580e2b4195"
+  },
+  "register.provider.read_failed": {
+    "en": "3fedbbf87b6521d5",
+    "text": "512723deaac6459d"
+  },
+  "register.provider.sending": {
+    "en": "917703cb11a0cdb8",
+    "text": "775323fbcf39e29a"
+  },
+  "register.provider.start_again": {
+    "en": "f86ad912581bb93f",
+    "text": "de7e7f302c01c60d"
+  },
+  "register.provider.submit": {
+    "en": "e63588a861737d67",
+    "text": "5125df8532f74053"
+  },
+  "register.provider.terms": {
+    "en": "7a1d75dd9ef65e13",
+    "text": "7b832c9332e00607"
+  },
+  "register.provider.terms_changed": {
+    "en": "c77b80e8212e12e4",
+    "text": "3939fafe3592dee3"
+  },
+  "register.provider.terms_required": {
+    "en": "89c71e1f5a396594",
+    "text": "2cffcfe3dc5d921b"
+  },
+  "register.provider.title": {
+    "en": "27a5e501ee26f874",
+    "text": "073008e54fdc6965"
+  },
+  "register.provider.with_address": {
+    "en": "fb9558950367e5cb",
+    "text": "3dbe92cee20980ad"
   },
   "register.read_failed": {
     "en": "052f5932bfadde94",
@@ -22422,6 +22622,182 @@
   "trust.word.owner": {
     "en": "622f06cbcd2e7e61",
     "text": "251cb70bdc3af9b1"
+  },
+  "unconfirmed.address.label": {
+    "en": "92eb650cbea2a865",
+    "text": "0ef590aaf58dcf62"
+  },
+  "unconfirmed.address.submit": {
+    "en": "c99f11c4ba1b8e2c",
+    "text": "b3e56bc20e8a9bd8"
+  },
+  "unconfirmed.banner.label": {
+    "en": "8bddf1fb1cd0623f",
+    "text": "ce70be13f0c92cf2"
+  },
+  "unconfirmed.banner.sent": {
+    "en": "a6dc3b678909a00c",
+    "text": "d389ab910f908ad5"
+  },
+  "unconfirmed.banner.taken": {
+    "en": "d70583ab9ff1432d",
+    "text": "1f7036fe0d0ded5b"
+  },
+  "unconfirmed.code.label": {
+    "en": "c81519722ffd32dd",
+    "text": "b01f6ddabe05e51f"
+  },
+  "unconfirmed.code.submit": {
+    "en": "f66dc4fe259c8634",
+    "text": "76cf672c432141cc"
+  },
+  "unconfirmed.confirm.already": {
+    "en": "af4fbd67fb126853",
+    "text": "d177d0dd0584e4de"
+  },
+  "unconfirmed.confirm.no_token": {
+    "en": "efda8c581fccb3c9",
+    "text": "88ef643cd54f1561"
+  },
+  "unconfirmed.confirm.title": {
+    "en": "749bdc78cabbe4a2",
+    "text": "b48d8c4049f21b3e"
+  },
+  "unconfirmed.confirm.to_dashboard": {
+    "en": "3c8f43a02cbde7c2",
+    "text": "c2e47b86926a61ac"
+  },
+  "unconfirmed.confirmed": {
+    "en": "425562cca6db8663",
+    "text": "faab9ed18a05560e"
+  },
+  "unconfirmed.confirming": {
+    "en": "0e08915e62e1566c",
+    "text": "3e2bdf8e7876a590"
+  },
+  "unconfirmed.delete.handle": {
+    "en": "0bbc98c05f098a47",
+    "text": "91d8d8373bb765b5"
+  },
+  "unconfirmed.delete.hint": {
+    "en": "c7bec22915670fc8",
+    "text": "1809a07f4f3fd952"
+  },
+  "unconfirmed.delete.submit": {
+    "en": "262a94420e99cae1",
+    "text": "6eb3e8045496ad83"
+  },
+  "unconfirmed.delete.title": {
+    "en": "1db5f8e1e43219f9",
+    "text": "a17f364d50d18b0e"
+  },
+  "unconfirmed.delete.what": {
+    "en": "7c2a49bd8ca87bcb",
+    "text": "4d5ddf576c38b2f3"
+  },
+  "unconfirmed.deleted": {
+    "en": "f18d88ac44cbb78c",
+    "text": "2b8fd407bd30c420"
+  },
+  "unconfirmed.deleted.home": {
+    "en": "d4f355cd06fc0556",
+    "text": "3790019be8861b21"
+  },
+  "unconfirmed.deleting": {
+    "en": "c0ca40456b38f753",
+    "text": "d3dc5d8371ec743e"
+  },
+  "unconfirmed.enter_code": {
+    "en": "8e2b8ef27c01baa4",
+    "text": "26946a3edd9aca1e"
+  },
+  "unconfirmed.login_note": {
+    "en": "6ba34dcb5968c622",
+    "text": "d9b8d69fb037331c"
+  },
+  "unconfirmed.not_confirmed": {
+    "en": "342f534a59461d37",
+    "text": "b5e81c3b74bd215f"
+  },
+  "unconfirmed.not_deleted": {
+    "en": "30362aff5e7431ef",
+    "text": "bf9a6ee8467a309b"
+  },
+  "unconfirmed.not_sent": {
+    "en": "241164566757aa1a",
+    "text": "ddd3072172801ff7"
+  },
+  "unconfirmed.other.hint": {
+    "en": "7c5858d58fb8c432",
+    "text": "99e4cd13d3a320b7"
+  },
+  "unconfirmed.other_address": {
+    "en": "a3469f0dc24bf135",
+    "text": "fca39f001be4f160"
+  },
+  "unconfirmed.password.label": {
+    "en": "d84fe85e83b2f1c5",
+    "text": "eeec47307f6b8201"
+  },
+  "unconfirmed.refused.address_invalid": {
+    "en": "dfddaace2e3c5c04",
+    "text": "cacfcf315c63d9ca"
+  },
+  "unconfirmed.refused.address_required": {
+    "en": "f085e9577283f1c9",
+    "text": "ef7e81c67655e513"
+  },
+  "unconfirmed.refused.confirmed": {
+    "en": "8193e81fcb53484a",
+    "text": "8f4a1b121e9a2973"
+  },
+  "unconfirmed.refused.gone": {
+    "en": "8ca0a8daa0361d45",
+    "text": "7858cca8f6c33016"
+  },
+  "unconfirmed.refused.handle": {
+    "en": "4a67ab36e03f43a1",
+    "text": "4a78c5cba8c0da69"
+  },
+  "unconfirmed.refused.mismatch": {
+    "en": "1ebca799194bb195",
+    "text": "9d88ec90e15b2794"
+  },
+  "unconfirmed.refused.password": {
+    "en": "c5c700e524545a00",
+    "text": "7108d1411b7b869f"
+  },
+  "unconfirmed.refused.past": {
+    "en": "dfe935897a50fd6e",
+    "text": "36135007c36c79be"
+  },
+  "unconfirmed.refused.rate": {
+    "en": "e3838a6243e9ac48",
+    "text": "101391b26d9eecce"
+  },
+  "unconfirmed.refused.taken": {
+    "en": "5ca8a525461f546b",
+    "text": "14af1c1f5f7eada3"
+  },
+  "unconfirmed.send_again": {
+    "en": "02c293e8f130eabd",
+    "text": "2959a8c8988cef10"
+  },
+  "unconfirmed.sending": {
+    "en": "bb2e3496f3e0d7e0",
+    "text": "f783a19d6b7e0356"
+  },
+  "unconfirmed.sent": {
+    "en": "24a18c479766d88d",
+    "text": "41666a2a79410845"
+  },
+  "unconfirmed.sf.taken": {
+    "en": "0cafaa399995a9c4",
+    "text": "b1e98201746dea9c"
+  },
+  "unconfirmed.way_out": {
+    "en": "d25b3e6efeaa776d",
+    "text": "52966e4d489f47bb"
   },
   "users.column.admin": {
     "en": "1beb01e34ccd52f4",

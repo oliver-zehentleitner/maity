@@ -134,12 +134,14 @@ class El extends Node_ {
   matches(sel) {
     return sel.split(",").some((s) => {
       s = s.trim();
-      const m = /^([a-z][a-z0-9]*|)((?:\.[\w-]+)*)(?:\[([\w-]+)="([^"]*)"\])?$/.exec(s);
+      // tag, #id, .classes, one [attr="value"]: the forms the page's scripts use (an id: js/second-factor.js).
+      const m = /^([a-z][a-z0-9]*|)(?:#([\w-]+))?((?:\.[\w-]+)*)(?:\[([\w-]+)="([^"]*)"\])?$/.exec(s);
       if (!m) throw new Error("selector " + s);
       if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+      if (m[2] && this.id !== m[2]) return false;
       const cls = this.className.split(/\s+/);
-      if (m[2] && !m[2].split(".").filter(Boolean).every((c) => cls.includes(c))) return false;
-      if (m[3] && this.attrs[m[3]] !== m[4]) return false;
+      if (m[3] && !m[3].split(".").filter(Boolean).every((c) => cls.includes(c))) return false;
+      if (m[4] && this.attrs[m[4]] !== m[5]) return false;
       return true;
     });
   }
@@ -15437,14 +15439,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   pb.click(); await tick();
   const pMenu = header.querySelector(".profile-menu").parentNode.querySelector("ul.menu");
   const pItems = pMenu.querySelectorAll(".menu-item").map((el) => text(el));
-  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", "Sign out"])
+  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Sign out"])
     && document.activeElement === pMenu.querySelectorAll(".menu-item")[0], "header: the profile menu opens with its items, the first focused");
   pMenu.dispatch("keydown", { key: "ArrowDown" });
   expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[1] && pMenu.querySelectorAll(".menu-item")[1].getAttribute("href") === "#/account/settings",
     "header: arrows move through the items; Settings goes to the account's Settings tab");
-  for (let k = 0; k < 5; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
-  expect(pMenu.querySelectorAll(".menu-item")[6].attrs["aria-disabled"] === "true" && document.activeElement === pMenu.querySelectorAll(".menu-item")[6],
-    "header: one still to come is disabled and still reached");
+  // Linked accounts are on Security's Sign-in (req-jtr733a4gr5p): no greyed entry for them any more.
+  for (let k = 0; k < 4; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
+  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[5] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
+    "header: the arrows reach Reports, and no entry is disabled");
   pMenu.dispatch("keydown", { key: "End" });
   expect(text(document.activeElement) === "Sign out", "header: End goes to the last item");
   pMenu.dispatch("keydown", { key: "Escape" });
@@ -15941,6 +15944,79 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!text(secBox()).includes("stop working soon"), "security: no codes warning while the instance has the factor off");
   win.Maity.api.get = secGet;
   await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
+  // Linked accounts on Security's Sign-in (§2.11.5, req-jtr733a4gr5p; tsk-y6y2m7hb3sgc): the identities named by the one
+  // label map, Link <provider> for each provider the hub offers that none is, both asking through the step-up.
+  {
+    const idBox = () => main.querySelector("section.identities");
+    const idBtn = (name) => idBox().querySelectorAll("button").find((x) => x.textContent === name);
+    const idSaid = () => text(idBox().querySelector(".send-status"));
+    const idSearch = win.location.search;
+    await go("#/account/security"); await secPass();
+    expect(idBox() && idBtn("Unlink") && !idBtn("Link GitHub") && !idBtn("Link GitLab"), "identities: with no provider on, the list alone, no link offered");
+    win.location.search = "?providers=github,gitlab";
+    await go("#/account/security"); await secPass();
+    const idHeads = main.querySelectorAll("h3").map((x) => text(x));
+    expect(idHeads[0] === "Two-factor sign-in" && idHeads[idHeads.length - 1] === "Linked accounts" && text(idBox()).includes("GitHub") && text(idBox()).includes("maintainer-gh")
+      && idBtn("Unlink").getAttribute("aria-label") === "Unlink GitHub (maintainer-gh)" && idBtn("Link GitLab") && !idBtn("Link GitHub"),
+      "identities: on Sign-in after the password, GitHub linked, Link GitLab offered " + JSON.stringify(idHeads));
+    const idAssigned = [];
+    win.location.assign = (u) => { idAssigned.push(u); };
+    const idPost = win.Maity.api.post;
+    const idPosts = [];
+    let idAsk = true;
+    // The password re-given (§2.11.5: within 10 minutes) is asked for once, as the hub refuses before it.
+    win.Maity.api.post = (p, b) => {
+      if (p === "/auth/reauthenticate" || p === "/auth/second-factor/verify") return Promise.resolve({});
+      if (!p.startsWith("/me/identities/")) return idPost(p, b);
+      idPosts.push(p);
+      if (idAsk) { idAsk = false; return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "reauthentication_required" })); }
+      return idPost(p, b);
+    };
+    idBtn("Link GitLab").click(); await secPass();
+    expect(byId("step-up-reauthentication_required") && !idAssigned.length, "identities: a link asks for the password where the hub wants it");
+    byId("step-up-reauthentication_required").value = "a long password";
+    idBox().querySelector("form.step-up").dispatch("submit"); await secPass();
+    expect(JSON.stringify(idPosts) === JSON.stringify(["/me/identities/gitlab/start", "/me/identities/gitlab/start"])
+      && JSON.stringify(idAssigned) === JSON.stringify(["https://gitlab.com/oauth/authorize?client_id=fixture-client&state=fixture-state"]),
+      "identities: then the link flow starts again and goes to GitLab's page " + JSON.stringify([idPosts, idAssigned]));
+    // The address is followed only when it is plain https; the hub's refusals said in words, the buttons usable again.
+    const idRefuse = (answer) => { win.Maity.api.post = (p, b) => (p === "/me/identities/gitlab/start" ? answer(p) : idPost(p, b)); };
+    for (const [answer, words] of [
+      [() => Promise.resolve({ authorize_url: "http://gitlab.com/oauth/authorize" }), "Not done: the hub's answer is no https address"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 409, p, "conflict", { reason: "provider_linked" })), "Not done: a GitLab account is linked already; unlink it first"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 429, p, "rate_limited", {})), "Not done: too many links started in the last hour; try again later"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "method_disabled" })), "Not done: this hub does not offer it"],
+      [(p) => Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "not_in_good_standing" })), "Not done: this session is not confirmed yet; confirm it from another session, or sign in with your password"],
+    ]) {
+      idAssigned.length = 0;
+      await go("#/account/security"); await secPass();
+      idRefuse(answer);
+      idBtn("Link GitLab").click(); await secPass();
+      expect(!idAssigned.length && idSaid() === words && !idBtn("Link GitLab").disabled && !idBtn("Unlink").disabled, "identities: " + words + " / " + idSaid());
+    }
+    win.Maity.api.post = (p, b) => (p === "/auth/second-factor/verify" ? Promise.resolve({}) : idPost(p, b));
+    // Unlink: the last way in stays (403 last_sign_in_method); otherwise after the code, and the list follows.
+    const idDel = win.Maity.api.del;
+    const idDels = [];
+    let idDelAnswer = (p) => Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "last_sign_in_method" }));
+    win.Maity.api.del = (p, b) => { if (!p.startsWith("/me/identities/")) return idDel(p, b); idDels.push(p); return idDelAnswer(p, b); };
+    idBtn("Unlink").click(); await secPass();
+    expect(idSaid() === "Not done: it is your last way to sign in, so it stays linked" && text(idBox()).includes("maintainer-gh"), "identities: the last way in is not unlinked, said in words");
+    let idCode = true;
+    idDelAnswer = (p, b) => {
+      if (idCode) { idCode = false; return Promise.reject(new win.Maity.api.ApiError("x", 403, p, "forbidden", { reason: "step_up_required" })); }
+      return idDel(p, b);
+    };
+    idBtn("Unlink").click(); await secPass();
+    expect(byId("step-up-step_up_required") && text(idBox()).includes("maintainer-gh"), "identities: Unlink asks for the code, and nothing is unlinked yet");
+    byId("step-up-step_up_required").value = "123456";
+    idBox().querySelector("form.step-up").dispatch("submit"); await secPass();
+    expect(JSON.stringify(idDels.slice(-2)) === JSON.stringify(["/me/identities/idn-fixture0github", "/me/identities/idn-fixture0github"])
+      && text(idBox()).includes("GitHub (maintainer-gh) is unlinked.") && text(idBox()).includes("No GitHub or GitLab account is linked.")
+      && idBtn("Link GitHub") && idBtn("Link GitLab") && !idBtn("Unlink"),
+      "identities: unlinked after the code, said, and both providers offered " + JSON.stringify(idDels));
+    win.Maity.api.post = idPost; win.Maity.api.del = idDel; win.location.search = idSearch; delete win.location.assign;
+  }
   // A view left open when the hub moves the session into enrolment (§2.8.5): a real refusal, through the
   // api, draws the setup; a late one leaves it as it is; away from it, the next one draws it again.
   const enrolRefused = () => win.Maity.api.get("/me").then(() => false, (err) => err.details.reason === "second_factor_enrolment_required");
@@ -16029,6 +16105,273 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "second factor: the link elsewhere says to open it in the signing-in browser");
     win.Maity.api.get = sfGet; win.Maity.api.post = sfPost;
     await go("#/all"); for (let k = 0; k < 6; k++) await tick();
+    // An unconfirmed account (§2.11.4, tsk-y6y2m7hb3sgc part 4 PR3, req-jtr733a4gr5p): the banner, the link signed in
+    // and out, the refusal in words, the pending page's part, and the second step's two ways out.
+    {
+      const ucSearch = win.location.search;
+      const ucPost = win.Maity.api.post;
+      const ucPosts = [];
+      win.Maity.api.post = (p, b) => { if (/^\/me\/(address-confirmation|deletion)/.test(p)) ucPosts.push([p, JSON.stringify(b)]); return ucPost(p, b); };
+      const ucHandle = (await win.Maity.api.get("/me")).member.handle;
+      const ucSettle = async (n) => { for (let k = 0; k < (n || 8); k++) await tick(); };
+      const ucVisit = async (q, to) => { win.location.search = q; await go("#/all"); await go(to || "#/maintainer/maity/board"); await ucSettle(); };
+      const ucBanner = () => main.querySelector(".unconfirmed-banner");
+      const ucLast = () => ucPosts[ucPosts.length - 1] || [];
+      // The banner, from GET /me's address_confirmation, over a dashboard that stays usable (req-jtr733a4gr5p, (3)).
+      await ucVisit("?unconfirmed=1");
+      expect(ucBanner() && text(ucBanner()).includes("Confirm your address: we sent a link and a code to maintainer@example.org.")
+        && text(ucBanner()).includes("or the account and everything in it is deleted.")
+        && btn(ucBanner(), "Enter the code") && btn(ucBanner(), "Send the mail again") && btn(ucBanner(), "Use another address")
+        && header.querySelector("nav.views"),
+        "unconfirmed: the banner names the address and the deadline over a usable dashboard " + (ucBanner() ? text(ucBanner()).slice(0, 200) : "none"));
+      btn(ucBanner(), "Enter the code").click(); await ucSettle(2);
+      byId("unconfirmed-banner-code").value = "000000";
+      ucBanner().querySelector("form.unconfirmed-code").dispatch("submit"); await ucSettle(4);
+      expect(text(ucBanner()).includes("That code is not right. After five wrong codes it stops working")
+        && ucLast()[1] === JSON.stringify({ code: "000000" }), "unconfirmed: a wrong code is said at the code " + JSON.stringify(ucLast()));
+      byId("unconfirmed-banner-code").value = "482 913";
+      ucBanner().querySelector("form.unconfirmed-code").dispatch("submit"); await ucSettle(4);
+      expect(ucLast()[1] === JSON.stringify({ code: "482913" }) && text(ucBanner()) === "Your address is confirmed.",
+        "unconfirmed: the right code, spaces dropped, confirms, and the banner says so " + JSON.stringify(ucLast()));
+      await go("#/all"); await ucSettle();
+      expect(!ucBanner(), "unconfirmed: confirmed, no banner on the next page");
+      // After address_taken (Q6): the address null, the deadline kept, a field for another one; then Send again up to the day's 3.
+      await ucVisit("?unconfirmed=taken");
+      expect(ucBanner() && text(ucBanner()).includes("This address now belongs to another account. Enter another one and confirm it by")
+        && byId("unconfirmed-banner-address") && !btn(ucBanner(), "Send the mail again"),
+        "unconfirmed: after address_taken the banner asks for another address, nothing to send again to");
+      byId("unconfirmed-banner-address").value = "ada@example.net";
+      ucBanner().querySelector("form.unconfirmed-address").dispatch("submit"); await ucSettle(4);
+      expect(JSON.stringify(ucLast()) === JSON.stringify(["/me/address-confirmation", JSON.stringify({ address: "ada@example.net" })])
+        && text(ucBanner()).includes("we sent a link and a code to ada@example.net") && text(ucBanner()).includes("A new mail is on its way to ada@example.net"),
+        "unconfirmed: another address is sent with POST /me/address-confirmation and the banner follows " + JSON.stringify(ucLast()));
+      for (let k = 0; k < 3; k++) { btn(ucBanner(), "Send the mail again").click(); await ucSettle(4); }
+      expect(ucLast()[1] === "{}" && text(ucBanner()).includes("The mail can be sent at most 3 times a day. Try again later."),
+        "unconfirmed: Send the mail again sends {} and the day's limit is said " + JSON.stringify(ucLast()));
+      // What waits for the confirmation is refused 403 address_unconfirmed: the owner's words, wherever the page makes the call.
+      win.location.search = "?unconfirmed=1";
+      const ucRefused = await win.Maity.api.post("/orgs", { handle: "lab-notes", display_name: "Lab notes" }).then(() => null, (e) => e);
+      expect(ucRefused && ucRefused.code === "forbidden" && ucRefused.message === "Please confirm your address first.",
+        "unconfirmed: 403 address_unconfirmed is \"Please confirm your address first.\" " + (ucRefused && ucRefused.message));
+      await ucVisit("?unconfirmed=1", "#/account/security/data");
+      expect(text(main).includes("Your address is not confirmed yet, so no mail is needed: the account is deleted at once"),
+        "unconfirmed: Your data says the deletion is at once");
+      // The link signed in: the token posted with the session; the hub's refusals in words.
+      await go("#/account/confirm-address?token=nope"); await ucSettle();
+      expect(JSON.stringify(ucLast()) === JSON.stringify(["/me/address-confirmation/confirm", JSON.stringify({ token: "nope" })])
+        && text(main).includes("This link or code no longer works. Send the mail again for a new one.") && !ucBanner(),
+        "confirm link: a token that no longer works is said, the code offered, no banner on its page " + JSON.stringify(ucLast()));
+      await go("#/all"); await go("#/account/confirm-address?token=confirm-taken"); await ucSettle();
+      expect(text(main).includes("This address now belongs to another account. Enter another one.") && byId("confirm-address-address"),
+        "confirm link: address_taken says so and asks for another address");
+      win.location.search = "";
+      await go("#/all"); await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+      expect(text(main).includes("Your address is confirmed already. There is nothing more to do here."), "confirm link: a confirmed account is told so");
+      // The link signed out (req-jtr733a4gr5p, (2)): to the login page, the token in no request line and not in next; signed in, back and confirmed.
+      win.location.search = "?unconfirmed=1";
+      await win.Maity.api.post("/auth/logout");
+      const ucGets = [];
+      const ucGet = win.Maity.api.get;
+      win.Maity.api.get = (p, ...r) => { ucGets.push(p); return ucGet(p, ...r); };
+      ucPosts.length = 0;
+      await go("#/all"); await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+      expect(byId("login-email") && win.location.hash === "#/login?next=" + encodeURIComponent("/account/confirm-address")
+        && text(main).includes("Sign in to confirm your address. The link from your mail is kept and used once you are signed in.")
+        && !ucGets.some((p) => p.includes("confirm-ok")) && !ucPosts.length,
+        "confirm link: signed out it goes to the login page, next without the token " + win.location.hash);
+      byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
+      main.querySelector("form").dispatch("submit"); await ucSettle(14);
+      win.Maity.api.get = ucGet;
+      expect(win.location.hash === "#/account/confirm-address" && JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+        && text(main).includes("Your address is confirmed."),
+        "confirm link: signed in, it comes back and confirms with the kept token " + win.location.hash + " " + JSON.stringify(ucPosts));
+      // The link signed out, then a sign-in at GitHub, which leaves the document (the lead's ruling, hub message seq 330888):
+      // the token waits in this tab's sessionStorage under one key, read and removed once, void after 15 minutes, gone at
+      // the sign-out and at a password sign-in; never in next or the provider's address.
+      {
+        const ssBefore = win.sessionStorage;
+        const ss = {};
+        win.sessionStorage = { getItem: (k) => (k in ss ? ss[k] : null), setItem: (k, v) => { ss[k] = String(v); }, removeItem: (k) => { delete ss[k]; } };
+        const ucKey = "maity.confirm-address";
+        const ucFresh = async () => {
+          win.location.search = "?unconfirmed=taken&providers=github"; await win.Maity.api.get("/auth/session");
+          win.location.search = "?unconfirmed=1&providers=github"; await win.Maity.api.get("/auth/session");
+        };
+        const ucAssigned = [];
+        win.location.assign = (u) => { ucAssigned.push(u); };
+        const ucStarts = [];
+        const ucPostOuter = win.Maity.api.post;
+        win.Maity.api.post = (p, b) => { if (p.startsWith("/auth/oauth/")) ucStarts.push([p, JSON.stringify(b)]); return ucPostOuter(p, b); };
+        await ucFresh();
+        await win.Maity.api.post("/auth/logout");
+        ucPosts.length = 0;
+        await go("#/all"); await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+        const ucProviders = main.querySelector(".sign-in-providers");
+        expect(byId("login-email") && ucProviders && btn(ucProviders, "Sign in with GitHub") && !Object.keys(ss).length,
+          "provider sign-in: the link's login page offers GitHub, nothing stored yet " + JSON.stringify(ss));
+        btn(ucProviders, "Sign in with GitHub").click(); await ucSettle(6);
+        const ucKept = ucKey in ss ? JSON.parse(ss[ucKey]) : null;
+        expect(ucKept && ucKept.token === "confirm-ok" && typeof ucKept.at === "number" && Math.abs(Date.now() - ucKept.at) < 60000
+          && Object.keys(ss).length === 1 && Object.keys(ucKept).length === 2
+          && JSON.stringify(ucStarts) === JSON.stringify([["/auth/oauth/github/start", JSON.stringify({ next: "/account/confirm-address" })]])
+          && ucAssigned.length === 1 && !ucAssigned[0].includes("confirm-ok") && !ucPosts.length,
+          "provider sign-in: started from the link's login page, the token waits under one key, in neither next nor the provider's address "
+          + JSON.stringify([ss, ucStarts, ucAssigned]));
+        // The provider's callback opens the link's path in a new document: nothing held in the page, the stored token alone.
+        const ucStored = ss[ucKey];
+        win.Maity.unconfirmed.forget(); ss[ucKey] = ucStored;
+        await win.Maity.api.post("/auth/login", { email: "maintainer@example.org", password: "a long new password" });
+        await go("#/all"); await go("#/account/confirm-address"); await ucSettle();
+        expect(JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+          && text(main).includes("Your address is confirmed.") && !(ucKey in ss),
+          "provider sign-in: back at the link, the stored token confirms and is gone " + JSON.stringify([ucPosts, ss]));
+        await go("#/all"); await go("#/account/confirm-address"); await ucSettle();
+        expect(ucPosts.length === 1 && text(main).includes("Your address is confirmed already.") && !(ucKey in ss),
+          "provider sign-in: a second load of the link finds no token " + JSON.stringify(ucPosts));
+        // Older than 15 minutes: ignored and removed, the code offered.
+        await ucFresh();
+        ucPosts.length = 0;
+        ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() - 15 * 60 * 1000 - 1000 });
+        await go("#/all"); await go("#/account/confirm-address"); await ucSettle();
+        expect(!ucPosts.length && !(ucKey in ss) && text(main).includes("Open the link from the newest mail again, or enter its code here.")
+          && !byId("confirm-address-code") && btn(main, "Enter the code"),
+          "provider sign-in: a stored token older than 15 minutes is ignored and removed " + JSON.stringify([ucPosts, ss]));
+        // The sign-out removes it; so does a password sign-in, which keeps the token in the page instead.
+        ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() });
+        await win.Maity.logout(); await ucSettle();
+        expect(!(ucKey in ss), "provider sign-in: the sign-out removes the stored token " + JSON.stringify(ss));
+        ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() });
+        await go("#/login"); await ucSettle();
+        byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
+        main.querySelector("form").dispatch("submit"); await ucSettle(10);
+        expect(!byId("login-email") && !(ucKey in ss), "provider sign-in: a password sign-in removes the stored token " + JSON.stringify(ss));
+        // An enrolment session (§2.8.5) reaches the confirm: the link's page confirms, then leads to the setup.
+        await ucFresh();
+        ucPosts.length = 0;
+        win.MAITY_FIXTURE_ENROLMENT = true;
+        await go("#/all"); await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+        expect(!main.querySelector(".security-enrol") && main.querySelector("section.confirm-address") && text(main).includes("Your address is confirmed.")
+          && JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+          && btn(main, "Set up two-factor sign-in"),
+          "enrolment, unconfirmed: the link confirms during the enrolment " + JSON.stringify(ucPosts));
+        btn(main, "Set up two-factor sign-in").click(); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/all", "enrolment, unconfirmed: then on to the setup " + win.location.hash);
+        await ucFresh();
+        ucPosts.length = 0;
+        await go("#/account/confirm-address"); await ucSettle();
+        expect(!main.querySelector(".security-enrol") && byId("enrol-confirm-code"), "enrolment, unconfirmed: without a token the link's page asks for the code");
+        byId("enrol-confirm-code").value = "000000"; main.querySelector("form.unconfirmed-code").dispatch("submit"); await ucSettle(4);
+        expect(text(main).includes("That code is not right."), "enrolment, unconfirmed: a wrong code is said");
+        byId("enrol-confirm-code").value = "482913"; main.querySelector("form.unconfirmed-code").dispatch("submit"); await ucSettle(4);
+        expect(ucLast()[1] === JSON.stringify({ code: "482913" }) && text(main).includes("Your address is confirmed."),
+          "enrolment, unconfirmed: the code confirms during the enrolment " + JSON.stringify(ucLast()));
+        await go("#/all"); await ucSettle();
+        expect(main.querySelector(".security-enrol"), "enrolment, unconfirmed: every other page is still the setup");
+        // The link signed out, then a password sign-in that must enrol (§2.8.5): the hub answers no next, so the page goes on
+        // to the link with the token it holds (never in next or a query), confirms, then leads to the setup.
+        await ucFresh();
+        await win.Maity.api.post("/auth/logout");
+        ucPosts.length = 0;
+        await go("#/all"); await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+        expect(byId("login-email") && win.location.hash === "#/login?next=" + encodeURIComponent("/account/confirm-address"),
+          "enrolment, password sign-in: the link signed out goes to the login page " + win.location.hash);
+        const ucLogins = [];
+        const ucPostLogin = win.Maity.api.post;
+        win.Maity.api.post = (p, b) => { const r = ucPostLogin(p, b); if (p === "/auth/login") r.then((a) => ucLogins.push([JSON.stringify(b), JSON.stringify(a)]), () => {}); return r; };
+        byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
+        main.querySelector("form").dispatch("submit"); await ucSettle(14);
+        win.Maity.api.post = ucPostLogin;
+        expect(ucLogins.length === 1 && JSON.parse(ucLogins[0][1]).second_factor === "enrolment_required" && !("next" in JSON.parse(ucLogins[0][1]))
+          && !ucLogins[0][0].includes("confirm-ok") && win.location.hash === "#/account/confirm-address"
+          && !main.querySelector(".security-enrol") && main.querySelector("section.confirm-address") && text(main).includes("Your address is confirmed.")
+          && JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+          && btn(main, "Set up two-factor sign-in") && !(ucKey in ss),
+          "enrolment, password sign-in: answered enrolment_required, on to the link, which confirms with the held token "
+          + JSON.stringify([ucLogins, win.location.hash, ucPosts]));
+        btn(main, "Set up two-factor sign-in").click(); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/all", "enrolment, password sign-in: then on to the setup " + win.location.hash);
+        // A password sign-in from a login page without the link's next stays on the setup.
+        await win.Maity.api.post("/auth/logout");
+        await go("#/login"); await ucSettle();
+        byId("login-email").value = "maintainer@example.org"; byId("login-password").value = "a long new password";
+        main.querySelector("form").dispatch("submit"); await ucSettle(14);
+        expect(main.querySelector(".security-enrol") && !main.querySelector("section.confirm-address") && ucPosts.length === 1,
+          "enrolment, password sign-in: without the link the setup, as before " + win.location.hash);
+        // A provider's sign-in that must enrol lands at `/` (hub routes/oauth.py), the token stored for it: the link's page
+        // first, which takes it once; then the setup, and `/` again is the setup with nothing left.
+        await ucFresh();
+        ucPosts.length = 0;
+        win.Maity.unconfirmed.forget();
+        ss[ucKey] = JSON.stringify({ token: "confirm-ok", at: Date.now() });
+        await go("#/"); await ucSettle();
+        expect(win.location.hash === "#/account/confirm-address" && !main.querySelector(".security-enrol") && text(main).includes("Your address is confirmed.")
+          && JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+          && !(ucKey in ss) && btn(main, "Set up two-factor sign-in"),
+          "enrolment, provider sign-in: at `/` the stored token leads to the link's page, which confirms and removes it "
+          + JSON.stringify([win.location.hash, ucPosts, ss]));
+        btn(main, "Set up two-factor sign-in").click(); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/all", "enrolment, provider sign-in: then on to the setup " + win.location.hash);
+        await go("#/"); await ucSettle();
+        expect(main.querySelector(".security-enrol") && win.location.hash === "#/" && ucPosts.length === 1,
+          "enrolment, provider sign-in: `/` again is the setup, the token used once " + JSON.stringify(ucPosts));
+        // A stored value older than 15 minutes, or not ours: the setup, and the value removed.
+        for (const ucVoid of [JSON.stringify({ token: "confirm-ok", at: Date.now() - 15 * 60 * 1000 - 1000 }), "{not json"]) {
+          ss[ucKey] = ucVoid;
+          await go("#/all"); await ucSettle();
+          expect(main.querySelector(".security-enrol") && win.location.hash === "#/all" && !(ucKey in ss) && ucPosts.length === 1,
+            "enrolment, provider sign-in: a void stored value is removed, the setup drawn " + JSON.stringify([ucVoid, ss]));
+          await go("#/"); await ucSettle();
+        }
+        win.MAITY_FIXTURE_ENROLMENT = false;
+        win.Maity.api.post = ucPostOuter; delete win.location.assign;
+        win.sessionStorage = ssBefore;
+        if (ssBefore === undefined) delete win.sessionStorage;
+        win.location.search = "?unconfirmed=1";
+        await go("#/all"); await ucSettle();
+      }
+      // An account that also waits for approval: its one page has the confirmation and its own deletion.
+      await ucVisit("?unconfirmed=pending", "#/all");
+      expect(win.location.hash === "#/account/pending" && text(main).includes("Your account waits for the operator's approval")
+        && text(main).includes("we sent a link and a code to maintainer@example.org") && text(main).includes("Delete this account") && btn(main, "Sign out"),
+        "pending: an unconfirmed account waiting for approval can confirm, send again and delete itself there " + win.location.hash);
+      ucPosts.length = 0;
+      await go("#/account/confirm-address?token=confirm-ok"); await ucSettle();
+      expect(JSON.stringify(ucPosts) === JSON.stringify([["/me/address-confirmation/confirm", JSON.stringify({ token: "confirm-ok" })]])
+        && text(main).includes("Your address is confirmed.") && win.location.hash === "#/account/pending",
+        "pending: the link confirms on the pending page " + JSON.stringify(ucPosts) + " " + win.location.hash);
+      // The second step by mail of an unconfirmed account: another address, or the account's deletion, each with the password.
+      await ucVisit("?unconfirmed=sf", "#/all");
+      const ucOut = () => main.querySelector(".unconfirmed-way-out");
+      expect(main.querySelector("form.second-factor") && text(main).includes("m•••@example.org") && ucOut() && ucOut().querySelector("summary")
+        && text(ucOut()).includes("Wrong address, or no mail arrives?") && byId("sf-code"),
+        "second factor, unconfirmed: the step offers the code and, folded, the two ways out");
+      byId("sf-other-address").value = "ada@example.net"; byId("sf-other-password").value = "wrong";
+      ucOut().querySelector("form.unconfirmed-replace").dispatch("submit"); await ucSettle(4);
+      expect(text(ucOut()).includes("The password is wrong.") && byId("sf-other-password").value === "", "second factor, unconfirmed: a wrong password is said");
+      byId("sf-other-address").value = "ada@example.net"; byId("sf-other-password").value = "correct horse";
+      ucOut().querySelector("form.unconfirmed-replace").dispatch("submit"); await ucSettle(8);
+      expect(JSON.stringify(ucLast()) === JSON.stringify(["/me/address-confirmation", JSON.stringify({ address: "ada@example.net", password: "correct horse" })])
+        && text(main).includes("a•••@example.net") && text(main).includes("A new mail is on its way to ada@example.net"),
+        "second factor, unconfirmed: another address with the password, the mail factor goes there " + JSON.stringify(ucLast()));
+      byId("sf-code").value = "111000"; main.querySelector("form.second-factor").dispatch("submit"); await ucSettle(10);
+      expect(!byId("sf-code") && ucOut() && !ucOut().querySelector("summary")
+        && text(main).includes("This address now belongs to another account, so no code can reach you there.")
+        && text(main).includes("This address now belongs to another account. Enter another one."),
+        "second factor, unconfirmed: address_taken at the verify takes the code away, both ways out stand open");
+      byId("sf-delete-handle").value = ucHandle; byId("sf-delete-password").value = "wrong";
+      ucOut().querySelector("form.unconfirmed-delete").dispatch("submit"); await ucSettle(4);
+      expect(text(ucOut()).includes("The password is wrong."), "second factor, unconfirmed: the deletion's wrong password is said");
+      byId("sf-delete-handle").value = ucHandle; byId("sf-delete-password").value = "correct horse";
+      ucOut().querySelector("form.unconfirmed-delete").dispatch("submit"); await ucSettle(8);
+      expect(JSON.stringify(ucLast()) === JSON.stringify(["/me/deletion", JSON.stringify({ confirm: ucHandle, password: "correct horse" })])
+        && text(main).includes("Your account is deleted."),
+        "second factor, unconfirmed: the account is deleted at once with the handle and the password " + JSON.stringify(ucLast()));
+      win.Maity.api.post = ucPost; win.location.search = ucSearch;
+      await win.Maity.api.post("/auth/login", { email: "maintainer@example.org", password: "a long new password" });
+      await win.Maity.api.get("/auth/session");
+      await go("#/all"); await ucSettle();
+      expect(!ucBanner() && !byId("login-email"), "unconfirmed: signed in again as before, no banner");
+    }
     // The step-up by mail (§2.8.8 rule 4): a human without TOTP is mailed a code, types it, and the call is made again.
     const suSlot = document.createElement("div");
     const suPosts = [];
@@ -18425,6 +18768,86 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     document.cookie = "";
   }
   win.Maity.api.get = rgGet;
+  // The sign-up from GitHub or GitLab (§2.11.3, tsk-y6y2m7hb3sgc): /register/provider reads the draft the callback left,
+  // names the provider and the login, shows the address read-only, starts the handle with the suggestion, asks the
+  // name, a password and the terms with their version; under allowlist and closed the POST answers 202 alike.
+  {
+    const spSearch = win.location.search;
+    const spPost = win.Maity.api.post;
+    const spPosts = [];
+    win.Maity.api.post = (p, b) => { if (p === "/auth/oauth/signup") spPosts.push(Object.assign({}, b)); return spPost(p, b); };
+    const spForm = () => main.querySelector("article.register-provider form.register-form");
+    const spVisit = async (q) => { win.location.search = q; await go("#/login"); await go("#/register/provider"); for (let k = 0; k < 6; k++) await tick(); };
+    const spFill = (handle, name, pw, terms) => {
+      byId("provider-handle").value = handle; byId("provider-name").value = name;
+      byId("provider-password").value = pw; byId("provider-repeat").value = pw; byId("provider-terms").checked = terms;
+    };
+    const spSend = async () => { spForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); };
+    await spVisit("");
+    expect(!spForm() && text(main).includes("This sign-up can no longer be used: it lasts 10 minutes and works once.")
+      && main.querySelectorAll("a").some((a) => text(a) === "Start again from the login page" && a.getAttribute("href") === "#/login"),
+      "provider sign-up: without a draft (none, expired or used) it says so and leads back to the login page");
+    await spVisit("?signup=github");
+    const spTerms = () => main.querySelectorAll("label").find((l) => l.getAttribute("for") === "provider-terms");
+    expect(spForm() && text(main).includes("Create your account with GitHub") && text(main).includes("You signed in at GitHub as Ada-Lovelace")
+      && byId("provider-address").value === "ada@example.org" && byId("provider-address").getAttribute("readonly") === ""
+      && text(main).includes("We will send a mail to confirm it.") && byId("provider-handle").value === "ada-lovelace"
+      && spTerms() && text(spTerms()).includes("I accept this hub's terms (version 2026-12).") && spTerms().querySelector("a").getAttribute("href") === "https://example.org/terms",
+      "provider sign-up: the provider, the login, the address read-only, the handle suggested, the terms with their version");
+    spFill("ada-lovelace", "", "a long enough password", false);
+    await spSend();
+    expect(!spPosts.length && text(spForm()).includes("Enter the name others see.") && text(spForm()).includes("Accept the terms to create the account."),
+      "provider sign-up: a missing name and unticked terms are said at their fields before anything is sent");
+    spFill("register", "Ada", "a long enough password", true);
+    await spSend();
+    expect(spPosts.length === 1 && text(byId("provider-handle-error")).startsWith("This handle is reserved") && byId("provider-handle").getAttribute("aria-invalid") === "true" && spForm(),
+      "provider sign-up: the hub's field error is said at the handle, and the form stays for another try");
+    spFill("ada-lovelace", "Ada", "a long enough password", true);
+    await spSend();
+    expect(JSON.stringify(spPosts[1]) === JSON.stringify({ handle: "ada-lovelace", display_name: "Ada", password: "a long enough password", terms_version: "2026-12" })
+      && text(main).includes("Check your mail") && text(main).includes("ada@example.org") && text(main).includes("works for 24 hours")
+      && text(main).includes("enter the password you just chose"),
+      "provider sign-up: sent with the terms' version, then 'check your mail' for every address alike " + JSON.stringify(spPosts[1]));
+    await spVisit("?signup=github");
+    expect(!spForm() && text(main).includes("This sign-up can no longer be used"), "provider sign-up: a used draft is gone");
+    // GitLab's login does not fit a handle: no suggestion. The hub's other answers, in words.
+    await spVisit("?signup=gitlab");
+    expect(spForm() && text(main).includes("Create your account with GitLab") && byId("provider-handle").value === "",
+      "provider sign-up: no suggestion where the login does not fit a handle");
+    const spAnswer = (answer) => { win.Maity.api.post = (p, b) => (p === "/auth/oauth/signup" ? answer() : spPost(p, b)); };
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 400, "/auth/oauth/signup", "invalid", { fields: { terms_version: "changed" } })));
+    spFill("ada-lovelace", "Ada", "a long enough password", true);
+    await spSend();
+    expect(text(byId("provider-terms-error")) === "The terms changed while this page was open. Read them again and confirm.", "provider sign-up: terms changed meanwhile are said at the terms");
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 429, "/auth/oauth/signup", "rate_limited", { reason: "new_accounts_per_hour" })));
+    await spSend();
+    expect(text(spForm().querySelector(".send-status")) === "Not created: too many accounts were made in the last hour; try again later" && !btn(spForm(), "Create account").disabled,
+      "provider sign-up: the hour's limit of new accounts is said, the form usable again");
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 409, "/auth/oauth/signup", "conflict", { reason: "address_has_account" })));
+    await spSend();
+    expect(!spForm() && text(main).includes("This address already has an account here. Sign in as usual and link GitLab under Account → Security → Sign-in."),
+      "provider sign-up: an address with an account is told to sign in and link the provider");
+    await spVisit("?signup=gitlab");
+    spAnswer(() => Promise.reject(new win.Maity.api.ApiError("x", 404, "/auth/oauth/signup", "not_found", {})));
+    spFill("ada-lovelace", "Ada", "a long enough password", true);
+    await spSend();
+    expect(!spForm() && text(main).includes("This sign-up can no longer be used"), "provider sign-up: a draft gone by the POST is said as on the read");
+    // Under `open` (part 2b, §2.11.4) the account is made at once: on to its next, or to the second step for a factor owed by mail.
+    await spVisit("?signup=gitlab");
+    const spRouteGo = win.Maity.route.go;
+    const spWent = [];
+    win.Maity.route.go = (to, opts) => { spWent.push(to); };
+    for (const answer of [{ member: { id: "hum-new" }, next: "/maintainer/maity/board" }, { second_factor: "required", via: "email", expires_in: 900 }]) {
+      spAnswer(() => Promise.resolve(answer));
+      spFill("ada-lovelace", "Ada", "a long enough password", true);
+      await spSend();
+    }
+    win.Maity.route.go = spRouteGo;
+    expect(JSON.stringify(spWent) === JSON.stringify(["/maintainer/maity/board", "/sign-in/second-factor"]),
+      "provider sign-up: an account made at once goes on to its next, a second factor owed to the second step " + JSON.stringify(spWent));
+    win.Maity.api.post = spPost; win.location.search = spSearch;
+    await go("#/login"); for (let k = 0; k < 4; k++) await tick();
+  }
   // A forgotten password (docs/api.md §2.10, tsk-yksxdpd2pk0m): "Forgot password?" under the
   // password field where the hub offers it, one answer for every address; the mailed link's page.
   {

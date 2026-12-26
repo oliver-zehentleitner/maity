@@ -2815,8 +2815,28 @@ def turn_on(page: Page, code: str) -> None:
 
 
 def enrolment_page(run: Run, browser) -> None:
+    run.step("must enrol: the confirmation link's sign-in reaches its page first, then the setup")
+    # The address confirmation's link opened signed out (§2.11.4), in a session that must enrol
+    # (§2.8.5): the hub answers the password with no next, so the page goes on to the link itself,
+    # its token held in the page, never in a request line; the link's page leads to the setup.
+    token = "e2e-enrol-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    urls: list[str] = []
+    page.on("request", lambda request: urls.append(request.url))
+    page.goto(run.base + "/account/confirm-address#" + token)
+    expect(page.locator("#login-email")).to_be_visible()
+    fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+    page.wait_for_url(run.base + "/account/confirm-address")
+    link_page = page.locator("main section.confirm-address")
+    expect(link_page.get_by_role("heading", name="Confirm your address", exact=True)).to_be_visible()
+    expect(page.locator(".security-enrol")).to_have_count(0)
+    assert "#" not in page.url, page.url
+    assert page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')") is None
+    leaked = [u for u in urls if token in u]
+    assert not leaked, leaked
+    # The button comes once the hub has answered the token's confirm.
+    link_page.get_by_role("button", name="Set up two-factor sign-in", exact=True).click()
     run.step("must enrol: the setup is the page, the codes download, then the dashboard")
-    context, page = signed_in_page(run, browser)
     expect(page.get_by_role("heading", name="Set up two-factor sign-in", exact=True)).to_be_visible()
     run.a11y(page, "must enrol: the setup")
     secret = set_up_factor(page)
@@ -2838,6 +2858,9 @@ def enrolment_page(run: Run, browser) -> None:
     expect(page.locator(".security-code-list li")).to_have_count(10)
     page.get_by_role("button", name="I have saved them", exact=True).click()
     expect(page.locator("section.security")).to_contain_text("New recovery codes are in place")
+    # The owner's address is confirmed: what this hub answers the link's confirm is drawn on its
+    # page and is not this round's to check.
+    run.problems = [p for p in run.problems if "/me/address-confirmation/confirm answered" not in p]
     no_problems(run, "must enrol")
     context.close()
 
@@ -3835,6 +3858,108 @@ def provider_sign_in_round(run: Run, browser, work: Path, artifacts: Path) -> No
             context.close()
         stop_hub(hub)
         run.base = first_base
+
+
+@ROUNDS.step(2910, "work", "artifacts")
+def provider_link_round(run: Run, browser, work: Path, artifacts: Path) -> None:
+    """Linked accounts on Account → Security → Sign-in (§2.11.5, req-jtr733a4gr5p; tsk-y6y2m7hb3sgc,
+    part 4 PR2), on a hub of its own with a made-up GitHub client and GitLab off: none linked, Link
+    GitHub offered and no GitLab, and its click goes to github.com's authorization page that the real
+    hub's `start` names (the owner signed in with the password just before, so no step-up is asked;
+    the browser never reaches github.com). Then /register/provider without a draft: the hub answers
+    404, and the page says the sign-up can no longer be used and leads back to the login page."""
+    home = work / "provider-link-hub"
+    home.mkdir()
+    port = free_port()
+    first_base = run.base
+    run.base = f"http://127.0.0.1:{port}"
+    run.step(f"provider link hub on {run.base}: Security's Sign-in links GitHub; /register/provider without a draft")
+    extra = {
+        "MAITY_SIGN_IN_GITHUB": "1",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID": "e2e-link-client",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET": "e2e-link-secret",
+    }
+    hub = start_hub(home, artifacts, port, extra, "hub-provider-link.log")
+    contexts = []
+    try:
+        context, page = sign_in(run, browser)
+        contexts.append(context)
+        reached: list[str] = []
+
+        def github(route) -> None:
+            reached.append(route.request.url)
+            route.fulfill(
+                status=200, content_type="text/html", body="<!doctype html><title>GitHub</title>"
+            )
+
+        page.route("https://github.com/**", github)
+        page.goto(run.base + "/account/security")
+        linked = page.locator("main section.identities")
+        expect(linked.get_by_role("heading", name="Linked accounts", exact=True)).to_be_visible()
+        expect(linked).to_contain_text("No GitHub or GitLab account is linked.")
+        expect(linked.get_by_role("button", name="Link GitHub", exact=True)).to_be_visible()
+        expect(linked.get_by_role("button", name="Link GitLab", exact=True)).to_have_count(0)
+        run.a11y(page, "Security's Sign-in with linked accounts")
+        linked.get_by_role("button", name="Link GitHub", exact=True).click()
+        page.wait_for_url(re.compile(r"^https://github\.com/login/oauth/authorize\?"))
+        assert len(reached) == 1, reached
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(reached[0]).query)
+        assert query["client_id"] == ["e2e-link-client"], query
+        assert query["redirect_uri"] == [run.base + "/api/v1/auth/oauth/github/callback"], query
+        no_problems(run, "provider link")
+
+        context, page = new_page(run, browser)
+        contexts.append(context)
+        page.goto(run.base + "/register/provider")
+        expect(page.locator("main")).to_contain_text("This sign-up can no longer be used: it lasts 10 minutes and works once.")
+        expect(page.locator("main").get_by_role("link", name="Start again from the login page", exact=True)).to_have_attribute("href", "/login")
+        # The read without a draft was answered 404 on purpose; nothing else may fail.
+        run.problems = [p for p in run.problems if p != "GET /api/v1/auth/oauth/signup answered 404"]
+        no_problems(run, "provider sign-up without a draft")
+    finally:
+        for c in contexts:
+            try:
+                c.close()
+            except Exception:
+                pass
+        stop_hub(hub)
+        run.base = first_base
+
+
+@ROUNDS.step(2920)
+def confirm_address_link_round(run: Run, browser) -> None:
+    """The address confirmation's link opened signed out (§2.11.4, req-jtr733a4gr5p (2);
+    tsk-y6y2m7hb3sgc, part 4 PR3): /account/confirm-address#<token> goes to the login page with the
+    link's path as next and says why; the token stays in the fragment, never in a request line, not
+    even in next. Signed in, the page comes back to the link with the fragment gone. The owner's
+    address is confirmed, so the page says so and posts nothing: the round needs no unconfirmed
+    account, which only a sign-up from a provider makes."""
+    run.step("the address confirmation's link signed out: login, the token kept, back after the sign-in")
+    token = "e2e-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    try:
+        urls: list[str] = []
+        page.on("request", lambda request: urls.append(request.url))
+        page.goto(run.base + "/account/confirm-address#" + token)
+        expect(page.locator("#login-email")).to_be_visible()
+        page.wait_for_url(re.compile(r"/login\?next=%2Faccount%2Fconfirm-address#"))
+        expect(page.locator("main")).to_contain_text(
+            "Sign in to confirm your address. The link from your mail is kept and used once you are signed in."
+        )
+        run.a11y(page, "the login page for the address confirmation's link")
+        fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+        page.wait_for_url(run.base + "/account/confirm-address")
+        expect(page.locator("main")).to_contain_text("Your address is confirmed already. There is nothing more to do here.")
+        assert "#" not in page.url, page.url
+        # Only a provider's sign-in stores the token for its round trip (lead's ruling, seq 330888); the
+        # password's keeps it in the page, and nothing stays in the tab.
+        stored = page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')")
+        assert stored is None, stored
+        leaked = [u for u in urls if token in u]
+        assert not leaked, leaked
+        no_problems(run, "the address confirmation's link")
+    finally:
+        context.close()
 
 
 # Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,
@@ -5460,7 +5585,7 @@ def account_tabs_layout(run: Run, browser) -> None:
                     where = f"{path} at {width}x{height}" + (" with the banner" if banner else "")
                     m = page.evaluate(TABS_MEASURE)
                     assert not m["problems"] and not errors, f"{where}: {m['problems'] + errors}"
-                    want = [t if t != tab else "*" + t for t in ("Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts")]
+                    want = [t if t != tab else "*" + t for t in ("Profile", "Settings", "Notifications", "Security", "Organisations", "Reports")]
                     assert m["tabs"][0] == want, f"{where}: the tabs are {m['tabs'][0]}"
                     if sub:
                         assert "*" + sub in m["tabs"][1] and len(m["tabs"]) == 2, f"{where}: Security's tabs are {m['tabs'][1:]}"
@@ -5496,13 +5621,14 @@ def account_tabs_layout(run: Run, browser) -> None:
             page.go_back()
             expect(page.locator("main h3", has_text="Your data")).to_be_visible()
             assert page.url.endswith("#/account/security/data"), f"back at {width}: {page.url}"
-            # The profile menu, folded and opened: the tabs, Linked accounts to come, then Sign out; below
+            # The profile menu, folded and opened: the tabs (Linked accounts are on Security's Sign-in,
+            # req-jtr733a4gr5p), then Sign out; below
             # 400 px the help menu's entries before Sign out, as "?" leaves the row (tsk-42dgb3myqgmq).
             menu = page.locator("#header .profile-menu")
             menu.click()
             items = page.locator("#header ul.menu:visible .menu-item")
             narrow = ["Start first steps", "What's new", "Docs"] if width <= 400 else []
-            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", *narrow, "Sign out"])
+            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", *narrow, "Sign out"])
             m = page.evaluate(LINES_MEASURE, "#header ul.menu:not([hidden])")
             assert not m["problems"] and not errors, f"the profile menu at {width}: {m['problems'] + errors}"
             run.shot(page, f"fixtures-account-menu-{width}")
