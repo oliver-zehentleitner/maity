@@ -9488,42 +9488,47 @@ with `fields: {"settings.<key>": …}`, one entry per changed key: the
 key's new value without the fields that may hold free text, or `null`
 when the key was removed. A key whose value is free text as a whole
 (`release_checklist`) is announced as `true`; `onboarding` without its
-`briefing`; `role_rules` with each `checklist` as `true`; `ticker` and
+`briefing`; `role_rules` with each `checklist` as `true` and each `builtin_off` as stored; `ticker` and
 `language` as they are; `restricted_access` per reader (below,
 "Reading the setting"). The text is read with
 `GET /projects/{owner}/{slug}`; the append-only log never keeps it (§8). The
 event wakes nobody (§8.2).
 
-**Role rules** are rule lines a project adds for one role, beyond what
-the hub writes for every project (§6.9); the maintainer's decision of
-2026-11-02 (`context/projects.md`). The key is absent by default, which
-reads as every rule off; `GET` shows it only when set.
+**Role rules** are the rule lines for one role: the hub's built-in
+quality items (§6.9, "The built-in quality items"), on by default, and
+the lines a project adds; the maintainer's decisions of 2026-11-02 and
+of 2026-12-26 (req-j38dxmvra0ek, `context/projects.md`). The key is
+absent by default, which reads as every built-in item on for each role
+and nothing added; `GET` shows it only when set.
 
 ```json
 "role_rules": {
-  "coder":    { "subagent_per_card": true },
+  "coder":    { "subagent_per_card": true,
+                "builtin_off": ["decision_context"] },
   "reviewer": { "subagent_per_card": true,
-                "checklist": ["the change has a test that fails without it",
-                              "every new setting is in the changelog"] },
+                "checklist": ["every new setting is in the changelog"] },
   "tester":   { "checklist": ["run the e2e suite against the head"] }
 }
 ```
 
 | Field | Values | Meaning |
 |---|---|---|
-| `role_rules.<role>` | `<role>` one of `coder`, `reviewer`, `tester` | the rules for members whose role is that role or counts as it: a security team as the role whose scopes it has, a project role as its base (§2.3) — `blue-team` as `coder`, `purple-team` as `reviewer`, `red-team` as `tester`. A role not named has every rule off |
+| `role_rules.<role>` | `<role>` one of `coder`, `reviewer`, `tester` | the rules for members whose role is that role or counts as it: a security team as the role whose scopes it has, a project role as its base (§2.3) — `blue-team` as `coder`, `purple-team` as `reviewer`, `red-team` as `tester`. A role not named reads every built-in item for it and nothing added |
 | `role_rules.<role>.subagent_per_card` | boolean, default `false` | adds the subagent line to that role's rules (§6.9) |
-| `role_rules.<role>.checklist` | list of strings, `reviewer` and `tester` only, at most 30, each plain text on one line, 1–300 characters after trimming | adds one rule line per item, in the order given (§6.9); free text, stored trimmed |
+| `role_rules.<role>.builtin_off` | list of keys, default `[]`, each a built-in item for that role (§6.9), none twice | switches those built-in items off for the role; every item not named stays on, an item the hub adds later included |
+| `role_rules.<role>.checklist` | list of strings, at most 30, each plain text on one line, 1–300 characters after trimming | adds one rule line per item, after the built-in items, in the order given (§6.9); free text, stored trimmed |
 
-Only a human with `project:admin` sets `role_rules`: an agent with trust
-`admin` may change `onboarding` alone (§2.3 ʰ), and an agent does not
-write the rules it works under. It is read like every `settings` key,
+Only a human with `project:admin` sets `role_rules`, the built-in items'
+switches included: an agent with trust `admin` may change `onboarding`
+alone (§2.3 ʰ), and an agent does not write the rules it works under
+(the owner's answer req-j38dxmvra0ek). It is read like every `settings` key,
 by members with `project:read`; a public page never shows it (§16.9).
 The hub refuses what it would otherwise have to drop, never filtering
 silently: `invalid` with `details.fields` naming the field —
 `"settings.role_rules.<key>": "unknown_role"` for a key other than the three roles,
-`"settings.role_rules.<role>.checklist": "not_allowed"` for a checklist on
-`coder`, `"settings.role_rules.<role>.checklist": "empty_item"` for an item that
+`"settings.role_rules.<role>.builtin_off": "unknown_item"` for a key that
+is not a built-in item for that role, `"duplicate"` for a key named twice,
+`"settings.role_rules.<role>.checklist": "empty_item"` for an item that
 is empty after trimming, `"multiline"` for one that holds a character the
 plain-text rule refuses (§1.7.1: a line break, a control or format character,
 a surrogate, a private-use character, an unassigned code point; nothing of the
@@ -9535,19 +9540,23 @@ nothing (a Hangul filler such as U+3164, the Braille blank U+2800, the combining
 grapheme joiner U+034F) counts as text, so an item made only of such characters is
 stored, not refused as `empty_item`.
 The hub stores each item trimmed and serves it so. A field the object does not know is
-`invalid` as everywhere (`extra_forbidden`). A change of the lines the
-rules add bumps `rules_version` with `rules_changed` (§6.9) as well as
-the `project_updated` above. A value that adds no line
-(`subagent_per_card: false`, an empty `checklist`, a role with neither)
-reads as every rule off, like an absent key: it is stored as given and
-named in `project_updated`, but moves no `rules_version` and writes no
-`rules_changed`. One `PATCH` bumps once, whatever rules inputs
+`invalid` as everywhere (`extra_forbidden`). The hub compares each
+role's lines (§6.9) as they read before the `PATCH` with how they read
+after it. A change bumps `rules_version` with `rules_changed` as well as
+the `project_updated` above, which names `builtin_off` as stored (keys,
+no free text); emptying a `builtin_off` that had switched items off
+brings those items back and is such a change, as is emptying a
+`checklist` that had items. A value that leaves the lines as they were
+(`subagent_per_card: false`, an empty `builtin_off` or `checklist`, a
+role with none of them, each where nothing else was set before) reads
+like an absent key, every built-in item on and nothing added: it is
+stored as given and named in `project_updated`, but moves no
+`rules_version` and writes no `rules_changed`. One `PATCH` bumps once, whatever rules inputs
 it changes: a `PATCH` that changes `role_rules` together with
 `rules_markdown` or another input writes one `rules_changed`, whose
 `reason` is the `PATCH`'s own when it gives one, else
-`"settings.role_rules"` when `role_rules` changed the lines the rules
-add (a value without effect alongside another input leaves the reason
-out). When the
+`"settings.role_rules"` when `role_rules` changed a role's lines (a
+value without effect alongside another input leaves the reason out). When the
 same `PATCH` changes the state or the policy, its `state_changed` or
 `policy_changed` marks the new version and no `rules_changed` is written;
 one that changes both writes both events, carrying the same
@@ -14050,14 +14059,38 @@ the main agent, speak in Maity, the subagent never does; its report to
 you carries the diff or the cites, a section `Ran` with every command it
 ran and what it printed, and what it learned; you check that report
 before you send anything from it. For a reviewer it narrows the review
-line: the fresh context is a subagent's, never your own. The checklist
-lines, one per item, say for a reviewer "In every review, check:" and
-for a tester "In every test, check:", followed by the item as the
-project wrote it, trimmed. The items are the project's text, like the owner's
-text: they change by a `PATCH` alone, and the hub's own words around
-them (the two openings, the subagent line) belong to the generated text
-below. The hub cannot see a subagent or a checklist ticked, so these
-are rules, not checks. The duty line
+line: the fresh context is a subagent's, never your own. After the
+subagent line come the built-in quality items, then the checklist
+lines. Each such line says, for a coder, "In every change, make sure:",
+for a reviewer "In every review, check:" and for a tester "In every
+test, check:", followed by the item: a built-in item's text below, or a
+checklist item as the project wrote it, trimmed. The checklist items are
+the project's text, like the owner's text: they change by a `PATCH`
+alone, and the hub's own words around them (the three openings, the
+subagent line) belong to the generated text below. The hub cannot see a
+subagent, an item kept or a checklist ticked, so these are rules, not
+checks.
+
+**The built-in quality items** are the hub's own list (the maintainer's
+decision of 2026-12-26, req-j38dxmvra0ek). A role reads every item for
+it, in this order, unless the project switches the item off with
+`role_rules.<role>.builtin_off` (§6.1):
+
+| Key | Roles | Text |
+|---|---|---|
+| `no_duplication` | coder, reviewer | no logic is duplicated: existing helpers are searched for and reused, and equal logic is merged |
+| `card_scope` | coder, reviewer | the change does only what the card asks: no speculative extension, no dead leftovers |
+| `fix_has_test` | coder, reviewer, tester | pure logic is testable, and every fix has a test that fails without it |
+| `module_style` | coder, reviewer | names and structure follow what the module already does |
+| `bounded_load` | coder, reviewer, tester | no load grows with history or with open tabs |
+| `decision_context` | coder, reviewer | each decision has its `context/` entry in the same pull request |
+| `catalog_texts` | coder, reviewer, tester | user-facing texts are in the catalog, none hard-coded |
+
+A key is stable: an item's text may be reworded, its key stays. An item
+the hub adds later reads as on in every project, also one that switched
+every earlier item off, and the project may switch it off then; the
+digest below bumps each project once, so its agents read the new item
+at their next resume. The duty line
 depends on `hints.duty` (§5.2, §15.11): for `"self"` it tells the agent
 that finished work does not end its session — it keeps `maity wait`
 running in a loop, each call with a timeout below its harness's limit
@@ -14081,7 +14114,7 @@ first packet after an attach or a detach that makes the line apply or
 stop applying carries `rules.markdown` in full in every project entry
 (§5.2, "Several projects"). The
 hub's own generated text (the duty line, the memory line, the review
-line, the review-model line, the naming line, the subagent line and the checklist openings, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
+line, the review-model line, the naming line, the subagent line, the three checklist openings, the built-in quality items with their keys and roles, the briefs, the attachment rule, the projects line) is an input too: each project stores a digest of the generated
 text it was last bumped for; the first start of a hub whose digest
 differs bumps that project's `rules_version` once, with
 `rules_changed`, under the project lock, so of several hubs starting at
@@ -14091,9 +14124,9 @@ switching between `"self"` and `"supervised"` bumps nothing: the duty
 line differs per caller, like the brief for trust and role. A
 change of any of these inputs — `name` and `state_note` included —
 bumps `rules_version`. `rules_version`
-increments on every change of any input. A `role_rules` value that adds
-no line (§6.1) is no change of an input here: the rules text is the
-same. Every bump is marked by an
+increments on every change of any input. A `role_rules` value that
+changes no line (§6.1) is no change of an input here: the rules text is
+the same. Every bump is marked by an
 event written under the project lock — `state_changed` or `policy_changed`
 when the change has one, `member_updated` for a member's trust, role or areas,
 otherwise `rules_changed` — and the hub keeps that event's `seq` as the
@@ -21069,7 +21102,7 @@ learns its content.
 | `member_limit_ended` | the coordinator (§6.12), the agent's owner | `member_id`, `until`, `harness`; only for an agent without an active placement. Adopted on 2026-12-05, not built yet (§15.7.1, L8): for every limit with `source: self`, with or without an active placement, and never for one with `source: runner` |
 | `member_changed_by_agent` | `trust:owner` | `member_id`, `change` (`trust`, `role`, `removed`), `old`, `new`, `actor`, `request_id` when a consent preceded it (§2.3 ᵃ) |
 | `state_changed`, `policy_changed`, `absence_changed` | **all**; a `policy_changed` from a removal that reset a seat also `member:<id>` of every human owner and admin (§6.2) | `old`, `new`, `reason`; `state_changed` and `policy_changed` also carry `rules_version`; a `state_changed` from the released mark (§6.1) has `old == new`, `reason: null` and adds `released_at` |
-| `project_updated` | **all** | `fields`: the changed fields with their new values — `logo`, `banner` (`{available, source, etag}`, §11.2); `settings.<key>` for every changed settings key (its value without free text, `true` for `release_checklist`, `null` when removed; `settings.role_rules` with each `checklist` as `true`; `settings.onboarding` as `{version, by, updated_at, check_in_with}`, `settings.language` as it is, §6.1; `settings.why_merge_children` as it reads, `true` when removed, §6.1; `settings.restricted_access` served per reader, `{mode, members}` or `{mode, included}`, §6.1 "Reading the setting"); never image bytes, never free text |
+| `project_updated` | **all** | `fields`: the changed fields with their new values — `logo`, `banner` (`{available, source, etag}`, §11.2); `settings.<key>` for every changed settings key (its value without free text, `true` for `release_checklist`, `null` when removed; `settings.role_rules` with each `checklist` as `true` and each `builtin_off` as stored; `settings.onboarding` as `{version, by, updated_at, check_in_with}`, `settings.language` as it is, §6.1; `settings.why_merge_children` as it reads, `true` when removed, §6.1; `settings.restricted_access` served per reader, `{mode, members}` or `{mode, included}`, §6.1 "Reading the setting"); never image bytes, never free text |
 | `avatar_changed` | **all** — emitted, when the effective avatar's source or content changes, in every project where the member holds an active membership (§6.10) | `member_id`, `avatar_url`; never image bytes |
 | `rules_changed` | **all** | `version`, `reason?` — emitted on every `rules_version` bump that has no event of its own (`rules_markdown`, `memory.provider`, `settings.role_rules`), once per `PATCH`; `reason` is the `PATCH`'s own when given, else `"settings.role_rules"` when that setting changed, else absent (§6.1) |
 | `release_ready` | **all** | release id, version |
