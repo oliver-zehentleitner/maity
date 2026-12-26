@@ -101,6 +101,7 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
         "notification_settings",
         "address_ever_verified",
     ): False,  # a flag: an address was once verified
+    ("oauth_signup", "address"): True,  # normalized, as `pending_registration`'s (§2.11.3)
     ("org_invitation", "closed_by"): False,  # why: `accepted`, `revoked`, `expired`, …
     ("pending_registration", "address"): True,
     ("pending_registration", "address_normalized"): True,
@@ -258,6 +259,7 @@ EXPORT_LEAVES_OUT = {
     "notification_recipient": _BOOKKEEPING,
     "outsider_setting": "a project's block of a person, which the project never tells them "
     f"(§3.1); {_UNLISTED}",
+    "oauth_signup": _SECRET,  # a sign-up draft, bound to a browser by its cookie (§2.11.3)
     "pending_registration": _SECRET,  # the password chosen with it
     "placement": _WORKING_STATE,
     "project_alias": "a project's former name: the project's, not the person's (§2.9, §6.25)",

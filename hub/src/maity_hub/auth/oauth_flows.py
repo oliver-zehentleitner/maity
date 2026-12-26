@@ -61,8 +61,17 @@ def challenge(verifier: str) -> str:
 
 
 def forget_expired(conn: Connection, now: datetime) -> None:
-    """Delete every flow past its expiry, used or not: a flow lives 10 minutes (§2.11.6)."""
-    conn.execute(delete(t.oauth_flow).where(t.oauth_flow.c.expires_at <= now))
+    """Delete every flow past its expiry: a flow lives 10 minutes (§2.11.6). A used flow is kept
+    10 minutes past its use as well, whatever its expiry: it can never be used again, but its
+    callback reads it once more after the provider answered (`standing`), so a flow used in its
+    last second is not gone before that read."""
+    flow = t.oauth_flow.c
+    conn.execute(
+        delete(t.oauth_flow).where(
+            flow.expires_at <= now,
+            flow.used_at.is_(None) | (flow.used_at <= now - LIFETIME),
+        )
+    )
 
 
 def start(
@@ -134,10 +143,28 @@ def consume(
     return conn.execute(select(t.oauth_flow).where(flow.cookie_hash == cookie_hash)).one()
 
 
+def standing(conn: Connection, cookie_hash: str) -> bool:
+    """Whether the consumed flow `cookie_hash` names still stands, read under lock in the
+    transaction that acts on the provider's answer: the session of a linked identity, or the
+    sign-up draft of one no account has (§2.11.3).
+
+    The callback consumes the flow and commits before it asks the provider anything, and the
+    exchange may take up to its deadline. A provider turned off meanwhile deletes its flows,
+    consumed ones included (`void_open`), and turning it on again brings none back. With the
+    row locked here, the two serialize: either this transaction commits first, and the
+    switch-off then voids what it made (its draft; a session already made stays, §2.11.1), or
+    the switch-off commits first and this finds no row, so nothing is made."""
+    flow = t.oauth_flow.c
+    found = conn.execute(
+        select(flow.cookie_hash)
+        .where(flow.cookie_hash == cookie_hash, flow.used_at.is_not(None))
+        .with_for_update()
+    ).first()
+    return found is not None
+
+
 def void_open(conn: Connection, provider: str) -> None:
-    """A provider turned off voids its open flows at once (§2.11.1)."""
-    conn.execute(
-        delete(t.oauth_flow).where(
-            t.oauth_flow.c.provider == provider, t.oauth_flow.c.used_at.is_(None)
-        )
-    )
+    """A provider turned off voids its flows at once (§2.11.1): the open ones, and the consumed
+    ones whose callback is still waiting for the provider, which then make nothing
+    (`standing`). A consumed flow is never used again, so deleting it ends nothing else."""
+    conn.execute(delete(t.oauth_flow).where(t.oauth_flow.c.provider == provider))
