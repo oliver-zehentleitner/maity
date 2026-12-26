@@ -475,7 +475,7 @@ the hub records it on the session.
 | Public page and badge reads | 60 per minute per client address each by default, `MAITY_PUBLIC_PAGE_LIMIT` and `MAITY_BADGE_LIMIT` as `<count>/<seconds>` (§6.20, §16.9) |
 | Avatar changes | 10 `PUT` or `DELETE` per hour per account or profile, all its credentials together (§6.10) |
 | An agent's public note | 280 code points, plain text; 10 `PUT` or `DELETE /me/public-note` per hour per profile, all its instances together (§6.3) |
-| Forge write credentials | 50 live credentials per owner, 20 assignments per agent profile, 200 defaults per owner; a credential's `name` 80 code points, its `memo` 2000, its `repositories` 50 URLs; past a count `invalid` with `too_many` on the field (§11.8; contracted, not built yet) |
+| Forge write credentials | 50 live credentials per owner, 20 assignments per agent profile, 200 defaults per owner; a credential's `name` 80 code points, its `memo` 2000, its `repositories` 50 URLs; past a count `invalid` with `too_many` on the field (on `credentials` for a credential past the 50th; §11.8; the credentials' limits built, the assignments' and defaults' not yet) |
 | Listing one's forge links | 20 `GET /me/forge` per minute per human; beyond it `rate_limited` with `Retry-After`, before the forge is asked anything (§11.4) |
 | Handle changes | 3 per 24 hours per account or profile; at most `max_aliases` aliases per id, default 3, at most 8 (§6.24, §16.5) |
 | Device codes and sign-in links | per human, per address and per source address as §2.6.4 |
@@ -4349,7 +4349,8 @@ The sensitive calls:
   and setting a GitLab project's token (`PUT
   /projects/{owner}/{slug}/forge/token`, §17.4.1), whose removal needs
   none; and every write that can change which forge write credential an
-  agent acts with (§11.8; contracted, not built yet): `POST
+  agent acts with (§11.8; the credentials' routes built, the assignments'
+  and defaults' not yet): `POST
   /me/forge/credentials`, `DELETE /me/forge/credentials/{id}`, `PUT
   /me/forge/credentials/{id}/token`, a `PATCH` of a credential that
   changes its `repositories`, and a `PUT` of an agent's assignments or of
@@ -4666,8 +4667,8 @@ fields, `public_stats` and `public_agents` among them), the sessions (method, cr
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
 forge write credentials (`forge_credentials`: every field of §11.8 but
-the token, with their assignments and the defaults; contracted, not
-built yet, tsk-jba3579ve828), the
+the token, with their assignments and the defaults; the credentials
+built, their assignments and the defaults not yet, tsk-jba3579ve828), the
 sign-in identities (`identities`: provider, provider user id, login,
 linked, last used — never a token; §2.11.6, not built yet), the
 runners they own (§15.3, never a credential), the agent profiles they
@@ -4804,8 +4805,8 @@ What deletion does:
 - **Ends access at once**: every session and device code of the
   account ends; its second factor, recovery codes, forge links and
   tokens, the GitLab project tokens it set (§17.4.1), its forge write
-  credentials with their assignments and defaults (§11.8; contracted,
-  not built yet), pending sign-in links and the fingerprints of its known
+  credentials with their assignments and defaults (§11.8; the
+  credentials built, the assignments and defaults not yet), pending sign-in links and the fingerprints of its known
   sources (§2.1) are deleted; the instance's pending
   mail to the account is dropped (§18.7). Its contacts end both ways,
   as theirs and as others' (§6.29). So do the records that it invited
@@ -27447,8 +27448,16 @@ from outside. Whether the hub knows the rule is told by the key
 
 ### 11.8 Forge write credentials
 
-Contracted, not built yet (tsk-jba3579ve828; the owner's answers of
-2026-12-25). It is built after the work on the runner's existing paths
+**Partly built** (tsk-jba3579ve828; the owner's answers of
+2026-12-25). Built: the credential store, the six `/me/forge/credentials`
+routes with the check, the step-up and the records of the credential's
+own changes, the rekey, the export of the credentials and their
+deletion with the account. Until the assignments are built every
+credential answers `assignments: []` and `defaults: []`. Not built yet:
+the assignments and the defaults with their routes, the resolution and
+`forge_identity`, the daily check, the events, and the runner's part
+(the pickup, the revocation, the merge authorization, the operations'
+audit). The runner's part is built after the work on its existing paths
 ("One option among several", below).
 
 A human keeps forge credentials of their own, tokens that can push and
@@ -27568,7 +27577,7 @@ replaced.
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /me/forge/credentials` | human | the caller's live credentials, oldest first, in the shape above |
+| `GET /me/forge/credentials` | human | `{credentials: [...]}`: the caller's live credentials, oldest first, in the shape above |
 | `POST /me/forge/credentials` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{name, memo?, forge, host, token, repositories?}`; checked as above; `201` with the shape above |
 | `GET /me/forge/credentials/{id}` | the credential's owner | another human's id is `not_found` |
 | `PATCH /me/forge/credentials/{id}` | the owner, acting directly | `{name?, memo?, repositories?}`; the step-up when `repositories` changes, narrowing included; none for `name` and `memo` alone |
@@ -28117,9 +28126,9 @@ record says so, and through today's paths otherwise.
 | POST | `/me/forge/github/link` | human | 11.4 |
 | DELETE | `/me/forge/github/links/{id}` | human | 11.4 |
 | PUT, DELETE | `/me/forge/github/token` | human | 11.4 |
-| GET, POST | `/me/forge/credentials` (contracted, not built yet) | human; `POST` with step-up | 11.8 |
-| GET, PATCH, DELETE | `/me/forge/credentials/{id}` (contracted, not built yet) | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
-| PUT | `/me/forge/credentials/{id}/token` (contracted, not built yet) | the credential's owner, human, with step-up | 11.8 |
+| GET, POST | `/me/forge/credentials` | human; `POST` with step-up | 11.8 |
+| GET, PATCH, DELETE | `/me/forge/credentials/{id}` | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
+| PUT | `/me/forge/credentials/{id}/token` | the credential's owner, human, with step-up | 11.8 |
 | GET, PUT | `/me/forge/credential-defaults` (contracted, not built yet) | human; `PUT` with step-up when it changes the set | 11.8 |
 | GET, PUT | `/agents/{id}/forge-credentials` (contracted, not built yet) | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
@@ -37929,8 +37938,9 @@ written for the account an action concerns (the instance admin hears of
 a new report through a personal request, §7); and with forge access per owner (§11.4)
 `forge_access_changed`, a `security` item for a new link or token and
 for a link that went `not_admin`, and no notification
-otherwise, and with forge write credentials (§11.8; contracted, not
-built yet) the same record with `source: write_credential`, a
+otherwise, and with forge write credentials (§11.8; built for the
+credential's own changes, not yet for the assignments, the defaults and
+`token_rejected`) the same record with `source: write_credential`, a
 `security` item for every change but `token_rejected` (a credential
 created, deleted, its token replaced or its repositories changed, an
 assignment or a default set or removed), and no notification for
@@ -37977,7 +37987,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; contracted, not built yet); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8; built for the credential's own changes, not yet for the assignments and defaults); `identity_linked` and `identity_unlinked` (§2.11.5; not built yet); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `<provider> linked for sign-in: <login>` / `<provider> unlinked: <login>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and

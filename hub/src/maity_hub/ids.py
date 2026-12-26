@@ -39,6 +39,7 @@ PREFIXES = {
     "notification_position": "npos",
     "link": "lnk",
     "forge_link": "fgl",
+    "forge_credential": "fcr",  # a human's forge write credential (§11.8)
     "chat_access": "cha",
     "chat_access_history": "chh",
     "history": "hst",
