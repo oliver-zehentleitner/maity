@@ -5492,6 +5492,25 @@ window.Maity = window.Maity || {};
       // §6.25: a rename is an owner's (project_names.rename, :149-152), after the authorisation; an agent was
       // refused humans_only above, a human without project:admin the scope.
       if ("slug" in body && body.slug != null && !whoOwner) fail(403, "forbidden", "a project is renamed by an owner", path);
+      // §6.1 role rules, sent whole: routes/projects._checked_role_rules, before anything is written. Each refusal by
+      // field, an unknown item named before a repeated one; a field given as null is left out, as model_dump does.
+      const roleRules = "role_rules" in sets && sets.role_rules !== null ? {} : null;
+      if (roleRules) {
+        const fields = {};
+        Object.entries(sets.role_rules || {}).forEach(([role, entry]) => {
+          const field = "settings.role_rules." + role;
+          if (!["coder", "reviewer", "tester"].includes(role)) { fields[field] = "unknown_role"; return; }
+          const kept = Object.fromEntries(Object.entries(entry || {}).filter(([, v]) => v !== null));
+          if (Array.isArray(kept.builtin_off)) {
+            const keys = M.projectSettings.builtinKeys(role);
+            if (kept.builtin_off.some((key) => !keys.includes(key))) fields[field + ".builtin_off"] = "unknown_item";
+            else if (new Set(kept.builtin_off).size !== kept.builtin_off.length) fields[field + ".builtin_off"] = "duplicate";
+          }
+          if (Array.isArray(kept.checklist)) kept.checklist = kept.checklist.map((item) => String(item).trim());
+          roleRules[role] = JSON.parse(JSON.stringify(kept));
+        });
+        if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      }
       // §6.25: a rename; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
         const owner = p.full_name.split("/")[0];
@@ -5524,6 +5543,12 @@ window.Maity = window.Maity || {};
       if (body.settings && "repository_forge" in body.settings) {
         const v = body.settings.repository_forge;
         p.settings = Object.assign({}, p.settings, { repository_forge: v ? { host: v.host, kind: v.kind } : null });
+      }
+      // §6.1 role rules, checked above: replaced whole; null removes the key, every built-in item on again.
+      if ("role_rules" in sets) {
+        const next = Object.assign({}, p.settings);
+        if (roleRules) next.role_rules = roleRules; else delete next.role_rules;
+        p.settings = next;
       }
 
       // §6.1, §17.3: the ticker setting, sent whole, by a human with project:admin.
