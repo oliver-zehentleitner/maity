@@ -188,9 +188,15 @@ window.Maity = window.Maity || {};
       reason.focus();
     }
 
+    // A row's button says whose row it acts on: its accessible name is its visible text, then
+    // the name (WCAG 2.5.3, axe's label-content-name-mismatch), put together here so that no
+    // translation can word the two apart.
+    function rowButton(user, visible, onclick) {
+      return h("button", { type: "button", class: "small", "aria-label": visible + ": " + user.display_name, onclick }, visible);
+    }
+
     function resetButton(user) {
-      const button = h("button", { type: "button", class: "small", "aria-label": M.t("users.reset.label", { name: user.display_name }),
-        onclick: () => openReset(user, button) }, M.t("users.reset.button"));
+      const button = rowButton(user, M.t("users.reset.button"),() => openReset(user, button));
       return button;
     }
 
@@ -202,8 +208,7 @@ window.Maity = window.Maity || {};
       read();
     }
     function limitsButton(user) {
-      const button = h("button", { type: "button", class: "small", "aria-label": M.t("users.limits.label", { name: user.display_name }),
-        onclick: () => openLimits(user, button) }, M.t("users.limits.button"));
+      const button = rowButton(user, M.t("users.limits.button"),() => openLimits(user, button));
       return button;
     }
 

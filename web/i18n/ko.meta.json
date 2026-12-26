@@ -22503,10 +22503,6 @@
     "en": "29fe039d78ff442e",
     "text": "dd51b24c6babbdea"
   },
-  "users.limits.label": {
-    "en": "ae9038943594b9ac",
-    "text": "a0e13ca3b1e746f4"
-  },
   "users.limits.mode.instance": {
     "en": "71f495291a1b8025",
     "text": "b9a1b3c939bd65d0"
@@ -22590,10 +22586,6 @@
   "users.reset.explain": {
     "en": "4d3d344359328ebb",
     "text": "f5dc6cd01d96b6ee"
-  },
-  "users.reset.label": {
-    "en": "f04f8fd9287047a7",
-    "text": "fe3729558231e82a"
   },
   "users.reset.not_sent": {
     "en": "241164566757aa1a",

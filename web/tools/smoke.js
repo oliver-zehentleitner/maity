@@ -3258,6 +3258,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const urForm = () => main.querySelector("form.user-reset");
   const urRow = (name) => userRows().find((r) => text(r).includes(name));
   expect(!btn(urRow("(you)"), "Reset two-factor sign-in") && text(urRow("(you)")).includes("yours: a recovery code"), "user reset: not offered on one's own row");
+  {
+    // A row's buttons hold their visible text in their accessible name (WCAG 2.5.3, axe's
+    // label-content-name-mismatch, the e2e's a11y pass): Reset and Edit limits start with it, then the
+    // row's name, put together in the code; Copy's label is a catalog's sentence that holds the word, in every language.
+    const rowBad = [];
+    for (const tr of userRows()) {
+      const who = tr.querySelector(".user-name").textContent;
+      for (const b of tr.querySelectorAll("td button")) {
+        const label = String(b.getAttribute("aria-label") || ""), seen = b.textContent;
+        const composed = seen === "Reset two-factor sign-in" || seen === "Edit limits";
+        if (composed ? label !== seen + ": " + who : !label.toLowerCase().includes(seen.toLowerCase())) rowBad.push(who + " / " + seen + " / " + label);
+      }
+    }
+    const copyBad = [];
+    for (const lang of ["de", "en", "es", "fr", "it", "ja", "ko", "nl", "pt", "zh-Hans"]) {
+      const cat = JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      if (!String(cat["users.email.copy_label"]).toLowerCase().includes(String(cat["users.email.copy"]).toLowerCase())) copyBad.push(lang);
+    }
+    expect(urRow("Ops on call").querySelectorAll("td button").length === 3 && urRow("(you)").querySelectorAll("td button").length === 2
+      && !rowBad.length && !copyBad.length,
+      "users: each row's button starts its accessible name with its visible text, Copy's holds it in every language " + JSON.stringify([rowBad, copyBad]));
+  }
   btn(urRow("Ops on call"), "Reset two-factor sign-in").click(); await tick();
   expect(urForm() && text(urForm()).includes("of Ops on call") && text(urForm()).includes("the person confirms the reset by mail")
     && text(urForm()).includes("by another channel first"), "user reset: says the person confirms by mail, and to ask them first");
