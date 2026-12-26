@@ -567,7 +567,8 @@ right see none, as the hub answers an agent `humans_only`). Per role (coder,
 reviewer, tester; a security team or a project role follows its base) it shows
 the hub's built-in items as checkboxes, ticked when on, and one Save for the
 whole section; the opening the role reads and each item come from the
-dashboard's catalog in the dashboard's language, the hub key as the tooltip.
+dashboard's catalog in the dashboard's language; no hub key is shown (as a
+tooltip it is a text outside the catalog, which `tools/pseudo_run.py --strict` refuses).
 The keys and their roles are a copy in `js/project-settings.js`
 (`BUILTIN_ITEMS`), which `tools/check.py` `check_hub_lists` holds to
 `hub/src/maity_hub/rules.py` `BUILTIN_ITEMS` (keys, order and roles) and which

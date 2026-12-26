@@ -22705,11 +22705,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(rrForm() && text(rrForm().querySelector("h2.panel-title")) === "Rules for each role"
       && rrKeys("coder").join() === ALL && rrKeys("reviewer").join() === ALL && rrKeys("tester").join() === "fix_has_test,bounded_load,catalog_texts"
       && rrOn("coder") === 7 && rrOn("reviewer") === 7 && rrOn("tester") === 3
-      && rrLabel && rrLabel.getAttribute("title") === "card_scope"
+      && rrLabel && !rrLabel.hasAttribute("title")
       && text(rrLabel).includes("the change does only what the card asks: no speculative extension, no dead leftovers")
       && text(rrForm()).includes("In every change, make sure:") && text(rrForm()).includes("In every test, check:")
       && text(rrForm()).includes("An item the hub adds later is on until you switch it off.") && btn(rrForm(), "Save rules"),
-      "role rules: Way of working shows each role's items in the hub's order, all on while nothing is stored, the tester's three, the key as a tooltip "
+      "role rules: Way of working shows each role's items in the hub's order, all on while nothing is stored, the tester's three, no raw key as a tooltip "
         + JSON.stringify([rrKeys("coder"), rrKeys("tester"), rrOn("coder")]));
     // Unchanged: nothing is sent.
     await rrSave();

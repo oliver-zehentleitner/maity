@@ -1213,7 +1213,7 @@ window.Maity = window.Maity || {};
       const fieldset = h("fieldset", { class: "role-rules-role", id, "aria-describedby": id + "-error" },
         h("legend", null, M.trust.roleLabel(role)),
         h("p", { class: "hint" }, RULE_ROLES[role]()),
-        keys.map((key, i) => h("label", { class: "check", for: id + "-" + key, title: key }, boxes[i], " ", BUILTIN_ITEMS[key][1]())),
+        keys.map((key, i) => h("label", { class: "check", for: id + "-" + key }, boxes[i], " ", BUILTIN_ITEMS[key][1]())),
         error);
       const switchedOff = () => keys.filter((key, i) => !boxes[i].checked).concat(off.filter((key) => !keys.includes(key)));
       return { role, kept, off, boxes, error, fieldset, switchedOff };
