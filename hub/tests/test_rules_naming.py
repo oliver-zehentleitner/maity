@@ -26,8 +26,13 @@ def test_every_role_gets_the_naming_line_before_the_owners_text() -> None:
 
 
 def test_the_naming_line_stands_without_owner_text_or_keep_the_why() -> None:
-    text = rules.generate(_project(keep_the_why=False, rules_markdown=None), "member", "coder", "x")
+    project = _project(keep_the_why=False, rules_markdown=None)
+    text = rules.generate(project, "member", "designer", "x")
     assert text.rstrip().endswith(rules.NAMING)
+    # A coder reads its built-in quality items after it (§6.9), and nothing else.
+    coder = rules.generate(project, "member", "coder", "x")
+    assert coder.index(rules.NAMING) < coder.index("## Rules for your role")
+    assert coder.split("## Rules for your role")[0].rstrip().endswith(rules.NAMING)
 
 
 def test_the_naming_line_says_what_the_contract_says() -> None:

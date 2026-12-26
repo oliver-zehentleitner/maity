@@ -190,6 +190,7 @@ class RoleRuleIn(Strict):
     """One role's rule lines (§6.1 "Role rules")."""
 
     subagent_per_card: bool | None = None
+    builtin_off: list[str] | None = None
     checklist: list[str] | None = None
 
 
@@ -199,7 +200,8 @@ CHECKLIST_ITEM_MAX = 300
 
 def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
     """`settings.role_rules` as stored (§6.1): every refusal named, nothing dropped silently,
-    each checklist item trimmed; a field a role does not name stays absent."""
+    `builtin_off` as given, each checklist item trimmed; a field a role does not name stays
+    absent."""
     errors: dict[str, str] = {}
     stored: dict[str, Any] = {}
     for role, rules_in in given.items():
@@ -208,9 +210,11 @@ def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
             errors[field] = "unknown_role"
             continue
         entry = rules_in.model_dump(exclude_unset=True, exclude_none=True)
+        if "builtin_off" in entry and (error := _builtin_off_error(role, entry["builtin_off"])):
+            errors[f"{field}.builtin_off"] = error
         if "checklist" in entry:
             items = [item.strip() for item in entry["checklist"]]
-            error = _checklist_error(role, items)
+            error = _checklist_error(items)
             if error is not None:
                 errors[f"{field}.checklist"] = error
             entry["checklist"] = items
@@ -220,9 +224,17 @@ def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
     return stored
 
 
-def _checklist_error(role: str, items: list[str]) -> str | None:
-    if role == "coder":
-        return "not_allowed"
+def _builtin_off_error(role: str, keys: list[str]) -> str | None:
+    """§6.1: each key a built-in item for `role`, matched exactly, none twice; an unknown key
+    is named before a repeated one."""
+    if any(key not in rules.builtin_keys(role) for key in keys):
+        return "unknown_item"
+    if len(set(keys)) != len(keys):
+        return "duplicate"
+    return None
+
+
+def _checklist_error(items: list[str]) -> str | None:
     if len(items) > CHECKLIST_MAX:
         return "too_many"
     for item in items:
@@ -237,14 +249,10 @@ def _checklist_error(role: str, items: list[str]) -> str | None:
     return None
 
 
-def _effective_role_rules(stored: dict[str, Any] | None) -> dict[str, Any]:
-    """The rules `settings.role_rules` adds, without the values that add none (`false`, `[]`,
-    a role with nothing on): equal when the generated rules text is (§6.9)."""
-    effective = {
-        role: {field: value for field, value in entry.items() if value}
-        for role, entry in (stored or {}).items()
-    }
-    return {role: entry for role, entry in effective.items() if entry}
+def _role_lines(stored: dict[str, Any] | None) -> list[list[str]]:
+    """Each role's lines as `settings.role_rules` makes them read (§6.1, §6.9): equal before
+    and after a PATCH exactly when no role's lines changed, whatever was stored."""
+    return [rules.role_rule_lines(stored, role) for role in rules.RULE_ROLES]
 
 
 def _announced_role_rules(stored: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1548,9 +1556,9 @@ def patch_project(
                 elif key == "role_rules":
                     if merged.get(key) != dumped[key]:
                         settings_changed["settings.role_rules"] = _announced_role_rules(dumped[key])
-                    # Only a change of what the rules say moves `rules_version`: `false` and
-                    # `[]` read as every rule off, like an absent key (§6.1).
-                    if _effective_role_rules(merged.get(key)) != _effective_role_rules(dumped[key]):
+                    # Only a change of a role's lines moves `rules_version`: `false`, `[]` or a
+                    # reordered `builtin_off` read as before (§6.1).
+                    if _role_lines(merged.get(key)) != _role_lines(dumped[key]):
                         rules_inputs_changed = role_rules_moved = True
                 elif key != "onboarding" and merged.get(key) != dumped[key]:
                     settings_changed[f"settings.{key}"] = (
