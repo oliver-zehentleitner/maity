@@ -150,30 +150,29 @@ def admits(method: str, path: str, handle: str) -> bool:
 
 def refuse_waiting(conn: Connection, caller: Any, method: str, path: str) -> None:
     """The gate of §2.11.4, before any route runs: a write of an unconfirmed account, or of an
-    agent it owns, that is off the lists is `forbidden` `address_unconfirmed`. Reads pass with
-    no query; a write costs one."""
+    agent it owns, that is off the lists is `forbidden` `address_unconfirmed`. Whether the
+    account is unconfirmed comes with the caller's own read (`auth.caller.unconfirmed_column`,
+    the lead's ruling, seq 329922), so the gate costs no statement; only an unconfirmed
+    account's write reads its handle, for its own project."""
+    # Here: `auth.caller` is imported through the address lifecycle this module imports.
+    from maity_hub.auth.caller import UNCONFIRMED
+
     if method in READS or not path.startswith(API + "/"):
         return
     if caller.kind == "human":
-        found = conn.execute(
-            select(t.human.c.handle)
-            .select_from(t.unconfirmed_account.join(t.human))
-            .where(t.unconfirmed_account.c.human_id == caller.human_id)
-        ).first()
+        read, human_id = caller.session_row, caller.human_id
     elif caller.kind == "agent":
-        found = conn.execute(
-            select(t.human.c.handle)
-            .select_from(
-                t.agent_profile.join(
-                    t.unconfirmed_account,
-                    t.unconfirmed_account.c.human_id == t.agent_profile.c.owner_id,
-                ).join(t.human, t.human.c.id == t.unconfirmed_account.c.human_id)
-            )
-            .where(t.agent_profile.c.id == caller.agent_id)
-        ).first()
+        read, human_id = caller.credential_row, caller.owner_id
     else:
         return
-    if found is not None and not admits(method, path[len(API) :], found.handle):
+    if read is None:  # a caller not made by `auth.caller`: read it here
+        unconfirmed = is_unconfirmed(conn, human_id)
+    else:
+        unconfirmed = bool(getattr(read, UNCONFIRMED))
+    if not unconfirmed:
+        return
+    handle = conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar()
+    if not admits(method, path[len(API) :], handle or ""):
         raise refusal()
 
 
