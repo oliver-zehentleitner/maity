@@ -32,6 +32,7 @@ from maity_hub.auth.permitted import API, Calls
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
+from maity_hub.notifications import address as settings_address
 from maity_hub.notifications import records, tokens
 from maity_hub.ratelimit import Limiter
 from maity_hub.text_language import text_language
@@ -236,9 +237,7 @@ def make(
 def _mirror(conn: Connection, human_id: str, address: str | None) -> None:
     """The settings row as §18.4 shows it: the unconfirmed address `pending`, with no nonce, so
     the verification link of §18.6 never confirms it; `none` once no address is left."""
-    from maity_hub.notifications.address import NO_PENDING_ORIGIN, row_of
-
-    row_of(conn, human_id, lock=True)  # made when missing
+    settings_address.row_of(conn, human_id, lock=True)  # made when missing
     conn.execute(
         update(t.notification_settings)
         .where(t.notification_settings.c.human_id == human_id)
@@ -247,7 +246,7 @@ def _mirror(conn: Connection, human_id: str, address: str | None) -> None:
             pending_address=address,
             pending_nonce=None,
             pending_expires_at=None,
-            **NO_PENDING_ORIGIN,
+            **settings_address.NO_PENDING_ORIGIN,
             updated_at=clock.now(),
         )
     )
@@ -274,11 +273,9 @@ def _blocked(conn: Connection, normalized: str) -> bool:
 def _standing(conn: Connection, normalized: str, human_id: str) -> str:
     """The check at the moment of sending (§2.11.4): `blocked` (§16.4), `taken` (another
     account's verified address, §18.4) or `ok`."""
-    from maity_hub.notifications.address import holder_of
-
     if _blocked(conn, normalized):
         return "blocked"
-    if holder_of(conn, normalized) not in (None, human_id):
+    if settings_address.holder_of(conn, normalized) not in (None, human_id):
         return "taken"
     return "ok"
 
@@ -565,8 +562,6 @@ def confirm(
     `not_found` (a token that does not work, of another account included, or no address
     left), `wrong_code`, or `taken` (another account claimed the address meanwhile). A
     blocked address is refused as a token or code that does not work."""
-    from maity_hub.notifications.address import holder_of
-
     row = row_of(conn, human_id)
     if row is None:
         return "confirmed_already"
@@ -609,7 +604,7 @@ def confirm(
         )
         if not right or _blocked(conn, normalized):
             return _wrong(conn, row)
-    if holder_of(conn, normalized) not in (None, human_id):
+    if settings_address.holder_of(conn, normalized) not in (None, human_id):
         return "taken"
     if not _claim(conn, human_id, row.address, normalized, now):
         return "taken"
@@ -635,9 +630,7 @@ def _wrong(conn: Connection, row: Any) -> str:
 
 def _claim(conn: Connection, human_id: str, address: str, normalized: str, now: Any) -> bool:
     """The address as the account's verified address, unique across the accounts (§18.4)."""
-    from maity_hub.notifications.address import row_of as settings_of
-
-    settings_of(conn, human_id, lock=True)
+    settings_address.row_of(conn, human_id, lock=True)
     try:
         with conn.begin_nested():
             conn.execute(
