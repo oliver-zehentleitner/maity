@@ -401,24 +401,15 @@ def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple
     if account_addresses.has_verified_address(conn, address):
         # Step 3: an account of any status. Never linked or signed in through its address.
         return "address_has_account", 409
-    if resolved.effective_mode == "open" and not open_built(conn, settings_of(request)):
-        # The `open` path waits for part 2b-ii (§2.11): no draft, step 2's page.
+    if resolved.effective_mode == "open" and not open_ready(conn, settings_of(request)):
         return "no_account", 404
     return None
 
 
-# The `open` path of the sign-up (§2.11.3, §2.11.4) is built in part 2b-i and stays switched off
-# until part 2b-ii adds what an unconfirmed account still lacks: its expiry and reminder, its
-# own deletion at once, approval and rejection, and the mail factor to its address. So no
-# account is made before its address is proved. Tests switch it on to test the path; nothing
-# else may (`context/sign-in.md`, 4bdf2811).
-OPEN_BUILT = False
-
-
-def open_built(conn: Connection, hub: Any) -> bool:
-    """Whether the `open` path answers: never in production until part 2b-ii, and never under
-    `second_factor: email`, whose mail factor to the unconfirmed address is part 2b-ii's."""
-    return OPEN_BUILT and second_factor.policy(conn, hub) != "email"
+def open_ready(conn: Connection, hub: Any) -> bool:
+    """Whether the `open` path answers under `open`: not yet under `second_factor: email`,
+    whose mail factor to the unconfirmed address comes later in part 2b-ii."""
+    return second_factor.policy(conn, hub) != "email"
 
 
 # --- the sign-up of an identity no account has (§2.11.3) ----------------------------------------
@@ -460,8 +451,8 @@ def _usable_draft(conn: Connection, request: Request) -> tuple[Any, registration
     if draft is None or not sign_in_settings.provider_available(conn, hub, draft.provider):
         raise not_found()
     resolved = registration_routes._resolved(conn, hub)
-    if resolved.effective_mode == "open" and not open_built(conn, hub):
-        raise not_found()  # the `open` path stays unreachable until part 2b-ii (§2.11)
+    if resolved.effective_mode == "open" and not open_ready(conn, hub):
+        raise not_found()
     return draft, resolved
 
 

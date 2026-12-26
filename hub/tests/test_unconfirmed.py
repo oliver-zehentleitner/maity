@@ -1,7 +1,6 @@
-"""docs/api.md §2.11.3 `open` and §2.11.4, part 2b-i of the sign-up with GitHub or GitLab: the
-account made at once and unconfirmed, what waits for its address, its confirmation, and what voids
-its address. The `open` path stays switched off in production until part 2b-ii
-(`oauth.OPEN_BUILT`); these tests switch it on to test it (`opened`).
+"""docs/api.md §2.11.3 `open` and §2.11.4, the sign-up with GitHub or GitLab: the account made at
+once and unconfirmed, what waits for its address, its confirmation, and what voids its address.
+A fresh instance offers none of it: registration is `closed` and every provider off.
 
 Each attack test names its guard; the counter-check (CONTRIBUTING.md, "Evidence") is the same
 test run with that guard removed, which fails for the reason the test states."""
@@ -16,15 +15,22 @@ import pytest
 from fastapi.routing import iter_route_contexts
 from sqlalchemy import Engine, func, insert, select
 
-from maity_hub import clock, deps, instance_settings, registration_accounts, unconfirmed
+from maity_hub import (
+    clock,
+    deps,
+    instance_settings,
+    registration,
+    registration_accounts,
+    unconfirmed,
+)
 from maity_hub import tables as t
 from maity_hub.auth import sessions
+from maity_hub.config import Settings
 from maity_hub.mail import address as mail_addresses
 from maity_hub.notifications import address as account_addresses
-from maity_hub.routes import oauth
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_oauth_sign_in import GitHub
+from tests.test_oauth_sign_in import GITHUB_CLIENT, GITLAB_CLIENT, GitHub
 from tests.test_oauth_signup import (
     BODY,
     SIGNUP,
@@ -38,16 +44,11 @@ from tests.test_oauth_signup import (
 from tests.test_oauth_signup import github as github  # noqa: F401  (the fake GitHub)
 from tests.test_oauth_signup import maintainer as maintainer  # noqa: F401
 from tests.test_outside_reads import _app_routes
+from tests.test_registration import MAIL, SIGNING
 from tests.test_registration import _fresh as _limits  # noqa: F401  (autouse: fresh limiters)
 
 ADDRESS = "ada@example.org"  # what the fake GitHub reports
 CONFIRM = "/me/address-confirmation"
-
-
-@pytest.fixture
-def opened(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The `open` path switched on, as part 2b-ii will switch it on."""
-    monkeypatch.setattr(oauth, "OPEN_BUILT", True)
 
 
 def signed_up(make_client: ClientFactory, github: GitHub, **env: str) -> flow.Human:
@@ -115,25 +116,47 @@ def refused(answer: Any) -> bool:
     )
 
 
-# --- the guard ---------------------------------------------------------------------------------
+# --- the defaults ------------------------------------------------------------------------------
 
 
-def test_the_open_path_stays_off_in_production(
+def test_a_fresh_instance_offers_no_open_provider_sign_up(
     make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
-    """Until part 2b-ii, `open` ends at step 2's page and makes nothing (§2.11): the switch is
-    off in the code as shipped."""
-    assert oauth.OPEN_BUILT is False
-    browser = browser_of(make_client, hub("open"))
-    answer = arrive(browser, github)
-    assert answer.status_code == 404 and drafts(migrated) == []
+    """Nothing turns the `open` sign-up on by default (the lead's ruling, seq 329678): it is the
+    operator's choice at release. With mail and both provider clients set up but nothing else
+    chosen, no provider is offered; with a provider switched on, registration is still `closed`,
+    so a sign-up mails at most and makes no account. Guard: the defaults `registration.DEFAULTS`
+    (`closed`) and the providers' `False` in `sign_in_settings`."""
+    fresh = Settings.from_env({"MAITY_DATABASE_URL": "sqlite://"})
+    assert (fresh.sign_in_github, fresh.sign_in_gitlab) == (None, None)
+    assert fresh.registration.value("mode") is None  # nothing from the environment
+    assert registration.DEFAULTS["mode"] == "closed"
+    mailing = Settings.from_env(
+        {"MAITY_DATABASE_URL": "sqlite://", "MAITY_MAIL_SIGNING_KEY": SIGNING, **MAIL}
+    )
+    clients = {"sign_in_github_client": GITHUB_CLIENT, "sign_in_gitlab_client": GITLAB_CLIENT}
+    plain = make_client(mail=mailing.mail, registration=mailing.registration, **clients)
+    assert plain.get("/api/v1/auth/methods").json()["providers"] == []
+    refused_start = plain.post(
+        "/api/v1/auth/oauth/github/start", json={}, headers={"sec-fetch-site": "same-origin"}
+    )
+    assert refused_start.json()["error"]["details"]["reason"] == "method_disabled"
+    switched = make_client(
+        mail=mailing.mail, registration=mailing.registration, **clients, sign_in_github=True
+    )
+    assert arrive(switched, github).status_code == 303  # step 4 under `closed`: the mail path
+    answer = switched.post(SIGNUP, json=BODY)
+    assert answer.status_code == 202, answer.text
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).all() == []
+        assert conn.execute(select(t.unconfirmed_account)).all() == []
 
 
 # --- the open path (§2.11.3) -------------------------------------------------------------------
 
 
 def test_open_makes_the_account_at_once_unconfirmed(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     ada = signed_up(make_client, github)
     row = account(migrated, ada.id)
@@ -168,7 +191,7 @@ def test_open_makes_the_account_at_once_unconfirmed(
 
 
 def test_me_and_the_session_show_the_unconfirmed_address(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     ada = signed_up(make_client, github)
     row = account(migrated, ada.id)
@@ -189,7 +212,7 @@ def test_a_confirmed_account_shows_no_confirmation(
 
 
 def test_open_refuses_a_taken_handle_and_keeps_the_draft(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     factory.human(migrated, "adalove")
     browser = browser_of(make_client, hub("open"))
@@ -205,7 +228,7 @@ def test_open_refuses_a_taken_handle_and_keeps_the_draft(
 
 
 def test_open_loses_to_an_address_verified_meanwhile(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     """The address verified on an account between the callback and the `POST`: `409
     address_has_account`, nothing made, the draft used. Guard: `has_verified_address` in
@@ -226,7 +249,7 @@ def test_open_loses_to_an_address_verified_meanwhile(
 
 
 def test_open_loses_to_an_identity_linked_meanwhile(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     from tests.test_oauth_sign_in import link
 
@@ -240,7 +263,7 @@ def test_open_loses_to_an_identity_linked_meanwhile(
 
 
 def test_the_hour_s_budget_counts_accounts_made(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     """Over `max_new_accounts_per_hour` the `POST` is `429 new_accounts_per_hour` and the draft
     stays; an account made in the hour and deleted since (no human row is left of it here)
@@ -277,7 +300,7 @@ def test_the_count_forgets_only_what_the_hour_no_longer_reads(migrated: Engine) 
 
 
 def test_the_code_confirms_from_the_account_s_own_session(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     ada = signed_up(make_client, github)
     code, _ = code_and_token(migrated)
@@ -310,7 +333,7 @@ def test_the_code_confirms_from_the_account_s_own_session(
 
 
 def test_the_token_confirms_and_another_account_s_token_is_not_found(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     """A token works only in a browser signed in to its account, even one whose own link
     has the same nonce and address. Guard: the `h` check in `unconfirmed.confirm` (without it,
@@ -332,7 +355,7 @@ def test_the_token_confirms_and_another_account_s_token_is_not_found(
 
 
 def test_five_wrong_codes_void_the_link(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     """Guard: `unconfirmed._wrong`, counted after the refusal's commit (without it, a code is
     guessed in a million tries)."""
@@ -351,7 +374,7 @@ def test_five_wrong_codes_void_the_link(
 
 
 def test_a_blocked_address_is_never_confirmed(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     """A link and code issued before the block began confirm nothing. Guard: `_blocked` in
     `unconfirmed.confirm` (without it, a throwaway address replaced by a blocked one gets past
@@ -366,7 +389,7 @@ def test_a_blocked_address_is_never_confirmed(
 
 
 def test_without_a_session_nothing_is_confirmed(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     signed_up(make_client, github)
     code, token = code_and_token(migrated)
@@ -378,7 +401,7 @@ def test_without_a_session_nothing_is_confirmed(
 
 
 def test_sending_again_answers_alike_whatever_the_address(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     """An address that is another account's gets the existing-account note and a blocked one
     nothing; the answer and what the account shows are the same as for a mailed one. Guard:
@@ -404,7 +427,7 @@ def test_sending_again_answers_alike_whatever_the_address(
 
 
 def test_three_sends_a_day(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     ada = signed_up(make_client, github)
     for _ in range(3):
@@ -413,7 +436,7 @@ def test_three_sends_a_day(
 
 
 def test_sending_again_voids_the_earlier_link(
-    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
 ) -> None:
     ada = signed_up(make_client, github)
     code, token = code_and_token(migrated)
@@ -439,7 +462,6 @@ def test_a_send_rereads_an_address_replaced_meanwhile(
     migrated: Engine,
     github: GitHub,
     maintainer: str,
-    opened: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A send without `address` checks and mails one address: the one the account holds under
@@ -462,7 +484,6 @@ def test_a_send_rereads_an_address_voided_meanwhile(
     migrated: Engine,
     github: GitHub,
     maintainer: str,
-    opened: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Voided meanwhile by another account's claim, the account has no address left, and a
@@ -486,7 +507,6 @@ def test_a_claim_of_the_address_voids_it(
     migrated: Engine,
     github: GitHub,
     maintainer: str,
-    opened: None,
     claim: str,
 ) -> None:
     """Every write that makes the address verified on another account voids it, in its
