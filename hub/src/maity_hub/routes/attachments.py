@@ -31,6 +31,7 @@ from maity_hub import (
     image_tools,
     limits,
     paging,
+    principals,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership
@@ -296,7 +297,8 @@ def _discard(store: blobs.BlobStore, key: str) -> None:
 def usage(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     """The files view's header (§8.7.1), for every member: the share of the caller's human
     (an agent reads its owner's), the calling membership's pending cap, the project's quota
-    for `project:admin`, and the totals per human for a human with `members:admin`."""
+    for `project:admin`, and the totals per human for a human with `members:admin`, with each of
+    those humans by handle in `names` (the owner's decision req-bycbmc2adczf)."""
     settings = settings_of(request)
     blobs.store_of(settings)  # every attachment call: configured, or 409
     with engine_of(request).begin() as conn:
@@ -311,6 +313,9 @@ def usage(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
                 "used": attachments.used(conn, mine.project.id),
                 "quota": limits.project_storage(conn, settings, mine.project.id),
             }
+        # `names` under the gate of `by_human`, and for exactly its humans: null where it is.
+        shares = attachments.by_human(conn, mine.project.id) if _admin_human(mine) else None
+        names = None if shares is None else principals.names_of(conn, [r["human"] for r in shares])
         return JSONResponse(
             {
                 "mine": {
@@ -325,9 +330,8 @@ def usage(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
                     },
                 },
                 "project": project,
-                "by_human": (
-                    attachments.by_human(conn, mine.project.id) if _admin_human(mine) else None
-                ),
+                "by_human": shares,
+                "names": names,
             }
         )
 

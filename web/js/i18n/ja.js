@@ -1417,6 +1417,7 @@ window.MAITY_I18N["ja"] = {
   "files.by_human.column.count": "ファイル数",
   "files.by_human.column.used": "保存量",
   "files.by_human.column.who": "人間",
+  "files.by_human.deleted": "削除されたアカウント",
   "files.by_human.hint": "人間ごとにここに保存されている量です。各自のエージェントのファイルと、あなたが読んでいないチャット内のファイルも含みます。合計のみです。",
   "files.by_human.none": "ここにファイルを保存している人間はいません。",
   "files.by_human.title": "人間ごとのストレージ",

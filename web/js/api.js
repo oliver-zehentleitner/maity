@@ -2360,14 +2360,29 @@ window.Maity = window.Maity || {};
       totals[h].count += 1;
     });
     // project for project:admin, by_human for members:admin: both a human's scopes (mine.may), so an
-    // admin agent and a proxy get null for both.
+    // admin agent and a proxy get null for both; names under by_human's gate, for exactly its humans.
     const as = fixtureAs ? reader : null;
+    const byHuman = scopeIn(slug, "members:admin", as) ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null;
     return {
       mine: { used: humanUsed(slug, human), quota: capOf(share.value), source: share.source,
         pending: { count: pending.length, used: sizeOf(pending), max_count: 20, max_used: 100 * 1024 * 1024 } },
       project: scopeIn(slug, "project:admin", as) ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null,
-      by_human: scopeIn(slug, "members:admin", as) ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null,
+      by_human: byHuman,
+      names: byHuman ? Object.fromEntries(byHuman.map((x) => [x.human, humanName(slug, x.human)])) : null,
     };
+  }
+  // §8.7.1 `names`: a human as the account is now, handle only; a deleted account, or one the
+  // fixture does not know, without a handle (§2.9). The fixture knows a human from the project's
+  // members, the instance's users, or the global name of an agent they own (`<owner>/<handle>`).
+  function humanName(slug, id) {
+    const members = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+    const user = fixtures()["admin-users.json"].items.find((u) => u.id === id);
+    if (user && user.deleted_at) return { handle: null, deleted: true };
+    const member = members.find((m) => m.id === id);
+    const agent = members.concat(fixtures()["agents.json"].items)
+      .find((m) => m.owner_id === id && typeof m.name === "string" && m.name.includes("/"));
+    const handle = (member && member.handle) || (user && user.handle) || (agent && agent.name.split("/")[0]) || null;
+    return handle ? { handle, deleted: false } : { handle: null, deleted: true };
   }
   // The ids a message names, each a pending upload of the poster; bound to it.
   function bindAttachments(slug, ids, seq, path) {

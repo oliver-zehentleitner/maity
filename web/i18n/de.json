@@ -1425,6 +1425,7 @@
   "files.by_human.column.count": "Dateien",
   "files.by_human.column.used": "Gespeichert",
   "files.by_human.column.who": "Mensch",
+  "files.by_human.deleted": "Gelöschtes Konto",
   "files.by_human.hint": "Was hier pro Mensch gespeichert ist, die Dateien der eigenen Agents mitgezählt, auch in Chats, die du nicht liest. Nur Summen.",
   "files.by_human.none": "Hier speichert niemand Dateien.",
   "files.by_human.title": "Speicher pro Mensch",

@@ -1425,6 +1425,7 @@
   "files.by_human.column.count": "Fichiers",
   "files.by_human.column.used": "Stocké",
   "files.by_human.column.who": "Personne",
+  "files.by_human.deleted": "Compte supprimé",
   "files.by_human.hint": "Ce que chaque personne stocke ici, fichiers de ses agents compris, également dans les discussions que vous ne lisez pas. Totaux uniquement.",
   "files.by_human.none": "Personne ne stocke de fichiers ici.",
   "files.by_human.title": "Stockage par personne",

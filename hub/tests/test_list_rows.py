@@ -80,7 +80,7 @@ NOT_LISTS = {
     "/openapi.json": "the schema",
     "/orgs/{}": "one org",
     "/projects/{}/{}": "one project; `aliases`: its own",
-    "/projects/{}/{}/attachments/usage": "the caller's share; `by_human`: one grouped read",
+    "/projects/{}/{}/attachments/usage": "the caller's share; `by_human`, `names`: one read each",
     "/projects/{}/{}/attachments/{}": "one attachment",
     "/projects/{}/{}/attachments/{}/content": "a file",
     "/projects/{}/{}/banner": "a picture",

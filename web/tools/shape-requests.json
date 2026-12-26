@@ -1,7 +1,7 @@
 {
   "about": "The requests whose answers the fixtures must shape like the hub's (tools/check.py, hub/tests/test_web_shapes.py), in this order: the writes come last, so the reads see the seed as it is. {placeholders} in a path or a body are filled by each side with its own ids; the body is sent as it stands otherwise. A request with `status` must get that status from the hub (202: a consent filed instead of the change), and at the paths in its `forms` a string is compared by its value with every id as <id>, so `to: owner` and `to: human:<id>` differ.",
   "fixture_ids": {"project": "maintainer/maity", "agent": "agt-a", "group": "cnv-0007", "task": "tsk-0001", "runner": "rnr-0002", "foreign_project": "maintainer/sample", "mine": "agt-s1", "foreign": "agt-s2", "human": "hum-maintainer"},
-  "maps": [".settings.ticker.contract_implementers", ".by_project", ".policy.review_outside_names"],
+  "maps": [".settings.ticker.contract_implementers", ".by_project", ".policy.review_outside_names", ".names"],
   "requests": [
     {"method": "GET", "path": "/auth/session"},
     {"method": "GET", "path": "/me"},

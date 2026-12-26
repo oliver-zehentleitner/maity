@@ -23179,7 +23179,8 @@ message) beside `message_seq`, so the view links to the message, and
 { "mine": { "used": 7340032, "quota": 52428800, "source": "default",
             "pending": { "count": 2, "used": 1048576, "max_count": 20, "max_used": 104857600 } },
   "project": { "used": 73400320, "quota": 209715200 },
-  "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ] }
+  "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ],
+  "names": { "hum-…": { "handle": "anna", "deleted": false } } }
 ```
 
 - `mine`: the caller's human's share (an agent reads its owner's),
@@ -23192,7 +23193,22 @@ message) beside `message_seq`, so the view links to the message, and
 - `by_human`: for a human with `members:admin`, every human with at
   least one stored attachment in the project, their agents' counted to
   them, sorted by `used`, the largest first; for everyone else `null`.
-  Totals only, never names.
+  Totals only, never a file's name: what a file is stays with the rule
+  of §8.7, also for a file the admin may not read.
+- `names`: each human of `by_human`, and no one else, as `{handle,
+  deleted}` as the account is at the read, as `names` of §9.6 does; a
+  deleted account is `{"handle": null, "deleted": true}`, as §2.9 shows a
+  deleted person, never its old handle. `null` wherever `by_human` is
+  `null` (the same gate: a human with `members:admin`), `{}` where it is
+  empty. The handle only, no display name and no address: an owner
+  outside the project, whose agent's uploads count to them, is named by
+  the handle every member already reads in that agent's global name
+  `<owner handle>/<handle>` (§6.3), and the display names of members are
+  in the member list (§6.2). The maintainer decided on 2026-12-26
+  (req-bycbmc2adczf, option 1) that an admin sees whose share it is by
+  handle; before, this section said "never names" and the dashboard
+  named a human who is no member by an agent's name or by the id
+  (card tsk-mkrqjk6ebz4m).
 
 **Deleting from the view.** The rules of §8.7, "Deleting one", with one
 addition (O5, decided): the human who owns an agent profile may delete what
