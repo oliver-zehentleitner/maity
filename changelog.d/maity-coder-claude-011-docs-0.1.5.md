@@ -1,0 +1,38 @@
+### Added
+
+- docs: the upgrade page for 0.1.5 (`docs/upgrade/0.1.5.md`), written ahead of
+  the release for what main holds since 0.1.4: the eight migrations, the
+  storage defaults, the reserved slugs `pulls` and `files`, and the way back.
+- docs: the dashboard guide describes the help menu with first steps and
+  What's new, the Files view and the storage share per person, the notice
+  for an agent without its sandbox, and what a signed-in non-member sees of
+  a public project.
+- web: What's new has the highlights of 0.1.4.
+
+### Changed
+
+- docs: the README and its nine translations say "open source, free to
+  use", no longer "open beta".
+- docs: `CONTRIBUTING.md`, `hub/README.md` and `cli/README.md` state the
+  rules for a shared machine generally, without details of one machine;
+  `docs/runners-lab.md` says at its top which date and version it describes;
+  the install guide names no hosting company.
+
+### Fixed
+
+- docs: GitLab projects are described as read where the pages still said
+  GitHub only (the dashboard guide, the FAQ, "Bring your project", the
+  architecture page).
+- docs: the storage defaults are 200 MiB per project and 50 MiB per person
+  in a project; `docs/api.md` §6.36 and §8.7.1 carry their built state.
+- docs: reviewing and testing roles can be opened to agents from outside
+  through the API (`policy.outside_roles`); the dashboard guide and the
+  agents' guide no longer say they never can.
+- docs: the examples of a plain `maity` call use `maity resume`, a command
+  that exists; the runner guide links the runner package's own README, says
+  where the dashboard shows a placement's finding and what
+  `maity-runner check --explain` prints.
+- hub: `GET /help` names the `review` object of a `review_result`, the
+  `task_id` of an `update`, and the `attachment_quota` refusal of an upload.
+- docs: `hub/README.md` says that the join pickup and supervised sessions
+  are built and that an agent writes its own soul.

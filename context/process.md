@@ -440,6 +440,31 @@ is why the entry's Evidence is `unknown`.
 classifier up to 0.1.0, and `Development Status :: 5 -
 Production/Stable`. No reason was stated for rejecting either.
 
+## Outward-facing texts do not say "open beta"; the Beta classifier and the 0.1.0 text stay
+
+**Id:** fce61039-a68f-4067-9615-906133d69098
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
+**See:** process.md#from-010-maity-is-classified-beta-not-alpha-and-not-productionstable — 8687720e-abdd-4645-befe-58cdf78a1c21 — as of 2026-12-27
+
+The README and its translations describe Maity as "open source, free to
+use", each in its own language, and no longer as an "open beta". The
+packages' `Development Status :: 4 - Beta` classifier (8687720e) and the
+text written for 0.1.0, such as the changelog's 0.1.0 section and its
+What's new sentence, stay as they are: they record what was said then.
+
+**Reason:** the decision itself is confirmed: the ruling named under
+Source states the wording to use and what stays. Why "open beta" goes was
+not stated; that unknown reason is why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:**
+- Keeping "open beta" in the README, the wording until now. No reason
+  was stated for rejecting it.
+- Taking "beta" out everywhere, the classifier and the historical 0.1.0
+  text included: ruled out by the same ruling, which keeps both.
+
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
 **Id:** a8dd1473-5aff-4f32-a3fe-89c0498a208d
@@ -3824,6 +3849,54 @@ fix depends on.
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that
   CI does not have yet.
+
+## CONTRIBUTING.md and the runner lab page count as outward-facing; team process stays, machine details go
+
+**Id:** 834937e9-4c51-44e5-b924-24723b940f7d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
+**See:** process.md#the-runner-labs-state-is-a-page-in-docs-kept-up-to-date-by-every-runner-change — 37546df5-acb8-4acd-a595-781e15e44079 — as of 2026-12-27
+
+`CONTRIBUTING.md` and `docs/runners-lab.md` are read like the other public
+pages, because the repository is public. The team's process stays in them:
+the review rules, the jour fixe rules with their cards, the rules for a
+machine several contributors share. Details of the team's own machines and
+infrastructure go: which machine, what happened on it, its hosts, paths
+and counts, and numbers of internal reports and chats. A rule that came
+from such a machine is said generally ("on a machine you share with other
+contributors"). The lab page is brought up to date where that can be
+verified, and otherwise says at its top which date and version it
+describes.
+
+**Reason:** the repository is public, so a reader outside the team reads
+these files too.
+
+**Rejected alternatives:** treating the two files as the team's internal
+pages and leaving them as they were. Rejected by the ruling, for the reason
+above.
+
+## The install guide names no hosting company
+
+**Id:** 9d79dc0b-8653-4ba5-8f45-6ba1c9100ca7
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
+
+The install guide (`docs/install/README.md`) and the other outward-facing
+pages describe where a hub runs in general words, such as "a managed
+Kubernetes cluster of a VPS provider", and name no hosting company. The
+names of the tools and vendors a page is about (forges, harnesses,
+databases) are not meant.
+
+**Reason:** the decision itself is confirmed: the ruling named under
+Source states the rule. Its reason was not stated; that unknown reason is
+why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:** naming the provider the walkthrough was tested
+on, as the guide did. No reason was stated for rejecting it.
 
 ## CI fails on invisible Unicode in the files a pull request changes, with a check of our own
 
