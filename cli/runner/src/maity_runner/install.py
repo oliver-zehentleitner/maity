@@ -151,7 +151,7 @@ def starter_config(url: str) -> str:
         "# then `sudo systemctl restart maity-runner`, log the tools and the forge in as\n"
         "# maity-runner, and check it:\n"
         f"# {CHECK_AS_RUNNER}\n"
-        "# (every default: the same with --explain).\n"
+        "# (what is required, and the defaults it lists: the same with --explain).\n"
         "[hub]\n"
         f"url = {toml_str(url)}\n"
         f"state_dir = {toml_str(str(STATE_DIR))}\n"

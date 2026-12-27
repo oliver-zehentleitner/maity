@@ -35,6 +35,11 @@
   that exists; the runner guide links the runner package's own README, says
   where the dashboard shows a placement's finding and what
   `maity-runner check --explain` prints.
+- runner: the help of `maity-runner check --explain` and the comments in
+  the configuration that `pair` and `install` write say what it prints:
+  what is required and the defaults of the keys it lists, not every key's.
+- docs: the runner guide names no test machine of the team and no trial of
+  its own.
 - hub: `GET /help` names the `review` object of a `review_result`, the
   `task_id` of an `update`, and the `attachment_quota` refusal of an upload.
 - docs: `hub/README.md` says that the join pickup and supervised sessions
