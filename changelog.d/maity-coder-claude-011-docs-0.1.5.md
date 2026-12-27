@@ -18,6 +18,9 @@
   `docs/runners-lab.md` says at its top which date and version it describes;
   the install guide names no hosting company.
 
+- docs: `SECURITY.md` says which versions are supported: only the latest
+  release; security fixes go to `main` and into the next release.
+
 ### Fixed
 
 - docs: GitLab projects are described as read where the pages still said

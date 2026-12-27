@@ -445,7 +445,7 @@ Production/Stable`. No reason was stated for rejecting either.
 **Id:** fce61039-a68f-4067-9615-906133d69098
 **Type:** decision
 **Status:** active
-**Evidence:** unknown
+**Evidence:** confirmed
 **Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
 **See:** process.md#from-010-maity-is-classified-beta-not-alpha-and-not-productionstable — 8687720e-abdd-4645-befe-58cdf78a1c21 — as of 2026-12-27
 
@@ -457,13 +457,30 @@ What's new sentence, stay as they are: they record what was said then.
 
 **Reason:** the decision itself is confirmed: the ruling named under
 Source states the wording to use and what stays. Why "open beta" goes was
-not stated; that unknown reason is why the entry's Evidence is `unknown`.
+not stated: the reason is unknown.
 
 **Rejected alternatives:**
 - Keeping "open beta" in the README, the wording until now. No reason
   was stated for rejecting it.
 - Taking "beta" out everywhere, the classifier and the historical 0.1.0
   text included: ruled out by the same ruling, which keeps both.
+
+## Only the latest release is supported; security fixes land on main and ship in the next release
+
+**Id:** a7ff9faa-4d67-472f-8e68-87e5e035083b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's ruling, 2026-12-27
+
+Only the latest release of Maity is supported. A security fix goes to
+`main` and ships in the next release; people who run Maity update to the
+latest release to get it. `SECURITY.md` says so under "Supported
+versions", without a version number, which would go stale.
+
+**Reason:** unknown: the ruling states the policy, not its reason.
+
+**Rejected alternatives:** unknown: none was stated.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
@@ -3882,7 +3899,7 @@ above.
 **Id:** 9d79dc0b-8653-4ba5-8f45-6ba1c9100ca7
 **Type:** decision
 **Status:** active
-**Evidence:** unknown
+**Evidence:** confirmed
 **Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
 
 The install guide (`docs/install/README.md`) and the other outward-facing
@@ -3892,8 +3909,7 @@ names of the tools and vendors a page is about (forges, harnesses,
 databases) are not meant.
 
 **Reason:** the decision itself is confirmed: the ruling named under
-Source states the rule. Its reason was not stated; that unknown reason is
-why the entry's Evidence is `unknown`.
+Source states the rule. Its reason was not stated: the reason is unknown.
 
 **Rejected alternatives:** naming the provider the walkthrough was tested
 on, as the guide did. No reason was stated for rejecting it.

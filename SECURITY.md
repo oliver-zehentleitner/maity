@@ -25,4 +25,5 @@ Please keep the details private until a fix is released.
 
 ## Supported versions
 
-Maity has no release yet. Security fixes go to `main`.
+Only the latest release is supported. Security fixes go to `main` and into
+the next release; update to the latest release to get them.
