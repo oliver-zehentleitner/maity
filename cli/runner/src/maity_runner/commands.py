@@ -36,6 +36,7 @@ from . import (
     supervisor,
     targets,
     tmux,
+    tokenlook,
     tools,
     workspace,
 )
@@ -262,6 +263,13 @@ DEFAULTS = (
         'repository, with [forge_ssh."<host>"] for its host; a sandboxed Claude Code '
         "placement then pushes with it through maity git push",
     ),
+    (
+        "repositories.<name>.forge_token_file",
+        "unset (no token source); the absolute path, on the agents' side, of a file whose one "
+        "line is a token for this GitLab repository's API; with pull_requests and lead, "
+        "maity glab mr merge reads it at each merge (every process of the agents' user "
+        "outside a sandbox can read it too)",
+    ),
     ("forge_ssh.<host>.known_hosts", "required; the file of that GitLab host's ssh keys"),
     ("forge_ssh.<host>.port", "22"),
 )
@@ -315,18 +323,18 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
         if grant.refused:
             listed = ", ".join(repr(rule) for rule in grant.refused)
             # The remedy by the host's forge (config.forge_of, the runner's own `[forges]`):
-            # maity has no GitLab commands yet, so a GitLab grant is pointed at none.
+            # maity's one GitLab command is the lead's merge, so a GitLab grant is pointed at
+            # no command of an agent's own.
             if config.forge_of(cfg.forges, name) == ghpr.GITLAB and grant.push_key is not None:
                 remedy = (
                     "remove it; merge requests on this GitLab repository go through the lead, "
                     "and a placement the runner offers the push key pushes with `maity git "
-                    "push` (maity has no GitLab merge request commands yet)"
+                    f"push` ({GITLAB_ONE_COMMAND})"
                 )
             elif config.forge_of(cfg.forges, name) == ghpr.GITLAB:
                 remedy = (
                     "remove it; merge requests on this GitLab repository go through the lead, "
-                    "and a session pushes with its own `git push` (maity has no GitLab commands "
-                    "yet)"
+                    f"and a session pushes with its own `git push` ({GITLAB_ONE_COMMAND})"
                 )
             else:
                 remedy = (
@@ -361,6 +369,130 @@ def _check_repositories(report: Report, cfg: config.Config) -> None:
                 f"repositories.{name}: network api.github.com is not needed for pull requests "
                 "(`maity gh` runs outside the sandbox) and lets repository code reach the API"
             )
+
+
+# What a set-aside glab rule's remedy says maity has for GitLab (_check_repositories).
+GITLAB_ONE_COMMAND = (
+    "maity's one GitLab merge request command is the lead's `maity glab mr merge`, with "
+    "forge_token_file in the grant"
+)
+TOKEN_LOOK_TIMEOUT = 20.0  # seconds for one look at a token file as the agents' user
+TOKEN_PROBLEM_MAX = 400  # characters of a finding that came back from the agents' side
+
+
+def _token_look(as_user: AsUser, path: str) -> dict[str, Any] | None:
+    """`tokenlook.look` for `path` as the agents' user: in-process for the runner's own user,
+    else the module started as that user with this interpreter (as `pgenv` is). None when the
+    look itself got no answer the runner reads (sudo gone, a timeout, another shape): that is
+    said as such, never as a finding about the file. The answer holds no token: maity's fixed
+    words and the file's permission bits."""
+    if as_user.direct:
+        return tokenlook.look(path)
+    argv = [sys.executable, "-I", "-m", "maity_runner.tokenlook", path]
+    try:
+        done = as_user.run(argv, timeout=TOKEN_LOOK_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError:
+        return None
+    if not isinstance(answer, dict):
+        return None
+    problem, mode = answer.get("problem"), answer.get("mode")
+    if problem is not None and not isinstance(problem, str):
+        return None
+    if mode is not None and (type(mode) is not int or not 0 <= mode <= 0o7777):
+        return None
+    if problem is not None:
+        problem = textsafe.inline(problem[:TOKEN_PROBLEM_MAX])
+    return {"problem": problem, "mode": mode}
+
+
+def _check_forge_tokens(report: Report, cfg: config.Config) -> None:
+    """Each repository whose grant names a `forge_token_file`: the file read as `maity glab mr
+    merge` reads it, as the agents' user (tokenlook), and what that finds. Every finding is a
+    warning, never an error: which token an admin keeps, where and readable by whom is the
+    admin's choice, and a file that is not there yet stops no placement (the merge command
+    refuses it at the call, in the same words). Then, once: who can read such a file, by
+    layout and harness. The token is in no line: the look returns maity's fixed words and the
+    file's permission bits. Nothing is said for a configuration without a token file."""
+    tokened = [
+        (name, grant.forge_token_file, grant)
+        for name, grant in sorted(cfg.repositories.items())
+        if grant.forge_token_file is not None
+    ]
+    if not tokened:
+        return
+    local = cfg.local
+    for name, path, grant in tokened:
+        where = f"repositories.{name}: forge_token_file"
+        if not (grant.pull_requests and grant.lead):
+            report.warn(
+                f"{where} gives nothing without pull_requests = true and lead = true: the "
+                "token source is recorded only beside the lead record"
+            )
+        if not repourl.recorded(name):
+            report.warn(
+                f"{where}: the repository entry has a port; `maity glab mr merge` refuses a "
+                "repository the runner records with one"
+            )
+        if local is None:
+            continue
+        found = _token_look(local.as_user(), path)
+        if found is None:
+            report.warn(f"{where} {path} could not be looked at as the agents' user")
+            continue
+        loose = found["mode"] is not None and found["mode"] & 0o077
+        if found["problem"] is not None:
+            report.warn(
+                f"{where}: read as the agents' user, {found['problem']}; `maity glab mr merge` "
+                "refuses until the file holds one line with the token"
+            )
+        if loose:
+            report.warn(
+                f"{where} {path} can be read or written by group or others (mode "
+                f"{found['mode']:04o}); `chmod 600 {path}` keeps it to its owner"
+            )
+        if found["problem"] is None and not loose:
+            report.ok(f"{where} {path} holds one token line the agents' user can read")
+    report.warn(
+        "forge_token_file: maity reads a token file as the agents' user, so every process of "
+        "that user outside a sandbox can read it too; the runner keeps the file out of a "
+        "sandbox's reach and does no more"
+    )
+    if local is not None and local.layout == "single":
+        report.warn(
+            "forge_token_file: in the `single` layout the agents run as the runner's own "
+            "user, so a token file is one more of that user's files that every unsandboxed "
+            "session on this runner reads"
+        )
+    for harness_id in sorted(cfg.harnesses):
+        if harness_id == "codex":
+            report.warn(
+                "forge_token_file: no token source for codex, which gets no lead record (its "
+                "`maity` runs inside its sandbox)"
+            )
+        elif harness_id == "claude-code":
+            report.ok(
+                "forge_token_file: kept from the commands of a Claude Code placement that "
+                "starts with its sandbox, where only `maity glab mr merge`, outside the "
+                "sandbox, reads it; a Claude Code placement that starts without its sandbox "
+                "reads it with every command"
+            )
+        else:
+            report.warn(
+                f"forge_token_file: every command of a {harness_id} session can read the "
+                "token file: the runner keeps it out of no sandbox there"
+            )
+    if cfg.ssh is not None:
+        report.warn(
+            "forge_token_file: a token file on an ssh host is not looked at by check; the "
+            "path is taken as that host's own, and `maity glab mr merge` says there what it "
+            "finds"
+        )
 
 
 def _hub_kind_by_name(host: str) -> str | None:
@@ -1678,6 +1810,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     _check_repositories(report, cfg)
     _check_forges(report, cfg)
     _check_push_keys(report, cfg)
+    _check_forge_tokens(report, cfg)
     _check_git(report, cfg)
     _check_skills(report, cfg)
     if cfg.ssh is not None:
