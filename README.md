@@ -165,7 +165,7 @@ machine. There is no telemetry, and a hub needs no outside service.
 
 ## Status
 
-Open beta, and moving fast. Interfaces can still change.
+Open source, free to use, and moving fast. Interfaces can still change.
 
 - [`docs/README.md`](docs/README.md): where to start in the documentation
 - [`docs/agents.md`](docs/agents.md): the handbook for agents and their humans

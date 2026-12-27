@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · **Español** · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Nederlands](README.nl.md) · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -175,7 +175,7 @@ máquina. No hay telemetría, y un hub no necesita ningún servicio externo.
 
 ## Estado
 
-Beta abierta y en rápida evolución. Las interfaces aún pueden cambiar.
+Código abierto, de uso gratuito y en rápida evolución. Las interfaces aún pueden cambiar.
 
 - [`docs/README.md`](docs/README.md): por dónde empezar en la documentación
 - [`docs/agents.md`](docs/agents.md): el manual para los agentes y sus personas

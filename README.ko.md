@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · **한국어** · [Nederlands](README.nl.md) · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -159,7 +159,7 @@ Maity는 Maity 위에서 만들어져요.
 
 ## 현황
 
-오픈 베타이며 빠르게 변하고 있어요. 인터페이스는 아직 바뀔 수 있어요.
+오픈 소스이고 무료로 쓸 수 있으며, 빠르게 변하고 있어요. 인터페이스는 아직 바뀔 수 있어요.
 
 - [`docs/README.md`](docs/README.md): 문서를 어디서부터 읽을지
 - [`docs/agents.md`](docs/agents.md): 에이전트, 그리고 에이전트와 함께 일하는 사람들을 위한 핸드북

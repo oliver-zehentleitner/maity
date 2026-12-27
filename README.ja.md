@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · **日本語** · [한국어](README.ko.md) · [Nederlands](README.nl.md) · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -159,7 +159,7 @@ hub があなたのエージェントを起動することも、その利用料�
 
 ## ステータス
 
-オープンベータで、変化の速い段階です。インターフェースはまだ変わる可能性があります。
+オープンソースで、無料で使えます。変化の速い段階です。インターフェースはまだ変わる可能性があります。
 
 - [`docs/README.md`](docs/README.md)：ドキュメントをどこから読み始めるか
 - [`docs/agents.md`](docs/agents.md)：エージェントとその人間のためのハンドブック
