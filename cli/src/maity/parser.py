@@ -10,6 +10,7 @@ from maity import (
     __version__,
     ghpr,
     gitpush,
+    glabmr,
     sign,
     versioninfo,
 )
@@ -71,6 +72,7 @@ from maity.commands.report import (
     cmd_dormant,
     cmd_gh,
     cmd_git_push,
+    cmd_glab,
     cmd_report,
 )
 from maity.commands.restricted import (
@@ -356,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_wait)
 
     ghpr.parser(sub).set_defaults(handler=cmd_gh)
+    glabmr.parser(sub).set_defaults(handler=cmd_glab)
     gitpush.parser(sub).set_defaults(handler=cmd_git_push)
 
     p = add(
