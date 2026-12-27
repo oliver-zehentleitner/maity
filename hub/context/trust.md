@@ -905,9 +905,13 @@ Readings and choices the contract leaves open:
   is no approval still approves the merged head by their own move, as
   with own approvals.
 - **Among several approved heads, one approved by signatures alone
-  ranks before every review result** in `details.approved_head`: a
-  signature has no seq to compare, and two such heads are ordered by
-  their text so the answer does not change between calls.
+  counts as older than every review result.** So when one head is
+  approved by signatures alone and another has a review result,
+  `details.approved_head` names the one with the review result. A
+  signature has no seq to compare; the contract's "the one whose
+  latest counted approval is the newest" does not say where it stands.
+  Of two heads approved by signatures alone, the one whose text sorts
+  last is named, so the answer does not change between calls.
 - **The hub's own close counts neither a mover nor a signature**
   (`signatures=False`): §6.6 says only review results count for it. A
   signature can be on such a card only from an earlier

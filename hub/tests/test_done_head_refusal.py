@@ -18,7 +18,7 @@ from sqlalchemy import Engine, select, update
 from maity_hub import access, approved_head, clock
 from maity_hub import tables as t
 from maity_hub.board import history
-from tests import factory, flow
+from tests import factory, flow, statements
 from tests.conftest import ClientFactory
 from tests.test_approved_head import _observe, _review
 from tests.test_probe import SHA, _report
@@ -325,6 +325,27 @@ def test_a_humans_signature_approves_the_head_of_the_report_it_signs(
     assert _status(owner, by_humans) == "done"
 
 
+def test_a_head_with_a_review_result_is_named_before_one_approved_by_signatures_alone(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """One approval needed. A human's signature approves the reported head, a review result
+    another head, and the pull request was merged on a third: both are approved heads, and
+    `details.approved_head` names the one with the review result. A signature has no seq and
+    counts as older than every review result."""
+    scene = Scene(owner, make_client, migrated, needed=1, authority="reviewer_and_tester")
+    assert SHA > OTHER  # by the text alone the reported head would be the one named
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    signer = flow.human(make_client, migrated, "reviewing")
+    factory.membership(migrated, project_id, "reviewer", trust="member", human_id=signer.id)
+    _review(scene.first, scene.card, head=OTHER)
+    signed = _done(signer, scene.card)
+    assert (signed.status_code, signed.json()["status"]) == (200, "review")
+    _merged(migrated, scene.card, head=THIRD)
+    last = _done(flow.agent(make_client, owner, role="tester"), scene.card)
+    _refused(last, merged=THIRD, approved=OTHER, needed=1)
+
+
 # --- cards the rule does not check (§6.4) ------------------------------------------------------
 
 
@@ -405,6 +426,129 @@ def test_an_open_dependency_answers_before_the_head(
     _merged(migrated, scene.card, head=OTHER)
     refused = _done(scene.first, scene.card)
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "dependencies_open")
+
+
+def _stored_report(engine: Engine, card_id: str) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(select(t.card.c.report).where(t.card.c.id == card_id)).scalar_one()
+
+
+def _in_review_with(engine: Engine, card_id: str, report: Any) -> None:
+    """The card in `review` with `report` as its own: one that names pull request 7."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.card).where(t.card.c.id == card_id).values(status="review", report=report)
+        )
+
+
+def test_a_release_that_is_not_ready_answers_before_the_head(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A release card whose pull request was merged on an unapproved head, in a project
+    without a probe: `release_not_ready` answers, not the head. Without that check the
+    owner's own move would be one approval of two, and the head would refuse."""
+    scene = Scene(owner, make_client, migrated)
+    made = owner.post(
+        f"{PROJECT}/tasks", {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}}
+    )
+    assert made.status_code == 201, made.text
+    release: str = made.json()["id"]
+    _in_review_with(migrated, release, _stored_report(migrated, scene.card))
+    _merged(migrated, scene.card, head=OTHER)
+    refused = _done(owner, release)
+    assert (refused.status_code, refused.json()["error"]["code"]) == (409, "release_not_ready")
+    assert _status(owner, release) == "review"
+
+
+def test_own_approvals_answer_before_the_head(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Outsiders' work without its own approvals, merged on an unapproved head: the
+    own-approvals refusal answers, with its own details, not the head's."""
+    _policy(owner, done_authority="holder", head_approvals=1)
+    outsider = flow.agent(make_client, owner)
+    card: str = owner.post(f"{PROJECT}/tasks", {"title": "A card"}).json()["id"]
+    assert outsider.post(f"{PROJECT}/tasks/{card}/claim", {}).status_code == 200
+    assert outsider.post(f"{PROJECT}/tasks/{card}/report", _report()).status_code == 200
+    _merged(migrated, card, head=OTHER)
+    stranger = flow.human(make_client, migrated, "stranger")
+    with migrated.begin() as conn:  # an outsider's agent: its owner no member, its trust `outside`
+        conn.execute(
+            update(t.agent_profile)
+            .where(t.agent_profile.c.id == outsider.id)
+            .values(owner_id=stranger.id)
+        )
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == outsider.id)
+            .values(trust="outside")
+        )
+    refused = _done(outsider, card)
+    assert refused.status_code == 403, refused.text
+    details = refused.json()["error"]["details"]
+    assert details["reason"] == "own_approvals", details
+    assert "merged_head" not in details
+    assert _status(owner, card) == "review"
+
+
+# --- the setting off: the gate reads nothing (§6.1) --------------------------------------------
+
+
+def test_at_0_the_gate_sends_no_statement(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`approved_head.unapproved`, the one function the `PATCH`, the report with `done` and
+    the hub's own close ask: at 0 it answers from the project row it is handed and sends
+    nothing, on a card whose pull request was merged on an unapproved head. Above 0 the same
+    call does read, so the count would show a read."""
+    scene = Scene(owner, make_client, migrated, needed=0)
+    _merged(migrated, scene.card, head=OTHER)
+    with migrated.connect() as conn:
+        card = conn.execute(select(t.card).where(t.card.c.id == scene.card)).one()
+        project = conn.execute(select(t.project)).one()
+        for signatures in (True, False):  # as the moves ask it, and as the hub's own close does
+            seen, answer = statements.count_answer(
+                migrated,
+                lambda signatures=signatures: approved_head.unapproved(
+                    conn, card, project, signatures=signatures
+                ),
+            )
+            assert (seen, answer) == (0, None)
+    _policy(owner, head_approvals=2)
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project)).one()
+        seen, answer = statements.count_answer(
+            migrated, lambda: approved_head.unapproved(conn, card, project)
+        )
+    assert seen > 0 and answer is not None
+
+
+def test_at_0_a_move_to_done_costs_the_statements_it_costs_without_the_gate(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three cards alike, each in `review` with a report whose pull request was merged on an
+    unapproved head, each moved to `done` by the same reviewer: the first so that a one-time
+    write is not taken for the gate's, the second with the gate taken out, the third with it."""
+    scene = Scene(owner, make_client, migrated, needed=0)
+    _merged(migrated, scene.card, head=OTHER)
+    report = _stored_report(migrated, scene.card)
+    cards = [owner.post(f"{PROJECT}/tasks", {"title": f"Card {n}"}).json()["id"] for n in range(3)]
+    for card in cards:
+        _in_review_with(migrated, card, report)
+
+    def move(card: str) -> int:
+        seen, answer = statements.count_answer(
+            migrated, lambda: _done(scene.first, card), async_engines=False
+        )
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["status"] == "done"
+        return seen
+
+    move(cards[0])
+    with monkeypatch.context() as without:
+        without.setattr(approved_head, "unapproved", lambda *_, **__: None)
+        bare = move(cards[1])
+    assert move(cards[2]) == bare
 
 
 # --- a report with done (§6.6) -----------------------------------------------------------------
@@ -696,6 +840,24 @@ def test_the_override_lifts_no_other_refusal(
     refused = _done(owner, scene.card, head_override=WHY)
     assert (refused.status_code, refused.json()["error"]["code"]) == (409, "dependencies_open")
     assert scene.status() == "review"
+
+
+def test_a_credential_in_the_override_is_refused_as_in_any_other_key(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§1.3: a reason that holds a string in the hub's credential format is refused before
+    the route, without an excerpt; the card does not move and no override is kept."""
+    scene = _unapproved(owner, make_client, migrated)
+    fake = "mty1.crd-unknown.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    refused = _done(owner, scene.card, head_override=f"The token was {fake}, so we merged.")
+    assert refused.status_code == 400, refused.text
+    assert refused.headers["Maity-Error"] == "credential_in_payload"
+    assert "mty1" not in refused.text and "crd-unknown" not in refused.text
+    assert scene.status() == "review"
+    assert _entries(owner, scene.card) == []
+    with migrated.connect() as conn:
+        kept = conn.execute(select(t.card_history.c.override)).scalars().all()
+    assert fake not in str(kept)
 
 
 # --- the history entry (§6.15) -----------------------------------------------------------------

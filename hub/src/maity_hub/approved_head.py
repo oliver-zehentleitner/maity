@@ -328,8 +328,9 @@ def unapproved(
     if counted >= needed:
         return None
     # Of several approved heads the one whose latest counted approval is the newest (§6.4).
-    # A signature has no seq: a head approved by signatures alone ranks before every review
-    # result, and two such heads by their text, so the answer is the same on every call.
+    # A signature has no seq: a head approved by signatures alone counts as older than every
+    # review result (seq 0), so a head with a review result is the one named when both exist.
+    # Of two heads with the same seq the one whose text sorts last, the same on every call.
     approved = [head for head, given in members.items() if len(given) >= needed]
     best = max(approved, key=lambda head: (newest.get(head, 0), head)) if approved else None
     return Unapproved(merged, best, needed, counted)
