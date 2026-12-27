@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -324,8 +325,10 @@ def hidden_for(cfg: config.Config, tmp_path: Path, as_user: AsUser, harness_id: 
 
 def test_every_token_file_is_among_what_no_sandbox_reads(tmp_path: Path) -> None:
     """As the push key's file: every grant's token file, for every placement, so a sandboxed
-    session of one project reads no other project's token either. Claude Code's settings deny
-    it to the sandbox and to the file tools; Codex's and agy's rules get the same paths."""
+    session of one project reads no other project's token either. Asserted here: both files
+    are among the private paths the supervisor gives a placement of each of the four harnesses;
+    Claude Code's sandbox settings name both in `denyRead` and `denyWrite`; Codex's
+    configuration gives the other project's file `none`."""
     token_file = tmp_path.resolve() / "tokens" / "name.token"
     other = "/etc/maity/other.token"
     text = granted(str(token_file), state=str(tmp_path / "st"))
@@ -600,21 +603,136 @@ def test_check_warns_about_a_file_that_is_too_large(token_file: Path, tmp_path: 
     assert not leaked(text)
 
 
-@pytest.mark.parametrize(("mode", "shown"), [(0o640, "0640"), (0o604, "0604"), (0o660, "0660")])
-def test_check_warns_with_the_mode_about_a_file_group_or_others_can_reach(
-    token_file: Path, tmp_path: Path, mode: int, shown: str
+REACHED = [
+    (0o640, "group can read (mode 0640)"),
+    (0o620, "group can write (mode 0620)"),
+    (0o604, "others can read (mode 0604)"),
+    (0o660, "group can read and write (mode 0660)"),
+    (0o606, "others can read and write (mode 0606)"),
+    (0o644, "group can read, others can read (mode 0644)"),
+    (0o666, "group can read and write, others can read and write (mode 0666)"),
+    (0o642, "group can read, others can write (mode 0642)"),
+    (0o750, "group can read (mode 0750)"),  # the execute bit beside it is not named
+]
+
+
+@pytest.mark.parametrize(("mode", "reach"), REACHED)
+def test_check_warns_with_who_can_do_what_about_a_file_group_or_others_can_read_or_write(
+    token_file: Path, tmp_path: Path, mode: int, reach: str
 ) -> None:
-    """A warning with the mode, not a refusal: who may read the file is the admin's choice. The
-    merge command reads such a file; `check` only says who else can."""
+    """One warning with who can read or write and the mode, not a refusal: who may read the
+    file is the admin's choice. The merge command reads such a file; `check` only says who else
+    can. The file is this user's own here, so the remedy is the owner's."""
     token_file.chmod(mode)
     assert first(checked(configured(token_file, tmp_path))) == [
         (
             "warn",
-            f"{WHERE} {token_file} can be read or written by group or others (mode {shown}); "
-            f"`chmod 600 {token_file}` keeps it to its owner",
+            f"{WHERE} {token_file}: {reach}; the agents' user owns the file, so "
+            f"`chmod 600 {token_file}` keeps it to that user",
         )
     ]
     assert forgetoken.read(forgetoken.Source("file", str(token_file))).reveal() == TOKEN
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o400, 0o610, 0o601, 0o611, 0o700, 0o711])
+def test_check_does_not_warn_about_execute_bits_alone(
+    token_file: Path, tmp_path: Path, mode: int
+) -> None:
+    """An execute bit of group or others says nothing about who reads or replaces the token."""
+    token_file.chmod(mode)
+    assert first(checked(configured(token_file, tmp_path))) == [
+        ("ok", f"{WHERE} {token_file} holds one token line the agents' user can read")
+    ]
+
+
+def owned_by(own: bool | None) -> Any:
+    """The look, with the file's owner as another user's (False) or not said (None): a test
+    cannot give a file away."""
+    return lambda as_user, path: {**tokenlook.look(path), "own": own}
+
+
+@pytest.mark.parametrize(
+    ("mode", "reach"),
+    [
+        (0o604, "others can read (mode 0604)"),
+        (0o660, "group can read and write (mode 0660)"),
+        (0o644, "group can read, others can read (mode 0644)"),
+        (0o620, "group can write (mode 0620)"),
+    ],
+)
+def test_check_keeps_the_groups_read_in_the_remedy_for_a_file_of_another_users(
+    token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, reach: str
+) -> None:
+    """Never `chmod 600` for a file the agents' user does not own: that would lock it out."""
+    token_file.chmod(mode)
+    monkeypatch.setattr(commands, "_token_look", owned_by(False))
+    ((level, text),) = first(checked(configured(token_file, tmp_path)))
+    assert (level, text) == (
+        "warn",
+        f"{WHERE} {token_file}: {reach}; another user owns the file: `chmod 640 {token_file}` "
+        "leaves the read to the file's group and nothing to others, and that group should hold "
+        "the agents' user alone",
+    )
+    assert "chmod 600" not in text
+
+
+@pytest.mark.parametrize(("mode", "shown"), [(0o640, "0640"), (0o440, "0440"), (0o650, "0650")])
+def test_check_still_names_the_group_for_a_file_of_another_users_only_its_group_reads(
+    token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, shown: str
+) -> None:
+    """The intended setup for such a file, and still a warning: it names who else reads the
+    token, and no command, since there is none to run."""
+    token_file.chmod(mode)
+    monkeypatch.setattr(commands, "_token_look", owned_by(False))
+    ((level, text),) = first(checked(configured(token_file, tmp_path)))
+    assert (level, text) == (
+        "warn",
+        f"{WHERE} {token_file}: group can read (mode {shown}); another user owns the file, so "
+        "every member of its group reads the token: keep that group to the agents' user alone",
+    )
+    assert "chmod" not in text
+
+
+def test_check_gives_both_remedies_with_their_conditions_when_the_owner_is_not_known(
+    token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token_file.chmod(0o640)
+    monkeypatch.setattr(commands, "_token_look", owned_by(None))
+    assert first(checked(configured(token_file, tmp_path))) == [
+        (
+            "warn",
+            f"{WHERE} {token_file}: group can read (mode 0640); if the agents' user owns the "
+            f"file, `chmod 600 {token_file}` keeps it to that user; if another user owns it and "
+            f"the agents' user reads it through the file's group, `chmod 640 {token_file}` "
+            "leaves the read to the file's group and nothing to others, and that group should "
+            "hold the agents' user alone",
+        )
+    ]
+
+
+@pytest.mark.parametrize("own", [True, False, None])
+def test_the_remedys_command_quotes_a_path_with_a_space_for_a_shell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: bool | None
+) -> None:
+    """The line can be copied as it stands: the path is one shell word in every command."""
+    spaced = tmp_path.resolve() / "my tokens" / "gitlab.token"
+    spaced.parent.mkdir()
+    spaced.write_text(TOKEN + "\n")
+    spaced.chmod(0o644)
+    monkeypatch.setattr(commands, "_token_look", owned_by(own))
+    ((level, text),) = first(checked(configured(spaced, tmp_path)))
+    assert level == "warn" and f"{WHERE} {spaced}: group can read, others can read" in text
+    commands_shown = [part for part in text.split("`") if part.startswith("chmod ")]
+    assert len(commands_shown) == (2 if own is None else 1)
+    for shown in commands_shown:
+        assert shlex.split(shown) == ["chmod", "600" if "600" in shown else "640", str(spaced)]
+
+
+def test_a_file_of_another_users_that_nobody_else_reaches_is_no_finding(
+    token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(commands, "_token_look", owned_by(False))
+    assert [level for level, _ in first(checked(configured(token_file, tmp_path)))] == ["ok"]
 
 
 def test_check_says_both_findings_of_a_loose_file_that_is_no_token_line(
@@ -668,8 +786,10 @@ def test_check_says_once_who_can_read_a_token_file(token_file: Path, tmp_path: P
         ),
         (
             "warn",
-            "forge_token_file: every command of a antigravity session can read the token "
-            "file: the runner keeps it out of no sandbox there",
+            "forge_token_file: a token file counts as readable by every command of a session "
+            "on the harness antigravity: the runner names it among the paths that harness is "
+            "denied, and whether that keeps a session's command from the file is not "
+            "established",
         ),
         (
             "ok",
@@ -685,8 +805,8 @@ def test_check_says_once_who_can_read_a_token_file(token_file: Path, tmp_path: P
         ),
         (
             "warn",
-            "forge_token_file: every command of a opencode session can read the token file: "
-            "the runner keeps it out of no sandbox there",
+            "forge_token_file: every command of a session on the harness opencode can read "
+            "the token file: the runner keeps it out of no sandbox there",
         ),
     ]
 
@@ -739,16 +859,27 @@ def test_check_runs_the_token_check(
 
 
 def test_the_look_returns_fixed_words_and_the_mode_never_the_token(token_file: Path) -> None:
-    assert tokenlook.look(str(token_file)) == {"problem": None, "mode": 0o600}
+    assert tokenlook.look(str(token_file)) == {"problem": None, "mode": 0o600, "own": True}
     token_file.write_bytes(TOKEN.encode() + b"\nmore\n")
     found = tokenlook.look(str(token_file))
     assert found["mode"] == 0o600 and "does not hold exactly one line" in found["problem"]
     assert not leaked(json.dumps(found))
     assert tokenlook.look("relative/token") == {
-        "problem": "not a path the forge_token record takes", "mode": None,
+        "problem": "not a path the forge_token record takes", "mode": None, "own": None,
     }  # fmt: skip
     gone = tokenlook.look(str(token_file.with_name("gone")))
-    assert gone["mode"] is None and "is not there" in gone["problem"]
+    assert gone["mode"] is None and gone["own"] is None and "is not there" in gone["problem"]
+
+
+def test_the_look_says_whether_the_looking_user_owns_the_file(
+    token_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only yes or no, by the user ids: no id, no name and nothing the file holds."""
+    assert tokenlook.look(str(token_file))["own"] is True
+    monkeypatch.setattr(os, "geteuid", lambda: token_file.stat().st_uid + 1)
+    assert tokenlook.look(str(token_file)) == {"problem": None, "mode": 0o600, "own": False}
+    monkeypatch.delattr(os, "geteuid")
+    assert tokenlook.look(str(token_file)) == {"problem": None, "mode": 0o600, "own": None}
 
 
 def test_the_look_gives_no_mode_of_what_a_link_names(token_file: Path) -> None:
@@ -756,7 +887,8 @@ def test_the_look_gives_no_mode_of_what_a_link_names(token_file: Path) -> None:
     link = token_file.with_name("link.token")
     link.symlink_to(token_file)
     found = tokenlook.look(str(link))
-    assert found["mode"] is None and "a link in its place" in found["problem"]
+    assert found["mode"] is None and found["own"] is None
+    assert "a link in its place" in found["problem"]
 
 
 def test_the_looks_module_prints_one_json_line_without_the_token(token_file: Path) -> None:
@@ -764,7 +896,7 @@ def test_the_looks_module_prints_one_json_line_without_the_token(token_file: Pat
     argv = [sys.executable, "-I", "-m", "maity_runner.tokenlook", str(token_file)]
     done = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert done.returncode == 0 and not done.stderr
-    assert json.loads(done.stdout) == {"problem": None, "mode": 0o600}
+    assert json.loads(done.stdout) == {"problem": None, "mode": 0o600, "own": True}
     assert not leaked(done.stdout, done.stderr)
     token_file.write_bytes(TOKEN.encode() * 3 + b"\n" + TOKEN.encode())
     done = subprocess.run(argv, capture_output=True, text=True, check=False)
@@ -788,7 +920,9 @@ class Sudo(AsUser):
 def test_for_an_agents_user_of_their_own_the_look_runs_as_that_user(token_file: Path) -> None:
     Sudo.ran.clear()
     as_user = Sudo(user="agents")
-    assert commands._token_look(as_user, str(token_file)) == {"problem": None, "mode": 0o600}
+    assert commands._token_look(as_user, str(token_file)) == {
+        "problem": None, "mode": 0o600, "own": True,
+    }  # fmt: skip
     assert Sudo.ran == [[sys.executable, "-I", "-m", "maity_runner.tokenlook", str(token_file)]]
     token_file.chmod(0o640)
     token_file.write_bytes(b"a b\n")
@@ -808,6 +942,8 @@ def test_for_an_agents_user_of_their_own_the_look_runs_as_that_user(token_file: 
         subprocess.CompletedProcess([], 0, '{"problem": null, "mode": "0600"}', ""),
         subprocess.CompletedProcess([], 0, '{"problem": null, "mode": true}', ""),
         subprocess.CompletedProcess([], 0, '{"problem": null, "mode": 99999}', ""),
+        subprocess.CompletedProcess([], 0, '{"problem": null, "mode": 384, "own": 1}', ""),
+        subprocess.CompletedProcess([], 0, '{"problem": null, "mode": 384, "own": "yes"}', ""),
         subprocess.TimeoutExpired(["sudo"], 20),
         OSError("no sudo"),
     ],

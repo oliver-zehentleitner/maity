@@ -371,9 +371,12 @@ unsandboxed session, any session on a harness without a sandbox. The
 runner keeps the file out of a sandbox's reach and does no more: every
 grant's token file is among the paths each sandbox is denied, as the push
 key files are. Under Claude Code's sandbox that keeps the file from the
-session's commands, since `maity` runs outside it; on opencode and agy,
-and in Claude Code without its sandbox, every command of the session can
-read the file. Choose the token's kind, scope and role with that in mind;
+session's commands, since `maity` runs outside it; on opencode, and in
+Claude Code without its sandbox, every command of the session can read
+the file. On agy the runner names the file among the paths that harness
+is denied, but whether that keeps a session's command from the file is
+not established, so the file counts as readable by every command there
+too. Choose the token's kind, scope and role with that in mind;
 a project access token of the one project reaches least. The runner warns
 and does not refuse, and neither it nor the hub limits which kind of
 token it is or how many repositories one file serves.
@@ -384,12 +387,28 @@ user, through sudo where they have a user of their own), and says what it
 finds. Every finding is a warning, never an error: the file is missing,
 not readable by the agents' user, a link, no regular file, larger than
 4096 bytes, or not exactly one line with a token; group or others can
-read or write it (with the mode, and `chmod 600` as the remedy); the
-grant lacks `pull_requests` or `lead`; the repository entry has a port,
+read or write it; the grant lacks `pull_requests` or `lead`; the repository entry has a port,
 which the merge command refuses. Once per runner it says who can read a
 token file: every process of the agents' user outside a sandbox, the
 `single` layout, each harness. A file on an ssh host is not looked at.
 No line of `check` holds the token or any part of it.
+
+The warning about group or others is one line per file. It says who can
+do what (`group can read`, `others can read and write`) with the mode in
+octal; an execute bit alone is no finding. Its remedy depends on who owns
+the file, so that it never locks the agents' user out:
+
+- The agents' user owns the file: `chmod 600 <path>` keeps it to that
+  user.
+- Another user owns it (root, say, with the agents' user in the file's
+  group): `chmod 640 <path>` leaves the read to the file's group and
+  nothing to others, and that group should hold the agents' user alone.
+  When the group's read is all the mode gives, the line names no command:
+  every member of that group reads the token, so keep the group to the
+  agents' user alone.
+- `check` could not tell who owns it: both ways, each with its condition.
+
+The path in a printed command is quoted for a shell.
 
 For agents that open their pull requests themselves, set `pull_requests`:
 

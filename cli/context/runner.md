@@ -12250,7 +12250,7 @@ puts the token into the output.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the lead's rulings on card tsk-4tsssng2mzkt, 2026-12-27 (confirmed: the record takes both forms and only the file is built; every placement with the lead record gets the source, with warnings instead of refusals; a lead joined by hand stays out; the general name `forge_token_file`); the owner's answer on the token source (request req-qexs15etjsvg), 2026-12-25, relayed on the card (confirmed: the admin's trade-off is documented and not enforced); the build of slice 2, 2026-12-27, for everything else below (inferred); `cli/runner/src/maity_runner/config.py` (`_token_file`, `ENV_SOURCE_KEY`), `adapters.py` (`forge_token_record`, `forge_token_state`, `GITLAB_MERGE_PROMPT`), `supervisor.py` (`_private`), `commands.py` (`_check_forge_tokens`, `_token_look`), `tokenlook.py`; tests in `cli/tests/test_runner_forgetoken.py`
+**Source:** the lead's rulings on card tsk-4tsssng2mzkt, 2026-12-27 (confirmed: the record takes both forms and only the file is built; every placement with the lead record gets the source, with warnings instead of refusals; a lead joined by hand stays out; the general name `forge_token_file`); the owner's answer on the token source (request req-qexs15etjsvg), 2026-12-25, relayed on the card (confirmed: the admin's trade-off is documented and not enforced); the build of slice 2, 2026-12-27, for everything else below (inferred); two reviews of the pull request that built this (#2886), 2026-12-27, taken up in a follow-up change of the same day (confirmed that the notes were made; how each is met is the follow-up's own, inferred: the remedy by owner, the bits tested, the sentence about agy, the quoted path); `cli/runner/src/maity_runner/config.py` (`_token_file`, `ENV_SOURCE_KEY`), `adapters.py` (`forge_token_record`, `forge_token_state`, `GITLAB_MERGE_PROMPT`, `antigravity_settings`), `supervisor.py` (`_private`), `commands.py` (`_check_forge_tokens`, `_token_look`, `_token_remedy`, `TOKEN_REACH`), `tokenlook.py`; tests in `cli/tests/test_runner_forgetoken.py`
 **See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-27
 **See:** runner.md#gitlab-is-the-only-forges-kind-and-the-gitlab-prompt-names-no-merge-request-command-before-maity-glab-exists-it-names-maity-git-push-only-where-a-push-key-is-offered — 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4 — as of 2026-12-27
@@ -12274,9 +12274,14 @@ open in the plan and are the build's own (inferred).
    `maity glab mr merge` can. Codex, whose `maity` runs inside its
    sandbox, gets no lead record and so no token source. On a harness
    without such a sandbox, and in Claude Code without its sandbox,
-   every command of the session reads the file. The runner says which
-   of the two holds in its log at each start and in `check`, and
-   builds nothing more.
+   every command of the session reads the file. agy is counted among
+   these although its settings do name the file among its denied
+   paths (`antigravity_settings` takes every private path): whether
+   that rule keeps a session's command from the file is not
+   established, so `check` says the file counts as readable there and
+   why, and the log state is the open one. The runner says which of
+   the two holds in its log at each start and in `check`, and builds
+   nothing more.
 2. **The path is validated by the record's own writer.**
    `forge_token_file` is judged with `forgetoken.record_text`, which
    reads its text back with the reader the merge command uses, so the
@@ -12299,13 +12304,28 @@ open in the plan and are the build's own (inferred).
    agents' user, and only warns.** In the `single` layout in-process;
    for an agents' user of their own through a module of the runner's
    package started as that user with the runner's interpreter
-   (`tokenlook`), which answers maity's fixed words and the file's
-   permission bits and never the token. Every finding is a warning:
+   (`tokenlook`), which answers maity's fixed words, the file's
+   permission bits and whether the looking user owns the file, and
+   never the token. Every finding is a warning:
    missing, unreadable, a link, no regular file, too large, not one
    line with a token, readable or writable by group or others (with
    the mode), a grant without `pull_requests` or `lead`, a repository
    entry with a port. A file on an ssh host is not looked at, and
    `check` says so.
+   The warning about group or others tests what it says: the read and
+   write bits of group and others (`TOKEN_REACH`, 0o066), since a
+   reader gets the token and a writer replaces the one the lead merges
+   with; an execute bit says nothing about a regular file's secrecy
+   and is neither tested nor named. Its remedy goes by the owner,
+   because a token file may be another user's (root's, say) that the
+   agents' user reads through the file's group: owner-only where the
+   agents' user owns it; where it does not, the read stays with the
+   group and the line says that group should hold the agents' user
+   alone. A file of another user's that only its group reads is that
+   intended setup and is still warned about, without a command: the
+   line names who else reads the token (every member of the group),
+   and the admin decides. Where the look does not say who owns the
+   file, both ways are given, each with its condition.
 6. **The prompt sentence is conditional and stands only beside the
    record.** GitHub's prompt names no merge command at all, so there
    was no place "where the prompt names the GitHub merge command". The
@@ -12334,6 +12354,16 @@ is would drift.
 - Refusing, in the configuration or at a start, a token file that
   group or others can read, or one that is missing: the lead ruled
   warnings; who may read the file is the admin's choice.
+- One remedy for every such file, `chmod 600`, and a test of all nine
+  group and others bits (0o077), as first built: run on a file another
+  user owns, the command takes the agents' user's read away, and the
+  sentence spoke of reading and writing while an execute bit alone
+  raised it (review of pull request #2886, 2026-12-27; changed in
+  the follow-up of the same day).
+- Staying silent about a file of another user's that only its group
+  reads, since that is the setup the remedy itself names: the warning
+  is the only place the admin is told that the whole group reads the
+  token, and nothing is refused.
 - Leaving `forge_token_env` to the loader's "unknown key": true, but
   it tells an admin who read of the variable form nothing about why.
 - Accepting `forge_token_env` and writing an `env` record: the merge
