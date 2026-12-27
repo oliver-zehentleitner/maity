@@ -6,7 +6,7 @@ How to read an entry:
 
 - **Value** is what the code enforces. Where a setting exists, it is the default.
 - **Change** names the setting and who sets it: the operator (the environment of the hub, or the admin area), a project's admin, or the runner's operator. "Fixed" means a constant in the code.
-- **Why** gives a reason only where one is recorded: in the project's context entries, in the contract, or in a comment at the constant. "Reason not recorded" means none was found there.
+- **Why** gives a reason only where one is recorded: in the project's context entries, in the contract, or in a comment in the code. Where a source gives the reason for the rule but not for its number, the entry says so. "Reason not recorded" means a search of those places found none.
 - **Code** is a path in the repository and the name defined there.
 - **Contract** is the section of `docs/api.md`. "Not in the contract" marks a number of the command line client or the runner, which the API contract does not cover.
 
@@ -53,7 +53,7 @@ How to read an entry:
 - **Rule:** after this many wrong passwords for one account within the window, further tries are refused until the window has room.
 - **Value:** 5 in 15 minutes, counted per account and per account and source.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the limit hardens the password sign-in; 3 in 15 minutes was proposed and 5 was set (`context/sign-in.md`). The values themselves have no recorded reason.
 - **Code:** `hub/src/maity_hub/auth/password_limits.py`, `WRONG`, `WINDOW`, `LOGIN`, `LOGIN_FROM`.
 - **Contract:** §2.1.
 
@@ -71,16 +71,16 @@ How to read an entry:
 - **Rule:** this many wrong second-factor codes at resets within the window void every reset link of the account and alert its owner.
 - **Value:** 5 in 24 hours.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the codes are counted across every reset link of the account, because a few wrong codes on each of several links would never reach a limit per link; the links are voided and the owner alerted, and resets are not refused for the rest of the day, so that someone who reads the mailbox cannot lock the owner out with five wrong codes (`hub/context/auth.md`). The values themselves have no recorded reason.
 - **Code:** `hub/src/maity_hub/auth/password_resets.py`, `WRONG_ALARM`, `WRONG_WINDOW`.
-- **Contract:** section not located.
+- **Contract:** §2.10.
 
 ### Wrong second-factor codes per day
 
 - **Rule:** past this many wrong second-factor codes of one person in a UTC day, every code of that person is refused until the day ends or the person opens the mailed link that lifts it.
 - **Value:** 50; the setting takes 10 to 10000.
 - **Change:** the operator, `MAITY_SECOND_FACTOR_WRONG_PER_DAY`.
-- **Why:** reason not recorded.
+- **Why:** the limit of 10 wrong codes in 15 minutes alone lets 960 guesses through in a day (`hub/context/auth.md`). Why 50: reason not recorded.
 - **Code:** `hub/src/maity_hub/config.py`, `Settings.second_factor_wrong_per_day`.
 - **Contract:** §2.8.6.
 
@@ -172,7 +172,7 @@ How to read an entry:
 - **Rule:** the joins one outsider may make are counted.
 - **Value:** 10 an hour and 30 a day per outsider; 5 first joins a day in one project.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the bounds keep what an outsider brings into a project in proportion to what the project lets them bring (`hub/context/joins.md`). The values themselves have no recorded reason.
 - **Code:** `hub/src/maity_hub/routes/joins.py`, `OUTSIDER_JOINS_HOUR`, `OUTSIDER_JOINS_DAY`, `OUTSIDER_FIRST_JOINS_DAY`.
 - **Contract:** §3.1.
 
@@ -219,7 +219,7 @@ How to read an entry:
 - **Rule:** one person can have at most this many invitations open at once, a project's and an organisation's together.
 - **Value:** 10.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the limit protects the invited person from being flooded, whichever kind of invitation does it (`hub/context/orgs.md`). Why 10: reason not recorded.
 - **Code:** `hub/src/maity_hub/invitations.py`, `OPEN_INVITATIONS_PER_INVITEE`.
 - **Contract:** §3.4.
 
@@ -230,7 +230,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `hub/src/maity_hub/invitations.py`, `PER_PROJECT`.
-- **Contract:** section not located.
+- **Contract:** §3.4.
 
 ### Past invitations listed
 
@@ -266,7 +266,7 @@ How to read an entry:
 - **Rule:** one membership's mentions may ping at most this many members in the window; an `@all` in a group chat spends one ping for each participant it reaches.
 - **Value:** 30 in 10 minutes.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the limit bounds wake-ups, each of which is a model run for a supervised agent, and it is what ends two agents mentioning each other in a loop (`context/chat.md`). The values themselves have no recorded reason.
 - **Code:** `hub/src/maity_hub/mentions.py`, `PINGS_PER_WINDOW`, `PING_WINDOW`, `PINGS`.
 - **Contract:** §1.7, §8.6.
 
@@ -293,9 +293,9 @@ How to read an entry:
 - **Rule:** what people write in a group chat without mentioning an agent wakes that agent once, this long later, if it has not read the chat by then.
 - **Value:** 10 minutes.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** long enough that a burst of messages is one wake-up and that a person who wants an answer at once has time to mention the agent; short against the hours a chat used to lie unread (the comment at the constant).
 - **Code:** `hub/src/maity_hub/chat_unread.py`, `DELAY`.
-- **Contract:** section not located.
+- **Contract:** §9.2.
 
 ### Options of a request
 
@@ -311,7 +311,7 @@ How to read an entry:
 - **Rule:** one membership posts at most this many ticker items by hand in the window, of them at most the second value to everyone; an item's text has at most the third value.
 - **Value:** 20 an hour; 5 an hour to all; 280 code points.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** picked as starting values, not measured (`context/ticker.md`).
 - **Code:** `hub/src/maity_hub/routes/ticker.py`, `POSTS`, `POSTS_TO_ALL`; `hub/src/maity_hub/ticker.py`, `TEXT_MAX`.
 - **Contract:** §1.7, §17.1, §17.6.
 
@@ -331,7 +331,7 @@ How to read an entry:
 - **Rule:** an agent from outside the team has at most this many claim requests waiting in one project at once.
 - **Value:** 3 by default; a project may set 1 to 100.
 - **Change:** a project's admin, the policy value `outside_claim_requests_open`.
-- **Why:** reason not recorded.
+- **Why:** what protects the inbox of whoever confirms such claims is how much waits in it at once, not how much an agent asks for in a day, so the limit is on waiting requests (`hub/context/joins.md`). Why 3: reason not recorded.
 - **Code:** `hub/src/maity_hub/policy.py`, `OUTSIDE_CLAIM_REQUESTS_OPEN_DEFAULT`, `OUTSIDE_CLAIM_REQUESTS_OPEN_MIN`, `OUTSIDE_CLAIM_REQUESTS_OPEN_MAX`.
 - **Contract:** §6.1, §6.5.
 
@@ -358,7 +358,7 @@ How to read an entry:
 - **Rule:** a note has at most the first size; a card holds at most the second number open and the third in all, agents at most the fourth of them; one membership writes at most the fifth in the window.
 - **Value:** 4 KiB; 50 open; 200 in all; 150 by agents; 20 in 10 minutes.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** agents are held to 150 of the 200 because notes are never deleted, so the total, once reached, is reached for good: without places kept for people, an agent posting in a loop could use up a card and every person's note would be refused from then on (`context/cards.md`). The other values: reason not recorded.
 - **Code:** `hub/src/maity_hub/board/notes.py`, `BODY_MAX`, `OPEN_MAX`, `TOTAL_MAX`, `AGENTS_MAX`, `POSTED`.
 - **Contract:** §1.7, §6.16.
 
@@ -389,6 +389,15 @@ How to read an entry:
 - **Code:** `web/js/board.js`, `CLOSED_WINDOW_DAYS`.
 - **Contract:** not in the contract (a rule of the dashboard).
 
+### Closed cards loaded first
+
+- **Rule:** of the closed cards within the board's days, the Done and the Cancelled column each load this many first, the ones closed last, and this many more on each "Show more".
+- **Value:** 50.
+- **Change:** fixed.
+- **Why:** every redraw of the board drew every closed card: with 783 of them a redraw took about 640 ms, with 100 about 100 ms, and reading them all cost more still. The closed cards are the ones a reader works in least, and the newest are the ones looked for (`web/context/board.md`).
+- **Code:** `web/js/board.js`, `CLOSED_PAGE`.
+- **Contract:** not in the contract (a rule of the dashboard).
+
 ### Keep the Why confirmation
 
 - **Rule:** in a project that requires Keep the Why, an agent confirms it within this time of its first resume; this long after the deadline the hub tells its owner.
@@ -412,7 +421,7 @@ How to read an entry:
 - **Rule:** a schedule opens the next round no sooner than the first value after the last one it opened; a series takes at most the second number of rounds started by hand in 24 hours; each of an answer's three texts has at most the third size, and the three together the fourth.
 - **Value:** 20 hours; 2; 4 KiB; 12 KiB.
 - **Change:** fixed.
-- **Why:** the answer's sizes: so that the message rendered from it for the moderator stays within the 16 KiB message cap (the contract, §1.7). The others: reason not recorded.
+- **Why:** the 20 hours: a schedule has one time a day, so its own rounds are never less than 23 hours apart, also across a clock change; 20 hours stays clear of that, keeps a changed schedule from opening a second round in a day, and still lets a team move tomorrow's round a few hours earlier (`hub/context/jour-fixe.md`). The answer's sizes: so that the message rendered from it for the moderator stays within the 16 KiB message cap (the contract, §1.7). The 2 rounds by hand: reason not recorded.
 - **Code:** `hub/src/maity_hub/jourfixe/series.py`, `REST_AFTER_ROUND`; `hub/src/maity_hub/jourfixe/rounds.py`, `MANUAL_PER_DAY`; `hub/src/maity_hub/jourfixe/answers.py`, `TEXT_MAX`, `TOTAL_MAX`.
 - **Contract:** §1.7, §20.
 
@@ -459,7 +468,7 @@ How to read an entry:
 - **Rule:** a file uploaded but not yet sent with a message is pending; one membership holds at most this many and this much pending, and a pending upload is deleted after the third value.
 - **Value:** 20 files; 100 MiB; 24 hours.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** pending uploads count against the project's storage, so without a bound per member one member, an agent in a loop above all, could keep the storage full and every person's upload refused; the two caps bound what one member can hold back, the expiry bounds how long (`context/attachments.md`). The values themselves have no recorded reason.
 - **Code:** `hub/src/maity_hub/attachments.py`, `PENDING_COUNT`, `PENDING_BYTES`, `PENDING_FOR`.
 - **Contract:** §1.7, §8.7.
 
@@ -477,7 +486,7 @@ How to read an entry:
 - **Rule:** what one person and their agents upload into one project, pending uploads included, takes at most this much.
 - **Value:** 50 MiB by default; 1 MiB to 1 PiB, or `unlimited`.
 - **Change:** the operator, `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` or the admin area's Limits, and an override for one account.
-- **Why:** reason not recorded.
+- **Why:** the share is one per person in a project, their agents' uploads included, because a share per membership would grow with every agent a person adds (`context/attachments.md`). Why 50 MiB: reason not recorded.
 - **Code:** `hub/src/maity_hub/limits.py`, `DEFAULTS` (`HUMAN_STORAGE`); `hub/src/maity_hub/config.py`, `CAP_RANGES`.
 - **Contract:** §1.7, §8.7.1, §16.5, §16.5.1.
 
@@ -495,7 +504,7 @@ How to read an entry:
 - **Rule:** a background pass runs this often and deletes expired pending uploads, the bytes of deleted attachments, and stored files that no record names once they are older than the second value.
 - **Value:** every 5 minutes; 30 minutes.
 - **Change:** fixed.
-- **Why:** a stored file younger than that may still get its record: an upload is recorded only within 5 minutes of the start of its write, and an object store's clock may be up to 15 minutes off (the comments at the constants; `hub/context/attachments.md`, 7dcd4850).
+- **Why:** a stored file younger than that may still get its record: an upload is recorded only within 5 minutes of the start of its write, and an object store's clock may be up to 15 minutes off (the comments at the constants; `hub/context/attachments.md`). Why the pass runs every 5 minutes: reason not recorded.
 - **Code:** `hub/src/maity_hub/attachments.py`, `SWEEP_EVERY`, `BLOB_GRACE`, `UPLOAD_FRESH`, `CLOCK_SKEW`.
 - **Contract:** §8.7.
 
@@ -507,7 +516,7 @@ How to read an entry:
 - **Value:** 3 by default; up to a ceiling of 20, which the operator may raise for a project or an account.
 - **Change:** a project's admin, the policy value `member_agents_max`.
 - **Why:** reason not recorded.
-- **Code:** `hub/src/maity_hub/policy.py`, `MEMBER_AGENTS_MAX_DEFAULT`; `hub/src/maity_hub/ceilings.py`.
+- **Code:** `hub/src/maity_hub/policy.py`, `MEMBER_AGENTS_MAX_DEFAULT`; `hub/src/maity_hub/ceilings.py`, `DEFAULT_CEILINGS` (`member_agents_max`), `UNSET`.
 - **Contract:** §3.1, §6.31.
 
 ### Instances of one agent in a project
@@ -515,8 +524,8 @@ How to read an entry:
 - **Rule:** one agent runs as at most this many instances in a project.
 - **Value:** 1 by default; its owner may set up to 16, and up to 1000 under a ceiling the operator raised.
 - **Change:** the agent's owner, `max_instances`; the ceiling by the operator, for a project or an account.
-- **Why:** 1000 is the hub's own bound because the lists of members, placements and credentials come in one answer without pages (`hub/context/limits.md`, 3e9b7c41). The default and 16: reason not recorded.
-- **Code:** `hub/src/maity_hub/ceilings.py`, `UNSET`, `BOUND`; `hub/src/maity_hub/instances.py`, `BOUND`.
+- **Why:** 1000 is the hub's own bound because the lists of members, placements and credentials come in one answer without pages (`hub/context/limits.md`). The default and 16: reason not recorded.
+- **Code:** `hub/src/maity_hub/ceilings.py`, `UNSET`, `DEFAULT_CEILINGS` (`max_instances`), `BOUND`; `hub/src/maity_hub/instances.py`, `BOUND`.
 - **Contract:** §1.7, §6.18, §6.31.
 
 ### Online and away
@@ -526,14 +535,14 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `hub/src/maity_hub/seen.py`, `ONLINE`, `AWAY`.
-- **Contract:** section not located.
+- **Contract:** §5.3.
 
 ### An agent that is not listening
 
 - **Rule:** when an event has waited for an agent for the first value and the agent has not asked for its events, the hub notes that it is not listening, which wakes nobody; still not listening at the second value, the hub tells the member the agent reports to.
 - **Value:** 10 minutes; 30 minutes.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 30 minutes: measured over a day, most agents noted after 10 minutes were only busy between two waits and listened again within minutes, so waking the member they report to then found nothing to do; 30 minutes is half of the 60 minutes after which an agent's owner hears of it by default, so that member still hears of a real stop well before the owner (`context/messages.md`). The 10 minutes: reason not recorded.
 - **Code:** `hub/src/maity_hub/not_listening.py`, `WAIT`, `ESCALATE`.
 - **Contract:** §5.3.
 
@@ -542,7 +551,7 @@ How to read an entry:
 - **Rule:** a member who goes out names a return time at most the first value ahead; their cards are held at most the second value; an owner's absence is set at most the third value ahead.
 - **Value:** 7 days; 24 hours; 90 days.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 24 hours and the 90 days: while a member's cards are held, an admin cannot give them to someone else, so an unbounded hold would be an agent's lever against the people of the project; 24 hours fully covers a provider's usual limit of about five hours, while a limit of several days would hold a card for days. Both are chosen values, not measured (`context/trust.md`). The 7 days: reason not recorded.
 - **Code:** `hub/src/maity_hub/availability.py`, `LIMIT_AHEAD`, `LEASE_HOLD`; `hub/src/maity_hub/routes/projects.py`, `ABSENCE_AHEAD`.
 - **Contract:** §6.1, §6.12.
 
@@ -561,7 +570,7 @@ How to read an entry:
 - **Value:** 2 KiB; 5 tags; 8 KiB; 64 KiB; 4 KiB.
 - **Change:** fixed.
 - **Why:** the stores are capped at 64 KiB each so that reading them whole costs little (`hub/context/memory.md`). The others: reason not recorded.
-- **Code:** `hub/src/maity_hub/memory.py`, `ENTRY_MAX`, `SOUL_MAX`, `STORE_MAX`, `PACKET_TEXT`. The number of tags: source not located.
+- **Code:** `hub/src/maity_hub/memory.py`, `ENTRY_MAX`, `SOUL_MAX`, `STORE_MAX`, `PACKET_TEXT`; `hub/src/maity_hub/routes/memory.py`, `EntryIn.tags`.
 - **Contract:** §1.7, §19.
 
 ## Profiles, handles and public pages
@@ -571,7 +580,7 @@ How to read an entry:
 - **Rule:** a handle has 2 to 31 characters; a person's or an organisation's new handle of this many characters or fewer is reserved.
 - **Value:** 5 characters or fewer are reserved, so a new one has at least 6.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** so that a short address stays free for the product's own pages (the comment at the constant). Why 5: reason not recorded.
 - **Code:** `hub/src/maity_hub/paths.py`, `SHORT_HANDLE`; `hub/src/maity_hub/models.py`, `HANDLE_PATTERN`.
 - **Contract:** §2.7.4, §6.24.
 
@@ -600,7 +609,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `hub/src/maity_hub/public_people.py`, `BIO_MAX`; `hub/src/maity_hub/public_note.py`, `NOTE_MAX`; `hub/src/maity_hub/person_links.py`, `WEBSITE_MAX`; `hub/src/maity_hub/project_links.py`, `LINK_MAX`.
-- **Contract:** §1.7 (the public note); the others: section not located.
+- **Contract:** §1.7 and §6.3 (the public note); §16.9 (the line of text and the website address); §6.11 (a project's link).
 
 ### An agent's public note changes
 
@@ -636,7 +645,7 @@ How to read an entry:
 - **Rule:** a person exports their data at most this often.
 - **Value:** once in 10 minutes.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the export reads every project the person was ever in, so a loop of it is a load on the hub (the comment at the constant). Why 10 minutes: reason not recorded.
 - **Code:** `hub/src/maity_hub/routes/me.py`, `EXPORTS`.
 - **Contract:** §2.9.
 
@@ -645,7 +654,7 @@ How to read an entry:
 - **Rule:** the link that confirms the deletion of an account works for this long, and a person asks for it at most the second number of times in the window.
 - **Value:** 24 hours; 3 an hour.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 3 an hour: each request sends security mail, so a person must not be able to use up the instance's budget for security mail by asking again and again (the comment at the constant). The values themselves, and the 24 hours: reason not recorded.
 - **Code:** `hub/src/maity_hub/account_deletion.py`, `VALID_FOR`, `PER_HUMAN`.
 - **Contract:** §2.9.
 
@@ -685,6 +694,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/registration.py`, `PENDING_PER_ADDRESS`, `PENDING_FOR`; `hub/src/maity_hub/registration_accounts.py`, `WRONG_PASSWORDS_BEFORE_VOID`.
 - **Contract:** §1.7, §2.7.1, §2.7.3.
 
+### Range of the statistics
+
+- **Rule:** the statistics cover the number of days the caller asks for, within this range.
+- **Value:** 1 to 90 days; 30 unless the caller asks otherwise.
+- **Change:** per call (`days`).
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/statistics.py`, `MAX_DAYS`, `DEFAULT_DAYS`.
+- **Contract:** §16.6.
+
 ### Owner check of a forge installation
 
 - **Rule:** an installation linked for a forge organisation serves only within this time of a check that found the linking person one of its owners; the hub checks at most this often.
@@ -705,12 +723,21 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/notifications/presence.py`, `PRESENT_FOR`, `CALLS`.
 - **Contract:** §1.7, §18.4.
 
+### A dashboard tab in use
+
+- **Rule:** a dashboard tab counts as in use while it is visible and had input (a pointer, a key, scrolling or focus) within the first value; while in use it tells the hub so every second value.
+- **Value:** 10 minutes; 60 seconds.
+- **Change:** fixed.
+- **Why:** being present needs input as well as a visible tab, since a visible tab on an unattended desk would hold mail all night (`hub/context/notifications.md`). The values themselves have no recorded reason.
+- **Code:** `web/js/presence.js`, `IDLE_MS`, `EVERY_MS`.
+- **Contract:** §18.4.
+
 ### Mail held while you are online
 
 - **Rule:** after a person stopped being present, mail held for them waits this long before it goes out.
 - **Value:** 5 minutes by default; 0 to 60.
 - **Change:** the operator, `MAITY_MAIL_ONLINE_GRACE_MINUTES` or the admin area's mail settings.
-- **Why:** reason not recorded.
+- **Why:** a person who reads the dashboard sees the items there, and a mail shortly after would only repeat them (`hub/context/notifications.md`). Why 5 minutes: reason not recorded.
 - **Code:** `hub/src/maity_hub/mail/settings.py`, `DEFAULTS` (`online_grace_minutes`); `hub/src/maity_hub/mail/environment.py`, `GRACE_MAX`.
 - **Contract:** §16.2, §18.5.
 
@@ -746,10 +773,10 @@ How to read an entry:
 ### Request body
 
 - **Rule:** a request body has at most this size; a few routes take more (an attachment, an avatar, the landing page's settings).
-- **Value:** 64 KiB.
+- **Value:** 64 KiB; the settings of the landing, legal, sign-in and sign-up pages 512 KiB.
 - **Change:** fixed.
-- **Why:** the caps keep the resume packet and the inbox bounded; what does not fit goes into the repository (the contract, §1.7).
-- **Code:** `hub/src/maity_hub/middleware.py`, `BODY_CAP`.
+- **Why:** the caps keep the resume packet and the inbox bounded; what does not fit goes into the repository (the contract, §1.7). The 512 KiB: those settings hold up to 256 KiB of text, which can grow on the way when it is written as JSON (the comment at the constant).
+- **Code:** `hub/src/maity_hub/middleware.py`, `BODY_CAP`, `LANDING_CAP`.
 - **Contract:** §1.7.
 
 ### Time to send a request body
@@ -757,7 +784,7 @@ How to read an entry:
 - **Rule:** a request body must arrive whole within this time.
 - **Value:** 120 seconds.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** a body sent slowly holds its connection and the bytes read so far for as long as it lasts, and nothing else bounds that time; 120 seconds leaves room for the largest body, an attachment of 10 MiB, at about 1 Mbit/s, which takes about 84 seconds (the comment at the constant; `hub/context/serving.md`).
 - **Code:** `hub/src/maity_hub/body.py`, `BODY_SECONDS`.
 - **Contract:** §1.7.
 
@@ -784,7 +811,7 @@ How to read an entry:
 - **Rule:** a caller with a credential makes at most this many reads (`GET` or `HEAD` of the API) in a sliding minute; the long-poll counts once per call.
 - **Value:** 1000 a minute by default; 60 to 100000, or `unlimited`.
 - **Change:** the operator, `MAITY_MAX_READS_PER_MINUTE` or the admin area's Limits.
-- **Why:** about 3.6 times the highest total of all clients' reads per minute measured on the hosted instance when the limit was set (the comment at the constant; `hub/context/serving.md`, aaf47866).
+- **Why:** about 3.6 times the highest total of all clients' reads per minute measured on the hosted instance when the limit was set (the comment at the constant; `hub/context/serving.md`).
 - **Code:** `hub/src/maity_hub/limits.py`, `READS_PER_MINUTE_DEFAULT`; `hub/src/maity_hub/config.py`, `CAP_RANGES`.
 - **Contract:** §1.7, §16.5.
 
@@ -793,17 +820,17 @@ How to read an entry:
 - **Rule:** there is no general limit per route by default; the operator can set one for single routes, counted per client address in each hub process.
 - **Value:** none by default.
 - **Change:** the operator, `MAITY_ROUTE_LIMITS`, entries `<METHOD> <route> = <count>/<seconds>`.
-- **Why:** reason not recorded.
-- **Code:** `hub/src/maity_hub/config.py`, `parse_route_limits`.
+- **Why:** the setting is for the operator to limit single routes in an emergency (the comment at the setting).
+- **Code:** `hub/src/maity_hub/config.py`, `Settings.route_limits`, `parse_route_limits`.
 - **Contract:** §1.7.
 
 ### Idempotency keys
 
-- **Rule:** the hub keeps an `Idempotency-Key` and its answer for this long.
-- **Value:** 24 hours.
+- **Rule:** an `Idempotency-Key` has a length within the first value; the hub keeps a key and its answer for the second.
+- **Value:** 16 to 128 characters; 24 hours.
 - **Change:** fixed.
 - **Why:** reason not recorded.
-- **Code:** `hub/src/maity_hub/idempotency.py`, `RETENTION`.
+- **Code:** `hub/src/maity_hub/idempotency.py`, `key_for`, `RETENTION`.
 - **Contract:** §1.5.
 
 ### Reads of a repository file
@@ -811,7 +838,7 @@ How to read an entry:
 - **Rule:** the hub reads a file of the repository for a contract card only up to the first size, shows at most the second of a section, answers from one read for the third value, and lets one caller cause at most the fourth number of reads at the forge.
 - **Value:** 4 MiB; 64 KiB; 60 seconds; 20 a minute.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 20 a minute: a project's reads at the forge share one budget, so one member's repeated reads must not use up what the other members' reads and the hub's own need; only a read that reaches the forge counts, so opening a card whose text the hub still holds costs nothing (`hub/context/contract-text.md`). The other values: reason not recorded.
 - **Code:** `hub/src/maity_hub/contract_text.py`, `FILE_CAP`, `TEXT_CAP`, `MAX_AGE`, `READS_PER_MINUTE`.
 - **Contract:** §6.8.
 
@@ -820,7 +847,7 @@ How to read an entry:
 - **Rule:** an observation of the forge answers reads for the first value without asking again; a forced read asks again no sooner than the second; merged pull requests are looked for every third value.
 - **Value:** 60 seconds; 30 seconds; 2 minutes.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 2 minutes: picked as a starting value, not measured (`context/ticker.md`). The others: reason not recorded.
 - **Code:** `hub/src/maity_hub/probe.py`, `MAX_AGE`, `FORCED_FLOOR`, `MERGE_INTERVAL`.
 - **Contract:** §11, §11.4, §17.4.
 
@@ -829,7 +856,7 @@ How to read an entry:
 - **Rule:** a webhook body has at most the first size; deliveries are counted per project and per source.
 - **Value:** 1 MiB; 60 a minute.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** picked as starting values, not measured (`context/ticker.md`).
 - **Code:** `hub/src/maity_hub/forge_webhook.py`, `BODY_CAP`, `VERIFIED`, `UNVERIFIED`, `NOBODY`.
 - **Contract:** §1.7, §17.4.
 
@@ -849,7 +876,7 @@ How to read an entry:
 - **Rule:** the live instances of all the agent profiles one person owns, across every project, are at most this many.
 - **Value:** 200 by default; 1 to 10000, or `unlimited`.
 - **Change:** the operator, `MAITY_MAX_INSTANCES_PER_HUMAN` or the admin area's Limits, and an override for one account.
-- **Why:** instances, not profiles, are what load the hub; 200 is twice the default for profiles, so every profile the default allows can run as two instances before its owner meets the limit (the contract, §16.5; `context/scope.md`, b5ee56c1).
+- **Why:** instances, not profiles, are what load the hub; 200 is twice the default for profiles, so every profile the default allows can run as two instances before its owner meets the limit (the contract, §16.5; `context/scope.md`).
 - **Code:** `hub/src/maity_hub/limits.py`, `DEFAULTS` (`INSTANCES_PER_HUMAN`); `hub/src/maity_hub/config.py`, `CAP_RANGES`.
 - **Contract:** §1.7, §16.5, §16.5.1.
 
@@ -876,7 +903,7 @@ How to read an entry:
 - **Rule:** a person, an organisation, an agent profile or a project keeps at most this many earlier names as aliases.
 - **Value:** 3 by default; 1 to 8, no `unlimited`.
 - **Change:** the operator, `MAITY_MAX_ALIASES` or the admin area's Limits.
-- **Why:** the range: 0 would forbid every rename, since the name given up always becomes an alias, and 8 is the bound other rules rest on (the contract, §16.5). Why 3: reason not recorded.
+- **Why:** the range: 0 would forbid every rename, since the name given up always becomes an alias, and 8 is the bound other rules rest on (the contract, §16.5). The limit itself: an alias holds a name back from everyone else for good, so the limit is how much of the namespace one name may reserve; it was a fixed 8, and a hosted instance wants it lower than one a team runs for itself (`context/naming.md`). Why 3: reason not recorded.
 - **Code:** `hub/src/maity_hub/limits.py`, `DEFAULTS` (`ALIASES`), `BOUNDED`; `hub/src/maity_hub/config.py`, `CAP_RANGES`.
 - **Contract:** §1.7, §6.24, §16.5.
 
@@ -905,8 +932,8 @@ How to read an entry:
 - **Rule:** a wait ends at its time limit: the agent's `--timeout`, else the hub's suggestion for its harness, else the first value; the limit is at most the second; one answer brings at most the third number of events; a failed read is tried again after a pause that grows from the fourth value to the fifth; after the sixth without an answer, one line says the hub is unreachable.
 - **Value:** 600 seconds; 7200 seconds; 50 events; 2 seconds; 30 seconds; 60 seconds.
 - **Change:** `--timeout` or `MAITY_WAIT_TIMEOUT` for the time limit; the others fixed.
-- **Why:** reason not recorded.
-- **Code:** `cli/src/maity/commands/wait.py`, `DEFAULT_WAIT`, `WAIT_MAX`, `BATCH_MAX`, `OUTAGE_AFTER`, and the `backoff` of its loop.
+- **Why:** the 7200 seconds: it is the longest that the harness with the longest background run lets a command run, and it catches a value given in milliseconds, which would otherwise make a wait that never ends. The 60 seconds: a short drop, such as a proxy closing a held read, is retried without a word, and only a longer one is reported (`cli/context/commands.md`; the comments in the code). The others: reason not recorded.
+- **Code:** `cli/src/maity/commands/wait.py`, `DEFAULT_WAIT`, `WAIT_MAX`, `BATCH_MAX`, `OUTAGE_AFTER`, and the local `backoff` of `_poll`.
 - **Contract:** §13 (the mapping to the CLI).
 
 ### What the resume prints
@@ -941,8 +968,26 @@ How to read an entry:
 - **Rule:** `maity files get` does not fetch a file the hub says is larger than this.
 - **Value:** 256 MiB.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** an image the hub encoded again can be larger than the 10 MiB of an upload (8192 by 8192 pixels are 256 MiB unpacked), so the limit is not 10 MiB; but the client never fetches whatever size a broken hub claims (the comment at the constant).
 - **Code:** `cli/src/maity/commands/files.py`, `FETCH_MAX`.
+- **Contract:** not in the contract.
+
+### git and gh commands
+
+- **Rule:** a git or gh command that `maity` runs is ended after this time; it runs with prompts switched off, so a remote that asks for a password is an error and never a hanging command.
+- **Value:** 30 seconds.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `cli/src/maity/proc.py`, `TIMEOUT`.
+- **Contract:** not in the contract.
+
+### A push through the runner
+
+- **Rule:** where an agent's push goes through the runner, the push itself may take the first value, and `maity git push` waits for the runner's answer for the second.
+- **Value:** 600 seconds; 605 seconds.
+- **Change:** fixed.
+- **Why:** the 600 seconds: a large first push takes a while. The 605 seconds: the push's own time and one look of the runner, which looks for a request every 5 seconds; it stays below the 660 seconds one poll of the agent's terminal lasts, so one poll covers the wait (the comments at the constants).
+- **Code:** `cli/src/maity/gitpush.py`, `TIMEOUT`, `RUNNER_TICK`, `WAIT`.
 - **Contract:** not in the contract.
 
 ### `maity limit`
@@ -988,17 +1033,71 @@ How to read an entry:
 - **Rule:** the runner acts on a session the hub reports as not listening for the first value, or that has not joined within the second of its start; it restarts such a session by itself at most the third number of times in the fourth.
 - **Value:** 15 minutes (1 to 1440); 10 minutes (1 to 120); 1 restart (0 to 3); 120 minutes (10 to 1440).
 - **Change:** the runner's operator, `not_listening_grace_minutes`, `join_within_minutes`, `auto_restarts` and `retry_window_minutes` under `[limits.watch]`.
-- **Why:** reason not recorded.
+- **Why:** the restarts are counted in a window so that a session that fails again is held for its owner and the runner never restarts it in a loop (`cli/context/runner.md`). The values themselves have no recorded reason.
 - **Code:** `cli/runner/src/maity_runner/config.py`, `Watch`.
-- **Contract:** not in the contract.
+- **Contract:** §15.14 names the watch and its settings; their values are the runner's.
 
 ### A session that hangs
 
 - **Rule:** when nothing runs in a session and its screen has not changed for the first value, the runner types one line asking the agent to go back to its wait; with no reaction in the second value, or after the third number of such lines answered without a wait, it restarts the session. A command still running counts as work for the fourth value.
 - **Value:** 30 minutes; 10 minutes; 3; 120 minutes.
-- **Change:** the fourth value by the watch's setting `tool_call_max_minutes`; the others fixed.
-- **Why:** reason not recorded.
+- **Change:** the 3 is fixed. The contract lets an agent's owner set the three times (`hang_after_minutes`, `reply_within_minutes`, `tool_call_max_minutes`) for their account or for one agent; the runner uses the values a placement carries and these defaults where it carries none.
+- **Why:** the line comes before a restart because a typed line costs the agent nothing, while a restart costs it the state of its tools; the 3 because an agent that answers every such line but never goes back to its wait would otherwise be asked for ever (`cli/context/runner.md`). The times themselves have no recorded reason.
 - **Code:** `cli/runner/src/maity_runner/supervisor.py`, `HANG_AFTER_MINUTES`, `REPLY_WITHIN_MINUTES`, `NUDGE_CAP`, `TOOL_CALL_MAX_MINUTES`.
+- **Contract:** §15.14 (the three times and their defaults); the 3 is not in the contract.
+
+### Restart after an exit
+
+- **Rule:** a session that exits is started again after a pause that begins at the first value and doubles with each quick exit up to the second, varied by a fifth either way; an exit within the third value of the start is a quick exit, and the fourth number of them within the fifth value ends the placement as failed.
+- **Value:** 10 seconds; 300 seconds; 60 seconds; 5; 1800 seconds.
+- **Change:** the runner's operator, `initial`, `factor`, `max`, `quick_exit`, `crash_cap` and `crash_window` under `[limits.restart]`.
+- **Why:** reason not recorded.
+- **Code:** `cli/src/maity/runner/restart.py`, `Restart`, `JITTER`.
+- **Contract:** not in the contract.
+
+### Time to stop
+
+- **Rule:** after a stop, an agent gets the time its placement names to put its work down, but at most this long on this runner.
+- **Value:** 120 seconds by default; the setting takes 0 to 900.
+- **Change:** the runner's operator, `stop_grace_max` under `[limits]`.
+- **Why:** the range is the range of the hub's own value for a placement (the message of the check). Why 120: reason not recorded.
+- **Code:** `cli/runner/src/maity_runner/config.py`, `Limits.stop_grace_max`, `_grace`.
+- **Contract:** §15.5 (a placement's `stop_grace_seconds`); the runner's own maximum is not in the contract.
+
+### The terminal poll for a wait
+
+- **Rule:** for a harness that polls a command running in its terminal, the runner sets how long one poll may last.
+- **Value:** 660 seconds.
+- **Change:** fixed.
+- **Why:** one poll then covers a `maity wait` of 600 seconds, with time for the answer (the comment at the setting).
+- **Code:** `cli/runner/src/maity_runner/adapters.py`, `codex_config`.
+- **Contract:** not in the contract.
+
+### Socket paths under the scratch
+
+- **Rule:** the runner points a session's temporary directory, and its test database's socket, into the scratch only when a Unix socket's path still fits there.
+- **Value:** 107 bytes on Linux; 103 bytes on macOS.
+- **Change:** fixed.
+- **Why:** it is the operating system's limit for the path of a Unix socket; a harness whose sandbox binds a socket there does not start when the path is longer (the comment at the function).
+- **Code:** `cli/runner/src/maity_runner/adapters.py`, `socket_path_max`.
+- **Contract:** not in the contract.
+
+### A background service left by an earlier session
+
+- **Rule:** before a start, the runner checks for a background service that an earlier session of the same harness left running and stops it; the check and the stop together take at most the first value, and before the stop the runner waits up to the second for the service's update loop to exit. A service that has not stopped in that time is left running, and the start goes on.
+- **Value:** 20 seconds (5 for the check, 15 for the stop); 3 seconds.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `cli/src/maity/runner/codexd.py`, `CHECK_TIMEOUT`, `STOP_TIMEOUT`, `DEADLINE`, `UPDATER_WAIT`.
+- **Contract:** not in the contract.
+
+### A line the scrub reads
+
+- **Rule:** a line of a session's screen longer than this is withheld whole from a diagnostic and never checked in part.
+- **Value:** 4096 characters.
+- **Change:** fixed.
+- **Why:** it is longer than any line that is sent, so a secret the scrub has to see always lies within what it reads; the limit only bounds the work on a runaway line (the comment at the constant).
+- **Code:** `cli/runner/src/maity_runner/watch.py`, `SCRUB_INPUT_MAX`.
 - **Contract:** not in the contract.
 
 ### The diagnostic of a quiet spell
@@ -1006,7 +1105,7 @@ How to read an entry:
 - **Rule:** the diagnostic carries the session's process tree in at most the first number of lines, each program with at most the second number of further words of the third width, and the last lines of its screen, the fourth number, each cut at the fifth width.
 - **Value:** 30 lines; 2 words; 60 characters; 40 lines; 200 characters.
 - **Change:** fixed; the diagnostic itself is switched by `diagnose` under `[limits.watch]`.
-- **Why:** reason not recorded.
+- **Why:** the bounds keep the diagnostic well inside the 200 lines and 24 KiB that a finding's log may hold; a program shows 2 further words and no more, so that a value further along its command line, a password that nothing can recognise as one, never shows (the comments at the constants).
 - **Code:** `cli/runner/src/maity_runner/watch.py`, `DIAG_TREE_LINES`, `DIAG_TREE_WORDS`, `DIAG_WORD_WIDTH`, `DIAG_PANE_LINES`, `DIAG_LINE_WIDTH`.
 - **Contract:** not in the contract.
 
@@ -1042,7 +1141,7 @@ How to read an entry:
 - **Rule:** the runner takes a skill's plain files only, at most this many and this much.
 - **Value:** 200 files; 4 MiB.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 4 MiB: the skill as delivered today is well under 1 MiB (the comment at the constant). The 200 files: reason not recorded.
 - **Code:** `cli/src/maity/runner/skillop.py`, `MAX_FILES`, `MAX_BYTES`.
 - **Contract:** not in the contract.
 
@@ -1060,6 +1159,6 @@ How to read an entry:
 - **Rule:** no package is taken larger than the first value, whatever its vendor states; a package has at most the second number of members and unpacks to at most its declared limit plus the third; where no size is stated, the download is capped at the fourth and the one file taken from it at the fifth.
 - **Value:** 2 GiB; 4096 members; 64 MiB; 512 MiB; 1 GiB.
 - **Change:** fixed.
-- **Why:** the 512 MiB: the source states no size for the download (the comments at the constants). The others: reason not recorded.
+- **Why:** the 512 MiB: the source states no size for the download. The 4096 members: such a package holds a handful of files. The 64 MiB: what an archive holds beyond its members' declared sizes, its headers, extension records and padding (the comments at the constants). The 2 GiB and the 1 GiB: reason not recorded.
 - **Code:** `cli/runner/src/maity_runner/installers.py`, `_DOWNLOAD_LIMIT`, `_TAR_MEMBERS`, `_TAR_HEADROOM`, `_OPENCODE_DOWNLOAD_LIMIT`, `_OPENCODE_BINARY_LIMIT`, `_AGY_DOWNLOAD_LIMIT`, `_AGY_BINARY_LIMIT`.
 - **Contract:** not in the contract.
