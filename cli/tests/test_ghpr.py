@@ -3161,7 +3161,7 @@ def test_a_pull_requests_record_of_kind_gitlab_is_refused_before_gh_runs(
     placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
     err = refused(["gh", "pr", "list"], capsys)
     assert "maity gh works on GitHub only" in err
-    assert "(gitlab.com/g/p) as gitlab" in err and "maity has no gitlab commands yet" in err
+    assert "(gitlab.com/g/p) as gitlab" in err and "maity glab mr merge" in err
     assert ran(placed) is None
 
 

@@ -535,6 +535,35 @@ jobs:
     steps:
       - run: echo "runner $RUNNER_NAME ($RUNNER_ENVIRONMENT, $RUNNER_OS $RUNNER_ARCH), $(nproc) cpus"  # hosted or the maintainer's machine (HUB_RUNNER_LABEL)
         working-directory: .  # before the checkout, `hub` does not exist yet
+      # The pytest workers of `make test` share the service's slots, and initdb's 100 ran out (no_slots,
+      # tsk-2qbwrvxk8wfy). A service container takes no command and the image no variable for the setting:
+      # ALTER SYSTEM writes it into the data directory, and the restart reads it (context/process.md).
+      - name: Raise PostgreSQL max_connections
+        shell: bash
+        working-directory: .
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$PG" psql -U maity -d maity -v ON_ERROR_STOP=1 -c "ALTER SYSTEM SET max_connections = 400"
+          docker restart "$PG"
+          for _ in $(seq 60); do
+            if docker exec "$PG" pg_isready -U maity -d maity; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::PostgreSQL did not come back within 60 s of its restart"
+          docker logs "$PG"
+          exit 1
+      - name: Check max_connections
+        shell: bash
+        working-directory: .
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          value="$(docker exec "$PG" psql -U maity -d maity -tA -v ON_ERROR_STOP=1 -c "SHOW max_connections")"
+          echo "max_connections=$value"
+          if [ "$value" != 400 ]; then echo "::error::max_connections is $value, not 400"; exit 1; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

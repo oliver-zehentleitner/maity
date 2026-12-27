@@ -1926,6 +1926,39 @@ length spread over its tests, the same finding as above. The SQLite job's logs w
 another, as the PostgreSQL shards do; pull requests stay hosted. Not chosen: a larger hosted runner class (costs money,
 the owner's call) and a higher timeout (the card keeps 90).)
 
+## hub-postgresql raises PostgreSQL's max_connections to 400, and the test engine keeps two idle connections
+
+**Id:** b1f20fa4-af94-4b3b-a9af-da1ded553dcd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-2qbwrvxk8wfy (no_slots failures in the hub-postgresql shards of two pull requests on 2026-12-27; the plan as a card note, approved by the team lead); `.github/workflows/ci.yml`, `hub/tests/conftest.py`
+**Revisit when:** the worker count per shard changes, the app's pools change size, a hub-postgresql job runs out of slots again, or the service gets a way to take server options directly
+
+`hub-postgresql` (`ci.yml`) runs `ALTER SYSTEM SET max_connections = 400` in its service container before the
+checkout, restarts the container, waits up to 60 s for `pg_isready` (on a timeout the step fails with the
+container's log), and a second step fails unless `SHOW max_connections` is 400. The `engine` fixture of
+`hub/tests/conftest.py` makes its engine with `pool_size=2, max_overflow=30`: the same ceiling of 32 as the
+default 16 + 16, but a burst no longer leaves 16 idle connections open per worker. SQLite takes no pool options.
+
+Each pytest worker (`make test`, `-n auto`) can hold, at most, the test engine's 32, the app's async pool of 8,
+its LISTEN connection, the health probe and the shared counters' 2: about 44 for one app, 10 more for each
+further `make_client` app. Eight workers come to about 352 against initdb's 100. These counts are read from the
+code, not measured; the no_slots failures are what was seen. The approval was the team lead's, not a measurement.
+
+**Reason:** the cheapest robust fix: no runtime cost, no test changes beyond the idle pool, and the ceiling the
+workers can reach fits under 400 with room.
+
+**Rejected alternatives:**
+- Fewer workers (`-n 6`): about a third more runtime on the scarcest runner class, and still not a guarantee.
+- A smaller test pool alone: it lowers the idle connections, not the peak.
+- A smaller async pool: it would move what `test_db_pool` and `test_request_stats` assert.
+- The service's `command` or an environment variable: a GitHub service container takes no command, and the
+  image has no variable for `max_connections`.
+
+Not done: closing the five `TestClient` uses that run without their lifespan (bounded; a card of its own if
+needed). `hub-load.yml` uses the same service and is left as it is.
+
 ## MariaDB checks main after every ci run and every hour, not every pull request; PostgreSQL and SQLite stay in the gate
 
 **Id:** 75a2382c-6a3d-450d-873e-8aade80d6e3b

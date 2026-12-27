@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, ghpr, gitpush, proc
+from maity import __version__, clonecheck, forgetoken, ghpr, gitpush, proc
 from maity.runner import plaincall, pushserve, skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
@@ -172,8 +172,10 @@ PULL_REQUEST_PROMPT = (
     "run here."
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
-# commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
-# requests go through the lead. The push is the session's own `git push`, which stays allowed
+# command for a member who is not the lead (cli/context/runner.md), so this part names none and
+# says what refuses; merge requests go through the lead, whose own command is named beside it
+# where the runner wrote a token source (GITLAB_MERGE_PROMPT). The push is the session's own
+# `git push`, which stays allowed
 # on GitLab (pushes_through_maity): the prompt names it itself, because GIT_PROMPT stands
 # beside it only under Claude Code's sandbox (_sandbox_prompt), and promises no login, since
 # the runner sets none up for a GitLab host.
@@ -191,6 +193,16 @@ GITLAB_KEY_PROMPT = (
     " This clone's repository is on GitLab: `maity gh` works on GitHub only and refuses here, "
     "and neither `gh` nor `glab` runs here. Merge requests on this project go through your "
     "lead: tell your lead which branch you pushed."
+)
+# After either of the two, only where the runner wrote the placement a `forge_token` record
+# (forge_token_record: the lead record and a token file in the grant): the one GitLab command
+# maity has, the lead's merge. Whether the member is the lead is the hub's to say at each call,
+# so the sentence is conditional; a placement without the record is never told of a command
+# that would refuse there.
+GITLAB_MERGE_PROMPT = (
+    " If you are this project's lead, merge a merge request with `maity glab mr merge <iid> "
+    "--match-head-commit <sha> --subject <text> --body-file <file>`: a squash merge of exactly "
+    "that head, and the only `maity glab` command."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -782,6 +794,11 @@ def launch(ctx: Context) -> Launch:
     ctx.as_user.write(records / ghpr.PULL_REQUESTS, pull_requests_record(ctx))
     # Whether `maity gh`'s lead commands are granted here; the role is checked per call.
     ctx.as_user.write(records / ghpr.LEAD, lead_record(ctx))
+    # Where `maity glab mr merge` reads its token from, or nothing (an empty record also clears
+    # one a former grant left). Never into a Codex placement's clone: maity reads this record
+    # from the runner's own directory only (forgetoken.source), and Codex gets no lead record.
+    if ctx.harness.id != "codex":
+        ctx.as_user.write(records / forgetoken.RECORD, forge_token_record(ctx))
     # Where `maity git push` pushes and the gh whose login it uses, or nothing. Codex's own
     # copy in the clone is always empty: its maity never pushes itself (push_requests_records).
     in_clone = ctx.harness.id == "codex"
@@ -1327,6 +1344,44 @@ def lead_record(ctx: Context) -> str:
     return "lead\n" if ctx.grant.lead and pull_requests_record(ctx) else ""
 
 
+def forge_token_record(ctx: Context) -> str:
+    """The content of the runner's record `forgetoken.RECORD`: the form and `file <path>` for
+    the grant's `forge_token_file`, exactly as maity's own writer gives it
+    (`forgetoken.record_text`, which reads the text back with the reader `maity glab mr merge`
+    uses), else empty, which also clears one a former grant left. Written only where the lead
+    record is (`lead_record`: `lead` and `pull_requests` in the grant, never for Codex) and
+    only for a repository `[forges]` makes GitLab's (`Context.forge`): on every harness and
+    target that gets the lead record, with or without a sandbox. The record names the source
+    and never holds the token; the runner does not open the file here."""
+    path = ctx.grant.forge_token_file
+    if path is None or ctx.forge != ghpr.GITLAB or not lead_record(ctx):
+        return ""
+    return forgetoken.record_text(forgetoken.Source(forgetoken.FILE, path))
+
+
+# What the runner logs at a placement's start about the token source (supervisor `_start`):
+# the source's kind and who can read it, never the path, what the file holds or the token.
+SOURCE_SANDBOXED = "file, kept out of the session's sandbox"
+SOURCE_OPEN = "file, readable by every command of the session"
+
+
+def forge_token_state(ctx: Context) -> str | None:
+    """What the start's log line says about the placement's token source, or None when the
+    grant names none: the kind (`file`) and whether the session's own commands can read the
+    file, or why no record is written. The file is among the paths a sandbox is denied
+    (supervisor `_private`); only under a sandbox outside which `maity` runs (Claude Code's)
+    does that keep it from the session's commands while the merge command still reads it."""
+    if ctx.grant.forge_token_file is None:
+        return None
+    if not forge_token_record(ctx):
+        if ctx.harness.id == "codex":
+            return "none (not given to codex, which gets no lead record)"
+        if ctx.forge != ghpr.GITLAB:
+            return "none (the repository is not GitLab's)"
+        return "none (no lead record: the grant needs pull_requests = true and lead = true)"
+    return SOURCE_SANDBOXED if ctx.sandbox and ctx.harness.id == "claude-code" else SOURCE_OPEN
+
+
 def _sandbox_prompt(ctx: Context) -> str:
     """What the start prompt adds. Claude Code's `dontAsk` allowlist is set for every placement
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
@@ -1343,6 +1398,8 @@ def _sandbox_prompt(ctx: Context) -> str:
         pulls = PULL_REQUEST_PROMPT
         if gitlab:
             pulls = GITLAB_KEY_PROMPT if through else GITLAB_PROMPT
+            if forge_token_record(ctx):
+                pulls += GITLAB_MERGE_PROMPT
     is_claude = ctx.harness.id == "claude-code"
     command = CLAUDE_COMMAND_PROMPT if is_claude else ""
     if not writes_denied(ctx):
