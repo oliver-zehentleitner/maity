@@ -1,6 +1,10 @@
 """The GitLab client (gitlabapi, tsk-4tsssng2mzkt): what it sends, to which address, and that
 the token is in nothing it shows or raises. No test reaches a network: the client is given an
 opener, and the real opener's director is replaced by one that answers or fails as told.
+
+Every parametrized case whose value is long or holds quotes, backslashes or brackets has a
+short id of its own: pytest puts a case's id into an environment variable, and Windows takes
+none over 32767 characters.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ import io
 import json
 import os
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -62,6 +67,7 @@ def client(path: str = "group/project", seen: Seen | None = None, within: float 
         ("group/sub/deeper/project", "group%2Fsub%2Fdeeper%2Fproject"),
         ("g.r-o_u.p/p.r-o_j", "g.r-o_u.p%2Fp.r-o_j"),
     ],
+    ids=["two-segments", "four-segments", "dots-dashes-underscores"],
 )
 def test_the_three_calls_go_to_the_one_project_by_its_encoded_path(path: str, encoded: str) -> None:
     seen = Seen()
@@ -125,7 +131,9 @@ def test_the_names_gitlab_takes_and_gives_are_each_one_constant() -> None:
     assert gitlabapi.STATUS_NOT_MERGEABLE == (405, 406, 422)
 
 
-@pytest.mark.parametrize("iid", [0, -1, True, "7", 7.0, None])
+@pytest.mark.parametrize(
+    "iid", [0, -1, True, "7", 7.0, None], ids=["zero", "negative", "bool", "str", "float", "none"]
+)
 def test_an_iid_that_is_none_is_the_callers_mistake(iid: Any) -> None:
     seen = Seen()
     with pytest.raises(ValueError, match="an integer from 1 up"):
@@ -193,6 +201,15 @@ ODD_TOKENS = [
     "made-up\\u0041looks-escaped-0006",
     "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",  # the shape of a commit id
 ]
+ODD_TOKEN_IDS = ["plain", "quoted", "backslashed", "slashed", "looks-escaped", "commit-id-shape"]
+SPELLING_IDS = {
+    "as json.dumps writes it": "dumps",
+    "every character an escape": "all-escaped",
+    "escapes with capital hex digits": "capital-hex",
+    "every second character an escape": "every-second-escaped",
+    "one escape in the middle": "one-escape",
+    "the slash escaped": "slash-escaped",
+}
 ENCODINGS = ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-32"]
 
 
@@ -214,8 +231,10 @@ def held(value: Any, text: str) -> bool:
 
 
 @pytest.mark.parametrize("encoding", ENCODINGS)
-@pytest.mark.parametrize("how", sorted(SPELLINGS))
-@pytest.mark.parametrize("token", ODD_TOKENS)
+@pytest.mark.parametrize(
+    "how", sorted(SPELLINGS), ids=[SPELLING_IDS[how] for how in sorted(SPELLINGS)]
+)
+@pytest.mark.parametrize("token", ODD_TOKENS, ids=ODD_TOKEN_IDS)
 def test_no_string_of_the_decoded_answer_holds_the_token_however_it_is_spelled(
     token: str, how: str, encoding: str
 ) -> None:
@@ -256,6 +275,7 @@ def test_only_the_tokens_exact_text_is_taken_out() -> None:
         ("o", "so"),  # the word itself holds the token
         ("<forge", "<forge token>"),
     ],
+    ids=["spelled-again-around-the-word", "inside-the-word", "start-of-the-word"],
 )
 def test_a_string_that_would_hold_the_token_again_is_the_word_alone(token: str, value: str) -> None:
     """Spelled in escapes, so that the bytes hold no token and the decoded string is what is
@@ -273,6 +293,7 @@ def test_a_string_that_would_hold_the_token_again_is_the_word_alone(token: str, 
         b'["' + TOKEN.encode() + b'"]',
         b'"' + TOKEN.encode() + b'"',
     ],
+    ids=["cut-off", "html", "list", "string"],
 )
 def test_a_body_that_is_no_json_object_gives_nothing_and_its_bytes_are_without_the_token(
     body: bytes,
@@ -327,7 +348,11 @@ def test_an_answer_over_the_limit_is_no_answer() -> None:
         client(seen=Seen(big)).project()
 
 
-@pytest.mark.parametrize("body", [b"", b"not json", b"[1]", b'"text"', b"null", b"[" * 100000])
+@pytest.mark.parametrize(
+    "body",
+    [b"", b"not json", b"[1]", b'"text"', b"null", b"[" * 100000],
+    ids=["empty", "no-json", "list", "string", "null", "100000-open-brackets"],
+)
 def test_a_body_that_is_no_json_object_is_none(body: bytes) -> None:
     assert Reply(200, body).object() is None
 
@@ -355,10 +380,17 @@ class Answer(io.BytesIO):
         self.status = status
 
 
+def bare_context() -> ssl.SSLContext:
+    """A verifying context without a trust root, in place of `trust_context` where a test is
+    not about the trust store: it then looks no store up, whatever system it runs on."""
+    return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+
 @pytest.fixture
 def director(monkeypatch: pytest.MonkeyPatch) -> Director:
     held = Director(Answer(200, b'{"id": 1}'))
     monkeypatch.setattr(urllib.request, "build_opener", lambda *handlers: held)
+    monkeypatch.setattr(gitlabapi, "trust_context", bare_context)
     return held
 
 
@@ -379,19 +411,71 @@ def test_the_opener_adds_the_token_as_its_header_only_when_it_sends(director: Di
 def test_the_opener_is_built_without_following_redirects_and_with_the_systems_trust(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The handlers are the redirect refusal and https with exactly the context `trust_context`
+    gave; what that context is on each system is the trust store's part below."""
     built: list[Any] = []
+    trusted = bare_context()
 
     def build(*handlers: Any) -> Director:
         built.extend(handlers)
-        return Director(0)
+        return Director(Answer(200, b"{}"))
 
     monkeypatch.setattr(urllib.request, "build_opener", build)
-    gitlabapi.urllib_opener()
+    monkeypatch.setattr(gitlabapi, "trust_context", lambda: trusted)
+    gitlabapi.urllib_opener()(call(), 5.0)
     assert built[0] is gitlabapi._NoRedirect
     assert isinstance(built[1], urllib.request.HTTPSHandler) and len(built) == 2
-    context = built[1]._context  # type: ignore[attr-defined]
-    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
-    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert built[1]._context is trusted  # type: ignore[attr-defined]
+
+
+def test_the_real_opener_looks_the_trust_store_up_at_its_first_call_and_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Making the opener looks nothing up, and neither does a call it refuses for its
+    address; the first call that is to be sent does, and the next one uses the same director."""
+    looked: list[int] = []
+    built: list[Director] = []
+
+    def look() -> ssl.SSLContext:
+        looked.append(1)
+        return bare_context()
+
+    def build(*handlers: Any) -> Director:
+        built.append(Director(Answer(200, b"{}")))
+        return built[-1]
+
+    monkeypatch.setattr(gitlabapi, "trust_context", look)
+    monkeypatch.setattr(urllib.request, "build_opener", build)
+    send = gitlabapi.urllib_opener()
+    assert (looked, built) == ([], [])
+    with pytest.raises(Unreached, match="over https only"):
+        send(call(f"http://{HOST}/api/v4/projects/g%2Fp"), 5.0)
+    assert (looked, built) == ([], [])
+    send(call(), 5.0)
+    built[0].outcome = Answer(200, b"{}")
+    send(call(), 5.0)
+    assert looked == [1] and len(built) == 1 and len(built[0].requests) == 2
+
+
+def test_a_client_with_an_opener_of_its_own_looks_no_trust_store_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def never(*_: Any) -> Any:
+        raise AssertionError("the trust store was looked up")
+
+    for target, name in (
+        (gitlabapi, "trust_context"),
+        (gitlabapi, "_windows_roots"),
+        (gitlabapi, "urllib_opener"),
+        (ssl, "get_default_verify_paths"),
+    ):
+        monkeypatch.setattr(target, name, never)
+    seen = Seen()
+    api = client(seen=seen)
+    api.project()
+    api.merge_request(7)
+    api.merge(7, SHA, "m")
+    assert len(seen.calls) == 3
 
 
 @pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
@@ -437,9 +521,14 @@ FAILURES = [
     (http.client.HTTPException(QUOTING), "the exchange broke off"),
     (ValueError(f"Invalid header value b'{TOKEN}'"), "the exchange broke off"),
 ]
+FAILURE_IDS = [
+    "url-error-text", "url-error-refused", "url-error-timeout", "url-error-certificate",
+    "ssl-error", "timeout", "connection-reset", "os-error", "remote-disconnected",
+    "incomplete-read", "http-exception", "value-error",
+]  # fmt: skip
 
 
-@pytest.mark.parametrize(("raised", "said"), FAILURES)
+@pytest.mark.parametrize(("raised", "said"), FAILURES, ids=FAILURE_IDS)
 def test_every_failure_of_the_exchange_is_said_by_its_kind_and_never_quotes_what_was_sent(
     director: Director, raised: BaseException, said: str
 ) -> None:
@@ -488,24 +577,85 @@ def test_a_body_that_does_not_end_in_time_is_no_answer(
 # --- the trust store ----------------------------------------------------------------------------
 
 
-def test_the_trust_context_verifies_the_chain_and_the_name() -> None:
+#
+# The context is built in one of two ways: from OpenSSL's file and directory, or on Windows
+# from the system's certificate stores. `_windows_roots` decides which (None: not Windows), so
+# a test gives it an answer and runs either way on any system. Where a way needs something of
+# the system the test runs on (a file of roots to count or to take sample roots from) and the
+# system has none, the test is skipped and says so.
+
+WAYS = ["openssl-paths", "windows-stores"]
+
+
+def system_file() -> str:
+    """OpenSSL's own file of trust roots on this system; skips where there is none."""
+    paths = ssl.get_default_verify_paths()
+    if not os.path.isfile(paths.openssl_cafile):
+        pytest.skip("this system has no OpenSSL file of trust roots: nothing to count")
+    return paths.openssl_cafile
+
+
+def sample_roots() -> list[bytes]:
+    """A few of this system's own trust roots as DER, as Windows' stores would hand them."""
+    if sys.platform == "win32":
+        roots = gitlabapi._windows_roots() or []
+    else:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.load_verify_locations(cafile=system_file())
+        roots = context.get_ca_certs(binary_form=True)
+    if not roots:
+        pytest.skip("this system's trust store gave no certificate to take as a sample")
+    return roots[:3]
+
+
+def held_by(roots: list[bytes]) -> list[bytes]:
+    """What a context holds once exactly `roots` were loaded into it, in a fixed order."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    for root in roots:
+        context.load_verify_locations(cadata=root)
+    return sorted(context.get_ca_certs(binary_form=True))
+
+
+def take(monkeypatch: pytest.MonkeyPatch, way: str) -> None:
+    """Makes `trust_context` build its context the given way, on whatever system this is."""
+    if way == "windows-stores":
+        roots = sample_roots()
+        monkeypatch.setattr(gitlabapi, "_windows_roots", lambda: roots)
+    else:
+        system_file()
+        monkeypatch.setattr(gitlabapi, "_windows_roots", lambda: None)
+
+
+def test_this_systems_own_trust_context_verifies_the_chain_and_the_name() -> None:
+    """Nothing replaced: the context as it is built on the system the test runs on."""
     context = gitlabapi.trust_context()
     assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
 
 
+@pytest.mark.parametrize("way", WAYS)
+def test_the_trust_context_verifies_the_chain_and_the_name_either_way(
+    monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    take(monkeypatch, way)
+    context = gitlabapi.trust_context()
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+    assert context.minimum_version >= ssl.TLSVersion.TLSv1_2
+    assert context.cert_store_stats()["x509"] > 0
+
+
+@pytest.mark.parametrize("way", WAYS)
 def test_a_trust_root_named_by_the_environment_is_not_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, way: str
 ) -> None:
     """`SSL_CERT_FILE` and `SSL_CERT_DIR` point at a planted (here: empty) store. Python's own
     default context takes its roots from there; the client's takes the system's, the same
     with and without the two variables."""
-    paths = ssl.get_default_verify_paths()
-    if not os.path.isfile(paths.openssl_cafile):
-        pytest.skip("this system keeps its trust store as a directory only: nothing to count")
+    take(monkeypatch, way)
     for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
         monkeypatch.delenv(name, raising=False)
     system = gitlabapi.trust_context().cert_store_stats()
-    assert system["x509_ca"] > 0
+    assert system["x509"] > 0
     planted_file = tmp_path / "planted.pem"
     planted_file.write_text("")
     planted_dir = tmp_path / "planted"
@@ -516,10 +666,113 @@ def test_a_trust_root_named_by_the_environment_is_not_read(
     assert gitlabapi.trust_context().cert_store_stats() == system
 
 
-def test_without_a_trust_store_nothing_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
-    nowhere = ssl.DefaultVerifyPaths("/nonexistent/cert.pem", "/nonexistent/certs", "SSL_CERT_FILE",
-                                     "/nonexistent/cert.pem", "SSL_CERT_DIR",
-                                     "/nonexistent/certs")  # fmt: skip
-    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: nowhere)
+def test_the_windows_way_reads_the_stores_and_nothing_of_openssls_default_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Python's own way there (`load_default_certs`) goes on to OpenSSL's default paths, which
+    the two variables name. The client's context holds what the stores gave and calls neither
+    that nor anything else that reads those paths."""
+    roots = sample_roots()
+    expected = held_by(roots)
+    monkeypatch.setattr(gitlabapi, "_windows_roots", lambda: roots)
+
+    def never(*_: Any, **__: Any) -> Any:
+        raise AssertionError("OpenSSL's default paths were read")
+
+    monkeypatch.setattr(ssl.SSLContext, "load_default_certs", never)
+    monkeypatch.setattr(ssl.SSLContext, "set_default_verify_paths", never)
+    monkeypatch.setattr(ssl, "get_default_verify_paths", never)
+    monkeypatch.setattr(ssl, "create_default_context", never)
+    context = gitlabapi.trust_context()
+    assert sorted(context.get_ca_certs(binary_form=True)) == expected and expected
+
+
+def test_a_store_entry_openssl_does_not_take_is_left_out_and_the_rest_is_trusted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    roots = sample_roots()
+    monkeypatch.setattr(gitlabapi, "_windows_roots", lambda: [b"no certificate", *roots, b""])
+    context = gitlabapi.trust_context()
+    assert sorted(context.get_ca_certs(binary_form=True)) == held_by(roots)
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname is True
+
+
+NOWHERE = ssl.DefaultVerifyPaths("/nonexistent/cert.pem", "/nonexistent/certs", "SSL_CERT_FILE",
+                                 "/nonexistent/cert.pem", "SSL_CERT_DIR",
+                                 "/nonexistent/certs")  # fmt: skip
+# Each: what `_windows_roots` answers, on a system whose OpenSSL paths lead nowhere.
+NO_STORE = {
+    "openssl-paths-lead-nowhere": None,
+    "windows-stores-empty": [],
+    "windows-stores-hold-no-certificate-openssl-takes": [b"no certificate", b""],
+}
+
+
+@pytest.mark.parametrize("roots", list(NO_STORE.values()), ids=list(NO_STORE))
+def test_without_a_trust_store_there_is_no_context(
+    monkeypatch: pytest.MonkeyPatch, roots: list[bytes] | None
+) -> None:
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: NOWHERE)
+    monkeypatch.setattr(gitlabapi, "_windows_roots", lambda: roots)
     with pytest.raises(Unreached, match="no trust store"):
         gitlabapi.trust_context()
+
+
+@pytest.mark.parametrize("roots", list(NO_STORE.values()), ids=list(NO_STORE))
+def test_without_a_trust_store_nothing_is_sent_and_the_token_is_in_no_request(
+    monkeypatch: pytest.MonkeyPatch, roots: list[bytes] | None
+) -> None:
+    """Through the client without an opener of its own, as the command uses it: the refusal
+    comes before a director or a request is made, in fixed words."""
+    made: list[Any] = []
+
+    def make(*args: Any, **kwargs: Any) -> Any:
+        made.append(args)
+        raise AssertionError("a request or a director was made")
+
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: NOWHERE)
+    monkeypatch.setattr(gitlabapi, "_windows_roots", lambda: roots)
+    monkeypatch.setattr(urllib.request, "build_opener", make)
+    monkeypatch.setattr(urllib.request, "Request", make)
+    api = GitLab(HOST, "g/p", Token(TOKEN), time.monotonic() + 60)
+    with pytest.raises(Unreached) as refusal:
+        api.merge(7, SHA, "m")
+    assert str(refusal.value) == gitlabapi.NO_TRUST_STORE and made == []
+    assert not leaked(str(refusal.value), repr(refusal.value))
+
+
+SERVER = ssl.Purpose.SERVER_AUTH.oid
+CLIENT = ssl.Purpose.CLIENT_AUTH.oid
+
+
+def test_of_a_windows_store_only_x509_certificates_trusted_for_a_server_are_taken() -> None:
+    entries: list[tuple[bytes, str, set[str] | bool]] = [
+        (b"every purpose", "x509_asn", True),
+        (b"server by name", "x509_asn", {SERVER}),
+        (b"server among others", "x509_asn", {CLIENT, SERVER}),
+        (b"client only", "x509_asn", {CLIENT}),
+        (b"no purpose", "x509_asn", set()),
+        (b"not trusted", "x509_asn", False),
+        (b"another encoding", "pkcs_7_asn", True),
+    ]
+    assert gitlabapi._for_servers(entries) == [
+        b"every purpose", b"server by name", b"server among others",
+    ]  # fmt: skip
+
+
+def test_the_windows_stores_are_read_on_windows_only_and_one_that_cannot_be_listed_is_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+
+    def stores(name: str) -> list[tuple[bytes, str, set[str] | bool]]:
+        asked.append(name)
+        if name == "CA":
+            raise PermissionError("not listed")
+        return [(b"a root", "x509_asn", True), (b"client only", "x509_asn", {CLIENT})]
+
+    monkeypatch.setattr(ssl, "enum_certificates", stores, raising=False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert gitlabapi._windows_roots() is None and asked == []
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert gitlabapi._windows_roots() == [b"a root"] and asked == ["CA", "ROOT"]

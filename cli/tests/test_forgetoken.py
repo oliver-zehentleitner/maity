@@ -29,6 +29,13 @@ def leaked(*texts: str) -> bool:
     return any(NEEDLE in text for text in texts)
 
 
+def brief(data: bytes) -> str | None:
+    """A short id for a case whose own bytes would make a long one; None leaves pytest's. The
+    id of a case goes into an environment variable, also for a test that is skipped, and
+    Windows takes none over 32767 characters."""
+    return f"{len(data)}-bytes" if len(ascii(data)) > 100 else None
+
+
 # --- the record's grammar -----------------------------------------------------------------------
 
 
@@ -100,7 +107,7 @@ NOT_A_RECORD = [
 ]
 
 
-@pytest.mark.parametrize("data", NOT_A_RECORD)
+@pytest.mark.parametrize("data", NOT_A_RECORD, ids=brief)
 def test_anything_else_is_not_a_record_the_runner_writes(data: bytes) -> None:
     with pytest.raises(Refused) as refusal:
         forgetoken.record_fields(data)
@@ -254,7 +261,7 @@ NOT_ONE_LINE = [
 ]
 
 
-@pytest.mark.parametrize("data", NOT_ONE_LINE)
+@pytest.mark.parametrize("data", NOT_ONE_LINE, ids=brief)
 def test_a_file_that_does_not_hold_exactly_one_token_refuses_without_saying_what_it_holds(
     token_file: Path, data: bytes
 ) -> None:

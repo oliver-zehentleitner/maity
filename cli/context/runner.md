@@ -12074,13 +12074,13 @@ changes the runner and `forgetoken`, not the merge command.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the pull request #2885 of card tsk-4tsssng2mzkt, slice 1, where the plan left these open (inferred: every decision below is the build's own); the review of the pull request, 2026-12-27, which accepted decisions 1 and 5 on condition that they are recorded, found that a token spelled in JSON escapes reached the output, and noted that 406 is not documented for the merge endpoint (confirmed for the findings); the lead's order on the card, 2026-12-27, to redact after decoding or refuse such an answer (confirmed); the design file `docs/design/gitlab-agent-side.md`, Q3 (A); `cli/src/maity/glabmr.py`, `cli/src/maity/gitlabapi.py`, `cli/src/maity/forgetoken.py` (`Token.within`, `Token.blanked`); tests in `cli/tests/test_glabmr.py` and `cli/tests/test_gitlabapi.py`. GitLab's names and statuses are from its documentation and were run against no GitLab
+**Source:** the pull request #2885 of card tsk-4tsssng2mzkt, slice 1, where the plan left these open (inferred: every decision below is the build's own); the review of the pull request, 2026-12-27, which accepted decisions 1 and 5 on condition that they are recorded, found that a token spelled in JSON escapes reached the output, and noted that 406 is not documented for the merge endpoint (confirmed for the findings); the lead's order on the card, 2026-12-27, to redact after decoding or refuse such an answer (confirmed); the design file `docs/design/gitlab-agent-side.md`, Q3 (A); `cli/src/maity/glabmr.py`, `cli/src/maity/gitlabapi.py`, `cli/src/maity/forgetoken.py` (`Token.within`, `Token.blanked`); tests in `cli/tests/test_glabmr.py` and `cli/tests/test_gitlabapi.py`; for decision 9, the pull request's Windows CI jobs on 4888c8c3, 2026-12-27, as the lead reported them on the card (the logs were not read where the fix was written), and the fix's tests, which run the Windows way on Linux with stand-in stores (inferred: the fix was not run on Windows before its push). GitLab's names and statuses are from its documentation and were run against no GitLab
 **See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
 **See:** commands.md#which-head-a-merge-command-merges-is-decided-in-one-module-that-knows-no-forge-no-failed-read-is-ever-read-as-the-rule-is-off — c6f58b3c-5570-44e7-8543-487e6a5beb85 — as of 2026-12-27
 **See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-27
 **See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-27
 **See:** https://github.com/oliver-zehentleitner/maity — 94a63a78-717b-4efa-a298-452c6c3af4d5 — as of 2026-12-27
-**Revisit when:** the test bed runs the command against a real GitLab (every name and status here is unverified); the check after the merge is wanted (it needs the target branch's head read before the call); GitLab's merge endpoint answers 406, or its documentation lists it; a caller shows a number, a header or a status text of GitLab's answer; `textsafe` changes how it writes a character it does not pass; a token source other than a file is read; the command's time limits prove too short or too long on the test bed
+**Revisit when:** the test bed runs the command against a real GitLab (every name and status here is unverified); the check after the merge is wanted (it needs the target branch's head read before the call); GitLab's merge endpoint answers 406, or its documentation lists it; a caller shows a number, a header or a status text of GitLab's answer; `textsafe` changes how it writes a character it does not pass; a token source other than a file is read; the command's time limits prove too short or too long on the test bed; the token file is read on Windows, so that the command runs there (the Windows trust store then decides a real connection for the first time)
 
 `maity glab mr merge` takes the gates of `maity gh pr merge`
 (fada2113-3767-4eb2-a26a-c21e693a4e1a) and the head from the shared
@@ -12145,8 +12145,26 @@ The plan left the points below open; each is the build's own
    answer. The values are not measured. The hub client's deadline code
    is not reused: this client is the standard library with an opener
    the tests replace.
+9. **The trust store is looked up when the first call is about to be
+   sent, and on Windows it is the system's certificate stores.** The
+   real opener builds its TLS context at its first call, once, after
+   the address check and before the request exists; a client that was
+   given an opener never looks a store up. Where the system is not
+   Windows the context takes OpenSSL's file and directory as it was
+   built to find them. Windows has neither, so there the context takes
+   the certificates the system's `CA` and `ROOT` stores hold for
+   checking a server, the stores Python's own default context reads.
+   Either way the chain and the host name are verified, `SSL_CERT_FILE`
+   and `SSL_CERT_DIR` are not read, and a system that gives no trust
+   root refuses in fixed words with nothing sent. The command itself
+   still does not run on Windows, since the token file is read on
+   POSIX only; the Windows way exists so that the module is right
+   there and its tests run there.
 
-**Reason:** for 5, the first build replaced the token's bytes in the
+**Reason:** for 9, the first build looked the store up when the opener
+was made and knew OpenSSL's paths only. On Windows that refused before
+any call, also in tests that replace the connection, which is how the
+pull request's Windows jobs showed it. For 5, the first build replaced the token's bytes in the
 body only. The review found that JSON spells one string in many ways
 (escapes for any character, also mixed with plain ones), so a body
 without those bytes decoded to the token and a refusal printed it,
@@ -12180,6 +12198,17 @@ lead to merge again.
 - The check after the merge (the design's text): see 1.
 - Dropping 406: nothing is gained, and an instance that answers it
   would get the unspecific "GitLab answered HTTP 406".
+- For 9, Python's own default context on Windows
+  (`ssl.create_default_context`, `load_default_certs`): after the
+  stores it reads OpenSSL's default paths, which `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` name.
+- For 9, refusing every call on Windows in the client, as the token
+  read does: the tests of the transport would then be skipped there,
+  and the day the token file is read on Windows the client would have
+  no trust store behind it.
+- For 9, keeping the lookup where the opener is made and replacing it
+  in the tests only: a refused address and a client that never sends
+  would still read the store.
 
 Known limit of 5: a token that is part of maity's own fixed words, or
 of the head or the iid the command prints, cannot be kept out of a

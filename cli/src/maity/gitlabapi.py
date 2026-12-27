@@ -12,8 +12,9 @@ The transport's rules, which hold for every call:
   whole, each `/` as `%2F`.
 - The server's certificate is checked against the system's trust store only (`trust_context`):
   `SSL_CERT_FILE` and `SSL_CERT_DIR` of maity's environment are not read, since a trust root
-  planted there would let another server take the token. The proxy variables are used as they
-  are set: through a proxy the server is still verified.
+  planted there would let another server take the token. The store is looked up when the
+  first call is about to be sent, not before; without one nothing is sent. The proxy
+  variables are used as they are set: through a proxy the server is still verified.
 - No redirect is followed: a redirect is "no answer" (`Unreached`), so the token goes to the
   one host and nowhere else.
 - One time limit per call and one for the client's whole life (`CALL_TIMEOUT`, the `end` it is
@@ -40,11 +41,12 @@ import http.client
 import json
 import os
 import ssl
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from email.message import Message
 from typing import Any
@@ -155,17 +157,64 @@ def _blanked(value: Any, token: Token) -> Any:
 Opener = Callable[[Call, float], Reply]
 
 
+NO_TRUST_STORE = "this system has no trust store to check GitLab's certificate against"
+WINDOWS_STORES = ("CA", "ROOT")  # the system stores Python's own default context reads there
+
+
+def _for_servers(entries: Iterable[tuple[bytes, str, set[str] | bool]]) -> list[bytes]:
+    """Of a Windows store's entries (`ssl.enum_certificates`), the certificates the system
+    trusts for checking a server, each as DER: X.509 only, trusted for every purpose or for
+    server authentication by name."""
+    oid = ssl.Purpose.SERVER_AUTH.oid
+    return [
+        cert
+        for cert, encoding, trust in entries
+        if encoding == "x509_asn"
+        and (trust is True or (not isinstance(trust, bool) and oid in trust))
+    ]
+
+
+def _windows_roots() -> list[bytes] | None:
+    """What Windows' own certificate stores hold for checking a server, as DER; None on every
+    other system. Windows has no OpenSSL file or directory of trust roots: Python reads these
+    stores there (`SSLContext.load_default_certs`), and then OpenSSL's default paths as well,
+    which `SSL_CERT_FILE` and `SSL_CERT_DIR` name. Only the stores are read here."""
+    if sys.platform != "win32":
+        return None
+    found: list[bytes] = []
+    for store in WINDOWS_STORES:
+        try:
+            found.extend(_for_servers(ssl.enum_certificates(store)))
+        except OSError:  # a store this user may not list: the other one may still do
+            continue
+    return found
+
+
 def trust_context() -> ssl.SSLContext:
     """A TLS context that verifies the server and its name against the system's trust store
-    as OpenSSL was built to find it, never the one `SSL_CERT_FILE` or `SSL_CERT_DIR` name:
-    `ssl.create_default_context` would read those two from maity's environment."""
+    and no other: OpenSSL's file and directory as it was built to find them, or on Windows the
+    system's certificate stores. Never what `SSL_CERT_FILE` or `SSL_CERT_DIR` name:
+    `ssl.create_default_context` would read those two from maity's environment. A system
+    without a trust store is an Unreached; there is no context that verifies less."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    roots = _windows_roots()
+    if roots is not None:
+        loaded = 0
+        for der in roots:
+            try:
+                context.load_verify_locations(cadata=der)
+            except (ssl.SSLError, ValueError):  # one entry OpenSSL does not take
+                continue
+            loaded += 1
+        if not loaded:
+            raise Unreached(NO_TRUST_STORE)
+        return context
     paths = ssl.get_default_verify_paths()
     cafile = paths.openssl_cafile if os.path.isfile(paths.openssl_cafile) else None
     capath = paths.openssl_capath if os.path.isdir(paths.openssl_capath) else None
     if cafile is None and capath is None:
-        raise Unreached("this system has no trust store to check GitLab's certificate against")
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verifies the chain and the host name
-    context.minimum_version = ssl.TLSVersion.TLSv1_2
+        raise Unreached(NO_TRUST_STORE)
     try:
         context.load_verify_locations(cafile=cafile, capath=capath)
     except (OSError, ssl.SSLError):
@@ -208,14 +257,23 @@ def _read(stream: Any, end: float) -> bytes:
 def urllib_opener() -> Opener:
     """The opener that speaks to GitLab: https with `trust_context`, no redirect followed, the
     token added as TOKEN_HEADER here and nowhere else. An HTTP error status is a Reply like
-    any other; everything that is no answer is an Unreached, said by its kind only."""
-    director = urllib.request.build_opener(
-        _NoRedirect, urllib.request.HTTPSHandler(context=trust_context())
-    )
+    any other; everything that is no answer is an Unreached, said by its kind only.
+
+    The trust store is looked up when the first call is about to be sent, once, and not when
+    the opener is made: before the request exists and the token is put into it, so a system
+    without a trust store refuses with nothing sent."""
+    directors: list[urllib.request.OpenerDirector] = []
 
     def send(call: Call, timeout: float) -> Reply:
         if not call.url.startswith("https://"):
             raise Unreached("GitLab's API is called over https only")
+        if not directors:
+            directors.append(
+                urllib.request.build_opener(
+                    _NoRedirect, urllib.request.HTTPSHandler(context=trust_context())
+                )
+            )
+        director = directors[0]
         end = time.monotonic() + timeout
         try:
             request = urllib.request.Request(  # noqa: S310 - https only, checked above
