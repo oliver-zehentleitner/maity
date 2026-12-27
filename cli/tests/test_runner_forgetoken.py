@@ -664,7 +664,7 @@ def test_check_keeps_the_groups_read_in_the_remedy_for_a_file_of_another_users(
     token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, reach: str
 ) -> None:
     """No `chmod 600` for a file the agents' user does not own, and the group that must hold
-    that user is named before the command that leaves the read to the group alone."""
+    that user is named before the command that gives the read to the group alone."""
     token_file.chmod(mode)
     monkeypatch.setattr(commands, "_token_look", owned_by(False))
     ((level, text),) = first(checked(configured(token_file, tmp_path)))
@@ -672,10 +672,23 @@ def test_check_keeps_the_groups_read_in_the_remedy_for_a_file_of_another_users(
         "warn",
         f"{WHERE} {token_file}: {reach}; another user owns the file: first make the file's "
         "group one whose only member is the agents' user (without that group the next command "
-        f"takes the read of the agents' user away), then `chmod 640 {token_file}` leaves the "
-        "read to that group and nothing to others",
+        f"takes the read of the agents' user away), then `chmod 640 {token_file}` gives the "
+        "read to that group alone",
     )
     assert "chmod 600" not in text
+
+
+def test_the_remedy_does_not_speak_of_leaving_a_read_the_group_does_not_have(
+    token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At 0604 the group cannot read, so `chmod 640` gives it the read: the sentence is the
+    same for every mode it is printed for and says nothing of a read that is left."""
+    token_file.chmod(0o604)
+    monkeypatch.setattr(commands, "_token_look", owned_by(False))
+    ((level, text),) = first(checked(configured(token_file, tmp_path)))
+    assert level == "warn" and "others can read (mode 0604); another user owns the file" in text
+    assert "leaves" not in text
+    assert text.endswith(f"`chmod 640 {token_file}` gives the read to that group alone")
 
 
 @pytest.mark.parametrize(("mode", "shown"), [(0o640, "0640"), (0o440, "0440"), (0o650, "0650")])
@@ -707,7 +720,7 @@ def test_check_gives_both_remedies_with_their_conditions_when_the_owner_is_not_k
             f"file, `chmod 600 {token_file}` keeps it to that user; if another user owns it, "
             "first make the file's group one whose only member is the agents' user (without "
             "that group the next command takes the read of the agents' user away), then "
-            f"`chmod 640 {token_file}` leaves the read to that group and nothing to others",
+            f"`chmod 640 {token_file}` gives the read to that group alone",
         )
     ]
 

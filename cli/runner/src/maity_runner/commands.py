@@ -434,9 +434,9 @@ def _token_reach(mode: int) -> str:
 
 def _token_remedy(path: str, mode: int, own: bool | None) -> str:
     """What an admin does about a token file group or others can reach: owner-only where the
-    agents' user owns the file; where another user owns it, the read goes to the file's group
-    alone, and since the look knows the owner but not who is in that group, the line names
-    the prerequisite before the command: the file's group is one whose only member is the
+    agents' user owns the file; where another user owns it, the command gives the read to the
+    file's group alone, and since the look knows the owner but not who is in that group, the
+    line names the prerequisite before the command: the file's group is one whose only member is the
     agents' user, and without it the command takes that user's read away (when the group's
     read is all the mode gives, there is no command, only who is in the group). Both ways,
     each with its condition, when the look did not say who owns the file. The path in a
@@ -446,7 +446,7 @@ def _token_remedy(path: str, mode: int, own: bool | None) -> str:
     theirs = (
         "first make the file's group one whose only member is the agents' user (without that "
         "group the next command takes the read of the agents' user away), then "
-        f"`chmod 640 {quoted}` leaves the read to that group and nothing to others"
+        f"`chmod 640 {quoted}` gives the read to that group alone"
     )
     if own is True:
         return f"the agents' user owns the file, so {mine}"

@@ -12320,7 +12320,9 @@ open in the plan and are the build's own (inferred).
    because a token file may be another user's (root's, say) that the
    agents' user reads through the file's group or through others:
    owner-only where the agents' user owns it; where it does not, the
-   read goes to the file's group alone. The check knows the owner but
+   command gives the read to the file's group alone (said as giving,
+   since at a mode like 0604 the group has no read to be left). The
+   check knows the owner but
    not who is in that group, so that remedy states its prerequisite
    before the command (the file's group is one whose only member is
    the agents' user) and says that without it the command takes the
@@ -12358,7 +12360,7 @@ is would drift.
 - Refusing, in the configuration or at a start, a token file that
   group or others can read, or one that is missing: the lead ruled
   warnings; who may read the file is the admin's choice.
-- One remedy for every such file, `chmod 600`, and a test of all nine
+- One remedy for every such file, `chmod 600`, and a test of all six
   group and others bits (0o077), as first built: run on a file another
   user owns, the command takes the agents' user's read away, and the
   sentence spoke of reading and writing while an execute bit alone

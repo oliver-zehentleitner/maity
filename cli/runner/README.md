@@ -402,8 +402,8 @@ another user's file the line names the prerequisite before the command:
 - The agents' user owns the file: `chmod 600 <path>` keeps it to that
   user.
 - Another user owns it (root, say): first make the file's group one whose
-  only member is the agents' user, then `chmod 640 <path>` leaves the read
-  to that group and nothing to others. Without that group the command
+  only member is the agents' user, then `chmod 640 <path>` gives the read
+  to that group alone. Without that group the command
   takes the read of the agents' user away, and the line says so.
   When the group's read is all the mode gives, the line names no command:
   every member of that group reads the token, so keep the group to the

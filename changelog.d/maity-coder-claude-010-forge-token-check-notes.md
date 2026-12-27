@@ -7,8 +7,8 @@
   finding. Its remedy goes by the file's owner: `chmod 600 <path>` where
   the agents' user owns the file; where another user owns it, first a group
   for the file whose only member is the agents' user, then `chmod 640
-  <path>` (the line says that without that group the command takes the read
-  of the agents' user away), or, when the group's read is all the mode
+  <path>` gives the read to that group alone (the line says that without
+  that group the command takes the read of the agents' user away), or, when the group's read is all the mode
   gives, no command and the sentence that every member of that group reads
   the token; both ways, each with its condition, when `check` cannot tell
   who owns the file. The path in a printed command is quoted for a shell.
