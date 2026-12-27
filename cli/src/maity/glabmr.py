@@ -202,7 +202,9 @@ def check_project(answer: dict[str, Any], repository: str, path: str) -> int:
     moved project under its old path too), merge by fast-forward (the one method that leaves
     exactly the squash commit on the target), allow squashing, and have no merge train, which
     would take the moment and the method of the merge. Only the train field may be missing
-    (absent or null, as on the free feature set); every other field refuses when it is."""
+    (absent or null, as on the free feature set); every other field refuses when it is. The
+    train field passes as absent, null or the boolean false and nothing else: a 0, an empty
+    string or any other value refuses."""
     named = answer.get(gitlabapi.PROJECT_PATH)
     if not isinstance(named, str) or not named.isascii() or named.lower() != path.lower():
         raise Refused(
@@ -226,7 +228,9 @@ def check_project(answer: dict[str, Any], repository: str, path: str) -> int:
             f" {_shown(squash)}; maity glab takes {', '.join(gitlabapi.SQUASH_ALLOWED)});"
             " nothing merged"
         )
-    if answer.get(gitlabapi.MERGE_TRAINS) not in (None, False):
+    trains = answer.get(gitlabapi.MERGE_TRAINS)
+    # By identity: `0 == False` in Python, so a comparison would take a JSON 0 or 0.0 for false.
+    if trains is not None and trains is not False:
         raise Refused(
             f"{repository} merges through a merge train (or GitLab could not say): maity glab"
             " merges only by a direct squash of the head named; nothing merged"

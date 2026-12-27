@@ -18,7 +18,14 @@ The transport's rules, which hold for every call:
 - No redirect is followed: a redirect is "no answer" (`Unreached`), so the token goes to the
   one host and nowhere else.
 - One time limit per call and one for the client's whole life (`CALL_TIMEOUT`, the `end` it is
-  given); an answer's body is read up to `ANSWER_MAX` bytes, a longer one is no answer.
+  given); an answer's body is read up to `ANSWER_MAX` bytes, a longer one is no answer. An
+  answer counts only when its body was read to its end by the call's limit: the time is asked
+  after each read of the body as well as before, and each read's socket timeout is what is
+  left of the limit (`_read`). The limit decides what counts as an answer; it is not a bound
+  on how long a call can take. Up to the answer's head each wait on the socket (each address
+  tried, the handshake, each read of the head) has the call's timeout, not their sum, and
+  inside a chunked body `http.client` reads its framing lines in loops of its own. An answer
+  such a wait made late is refused once it returns.
 - The token is a `forgetoken.Token`: it is put into its header only where the request is sent,
   and no `Call` or exception here carries its text. An `Unreached` names the kind of failure
   in fixed words, never the text of the exception it came from.
@@ -237,15 +244,57 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise Unreached(f"GitLab answered with a redirect (HTTP {code}), which is not followed")
 
 
+def _socket(stream: Any) -> Any:
+    """The socket under an answer as urllib hands it over (an `HTTPResponse`, or an
+    `HTTPError` around one): its buffered reader's `SocketIO`, as the hub's client finds it
+    (`hub._socket`). None for any other object (a test's stream) and once the body was read
+    to its end. `http.client` has no public name for it; without it a read is bounded by the
+    timeout the connection was opened with, and the check after the read still holds."""
+    layer = stream
+    for _ in range(4):  # HTTPError → HTTPResponse → BufferedReader → SocketIO
+        if layer is None:
+            return None
+        sock = getattr(layer, "_sock", None)
+        if sock is not None:
+            return sock
+        layer = getattr(layer, "raw", None) or getattr(layer, "fp", None)
+    return None
+
+
 def _read(stream: Any, end: float) -> bytes:
-    """The body of an answer, at most ANSWER_MAX bytes and only until `end`."""
+    """The body of an answer, at most ANSWER_MAX bytes, and only what came by `end`
+    (time.monotonic).
+
+    The time is asked before each read and after it. A read is begun only with time left, and
+    its socket's timeout is set to that time, so the read waits no longer; where the stream
+    has `read1` it is one read of the socket, not a wait for a full chunk. What a read gave
+    after `end`, bytes or the body's end, is no answer: nothing of it is kept. A read that
+    returned exactly at `end` counts.
+
+    Not bounded by `end`: `http.client`'s own reading inside one such read of a chunked body
+    (a chunk's size line, the trailer lines after the last chunk). Each wait on the socket in
+    there is bounded by the timeout set before the read, their number is not, so a server that
+    sends those lines a byte at a time can hold the read past `end`. What such a read returns
+    is then late and refused like any other; the call's length is what is not held."""
     chunks: list[bytes] = []
     size = 0
+    step = getattr(stream, "read1", None) or stream.read
     while size <= ANSWER_MAX:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise Unreached("GitLab did not finish its answer in time")
+        sock = _socket(stream)
+        if sock is not None:
+            sock.settimeout(left)
+        chunk = step(min(65536, ANSWER_MAX + 1 - size))
         if time.monotonic() > end:
             raise Unreached("GitLab did not finish its answer in time")
-        chunk = stream.read(min(65536, ANSWER_MAX + 1 - size))
         if not chunk:
+            # `read1` ends a body cut short before its Content-Length with no bytes, not
+            # with the IncompleteRead `read` raises: the answer broke off all the same.
+            expected = getattr(stream, "length", None)
+            if type(expected) is int and expected > 0:
+                raise http.client.IncompleteRead(b"", expected)
             break
         chunks.append(chunk)
         size += len(chunk)

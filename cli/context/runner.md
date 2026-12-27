@@ -12074,13 +12074,13 @@ changes the runner and `forgetoken`, not the merge command.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the pull request #2885 of card tsk-4tsssng2mzkt, slice 1, where the plan left these open (inferred: every decision below is the build's own); the review of the pull request, 2026-12-27, which accepted decisions 1 and 5 on condition that they are recorded, found that a token spelled in JSON escapes reached the output, and noted that 406 is not documented for the merge endpoint (confirmed for the findings); the lead's order on the card, 2026-12-27, to redact after decoding or refuse such an answer (confirmed); the design file `docs/design/gitlab-agent-side.md`, Q3 (A); `cli/src/maity/glabmr.py`, `cli/src/maity/gitlabapi.py`, `cli/src/maity/forgetoken.py` (`Token.within`, `Token.blanked`); tests in `cli/tests/test_glabmr.py` and `cli/tests/test_gitlabapi.py`; for decision 9, the pull request's Windows CI jobs on 4888c8c3, 2026-12-27, as the lead reported them on the card (the logs were not read where the fix was written), and the fix's tests, which run the Windows way on Linux with stand-in stores (inferred: the fix was not run on Windows before its push). GitLab's names and statuses are from its documentation and were run against no GitLab
+**Source:** the pull request #2885 of card tsk-4tsssng2mzkt, slice 1, where the plan left these open (inferred: every decision below is the build's own); the review of the pull request, 2026-12-27, which accepted decisions 1 and 5 on condition that they are recorded, found that a token spelled in JSON escapes reached the output, and noted that 406 is not documented for the merge endpoint (confirmed for the findings); the lead's order on the card, 2026-12-27, to redact after decoding or refuse such an answer (confirmed); the design file `docs/design/gitlab-agent-side.md`, Q3 (A); `cli/src/maity/glabmr.py`, `cli/src/maity/gitlabapi.py`, `cli/src/maity/forgetoken.py` (`Token.within`, `Token.blanked`); tests in `cli/tests/test_glabmr.py` and `cli/tests/test_gitlabapi.py`; for decision 9, the pull request's Windows CI jobs on 4888c8c3, 2026-12-27, as the lead reported them on the card (the logs were not read where the fix was written), and the fix's tests, which run the Windows way on Linux with stand-in stores (inferred: the fix was not run on Windows before its push); the second review of the pull request, 2026-12-27, which found that the train check took a JSON 0 and 0.0 for false and that a body whose end came after the call's limit counted as an answer (confirmed for the findings; what decision 8 now says stays unbounded is the fix's own reading of `http.client`, inferred). GitLab's names and statuses are from its documentation and were run against no GitLab
 **See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
 **See:** commands.md#which-head-a-merge-command-merges-is-decided-in-one-module-that-knows-no-forge-no-failed-read-is-ever-read-as-the-rule-is-off — c6f58b3c-5570-44e7-8543-487e6a5beb85 — as of 2026-12-27
 **See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-27
 **See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-27
 **See:** https://github.com/oliver-zehentleitner/maity — 94a63a78-717b-4efa-a298-452c6c3af4d5 — as of 2026-12-27
-**Revisit when:** the test bed runs the command against a real GitLab (every name and status here is unverified); the check after the merge is wanted (it needs the target branch's head read before the call); GitLab's merge endpoint answers 406, or its documentation lists it; a caller shows a number, a header or a status text of GitLab's answer; `textsafe` changes how it writes a character it does not pass; a token source other than a file is read; the command's time limits prove too short or too long on the test bed; the token file is read on Windows, so that the command runs there (the Windows trust store then decides a real connection for the first time)
+**Revisit when:** the test bed runs the command against a real GitLab (every name and status here is unverified); the check after the merge is wanted (it needs the target branch's head read before the call); GitLab's merge endpoint answers 406, or its documentation lists it; a caller shows a number, a header or a status text of GitLab's answer; `textsafe` changes how it writes a character it does not pass; a token source other than a file is read; the command's time limits prove too short or too long on the test bed; a call must end by its limit and not only refuse what came after it (the timer of the hub's client is the known way); the token file is read on Windows, so that the command runs there (the Windows trust store then decides a real connection for the first time)
 
 `maity glab mr merge` takes the gates of `maity gh pr merge`
 (fada2113-3767-4eb2-a26a-c21e693a4e1a) and the head from the shared
@@ -12111,7 +12111,12 @@ The plan left the points below open; each is the build's own
    `merge_method` must be `ff` and `squash_option` one that allows a
    squash; a missing field or another type refuses. Only
    `merge_trains_enabled` may be absent or null, since the free
-   feature set leaves it out (the design's test-bed note).
+   feature set leaves it out (the design's test-bed note). It passes
+   as absent, null or the boolean `false` and nothing else. Each check
+   is by the value's type, never by a comparison alone: in Python
+   `0 == False` and `1.0 == 1`, so a comparison takes a number of
+   another JSON type for the value (the second review found the train
+   check doing so for 0 and 0.0; the other checks already held).
 4. **406 counts as "cannot be merged now".** GitLab documents 405 and
    422 for the merge call; 406 is documented for cancelling an
    auto-merge, not here. It is kept in the list: the message says that
@@ -12141,10 +12146,28 @@ The plan left the points below open; each is the build's own
    so the token is in the process only once a merge is to be tried,
    and a bad token file shows only after the hub was asked.
 8. **Time limits.** 20 s per call and 60 s for GitLab's whole part,
-   checked between the chunks of a body, and at most 1 MiB of an
-   answer. The values are not measured. The hub client's deadline code
-   is not reused: this client is the standard library with an opener
-   the tests replace.
+   and at most 1 MiB of an answer. The values are not measured. A
+   call's limit decides what counts as an answer: the time is asked
+   before each read of the body and after it, a read is begun only
+   with time left, and what a read gave after the limit, bytes or the
+   body's end, is no answer and none of it is used (a read that
+   returned exactly at the limit counts). Each read of the body is one
+   read of the socket where the stream has one (`read1`), with the
+   socket's timeout set to what is left of the limit; the socket is
+   found under the answer the way the hub's client finds it, since
+   `http.client` has no public name for it. The limit is not a bound
+   on how long a call can take. Up to the answer's head, each wait on
+   the socket (each address tried, the handshake, each read of the
+   head) has the call's timeout, not their sum. Inside a chunked body
+   `http.client` reads a chunk's size line and the trailer lines in
+   loops of its own, each wait with the timeout set before that read
+   and their number unbounded, so a server that sends those lines a
+   byte at a time can hold a call past its limit. An answer that such
+   a wait made late is refused when it returns. The hub client's
+   deadline (one timer per call that shuts the connection, on sockets
+   of its own classes) would bound the length too; it is not reused:
+   this client is the standard library with an opener the tests
+   replace.
 9. **The trust store is looked up when the first call is about to be
    sent, and on Windows it is the system's certificate stores.** The
    real opener builds its TLS context at its first call, once, after

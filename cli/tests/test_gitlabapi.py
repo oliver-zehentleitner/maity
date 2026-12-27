@@ -13,6 +13,7 @@ import http.client
 import io
 import json
 import os
+import socket
 import ssl
 import sys
 import time
@@ -572,6 +573,226 @@ def test_a_body_that_does_not_end_in_time_is_no_answer(
     monkeypatch.setattr(time, "monotonic", lambda: float(next(ticks)))
     with pytest.raises(Unreached, match="did not finish its answer in time"):
         gitlabapi.urllib_opener()(call(), 5.0)
+
+
+class Clock:
+    """A clock a test moves: `time.monotonic` while the test runs."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.now = 0.0
+        monkeypatch.setattr(time, "monotonic", lambda: self.now)
+
+
+class Wire:
+    """In place of the socket under an answer: writes down each timeout it is given."""
+
+    def __init__(self) -> None:
+        self.timeouts: list[float] = []
+
+    def settimeout(self, seconds: float) -> None:
+        self.timeouts.append(seconds)
+
+
+class Paced:
+    """An answer's body that comes in steps, each (seconds the read takes, the bytes it
+    gives); after the last step the body is at its end, at once. One `read1` is one step, and
+    `read`, which would wait for a full chunk, is never called."""
+
+    status = 200
+    length: int | None = None  # as `http.client` counts it: what the body still owes
+
+    def close(self) -> None:
+        return None
+
+    def __init__(self, clock: Clock, *steps: tuple[float, bytes], wire: bool = True) -> None:
+        self.clock = clock
+        self.steps = list(steps)
+        self.reads = 0
+        if wire:
+            self._sock = Wire()
+
+    def read1(self, size: int) -> bytes:
+        self.reads += 1
+        if not self.steps:
+            return b""
+        seconds, data = self.steps.pop(0)
+        self.clock.now += seconds
+        assert len(data) <= size
+        return data
+
+    def read(self, size: int = -1) -> bytes:
+        raise AssertionError("a read that waits for a full chunk")
+
+    def __enter__(self) -> Paced:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+
+LATE = "did not finish its answer in time"
+
+
+def test_a_body_whose_end_comes_after_the_calls_time_is_no_answer(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole body is there in time; the read that says so returns late."""
+    clock = Clock(monkeypatch)
+    director.outcome = Paced(clock, (1, b'{"id": 1}'), (5, b""))
+    with pytest.raises(Unreached, match=LATE) as refusal:
+        gitlabapi.urllib_opener()(call(), 5.0)
+    assert str(refusal.value) == f"GitLab {LATE}"  # fixed words, nothing of the body
+
+
+def test_bytes_that_come_after_the_calls_time_are_no_answer(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    director.outcome = body = Paced(clock, (6, b'{"id": 1}'))
+    with pytest.raises(Unreached, match=LATE) as refusal:
+        gitlabapi.urllib_opener()(call(), 5.0)
+    assert body.reads == 1 and str(refusal.value) == f"GitLab {LATE}"  # not read on
+
+
+def test_a_body_that_ends_exactly_at_the_calls_time_is_an_answer(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    director.outcome = Paced(clock, (2, b'{"id": 1}'), (3, b""))
+    assert gitlabapi.urllib_opener()(call(), 5.0) == Reply(200, b'{"id": 1}')
+
+
+def test_no_read_is_begun_with_no_time_left(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bytes came exactly at the call's time; whether the body ends there is not asked
+    with a read that would have no time."""
+    clock = Clock(monkeypatch)
+    director.outcome = body = Paced(clock, (5, b'{"id": 1}'))
+    with pytest.raises(Unreached, match=LATE):
+        gitlabapi.urllib_opener()(call(), 5.0)
+    assert body.reads == 1 and body._sock.timeouts == [5.0]
+
+
+def test_each_read_of_the_body_waits_only_for_what_is_left_of_the_calls_time(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    director.outcome = body = Paced(clock, (1, b"{"), (1.5, b"}"))
+    assert gitlabapi.urllib_opener()(call(), 5.0) == Reply(200, b"{}")
+    assert body._sock.timeouts == [5.0, 4.0, 2.5]
+
+
+def test_a_body_that_trickles_past_the_calls_time_is_no_answer(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each read returns well inside a timeout of the call's whole time, and the body never
+    ends: the reads stop with the call's time, and each was given only what was left of it."""
+    clock = Clock(monkeypatch)
+    director.outcome = body = Paced(clock, *[(3, b"x")] * 50)
+    with pytest.raises(Unreached, match=LATE):
+        gitlabapi.urllib_opener()(call(), 5.0)
+    assert body.reads == 2 and body._sock.timeouts == [5.0, 2.0]
+
+
+def test_an_error_status_whose_body_ends_late_is_no_answer(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    body = Paced(clock, (1, b'{"message": "no"}'), (5, b""))
+    director.outcome = urllib.error.HTTPError(
+        f"https://{HOST}/x", 409, "Conflict", Message(), body  # type: ignore[arg-type]
+    )
+    with pytest.raises(Unreached, match=LATE):
+        gitlabapi.urllib_opener()(call(), 5.0)
+    assert body._sock.timeouts == [5.0, 4.0]
+
+
+def test_a_stream_without_a_socket_is_read_with_the_time_asked_around_each_read(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    director.outcome = Paced(clock, (1, b"{}"), (5, b""), wire=False)
+    with pytest.raises(Unreached, match=LATE):
+        gitlabapi.urllib_opener()(call(), 5.0)
+
+
+def test_a_body_that_ends_before_its_announced_length_broke_off(
+    director: Director, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One read of the socket ends a body cut short with no bytes and no error: the length
+    the answer still expects says that it was cut."""
+    clock = Clock(monkeypatch)
+    director.outcome = body = Paced(clock, (1, b'{"id":'))
+    body.length = 3
+    with pytest.raises(Unreached, match="the exchange broke off"):
+        gitlabapi.urllib_opener()(call(), 5.0)
+
+
+def served(head: bytes) -> tuple[http.client.HTTPResponse, socket.socket, socket.socket]:
+    """A real `http.client` answer over a socket pair, its head read: the answer, its socket
+    and the far end, which a test writes the rest to or leaves silent."""
+    near, far = socket.socketpair()
+    far.sendall(head)
+    response = http.client.HTTPResponse(near)
+    response.begin()
+    return response, near, far
+
+
+def test_the_socket_under_a_real_answer_is_found_and_given_what_is_left() -> None:
+    response, near, far = served(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n" + b'{"id": 1}')
+    try:
+        assert gitlabapi._socket(response) is near
+        assert gitlabapi._read(response, time.monotonic() + 5) == b'{"id": 1}'
+        timeout = near.gettimeout()
+        assert timeout is not None and 0 < timeout <= 5
+        wrapped = urllib.error.HTTPError("https://x", 409, "Conflict", Message(), response)
+        assert gitlabapi._socket(wrapped) is None  # read to its end: nothing left to bound
+    finally:
+        response.close()
+        near.close()
+        far.close()
+    assert gitlabapi._socket(io.BytesIO(b"{}")) is None
+
+
+def test_the_socket_is_found_under_an_error_status_too() -> None:
+    response, near, far = served(b"HTTP/1.1 409 Conflict\r\nContent-Length: 2\r\n\r\n{}")
+    try:
+        wrapped = urllib.error.HTTPError("https://x", 409, "Conflict", Message(), response)
+        assert gitlabapi._socket(wrapped) is near
+        assert gitlabapi._read(wrapped, time.monotonic() + 5) == b"{}"
+    finally:
+        response.close()
+        near.close()
+        far.close()
+
+
+def test_a_real_read_that_gets_nothing_ends_with_the_calls_time() -> None:
+    """A server that sent the head and half the body and then nothing: the read ends when the
+    call's time does (the real clock, a third of a second), though the socket itself has no
+    timeout."""
+    response, near, far = served(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n" + b'{"id"')
+    try:
+        assert near.gettimeout() is None
+        began = time.monotonic()
+        with pytest.raises(TimeoutError):
+            gitlabapi._read(response, began + 0.3)
+        assert time.monotonic() - began < 5
+    finally:
+        response.close()
+        near.close()
+        far.close()
+
+
+def test_a_real_body_cut_short_broke_off() -> None:
+    response, near, far = served(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n" + b'{"id"')
+    far.close()
+    try:
+        with pytest.raises(http.client.IncompleteRead):
+            gitlabapi._read(response, time.monotonic() + 5)
+    finally:
+        response.close()
+        near.close()
 
 
 # --- the trust store ----------------------------------------------------------------------------
