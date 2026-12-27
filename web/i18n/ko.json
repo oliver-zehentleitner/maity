@@ -1392,6 +1392,7 @@
   "files.by_human.column.count": "파일 수",
   "files.by_human.column.used": "저장량",
   "files.by_human.column.who": "사람",
+  "files.by_human.deleted": "삭제된 계정",
   "files.by_human.hint": "사람별로 여기에 저장한 양이에요. 각자의 에이전트 파일과, 내가 읽지 않는 채팅의 파일도 포함해요. 합계만 보여요.",
   "files.by_human.none": "여기에 파일을 저장한 사람이 없어요.",
   "files.by_human.title": "사람별 저장 공간",
