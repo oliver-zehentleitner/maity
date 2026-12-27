@@ -157,6 +157,154 @@ def test_an_answer_that_repeats_the_token_is_handed_on_without_it(status: int) -
     }  # fmt: skip
 
 
+# JSON spells one string in many ways, and a body can come in three encodings. Each way below
+# gives the JSON string literal for `text`; `json.loads` reads every one of them as `text`.
+def _escape(ch: str, upper: bool = False) -> str:
+    code = f"{ord(ch):04X}" if upper else f"{ord(ch):04x}"
+    return "\\u" + code
+
+
+def _plain(ch: str) -> str:
+    return json.dumps(ch)[1:-1]
+
+
+SPELLINGS = {
+    "as json.dumps writes it": lambda text: json.dumps(text),
+    "every character an escape": lambda text: '"' + "".join(map(_escape, text)) + '"',
+    "escapes with capital hex digits": lambda text: (
+        '"' + "".join(_escape(ch, upper=True) for ch in text) + '"'
+    ),
+    "every second character an escape": lambda text: (
+        '"' + "".join(_escape(c) if n % 2 else _plain(c) for n, c in enumerate(text)) + '"'
+    ),
+    "one escape in the middle": lambda text: (
+        '"' + "".join(_escape(c) if n == len(text) // 2 else _plain(c)
+                      for n, c in enumerate(text)) + '"'
+    ),
+    "the slash escaped": lambda text: json.dumps(text).replace("/", "\\/"),
+}  # fmt: skip
+# Tokens the grammar takes (printable ASCII without a space), each made up and in no forge's
+# token shape; the needle is what `spelled_leak` looks for.
+ODD_TOKENS = [
+    TOKEN,
+    'made-up"quoted-value-0003',
+    "made-up\\backslashed-value-0004",
+    "made-up/slashed-value-0005",
+    "made-up\\u0041looks-escaped-0006",
+    "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",  # the shape of a commit id
+]
+ENCODINGS = ["utf-8", "utf-8-sig", "utf-16", "utf-16-le", "utf-32"]
+
+
+def answered(token: str, body: bytes) -> dict[str, Any] | None:
+    """What a client with `token` reads as the object of a 200 answer with `body`."""
+    api = GitLab(HOST, "g/p", Token(token), time.monotonic() + 60, Seen(Reply(200, body)))
+    return api.project().object()
+
+
+def held(value: Any, text: str) -> bool:
+    """Whether any string of the decoded `value`, keys included, holds `text`."""
+    if isinstance(value, str):
+        return text in value
+    if isinstance(value, list):
+        return any(held(item, text) for item in value)
+    if isinstance(value, dict):
+        return any(held(key, text) or held(item, text) for key, item in value.items())
+    return False
+
+
+@pytest.mark.parametrize("encoding", ENCODINGS)
+@pytest.mark.parametrize("how", sorted(SPELLINGS))
+@pytest.mark.parametrize("token", ODD_TOKENS)
+def test_no_string_of_the_decoded_answer_holds_the_token_however_it_is_spelled(
+    token: str, how: str, encoding: str
+) -> None:
+    """The token as a value, inside a longer string, as a key, in a list and nested: after
+    decoding, none of the strings holds it, and each has the fixed word in its place."""
+    lit = SPELLINGS[how](token)
+    inside = lit[:-1] + ' was refused"'
+    text = f'{{"state": {lit}, "message": {inside}, {lit}: [{lit}, {{"deep": [[{lit}]]}}, 7]}}'
+    assert json.loads(text)["state"] == token  # the spelling is one of this token
+    answer = answered(token, text.encode(encoding))
+    assert answer is not None and not held(answer, token)
+    word = "<forge token>"
+    assert answer == {
+        "state": word, "message": f"{word} was refused", word: [word, {"deep": [[word]]}, 7],
+    }  # fmt: skip
+
+
+def test_only_the_tokens_exact_text_is_taken_out() -> None:
+    """Another case, a part of the token, or the token with something between is not the
+    token; a number is left a number."""
+    near = {
+        "upper": TOKEN.upper(), "part": TOKEN[:-1], "spaced": TOKEN[:5] + " " + TOKEN[5:],
+        "number": 1234567, "flag": True, "none": None, "float": 1.5,
+    }  # fmt: skip
+    reply = client(seen=Seen(Reply(200, json.dumps(near).encode()))).project()
+    assert reply.object() == near
+    digits = answered("1234567", b'{"id": 7654321, "text": "123\\u0034567"}')
+    assert digits == {"id": 7654321, "text": "<forge token>"}
+    # A number written with the token's very digits is replaced in the bytes, which leaves no
+    # JSON: no answer at all, rather than one read around the token.
+    assert answered("1234567", b'{"id": 1234567, "text": "1234567"}') is None
+
+
+@pytest.mark.parametrize(
+    ("token", "value"),
+    [
+        (">x", ">>xx"),  # what is left around the word spells the token again
+        ("o", "so"),  # the word itself holds the token
+        ("<forge", "<forge token>"),
+    ],
+)
+def test_a_string_that_would_hold_the_token_again_is_the_word_alone(token: str, value: str) -> None:
+    """Spelled in escapes, so that the bytes hold no token and the decoded string is what is
+    looked at."""
+    body = b'{"state": ' + SPELLINGS["every character an escape"](value).encode() + b"}"
+    assert json.loads(body) == {"state": value}
+    assert answered(token, body) == {"state": "<forge token>"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b'{"state": "' + TOKEN.encode() + b'"',  # cut off
+        b"<html>" + TOKEN.encode() + b"</html>",
+        b'["' + TOKEN.encode() + b'"]',
+        b'"' + TOKEN.encode() + b'"',
+    ],
+)
+def test_a_body_that_is_no_json_object_gives_nothing_and_its_bytes_are_without_the_token(
+    body: bytes,
+) -> None:
+    reply = client(seen=Seen(Reply(500, body))).project()
+    assert reply.object() is None
+    assert TOKEN.encode() not in reply.body and not leaked(repr(reply), str(reply))
+
+
+def test_a_lone_surrogate_beside_the_token_is_decoded_and_the_token_taken_out() -> None:
+    body = b'{"state": "\\ud800' + TOKEN.encode() + b'\\udfff"}'
+    answer = client(seen=Seen(Reply(200, body))).project().object()
+    assert answer == {"state": "\ud800<forge token>\udfff"}
+
+
+def test_an_answer_too_deep_to_walk_is_no_object() -> None:
+    """Deeper than Python decodes or walks: None, never an error that shows the body."""
+    body = b'{"a":' * 50000 + b'"' + TOKEN.encode() + b'"' + b"}" * 50000
+    assert client(seen=Seen(Reply(200, body))).project().object() is None
+
+
+def test_a_reply_shows_no_token_and_one_from_an_opener_is_read_as_it_is() -> None:
+    """The client's Reply carries the token it was sent with, as a Token; an opener's own
+    Reply carries none, and nothing is taken out of it."""
+    body = json.dumps({"state": TOKEN}).encode()
+    assert Reply(200, body).object() == {"state": TOKEN}
+    reply = client(seen=Seen(Reply(200, b"{}"))).project()
+    assert reply.token is not None and reply.token.reveal() == TOKEN
+    assert not leaked(repr(reply), str(reply), f"{reply}", f"{reply.token}")
+    assert reply == Reply(200, b"{}")
+
+
 # --- the limits ---------------------------------------------------------------------------------
 
 

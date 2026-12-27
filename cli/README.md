@@ -1237,10 +1237,14 @@ refused in words as a source it does not read yet. The token is sent only
 to `https://<host>/api/v4` of the recorded project's host, with the
 server checked against the system's trust store (`SSL_CERT_FILE` and
 `SSL_CERT_DIR` are not read) and no redirect followed, and it is in no
-output of the command.
+output of the command: where an answer of GitLab's repeats the token, in
+whatever spelling, the output has `<forge token>` in its place.
 
 On success it prints `merged !<iid> at <sha> as <squash commit>` and
-exits 0. A check that does not hold exits 4 and says `nothing merged`;
+exits 0. When GitLab says the merge request is merged and names no full
+commit id for the squash commit, the line ends after `<sha>`, the exit
+code is still 0, and a line on stderr says that the merge is made and
+that the answer named no commit id maity can show. A check that does not hold exits 4 and says `nothing merged`;
 `maity: not merged: …` is the hub's answer, as for a pull request. A merge
 call that GitLab refused or did not answer exits 1, and says when the
 merge may have taken effect all the same.

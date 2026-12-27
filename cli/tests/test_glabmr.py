@@ -30,6 +30,7 @@ from test_ghpr import (  # noqa: F401 - `placed` is a fixture
     runner_layout,
     walks,
 )
+from test_gitlabapi import ODD_TOKENS, SPELLINGS
 
 from maity import approvedhead, cli, clonecheck, forgetoken, ghpr, gitlabapi, glabmr, state
 from maity import parser as parser_module
@@ -321,15 +322,26 @@ def test_the_token_file_is_read_at_each_call(
     assert len(forge.calls) == 6
 
 
-@pytest.mark.parametrize("commit", ["\x1b[2Jnot a commit", TOKEN, None, 7, SQUASHED[:12]])
+@pytest.mark.parametrize(
+    "commit", ["\x1b[2Jnot a commit", TOKEN, None, 7, SQUASHED[:12], SQUASHED.replace("9", "F")]
+)
 def test_a_squash_commit_id_that_is_none_is_not_printed(
     glab: dict[str, Any], commit: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """What GitLab names as the squash commit is printed only when it is a full commit id;
-    the merge is reported either way."""
+    the merge is reported either way, exit 0, and stderr says in fixed words that the answer
+    named no commit id maity can show."""
     glab["forge"].merge = merged_answer(squash_commit_sha=commit)
-    code, out, _ = run(NAMED, capsys)
-    assert (code, out) == (0, f"merged !{IID} at {SHA}\n")
+    code, out, err = run(NAMED, capsys)
+    assert (code, out, err) == (0, f"merged !{IID} at {SHA}\n", glabmr.NO_COMMIT_ID)
+    assert "the merge is made" in err and err.startswith("maity: ") and err.count("\n") == 1
+
+
+def test_a_merge_answer_without_the_commit_field_says_so_too(
+    glab: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    glab["forge"].merge = without(merged_answer(), "squash_commit_sha")
+    assert run(NAMED, capsys) == (0, f"merged !{IID} at {SHA}\n", glabmr.NO_COMMIT_ID)
 
 
 # --- which head: the seven cases of docs/api.md §13, through the one module ---------------------
@@ -555,14 +567,48 @@ class Echo(Exception):
     """An error whose text quotes the token, as a careless transport's could."""
 
 
-def every_refusal(glab: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+def escaped(value: Any) -> bytes:
+    """`value` as JSON in which every character of every string, keys included, is a unicode
+    escape: the same answer to `json.loads`, in bytes that hold none of its text."""
+    if isinstance(value, str):
+        units = value.encode("utf-16-be", "surrogatepass")
+        pairs = [units[n : n + 2] for n in range(0, len(units), 2)]
+        return b'"' + b"".join(b"\\u" + pair.hex().encode() for pair in pairs) + b'"'
+    if isinstance(value, list):
+        return b"[" + b",".join(escaped(item) for item in value) + b"]"
+    if isinstance(value, dict):
+        fields = [escaped(key) + b":" + escaped(item) for key, item in value.items()]
+        return b"{" + b",".join(fields) + b"}"
+    return json.dumps(value).encode()
+
+
+def test_an_escaped_answer_is_the_same_answer_in_other_bytes() -> None:
+    answer = mr_answer(state=TOKEN, title='a "title" \\ with / more \U0001f916 and ü\n')
+    raw = escaped([answer, {TOKEN: [None, True, 1.5]}])
+    assert json.loads(raw) == [answer, {TOKEN: [None, True, 1.5]}]
+    assert not leaked(raw.decode()) and b"state" not in raw
+
+
+def every_refusal(
+    glab: dict[str, Any], monkeypatch: pytest.MonkeyPatch, spell: Any = None
+) -> list[tuple[str, Any]]:
     """One way into each refusal and failure of the command, as (name, a function that sets
-    it up). Each leaves the token in the file, so a leak would have something to show."""
+    it up). Each leaves the token in the file, so a leak would have something to show. With
+    `spell` (`escaped`), every answer of the forge that is a JSON value is given in the bytes
+    `spell` makes of it."""
     forge: Forge = glab["forge"]
     file: Path = glab["token_file"]
     record: Path = glab["token_record"]
 
+    def spelled(given: Any) -> Any:
+        if spell is None or isinstance(given, Exception):
+            return given
+        status, body = given if isinstance(given, tuple) else (200, given)
+        return (status, body if isinstance(body, bytes) else spell(body))
+
     def setter(target: Any, name: str, value: Any) -> Any:
+        if target is forge:
+            value = spelled(value)
         return lambda: setattr(target, name, value)
 
     def write(path: Path, text: str) -> Any:
@@ -622,16 +668,19 @@ def test_the_token_is_in_no_output_on_any_refusal_or_failure(
 ) -> None:
     """Every way the command ends without a merge, one after another in the same placement,
     with the variable an `env` record names set to the token as well: neither stream of any of
-    them holds the token (`run` looks), and none of them ends as a merge."""
+    them holds the token (`run` looks), and none of them ends as a merge. Each way is walked
+    twice: with the forge's answers as `json.dumps` writes them, and with every string of
+    them, keys included, spelled in unicode escapes."""
     monkeypatch.setenv("GITLAB_TOKEN", TOKEN)
     token_text = glab["token_file"].read_text()
     record_text = glab["token_record"].read_text()
     lead_text = glab["lead_record"].read_bytes()
     pulls_text = glab["pull_requests"].read_text()
     forge: Forge = glab["forge"]
-    ways = every_refusal(glab, monkeypatch)
-    assert len(ways) >= 100
-    for name, set_up in ways:
+    plain = every_refusal(glab, monkeypatch)
+    again = [(f"{name}, escaped", way) for name, way in every_refusal(glab, monkeypatch, escaped)]
+    assert len(plain) >= 100 and len(again) == len(plain)
+    for name, set_up in plain + again:
         answers = (forge.project, forge.mr, forge.merge)
         set_up()
         code, out, err = run(NAMED, capsys)  # asserts that no stream holds the token
@@ -644,6 +693,167 @@ def test_the_token_is_in_no_output_on_any_refusal_or_failure(
         glab["pull_requests"].write_text(pulls_text)
         monkeypatch.setattr(report, "_hub_role", lambda *_: "manager")
         monkeypatch.setattr(report, "_hub_reads", hub_reads(RULE_OFF))
+
+
+# --- the token is in no output, however the answer spells it -------------------------------------
+
+MARK = "@@ the echo goes here @@"
+WORD = "<forge token>"
+HEX_TOKEN = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"  # made up, the shape of a commit id
+HEX_TOKEN_LONG = HEX_TOKEN + "89abcdef0123456789abcdef"  # the shape of a SHA-256 one
+
+
+def shows(token: str, *texts: str) -> bool:
+    """Whether `token` is in any of `texts`. A bool, so a failing assertion shows no text."""
+    return any(token in text for text in texts)
+
+
+def echoing(
+    answer: dict[str, Any], key: str, token: str, how: str, encoding: str = "utf-8"
+) -> bytes:
+    """`answer` as a body whose `key` is `token`, spelled the `how` way (SPELLINGS)."""
+    text = json.dumps({**answer, key: MARK})
+    return text.replace(json.dumps(MARK), SPELLINGS[how](token)).encode(encoding)
+
+
+def with_token(glab: dict[str, Any], token: str) -> None:
+    """`token` as the one the placement's token file holds."""
+    glab["token_file"].write_text(token + "\n")
+    glab["forge"].tokens.add(token)
+
+
+# Every field of an answer that a message of the command shows or decides by, as (the call,
+# its answer, the field, the exit code, what the message says with the word in the value's
+# place).
+ECHOED = [
+    ("project", project_answer(), "path_with_namespace", 4, f"GitLab answers for {WORD}, not"),
+    ("project", project_answer(), "merge_method", 4, f"merges by {WORD}, not by fast-forward"),
+    ("project", project_answer(), "squash_option", 4, f"squash_option is {WORD};"),
+    ("mr", mr_answer(), "state", 4, f"its state is {WORD}"),
+    ("mr", mr_answer(), "detailed_merge_status", 4, f"GitLab's merge status is {WORD}"),
+    ("mr", mr_answer(), "sha", 4, "read it again"),
+    ("merge", merged_answer(), "state", 1, "without saying it is merged"),
+]
+
+
+@pytest.mark.parametrize("how", sorted(SPELLINGS))
+@pytest.mark.parametrize("token", ODD_TOKENS)
+@pytest.mark.parametrize(("which", "answer", "key", "exit_code", "said"), ECHOED)
+def test_a_field_that_spells_the_token_in_any_way_is_shown_without_it(
+    glab: dict[str, Any], which: str, answer: dict[str, Any], key: str, exit_code: int,
+    said: str, token: str, how: str, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    with_token(glab, token)
+    setattr(glab["forge"], which, (200, echoing(answer, key, token, how)))
+    code, out, err = run(NAMED, capsys)
+    assert not shows(token, out, err)
+    assert (code, out) == (exit_code, "") and said in err
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-be", "utf-32"])
+@pytest.mark.parametrize("how", sorted(SPELLINGS))
+def test_an_answer_in_another_encoding_of_json_is_shown_without_the_token(
+    glab: dict[str, Any], how: str, encoding: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    glab["forge"].mr = (200, echoing(mr_answer(), "state", TOKEN, how, encoding))
+    err = refused(NAMED, capsys)
+    assert f"its state is {WORD}" in err
+
+
+@pytest.mark.parametrize("how", sorted(SPELLINGS))
+@pytest.mark.parametrize("token", [HEX_TOKEN, HEX_TOKEN_LONG])
+def test_a_merge_answer_that_names_the_token_as_the_squash_commit_prints_no_commit(
+    glab: dict[str, Any], token: str, how: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The merge is made and said so, exit 0; the commit id of the answer is not usable and
+    is not printed, and stderr says that in fixed words."""
+    with_token(glab, token)
+    glab["forge"].merge = (200, echoing(merged_answer(), "squash_commit_sha", token, how))
+    code, out, err = run(NAMED, capsys)
+    assert not shows(token, out, err)
+    assert (code, out, err) == (0, f"merged !{IID} at {SHA}\n", glabmr.NO_COMMIT_ID)
+
+
+def test_the_same_letters_in_another_case_are_not_the_token(
+    glab: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    glab["forge"].mr = mr_answer(state=TOKEN.upper()[:40])
+    err = refused(NAMED, capsys)
+    assert f"its state is {TOKEN.upper()[:40]})" in err and WORD not in err
+
+
+# A token can hold the very characters a cleaned value is written with: a backslash, `x1b`.
+# The forge then names a value with the control character itself, which holds no token until
+# it is cleaned for the terminal.
+CLEANED = [
+    ("made-up\\x1bcleaned-value-0007", "made-up\x1bcleaned-value-0007"),
+    ("made-up\\ncleaned-value-0008", "made-up\ncleaned-value-0008"),
+    ("made-up\\x00cleaned-value-0009", "made-up\x00cleaned-value-0009"),
+    ("made-up\\u200ecleaned-value-0010", "made-up\N{LEFT-TO-RIGHT MARK}cleaned-value-0010"),
+    ("made-up\\x9bcleaned-value-0011", "made-up\x9bcleaned-value-0011"),
+]
+
+
+@pytest.mark.parametrize(("token", "value"), CLEANED)
+@pytest.mark.parametrize(("which", "answer", "key", "exit_code", "said"), ECHOED[:5])
+def test_a_value_that_spells_the_token_only_once_it_is_cleaned_is_shown_without_it(
+    glab: dict[str, Any], which: str, answer: dict[str, Any], key: str, exit_code: int,
+    said: str, token: str, value: str, capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    with_token(glab, token)
+    # Every character an escape: as `json.dumps` writes a line end or a character that is not
+    # ASCII, the bytes would hold this token's text themselves.
+    body = escaped({**answer, key: value})
+    assert token.encode() not in body and not shows(token, json.loads(body)[key])
+    setattr(glab["forge"], which, (200, body))
+    code, out, err = run(NAMED, capsys)
+    assert not shows(token, out, err)
+    assert (code, out) == (exit_code, "") and said in err
+
+
+def test_a_message_that_would_hold_the_token_again_is_fixed_words(
+    glab: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A token that the word in its place and the text after it spell again: nothing of
+    GitLab's answer is shown at all."""
+    token = ">\\x1b"
+    with_token(glab, token)
+    glab["forge"].mr = mr_answer(state=">\x1b\x1b")
+    code, out, err = run(NAMED, capsys)
+    assert not shows(token, out, err)
+    assert (code, out) == (session_module.EXIT_REFUSED, "")
+    assert "GitLab's answer is not one maity can show; nothing merged" in err
+    assert glab["forge"].merges() == []
+
+
+@pytest.mark.parametrize(("which", "exit_code"), [("project", 4), ("mr", 4), ("merge", 1)])
+def test_a_token_of_digits_that_an_answers_status_spells_is_not_printed(
+    glab: dict[str, Any], which: str, exit_code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with_token(glab, "500")
+    setattr(glab["forge"], which, (500, b"oops"))
+    code, out, err = run(NAMED, capsys)
+    assert not shows("500", out, err)
+    assert (code, out) == (exit_code, "") and f"GitLab answered HTTP {WORD}" in err
+
+
+@pytest.mark.parametrize(("which", "exit_code"), [("project", 4), ("mr", 4), ("merge", 1)])
+def test_an_error_of_the_transport_that_holds_the_tokens_text_is_shown_without_it(
+    glab: dict[str, Any], which: str, exit_code: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The real opener never puts the token into an Unreached (test_gitlabapi.py); one that
+    did would still not get it printed."""
+    setattr(glab["forge"], which, gitlabapi.Unreached(f"no connection with {TOKEN}"))
+    code, out, err = run(NAMED, capsys)
+    assert (code, out) == (exit_code, "") and f"no connection with {WORD}" in err
+
+
+def test_a_message_is_shown_as_it_is_with_the_word_or_not_at_all() -> None:
+    token = forgetoken.Token(">x")
+    assert glabmr._tokenless("its state is closed", token, "instead") == "its state is closed"
+    assert glabmr._tokenless("its state is >x.", token, "instead") == f"its state is {WORD}."
+    assert glabmr._tokenless("its state is >xx", token, "instead") == "instead"
+    assert glabmr._tokenless("o", forgetoken.Token("o"), "instead") == "instead"
 
 
 def test_an_error_of_the_transport_that_quotes_the_token_is_not_passed_on(

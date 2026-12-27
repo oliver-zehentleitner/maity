@@ -389,3 +389,21 @@ def test_a_token_is_shown_only_by_reveal() -> None:
     for serialise in (pickle.dumps, copy.copy, copy.deepcopy):
         with pytest.raises(TypeError, match="not serialised"):
             serialise(token)
+
+
+def test_a_text_is_asked_for_the_token_and_shown_with_the_word_in_its_place() -> None:
+    """`within` and `blanked` take the token's exact text only; what `blanked` gives can hold
+    the token again for a token that overlaps the word, which `within` then says."""
+    token = Token(TOKEN)
+    assert forgetoken.WORD == repr(token) == "<forge token>"
+    text = f"a {TOKEN}, twice: {TOKEN}{TOKEN}; not {TOKEN.upper()} and not {TOKEN[1:]}"
+    assert token.within(text) and not token.within(TOKEN.upper()) and not token.within("")
+    shown = token.blanked(text)
+    assert not leaked(shown.replace(TOKEN[1:], "")) and not token.within(shown)
+    assert shown == (
+        f"a <forge token>, twice: <forge token><forge token>; not {TOKEN.upper()}"
+        f" and not {TOKEN[1:]}"
+    )
+    assert token.blanked("nothing of it") == "nothing of it"
+    overlapping = Token(">x")
+    assert overlapping.within(overlapping.blanked(">xx"))

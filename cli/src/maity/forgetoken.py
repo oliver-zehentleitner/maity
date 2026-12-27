@@ -42,6 +42,8 @@ The token never reaches a message. Every refusal here is fixed words and, at mos
 record names; no refusal quotes what the file holds, not its length either. What `read` returns
 is a `Token`, whose text is given out only by `reveal()`: its `repr` and `str` are a fixed
 word, so a traceback, a log line or a failed assertion that shows the object shows no token.
+Text that came from elsewhere while the token was in use (a forge's answer) is tested with
+`within` and shown as `blanked` gives it, with WORD where the token's text stood.
 """
 
 from __future__ import annotations
@@ -67,6 +69,7 @@ TOKEN_MAX = 2048  # characters of a token
 _FORM_ANY = re.compile(r"v[1-9][0-9]{0,3}")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}", re.ASCII)
 _TOKEN = re.compile(r"[\x21-\x7e]+")  # printable ASCII without a space
+WORD = "<forge token>"  # what stands wherever a token would be shown
 
 
 class Refused(Exception):
@@ -95,8 +98,18 @@ class Token:
         """The token's text, for the one header it is sent in."""
         return self._text
 
+    def within(self, text: str) -> bool:
+        """Whether `text` holds the token's text, exactly as it is (no other case)."""
+        return self._text in text
+
+    def blanked(self, text: str) -> str:
+        """`text` with WORD wherever the token's text stood. For a token that overlaps WORD or
+        the text around a place it stood in, the result can hold the token again: the caller
+        asks `within` once more before it shows it."""
+        return text.replace(self._text, WORD)
+
     def __repr__(self) -> str:
-        return "<forge token>"
+        return WORD
 
     __str__ = __repr__
 

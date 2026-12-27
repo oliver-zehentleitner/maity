@@ -20,8 +20,14 @@ The transport's rules, which hold for every call:
   given); an answer's body is read up to `ANSWER_MAX` bytes, a longer one is no answer.
 - The token is a `forgetoken.Token`: it is put into its header only where the request is sent,
   and no `Call` or exception here carries its text. An `Unreached` names the kind of failure
-  in fixed words, never the text of the exception it came from. An answer that repeats the
-  token's text is handed on with REDACTED in its place.
+  in fixed words, never the text of the exception it came from.
+- An answer that repeats the token's text is handed on with REDACTED in its place, twice over.
+  In the body as it came, for whatever reads the bytes (an error page, a body that is no
+  JSON). And in what `Reply.object` gives: every string of the decoded value, keys included,
+  at any depth, after JSON's decoding, since JSON can spell one string in many ways and only
+  the decoded string says what a caller would show. The match is the token's exact text: the
+  same letters in another case are not the token. A number is left as it is; no caller shows
+  one of an answer's.
 
 Every name GitLab gives or takes that maity relies on is a constant below, each in this one
 place. They are from GitLab's documentation and the design file, and none was run against a
@@ -43,13 +49,13 @@ from dataclasses import dataclass, field
 from email.message import Message
 from typing import Any
 
-from maity.forgetoken import Token
+from maity.forgetoken import WORD, Token
 
 API = "/api/v4"
 TOKEN_HEADER = "PRIVATE-TOKEN"  # noqa: S105 - a header's name, as the hub's client sends it
 CALL_TIMEOUT = 20.0  # seconds for one call
 ANSWER_MAX = 1024 * 1024  # bytes of one answer's body
-REDACTED = b"<forge token>"  # what stands in an answer where it repeated the token
+REDACTED = WORD.encode("ascii")  # what stands in an answer where it repeated the token
 
 # --- GitLab's names (documentation and the design file; the test bed confirms them) ---------
 # A project (`GET /projects/<path>`).
@@ -110,18 +116,40 @@ class Call:
 
 @dataclass(frozen=True)
 class Reply:
-    """One answer: the status and the body, at most ANSWER_MAX bytes."""
+    """One answer: the status and the body, at most ANSWER_MAX bytes. `token` is the token
+    the call was sent with, when the client (`GitLab`) hands the answer on: `object` then
+    gives no string that holds it."""
 
     status: int
     body: bytes = b""
+    token: Token | None = field(default=None, repr=False, compare=False)
 
     def object(self) -> dict[str, Any] | None:
-        """The body as a JSON object, or None when it is no JSON or not an object."""
+        """The body as a JSON object, or None when it is no JSON or not an object. Every
+        string in it, keys included, has REDACTED where the decoded text held the token."""
         try:
             parsed = json.loads(self.body)
+            if self.token is not None:
+                parsed = _blanked(parsed, self.token)
         except (ValueError, RecursionError):
             return None
         return parsed if isinstance(parsed, dict) else None
+
+
+def _blanked(value: Any, token: Token) -> Any:
+    """A decoded JSON value with the token's text out of every string, keys included. A
+    string that would hold the token again after the replacement (a token that overlaps the
+    word put in its place) is the word alone."""
+    if isinstance(value, str):
+        if not token.within(value):
+            return value
+        shown = token.blanked(value)
+        return WORD if token.within(shown) else shown
+    if isinstance(value, list):
+        return [_blanked(item, token) for item in value]
+    if isinstance(value, dict):
+        return {_blanked(key, token): _blanked(item, token) for key, item in value.items()}
+    return value
 
 
 Opener = Callable[[Call, float], Reply]
@@ -258,12 +286,14 @@ class GitLab:
         if len(reply.body) > ANSWER_MAX:
             raise Unreached(f"GitLab's answer is larger than {ANSWER_MAX} bytes; not read")
         # An answer that repeats the token (an echo of the request, an error page) is taken
-        # without it, here, before anything reads the body: whatever a caller then shows of
-        # GitLab's answer cannot be the token's text.
+        # without it. Here in the bytes, for a reader of the body as it came; and the Reply
+        # carries the token, so that `object` takes it out of the decoded strings too, where
+        # an escape or another encoding spelled it in other bytes than these.
+        body = reply.body
         secret = self._token.reveal().encode("utf-8")
-        if secret and secret in reply.body:
-            return Reply(reply.status, reply.body.replace(secret, REDACTED))
-        return reply
+        if secret and secret in body:
+            body = body.replace(secret, REDACTED)
+        return Reply(reply.status, body, self._token)
 
     def project(self) -> Reply:
         """`GET /projects/<path>`."""

@@ -34,8 +34,15 @@ What a merge passes, in this order, and nothing is merged unless all of it holds
    rebase call, nothing about the source branch.
 
 Every string GitLab gives is shown cleaned (`textsafe`) or not at all; a refusal of the
-credential (401, 403) is said in maity's words without GitLab's text. The token is in no
-output: see forgetoken and gitlabapi.
+credential (401, 403) is said in maity's words without GitLab's text.
+
+The token is in no output, however GitLab's answer spells it. Three places hold that, each for
+what the one before cannot see: gitlabapi takes the token out of the answer's bytes and, after
+JSON's decoding, out of every string `Reply.object` gives; and `run` looks at each message of
+its own once more before it is raised (`_tokenless`), since cleaning a value for the terminal
+writes a control character as visible text, which can spell a token that the decoded value
+did not hold. A squash commit's id is printed only when the answer, read that way, names a
+full commit id; otherwise the merge is reported without one and a line on stderr says so.
 """
 
 from __future__ import annotations
@@ -271,9 +278,17 @@ def check_merge_request(answer: dict[str, Any], iid: int, project_id: int, head:
         raise Refused(f"{shown} cannot be merged now: {why}; nothing merged")
 
 
-def merged_line(reply: gitlabapi.Reply, iid: int, head: str) -> str:
-    """The line for a merge call GitLab answered: `merged !<iid> at <head> as <squash
-    commit>` when the answer says the merge request is merged; Failed otherwise, in maity's
+NO_COMMIT_ID = (
+    "maity: the merge is made, but GitLab's answer names no squash commit id maity can show"
+    " (none, or not a full commit id): read the merge request for the commit\n"
+)
+
+
+def merged_line(reply: gitlabapi.Reply, iid: int, head: str) -> tuple[str, str]:
+    """The lines for a merge call GitLab answered, for stdout and for stderr: `merged !<iid>
+    at <head> as <squash commit>` and nothing when the answer says the merge request is merged
+    and names the commit; `merged !<iid> at <head>` and NO_COMMIT_ID when it says merged and
+    names no full commit id (the merge is made either way); Failed otherwise, in maity's
     words. Nothing of GitLab's answer is printed but a squash commit's id that is one."""
     shown = f"!{iid}"
     if reply.status in (401, 403):
@@ -303,8 +318,19 @@ def merged_line(reply: gitlabapi.Reply, iid: int, head: str) -> str:
             " merged, so it may have taken effect: read the merge request"
         )
     commit = answer.get(gitlabapi.MR_SQUASH_COMMIT)
-    known = isinstance(commit, str) and ghpr.HEAD_OID.fullmatch(commit) is not None
-    return f"merged {shown} at {head}{f' as {commit}' if known else ''}\n"
+    if isinstance(commit, str) and ghpr.HEAD_OID.fullmatch(commit) is not None:
+        return f"merged {shown} at {head} as {commit}\n", ""
+    return f"merged {shown} at {head}\n", NO_COMMIT_ID
+
+
+def _tokenless(text: str, token: forgetoken.Token, instead: str) -> str:
+    """A message of this command's as it may be shown: `text` when it holds no token, with
+    the fixed word where the token stood when it does, and `instead` (fixed words of maity's
+    own, nothing of GitLab's) when even that would hold the token again."""
+    if not token.within(text):
+        return text
+    shown = token.blanked(text)
+    return instead if token.within(shown) else shown
 
 
 def run(
@@ -350,6 +376,38 @@ def run(
     except forgetoken.Refused as exc:
         raise Refused(str(exc)) from None
     client = gitlabapi.GitLab(host, path, token, time.monotonic() + COMMAND_TIMEOUT, opener)
+    # From here on a message can carry text of GitLab's. Each is looked at once more as a
+    # whole, as it would be printed, before it leaves this function.
+    try:
+        out, note = _merge(client, repository, path, iid, head, message)
+    except Refused as exc:
+        said = _tokenless(
+            str(exc), token, "GitLab's answer is not one maity can show; nothing merged"
+        )
+        raise Refused(said) from None
+    except Failed as exc:
+        said = _tokenless(
+            str(exc),
+            token,
+            f"the merge call for !{iid} did not end as a merge maity can confirm, and GitLab's"
+            " answer is not one maity can show: read the merge request",
+        )
+        raise Failed(said) from None
+    # `out` is maity's own words, the iid, the head the hub or the lead named, and a commit id
+    # that matched as one in an answer already without the token: nothing of GitLab's else.
+    sys.stdout.write(out)
+    sys.stdout.flush()
+    if note:
+        sys.stderr.write(note)
+        sys.stderr.flush()
+    return 0
+
+
+def _merge(
+    client: gitlabapi.GitLab, repository: str, path: str, iid: int, head: str, message: str
+) -> tuple[str, str]:
+    """GitLab's part of the merge: the two reads and their checks (Refused), then the one
+    merge call (Failed); what `merged_line` gives for it."""
     try:
         project_id = check_project(_answer(client.project(), repository), repository, path)
         check_merge_request(
@@ -364,6 +422,4 @@ def run(
             f"{exc}: the merge call for !{iid} got no answer, so it may have taken effect;"
             " read the merge request"
         ) from None
-    sys.stdout.write(merged_line(reply, iid, head))
-    sys.stdout.flush()
-    return 0
+    return merged_line(reply, iid, head)
