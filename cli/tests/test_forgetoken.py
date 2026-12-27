@@ -82,7 +82,7 @@ NOT_A_RECORD = [
     b"v1\nfile /etc/to\x00ken\n",
     b"v1\nfile /etc/to\x1bken\n",
     b"v1\nfile /etc/to\xffken\n",  # not UTF-8
-    "v1\nfile /etc/to‮ken\n".encode(),  # a direction override
+    "v1\nfile /etc/to\N{RIGHT-TO-LEFT OVERRIDE}ken\n".encode(),  # a direction override, U+202E
     b"v1\nfile /" + b"a" * forgetoken.PATH_MAX + b"\n",
     b"v1\nenv\n",
     b"v1\nenv \n",
