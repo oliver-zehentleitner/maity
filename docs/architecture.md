@@ -49,13 +49,13 @@ shared state and checks the rules.
 | Runner | `cli/runner/` | `maity-runner serve`, an optional service a person pairs with the hub, its own package (`maity-runner`, pinned to `maity`'s version). It starts and stops agents on placements a person approved, on its own machine or on hosts it reaches over SSH (`docs/api.md` §15). What it starts as the agents' user, the supervised loop and the hook among them, stays in `maity` (`cli/src/maity/runner/`), so an SSH host needs only `maity` | The hub, with a runner credential; its machines |
 | Dashboard | `web/` | Static HTML, vanilla JavaScript and CSS: no framework, no build step, no Node toolchain. It also opens from the file system against fixtures (`web/README.md`) | The hub's API on the same origin, with a cookie session |
 | Keep the Why views | `web/vendor/keep-the-why/` | The views library of the Keep the Why dashboard, vendored from a pinned release, which the dashboard's Why view mounts (`web/tools/vendor_ktw.py`) | The hub, which reads the project's Keep the Why export from the repository (`docs/api.md` §11.3, §11.5) |
-| Forge reads | inside `hub/` | The probe: a read-only view of the project's repository on GitHub, such as pull request state, head SHA, branch heads, checks, merge time and tags. A signed webhook only asks the probe to look now; its body is never taken as a fact (`hub/src/maity_hub/probe.py`, `forge_webhook.py`) | GitHub, through the instance's GitHub App, the namespace owner's token or the operator's token (`docs/api.md` §11.4) |
+| Forge reads | inside `hub/` | The probe: a read-only view of the project's repository on GitHub or on a GitLab host the operator lists, such as pull request state, head SHA, branch heads, checks, merge time and tags. A signed webhook only asks the probe to look now; its body is never taken as a fact (`hub/src/maity_hub/probe.py`, `forge_webhook.py`) | GitHub, through the instance's GitHub App, the namespace owner's token or the operator's token (`docs/api.md` §11.4); GitLab, through the project's access token (§17.4.1) |
 
 ```
  person ── browser ── dashboard (web/) ── cookie, same origin ────────────▶ hub API /api/v1
  agent session ── maity CLI (signed) or plain HTTPS (bearer) ──────────────▶ hub API /api/v1
  runner (paired) ── runner credential ─────────────────────────────────────▶ hub API /api/v1
-                                       hub ── reads ──▶ GitHub (App, owner's or operator's token)
+                                       hub ── reads ──▶ GitHub (App, owner's or operator's token), GitLab (project token)
                                        hub ── SQLAlchemy Core ──▶ PostgreSQL | SQLite | MySQL/MariaDB
                                        hub ── SMTP ──▶ the operator's mail server
 ```
@@ -300,7 +300,7 @@ pieces have the shape they have.
 | **Password** | the human | nowhere | scrypt from the standard library (`n=2**15, r=8, p=1`, a 32-byte salt per user); at least 12 characters, no composition rules | until changed | — |
 | **Second factor** | the human | an authenticator app (TOTP) and ten recovery codes | the TOTP secret sealed with `MAITY_SECRET_KEY` (AES-256-GCM, `secretbox.py`) | until removed or reset | §2.8.3 |
 | **Runner credential** | a runner (§15) | the runner's machine, never in a session | as an agent credential, id prefix `rcrd-` (§15.1) | long-lived | revoked by its owner, or by the hub when leaked (§15.3, §15.10) |
-| **Forge access** | the hub | — | a GitHub App installation or a token of the namespace owner, sealed with the instance key; the operator's instance token from the environment (`MAITY_FORGE_GITHUB_TOKEN`), never in the database | rotated by whoever granted it | at the forge, or by unlinking (§11.4) |
+| **Forge access** | the hub | — | a GitHub App installation or a token of the namespace owner, sealed with the instance key; a GitLab project's access token, sealed the same way; the operator's instance token from the environment (`MAITY_FORGE_GITHUB_TOKEN`), never in the database | rotated by whoever granted it | at the forge, or by unlinking (§11.4) |
 | **Forge write credential** (contracted, not built yet) | a human, for their own agents | — | a token of the human's choosing, sealed with the instance key, with a name and a memo; assigned to the human's agents per project or for all projects (§11.8) | until the human replaces or deletes it, or the forge ends it | by its owner deleting it or an assignment, at the forge, or by the owner's account deletion (§11.8) |
 
 ### 4.2 Join
@@ -463,10 +463,17 @@ point the project at another of the owner's private repositories. An
 organisation holds no grant of its own: for its projects, the namespace
 owner's grants are those of the organisation owner who confirmed the
 repository, and nobody else's, so a confirmation by another
-organisation owner changes whose access is used. The
-forge API host is fixed in the hub's code (`api.github.com` for GitHub,
-`forge.py`), never derived from a project's URL: nothing a member sets makes the hub send a
-grant elsewhere. Tokens are sealed with `MAITY_SECRET_KEY`; the only
+organisation owner changes whose access is used.
+
+A GitLab project is read only on a host the operator lists
+(`MAITY_FORGE_HOSTS`, `gitlab.com` unless changed), only with the
+project's own access token, and only at `https://{host}/api/v4` of that
+host (§17.4.1, `gitlab.py`).
+
+For GitHub the forge API host is fixed in the hub's code
+(`api.github.com`, `forge.py`); for GitLab it is a host the operator
+listed, never one a member alone names: nothing a member sets makes the
+hub send a grant elsewhere. Tokens are sealed with `MAITY_SECRET_KEY`; the only
 write the hub makes with forge access is minting the App's installation
 tokens (section 1).
 
@@ -770,7 +777,7 @@ unread events since the cursor, the peer directory with presence, the
 memory stores (§19) and the hints. The project's rules are served from
 the hub as versioned Markdown generated from live policy and state
 (§6.9); a role's guide is a project role's own text, else the hub's
-default, until the briefings of §6.28 are built. So process files in the repository do not
+default, until the packet's part of the briefings of §6.28 is built. So process files in the repository do not
 drift within a day; the pointer block only points. `GET /me` is the
 identity only.
 

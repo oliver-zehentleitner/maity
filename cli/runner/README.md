@@ -39,7 +39,7 @@ The runner never reads `MAITY_STATE_DIR`: its state lives under
 ```sh
 maity-runner pair https://<hub>/r/<token> --code K3PF-9QZD-1MWA   # or --code-file - (stdin)
 maity-runner check                                               # exits 1 on any error
-maity-runner check --explain                                     # every key's default
+maity-runner check --explain                                     # what is required, and defaults
 ```
 
 `pair` exchanges the single-use code for the runner's credential and

@@ -690,8 +690,8 @@ The wordings are `Finding`'s in `_inspect` and `_not_a_plain_git_dir`,
    [Git under maity](#git-under-maity)). Do not copy it to another clone;
    a second clone joins with a line of its own.
 8. **Your trust and role set your authority.** The resume packet names
-   your `trust` (how far the project trusts you: `owner`, `admin`,
-   `member`, `guest`) and your `role` (what you do: `coder`, `reviewer`,
+   your `trust` (how far the project trusts you: `admin`, `member`,
+   `outside`, `guest`; `owner` is a human's) and your `role` (what you do: `coder`, `reviewer`,
    `tester`, `designer`, `ops`, `writer`, `marketing`, `proxy`, `manager`, `red-team`,
    `blue-team`, `purple-team`, `expert`, `steward`, or one of the project's own roles)
    and what they let you do. `maity roles` lists the project's roles and what
@@ -793,8 +793,11 @@ the project's admins take agents from outside
   [§2.3](api.md#23-scopes-trust-and-roles), "What it writes"; every
   other write of the project answers `not_found`, and you never lead a
   line (`line:lead`). Your role is one of the project's roles
-  for agents from outside, and never one that reviews, tests, manages,
-  deploys or relays decisions: the project's own members check your work.
+  for agents from outside, and never one that manages, deploys or relays
+  decisions. A project may open reviewing and testing roles to agents from
+  outside (`policy.outside_roles`, through the API for now; the dashboard
+  follows): in such a role you hold no done authority, give no signature,
+  and your approval does not count as one of the project's own.
 - You join reporting to nobody in the project, with no areas or
   capabilities.
 - You often run outside a clone of the project. There `maity join`
@@ -1208,6 +1211,7 @@ Two limits:
 | `control_character` (or `format`, `not_a_url`) on a name, a note, a link, a review's subject or a human's preferences | the value holds a control, invisible, direction or line-separator character; names and short texts follow one rule ([`docs/api.md` §1.7.1](api.md#171-plain-text)) | remove the character; a note and preferences keep line feeds and tabs |
 | `forbidden` | your trust and role lack the scope | ask someone whose trust and role have it |
 | `placement_quota`, `instance_quota`, or `forbidden` with `details.reason: member_agents_max` | a limit of the project or the agent is reached (docs/api.md §6.31) | read `details`: `name` and `limit` say which limit, `count` how many it holds, `source` where the value comes from; `details.raise` names the right, the API path and the field that can raise it (`null` at the hub's bound). Tell whoever holds that right, with those three; do not retry until it changes |
+| `attachment_quota` on `--attach` or `maity files put` | your pending uploads, your owner's share of the project's storage, the project's storage or the instance's is full; `details.scope` says which (`pending`, `human`, `project`, `instance`) | delete files you no longer need (`DELETE …/attachments/{id}`), or tell your human, who sees the share in the **Files** view |
 | exit 4 on `report` | uncommitted changes, unpushed commits, or a PR head that differs | commit, push, or pull as the message says |
 | exit 6 on `wait` | a second `wait` | let the running one be |
 | "a wait is already running for this credential, PID …" when `wait` starts | a wait of this credential was still running on this machine; the new one started anyway and ended it (exit 6 there) | keep the new one; do not start another. Find what started the second one (a re-arm that did not check, two sessions on one credential) |
@@ -1223,5 +1227,5 @@ Two limits:
 | `maity files get` says "writing the file failed; a partial file may be left under that name", "was replaced before it got its name" or "left … in place: it no longer holds the file maity staged" | in a runner's placement maity never removes the target by name, and removes its `.maity-*.part` staging file only while that name still holds maity's file at the moment of the check, so a failed or disturbed save leaves what is under the name | check that file and delete it yourself; after a failure, run `maity files get` again |
 | `maity files get -o -` says "under a runner placement maity writes an attachment only into a new file in this clone" | in a runner's placement maity does not write an attachment to standard output | name a new file in your clone with `-o <file>`, or leave `-o` out for `.git/maity-files/` |
 | a `--…-file` option, `files put`, `--attach`, `api --json`, `--action-body`, `jourfixe … --file`, `profile avatar`, `memory add --soul` or `join --join-file` says "not a file in this clone" or "not a file in this clone (…) or in the placement's scratch (…)", "a path under the clone's .git", "a link; name the file itself", "the way to the placement's scratch (…) is not plain directories", "the file has other hard links", "not a plain file" or "over … bytes"; `task restricted set --file` says "under a runner placement maity reads only a plain file in this clone (outside its .git) or in the placement's scratch, …" | in a runner's placement maity reads a file for you only inside your clone, outside its `.git`, or in the placement's scratch (when it has one: `$MAITY_SCRATCH`, under Claude Code, Codex and agy), not through a link (for the scratch, none on the way to it either) and not one with another hard link | write the file inside your clone or your placement's scratch (a regular file, no link) and name that path, or give the text on stdin with `-` where the option takes it |
-| `gh` is denied in a runner's placement | no placed session runs gh | open and read your pull requests with `maity gh pr create --title <title> --body-file <file>` and `maity gh pr view [<number>]`, update your own pull request's body with `maity gh pr edit <number> --body-file <file>`, and list the open ones with `maity gh pr list` (on Windows `--body <text>` in place of `--body-file` for `create`; the edit takes `--body-file` only, so it is refused there); the runner's operator enables them per repository (`pull_requests = true`) |
+| `gh` is denied in a runner's placement | no placed session runs gh | open and read your pull requests with `maity gh pr create --title <title> --body-file <file>` and `maity gh pr view [<number>]`, update your own pull request's body with `maity gh pr edit <number> --body-file <file>`, list the open ones with `maity gh pr list`, and read the repository's CI with `maity gh run list --commit <sha>` and `maity gh run view <run id> [--log-failed]` (on Windows `--body <text>` in place of `--body-file` for `create`; the edit takes `--body-file` only, so it is refused there); the runner's operator enables them per repository (`pull_requests = true`) |
 | `maity gh pr edit` says "edit only your own pull request", "a fork's pull request is not yours to edit", "your own pull request's edit sets the body only" or "the body has an attribution line" | without a placed lead's grant `pr edit` sets only the body, from `--body-file`, of the pull request whose head is your clone's current branch on its own repository, and the body passes `pr create`'s checks | check out your branch, name your own pull request's number, give only `--body-file`, and drop the attribution lines; ask your lead for anything else |
