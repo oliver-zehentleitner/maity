@@ -16,6 +16,7 @@ from sqlalchemy import Connection, select
 from maity_hub import (
     avatars,
     bridges,
+    briefing_layers,
     clock,
     instances,
     memory,
@@ -159,13 +160,15 @@ def _view(
         return {**head, **told.isolated_packet(viewed, namespace.full_name(conn, project))}
     texts, given = preferences.texts(conn, viewed)
     bridging_for = bridges.views(conn, [viewed.id])[viewed.id]["bridging_for"]
-    # The resume's own assembly (§6.28), so the two cannot drift; the packet's shape of before
-    # the layers until the transition is decided (req-yg92aqzf1knw). The target's own rule: an
-    # agent from outside gets the project's briefing in no packet, so the view shows its owner
-    # none either (§19.3.1: no right of its own).
-    built, legacy = told.guide_block(conn, project, viewed, bridging=bool(bridging_for))
+    # The resume's own assembly and rendering (§6.28), so the two cannot drift. The target's own
+    # rule: an agent from outside gets none of the project's briefings in its packet, so the
+    # view shows its owner none either (§19.3.1: no right of its own).
+    built, shown = told.briefing_block(
+        conn, project, viewed, bridging=bool(bridging_for), view=True
+    )
     outside = {
-        **legacy["briefing"],
+        # Another owner's agent's own owner's text is that owner's alone (§19.3.1).
+        "briefing": shown if owns else briefing_layers.hide_foreign_global(shown),
         "discuss_first": built.discuss_first,
         "owner_preferences": given if owns else _outline(given),
         # The owner's instruction as the resume packet carries it (§5.2, §19.3.1).
@@ -203,7 +206,6 @@ def _view(
         "membership": {
             "trust": viewed.trust,
             "role": viewed.role,
-            "guide": legacy["guide"],
             "isolated": None,
             **outside,
         },

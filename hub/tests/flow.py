@@ -95,6 +95,30 @@ def human(make_client: ClientFactory, engine: Engine, handle: str = "maintainer"
     return Human(client, csrf, human_id, handle)
 
 
+def layer(membership: dict[str, Any], name: str) -> dict[str, Any] | None:
+    """One layer of `membership.briefing` (§5.2, §6.28), or None where it is left out. The
+    `agent` layer is the membership's own text, never the hub's "discuss first" item."""
+    found = [
+        item
+        for item in membership["briefing"]["layers"]
+        if item["layer"] == name and not (name == "agent" and item["scope"] == "hub")
+    ]
+    assert len(found) <= 1, found
+    return found[0] if found else None
+
+
+def text_of(membership: dict[str, Any], name: str) -> str | None:
+    """A layer's `markdown`, or None where the layer is left out."""
+    found = layer(membership, name)
+    return found["markdown"] if found else None
+
+
+def project_text(owner: Human, markdown: str | None, slug: str = "maity") -> Any:
+    """The project's briefing (`project` text, §6.28), as the onboarding setting took it before."""
+    value = None if markdown is None else {"markdown": markdown}
+    return owner.patch(f"/projects/{owner.handle}/{slug}/briefings", {"project": value})
+
+
 def put_roles(owner: Human, project_path: str, custom: Any) -> Any:
     """`PUT …/roles` (§2.3) with the list's `version` as read just before, as `base_version`:
     the call a client makes that read the list."""

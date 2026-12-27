@@ -243,9 +243,105 @@ def _who(packet: dict[str, Any], names: dict[str, str]) -> list[str]:
     return lines
 
 
+GUIDES = ("guide_trust", "guide_role")
+WAITS = " (a newer version waits for your owner's go)"
+
+
+def _layers(ms: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """`membership.briefing.layers` (§5.2, §6.28), the layers that carry a text; None for a
+    packet of a hub from before the layers, whose `briefing` is one text (or null)."""
+    briefing = ms.get("briefing")
+    if not isinstance(briefing, dict):
+        return None
+    return [i for i in _items(briefing.get("layers")) if isinstance(i.get("markdown"), str)]
+
+
+def has_briefing(ms: dict[str, Any]) -> bool:
+    """Whether a human gave this agent a briefing of its own or the project one: the `agent`
+    layer's own text or the `project` layer; the hub's guides and its discuss-first sentence
+    are no such briefing. A hub from before the layers sends it as one text."""
+    found = _layers(ms)
+    if found is None:
+        return bool(ms.get("briefing"))
+    return any(
+        i.get("layer") == "project" or (i.get("layer") == "agent" and i.get("scope") != "hub")
+        for i in found
+    )
+
+
+def _writer(item: dict[str, Any]) -> str:
+    """`set by <handle>`, or `written by the agent <handle>` for a text an agent wrote: never
+    labelled as the humans' (§5.2, §13)."""
+    by = obj(item.get("by"))
+    who = label(by) if by.get("handle") or by.get("id") else "unknown"
+    return f"written by the agent {who}" if by.get("kind") == "agent" else f"set by {who}"
+
+
+def _version(item: dict[str, Any]) -> str:
+    version = item.get("version")
+    shown = f" (version {inline(version)})" if _is_seq(version) else ""
+    return shown + (WAITS if "pending_version" in item else "")
+
+
+def _guide(item: dict[str, Any]) -> list[str]:
+    """A guide layer under "Your position": the hub's default as it is, unquoted, since it is
+    the hub's; a human's text quoted under who set it and for what (§13)."""
+    text = item["markdown"]
+    if item.get("scope") == "hub":
+        return [clean(text)]
+    where = "for all their projects" if item.get("scope") == "account" else "for this project"
+    writer = _writer(item)
+    return [f"{writer[0].upper()}{writer[1:]}, {where}{_version(item)}:", *quote(text)]
+
+
+# The heading of each layer under "Your briefing" (§13), before the writer and the version.
+LAYER_HEADINGS = {
+    "own_owner_global": "Global briefing of your owner",
+    "owner_global": "Global briefing of",
+    "project": "Project briefing",
+    "agent": "Your briefing",
+}
+
+
+def _layer_heading(item: dict[str, Any], role: Any) -> str:
+    layer = item.get("layer")
+    by = obj(item.get("by"))
+    who = label(by) if by.get("handle") or by.get("id") else "unknown"
+    if layer in ("own_owner_global", "owner_global"):
+        agent = "the agent " if by.get("kind") == "agent" else ""
+        head = f"{LAYER_HEADINGS[str(layer)]} {agent}{who}"
+    elif layer == "role":
+        head = f"Role briefing ({inline(role or '?')}), {_writer(item)}"
+    else:
+        head = f"{LAYER_HEADINGS.get(str(layer), inline(layer or '?'))}, {_writer(item)}"
+    return head + _version(item) + ":"
+
+
+def _briefing(ms: dict[str, Any]) -> list[str]:
+    """The layers after the guides under "Your briefing" (§13): the notice's line, then each
+    layer quoted as written under its heading, the hub's discuss-first sentence unquoted as the
+    first line of the agent's own part. Empty when no such layer carries a text."""
+    found = [i for i in (_layers(ms) or []) if i.get("layer") not in GUIDES]
+    if not found:
+        return []
+    notice = obj(ms.get("briefing")).get("notice")
+    lines = ["Your briefing:", *([inline(notice)] if notice else [])]
+    for item in found:
+        if item.get("layer") == "agent" and item.get("scope") == "hub":
+            lines.append(clean(item["markdown"]))
+            continue
+        lines += [_layer_heading(item, ms.get("role")), *quote(item["markdown"])]
+    return [*lines, ""]
+
+
 def _position(ms: dict[str, Any]) -> list[str]:
-    """`membership.guide` (§5.2): the hub's texts as they are, a project role's quoted, as a
-    project admin wrote it. An older hub sends none, and a text it leaves out has no line."""
+    """The `guide_trust` and `guide_role` layers (§5.2, §13) under "Your position". A hub from
+    before the layers sends `membership.guide` instead: the hub's texts as they are, a project
+    role's quoted, as a project admin wrote it; a text it leaves out has no line."""
+    found = _layers(ms)
+    if found is not None:
+        lines = [line for i in found if i.get("layer") in GUIDES for line in _guide(i)]
+        return ["Your position:", *lines, ""] if lines else []
     guide = obj(ms.get("guide"))
     lines = [clean(text) for text in [guide.get("trust")] if isinstance(text, str) and text]
     role = guide.get("role")
@@ -1137,7 +1233,8 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
     out += _keep_the_why(packet)
     out += _subagents(ms)
     briefing = ms.get("briefing")
-    if briefing:
+    out += _briefing(ms)  # the layers after the guides (§5.2, §13)
+    if briefing and not isinstance(briefing, dict):  # a hub from before the layers: one text
         heading = "Your briefing, as the humans of this project wrote it for you:"
         if ms.get("briefing_source") == "project":
             author = obj(ms.get("briefing_by"))
@@ -1148,7 +1245,7 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
             *quote(briefing),
             "",
         ]
-    elif first:
+    elif first and not has_briefing(ms):
         # Without a briefing, point at the hand-over: the one the join named, or where one
         # would be when the join named no takeover, so a replacement does not start blind.
         lead = ms.get("reports_to")

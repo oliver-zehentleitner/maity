@@ -17,6 +17,9 @@ from tests.conftest import ClientFactory
 PROJECT = "/projects/maintainer/maity"
 ME = ("member_id", "handle", "name", "display_name")
 HEAD = ("id", "full_name", "slug", "name", "state")
+# What both tell of the briefing (§5.2, §6.28), and the keys of before the layers.
+BRIEFING = ("briefing", "discuss_first")
+GONE = ("guide", "briefing_source", "briefing_by", "briefing_version")
 
 
 @pytest.fixture
@@ -59,8 +62,12 @@ def test_the_resume_and_the_view_tell_one_membership_the_same(
     assert list(packet["me"])[:4] == list(view["me"])[:4] == list(ME)
     assert {k: packet["me"][k] for k in ME} == {k: view["me"][k] for k in ME}
     assert list(packet["project"])[1:6] == list(HEAD)
-    for key in ("guide", "briefing", "briefing_source", "discuss_first"):
+    # The layered briefing alike in both (§5.2, §6.28); `guide` and the one-text fields are gone.
+    for key in BRIEFING:
         assert packet["membership"][key] == view["membership"][key], key
+    assert set(packet["membership"]["briefing"]) == {"notice", "layers"}
+    for key in GONE:
+        assert key not in packet["membership"] and key not in view["membership"], key
     assert packet["setup"] and packet["setup"] == view["setup"]
     assert packet["rules"]["markdown"] == view["rules"]["markdown"]
     # The same block; the view keeps its own order, the instruction last.
@@ -108,8 +115,13 @@ def test_an_outside_agent_is_shown_only_the_parts_its_resume_gets(
         assert part not in packet and part not in view, part
     assert "markdown" not in packet["rules"] and "markdown" not in view["rules"]
     assert view["rules"] == {"version": packet["rules"]["version"]}
-    for key in ("guide", "briefing", "briefing_source", "discuss_first"):
+    for key in BRIEFING:
         assert packet["membership"][key] == view["membership"][key], key
+    # None of the project's layers for an agent from outside (§2.3), in either.
+    layers = {item["layer"] for item in packet["membership"]["briefing"]["layers"]}
+    assert layers.isdisjoint({"owner_global", "role", "project"})
+    for key in GONE:
+        assert key not in packet["membership"] and key not in view["membership"], key
     # The packet's own blocks, without the resume's `changed_since_cursor`.
     for part in ("preferences", "memory"):
         packet[part].pop("changed_since_cursor")

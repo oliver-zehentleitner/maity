@@ -39,7 +39,8 @@ removal.
 
 **Id:** d1757c2a-4459-444f-8b22-6aa9ca35b550
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 53eaada3-8f9e-4884-9d8a-31a4106bb60c
 **Evidence:** confirmed
 **Source:** the lead's go for PR 1 (seq 285792): "Do NOT change the resume packet shape of membership.briefing/guide … Build assemble so the packet switch is one small step afterwards"; the transition is open with the maintainer as req-yg92aqzf1knw
 **Revisit when:** req-yg92aqzf1knw is answered
@@ -78,7 +79,8 @@ call of `layers` in place of `legacy`.
 **Id:** 11cafcf8-db08-448f-bad1-c3c30f2f0310
 **Type:** decision
 **Type:** workaround
-**Status:** active
+**Status:** superseded
+**Superseded by:** 53eaada3-8f9e-4884-9d8a-31a4106bb60c
 **Evidence:** inferred
 **Source:** implementation session, 2026-12-06 (tsk-ssd3gcxvnrkm); the lead's go (seq 285792): "do not refuse settings.onboarding.briefing until Oliver answers"
 **Revisit when:** req-yg92aqzf1knw is answered and the setting refuses `briefing` as `moved`, or the release after the migration has no older pod left to write the old stores
@@ -121,6 +123,126 @@ directly.
   read: every project view would read the texts table.
 - No fallback: a briefing an older pod wrote after the migration would
   vanish from the packet until written again.
+
+## The packet carries the layers and the onboarding setting refuses the briefing, a break within `v1` without a transition
+
+**Id:** 53eaada3-8f9e-4884-9d8a-31a4106bb60c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** maintainer decision via inbox request req-yg92aqzf1knw, 2026-12-07 (option 3, "breaking is OK during the beta"), relayed with card tsk-dm49920zkhdq; implementation session of that card
+**Revisit when:** the project leaves the beta, or a later change of a packet field is asked to break `v1` the same way
+**See:** briefings.md#the-packet-keeps-its-shape-and-legacy-fills-it-from-the-assembled-layers-until-the-transition-is-decided — d1757c2a-4459-444f-8b22-6aa9ca35b550 — as of 2026-12-07
+
+The resume packet's `membership.briefing` is the layered object of
+`docs/api.md` §5.2 and §6.28 (`briefing_layers.layers` over `assemble`),
+in one step: `membership.guide` and the one-text fields
+(`briefing_source`, `briefing_by`, `briefing_version`) are gone from the
+packet and from the view of §19.3.1, and `legacy` is deleted. A
+`briefing` in `settings.onboarding` is `invalid` with `"moved"`; the
+setting no longer shows a stored briefing, and the setting no longer feeds
+the `project` text; until 0.1.6 it keeps an unread copy of it for a rollback
+(6488d96d). The CLI renders the
+layers in the same pull request, and still renders an older hub's packet
+its old way. `docs/api.md` §1.6 names this as the second exception to "no
+change of meaning within `v1`".
+
+Kept from the superseded entry 11cafcf8 as a workaround: where a project
+has no `project` text, the assembly still reads a briefing left in the
+setting, and every change of the setting makes it the `project` text
+first (`seed_onboarding`), so a briefing an older pod wrote after the
+backfill is not lost; the setting then keeps it as the copy of that text
+(6488d96d).
+
+**Reason:** the maintainer answered the open question of how the packet
+changes shape: a break is acceptable while the project is in beta, so
+neither an opt-in nor a second field is carried. One shape means one
+renderer in the hub and one in the CLI, and the layers that reached no
+agent until now (`own_owner_global`, `owner_global`, `role`, "discuss
+first") reach them.
+
+**Rejected alternatives:**
+- An opt-in field in the resume request (`accepts: ["briefing_layers"]`)
+  with the old shape as the default: the option the maintainer did not
+  choose; it keeps two renderings and `legacy` alive for every client.
+- A new field (`membership.briefing_layers`) beside the old ones, the old
+  ones later removed: also not chosen; two fields saying the same thing
+  until a removal that is a break anyway.
+- `v2` under its own path, as §1.6 says for a change of meaning: a second
+  API for one field during the beta.
+
+## Until 0.1.6 the onboarding setting keeps an unread copy of the `project` text for a 0.1.4 hub
+
+**Id:** 6488d96d-1f5d-4c9b-9470-a033caaacece
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** confirmed
+**Source:** review findings on PR #2512 (round 1: a 0.1.4 writer cleared the project briefing after a check-in-only edit; round 2: with the copy, a whole 0.1.4 request without a briefing still removes it; both reproduced on SQLite against the c7a638b9 route); the lead's decisions of 2026-12-07 on the two proposals (card tsk-dm49920zkhdq)
+**Verification:** corroborated — the limited guarantee below is what the round 2 reproduction showed and what the test of the whole 0.1.4 request in `hub/tests/test_project_onboarding.py` holds
+**Revisit when:** 0.1.6 drops the mirror
+**See:** briefings.md#the-packet-carries-the-layers-and-the-onboarding-setting-refuses-the-briefing-a-break-within-v1-without-a-transition — 53eaada3-8f9e-4884-9d8a-31a4106bb60c — as of 2026-12-07
+
+`settings.onboarding.briefing` is kept equal to the `project` text on every write of that
+text (`routes/briefings.write_project` → `briefing_texts.mirror_onboarding`), every write of
+the onboarding setting and every removal of a named check-in target
+(`onboarding.replace_setting` → `briefing_texts.mirrored`). The copy is never read: `GET`
+leaves it out, the assembly reads the `project` text, and a `briefing` in a `PATCH` is still
+refused as `moved`. A removed text and an empty one (which `parse` stores as a removal) have no
+copy. It is written silently: no version of the setting, no event. A project without the key
+that gets a text gets `{"check_in_with": "coordinator"}` with the copy, which reads as the
+default on both versions.
+
+**Reason:** a 0.1.4 `PATCH` of the onboarding setting replaces the setting with the fields it
+sends and then writes the setting's `briefing` (or a removal, for none or an empty one) as the
+next `project` text (`onboarding.replace_setting` and `routes/briefings.from_onboarding` at
+c7a638b9). Without the copy, a 0.1.4 hub after a rollback shows an empty briefing in its
+dashboard's onboarding form, and the next save there removes the briefing 0.1.5 had written.
+With the copy, 0.1.4 shows that briefing in the setting, so its dashboard, which sends the
+form's briefing back, and any client that sends back the setting it read keep it.
+
+**What it does not cover (round 2, the lead's ruling):** a 0.1.4 request that sends the
+setting without a briefing still removes the `project` text: that is 0.1.4's documented "the
+object replaces the previous one", and no step on the 0.1.5 side changes what a 0.1.4
+instance does with a request. Clients written for 0.1.5 send no briefing. So the guarantee is
+only: the upgrade uses the full stop of `deploy/scripts/helm-upgrade.sh`, so 0.1.4 and 0.1.5
+never write side by side; after a rollback, onboarding changes go through the 0.1.4 dashboard
+or carry the briefing, and open tabs are reloaded; a removed text stays a version, and
+`docs/upgrade/0.1.5.md` has the step that sets it again. An earlier version of this entry
+claimed the copy also covered a rolling deploy and every check-in change on 0.1.4; the round 2
+reproduction showed that was too much. The mirror goes in 0.1.6, when no supported version
+reads the setting's briefing any more.
+
+**Rejected alternative:** no copy and a reconcile step on the upgrade page only: copy every
+project's text into the setting by SQL before a downgrade, and change no check-in until then.
+It needs JSON SQL that differs between PostgreSQL, MariaDB and SQLite, relies on the operator
+running it before 0.1.4 takes a write, and 0.1.4 offers no API to restore the copy (re-saving
+the same `project` text there is a no-op that copies nothing).
+
+## An agent with trust `outside` gets no project briefing layer
+
+**Id:** d5865f77-0944-4d16-a6d9-e214902d9697
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** implementation session, 2026-12-07 (tsk-dm49920zkhdq); `docs/api.md` §2.3 "What it reads" (an outsider's agent reads no project text, `GET …/briefings` is members-only) and §6.28 ("an agent with trust `outside`, whose packet carries no project text")
+**Revisit when:** §2.3 lets an outsider's agent read the project's briefings, or a public project's briefings become public (§6.28, the public agent page)
+**See:** briefings.md#the-packet-carries-the-layers-and-the-onboarding-setting-refuses-the-briefing-a-break-within-v1-without-a-transition — 53eaada3-8f9e-4884-9d8a-31a4106bb60c — as of 2026-12-07
+
+`layers(…, outside=True)` leaves out `owner_global`, `role` and `project`
+for an agent with trust `outside`, in the packet and in the view of
+§19.3.1; its guides, its own owner's global text and its own text stay.
+
+**Reason:** the one-text packet gave such an agent its own text and
+never the project's briefing; the layers keep that line and add no text
+it could not read before. The guides stayed, as `membership.guide` gave
+them before, and its own owner's text is its owner's.
+
+**Rejected alternatives:**
+- Every layer, as a member gets them: would hand an outsider's agent the
+  project owner's global and role texts, which no route lets it read.
+- Only the hub's defaults for the guides as well: would change what such
+  an agent got before the layers, beyond what the break was for.
 
 ## The firewall compares each other owner's agent's layers before and after a change, and a waiting layer keeps its text in a hold
 

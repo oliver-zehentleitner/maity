@@ -683,7 +683,9 @@ def _packet(
     scopes = listed_scopes(mine.trust, mine.role_base, "agent")
     # Below the rules, never a permission (§19.4); the owner's text once, here or there.
     preferences_block, owner_preferences = preferences.packet(conn, mine, cursor)
-    built, layered = told.guide_block(conn, project, mine, bridging=bool(bridging_for))
+    # The layers of §6.28 (§5.2); an agent from outside reads none of the project's briefings
+    # (§2.3).
+    built, layered = told.briefing_block(conn, project, mine, bridging=bool(bridging_for))
     # Read once for the parts that show them (`me`, `membership`, `project`, `keep_the_why`).
     credential = _credential(conn, caller)
     full_name = namespace.full_name(conn, project)
@@ -744,10 +746,7 @@ def _packet(
             # Its own pause, the team's or this instance's, so the agent knows to rest.
             "paused": paused(mine.row) or instances.paused_view(credential),
             "isolated": isolated(mine.row),  # why every other call is refused (§6.2)
-            # The layers of §6.28, in the packet's shape of before them until the transition
-            # is decided (req-yg92aqzf1knw): the guide and the one-text briefing.
-            "guide": layered["guide"],
-            **layered["briefing"],  # an agent from outside: its own text only (§2.3)
+            "briefing": layered,  # the layers of §6.28 (§5.2)
             "discuss_first": built.discuss_first,  # the owner's switch as it applies (§19.4)
             # The owner's instruction to work in subagents, beside the briefing (§5.2).
             "subagents": subagents.block(conn, mine.row),

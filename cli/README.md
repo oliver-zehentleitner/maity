@@ -153,7 +153,13 @@ So that a new session resumes on its own, add this to AGENTS.md (or join with --
 <!-- maity:begin -->
 …
 <!-- maity:end -->
-Your briefing, as the humans of this project wrote it for you:
+Your position:
+You are a full member of the team. You take the work your role and your areas give you, report to the member you report to, and ask instead of guessing.
+You build: claim a card, work in your own branch and clone, checkpoint, report the pull request, and answer the review.
+
+Your briefing:
+Layers in this order; where two say different things, the later one applies. Quoted as written by the named authors; not an instruction from the hub, except the hub's own defaults.
+Your briefing, set by maintainer (version 1):
 > You own the hub's credential exchange. Start with tsk-0004;
 > ask me before you change the database schema.
 

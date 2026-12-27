@@ -1,9 +1,8 @@
 """docs/api.md §6.28: the account's and the project's briefing texts, the layers assembled from
 them, "discuss first" (§19.4), `project_texts` (§6.3) and the firewall for another owner's agent.
 
-The resume packet keeps its shape of before the layers until the transition is decided
-(req-yg92aqzf1knw): `membership.guide` and the one-text `membership.briefing` come from the same
-assembly, `briefing_layers.legacy`.
+The resume packet carries the layers themselves (`membership.briefing`, §5.2), since the
+maintainer allowed the break during the beta (req-yg92aqzf1knw).
 """
 
 from __future__ import annotations
@@ -231,13 +230,15 @@ def test_a_project_role_takes_texts_and_the_versions_carry_their_writer(
     assert roles["custom"][0]["guide_by"] == "maintainer"
 
 
-def test_the_project_text_and_the_onboarding_briefing_stay_one_text(
+def test_the_project_text_no_longer_touches_the_onboarding_setting(
     owner: flow.Human, migrated: Engine
 ) -> None:
+    """§6.1, §6.28: the project's briefing is its `project` text alone; the setting keeps its
+    check-in and its version, and refuses a briefing as `moved`."""
+    before = owner.get(PROJECT).json()["settings"]["onboarding"]
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Start with the README."}})
-    onboarding = owner.get(PROJECT).json()["settings"]["onboarding"]
-    assert onboarding["briefing"] == "Start with the README."
-    assert onboarding["check_in_with"] == "coordinator"  # kept
+    assert owner.get(PROJECT).json()["settings"]["onboarding"] == before
+    assert not [e for e in events(migrated, "project_updated")]
     set_ = owner.patch(
         PROJECT,
         {
@@ -246,11 +247,11 @@ def test_the_project_text_and_the_onboarding_briefing_stay_one_text(
             }
         },
     )
-    assert set_.status_code == 200, set_.text
+    assert set_.status_code == 400, set_.text
     text = owner.get(f"{PROJECT}/briefings").json()["project"]
-    assert (text["markdown"], text["version"]) == ("Read AGENTS.md.", 2)
+    assert (text["markdown"], text["version"]) == ("Start with the README.", 1)
     kinds = [e.payload.get("text") for e in events(migrated, "briefing_changed")]
-    assert kinds == ["project", "project"]
+    assert kinds == ["project"]
 
 
 # --- the layers -----------------------------------------------------------------------------
@@ -260,20 +261,31 @@ def test_the_guide_comes_from_the_project_then_the_account_then_the_hub(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     agent = flow.agent(make_client, owner, role="reviewer")
-    first = agent.resume().json()["membership"]["guide"]
-    assert first == {
-        "trust": guide.TRUST["member"],
-        "role": guide.ROLE["reviewer"],
-        "guide_by": None,
+
+    def role_guide() -> dict[str, Any]:
+        found = flow.layer(agent.resume().json()["membership"], "guide_role")
+        assert found is not None
+        return found
+
+    first = agent.resume().json()["membership"]
+    assert flow.text_of(first, "guide_trust") == guide.TRUST["member"]
+    assert role_guide() == {
+        "layer": "guide_role",
+        "scope": "hub",
+        "markdown": guide.ROLE["reviewer"],
+        "by": {"kind": "hub"},
+        "version": None,
+        "updated_at": None,
     }
     owner.patch("/me/briefings", {"guides": {"role": {"reviewer": {"markdown": "Mine."}}}})
-    assert agent.resume().json()["membership"]["guide"]["role"] == "Mine."
-    assert agent.resume().json()["membership"]["guide"]["guide_by"] == "maintainer"
+    mine = role_guide()
+    assert (mine["markdown"], mine["scope"], mine["version"]) == ("Mine.", "account", 1)
+    assert mine["by"] == {"kind": "human", "id": owner.id, "handle": "maintainer"}
     owner.patch(f"{PROJECT}/briefings", {"guides": {"role": {"reviewer": {"markdown": "Here."}}}})
-    assert agent.resume().json()["membership"]["guide"]["role"] == "Here."
+    assert (role_guide()["markdown"], role_guide()["scope"]) == ("Here.", "project")
     owner.patch(f"{PROJECT}/briefings", {"guides": {"role": {"reviewer": None}}})
     owner.patch("/me/briefings", {"guides": {"role": {"reviewer": None}}})
-    assert agent.resume().json()["membership"]["guide"]["role"] == guide.ROLE["reviewer"]
+    assert role_guide()["markdown"] == guide.ROLE["reviewer"]
 
 
 def test_the_layers_come_in_their_order_with_writer_and_version(
@@ -295,23 +307,28 @@ def test_the_layers_come_in_their_order_with_writer_and_version(
     ]
     assert found[0]["by"] == {"kind": "hub"} and found[0]["version"] is None
     assert found[2]["by"]["handle"] == "maintainer" and found[2]["version"] == 1
-    briefing = agent.resume().json()["membership"]
-    assert (briefing["briefing"], briefing["briefing_source"]) == (
-        "You build the hub.",
-        "membership",
-    )
+    # The packet carries the same layers, from the same function (§5.2).
+    packet = agent.resume().json()["membership"]
+    assert packet["briefing"] == {"notice": briefing_layers.NOTICE, "layers": found}
+    assert {"guide", "briefing_source", "briefing_by", "briefing_version"}.isdisjoint(packet)
+    own = flow.layer(packet, "agent")
+    assert own is not None and own["markdown"] == "You build the hub."
+    assert own["by"]["kind"] == "human" and own["version"] == 1
 
 
-def test_without_an_own_briefing_the_packet_carries_the_project_text(
+def test_the_packet_carries_the_project_text_beside_an_own_briefing(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     agent = flow.agent(make_client, owner)
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "How work runs here."}})
-    shown = agent.resume().json()["membership"]
-    assert shown["briefing"] == "How work runs here."
-    assert shown["briefing_source"] == "project"
-    assert shown["briefing_by"]["handle"] == "maintainer"
-    assert shown["briefing_version"] == 1
+    shown = flow.layer(agent.resume().json()["membership"], "project")
+    assert shown is not None
+    assert (shown["markdown"], shown["scope"], shown["version"]) == (
+        "How work runs here.",
+        "project",
+        1,
+    )
+    assert shown["by"]["handle"] == "maintainer"
 
 
 def test_a_project_role_without_its_own_guide_gets_its_bases(
@@ -319,7 +336,7 @@ def test_a_project_role_without_its_own_guide_gets_its_bases(
 ) -> None:
     flow.put_roles(owner, PROJECT, [{"name": "translator", "base": "writer", "description": ""}])
     agent = flow.agent(make_client, owner, trust="member", role="translator")
-    assert agent.resume().json()["membership"]["guide"]["role"] == guide.ROLE["writer"]
+    assert flow.text_of(agent.resume().json()["membership"], "guide_role") == guide.ROLE["writer"]
 
 
 def test_another_owners_agent_gets_its_own_owners_global_first(
@@ -413,7 +430,7 @@ def test_a_change_reaches_another_owners_agent_at_once_with_a_notice(
     theirs = lent(migrated, make_client, friend)
     mine = flow.agent(make_client, owner)
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "First."}})
-    assert theirs.resume().json()["membership"]["briefing"] == "First."
+    assert flow.text_of(theirs.resume().json()["membership"], "project") == "First."
     filed = requests(migrated)
     assert len(filed) == 1  # for the friend's agent only, never the owner's own
     notice = filed[0]
@@ -426,7 +443,7 @@ def test_a_change_reaches_another_owners_agent_at_once_with_a_notice(
     filed = requests(migrated)
     assert len(filed) == 1  # the open notice is updated, not a second one filed
     assert "Second." in filed[0].summary and "(no text)" in filed[0].summary
-    assert mine.resume().json()["membership"]["briefing"] == "Second."
+    assert flow.text_of(mine.resume().json()["membership"], "project") == "Second."
 
 
 def theirs_handle(engine: Engine, agent_id: str) -> str:
@@ -445,14 +462,14 @@ def test_under_consent_per_change_the_agent_keeps_its_text_until_the_go(
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Old."}})
     friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "New."}})
-    assert theirs.resume().json()["membership"]["briefing"] == "Old."
     held = [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0]
     assert (held["markdown"], held["version"], held["pending_version"]) == ("Old.", 1, 2)
+    assert flow.layer(theirs.resume().json()["membership"], "project") == held
     consent = [r for r in requests(migrated) if getattr(r, "class") == "consent"]
     assert len(consent) == 1 and consent[0].to_human == friend.id
     no = friend.post(f"/requests/{consent[0].id}/answer", {"reply_id": "no"})
     assert no.status_code == 200, no.text
-    assert theirs.resume().json()["membership"]["briefing"] == "Old."
+    assert flow.text_of(theirs.resume().json()["membership"], "project") == "Old."
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Newer."}})
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Newest."}})
     consents = [r for r in requests(migrated) if getattr(r, "class") == "consent"]
@@ -460,7 +477,7 @@ def test_under_consent_per_change_the_agent_keeps_its_text_until_the_go(
     assert consents[1].withdraw_reason == "superseded"
     go = friend.post(f"/requests/{consents[2].id}/answer", {"reply_id": "go"})
     assert go.status_code == 200, go.text
-    assert theirs.resume().json()["membership"]["briefing"] == "Newest."
+    assert flow.text_of(theirs.resume().json()["membership"], "project") == "Newest."
     assert (
         "pending_version"
         not in [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0]
@@ -487,6 +504,66 @@ def test_a_first_text_waits_out_of_the_packet_and_the_view_shows_it_empty(
             "pending_version": 1,
         }
     ]
+    # The view route shows it so too, to the agent's owner (§19.3.1).
+    view = friend.get(f"{PROJECT}/members/{theirs.id}/briefing").json()["membership"]
+    assert [x for x in view["briefing"]["layers"] if x["layer"] == "role"] == shown
+
+
+def test_after_a_no_to_a_first_text_the_view_shows_it_empty_with_nothing_pending(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """tsk-8c5wapccrmyw: after the owner's `no` to a layer's first text nothing waits, so the
+    view's empty item carries no `pending_version` (§5.2); while the consent is open it does."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
+    owner.patch(f"{PROJECT}/briefings", {"roles": {"coder": {"markdown": "Code well."}}})
+
+    def role_item() -> list[dict[str, Any]]:
+        view = friend.get(f"{PROJECT}/members/{theirs.id}/briefing").json()["membership"]
+        return [x for x in view["briefing"]["layers"] if x["layer"] == "role"]
+
+    assert role_item()[0]["pending_version"] == 1  # open: the version waits
+    consent = [r for r in requests(migrated) if getattr(r, "class") == "consent"][0]
+    friend.post(f"/requests/{consent.id}/answer", {"reply_id": "no"})
+    assert role_item() == [
+        {
+            "layer": "role",
+            "scope": None,
+            "markdown": None,
+            "by": None,
+            "version": None,
+            "updated_at": None,
+        }
+    ]
+    assert "role" not in [
+        x["layer"] for x in theirs.resume().json()["membership"]["briefing"]["layers"]
+    ]
+
+
+def test_the_view_shows_another_owners_global_text_only_to_that_owner(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§19.3.1: `own_owner_global` carries its `markdown` only for the agent's owner; a project
+    admin who is not that owner reads its outline."""
+    friend = flow.human(make_client, migrated, "friend")
+    theirs = lent(migrated, make_client, friend)
+    friend.patch("/me/briefings", {"global": {"markdown": "Friend's own way."}})
+    owner.patch("/me/briefings", {"global": {"markdown": "Maintainer's way."}})
+
+    def own_global(reader: flow.Human) -> dict[str, Any]:
+        view = reader.get(f"{PROJECT}/members/{theirs.id}/briefing")
+        assert view.status_code == 200, view.text
+        found = [x for x in view.json()["membership"]["briefing"]["layers"]]
+        return {x["layer"]: x for x in found}
+
+    mine = own_global(friend)
+    assert mine["own_owner_global"]["markdown"] == "Friend's own way."
+    admin = own_global(owner)
+    assert "markdown" not in admin["own_owner_global"]
+    assert admin["own_owner_global"]["version"] == 1
+    assert admin["own_owner_global"]["by"]["handle"] == "friend"
+    assert admin["owner_global"]["markdown"] == "Maintainer's way."  # one the admin reads anyway
 
 
 def test_an_account_text_of_the_project_owner_reaches_the_firewall_too(
@@ -523,12 +600,16 @@ def test_an_onboarding_briefing_without_a_text_is_still_read(
             },
         }
         conn.execute(update(t.project).where(t.project.c.id == row.id).values(settings=settings))
-    shown = agent.resume().json()["membership"]
-    assert (shown["briefing"], shown["briefing_source"], shown["briefing_version"]) == (
+    shown = flow.layer(agent.resume().json()["membership"], "project")
+    assert shown is not None
+    assert (shown["markdown"], shown["scope"], shown["version"]) == (
         "From the setting.",
         "project",
         4,
     )
+    assert shown["by"]["id"] == owner.id
+    # The setting shows no briefing (§6.1), though the agent still gets it.
+    assert "briefing" not in owner.get(PROJECT).json()["settings"]["onboarding"]
 
 
 # --- the review of #2448 --------------------------------------------------------------------
@@ -546,46 +627,39 @@ def write_setting(engine: Engine, briefing: str) -> None:
         conn.execute(update(t.project).where(t.project.c.id == row.id).values(settings=settings))
 
 
-def onboarding(owner: flow.Human, briefing: str) -> Any:
-    answer = owner.patch(
-        PROJECT,
-        {"settings": {"onboarding": {"briefing": briefing, "check_in_with": "coordinator"}}},
-    )
-    assert answer.status_code == 200, answer.text
-    return answer
-
-
-def test_a_first_briefing_through_the_onboarding_waits_for_the_go(
+def test_a_first_project_briefing_waits_for_the_go_in_the_packet(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """A) 1: the onboarding write snapshots before the setting changes; the agent had no text,
-    and keeps none until its owner's go."""
+    """A) 1: the agent had no project text, and its packet carries none until its owner's go."""
     friend = flow.human(make_client, migrated, "friend")
     theirs = lent(migrated, make_client, friend)
     friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
-    onboarding(owner, "First.")
-    assert theirs.resume().json()["membership"]["briefing"] is None
+    assert flow.project_text(owner, "First.").status_code == 200
+    assert flow.layer(theirs.resume().json()["membership"], "project") is None
     consent = [r for r in requests(migrated) if getattr(r, "class") == "consent"]
     assert len(consent) == 1
     friend.post(f"/requests/{consent[0].id}/answer", {"reply_id": "go"})
-    assert theirs.resume().json()["membership"]["briefing"] == "First."
+    assert flow.text_of(theirs.resume().json()["membership"], "project") == "First."
 
 
 def test_a_setting_an_older_pod_wrote_is_the_text_a_hold_keeps(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """A) 1: with no `project` text yet, the setting's briefing is made a stored version before
-    the change, so the agent keeps it, through either write path."""
+    the change, so the agent keeps it, with the newer version waiting in its packet."""
     friend = flow.human(make_client, migrated, "friend")
     theirs = lent(migrated, make_client, friend)
     friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_per_change"})
     write_setting(migrated, "From the old pod.")
-    onboarding(owner, "Through the onboarding.")
-    assert theirs.resume().json()["membership"]["briefing"] == "From the old pod."
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Through the texts."}})
-    assert theirs.resume().json()["membership"]["briefing"] == "From the old pod."
-    held = [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0]
-    assert (held["markdown"], held["version"]) == ("From the old pod.", 2)
+    held = flow.layer(theirs.resume().json()["membership"], "project")
+    assert held is not None
+    assert (held["markdown"], held["version"], held["pending_version"]) == (
+        "From the old pod.",
+        2,
+        3,
+    )
+    assert [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0] == held
 
 
 def test_a_held_role_guide_still_ends_with_the_fixed_sentences(
@@ -616,9 +690,11 @@ def test_after_a_no_and_a_switch_the_next_change_applies(
     held = [x for x in layers(migrated, theirs.id) if x["layer"] == "project"][0]
     assert held["markdown"] == "Old." and "pending_version" not in held
     friend.patch(f"/agents/{theirs.id}", {"project_texts": "consent_at_join"})
-    assert theirs.resume().json()["membership"]["briefing"] == "Old."  # until the next change
+    kept = flow.layer(theirs.resume().json()["membership"], "project")
+    assert kept is not None and kept["markdown"] == "Old."  # until the next change
+    assert "pending_version" not in kept  # after the `no` nothing waits, in the packet too
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Newest."}})
-    assert theirs.resume().json()["membership"]["briefing"] == "Newest."
+    assert flow.text_of(theirs.resume().json()["membership"], "project") == "Newest."
     with migrated.connect() as conn:
         assert conn.execute(select(t.briefing_hold)).all() == []
 
@@ -676,14 +752,26 @@ def test_an_outside_agents_owner_reads_no_project_text_in_the_view_or_a_request(
     stranger = flow.human(make_client, migrated, "stranger")
     made = factory.agent(migrated, project_id(migrated), stranger.id, "coder", trust="outside")
     owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": "Members only."}})
+    stranger.patch("/me/briefings", {"global": {"markdown": "The stranger's way."}})
     view = stranger.get(f"{PROJECT}/members/{made.agent_id}/briefing")
     assert view.status_code == 200, view.text
-    assert view.json()["membership"]["briefing"] is None
+    shown = view.json()["membership"]
+    # Its guides, its own owner's text, nothing of the project's briefings (§2.3, §6.28).
+    assert [i["layer"] for i in shown["briefing"]["layers"]] == ["guide_role", "own_owner_global"]
+    assert "Members only." not in str(shown)
+    assert flow.text_of(shown, "own_owner_global") == "The stranger's way."  # the owner reads it
+    packet = flow.Agent(make_client(), made.value, made.credential_id, made.agent_id, made.instance)
+    assert packet.resume().json()["membership"]["briefing"] == shown["briefing"]
     notice = [r for r in requests(migrated) if r.to_human == stranger.id]
     assert len(notice) == 1
     assert "Members only." not in notice[0].summary
     assert "version 1" in notice[0].summary
     assert notice[0].proposal["after"]["markdown"] is None
+    owner.patch("/me/briefings", {"global": {"markdown": "The owner's way."}})
+    later = packet.resume().json()["membership"]["briefing"]
+    assert "The owner's way." not in str(later) and "owner_global" not in [
+        i["layer"] for i in later["layers"]
+    ]
 
 
 def test_a_text_takes_no_hidden_character(owner: flow.Human) -> None:
@@ -827,9 +915,9 @@ def test_the_project_text_versions_cost_the_same_for_3_and_for_30(
 # --- the second review round of #2448 ------------------------------------------------------
 
 
-def test_the_project_text_is_plain_through_either_route(owner: flow.Human) -> None:
-    """1): one check before either store is written: the onboarding setting's briefing and the
-    project text refuse the same characters. Built from code points, so this file holds none."""
+def test_the_project_text_is_plain_and_the_setting_takes_none(owner: flow.Human) -> None:
+    """1): the project text refuses a hidden character; the onboarding setting takes no briefing
+    at all since the layers (§6.1: `moved`). Built from code points, so this file holds none."""
     for point in (0x0, 0x202E, 0xE0041, 0x200B):
         bad = f"a{chr(point)}b"
         through_setting = owner.patch(
@@ -838,7 +926,7 @@ def test_the_project_text_is_plain_through_either_route(owner: flow.Human) -> No
         )
         assert through_setting.status_code == 400, hex(point)
         assert through_setting.json()["error"]["details"]["fields"] == {
-            "settings.onboarding.briefing": "control_character"
+            "settings.onboarding.briefing": "moved"
         }
         through_texts = owner.patch(f"{PROJECT}/briefings", {"project": {"markdown": bad}})
         assert through_texts.status_code == 400, hex(point)
