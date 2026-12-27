@@ -1316,11 +1316,11 @@ How to read an entry:
 
 ### The token record and the token file
 
-- **Rule:** the runner's record that names where `maity glab mr merge` reads its token has at most the first size, and a file's path in it the second; the token file has at most the third size, its line end included, and the token the fourth length.
+- **Rule:** the runner's record that names where `maity glab mr merge` reads its token has at most the first size, and a file's path in it the second, which is also the longest path the runner's configuration takes as `forge_token_file`; the token file has at most the third size, its line end included, and the token the fourth length. A larger token file is refused by the merge command and is a warning of `maity-runner check`.
 - **Value:** 8192 bytes; 4096 bytes; 4096 bytes; 2048 characters.
 - **Change:** fixed.
-- **Why:** reason not recorded.
-- **Code:** `cli/src/maity/forgetoken.py`, `RECORD_MAX`, `PATH_MAX`, `TOKEN_FILE_MAX`, `TOKEN_MAX`.
+- **Why:** reason not recorded for the numbers. The configuration takes exactly the paths the merge command reads, because a path taken there and refused here would show only at the lead's first merge (`cli/context/runner.md`).
+- **Code:** `cli/src/maity/forgetoken.py`, `RECORD_MAX`, `PATH_MAX`, `TOKEN_FILE_MAX`, `TOKEN_MAX`; `cli/runner/src/maity_runner/config.py`, `_token_file`.
 - **Contract:** not in the contract.
 
 ## The runner's own limits
@@ -1467,6 +1467,15 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** an RSA key of 8192 bits is under 7 KiB (the comment at the constant).
 - **Code:** `cli/runner/src/maity_runner/pushkey.py`, `KEY_MAX`.
+- **Contract:** not in the contract.
+
+### The check's look at a token file
+
+- **Rule:** where the agents have a user of their own, `maity-runner check` looks at a token file as that user and waits this long for the answer; without one it warns that the file could not be looked at. Of a finding that comes back, at most the second value is shown.
+- **Value:** 20 seconds; 400 characters.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `cli/runner/src/maity_runner/commands.py`, `TOKEN_LOOK_TIMEOUT`, `TOKEN_PROBLEM_MAX`.
 - **Contract:** not in the contract.
 
 ### Downloads of the harness tools

@@ -17,10 +17,13 @@
   rules for a shared machine generally, without details of one machine;
   `docs/runners-lab.md` says at its top which date and version it describes;
   the install guide names no hosting company.
-- docs: the runner guide, the runner package's README and the upgrade page
-  name the lead's GitLab merge, `maity glab mr merge`, and say that it is
-  not usable until the runner's side is built; the dashboard guide says how
-  the storage per person names a person.
+- docs: the upgrade page names the lead's GitLab merge,
+  `maity glab mr merge`, the runner's `forge_token_file` it needs and what
+  `maity-runner check` says about a token file; the runner guide and the
+  runner package's README say that the lead's `maity gh` commands are for
+  GitHub and point to the GitLab merge; the limits page has the time of
+  `check`'s look at a token file; the dashboard guide says how the storage
+  per person names a person.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.
