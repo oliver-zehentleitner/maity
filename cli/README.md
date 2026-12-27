@@ -1197,12 +1197,16 @@ run in a placed session. One shape (`maity glab --help`):
 maity glab mr merge <iid> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>)
 ```
 
-Not usable yet: the runner's side is not built. The command reads its
-token source from a record of the runner's, `forge_token`, which no
-runner writes yet; until one does, every call ends with "the runner names
-no token source for this clone's repository". The runner's configuration
-keys for it, and what an admin should weigh when choosing a token, come
-with that part.
+The command reads its token source from a record of the runner's,
+`forge_token`, which the runner writes at each start of a placement whose
+repository grant names a token file (`forge_token_file`, beside
+`pull_requests` and `lead`). Without that key every call ends with "the
+runner names no token source for this clone's repository".
+[`runner/README.md`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/README.md)
+has the key, what the file must hold,
+and what an admin should weigh when choosing a token: `maity` reads the
+file as the agents' user, so every process of that user outside a sandbox
+can read it too.
 
 The merge is a squash merge by iid (`!<iid>`), under the same grants as
 `maity gh pr merge`: `pull_requests = true` and `lead = true` in the
