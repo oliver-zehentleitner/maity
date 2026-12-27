@@ -2366,14 +2366,29 @@ window.Maity = window.Maity || {};
       totals[h].count += 1;
     });
     // project for project:admin, by_human for members:admin: both a human's scopes (mine.may), so an
-    // admin agent and a proxy get null for both.
+    // admin agent and a proxy get null for both; names under by_human's gate, for exactly its humans.
     const as = fixtureAs ? reader : null;
+    const byHuman = scopeIn(slug, "members:admin", as) ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null;
     return {
       mine: { used: humanUsed(slug, human), quota: capOf(share.value), source: share.source,
         pending: { count: pending.length, used: sizeOf(pending), max_count: 20, max_used: 100 * 1024 * 1024 } },
       project: scopeIn(slug, "project:admin", as) ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null,
-      by_human: scopeIn(slug, "members:admin", as) ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null,
+      by_human: byHuman,
+      names: byHuman ? Object.fromEntries(byHuman.map((x) => [x.human, humanName(slug, x.human)])) : null,
     };
+  }
+  // §8.7.1 `names`: a human as the account is now, handle only; a deleted account, or one the
+  // fixture does not know, without a handle (§2.9). The fixture knows a human from the project's
+  // members, the instance's users, or the global name of an agent they own (`<owner>/<handle>`).
+  function humanName(slug, id) {
+    const members = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+    const user = fixtures()["admin-users.json"].items.find((u) => u.id === id);
+    if (user && user.deleted_at) return { handle: null, deleted: true };
+    const member = members.find((m) => m.id === id);
+    const agent = members.concat(fixtures()["agents.json"].items)
+      .find((m) => m.owner_id === id && typeof m.name === "string" && m.name.includes("/"));
+    const handle = (member && member.handle) || (user && user.handle) || (agent && agent.name.split("/")[0]) || null;
+    return handle ? { handle, deleted: false } : { handle: null, deleted: true };
   }
   // The ids a message names, each a pending upload of the poster; bound to it.
   function bindAttachments(slug, ids, seq, path) {
@@ -5264,8 +5279,15 @@ window.Maity = window.Maity || {};
     // The cross-project inbox: every open request waiting for this human,
     // each with its project.
     // Personal requests (§7) are the human's own, listed here only.
-    ["GET", /^\/requests$/, () => ({
-      items: me().projects.flatMap((p) => openFor(p.slug).map((r) => Object.assign(
+    // `personal` and `project` keep what the hub keeps (§7): a `project` that is no
+    // <owner>/<slug> is invalid, one of no project lists nothing.
+    ["GET", /^\/requests$/, (m, body, path, query) => {
+      const personal = query.get("personal");
+      const named = query.get("project");
+      if (named !== null && !/^[a-z0-9][a-z0-9-]{1,30}\/[a-z0-9][a-z0-9-]{1,62}$/.test(named)) {
+        fail(400, "invalid", "the request does not validate", path, { fields: { project: "malformed" } });
+      }
+      const items = me().projects.flatMap((p) => openFor(p.slug).map((r) => Object.assign(
         { project: { slug: project(p.slug, "").slug, full_name: p.full_name, name: p.name, state: project(p.slug, "").state } }, r)))
         // A list shows no proposal (§7, §19.4) and no chat request's boxes (§9.6): GET /requests/{id} has them.
         // A personal request addressed to another human is theirs, not this one's.
@@ -5274,9 +5296,13 @@ window.Maity = window.Maity || {};
           delete listed.memory_proposal;
           delete listed.chat_access_request;
           return listed;
-        })),
-      next_cursor: null,
-    })],
+        }));
+      return {
+        items: items.filter((r) => (personal === null || !!r.personal === (personal === "true"))
+          && (named === null || (r.project && r.project.full_name) === named)),
+        next_cursor: null,
+      };
+    }],
     ["GET", /^\/requests\/([^/]+)$/, (m, body, path) => {
       const req = personalRequests().find((r) => r.id === m[1] && (!/^human:/.test(r.to || "") || r.to === "human:" + me().member.id));
       if (!req) fail(404, "not_found", "Not found", path);

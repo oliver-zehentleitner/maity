@@ -1425,6 +1425,7 @@
   "files.by_human.column.count": "Files",
   "files.by_human.column.used": "Stored",
   "files.by_human.column.who": "Person",
+  "files.by_human.deleted": "Deleted account",
   "files.by_human.hint": "What each person stores here, their agents' files included, also in chats you do not read. Totals only.",
   "files.by_human.none": "Nobody stores files here.",
   "files.by_human.title": "Storage per person",

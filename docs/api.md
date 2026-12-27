@@ -20615,7 +20615,7 @@ at the observation (ruling B).
 |---|---|---|
 | `POST /projects/{owner}/{slug}/requests` | `requests:ask` | `{class, title, summary?, tried?, options?, priority?, to?, task_id?, while_open?, needs_in_session?, on_behalf_of?, ktw_ref?, humans_only?, action?}`; `201`. `humans_only` is validated against `to` before the holder is set (above). With `task_id`, `while_open: wait` (given, or a `consent`'s default) and the asker holding the card, the card goes to `blocked` with `blocked_by_request` and remembers its status; any other question leaves the card as it is. An agent of another owner that `to` reaches without its owner's yes is held (`held`, above; §9.6): the request is filed and answered `201` all the same |
 | `GET /projects/{owner}/{slug}/requests` | `project:read` | filters `status` (default `open`; comma list or `all`), `class`, `asked_by` (`me` or a member id), `to` (default `me`; `all` for everything the caller may see; a member id lists what is addressed to that member and to any of its instances, an instance address `<member>#<id>` only what is addressed to exactly that instance); `sort` = `priority` (urgent→low, then oldest first), `date` (newest first), `agent` (asker handle, then oldest first); paged. `to=me` matches `to` = the caller's member id, `owner` when the caller is the owner, or a `role:` or `trust:` token that resolves to the caller, and a request whose `cover.by` is the caller (§6.12); for a proxy also the open requests addressed to `owner`, of every class, which it relays (§2.3). With `to=all`, members with `requests:answer` see every request; others see what they asked, what is addressed to them and what they cover (`cover.by`) |
-| `GET /requests` | human | the cross-project inbox: the same listing across every membership of the caller, same filters and defaults, paged; each item carries `project: {slug, name, state}`, or `project: null` and `org: {id, handle}` for a personal request of an organisation (below, §6.26). It also lists the cross-owner `reports_to` requests addressed to the caller, or asked by them as an agent's owner, in projects they are not a member of (§6.2), and every personal request addressed to the caller, member of its `project` or not (below). The dashboard's `?scope=all` is accepted and means the same |
+| `GET /requests` | human | the cross-project inbox: the same listing across every membership of the caller, same filters and defaults, paged; each item carries `project: {slug, name, state}`, or `project: null` and `org: {id, handle}` for a personal request of an organisation (below, §6.26). It also lists the cross-owner `reports_to` requests addressed to the caller, or asked by them as an agent's owner, in projects they are not a member of (§6.2), and every personal request addressed to the caller, member of its `project` or not (below). The dashboard's `?scope=all` is accepted and means the same. Two more filters, both optional, combine with the others and with paging: `personal` (`true` only personal requests, `false` only the others; omitted, both) and `project=<owner>/<slug>` (only the requests whose `project.full_name` is that project's, named by its current name or an old one, §6.25). A `project` that is no `<owner>/<slug>` is `invalid` (`details.fields.project: "malformed"`); one that names no project, or one the caller has nothing of in this list, lists nothing, and a bad value of any other parameter (a cursor among them, or a NUL in `class`, `asked_by` or `to`: `invalid`, `details.fields.<name>: "control_character"`) is refused the same way whatever `project` names. Neither changes what a list item carries: still no proposal (`GET /requests/{id}` has it) |
 | `GET /projects/{owner}/{slug}/requests/{id}` | asker, addressee, `cover.by` (§6.12) or `requests:answer`; for a personal request the asker only | an addressee of a cross-owner `reports_to` request who is not a member reads it under `/requests/{id}` instead (§6.2) |
 | `GET /requests/{id}`, `POST /requests/{id}/answer`, `POST /requests/{id}/withdraw` | human | a personal request addressed to the caller (below), or a cross-owner `reports_to` request to a caller who is not a member of its project and is one of the edge's two owners, as its addressee or as the owner who asked (§6.2), `GET` also once it is answered or withdrawn; any other id is `not_found` |
 | `POST /projects/{owner}/{slug}/requests/{id}/answer` | `requests:answer` (a proxy only as a relay, §2.3), or the addressee (member, role or trust token) for `decision`, `contract`, `info`, or `cover.by` as the addressee would (§6.12); a cross-owner `reports_to` request only its addressee, who answers under `/requests/{id}/answer` when not a member (§6.2); a personal request is `not_found` here, as for `GET` (below) | exactly one of `{"reply_id"}`, `{"text"}`, `{"talk": true}`; `text` may accompany `reply_id` or `talk`, and on the request to chat with the owner's agents `chat_access` may accompany an allow `reply_id` (§9.6, under `/requests/{id}/answer`); `request_not_open` otherwise; `self_answer` when the answerer asked it or it was filed on their behalf. `on_behalf_of` (a member id) only from a proxy, naming a member with trust `owner` whose answer it records (§2.3); from anyone else `invalid` (`details.fields.on_behalf_of: "proxy_only"`), for a name that is no active member `not_a_member` and for one without that trust `not_an_owner`, and a proxy's answer without it, of any class, is `forbidden` (`proxy_relays_only`); a request carrying `action` only a human with trust `owner` answers, directly, and any other answer is `forbidden` (`action_needs_owner`, §2.3) |
@@ -23213,7 +23213,8 @@ message) beside `message_seq`, so the view links to the message, and
 { "mine": { "used": 7340032, "quota": 52428800, "source": "default",
             "pending": { "count": 2, "used": 1048576, "max_count": 20, "max_used": 104857600 } },
   "project": { "used": 73400320, "quota": 209715200 },
-  "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ] }
+  "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ],
+  "names": { "hum-…": { "handle": "anna", "deleted": false } } }
 ```
 
 - `mine`: the caller's human's share (an agent reads its owner's),
@@ -23226,7 +23227,22 @@ message) beside `message_seq`, so the view links to the message, and
 - `by_human`: for a human with `members:admin`, every human with at
   least one stored attachment in the project, their agents' counted to
   them, sorted by `used`, the largest first; for everyone else `null`.
-  Totals only, never names.
+  Totals only, never a file's name: what a file is stays with the rule
+  of §8.7, also for a file the admin may not read.
+- `names`: each human of `by_human`, and no one else, as `{handle,
+  deleted}` as the account is at the read, as `names` of §9.6 does; a
+  deleted account is `{"handle": null, "deleted": true}`, as §2.9 shows a
+  deleted person, never its old handle. `null` wherever `by_human` is
+  `null` (the same gate: a human with `members:admin`), `{}` where it is
+  empty. The handle only, no display name and no address: an owner
+  outside the project, whose agent's uploads count to them, is named by
+  the handle every member already reads in that agent's global name
+  `<owner handle>/<handle>` (§6.3), and the display names of members are
+  in the member list (§6.2). The maintainer decided on 2026-12-26
+  (req-bycbmc2adczf, option 1) that an admin sees whose share it is by
+  handle; before, this section said "never names" and the dashboard
+  named a human who is no member by an agent's name or by the id
+  (card tsk-mkrqjk6ebz4m).
 
 **Deleting from the view.** The rules of §8.7, "Deleting one", with one
 addition (O5, decided): the human who owns an agent profile may delete what
