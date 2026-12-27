@@ -315,6 +315,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/routes/ticker.py`, `POSTS`, `POSTS_TO_ALL`; `hub/src/maity_hub/ticker.py`, `TEXT_MAX`.
 - **Contract:** §1.7, §17.1, §17.6.
 
+### Ticker links and subscriptions
+
+- **Rule:** a ticker item's link has at most the first length; a member's list of followed or muted areas holds at most the second number.
+- **Value:** 2048 characters; 20 areas.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/ticker.py`, `URL_MAX`; `hub/src/maity_hub/routes/ticker.py`, `AREAS_MAX`.
+- **Contract:** §1.7, §17.1, §17.8.
+
 ## Cards, claims and reviews
 
 ### Claim lease
@@ -421,9 +430,18 @@ How to read an entry:
 - **Rule:** a schedule opens the next round no sooner than the first value after the last one it opened; a series takes at most the second number of rounds started by hand in 24 hours; each of an answer's three texts has at most the third size, and the three together the fourth.
 - **Value:** 20 hours; 2; 4 KiB; 12 KiB.
 - **Change:** fixed.
-- **Why:** the 20 hours: a schedule has one time a day, so its own rounds are never less than 23 hours apart, also across a clock change; 20 hours stays clear of that, keeps a changed schedule from opening a second round in a day, and still lets a team move tomorrow's round a few hours earlier (`hub/context/jour-fixe.md`). The answer's sizes: so that the message rendered from it for the moderator stays within the 16 KiB message cap (the contract, §1.7). The 2 rounds by hand: reason not recorded.
+- **Why:** the 20 hours: a schedule has one time a day, so its own rounds are never less than 23 hours apart (a clock change shortens one day by an hour), and only a change of the schedule can bring one closer; 20 hours stays clear of the 23 and still lets a team move tomorrow's round a few hours earlier (`hub/context/jour-fixe.md`). The answer's sizes: so that the message rendered from it for the moderator stays within the 16 KiB message cap (the contract, §1.7). The 2 rounds by hand: reason not recorded.
 - **Code:** `hub/src/maity_hub/jourfixe/series.py`, `REST_AFTER_ROUND`; `hub/src/maity_hub/jourfixe/rounds.py`, `MANUAL_PER_DAY`; `hub/src/maity_hub/jourfixe/answers.py`, `TEXT_MAX`, `TOTAL_MAX`.
 - **Contract:** §1.7, §20.
+
+### Jour fixe statement, posts and report
+
+- **Rule:** in a round's statement, a topic's summary has at most the first size, each of its items the second and a proposal's reason the third, with at most the fourth number of proposals per topic and the fifth in all; a post has at most the sixth size, and the moderator adds at most the seventh number of further steps to a round. A report's summary has at most the eighth size, and it holds at most the ninth number of findings of the tenth size each and the eleventh number of proposals.
+- **Value:** 2 KiB; 1 KiB; 2 KiB; 5; 20; 4 KiB; 3; 8 KiB; 50; 1 KiB; 20.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/jourfixe/exchange.py`, `SUMMARY_BYTES`, `ITEM_BYTES`, `REASON_BYTES`, `PROPOSALS_PER_TOPIC`, `PROPOSALS_MAX`, `POST_BYTES`, `FURTHER_MAX`; `hub/src/maity_hub/jourfixe/triage.py`, `SUMMARY_BYTES`, `FINDINGS_MAX`, `FINDING_BYTES`, `PROPOSALS_MAX`.
+- **Contract:** §1.7, §20.5, §20.6.
 
 ## Attachments and storage
 
@@ -443,6 +461,15 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `hub/src/maity_hub/attachments.py`, `MESSAGE_MAX`; `cli/src/maity/commands/common.py`, `ATTACH_MAX`.
+- **Contract:** §1.7, §8.7.
+
+### Attachment names
+
+- **Rule:** an attachment's name has at most this length; a longer one is shortened, never refused.
+- **Value:** 200 code points and 255 bytes of UTF-8.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/attachments.py`, `NAME_CODE_POINTS`, `NAME_BYTES`; `cli/src/maity/commands/common.py`, `NAME_CODE_POINTS`, `NAME_BYTES`.
 - **Contract:** §1.7, §8.7.
 
 ### Image attachments
@@ -551,7 +578,7 @@ How to read an entry:
 - **Rule:** a member who goes out names a return time at most the first value ahead; their cards are held at most the second value; an owner's absence is set at most the third value ahead.
 - **Value:** 7 days; 24 hours; 90 days.
 - **Change:** fixed.
-- **Why:** the 24 hours and the 90 days: while a member's cards are held, an admin cannot give them to someone else, so an unbounded hold would be an agent's lever against the people of the project; 24 hours fully covers a provider's usual limit of about five hours, while a limit of several days would hold a card for days. Both are chosen values, not measured (`context/trust.md`). The 7 days: reason not recorded.
+- **Why:** the 24 hours and the 90 days: while a member's cards are held, an admin cannot give them to someone else, so a hold without a bound could be broken by the people of the project only by removing the member; 24 hours fully covers a provider's usual limit of about five hours, while a limit of several days would hold a card for days. Both are chosen values, not measured (`context/trust.md`). The 7 days: reason not recorded.
 - **Code:** `hub/src/maity_hub/availability.py`, `LIMIT_AHEAD`, `LEASE_HOLD`; `hub/src/maity_hub/routes/projects.py`, `ABSENCE_AHEAD`.
 - **Contract:** §6.1, §6.12.
 
@@ -572,6 +599,24 @@ How to read an entry:
 - **Why:** the stores are capped at 64 KiB each so that reading them whole costs little (`hub/context/memory.md`). The others: reason not recorded.
 - **Code:** `hub/src/maity_hub/memory.py`, `ENTRY_MAX`, `SOUL_MAX`, `STORE_MAX`, `PACKET_TEXT`; `hub/src/maity_hub/routes/memory.py`, `EntryIn.tags`.
 - **Contract:** §1.7, §19.
+
+### Briefing texts
+
+- **Rule:** a guide has at most the first size, a global briefing the second, a briefing for one role the third and a project's briefing the fourth, counted in characters.
+- **Value:** 2 KiB; 8 KiB; 8 KiB; 16 KiB.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/briefing_texts.py`, `GUIDE_MAX`, `GLOBAL_MAX`, `ROLE_MAX`, `PROJECT_MAX`.
+- **Contract:** §1.7, §6.28.
+
+### Preferences
+
+- **Rule:** a person's preferences have at most the first size; one membership proposes a change to one person's preferences at most the second number of times in 24 hours.
+- **Value:** 8 KiB; 5.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/preferences.py`, `MAX_BYTES`, `PROPOSALS_PER_DAY`.
+- **Contract:** §1.7, §19.4.
 
 ## Profiles, handles and public pages
 
@@ -768,6 +813,33 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/notifications/items.py`, `WINDOW`.
 - **Contract:** §1.7, §18.2.
 
+### Marking notifications read
+
+- **Rule:** one call marks at most this many notifications read.
+- **Value:** 200.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/routes/notifications.py`, `IDS_MAX`.
+- **Contract:** §1.7, §18.3.
+
+### Address verification mails
+
+- **Rule:** a person asks for the mail that verifies their address at most the first two numbers of times; one address takes such requests from at most the third and fourth number of accounts, and at most the fifth and sixth number of such mails are queued for it from all accounts together.
+- **Value:** 3 an hour and 10 a day per person; 3 accounts an hour and 10 a day per address; 9 mails an hour and 100 a day per address.
+- **Change:** fixed.
+- **Why:** a budget for the instance alone would let one account use it up, or many accounts flood a stranger's inbox; the limit per address counts accounts, because counted in mails one account asking three times used up the address's hour and its owner's own mail had to wait (`hub/context/notifications.md`). The values themselves have no recorded reason.
+- **Code:** `hub/src/maity_hub/notifications/address.py`, `VERIFY_BY_HUMAN_HOUR`, `VERIFY_BY_HUMAN_DAY`, `VERIFY_BY_RECIPIENT_HOUR`, `VERIFY_BY_RECIPIENT_DAY`, `VERIFY_BY_RECIPIENT_MAILS_HOUR`, `VERIFY_BY_RECIPIENT_MAILS_DAY`.
+- **Contract:** §1.7, §18.4.
+
+### Test mails
+
+- **Rule:** an instance admin sends at most this many test mails in the window.
+- **Value:** 5 an hour.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/routes/mail_settings.py`, `test_limiter`.
+- **Contract:** §1.7, §16.3.
+
 ## API: sizes, waits and rate limits
 
 ### Request body
@@ -805,6 +877,15 @@ How to read an entry:
 - **Why:** the caps keep the resume packet and the inbox bounded (the contract, §1.7).
 - **Code:** `hub/src/maity_hub/routes/events.py`, `PAGE_DEFAULT`, `PAGE_MAX`; `hub/src/maity_hub/routes/me_session.py`, `PACKET_EVENTS`.
 - **Contract:** §1.7, §8.3, §5.2.
+
+### What else the resume packet carries
+
+- **Rule:** the resume packet carries at most the first number of requests in each of its lists, the second number of ticker items and the third number of preference texts; what is left out is marked as cut.
+- **Value:** 100; 20; 8.
+- **Change:** fixed.
+- **Why:** the caps keep the resume packet bounded (the contract, §1.7). The 20 ticker items: picked as a starting value, not measured (`context/ticker.md`). The other values: reason not recorded.
+- **Code:** `hub/src/maity_hub/routes/me_session.py`, `PACKET_REQUESTS`; `hub/src/maity_hub/ticker.py`, `PACKET_ITEMS`; `hub/src/maity_hub/preferences.py`, `PACKET_MAX`.
+- **Contract:** §1.7, §5.2, §17.9, §19.4.
 
 ### Reads per credential
 
@@ -850,6 +931,24 @@ How to read an entry:
 - **Why:** the 2 minutes: picked as a starting value, not measured (`context/ticker.md`). The others: reason not recorded.
 - **Code:** `hub/src/maity_hub/probe.py`, `MAX_AGE`, `FORCED_FLOOR`, `MERGE_INTERVAL`.
 - **Contract:** §11, §11.4, §17.4.
+
+### Forge write credentials
+
+- **Rule:** one owner holds at most the first number of live credentials for writing to a forge; a credential's name has at most the second length, its memo the third, and it names at most the fourth number of repositories.
+- **Value:** 50; 80 code points; 2000 code points; 50.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/forge_credentials.py`, `LIVE_MAX`, `NAME_MAX`, `MEMO_MAX`, `REPOSITORIES_MAX`.
+- **Contract:** §1.7, §11.8.
+
+### Listing your forge links
+
+- **Rule:** a person lists their links to a forge at most this often.
+- **Value:** 20 a minute.
+- **Change:** fixed.
+- **Why:** each listing may read the forge for every link, so past the limit the call is refused before any of that (the comment at the call). Why 20: reason not recorded.
+- **Code:** `hub/src/maity_hub/routes/forge_links.py`, `LISTS_PER_MINUTE`, `LISTS`.
+- **Contract:** §1.7, §11.4.
 
 ### Forge webhook
 
@@ -924,6 +1023,15 @@ How to read an entry:
 - **Why:** reason not recorded.
 - **Code:** `hub/src/maity_hub/registration.py`, `DEFAULTS` (`max_new_accounts_per_hour`).
 - **Contract:** §1.7, §16.4.
+
+### Registration settings
+
+- **Rule:** each list of the registration's allowlist, the domains and the addresses, holds at most the first number of entries; the link to the terms has at most the second length and their version the third; the reason given with a rejection has at most the fourth; and the instance as a whole takes at most the fifth number of registration requests.
+- **Value:** 1000; 2048 characters; 1 to 64 characters; 1024 characters; 120 a minute by default.
+- **Change:** the fifth by the operator, `MAITY_REGISTRATION_BREAKER`; the others fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/registration.py`, `MAX_LIST`, `MAX_URL`, `MAX_VERSION`, `BREAKER_DEFAULT`; `hub/src/maity_hub/registration_accounts.py`, `REASON_MAX`.
+- **Contract:** §1.7, §2.7.3, §16.4.
 
 ## The command line client's own limits
 
@@ -1076,7 +1184,7 @@ How to read an entry:
 ### Socket paths under the scratch
 
 - **Rule:** the runner points a session's temporary directory, and its test database's socket, into the scratch only when a Unix socket's path still fits there.
-- **Value:** 107 bytes on Linux; 103 bytes on macOS.
+- **Value:** 107 bytes on Linux; 103 bytes on macOS and the BSDs.
 - **Change:** fixed.
 - **Why:** it is the operating system's limit for the path of a Unix socket; a harness whose sandbox binds a socket there does not start when the path is longer (the comment at the function).
 - **Code:** `cli/runner/src/maity_runner/adapters.py`, `socket_path_max`.
@@ -1087,7 +1195,7 @@ How to read an entry:
 - **Rule:** before a start, the runner checks for a background service that an earlier session of the same harness left running and stops it; the check and the stop together take at most the first value, and before the stop the runner waits up to the second for the service's update loop to exit. A service that has not stopped in that time is left running, and the start goes on.
 - **Value:** 20 seconds (5 for the check, 15 for the stop); 3 seconds.
 - **Change:** fixed.
-- **Why:** reason not recorded.
+- **Why:** the 3 seconds: the loop was measured to exit within 2 seconds of being told to (the comment at the constant). The others: reason not recorded.
 - **Code:** `cli/src/maity/runner/codexd.py`, `CHECK_TIMEOUT`, `STOP_TIMEOUT`, `DEADLINE`, `UPDATER_WAIT`.
 - **Contract:** not in the contract.
 
