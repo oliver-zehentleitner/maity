@@ -492,7 +492,7 @@ Both checks are Linux only. On macOS the sandbox is Seatbelt, which has no secco
 
 ## Antigravity (agy)
 
-The runner has an adapter for Google's Antigravity CLI, `agy`, and **now offers the `antigravity` harness.** A configuration with `[harness.antigravity]` is accepted by `maity-runner check` and `serve`. agy keeps one command grant the runner cannot fully confine from its own settings — `command(maity)`, which agy applies after reading the invoked command past a leading assignment or wrapper — so agy runs with a known residual risk, which the owner accepted (`req-9spwe33neh1z`). OS-level confinement of that command is being added incrementally (`tsk-zjv2xyhyggnm`).
+The runner has an adapter for Google's Antigravity CLI, `agy`, and **offers the `antigravity` harness.** A configuration with `[harness.antigravity]` is accepted by `maity-runner check` and `serve`. agy keeps one command grant the runner cannot fully confine from its own settings — `command(maity)`, which agy applies after reading the invoked command past a leading assignment or wrapper — so agy runs with a known residual risk, which the owner accepted (`req-9spwe33neh1z`). OS-level confinement of that command is being added incrementally (`tsk-zjv2xyhyggnm`).
 
 It is configured as:
 
@@ -556,7 +556,7 @@ So agy is given only `command(maity)`, the `read_url` hosts and the `read_file` 
   }
   ```
 
-  The runner does not verify what a profile attaches to or allows (the warning above says so). On the Ubuntu lab host, agy's own sandbox was seen starting under an operator's profile for agy (tsk-xjy2d5617sar).
+  The runner does not verify what a profile attaches to or allows (the warning above says so). On an Ubuntu host, agy's own sandbox was seen starting under an operator's profile for agy (tsk-xjy2d5617sar).
 - **The unshare call itself is refused** (`unshare failed: Operation not permitted`): the kernel or a container refuses user namespaces to the agents' user, for example a sysctl such as `kernel.unprivileged_userns_clone = 0` or a container's seccomp. agy's sandbox cannot start there either, so `check` reports an **error** and a start follows `require_sandbox` as above. An AppArmor profile for agy does not clear this, and the runner does not look for one; allowing unprivileged user namespaces for that user does, then a restart of the runner.
 - **It cannot tell** (no `unshare` in `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin`, a failure that is no permission refusal, a refusal that comes with any other line on stderr or with an exit status other than unshare's own failure status 1, such as a signal or a transport error, a timeout, the profile list unreadable or readable only in part): a warning, "not checked".
 
@@ -570,7 +570,7 @@ Two things have not been tried in a real session yet: whether `git fetch` and `g
 
 The runner has an adapter for the OpenCode CLI, `opencode`, running **Grok**, and **offers the `opencode` harness.** A configuration with `[harness.opencode]` is accepted by `maity-runner check` and `serve`.
 
-**opencode's command and permission rules are not a security boundary.** opencode has no OS-level sandbox the runner switches on, so the deny/allow rules the runner writes are model-steering configuration, not a boundary. **Treat an opencode agent as able to run any command as the agents' OS user** — anything that user can read, write or reach, it can. **Run opencode's agents as a separate OS user**, isolated from the runner and from the other harnesses, so that what an opencode agent can reach is only that user's own files. The owner accepted this residual risk (`req-kezp8rppfhn5`, "ship now, harden next"); the planned hardening is an OS-level sandbox for opencode, for example bubblewrap (`tsk-nynpvag9zvhh`). opencode was first offered under `req-g4d2cskx6zxv`, on the evidence of a 2026-11-15 spike that ran opencode green (5/5), passed the limit run and ran Grok reviews.
+**opencode's command and permission rules are not a security boundary.** opencode has no OS-level sandbox the runner switches on, so the deny/allow rules the runner writes are model-steering configuration, not a boundary. **Treat an opencode agent as able to run any command as the agents' OS user** — anything that user can read, write or reach, it can. **Run opencode's agents as a separate OS user**, isolated from the runner and from the other harnesses, so that what an opencode agent can reach is only that user's own files. The owner accepted this residual risk (`req-kezp8rppfhn5`, "ship now, harden next"); the planned hardening is an OS-level sandbox for opencode, for example bubblewrap (`tsk-nynpvag9zvhh`).
 
 It is configured as:
 
