@@ -6,6 +6,7 @@ import argparse
 import getpass
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -385,7 +386,8 @@ def _token_look(as_user: AsUser, path: str) -> dict[str, Any] | None:
     else the module started as that user with this interpreter (as `pgenv` is). None when the
     look itself got no answer the runner reads (sudo gone, a timeout, another shape): that is
     said as such, never as a finding about the file. The answer holds no token: maity's fixed
-    words and the file's permission bits."""
+    words, the file's permission bits and whether the agents' user owns it (`own`: None when
+    the look did not say)."""
     if as_user.direct:
         return tokenlook.look(path)
     argv = [sys.executable, "-I", "-m", "maity_runner.tokenlook", path]
@@ -401,14 +403,61 @@ def _token_look(as_user: AsUser, path: str) -> dict[str, Any] | None:
         return None
     if not isinstance(answer, dict):
         return None
-    problem, mode = answer.get("problem"), answer.get("mode")
+    problem, mode, own = answer.get("problem"), answer.get("mode"), answer.get("own")
     if problem is not None and not isinstance(problem, str):
         return None
     if mode is not None and (type(mode) is not int or not 0 <= mode <= 0o7777):
         return None
+    if own is not None and type(own) is not bool:
+        return None
     if problem is not None:
         problem = textsafe.inline(problem[:TOKEN_PROBLEM_MAX])
-    return {"problem": problem, "mode": mode}
+    return {"problem": problem, "mode": mode, "own": own}
+
+
+# The bits of a token file `check` warns about: group's and others' read (they read the token)
+# and write (they replace the token the lead merges with). An execute bit says nothing about a
+# regular file's secrecy and is neither tested nor named.
+TOKEN_REACH = 0o066
+_REACH_WORDS = {4: "read", 2: "write", 6: "read and write"}
+
+
+def _token_reach(mode: int) -> str:
+    """Who beside the owner can read or write a file of `mode`, in words: `group can read`,
+    `group can read and write, others can read`; empty when neither group nor others can."""
+    parts = []
+    for who, bits in (("group", (mode >> 3) & 6), ("others", mode & 6)):
+        if bits:
+            parts.append(f"{who} can {_REACH_WORDS[bits]}")
+    return ", ".join(parts)
+
+
+def _token_remedy(path: str, mode: int, own: bool | None) -> str:
+    """What an admin does about a token file group or others can reach: owner-only where the
+    agents' user owns the file; where another user owns it, the command gives the read to the
+    file's group alone, and since the look knows the owner but not who is in that group, the
+    line names the prerequisite before the command: the file's group is one whose only member is the
+    agents' user, and without it the command takes that user's read away (when the group's
+    read is all the mode gives, there is no command, only who is in the group). Both ways,
+    each with its condition, when the look did not say who owns the file. The path in a
+    command is quoted for a shell, so the line can be copied as it stands."""
+    quoted = shlex.quote(path)
+    mine = f"`chmod 600 {quoted}` keeps it to that user"
+    theirs = (
+        "first make the file's group one whose only member is the agents' user (without that "
+        "group the next command takes the read of the agents' user away), then "
+        f"`chmod 640 {quoted}` gives the read to that group alone"
+    )
+    if own is True:
+        return f"the agents' user owns the file, so {mine}"
+    if own is False and mode & TOKEN_REACH == 0o040:
+        return (
+            "another user owns the file, so every member of its group reads the token: keep "
+            "that group to the agents' user alone"
+        )
+    if own is False:
+        return f"another user owns the file: {theirs}"
+    return f"if the agents' user owns the file, {mine}; if another user owns it, {theirs}"
 
 
 def _check_forge_tokens(report: Report, cfg: config.Config) -> None:
@@ -417,8 +466,11 @@ def _check_forge_tokens(report: Report, cfg: config.Config) -> None:
     warning, never an error: which token an admin keeps, where and readable by whom is the
     admin's choice, and a file that is not there yet stops no placement (the merge command
     refuses it at the call, in the same words). Then, once: who can read such a file, by
-    layout and harness. The token is in no line: the look returns maity's fixed words and the
-    file's permission bits. Nothing is said for a configuration without a token file."""
+    layout and harness. The token is in no line: the look returns maity's fixed words, the
+    file's permission bits and whether the agents' user owns it. One warning per file whose
+    group or others can read or write it (TOKEN_REACH), with who can do what, the mode and the
+    remedy that fits the owner (_token_remedy). Nothing is said for a configuration without a
+    token file."""
     tokened = [
         (name, grant.forge_token_file, grant)
         for name, grant in sorted(cfg.repositories.items())
@@ -445,16 +497,17 @@ def _check_forge_tokens(report: Report, cfg: config.Config) -> None:
         if found is None:
             report.warn(f"{where} {path} could not be looked at as the agents' user")
             continue
-        loose = found["mode"] is not None and found["mode"] & 0o077
+        mode = found["mode"]
+        loose = mode is not None and mode & TOKEN_REACH
         if found["problem"] is not None:
             report.warn(
                 f"{where}: read as the agents' user, {found['problem']}; `maity glab mr merge` "
                 "refuses until the file holds one line with the token"
             )
-        if loose:
+        if mode is not None and loose:
             report.warn(
-                f"{where} {path} can be read or written by group or others (mode "
-                f"{found['mode']:04o}); `chmod 600 {path}` keeps it to its owner"
+                f"{where} {path}: {_token_reach(mode)} (mode {mode:04o}); "
+                + _token_remedy(path, mode, found.get("own"))
             )
         if found["problem"] is None and not loose:
             report.ok(f"{where} {path} holds one token line the agents' user can read")
@@ -482,10 +535,18 @@ def _check_forge_tokens(report: Report, cfg: config.Config) -> None:
                 "sandbox, reads it; a Claude Code placement that starts without its sandbox "
                 "reads it with every command"
             )
+        elif harness_id == "antigravity":
+            report.warn(
+                "forge_token_file: a token file counts as readable by every command of a "
+                f"session on the harness {harness_id}: the runner names it among the paths "
+                "that harness is denied, and whether that keeps a session's command from the "
+                "file is not established"
+            )
         else:
             report.warn(
-                f"forge_token_file: every command of a {harness_id} session can read the "
-                "token file: the runner keeps it out of no sandbox there"
+                "forge_token_file: every command of a session on the harness "
+                f"{harness_id} can read the token file: the runner keeps it out of no "
+                "sandbox there"
             )
     if cfg.ssh is not None:
         report.warn(

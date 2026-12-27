@@ -3,7 +3,8 @@
 
 `python -I -m maity_runner.tokenlook <absolute path>` prints one JSON line and nothing else:
 
-    {"problem": null | "<why maity would refuse the file>", "mode": null | <permission bits>}
+    {"problem": null | "<why maity would refuse the file>", "mode": null | <permission bits>,
+     "own": null | true | false}
 
 - `problem`: the file is read exactly as `maity glab mr merge` reads it at a merge
   (`forgetoken.read`: opened once, the name itself no link, a regular file, at most
@@ -11,7 +12,11 @@
   finding, in maity's own fixed words, which name the path and nothing the file holds. So
   `check` and the command cannot disagree about a file.
 - `mode`: the permission bits of what is at the path itself (never of what a link there names),
-  when it is a regular file; else null. `check` warns when group or others can read it.
+  when it is a regular file; else null. `check` warns when group or others can read or write
+  it.
+- `own`: whether the user this runs as, the agents' user, owns that regular file; null with
+  no mode, or where the platform has no user id to compare. `check` picks its remedy by it: a
+  file of another user's that the agents' user reads through its group must keep that read.
 
 The token is read into this process, as it is into the merge command's, and goes nowhere: it is
 in no line this prints, in no exception and in no exit code. The runner's own user runs `look`
@@ -33,27 +38,29 @@ from maity import forgetoken
 
 
 def look(path: str) -> dict[str, Any]:
-    """The findings for the token file at `path` (the module's docstring): `problem` and
-    `mode`. A path the `forge_token` record could not name is a problem too, and is not
+    """The findings for the token file at `path` (the module's docstring): `problem`, `mode`
+    and `own`. A path the `forge_token` record could not name is a problem too, and is not
     opened."""
     named = forgetoken.Source(forgetoken.FILE, path)
     try:
         forgetoken.record_text(named)
     except ValueError:
-        return {"problem": "not a path the forge_token record takes", "mode": None}
+        return {"problem": "not a path the forge_token record takes", "mode": None, "own": None}
     problem = None
     try:
         forgetoken.read(named)  # the token itself is dropped here
     except forgetoken.Refused as exc:
         problem = str(exc)
-    mode = None
+    mode, own = None, None
     try:
         info = os.lstat(path)
     except OSError:
         info = None
     if info is not None and stat.S_ISREG(info.st_mode):
         mode = stat.S_IMODE(info.st_mode)
-    return {"problem": problem, "mode": mode}
+        geteuid = getattr(os, "geteuid", None)  # POSIX only
+        own = info.st_uid == geteuid() if geteuid is not None else None
+    return {"problem": problem, "mode": mode, "own": own}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
