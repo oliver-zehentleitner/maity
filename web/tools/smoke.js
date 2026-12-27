@@ -22765,6 +22765,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && JSON.stringify((await rrGet(RR_BASE)).settings.role_rules) === JSON.stringify({ tester: { builtin_off: ["bounded_load"] } }),
       "role rules: the fixture hub refuses unknown_item, duplicate and unknown_role as the hub does, and keeps what was stored");
     await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // rules_version moves on a change of a role's lines alone (§6.1, projects._role_lines): an empty builtin_off where
+    // nothing was set, or the same keys again with subagent_per_card false, store without a bump; emptying one that had
+    // switched items off brings them back and bumps.
+    const rrVersion = async () => (await rrGet(RR_BASE)).rules_version;
+    const rrV = [await rrVersion()];
+    for (const v of [{ coder: { builtin_off: [] } }, { coder: { builtin_off: ["card_scope"] } },
+      { coder: { builtin_off: ["card_scope"], subagent_per_card: false } }, { coder: { builtin_off: [] } }]) {
+      await rrPatch(RR_BASE, { settings: { role_rules: v } });
+      rrV.push(await rrVersion());
+    }
+    expect(rrV[1] === rrV[0] && rrV[2] === rrV[0] + 1 && rrV[3] === rrV[2] && rrV[4] === rrV[2] + 1,
+      "role rules: the fixture hub bumps rules_version on an effective change only " + JSON.stringify(rrV));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // Two admins: a coder checklist stored by another after this form opened survives a reviewer switch, since the save
+    // reads role_rules again and moves only the switch flipped here.
+    await rrOpen();
+    await rrPatch(RR_BASE, { settings: { role_rules: { coder: { checklist: ["run the linter"] } } } });
+    rrBox("reviewer", "module_style").checked = false;
+    await rrSave();
+    const rrBoth = (await rrGet(RR_BASE)).settings.role_rules;
+    expect(JSON.stringify(rrBoth) === JSON.stringify({ coder: { checklist: ["run the linter"], builtin_off: [] }, reviewer: { builtin_off: ["module_style"] }, tester: { builtin_off: [] } })
+      && text(main).includes("Rules saved."),
+      "role rules: another admin's coder checklist added after the form opened survives a reviewer switch " + JSON.stringify(rrBoth));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
     // A human admin's alone (§6.1): an admin agent and a human without project:admin are offered no section.
     const rrAs = (member, project) => { win.Maity.api.get = (p, o) => (p === "/me" ? rrGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, member),
       projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, project) : y)) })) : rrGet(p, o)); };

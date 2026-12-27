@@ -559,7 +559,7 @@ of that address.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's answers on the card tsk-ptc3pbmc110w, 2026-12-26 (where the section stands, one save, translated texts); the lead's decision on the same card (unknown keys kept); docs/api.md §6.1 "Role rules", §6.9 "The built-in quality items"
-**Revisit when:** the hub gets an endpoint that lists the built-in items with their texts, or `role_rules` becomes mergeable by role
+**Revisit when:** the hub gets an endpoint that lists the built-in items with their texts, or `role_rules` becomes mergeable by role, or the project `PATCH` takes a precondition
 
 Settings → Way of working has a section "Rules for each role" for a human with
 `project:admin` (an agent, an admin one included, and a member without the
@@ -576,7 +576,10 @@ the fixture hub checks `builtin_off` by. A save sends `role_rules` whole, since
 the hub replaces it: each role's other stored fields (`subagent_per_card`,
 `checklist`) copied unchanged, the switched-off known keys in the hub's order,
 then any stored key this page does not know, not shown and sent back as stored.
-Nothing is sent while no switch changed.
+Nothing is sent while no switch changed. Right before the `PATCH` the save reads
+the project again and builds `role_rules` from that value, moving only the
+switches flipped in this form (off adds the key, on removes it): what another
+admin stored since the form opened, a checklist or a switch, stays.
 
 **Reason:** no endpoint lists the items, so the dashboard needs its own list of
 keys and texts; the parity check turns a hub item added, removed or moved to
@@ -584,8 +587,17 @@ other roles into a finding before the page shows a stale list. Sending the
 other fields as stored is the only way not to drop them, as `role_rules` is
 replaced whole. A key the page does not know is an item the hub added after
 this page: dropping it would switch it on again by a save that never showed it.
+The fresh read, because the project `PATCH` takes no precondition (no
+`If-Match`, no version to compare) and replaces `role_rules` whole: built from
+the value the form opened with, a save deleted another admin's later checklist
+(the review of PR 2881).
 
 **Rejected alternatives:**
+- Refusing a stale save with a "reload" message: the hub gives nothing to tell
+  stale from current but a second read, and with that read the save can merge
+  the switches instead of making the admin redo them.
+- Sending `rules_version` as a precondition: the hub does not check it, and it
+  does not move on a no-op change of `role_rules`, so it would not see one.
 - A hub endpoint that serves the catalog of items: a contract change for a list
   that changes with a hub release; the catalog copy with its parity test serves
   the same, translated.

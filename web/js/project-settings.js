@@ -456,7 +456,7 @@ window.Maity = window.Maity || {};
     const save = async (body, words, atFields) => {
       status.busy(M.t("settings.saving"));
       try {
-        await M.api.patch(ctx.base, body);
+        await M.api.patch(ctx.base, typeof body === "function" ? await body() : body);
         settingsSaved = words.saved;
         render();
       } catch (err) {
@@ -1196,7 +1196,8 @@ window.Maity = window.Maity || {};
   // The built-in items' switches (§6.1 `settings.role_rules.<role>.builtin_off`), for a human with project:admin: a ticked
   // item applies, an unticked one is switched off. One save sends `role_rules` whole, as the hub replaces it: each role's
   // other fields as stored, its known keys in the hub's order, then a stored key this page does not know, kept unseen
-  // (an item the hub added after this page). Nothing is sent while no switch changed.
+  // (an item the hub added after this page). Nothing is sent while no switch changed. The hub takes no precondition, so
+  // the save reads role_rules again and moves only the switches flipped here: another admin's change since stays.
   function roleRulesForm(ctx, save) {
     const stored = (ctx.project.settings || {}).role_rules || {};
     const roles = Object.keys(RULE_ROLES).map((role) => {
@@ -1216,7 +1217,7 @@ window.Maity = window.Maity || {};
         keys.map((key, i) => h("label", { class: "check", for: id + "-" + key }, boxes[i], " ", BUILTIN_ITEMS[key][1]())),
         error);
       const switchedOff = () => keys.filter((key, i) => !boxes[i].checked).concat(off.filter((key) => !keys.includes(key)));
-      return { role, kept, off, boxes, error, fieldset, switchedOff };
+      return { role, keys, off, boxes, error, fieldset, switchedOff };
     });
     return h("form", {
       class: "inline-form role-rules-form",
@@ -1226,9 +1227,15 @@ window.Maity = window.Maity || {};
         roles.forEach((r) => { r.error.textContent = ""; r.fieldset.removeAttribute("aria-invalid"); });
         const same = (a, b) => a.length === b.length && a.every((key) => b.includes(key));
         if (roles.every((r) => same(r.switchedOff(), r.off))) return;
-        const role_rules = {};
-        roles.forEach((r) => { role_rules[r.role] = Object.assign({}, r.kept, { builtin_off: r.switchedOff() }); });
-        save({ settings: { role_rules } }, { saved: M.t("settings.role_rules.saved"), notSaved: M.t("settings.role_rules.not_saved") }, (err) => {
+        save(async () => {
+          const fresh = ((await M.api.get(ctx.base)).settings || {}).role_rules || {}, role_rules = {};
+          roles.forEach((r) => {
+            const now = r.switchedOff(), was = (fresh[r.role] || {}).builtin_off || [];
+            const off = (key) => (r.off.includes(key) !== now.includes(key) ? now : was).includes(key);
+            role_rules[r.role] = Object.assign({}, fresh[r.role], { builtin_off: r.keys.filter(off).concat(was.filter((key) => !r.keys.includes(key))) });
+          });
+          return { settings: { role_rules } };
+        }, { saved: M.t("settings.role_rules.saved"), notSaved: M.t("settings.role_rules.not_saved") }, (err) => {
           const fields = M.dom.invalidFields(err) || {};
           const hits = roles.filter((r) => fields["settings.role_rules." + r.role + ".builtin_off"]);
           hits.forEach((r) => {

@@ -5544,9 +5544,14 @@ window.Maity = window.Maity || {};
         const v = body.settings.repository_forge;
         p.settings = Object.assign({}, p.settings, { repository_forge: v ? { host: v.host, kind: v.kind } : null });
       }
-      // §6.1 role rules, checked above: replaced whole; null removes the key, every built-in item on again.
+      // §6.1 role rules, checked above: replaced whole; null removes the key, every built-in item on again. Only a change
+      // of a role's lines moves rules_version, once per PATCH (projects._role_lines); the fixture writes no rules_changed.
+      const lines = (rr) => JSON.stringify(["coder", "reviewer", "tester"].map((role) => { const e = (rr || {})[role] || {};
+        return [!!e.subagent_per_card, M.projectSettings.builtinKeys(role).filter((k) => !(e.builtin_off || []).includes(k)), e.checklist || []]; }));
+      let rulesMoved = false;
       if ("role_rules" in sets) {
         const next = Object.assign({}, p.settings);
+        rulesMoved = lines(next.role_rules) !== lines(roleRules);
         if (roleRules) next.role_rules = roleRules; else delete next.role_rules;
         p.settings = next;
       }
@@ -5656,10 +5661,11 @@ window.Maity = window.Maity || {};
         if (!["keep-the-why", "none"].includes(provider)) fail(400, "invalid", "the request does not validate", path, { fields: { "memory.provider": "unknown_provider" } });
         if (provider !== (p.memory || {}).provider) {
           p.memory = { provider };
-          p.rules_version = (p.rules_version || 1) + 1;
+          rulesMoved = true;
           p.policy = Object.assign({}, p.policy, { keep_the_why: provider === "none" ? "optional" : ktwSet.get(p) || "required" });
         }
       }
+      if (rulesMoved) p.rules_version = (p.rules_version || 1) + 1;
       if ("policy" in body && "done_authority" in body.policy && !["holder", "reviewer", "tester", "reviewer_and_tester", "admin"].includes(body.policy.done_authority)) {
         fail(400, "invalid", "unknown done_authority", path, { fields: { "policy.done_authority": "unknown" } });
       }
