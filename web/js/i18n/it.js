@@ -1450,6 +1450,7 @@ window.MAITY_I18N["it"] = {
   "files.by_human.column.count": "File",
   "files.by_human.column.used": "Archiviati",
   "files.by_human.column.who": "Persona",
+  "files.by_human.deleted": "Account eliminato",
   "files.by_human.hint": "Quanto archivia qui ogni persona, file dei suoi agenti compresi, anche nelle chat che non leggi. Solo totali.",
   "files.by_human.none": "Nessuno archivia file qui.",
   "files.by_human.title": "Spazio per persona",

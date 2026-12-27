@@ -26,6 +26,29 @@ def handles_of(conn: Connection, principal_ids: Iterable[str | None]) -> dict[st
     return found
 
 
+# A deleted account or agent profile as a `names` map shows one (§2.9): its handle stays taken,
+# but is never shown again, and a deleted profile's handle its owner may give to a new agent.
+GONE: dict[str, Any] = {"handle": None, "deleted": True}
+
+
+def names_of(conn: Connection, ids: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """id → `{handle, deleted}` as the account (`hum-…`) or the agent profile is now, for the
+    referenced `names` maps (§8.7.1 usage, §9.6 history): a deleted one, and an id that names
+    neither, is `GONE`. In the order of `ids`; one query per kind and `chunks.CHUNK` ids; each
+    value a fresh dict."""
+    wanted = list(dict.fromkeys(ids))
+    humans = sorted(i for i in wanted if i.startswith("hum-"))
+    agents = sorted(i for i in wanted if not i.startswith("hum-"))
+    found: dict[str, dict[str, Any]] = {i: dict(GONE) for i in wanted}
+    for table, part_ids in ((t.human, humans), (t.agent_profile, agents)):
+        c = table.c
+        for part in chunks(part_ids):
+            for r in conn.execute(select(c.id, c.handle, c.deleted_at).where(c.id.in_(part))):
+                if r.deleted_at is None:
+                    found[r.id] = {"handle": r.handle, "deleted": False}
+    return found
+
+
 def member_id(row: Any) -> str:
     """The member id (`agt-…`/`hum-…`) of a row that carries a membership's `agent_id` and
     `human_id`."""

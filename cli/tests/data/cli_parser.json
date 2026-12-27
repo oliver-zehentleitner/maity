@@ -65,6 +65,7 @@
      "resume",
      "wait",
      "gh",
+     "glab",
      "git",
      "report",
      "ack",
@@ -1191,6 +1192,183 @@
     "choices": null,
     "required": false,
     "help": "the failed steps' log, its last 400 lines; with several failed jobs give --job <job id> to get one job's failed steps",
+    "metavar": null
+   }
+  ]
+ },
+ "maity glab": {
+  "prog": "maity glab",
+  "description": "Merge requests on this clone's GitLab project only, under a runner placement. maity's own command: it calls GitLab's API itself and runs no glab. for a placed lead (a manager, with lead = true in the grant) on a GitLab project: maity glab mr merge <iid> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>) (--match-head-commit is required unless the project asks for an approved head, policy.head_approvals above 0: then the hub's approved head is merged; the head merged is always sent to GitLab as the merge's sha)",
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": "cmd_glab",
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_SubParsersAction",
+    "option_strings": [],
+    "dest": "glab_group",
+    "nargs": "A...",
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": [
+     "mr"
+    ],
+    "required": true,
+    "help": null,
+    "metavar": null
+   }
+  ]
+ },
+ "maity glab mr": {
+  "prog": "maity glab mr",
+  "description": null,
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": null,
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_SubParsersAction",
+    "option_strings": [],
+    "dest": "glab_command",
+    "nargs": "A...",
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": [
+     "merge"
+    ],
+    "required": true,
+    "help": null,
+    "metavar": null
+   }
+  ]
+ },
+ "maity glab mr merge": {
+  "prog": "maity glab mr merge",
+  "description": null,
+  "epilog": null,
+  "formatter": "HelpFormatter",
+  "handler": null,
+  "actions": [
+   {
+    "class": "_HelpAction",
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "nargs": 0,
+    "const": null,
+    "default": "==SUPPRESS==",
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [],
+    "dest": "iid",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "help": "the merge request's iid, the number in !<iid>",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--match-head-commit"
+    ],
+    "dest": "head_commit",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "the full sha of the head you read; GitLab refuses if it moved. Required unless the project asks for an approved head (policy.head_approvals above 0): then the hub's approved head is merged, and a sha given here must be that one",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--subject"
+    ],
+    "dest": "subject",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": true,
+    "help": "the squash commit's subject, one line",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--body"
+    ],
+    "dest": "body",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "the body as text",
+    "metavar": null
+   },
+   {
+    "class": "_StoreAction",
+    "option_strings": [
+     "--body-file"
+    ],
+    "dest": "body_file",
+    "nargs": null,
+    "const": null,
+    "default": null,
+    "type": null,
+    "choices": null,
+    "required": false,
+    "help": "a file in this clone or the scratch, read by maity",
     "metavar": null
    }
   ]

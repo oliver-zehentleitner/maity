@@ -41,6 +41,7 @@ collect_ignore = (
         "test_pushkey_push.py",
         "test_python_tools.py",
         "test_runner.py",
+        "test_runner_forgetoken.py",
         "test_runner_install.py",
         "test_runner_installers.py",
         "test_runner_keeper.py",
