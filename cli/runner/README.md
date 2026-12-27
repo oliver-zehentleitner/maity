@@ -396,13 +396,15 @@ No line of `check` holds the token or any part of it.
 The warning about group or others is one line per file. It says who can
 do what (`group can read`, `others can read and write`) with the mode in
 octal; an execute bit alone is no finding. Its remedy depends on who owns
-the file, so that it never locks the agents' user out:
+the file. `check` knows the owner, not who is in the file's group, so for
+another user's file the line names the prerequisite before the command:
 
 - The agents' user owns the file: `chmod 600 <path>` keeps it to that
   user.
-- Another user owns it (root, say, with the agents' user in the file's
-  group): `chmod 640 <path>` leaves the read to the file's group and
-  nothing to others, and that group should hold the agents' user alone.
+- Another user owns it (root, say): first make the file's group one whose
+  only member is the agents' user, then `chmod 640 <path>` leaves the read
+  to that group and nothing to others. Without that group the command
+  takes the read of the agents' user away, and the line says so.
   When the group's read is all the mode gives, the line names no command:
   every member of that group reads the token, so keep the group to the
   agents' user alone.

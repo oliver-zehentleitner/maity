@@ -12250,11 +12250,11 @@ puts the token into the output.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the lead's rulings on card tsk-4tsssng2mzkt, 2026-12-27 (confirmed: the record takes both forms and only the file is built; every placement with the lead record gets the source, with warnings instead of refusals; a lead joined by hand stays out; the general name `forge_token_file`); the owner's answer on the token source (request req-qexs15etjsvg), 2026-12-25, relayed on the card (confirmed: the admin's trade-off is documented and not enforced); the build of slice 2, 2026-12-27, for everything else below (inferred); two reviews of the pull request that built this (#2886), 2026-12-27, taken up in a follow-up change of the same day (confirmed that the notes were made; how each is met is the follow-up's own, inferred: the remedy by owner, the bits tested, the sentence about agy, the quoted path); `cli/runner/src/maity_runner/config.py` (`_token_file`, `ENV_SOURCE_KEY`), `adapters.py` (`forge_token_record`, `forge_token_state`, `GITLAB_MERGE_PROMPT`, `antigravity_settings`), `supervisor.py` (`_private`), `commands.py` (`_check_forge_tokens`, `_token_look`, `_token_remedy`, `TOKEN_REACH`), `tokenlook.py`; tests in `cli/tests/test_runner_forgetoken.py`
+**Source:** the lead's rulings on card tsk-4tsssng2mzkt, 2026-12-27 (confirmed: the record takes both forms and only the file is built; every placement with the lead record gets the source, with warnings instead of refusals; a lead joined by hand stays out; the general name `forge_token_file`); the owner's answer on the token source (request req-qexs15etjsvg), 2026-12-25, relayed on the card (confirmed: the admin's trade-off is documented and not enforced); the build of slice 2, 2026-12-27, for everything else below (inferred); two reviews of the pull request that built this (#2886), 2026-12-27, taken up in a follow-up change of the same day (confirmed that the notes were made; how each is met is the follow-up's own, inferred: the remedy by owner, the bits tested, the sentence about agy, the quoted path); a review note on that follow-up, 2026-12-27 (confirmed that the note was made: the remedy for another user's file knows the owner but not the group's members; the prerequisite before the command and the rejected look at the group are the follow-up's own, inferred); `cli/runner/src/maity_runner/config.py` (`_token_file`, `ENV_SOURCE_KEY`), `adapters.py` (`forge_token_record`, `forge_token_state`, `GITLAB_MERGE_PROMPT`, `antigravity_settings`), `supervisor.py` (`_private`), `commands.py` (`_check_forge_tokens`, `_token_look`, `_token_remedy`, `TOKEN_REACH`), `tokenlook.py`; tests in `cli/tests/test_runner_forgetoken.py`
 **See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-27
 **See:** runner.md#gitlab-is-the-only-forges-kind-and-the-gitlab-prompt-names-no-merge-request-command-before-maity-glab-exists-it-names-maity-git-push-only-where-a-push-key-is-offered — 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4 — as of 2026-12-27
-**Revisit when:** a harness other than Claude Code runs `maity` outside a sandbox of its own, or Codex is to get the lead record; `check` is to look at a token file on an ssh host (it needs an op the host's `maity` carries); an `env` source or another source kind is built; a token file is to be refused instead of warned about; the lead's prompt is to name further `maity glab` commands; the test bed shows that a sandbox's deny of the file keeps the merge command from reading it
+**Revisit when:** a harness other than Claude Code runs `maity` outside a sandbox of its own, or Codex is to get the lead record; `check` is to look at a token file on an ssh host (it needs an op the host's `maity` carries); an `env` source or another source kind is built; a token file is to be refused instead of warned about; admins follow the remedy for another user's token file wrongly (the look could then report whether the looking user is in the file's group); the lead's prompt is to name further `maity glab` commands; the test bed shows that a sandbox's deny of the file keeps the merge command from reading it
 
 The runner's side of the token source
 (e4a1b9ac-2859-4d3e-9f35-36380e151069). The lead's rulings fixed who
@@ -12318,10 +12318,14 @@ open in the plan and are the build's own (inferred).
    with; an execute bit says nothing about a regular file's secrecy
    and is neither tested nor named. Its remedy goes by the owner,
    because a token file may be another user's (root's, say) that the
-   agents' user reads through the file's group: owner-only where the
-   agents' user owns it; where it does not, the read stays with the
-   group and the line says that group should hold the agents' user
-   alone. A file of another user's that only its group reads is that
+   agents' user reads through the file's group or through others:
+   owner-only where the agents' user owns it; where it does not, the
+   read goes to the file's group alone. The check knows the owner but
+   not who is in that group, so that remedy states its prerequisite
+   before the command (the file's group is one whose only member is
+   the agents' user) and says that without it the command takes the
+   agents' user's read away; it is no promise that the read is kept.
+   A file of another user's that only its group reads is that
    intended setup and is still warned about, without a command: the
    line names who else reads the token (every member of the group),
    and the admin decides. Where the look does not say who owns the
@@ -12360,6 +12364,12 @@ is would drift.
   sentence spoke of reading and writing while an execute bit alone
   raised it (review of pull request #2886, 2026-12-27; changed in
   the follow-up of the same day).
+- Letting the look report whether the looking user is in the file's
+  group, so that the remedy could say whether `chmod 640` is safe:
+  more facts about the file's surroundings in the look's answer than
+  the review note on the follow-up asks for; the prerequisite in
+  words comes first instead. Revisit if admins follow the remedy
+  wrongly.
 - Staying silent about a file of another user's that only its group
   reads, since that is the setup the remedy itself names: the warning
   is the only place the admin is told that the whole group reads the

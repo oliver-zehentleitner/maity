@@ -663,15 +663,17 @@ def owned_by(own: bool | None) -> Any:
 def test_check_keeps_the_groups_read_in_the_remedy_for_a_file_of_another_users(
     token_file: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, reach: str
 ) -> None:
-    """Never `chmod 600` for a file the agents' user does not own: that would lock it out."""
+    """No `chmod 600` for a file the agents' user does not own, and the group that must hold
+    that user is named before the command that leaves the read to the group alone."""
     token_file.chmod(mode)
     monkeypatch.setattr(commands, "_token_look", owned_by(False))
     ((level, text),) = first(checked(configured(token_file, tmp_path)))
     assert (level, text) == (
         "warn",
-        f"{WHERE} {token_file}: {reach}; another user owns the file: `chmod 640 {token_file}` "
-        "leaves the read to the file's group and nothing to others, and that group should hold "
-        "the agents' user alone",
+        f"{WHERE} {token_file}: {reach}; another user owns the file: first make the file's "
+        "group one whose only member is the agents' user (without that group the next command "
+        f"takes the read of the agents' user away), then `chmod 640 {token_file}` leaves the "
+        "read to that group and nothing to others",
     )
     assert "chmod 600" not in text
 
@@ -702,12 +704,35 @@ def test_check_gives_both_remedies_with_their_conditions_when_the_owner_is_not_k
         (
             "warn",
             f"{WHERE} {token_file}: group can read (mode 0640); if the agents' user owns the "
-            f"file, `chmod 600 {token_file}` keeps it to that user; if another user owns it and "
-            f"the agents' user reads it through the file's group, `chmod 640 {token_file}` "
-            "leaves the read to the file's group and nothing to others, and that group should "
-            "hold the agents' user alone",
+            f"file, `chmod 600 {token_file}` keeps it to that user; if another user owns it, "
+            "first make the file's group one whose only member is the agents' user (without "
+            "that group the next command takes the read of the agents' user away), then "
+            f"`chmod 640 {token_file}` leaves the read to that group and nothing to others",
         )
     ]
+
+
+@pytest.mark.parametrize("own", [False, None])
+def test_the_remedy_for_a_file_of_another_users_names_its_group_before_the_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: bool | None
+) -> None:
+    """`check` knows the owner, not who is in the file's group: the group to give the file
+    and what the command does without it stand before `chmod 640`, which still reads back as
+    one command for a path with a space."""
+    spaced = tmp_path.resolve() / "my tokens" / "gitlab.token"
+    spaced.parent.mkdir()
+    spaced.write_text(TOKEN + "\n")
+    spaced.chmod(0o644)
+    monkeypatch.setattr(commands, "_token_look", owned_by(own))
+    ((level, text),) = first(checked(configured(spaced, tmp_path)))
+    assert level == "warn"
+    group = text.index("first make the file's group one whose only member is the agents' user")
+    loss = text.index("without that group the next command takes the read of the agents' user away")
+    command = text.index("`chmod 640 ")
+    assert text.index("another user owns") < group < loss < command
+    assert text.count("chmod 640") == 1
+    shown = text[command + 1 :].split("`", 1)[0]
+    assert shlex.split(shown) == ["chmod", "640", str(spaced)]
 
 
 @pytest.mark.parametrize("own", [True, False, None])

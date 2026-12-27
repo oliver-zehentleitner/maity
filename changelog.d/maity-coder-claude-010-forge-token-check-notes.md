@@ -4,10 +4,11 @@
   others can read or write is one line per file that says who can do what
   (`group can read`, `others can read and write`) with the mode; it tests
   the read and write bits of group and others, so an execute bit alone is no
-  finding. Its remedy fits the file's owner, so that the agents' user is
-  never locked out: `chmod 600 <path>` where the agents' user owns the file;
-  where another user owns it, `chmod 640 <path>` with the file's group
-  holding the agents' user alone, or, when the group's read is all the mode
+  finding. Its remedy goes by the file's owner: `chmod 600 <path>` where
+  the agents' user owns the file; where another user owns it, first a group
+  for the file whose only member is the agents' user, then `chmod 640
+  <path>` (the line says that without that group the command takes the read
+  of the agents' user away), or, when the group's read is all the mode
   gives, no command and the sentence that every member of that group reads
   the token; both ways, each with its condition, when `check` cannot tell
   who owns the file. The path in a printed command is quoted for a shell.

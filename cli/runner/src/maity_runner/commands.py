@@ -433,17 +433,20 @@ def _token_reach(mode: int) -> str:
 
 
 def _token_remedy(path: str, mode: int, own: bool | None) -> str:
-    """What an admin does about a token file group or others can reach, without locking the
-    agents' user out: owner-only where that user owns the file; where another user owns it,
-    the read stays with the file's group, which should then hold the agents' user alone (and
-    when that is all the mode gives, there is no command, only who is in the group). Both
-    ways, each with its condition, when the look did not say who owns the file. The path in a
+    """What an admin does about a token file group or others can reach: owner-only where the
+    agents' user owns the file; where another user owns it, the read goes to the file's group
+    alone, and since the look knows the owner but not who is in that group, the line names
+    the prerequisite before the command: the file's group is one whose only member is the
+    agents' user, and without it the command takes that user's read away (when the group's
+    read is all the mode gives, there is no command, only who is in the group). Both ways,
+    each with its condition, when the look did not say who owns the file. The path in a
     command is quoted for a shell, so the line can be copied as it stands."""
     quoted = shlex.quote(path)
     mine = f"`chmod 600 {quoted}` keeps it to that user"
     theirs = (
-        f"`chmod 640 {quoted}` leaves the read to the file's group and nothing to others, and "
-        "that group should hold the agents' user alone"
+        "first make the file's group one whose only member is the agents' user (without that "
+        "group the next command takes the read of the agents' user away), then "
+        f"`chmod 640 {quoted}` leaves the read to that group and nothing to others"
     )
     if own is True:
         return f"the agents' user owns the file, so {mine}"
@@ -454,10 +457,7 @@ def _token_remedy(path: str, mode: int, own: bool | None) -> str:
         )
     if own is False:
         return f"another user owns the file: {theirs}"
-    return (
-        f"if the agents' user owns the file, {mine}; if another user owns it and the agents' "
-        f"user reads it through the file's group, {theirs}"
-    )
+    return f"if the agents' user owns the file, {mine}; if another user owns it, {theirs}"
 
 
 def _check_forge_tokens(report: Report, cfg: config.Config) -> None:
