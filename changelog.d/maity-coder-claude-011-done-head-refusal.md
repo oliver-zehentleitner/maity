@@ -21,8 +21,10 @@
   reason of 1 to 16 384 characters, beside `status: "done"` in the same
   `PATCH`. An agent gets `forbidden` with `humans_only`, a human without
   the scope `forbidden` with `details.scope: project:admin`; a value that
-  is no reason is `invalid` with `details.fields.head_override` `required`
-  or `too_long`, and one on a move the rule would not refuse `not_needed`.
+  is no reason is `invalid` with `details.fields.head_override` `required`,
+  `control_character` (a NUL or a lone surrogate, which no database stores
+  and no answer carries) or `too_long`, and one on a move the rule would
+  not refuse `not_needed`.
   It lifts this one refusal and no other, and is no done authority. The
   `status` entry of the move in the card's history carries `override`
   (`gate`, `reason`, `merged_head`; §6.15), for a reader from outside

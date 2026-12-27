@@ -23,7 +23,7 @@ from typing import Any
 
 from sqlalchemy import Connection, select
 
-from maity_hub import cards, own_approvals, policy, reviews
+from maity_hub import cards, jcs, own_approvals, policy, reviews
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid
 
@@ -338,10 +338,20 @@ def unapproved(
 
 def override_reason(value: Any) -> str:
     """`head_override` as stored, exactly as sent (§6.4 "The override"): `required` for
-    anything but a string, an empty one and one of white space only, `too_long` past 16 384
-    characters. The hub refuses, never trims."""
+    anything but a string, an empty one and one of white space only, `control_character` for
+    one no database stores and no answer carries, `too_long` past 16 384 characters. The hub
+    refuses, never trims.
+
+    The key is no `str` of the body's model (the caller is checked before the value), so the
+    model's own refusal of a lone surrogate (`string_unicode`) does not run on it: a NUL,
+    which PostgreSQL's JSON refuses, and a lone surrogate, which is no UTF-8 and would make
+    the card's history unanswerable once stored, are refused here, as a soul's are
+    (`memory.check_soul_text`). Nothing else is: the reason is Markdown, tabs and newlines
+    included."""
     if not isinstance(value, str) or not value.strip():
         raise invalid({"head_override": "required"})
+    if "\x00" in value or jcs.has_lone_surrogate(value):
+        raise invalid({"head_override": "control_character"})
     if len(value) > OVERRIDE_MAX:
         raise invalid({"head_override": "too_long"})
     return value

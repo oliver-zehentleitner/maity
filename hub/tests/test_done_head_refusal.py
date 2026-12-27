@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import access, approved_head, clock
+from maity_hub import access, approved_head, clock, probe, public_pages
 from maity_hub import tables as t
 from maity_hub.board import history
 from tests import factory, flow, statements
@@ -685,6 +685,67 @@ def test_a_value_that_is_no_reason_is_invalid_and_nothing_takes_effect(
     assert (view["status"], view["title"]) == ("review", "A card")
 
 
+@pytest.mark.parametrize(
+    "sent",
+    [
+        b"a NUL \\u0000 in it",
+        b"half \\ud800 a pair",
+        b"the low half \\udc00 alone",
+    ],
+    ids=["nul", "high_surrogate", "low_surrogate"],
+)
+def test_a_reason_no_database_stores_is_invalid_and_nothing_takes_effect(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, sent: bytes
+) -> None:
+    """A NUL, which PostgreSQL's JSON refuses, and a lone surrogate, which is no UTF-8: JSON
+    carries both as escapes, and the key is not a `str` of the model, so nothing refused them
+    before the route. `invalid`, never a 500 on the write, and never an entry whose history
+    no reader can be answered."""
+    scene = _unapproved(owner, make_client, migrated)
+    body = b'{"status": "done", "title": "Renamed", "head_override": "' + sent + b'"}'
+    refused = owner.raw("PATCH", f"{PROJECT}/tasks/{scene.card}", body)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["code"] == "invalid"
+    assert refused.json()["error"]["details"]["fields"] == {"head_override": "control_character"}
+    view = _view(owner, scene.card)
+    assert (view["status"], view["title"]) == ("review", "A card")
+    assert _entries(owner, scene.card) == []  # and the history still answers
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.card_history.c.override)).scalars().all() == [None]
+
+
+def test_a_reason_with_a_paired_emoji_is_stored_and_read_back(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A surrogate pair is one character, as an escape and as UTF-8: stored and shown."""
+    scene = _unapproved(owner, make_client, migrated)
+    body = (
+        b'{"status": "done", "head_override": "a pair \\ud83d\\ude42 and \xf0\x9f\x99\x82\\ttab"}'
+    )
+    moved = owner.raw("PATCH", f"{PROJECT}/tasks/{scene.card}", body)
+    assert moved.status_code == 200, moved.text
+    [entry] = _entries(owner, scene.card)
+    assert entry["override"]["reason"] == "a pair 🙂 and 🙂\ttab"
+
+
+@pytest.mark.parametrize("sent", [b"a NUL \\u0000 in it", b"half \\ud800 a pair"])
+def test_who_sends_the_override_still_comes_before_such_a_character(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, sent: bytes
+) -> None:
+    """An agent learns nothing about the value, this refusal included."""
+    scene = Scene(owner, make_client, migrated, authority="admin")
+    _merged(migrated, scene.card, head=OTHER)
+    admin = flow.agent(make_client, owner, role="admin")
+    refused = admin.client.request(
+        "PATCH",
+        f"/api/v1{PROJECT}/tasks/{scene.card}",
+        content=b'{"status": "done", "head_override": "' + sent + b'"}',
+        headers=admin.auth | admin.key() | {"Content-Type": "application/json"},
+    )
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"] == {"reason": "humans_only"}
+
+
 def _not_needed(answer: Any) -> None:
     assert answer.status_code == 400, answer.text
     assert answer.json()["error"]["code"] == "invalid"
@@ -945,6 +1006,89 @@ def test_a_reader_from_outside_reads_the_override_whole_once_the_repository_is_p
     stored = {"gate": "head_approvals", "reason": WHY, "merged_head": OTHER}
     assert history.view(_entry_row(False), {}, _reader("outside", True))["override"] == stored
     assert history.view(_entry_row(False), {}, _reader("member", None))["override"] == stored
+
+
+def _repository_public(engine: Engine, public: bool | None) -> None:
+    """The hub's last look at the project's repository (§16.9), as the probe leaves it."""
+    with engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=public))
+
+
+@pytest.mark.parametrize("who", ["human", "agent"])
+def test_a_reader_from_outside_reads_the_history_route_as_the_repository_is_known(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch, who: str
+) -> None:
+    """`GET …/tasks/{id}/history` end to end, for a signed-in human who is no member of a
+    public project and for an agent with trust `outside`: the override of the `status` entry
+    is `gate` alone while the repository is not known to be public, and whole once it is,
+    before the entry is redacted and after it. No answer carries the reason once it is
+    redacted, and none the merged head or the reason while the repository is not public."""
+    # As `tests/test_outside_reads.py`: a hub that serves public pages, without the workers
+    # that would look at the repository themselves and store what they find.
+    monkeypatch.setattr(probe.Worker, "start", lambda self: None)
+    monkeypatch.setattr(public_pages.Worker, "start", lambda self: None)
+
+    def serving(**kw: Any) -> Any:
+        return make_client(**{"public_pages": True, **kw})
+
+    owner = flow.human(serving, migrated)
+    flow.project(owner, "maity", public_page="on")
+    scene = _unapproved(owner, serving, migrated)
+    assert _done(owner, scene.card, head_override=WHY).status_code == 200
+    reader: Any
+    if who == "human":
+        reader = flow.human(serving, migrated, "reader")
+    else:
+        reader = flow.agent(serving, owner)
+        stranger = flow.human(serving, migrated, "stranger")
+        with migrated.begin() as conn:  # an outsider's agent: its owner no member
+            conn.execute(
+                update(t.agent_profile)
+                .where(t.agent_profile.c.id == reader.id)
+                .values(owner_id=stranger.id)
+            )
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.agent_id == reader.id)
+                .values(trust="outside")
+            )
+
+    def read() -> tuple[dict[str, Any], str]:
+        answer = reader.get(f"{PROJECT}/tasks/{scene.card}/history")
+        assert answer.status_code == 200, answer.text
+        [entry] = [item for item in answer.json()["items"] if item["field"] == "status"]
+        return entry, answer.text
+
+    whole = {"gate": "head_approvals", "reason": WHY, "merged_head": OTHER}
+    for public in (None, False):
+        _repository_public(migrated, public)
+        entry, text = read()
+        assert entry["override"] == {"gate": "head_approvals"}
+        assert (entry["before"], entry["after"]) == ("review", "done")  # the entry itself is read
+        assert WHY not in text and OTHER not in text
+    _repository_public(migrated, True)
+    assert read()[0]["override"] == whole
+    [mine] = _entries(owner, scene.card)
+    redacted = owner.post(
+        f"{PROJECT}/tasks/{scene.card}/history/{mine['id']}/redact", {"reason": "names a person"}
+    )
+    assert redacted.status_code == 200, redacted.text
+    entry, text = read()  # still public: the gate and the head, a tombstone for the reason
+    assert entry["redacted"] is True
+    assert (entry["override"]["gate"], entry["override"]["merged_head"]) == (
+        "head_approvals",
+        OTHER,
+    )
+    assert entry["override"]["reason"] == entry["before"]  # the same tombstone
+    assert entry["override"]["reason"]["redacted"] is True
+    assert entry["override"]["reason"]["reason"] is None  # the redaction's reason is not theirs
+    assert WHY not in text and "names a person" not in text
+    for public in (False, None):
+        _repository_public(migrated, public)
+        entry, text = read()
+        assert entry["redacted"] is True
+        assert entry["override"] == {"gate": "head_approvals"}  # no tombstone in its place
+        assert WHY not in text and OTHER not in text and "names a person" not in text
 
 
 # --- a caller from outside (§6.4) --------------------------------------------------------------
