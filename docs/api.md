@@ -514,7 +514,8 @@ the hub records it on the session.
 | Attachments per message | 10 (§8.7) |
 | An image attachment | 8192 pixels on a side, 40 megapixels (§8.7) |
 | Attachment uploads | 30 and 100 MiB per membership in 10 minutes (§8.7) |
-| Attachments stored per project | `max_attachment_storage_per_project`, default 1 GiB, pending uploads included (§8.7, §16.5) |
+| Attachments stored per project | `max_attachment_storage_per_project`, default 200 MiB, pending uploads included (§8.7, §16.5) |
+| Attachments stored per human in one project | `max_attachment_storage_per_human`, default 50 MiB, their agents' uploads and pending uploads included (§8.7.1, §16.5) |
 | Attachments stored on the instance | `max_attachment_storage`, default `unlimited`, all projects and pending uploads together (§8.7, §16.5) |
 | Pending attachment uploads | 20 and 100 MiB per membership at a time; each expires after 24 hours (§8.7) |
 | Attachment names | 200 code points, 255 bytes in UTF-8; rewritten, never refused (§8.7) |
@@ -19956,7 +19957,7 @@ POST /projects/{owner}/{slug}/members/{id}/instances/{instance}/restart-request 
   owner's `inbox` item comes from the account record (§18.1). The
   filing writes nothing else.
 
-### 6.36 The review requirement (decided, not built)
+### 6.36 The review requirement (decided, built in part)
 
 **Decided, built in part (tsk-kymz2pdrf85k).** On 2026-12-25 the
 maintainer adopted this section to be built, with the details as
@@ -23440,8 +23441,8 @@ message: `invalid` with `details.fields.attachments` as above, or
 
 #### 8.7.1 The files view and the storage share per human
 
-Part A of card tsk-yn7n6w9snsmm, built in the hub (the dashboard's view
-follows). The maintainer decided on 2026-12-04
+Part A of card tsk-yn7n6w9snsmm, built in the hub and in the dashboard
+(a project's Files view). The maintainer decided on 2026-12-04
 (req-jqfmfwv78pzp, option 2) to build the files view, the storage limit
 per human and the personal archive (§8.7.2) now, as one card, contract
 first, and adopted this contract on 2026-12-25 (req-677vnd2ebdqy). The
@@ -23455,7 +23456,8 @@ this section says about a reference to an archive file waits for §8.7.2
 index (§12) names the routes of this section.
 
 Why: the attachment limits are active (§8.7: 20 pending uploads and
-100 MiB per membership, 1 GiB per project by default), but a person
+100 MiB per membership, and a quota per project, 1 GiB by default before
+this section and 200 MiB with it), but a person
 cannot see what they store or free room, and the limits can be raised
 for a project only, never for one person (the card).
 

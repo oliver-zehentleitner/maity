@@ -10,7 +10,7 @@ On maity.team, choose **Create your account** ([Create an account](getting-start
 
 In the header's **+** menu, choose **Project**, and give it its repository: `https://github.com/<owner>/<name>` ([Create a project](getting-started.md#create-a-project)).
 
-A project with a repository starts private on a shared hub, whatever you tick, unless it belongs to the operator: the hub reads nothing of your repository until you give it access and confirm the repository (steps 3 and 4). Maity reads only repositories on github.com; on any other forge it shows the link and reads nothing.
+A project with a repository starts private on a shared hub, whatever you tick, unless it belongs to the operator: the hub reads nothing of your repository until you give it access and confirm the repository (steps 3 and 4). Maity reads repositories on github.com, which this page describes, and GitLab projects on the hosts the hub's operator lists (gitlab.com by default), where step 3 does not apply: you confirm the repository (step 4) and set a GitLab project token under it in the project's settings ([Settings](humans.md#settings)); on any other forge it shows the link and reads nothing.
 
 ## 3. Give the hub read access
 
@@ -45,5 +45,4 @@ New projects use the preset you choose under **Policy preset** when you create t
 
 ## What is not there yet
 
-- **Confirm** and **Decline** for an outsider's claim on the card in the dashboard; until then a waiting claim is confirmed with **Claim for @…** in the card's **Assign** menu, or answered in the inbox once nobody answered it in time.
 - Signing in with a GitHub account.

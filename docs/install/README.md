@@ -181,13 +181,13 @@ answers. Use the `https://` address.
 ## Helm on Kubernetes
 
 The chart's [`README.md`](../../deploy/helm/maity-hub/README.md) walks
-through an install on a Vultr Kubernetes Engine (VKE) cluster with
-cert-manager, step by step. The parts that correspond to this page:
+through an install on a managed Kubernetes cluster of a VPS provider,
+with cert-manager, step by step. The parts that correspond to this page:
 
 - **The trusted proxy:** `config.trustedProxies` must name the pod
   network. The chart refuses an Ingress without it.
 - **Client addresses on a cloud load balancer:** the chart's README has
-  the VKE options, PROXY protocol or `externalTrafficPolicy: Local`.
+  the two options, PROXY protocol or `externalTrafficPolicy: Local`.
   Without one of them every client shares the controller's bucket.
 - **Migrations:** a hook Job runs before every install and upgrade.
 

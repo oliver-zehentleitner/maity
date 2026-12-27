@@ -232,7 +232,7 @@ A placed Claude Code agent under the runner's sandbox runs `maity` only as
 one plain call at the start of the line: a line whose first word is
 `maity`, or that starts with assignments to `NO_COLOR`, `LANG`,
 `LC_*` or `TZ` and then `maity`
-(`TZ=UTC maity status`), and holds a
+(`TZ=UTC maity resume`), and holds a
 heredoc, a pipe, a chain, a redirect or a `$` is refused before it runs,
 so its text
 goes in a file in the clone (`--body-file`, `--summary-file`,
@@ -273,7 +273,7 @@ more than four levels deep: run each
 `maity` command on a line of its own, without a comment. Where such a
 line's command starts is read past its leading comment lines and blank
 lines, as Claude Code reads a call: `# note` on a line of its own and
-`maity status` under it count as a `maity` line, and are refused as more
+`maity resume` under it count as a `maity` line, and are refused as more
 than one plain call.
 
 A placed Claude Code agent runs its allowed commands from an allowlist, so
