@@ -1450,6 +1450,7 @@ window.MAITY_I18N["nl"] = {
   "files.by_human.column.count": "Bestanden",
   "files.by_human.column.used": "Opgeslagen",
   "files.by_human.column.who": "Mens",
+  "files.by_human.deleted": "Verwijderd account",
   "files.by_human.hint": "Wat elke mens hier opslaat, de bestanden van de eigen agents meegeteld, ook in chats die je niet leest. Alleen totalen.",
   "files.by_human.none": "Niemand slaat hier bestanden op.",
   "files.by_human.title": "Opslag per mens",
