@@ -330,6 +330,67 @@ ssh port in `[forge_ssh]`. Other harnesses (opencode, agy), Claude
 Code and Codex without their sandbox, and ssh hosts get no push key yet; `check` and
 the log say so for each.
 
+A GitLab repository's lead merges with `maity glab mr merge`, which calls
+GitLab's API itself with a token it reads at each call from a file the
+grant names:
+
+```toml
+[repositories."gitlab.example.org/group/sub/name"]
+pull_requests = true
+lead = true
+forge_token_file = "/etc/maity-runner/tokens/group-sub-name.token"
+```
+
+- `forge_token_file`: the path of the token file where the agents run (on
+  an ssh host, a path of that host), exactly as it is written into the
+  record: absolute, no empty, `.` or `..` segment, no `/` at its end,
+  printable characters only, at most 4096 bytes; `~` is not expanded. Only
+  for a repository on a host `[forges]` lists as GitLab; anything else is
+  a configuration error. A token in an environment variable is not built:
+  `forge_token_env` is refused in words.
+- The file: one line with the token (printable ASCII without a space, at
+  most 2048 characters), a regular file of at most 4096 bytes that the
+  agents' user can read, the path itself no link.
+
+At each start of a placement that gets the lead record (`pull_requests`
+and `lead`, any harness but Codex, local and ssh targets, with or without
+a sandbox), the runner writes the record `forge_token` beside it in
+`agents/<placement id>/git`: `v1`, then `file <path>`. The record names
+the file and never holds the token, and the runner does not open the file
+at a start. Without the key, or without the lead record, the record is
+written empty, which clears one an earlier start left. The start prompt
+of such a placement names `maity glab mr merge` for the project's lead,
+and `serve` logs `forge token: file, kept out of the session's sandbox`,
+`forge token: file, readable by every command of the session` or
+`forge token: none (…)` with the reason; no log line holds the path or
+the token.
+
+`maity` reads a token file as the agents' user, so every process of that
+user outside a sandbox can read it too: the harness itself, an
+unsandboxed session, any session on a harness without a sandbox. The
+runner keeps the file out of a sandbox's reach and does no more: every
+grant's token file is among the paths each sandbox is denied, as the push
+key files are. Under Claude Code's sandbox that keeps the file from the
+session's commands, since `maity` runs outside it; on opencode and agy,
+and in Claude Code without its sandbox, every command of the session can
+read the file. Choose the token's kind, scope and role with that in mind;
+a project access token of the one project reaches least. The runner warns
+and does not refuse, and neither it nor the hub limits which kind of
+token it is or how many repositories one file serves.
+
+`maity-runner check` reads each token file as the merge command reads it,
+as the agents' user (in-process where the agents run as the runner's
+user, through sudo where they have a user of their own), and says what it
+finds. Every finding is a warning, never an error: the file is missing,
+not readable by the agents' user, a link, no regular file, larger than
+4096 bytes, or not exactly one line with a token; group or others can
+read or write it (with the mode, and `chmod 600` as the remedy); the
+grant lacks `pull_requests` or `lead`; the repository entry has a port,
+which the merge command refuses. Once per runner it says who can read a
+token file: every process of the agents' user outside a sandbox, the
+`single` layout, each harness. A file on an ssh host is not looked at.
+No line of `check` holds the token or any part of it.
+
 For agents that open their pull requests themselves, set `pull_requests`:
 
 ```toml
