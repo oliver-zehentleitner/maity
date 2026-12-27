@@ -1244,7 +1244,7 @@ How to read an entry:
 
 ### A pull request's body file
 
-- **Rule:** the file that `maity gh` reads as a pull request's body has at most this size.
+- **Rule:** the file that `maity gh` reads as a pull request's body has at most this size, and so has the body `maity glab mr merge` takes for a squash commit's message.
 - **Value:** 65536 bytes.
 - **Change:** fixed.
 - **Why:** it is the forge's own limit for a pull request's body (the comment at the constant).
@@ -1303,6 +1303,24 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `cli/src/maity/gitpush.py`, `SSH_RECORD_MAX`, `REQUEST_MAX`, `ANSWER_MAX`.
+- **Contract:** not in the contract.
+
+### A merge of a GitLab merge request
+
+- **Rule:** an answer of GitLab's to one call of `maity glab mr merge` counts only when it is read to its end within the first value; all of the command's calls to GitLab together have the second; an answer whose body is larger than the third is not read. The first value decides what counts as an answer and is not a bound on how long a call can take.
+- **Value:** 20 seconds; 60 seconds; 1 MiB.
+- **Change:** fixed.
+- **Why:** reason not recorded; the values are not measured (`cli/context/runner.md`).
+- **Code:** `cli/src/maity/gitlabapi.py`, `CALL_TIMEOUT`, `ANSWER_MAX`; `cli/src/maity/glabmr.py`, `COMMAND_TIMEOUT`.
+- **Contract:** not in the contract.
+
+### The token record and the token file
+
+- **Rule:** the runner's record that names where `maity glab mr merge` reads its token has at most the first size, and a file's path in it the second; the token file has at most the third size, its line end included, and the token the fourth length.
+- **Value:** 8192 bytes; 4096 bytes; 4096 bytes; 2048 characters.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `cli/src/maity/forgetoken.py`, `RECORD_MAX`, `PATH_MAX`, `TOKEN_FILE_MAX`, `TOKEN_MAX`.
 - **Contract:** not in the contract.
 
 ## The runner's own limits

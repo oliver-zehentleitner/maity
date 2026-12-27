@@ -17,6 +17,10 @@
   rules for a shared machine generally, without details of one machine;
   `docs/runners-lab.md` says at its top which date and version it describes;
   the install guide names no hosting company.
+- docs: the runner guide, the runner package's README and the upgrade page
+  name the lead's GitLab merge, `maity glab mr merge`, and say that it is
+  not usable until the runner's side is built; the dashboard guide says how
+  the storage per person names a person.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.

@@ -218,7 +218,8 @@ Which forge a repository is on is this file's to say, never the hub's:
 Every host not listed is GitHub's. `github.com` cannot be listed and
 `gitlab.com` cannot be given another kind. A GitLab repository's
 `pull_requests` and `push` records get a first line `gitlab` (GitHub's
-records stay as they were); `maity gh` refuses a GitLab repository, and
+records stay as they were); `maity gh` refuses a GitLab repository
+(the lead's merge there, `maity glab mr merge`, is not usable yet), and
 `maity git push` refuses one that has no push key (below), and `check` warns about a host that is GitLab by its
 name but not listed, and about a glab login in the agents' home. Update
 `maity` on every target first or together with the runner, then list a
@@ -557,6 +558,13 @@ boundary either. Without `lead = true` they are refused, as they are without
 `pull_requests`, which `maity-runner check` warns about. The repository,
 the environment and the empty directory are those of `pr create`. A
 Codex placement gets no `lead`, as it gets no `pull_requests`.
+
+On a GitLab repository none of these commands runs. The lead's merge
+there is `maity glab mr merge`
+([CLI README](https://github.com/oliver-zehentleitner/maity/blob/main/cli/README.md#maity-glab)).
+It is in the CLI and not usable yet: it reads where its token comes from
+in a record this runner does not write, and `runner.toml` has no key for
+it, so every call is refused and nothing is merged.
 
 Open gaps:
 
