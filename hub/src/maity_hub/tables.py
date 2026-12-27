@@ -1929,6 +1929,9 @@ card_history = Table(
     Column("event_seq", BIG_ID),
     Column("redacted", Boolean, nullable=False),
     Column("redaction", JSON_VALUE),  # the tombstone of §8.5 once redacted
+    # `{gate, reason, merged_head}` on the `status` entry of a move to `done` made with
+    # `head_override` (§6.4 "The override"); a redaction removes `reason`.
+    Column("override", JSON_VALUE),
     Index("ix_card_history_card_at", "card_id", "at", "id"),
     Index("ix_card_history_link", "link_id"),
     **MYSQL_TABLE,

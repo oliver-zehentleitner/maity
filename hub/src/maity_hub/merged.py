@@ -6,7 +6,9 @@ authority, and under `merged_closes: auto` with `done_authority` `holder` or `ad
 the hub moves the card to `done` itself, unless a dependency or child is open, a
 takeover of it is objected or escalated, or it is a release card (the releaser closes
 those after the checklist, §6.7), or it is outsiders' work without its own approvals
-(§2.3, `own_approvals`), or nobody holds it who may close it (`_holder_may_close`: under
+(§2.3, `own_approvals`), or under `policy.head_approvals` above 0 its merged head is not an
+approved head (§2.3, `approved_head.unapproved`), or nobody holds it who may close it
+(`_holder_may_close`: under
 `holder` the holder's own status change would not pass), or the pull request is not the
 card's own: its head branch as the forge names it is not the reported one or lives in
 another repository, its title and body do not name the card, it was merged before the report
@@ -29,6 +31,7 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import (
     agent_owners,
+    approved_head,
     card_events,
     cards,
     clock,
@@ -258,6 +261,11 @@ def _blocked_by(conn: Connection, card: Any, project: Any) -> list[str]:
         # §2.3 "Own approvals", §6.6: `auto` acts as `notify` on outsiders' work without its
         # own approvals on the reported head; its done authority closes it.
         reasons.append("own_approvals")
+    if approved_head.unapproved(conn, card, project, signatures=False) is not None:
+        # §2.3 "Approved head", §6.6: under `policy.head_approvals` above 0 `auto` acts as
+        # `notify` on a card whose merged head is not an approved head. The close is nobody's
+        # move, so only review results count: no mover, no signature.
+        reasons.append("head_approvals")
     if not _holder_may_close(conn, card, project):
         reasons.append("done_authority")
     return reasons + _not_its_own(conn, card, project)
