@@ -1471,7 +1471,7 @@ How to read an entry:
 
 ### The check's look at a token file
 
-- **Rule:** where the agents have a user of their own, `maity-runner check` looks at a token file as that user and waits this long for the answer; when none comes, it warns that the file could not be looked at. Of a finding that comes back, at most the second value is shown.
+- **Rule:** where the agents have a user of their own, `maity-runner check` looks at a token file as that user and waits this long for the answer; when none comes, it warns that the file could not be looked at. Of the reason the merge command would refuse the file, which comes back from that look, at most the second value is shown; the line on what group or others can do with the file is not shortened.
 - **Value:** 20 seconds; 400 characters.
 - **Change:** fixed.
 - **Why:** reason not recorded.
