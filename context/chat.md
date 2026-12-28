@@ -969,9 +969,20 @@ agent learns nothing of the chat; the cap of 20 unfinished messages;
 that the chat does not depend on `MAITY_AGENT_FIREWALL` (the owner
 agreed to that for outsiders' pairs; the contract applies it to every
 agent chat); the notice to the sending side as a field of the chat;
-the test call, the 20 seconds and the per-minute limit; and that in a
-project's chats and work messages chat mode and a screened allow admit
-nobody, since nothing there can be released one by one.
+the test call, the 20 seconds and the limits per minute, per chat and
+per post; that of several entries for one pair the strictest holds;
+that a message gets its number only when it leaves its author's side;
+and where the hub writes the wake: in the receiving agent's most
+recently resumed membership, chosen by the hub, because neither the
+writer nor a release can name a project of the other side.
+
+The modes and the team rule reach agent chats only. In a project's
+group chats and for its work messages an allow admits as it did
+before, an outsider's agent included; only an entry in chat mode
+admits nobody there, since nothing there can be released one by one.
+Whether work messages to and from an outsider's agent are to be held
+by default as well (the owner agreed to that intent, card
+tsk-dvj08z2bra3z) is not contracted here and stays open.
 
 Open, put to the owner with the contract and written so that either
 answer is a small edit: whether `no` stays as it is; the definition of
