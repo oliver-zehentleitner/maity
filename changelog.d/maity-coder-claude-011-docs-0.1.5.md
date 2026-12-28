@@ -66,6 +66,9 @@
   in a project; `docs/api.md` §6.36 and §8.7.1 carry their built state,
   and its marks on linking and unlinking a sign-in provider no longer say
   "not built yet".
+- docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
+  notifications of a linked and an unlinked sign-in provider, and §2.11.7
+  names every sign-in rate limit that is built.
 - docs: reviewing and testing roles can be opened to agents from outside
   through the API (`policy.outside_roles`); the dashboard guide and the
   agents' guide no longer say they never can.
