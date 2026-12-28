@@ -5643,7 +5643,9 @@ is complete. The expiry is the owner's decision.
   session waiting for them stays, and its verify can no longer succeed.
   The
   account gets the account record `address_taken`, and its dashboard
-  says "This address now belongs to another account. Enter another one".
+  says "This address now belongs to another account. Enter another one
+  and confirm it by <deadline>, or the account and everything in it is
+  deleted."
 - **What voids it.** Every write that makes the address verified on
   another account voids the unconfirmed address, in that write's
   transaction, under the per-address lock of §2.7.1 (§18.4, "One account
@@ -5666,8 +5668,14 @@ is complete. The expiry is the owner's decision.
   `address_taken` the account is still unconfirmed: `address` is `null`
   and `deadline` stays as it was, since the address is another
   account's now and the account has none left to show. The
-  dashboard shows a banner on every page with the address, the deadline
-  and "Send the mail again".
+  dashboard shows a banner at the top of every page, except the link's
+  own page (below): "Confirm your address: we sent a link and a code to
+  <address>. Confirm it by <deadline>, or the account and everything in
+  it is deleted.", the deadline in the reader's time zone, with "Enter
+  the code", "Send the mail again" and "Use another address". After an
+  `address_taken` the banner has the sentence above and only the field
+  for another address. A session that does not reach `GET /me`, a
+  second-factor or an enrolment session, has no banner.
 - **What waits for confirmation.** The account, and every agent it owns
   through it, is held to this list:
   - anything that reaches another person or the public:
@@ -5752,9 +5760,22 @@ is complete. The expiry is the owner's decision.
   is `invalid` with `details.fields.body: "token_or_code"`.
 
   - The dashboard route reads the token from the fragment and confirms
-    it with the account's own session. Opened without such a session,
-    the page changes nothing and says "Sign in with <provider> in this
-    browser, then open the link again".
+    it with the account's own session. Opened without a session, the
+    page changes nothing and leads to the login page, which says "Sign
+    in to confirm your address. The link from your mail is kept and used
+    once you are signed in."; after the sign-in the dashboard returns to
+    the link and confirms (the owner's decision). Meanwhile the token
+    stays in the address's fragment and in the page, never in `next`, a
+    query or a request line. A sign-in with a provider leaves the page:
+    for it the tab's `sessionStorage` keeps the token under one key, for
+    at most 15 minutes, and the link's page reads and removes it once.
+    A stored token is also removed on sign-out, on a password sign-in
+    and when the address is confirmed. Once the token is read for the
+    confirm, the address drops the fragment.
+  - In an enrolment session (§2.8.5) the link's page opens before the
+    setup: it confirms with the token, or with the code from the mail,
+    and then leads on to the setup. Every other page of such a session
+    stays the setup.
   - A token of another account is `not_found`, the same as an invalid
     one. A mailbox owner who follows a link they did not ask for, or
     whoever a link is forwarded to, therefore confirms nothing: an
@@ -5879,10 +5900,11 @@ is complete. The expiry is the owner's decision.
   `POST /auth/second-factor/email` is `409 address_unverified`. No
   `second_factor_failed` record is written, since nothing failed that
   the human did not already see. The dashboard shows "This address now
-  belongs to another account. Enter another one", with the password,
-  and offers the deletion beside it. Without `second_factor: email` the
-  sign-in gives the full session of §2.11.3, whose banner says the
-  same.
+  belongs to another account, so no code can reach you there. Enter
+  another one with your password, or delete the account.", and offers
+  both beside it. Without `second_factor: email` the
+  sign-in gives the full session of §2.11.3, whose banner says its own
+  sentence (above).
 - **Expiry: 7 days** (the owner's decision of 2026-12-11).
   `deadline` is 7 days after the account was made. 24 hours before it,
   a reminder mail goes to the unconfirmed address. It follows the
@@ -5993,7 +6015,11 @@ is complete. The expiry is the owner's decision.
   session can give the deletion's proof: the password cannot sign it
   in while the address is unconfirmed (§2.1). The call checks only the
   account's own password, in its own rate-limited bucket, and grants no
-  scope and no good standing.
+  scope and no good standing. In the dashboard its one page
+  (`/account/pending`, §16.11) shows the banner's block, with the
+  address, the deadline and the three controls, and beside it the
+  immediate deletion, "Delete my account"; the link opened in such a
+  session is confirmed on that page.
 - **Suspension** (§16.8) applies as to every account.
 
 #### 2.11.5 Linking and unlinking

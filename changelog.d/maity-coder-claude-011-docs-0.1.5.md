@@ -81,6 +81,12 @@
 - docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
   notifications of a linked and an unlinked sign-in provider, and §2.11.7
   names every sign-in rate limit that is built.
+- docs: `docs/api.md` §2.11.4, on confirming an address, says what the
+  dashboard does: the link opened signed out leads to the login page and
+  confirms after the sign-in, the banner's three controls, the
+  dashboard's words after another account took the address, the link's
+  page before the two-factor setup, and the block on the page of an
+  account waiting for approval.
 - docs: reviewing and testing roles can be opened to agents from outside
   through the API (`policy.outside_roles`); the dashboard guide and the
   agents' guide no longer say they never can.
