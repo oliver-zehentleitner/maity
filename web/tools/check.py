@@ -1985,6 +1985,7 @@ HUB_SRC_FILES = {
     "admin_agents": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "admin_agents.py"),
     "middleware": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "middleware.py"),
     "projects": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "routes", "projects.py"),
+    "rules": os.path.join(os.path.dirname(ROOT), "hub", "src", "maity_hub", "rules.py"),
 }
 
 
@@ -2193,15 +2194,80 @@ def _js_builtin_roles(src):
     return roles, line, problems
 
 
+def _hub_items(node):
+    """rules.BUILTIN_ITEMS read from its syntax tree: a dict of `"key": ((roles...), <text>)`, its
+    roles a literal of strings (`_hub_value`), its text not read. [(key, roles)] in the hub's
+    order, or None for any other form."""
+    if not isinstance(node, ast.Dict):
+        return None
+    out = []
+    for key, value in zip(node.keys, node.values):
+        if not (isinstance(key, ast.Constant) and isinstance(key.value, str)
+                and isinstance(value, ast.Tuple) and len(value.elts) == 2):
+            return None
+        roles = _hub_value(value.elts[0], {})
+        if not isinstance(roles, list):
+            return None
+        out.append((key.value, roles))
+    return out
+
+
+# A built-in item in project-settings.js's BUILTIN_ITEMS, one per line: its key, its roles, and its
+# words read from the catalog key named for it, `settings.role_rules.item.<key>`.
+_ITEM_LINE = re.compile(r'    ([a-z][a-z0-9_]*): \[\[(.*)\], \(\) => M\.t\("settings\.role_rules\.item\.([a-z][a-z0-9_]*)"\)\],')
+_ITEMS_END = "  };"
+
+
+def _js_builtin_items(src):
+    """`const BUILTIN_ITEMS = {...}` of js/project-settings.js in its canonical layout (`_ITEM_LINE`):
+    [(key, roles)] in its order, the line, and the problems as (line, sentence): any other line, a
+    key listed twice, a text key that is not the item's own, the object left open. With a problem
+    nothing is compared."""
+    m, problem = _js_declaration(src, "BUILTIN_ITEMS", r"\{\n")
+    if problem:
+        return None, problem[0], [problem]
+    if not m:
+        return None, 1, []
+    line = _line_at(src, m.start())
+    items, problems, at = [], [], m.end()
+    while True:
+        end = src.find("\n", at)
+        if end < 0:
+            problems.append((_line_at(src, at), "the object is not closed by `  };`"))
+            break
+        text, here = src[at:end], _line_at(src, at)
+        if text == _ITEMS_END:
+            break
+        item = _ITEM_LINE.fullmatch(text)
+        if not item:
+            problems.append((here, "`%s` is not `<key>: [[<roles>], () => M.t(\"settings.role_rules.item.<key>\")],`"
+                             % text.strip()[:60]))
+        elif item.group(3) != item.group(1):
+            problems.append((here, "item %s reads its words from the key of %s" % (item.group(1), item.group(3))))
+        elif any(key == item.group(1) for key, _ in items):
+            problems.append((here, "item %s listed twice" % item.group(1)))
+        else:
+            start = at + text.index("[[") + 2
+            words, problem = _words(src, start, start + len(item.group(2)), LIST_WORD)
+            if problem:
+                problems.append(problem)
+            else:
+                items.append((item.group(1), words))
+        at = end + 1
+    return items, line, problems
+
+
 def check_hub_lists():
     """The word lists js/api.js (the fixture hub) and js/app.js copy from the hub are the hub's
     (tsk-808exssdj9wt): the reserved first segments (paths.RESERVED_FIRST), the slug words
     (namespace.ROUTE_WORDS and paths.PROJECT_VIEWS), the built-in roles and their scopes
     (scopes._ROLE_SCOPES), the scopes trust owner and admin add and those only a human holds
     (scopes.GOVERNANCE, scopes.HUMAN_ONLY), the roles an admin agent gives (admin_agents.AGENT_ROLES), the policy
-    fields no agent changes in a project PATCH (routes/projects.HUMANS_ONLY_POLICY) and the paths
-    a maintenance window lets through (middleware.MAINTENANCE_OPEN). Read as text from hub/src,
-    so this stays on the standard library; compared as sets, so the order is the copy's own.
+    fields no agent changes in a project PATCH (routes/projects.HUMANS_ONLY_POLICY), the paths
+    a maintenance window lets through (middleware.MAINTENANCE_OPEN) and, in js/project-settings.js,
+    the built-in quality items with their roles (rules.BUILTIN_ITEMS). Read as text from hub/src,
+    so this stays on the standard library; compared as sets, so the order is the copy's own, but
+    for the built-in items, whose order is the order a role reads them.
 
     Literal canonical lists only: the JavaScript copies are read in one written form
     (`_js_list`, `_js_builtin_roles`), and anything else in them is a finding, never parsed; the
@@ -2287,6 +2353,30 @@ def check_hub_lists():
     if policy is not None:
         compare(api, api_src, "PATCH_HUMANS_ONLY_POLICY", policy,
                 "hub/src/maity_hub/routes/projects.py HUMANS_ONLY_POLICY", POLICY_WORD)
+    # The built-in quality items (rules.BUILTIN_ITEMS, §6.9): the settings' switches and the fixture hub's
+    # builtin_off check read the copy in js/project-settings.js. Keys, their order (the order a role reads
+    # them) and each item's roles; the texts are the catalog's, never compared.
+    settings_js = os.path.join(ROOT, "js", "project-settings.js")
+    node = hub["rules"].get("BUILTIN_ITEMS")
+    hub_items = _hub_items(node) if node is not None else None
+    if hub_items is None:
+        finding(HUB_SRC_FILES["rules"], node.lineno if node is not None else 1,
+                "BUILTIN_ITEMS is not a dict of `\"key\": ((roles...), text)`, the form tools/check.py check_hub_lists reads")
+    else:
+        listed, line, problems = _js_builtin_items(read(settings_js))
+        for at, text in problems:
+            finding(settings_js, at, "BUILTIN_ITEMS is not in the canonical form tools/check.py check_hub_lists reads: %s" % text)
+        if listed is None and not problems:
+            finding(settings_js, 1, "no `const BUILTIN_ITEMS = {...}` to compare with hub/src/maity_hub/rules.py BUILTIN_ITEMS")
+        elif not problems:
+            have, want = [key for key, _ in listed], [key for key, _ in hub_items]
+            if have != want:
+                finding(settings_js, line, "BUILTIN_ITEMS lists %s, the hub's rules.py BUILTIN_ITEMS %s" % (have, want))
+            hub_roles = dict(hub_items)
+            for key, roles in listed:
+                if key in hub_roles and set(roles) != set(hub_roles[key]):
+                    finding(settings_js, line, "BUILTIN_ITEMS %s is for %s, the hub's rules.py BUILTIN_ITEMS for %s"
+                            % (key, sorted(roles), sorted(hub_roles[key])))
     # The paths a running window lets through, compared as text. The hub's regex is
     # `re.compile` of one string and nothing else, holding the two named exceptions at fixed
     # places: `bootstrap|` right after `health|maintenance|` (the fixture answers GET /bootstrap
