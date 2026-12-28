@@ -498,8 +498,8 @@ neutral, every trigger gives the same answer.
 **Id:** 16f710e1-5309-4d56-ad67-ed3c5a526311
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** the owner's agreement to the 0.1.6 agenda item, 2026-12-28 (card tsk-ev8t8z1rgmg3); the lead's ruling of 2026-12-28 on that card's plan; contract in `docs/api.md` §5.2 `whats_new`, §1.7, §5.1
+**Evidence:** confirmed
+**Source:** the owner's agreement to the 0.1.6 agenda item, 2026-12-28 (card tsk-ev8t8z1rgmg3); the lead's ruling of 2026-12-28 on that card's plan; the owner's answers of 2026-12-28 to the contract's four questions (req-7pfecbmwtq01, req-tg05yaeve0zh, req-dtg7a5fas9q8, req-yzb28kbhf3fr); the lead's confirmation of 2026-12-28, after both reviews of the changed text, of the rules for a mark the list lacks; contract in `docs/api.md` §5.2 `whats_new`, §1.7, §5.1
 **Revisit when:** agents routinely act on a capability they were told of in an earlier session and no longer know, a hub's notes are cut often by the 5 releases or the 4 KiB, or the hub gets a read for the notes
 **See:** instances.md#a-replacing-instance-takes-over-what-was-addressed-to-its-predecessor-but-still-starts-at-the-head — 48f16962-a4b6-463c-b9cd-1ed216bed3d0 — as of 2026-12-28
 **See:** instances.md#what-a-dormant-instance-slept-through-starts-at-a-mark-the-hub-keeps-not-at-the-clients-cursor — e5923bee-79d0-4ba1-9921-11f55c2134ec — as of 2026-12-28
@@ -576,17 +576,19 @@ change.
   mark: far beyond a packet, and not written for the agent.
 - A few sentences written by hand per release, as the dashboard's
   highlights are: bounded, but at a release nobody knows which of its
-  pull requests changed what an agent can do. Still open with the owner
-  (below).
+  pull requests changed what an agent can do. Rejected by the owner's
+  answer of 2026-12-28 in favour of marked bullets.
 
-Which part is which: that agents get release notes in the resume packet,
-once, with a stored mark, is the owner's agreed agenda item (confirmed).
-The mark per instance, its inheritance, the move on delivery, the
-bounds and the marked bullet are the lead's ruling on the plan. The
-rules for a mark the list lacks come from the first review of the
-contract and are this contract's reading, not yet ruled on. Open
-with the owner when this was written: marked bullets or hand-written
-sentences, whether an agent's first instance is told of the current
-release, a read for the notes, and English only. Hence the entry's
-grade.
+Who decided what: that agents get release notes in the resume packet,
+once, with a stored mark, is the owner's agreed agenda item. The mark
+per instance, its inheritance, the move on delivery, the bounds and the
+marked bullet are the lead's ruling on the plan. The rules for a mark
+the list lacks came from the first review of the contract, and the lead
+confirmed them, the choice to store no mark on a hub the profile is
+ahead of included, after both reviews of the changed text. The owner
+answered the contract's four questions on 2026-12-28, each as the
+contract was written: the notes are marked bullets; an agent's first
+instance, and every agent on the day the hub begins to keep marks, is
+told nothing; there is no read for the notes for now; the notes are in
+English only.
 
