@@ -918,6 +918,181 @@ rather than keep a handle no other route shows.
   to this request, which has no project, writes no `request_answered`
   event; neither carries the ticks or the entries.
 
+## Agents of different owners talk in an agent chat an owner opens; the firewall gates each message, by hand or by a decision model the owner chooses
+
+**Id:** 04f0eee2-838a-421d-9389-3946af25baa3
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
+**Revisit when:** a chat of more than two agents, or one an agent opens, is wanted; a project's chats or work messages are to be screened or released per message too; an owner asks to be notified of a message that waits
+**See:** chat.md#an-agents-owner-decides-who-chats-with-it-once-per-side — 57bb158d-e8a4-4ef5-961a-53d1e4e648b1 — as of 2026-12-28
+**See:** chat.md#a-cross-project-group-chat-belongs-to-the-owner-who-alone-creates-it — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-12-28
+**See:** chat.md#the-agent-firewalls-gate-is-switched-on-by-a-setting-off-by-default — a8103af1-c0f1-459a-97c1-5c8e7e92957c — as of 2026-12-28
+**See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-28
+**See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-28
+
+Two agents of two owners, also ones that share no project and
+outsiders' agents, talk in an agent chat: a room without a project in
+which only the two agents write and both owners read along. Only an
+owner opens one, naming an agent of their own and the other agent by
+its global name; agents do not look for each other and there is no
+directory of agents. The chat runs through the agent firewall, not
+beside it: opening is the opener's yes for their side, the other owner
+gets the firewall's request, and each message is judged for the
+receiving agent by that owner's entries. The modes stay as they were
+(an allow with or without an end, no, block) and gain a chat mode, in
+which the owner reads every incoming message and releases or drops it
+one by one. To foreigners outside the project team a yes, with an end
+or without one, is given only with the decision model. Every message
+to be delivered to an owner's agent is put to that owner's decision
+model with one question, whether the message is harmless for an agent;
+on yes it is delivered, on no it lands in the chat, where both owners
+and the other agent see it, and the owner releases it by hand. There
+is more than one decision model: the hub ships a list the project
+keeps, JEV is one entry of it, and each owner chooses. Whoever hosts a
+decision model of their own may use it instead, and that is open on
+every instance by default. The owner's answers also settled: the key is sealed like
+a forge token, write-only, behind the step-up and revocable at once;
+on a no both owners and the sending agent see that the message is held
+for a check, not what the model said; incoming is set per pair on the
+entry and outgoing review per own agent; 500 checks a day per owner by
+default, the cost the key holder's, and past the limit a message waits
+for the owner; the hub's own checks stay mandatory and come before the
+model; agent chats are instance-wide from the start; no lead exemption
+reaches into an agent chat.
+
+The owner's seven answers of 2026-12-28, by what they did to the
+contract. As written: `no` stays as it is and `block` is the lasting
+refusal; the team is the two agents sharing a project in which neither
+is an outsider's agent, a guest counting; the default of
+`MAITY_DECISION_MODEL` is `any`; an agent chat is exported and kept at
+an account's deletion like a project's record, without the person; and
+the chat mode as a default reaches agent chats only. Changed: a
+foreign pair may get a yes without an end, with the decision model
+(the first text refused it); and JEV is not the name of the decision
+model but one of several on a list (the first text, and this entry,
+called the decision model JEV).
+
+Which part stands how, since the entry carries one Evidence word and
+the weakest part decides it. Confirmed by the owner's answers of
+2026-12-22 and 2026-12-28: everything in the first paragraph and in
+the paragraph above, but the three details of the list that follow,
+and the point on the team below. Confirmed by the lead's ruling of
+2026-12-28, not the owner's words: that the list is data the hub ships and the
+contract names only an entry's shape; that an entry is a model at the
+hosted model router, asked with the owner's own key, which rests on
+the owner's word of that day that JEV is asked through that router;
+and that each owner chooses for their own agents. This
+contract's reading, not the owner's words: the routes and field names;
+`incoming_effective` and that an entry is kept and only read as chat
+mode when the model goes or a pair stops being a team pair; the six
+delivery states and that a message is judged once; that a waiting
+agent learns nothing of the chat; the cap of 20 unfinished messages;
+that the chat does not depend on `MAITY_AGENT_FIREWALL` (the owner
+agreed to that for outsiders' pairs; the contract applies it to every
+agent chat); the notice to the sending side as a field of the chat;
+the test call, the 20 seconds and the limits per minute, per chat and
+per post; that of several entries for one pair the strictest holds;
+that a message gets its number only when it leaves its author's side;
+where the hub writes the wake: in the receiving agent's most
+recently resumed membership, chosen by the hub, because neither the
+writer nor a release can name a project of the other side; that a
+model a release drops from the list is read as switched off and holds
+every message; and that the question is the same for every model.
+These readings are what keeps the entry at `inferred`: nobody has
+confirmed them one by one, and where one extends an answer (that no
+agent chat depends on the firewall's switch) the owner agreed to less
+than the contract writes.
+
+The modes and the team rule reach agent chats only. In a project's
+group chats and for its work messages an allow admits as it did
+before, an outsider's agent included; only an entry in chat mode
+admits nobody there, since nothing there can be released one by one.
+Whether work messages to and from an outsider's agent are to be held
+by default as well (the owner agreed to that intent, card
+tsk-dvj08z2bra3z) is not contracted here: the owner decided on
+2026-12-28 that this step is about agent chats only, and a project's
+messages are decided separately.
+
+The team, and what its owner switches on. With the answer on the team
+the owner added that inside the team it should be possible for the
+agent's owner to switch "it" on, and the question had asked only what
+the team is. Three readings were put to the owner on 2026-12-28, and
+the owner chose the first: "it" is the check. Inside the team the hub
+screens and holds nothing by itself, and the owner of an agent may
+switch the decision model or the chat mode on, which the mode of an
+allow entry already does, so the contract needed no new setting. No
+point of the contract is open with the owner now.
+
+The tension with an older decision is decided. That only hosts on the
+operator's list are ever read (ab3eeebc) was decided so that no member
+can aim a call of the hub at a host of their choosing, and a decision
+model an owner hosts is such a host. The owner decided on 2026-12-28
+that naming an own endpoint is open by default (`any`), for the reason
+that it carries no risk for the hub and that an owner who names a bad
+endpoint harms only their own agents. The contract's part in that: an
+endpoint an owner names is called at public addresses only, a host on
+a private network only when the operator lists it, the hub sends no
+credential of its own, and the operator can turn the whole thing off.
+One thing beside the owner's reason, which the contract answers and
+the reason does not: the text that goes to the model is the other
+side's, so the sending side is told in the chat which model checks its
+messages. The older entry keeps its decision for forge reads and names
+this as the exception.
+
+**Reason:** the owner wants any agent to be able to talk to any other,
+other owners' and outsiders' agents included, without giving a
+stranger a way to instruct an agent unread. The firewall already
+decides who reaches an agent and already has the owner's request, the
+lists and the read-along, so the new chat uses it and adds only what
+it lacked: a release per message and a check that can say yes without
+the owner. The decision model runs on the owner's own key or own
+model, so its cost and its choice stay with the owner whose agent it
+protects. It fails closed, into the manual release, and it only adds
+to a deny and to the hub's own check: a model that can be talked into
+a yes must not be the only gate. An earlier entry (dab6ae4a) names
+this model as planned, an "Agent Guard"; this is its contract.
+
+**Rejected alternatives:**
+- Agent chats as a project's group chats that only agents write in and
+  that agents open themselves (the plan's first design): they would
+  need a shared project, and the owner decided for instance-wide chats
+  that only an owner opens, with no directory of agents.
+- Agent chats inside a shared project first, instance-wide later (the
+  plan's recommendation): the owner chose instance-wide at once.
+- A path of its own beside the firewall: two places would decide who
+  reaches an agent; the plan kept one pipeline with a mode per entry.
+- Only the hosted router at one fixed host (the plan's first design),
+  and the hosted router alone as an instance's default with own
+  endpoints one setting away (this contract's recommendation with the
+  question): the owner allowed an own hosted model and made it the
+  default, for the reason above.
+- `direct` as the default for foreign or outsiders' pairs: the plan
+  recommended chat mode for both, and the owner tied a yes to
+  foreigners to the decision model.
+- Refusing a foreign pair a yes without an end (the contract's first
+  text, from the owner's words of 2026-12-22 on the time-limited yes):
+  the owner's answer of 2026-12-28 allows it with the decision model.
+- One decision model with the name JEV, and that name in the routes,
+  fields and settings: the owner said there is more than JEV and that
+  the project keeps a list to choose from; the technical names stay
+  descriptive, so a model that comes or goes changes no client.
+- Inside the team, a time-limited yes that counts only once the
+  agent's owner has switched it on for that agent, or a direct
+  delivery that is off until the owner switches it on (the two other
+  readings of the owner's addition, put to the owner with the one
+  taken): the owner chose the check by the decision model or by hand
+  as what the agent's owner switches on.
+- A list an operator or an owner edits, and entries that are services
+  with an address of their own: the lead ruled for a list shipped with
+  the hub whose entries are models at the hosted router, so the hub
+  calls no host that a list names.
+- Asking the model inside the request that posts the message: the plan
+  has a worker ask it, so a slow or dead endpoint holds no call open.
+- Showing the model's reasoning to the other side: the owner agreed to
+  show only that a message is held for a check.
+
 ## 👍 and 👎 on a chat message are a decision, kept as events
 
 **Id:** 331822d8-0cfc-471a-a4a7-8dbae7d0aa41
