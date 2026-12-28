@@ -503,7 +503,7 @@ How to read an entry:
 - **Value:** 16 384 characters.
 - **Change:** fixed.
 - **Why:** the reason is Markdown and takes the size of a Markdown body (the contract, §6.4, "The override", which points to §1.7). Why that size for this text: reason not recorded.
-- **Code:** `hub/src/maity_hub/approved_head.py`, `OVERRIDE_MAX`.
+- **Code:** `hub/src/maity_hub/approved_head.py`, `OVERRIDE_MAX`; `web/js/board-edit.js`, `OVERRIDE_MAX`.
 - **Contract:** §1.7, §6.4.
 
 ### Jour fixe rounds

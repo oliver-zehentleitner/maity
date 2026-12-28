@@ -25,9 +25,11 @@
   does to a card's move to done, what lifts the refusal and who may; the
   limits page has the length of the reason given with an override and the
   range of the number; the dashboard guide describes **Approved head**
-  under Way of working and what the board says when such a move is
-  refused, and **Rules for each role**, the switches for the built-in
-  quality items.
+  under Way of working, what the board says when such a move is
+  refused, the form with which a person with admin rights then closes
+  the card with a reason and the line the card's history keeps of it,
+  and **Rules for each role**, the switches for the built-in quality
+  items.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.
