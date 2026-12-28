@@ -519,6 +519,15 @@ in the pull request that makes the change, shipped with the hub. The
 packet holds at most the newest 5 releases with a note and 4 KiB of
 notes, a note being at most 300 characters.
 
+A mark the running hub's release list lacks is a newer deployment's (a
+hub put back, or a replica still on the older release while an update
+rolls out). The hub tells that instance nothing and leaves the mark. An
+instance without a mark whose profile has such a mark is told nothing
+and gets no mark on that hub; it starts later, on a hub whose list has
+every mark of the profile. The hub writes a mark only where none is
+stored or the stored one is in its list and older, so a mark never
+moves back.
+
 This does not change 48f16962: that entry is about the event cursor,
 which still starts at the project's head for a new or replacing
 instance. The release mark is another mark with the opposite rule, for
@@ -549,6 +558,20 @@ change.
 - Carry the notes until the event cursor acknowledges them, as
   `handover` is carried: a runner session that keeps its cursor would
   get them at every resume.
+- A mark the list lacks counts as no mark (this pull request's first
+  text): on a hub put back, or on the older replica during an update, the
+  instance would inherit an older mark, be told an old release again and
+  have its newer mark overwritten, and then be told the newer releases a
+  second time. Found in the first review. The dashboard already leaves a
+  `seen_release` its list lacks.
+- An instance without a mark on a hub its profile is ahead of starts at
+  that hub's newest release and stores it (the review's proposal): it
+  would be told again, on the newer hub, what its agent was told there.
+  Storing nothing there costs only that such an instance waits for a hub
+  whose list has the profile's marks. The price: a mark no release ever
+  had would keep a profile's new instances untold for good, and no call
+  repairs it; the hub writes only releases of its own list, so its own
+  writes do not make one.
 - The whole release section, or its `cli:` and `hub:` bullets without a
   mark: far beyond a packet, and not written for the agent.
 - A few sentences written by hand per release, as the dashboard's
@@ -559,7 +582,9 @@ change.
 Which part is which: that agents get release notes in the resume packet,
 once, with a stored mark, is the owner's agreed agenda item (confirmed).
 The mark per instance, its inheritance, the move on delivery, the
-bounds and the marked bullet are the lead's ruling on the plan. Open
+bounds and the marked bullet are the lead's ruling on the plan. The
+rules for a mark the list lacks come from the first review of the
+contract and are this contract's reading, not yet ruled on. Open
 with the owner when this was written: marked bullets or hand-written
 sentences, whether an agent's first instance is told of the current
 release, a read for the notes, and English only. Hence the entry's
