@@ -373,6 +373,7 @@ NOT_BY_ID = {
     "routes.device_codes.WRONG_CODES",  # the instance
     "routes.joins.EXCHANGE_BY_ADDRESS",  # a source
     "routes.joins.OUTSIDER_FIRST_JOINS_DAY",  # a project and a human
+    "routes.me.CONFIRMS_BY_ADDRESS",  # a source
     "routes.oauth.CALLBACK_BY_ADDRESS",  # a source
     "routes.oauth.SIGNUP_PAGE_BY_ADDRESS",  # a source
     "routes.runners.PAIR_BY_ADDRESS",  # a source
