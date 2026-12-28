@@ -29,7 +29,7 @@ from typing import Any, Concatenate
 
 from sqlalchemy import Connection, delete, insert, select
 
-from maity_hub import clock, namespace, paging
+from maity_hub import clock, namespace, paging, principals
 from maity_hub import tables as t
 from maity_hub.clock import ts
 from maity_hub.ids import new_id
@@ -357,11 +357,11 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
             ).scalars()
         )
     named = [_named(r.data) for r in rows]
-    handles = _handles(conn, set().union(*named) if named else set())
+    handles = principals.names_of(conn, set().union(*named) if named else set())
     out = []
     for r, ids in zip(rows, named, strict=True):
         item: dict[str, Any] = {"id": r.id, "seq": r.n, "at": ts(r.at), "kind": r.kind}
-        shown = {i: dict(handles.get(i, _GONE)) for i in sorted(ids)}
+        shown = {i: dict(handles[i]) for i in sorted(ids)}
         if r.kind == ENTRY:
             data = dict(r.data)
             for side in ("entry", "before"):
@@ -389,7 +389,8 @@ def _with_handle(entry: dict[str, Any], shown: dict[str, dict[str, Any]]) -> dic
     if "handle" not in entry:
         return entry
     person = entry.get("owner_id") or entry.get("human_id")
-    named = shown.get(person, _GONE) if isinstance(person, str) else _GONE
+    gone = principals.GONE
+    named = shown.get(person, gone) if isinstance(person, str) else gone
     return {**entry, "handle": named["handle"]}
 
 
@@ -412,32 +413,3 @@ def _named(data: dict[str, Any]) -> set[str]:
         if isinstance(data.get(field), list):
             ids.update(data[field])
     return ids
-
-
-_GONE: dict[str, Any] = {"handle": None, "deleted": True}
-
-
-def _handles(conn: Connection, ids: set[str]) -> dict[str, dict[str, Any]]:
-    """`{handle, deleted}` as the profile or the account is now: a deleted account as §2.9
-    shows one, `{handle: None, deleted: True}`, and a deleted agent profile the same way,
-    since its owner may give its handle to a new agent."""
-    found: dict[str, dict[str, Any]] = {}
-    humans = sorted(i for i in ids if i.startswith("hum-"))
-    agents = sorted(i for i in ids if not i.startswith("hum-"))
-    if humans:
-        h = t.human.c
-        found.update(
-            {
-                r.id: _GONE if r.deleted_at is not None else {"handle": r.handle, "deleted": False}
-                for r in conn.execute(select(h.id, h.handle, h.deleted_at).where(h.id.in_(humans)))
-            }
-        )
-    if agents:
-        a = t.agent_profile.c
-        found.update(
-            {
-                r.id: _GONE if r.deleted_at is not None else {"handle": r.handle, "deleted": False}
-                for r in conn.execute(select(a.id, a.handle, a.deleted_at).where(a.id.in_(agents)))
-            }
-        )
-    return found

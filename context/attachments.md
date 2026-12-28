@@ -453,6 +453,41 @@ reach with a file of their own.
 projects and contacts, which lets one owner reach people only another
 owner knows.
 
+## The storage per person names each human by handle, for a human admin only
+
+**Id:** ce50d8c1-9b81-41f4-a986-b069e2676fae
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision via inbox request req-bycbmc2adczf, option 1, relayed by the lead, 2026-12-26; card tsk-mkrqjk6ebz4m; `docs/api.md` §8.7.1
+**Revisit when:** a display name or an address of a non-member becomes readable to admins elsewhere, or the files list names ended uploaders too
+**See:** attachments.md#the-files-contracts-open-points-decided-one-share-per-human-references-with-take-over-the-defaults — de5070fd-af35-44c8-9fc4-2a7985a614b8 — as of 2026-12-26
+
+`GET …/attachments/usage` gains a `names` map beside `by_human`:
+`{handle, deleted}` for exactly the humans of `by_human`, under the
+same gate (a human with `members:admin`), `null` wherever `by_human`
+is. A deleted account is `{handle: null, deleted: true}`. The
+contract's earlier "Totals only, never names" now means no file
+names; O4 (totals for chats the admin is not part of, never the rows)
+stands unchanged.
+
+**Reason:** the dashboard had only ids, so a human who is no member
+(an outside agent's owner, whose agent's uploads count to them) showed
+as an agent's name prefix or a raw id. The handle reveals nothing new:
+every member already reads it in the agent's global name
+`<owner>/<handle>`. A deleted account shows no handle, as §2.9 has it
+everywhere, since the handle stays taken but no longer names a person.
+
+**Rejected alternatives:**
+- Inline fields on each `by_human` row (`handle`, `display_name`,
+  `deleted`): simpler, but repeats per row and does not extend to other
+  id lists; the referenced map follows the precedent of `names` in the
+  chat-access history (§9.6).
+- Display names (or addresses) beside the handle: an outsider's display
+  name is visible to no member today and §2.3 limits even what an
+  outsider sees of members; members' display names are already in the
+  member list. The owner chose handle only.
+
 ## While attachments are off, delete is refused too, and the upload keeps its own checks first
 
 **Id:** de8f3512-27b5-4b88-8751-6d5dc24dbe9c
