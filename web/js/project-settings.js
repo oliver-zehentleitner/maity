@@ -963,7 +963,8 @@ window.Maity = window.Maity || {};
     const error = h("p", { class: "field-error", id: "head-approvals-error", role: "alert" });
     const update = () => {
       const n = Number(number.value);
-      warning.textContent = number.value.trim() !== "" && Number.isInteger(n) && n > approvers
+      // Only for a number the hub would take: one past the range has the field's error instead.
+      warning.textContent = number.value.trim() !== "" && Number.isInteger(n) && n > approvers && n <= HEAD_APPROVALS_MAX
         ? M.t("settings.head_approvals.too_many", { needed: n, count: approvers }) : "";
       warning.hidden = !warning.textContent;
     };

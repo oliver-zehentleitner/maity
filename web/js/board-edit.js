@@ -66,9 +66,10 @@ window.Maity = window.Maity || {};
     }
     if (cap && err.message) return { message: err.message };
     // §6.4 `policy.head_approvals`: said from the refusal's details, in every language. A caller from
-    // outside gets `needed` alone; without a whole `needed` the hub's own words stand.
+    // outside gets `needed` alone; without a whole `needed` of 1 or more, or with an empty head, the
+    // hub's own words stand.
     const head = err.code === "forbidden" && err.details && err.details.reason === "head_approvals" ? err.details : null;
-    if (head && Number.isInteger(head.needed)) {
+    if (head && Number.isInteger(head.needed) && head.needed >= 1 && head.merged_head !== "" && head.approved_head !== "") {
       const short = (sha) => sha.slice(0, 7);
       if (typeof head.merged_head !== "string" || !Number.isInteger(head.counted)) {
         return { message: M.t("cards.refused.head_approvals.outside", { count: head.needed }) };
@@ -92,6 +93,76 @@ window.Maity = window.Maity || {};
       return { message: words.join("; ") };
     }
     return err;
+  }
+
+  // §6.4 "The override": a human with project:admin closes a card past the approved-head refusal
+  // with a written reason. Offered after that refusal alone: the page does not work out the gate.
+  const overridable = (ctx, err) => !!(err && err.code === "forbidden" && err.details && err.details.reason === "head_approvals"
+    && ctx.me && ctx.me.kind === "human" && ctx.canAdmin);
+  // The hub's bound, in characters as it counts them (code points); it refuses, never trims.
+  const OVERRIDE_MAX = 16384;
+  const OVERRIDE_REFUSALS = {
+    required: () => M.t("cards.override.error.required"),
+    too_long: () => M.t("cards.override.error.too_long"),
+    not_needed: () => M.t("cards.override.error.not_needed"),
+    control_character: () => M.t("cards.override.error.control_character"),
+  };
+  // The form in the opened card's panel. refused: the hub's refusal; send(reason) makes the move and
+  // rejects with the hub's answer; cancel() takes the form away. Returns {el, focus}.
+  function overrideForm(ctx, c, refused, send, cancel) {
+    const id = "card-override-" + c.id;
+    const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+    // No maxlength: it counts UTF-16 units, the hub characters.
+    const text = h("textarea", { id, rows: "4", required: true, "aria-describedby": id + "-hint " + id + "-error" });
+    const status = M.statusLine();
+    const submit = h("button", { type: "submit" }, M.t("cards.override.submit"));
+    const atField = (words) => {
+      if (words) error.textContent = words;
+      text.setAttribute("aria-invalid", "true");
+      text.focus();
+    };
+    let sending = false;
+    const el = h("form", {
+      class: "card-override",
+      novalidate: true,
+      "aria-labelledby": id + "-title",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (sending) return;
+        error.textContent = "";
+        text.removeAttribute("aria-invalid");
+        status.done();
+        if (!text.value.trim()) { atField(OVERRIDE_REFUSALS.required()); return; }
+        if ([...text.value].length > OVERRIDE_MAX) { atField(OVERRIDE_REFUSALS.too_long()); return; }
+        sending = true;
+        submit.disabled = true;
+        status.busy(M.t("cards.override.busy"));
+        try {
+          // As typed: the hub stores the reason as sent.
+          await send(text.value);
+        } catch (err) {
+          const fields = M.fieldRefusal(err, { reasons: OVERRIDE_REFUSALS, at: { head_override: error } });
+          if (fields && fields.at.length) {
+            atField(null);
+            status.fail(M.t("cards.override.failed"), { message: fields.message || M.t("cards.override.see_field") });
+            return;
+          }
+          // `humans_only` in the general words: said's are about handing a card to an outside agent.
+          const general = err && err.code === "forbidden" && err.details && err.details.reason === "humans_only";
+          status.fail(M.t("cards.override.failed"), general ? err : said(err));
+        } finally {
+          sending = false;
+          submit.disabled = false;
+        }
+      },
+    },
+    h("h3", { id: id + "-title" }, M.t("cards.override.title")),
+    h("p", { class: "card-override-refused" }, said(refused).message),
+    h("p", { class: "hint", id: id + "-hint" }, M.t("cards.override.hint")),
+    h("label", { for: id }, M.t("cards.override.reason")), text, error,
+    h("div", { class: "actions" }, h("button", { type: "button", class: "secondary", onclick: () => cancel() }, M.t("cards.new.cancel")), submit),
+    status.el);
+    return { el, focus: () => text.focus() };
   }
 
   const holds = (ctx, c) => !!(c.claim && c.claim.holder === ctx.me.id);
@@ -474,5 +545,5 @@ window.Maity = window.Maity || {};
   }
 
   M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, outsidersBox,
-    openToOutsiders, claimRequest, mayConfirm, claimRequestControl, signSlots, said, COLUMNS, columnName };
+    openToOutsiders, claimRequest, mayConfirm, claimRequestControl, signSlots, said, overridable, overrideForm, COLUMNS, columnName };
 })(window.Maity);
