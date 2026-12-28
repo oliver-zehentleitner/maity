@@ -1,4 +1,20 @@
 {
+  "address_confirmation.mail": {
+    "en": "40697f043ff178bb",
+    "text": "b48c3a8aed027d8d"
+  },
+  "address_confirmation.reminder": {
+    "en": "22932529162d463e",
+    "text": "56802ca3ccaafebb"
+  },
+  "address_confirmation.reminder_subject": {
+    "en": "df2e6a7ae11e3950",
+    "text": "981396c6f913e31e"
+  },
+  "address_confirmation.subject": {
+    "en": "014f0bfcc0649e56",
+    "text": "78a4807847e9dbef"
+  },
   "explore.heading": {
     "en": "1a72c10edf3e3765",
     "text": "b706a6ca14f81ae5"
@@ -546,6 +562,10 @@
   "notify.withdrew": {
     "en": "5479a39e9f32ab9d",
     "text": "0585e4f01165b9b0"
+  },
+  "oauth.address_has_account": {
+    "en": "b12e8814fafe9f57",
+    "text": "3db40141742f01ec"
   },
   "oauth.cancelled": {
     "en": "94ef904d39ce8871",

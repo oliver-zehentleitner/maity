@@ -1645,7 +1645,7 @@ delivery names and that delivery's id, up to `NAMED_KEPT` (64), the first delive
 request staying; a deployment keeps its first delivery. The key leaves `_pending` when the
 job leaves the queue, so an ask during the read queues a new one. The queue holds at most
 `QUEUE_MAX` (1000); `put_nowait` past it leaves the job out with a warning that names its kind,
-never an id (a deployment's says it is dropped, the others that they wait for the next round),
+never an id (saying it waits for the next round; a kept deployment pushed past its bound logs the count only, never an id),
 and the producer never waits. The job is put on the queue and marked waiting in one step under
 `_pending_lock`, so an ask that joins a waiting job always joins one that is on the queue
 (first review of #2629: put outside the lock, a full queue could drop a job another ask had
@@ -1653,8 +1653,56 @@ just joined). The rounds that are due run before every job (`Worker._step`), not
 queue is empty, so a steady stream of jobs never holds them off (second review), and not once
 the worker stops.
 
-A deployment's job that finds the queue full is dropped: no round reads a deployment, so it is
-lost, which the log line says. Recovering it is card tsk-r2cwmh039tp9.
+A deployment's job that finds the queue full is kept in `Worker.kept` (`KeptDeploys`, at most
+`DEPLOYS_KEPT` = 16 per project and `DEPLOY_PROJECTS_KEPT` = 256 projects, oldest dropped first
+with a count-only log line), keyed by project, deployment id and originating repository URL,
+holding its first delivery id and a generation; any repeat delivery for an already-kept entry
+raises the generation even when the queue has room (`KeptDeploys.refresh`), so an in-flight
+kept read cannot clear the entry before a newer obligation is satisfied.
+Kept deployments are read in the merge round inside `merge_sweep` before each project's merge
+scan (at most 16 reads, so a busy scan never starves them). The round's rows are the ticker's
+projects plus projects with kept deployments; definitive local discard conditions (project
+gone, ticker off, or originating repository changed) are applied before deferring for reader
+availability so stale entries cannot survive disablement or a repository switch and replay
+later, and `announce_deploy` also checks the expected repository before reading the forge. A
+pod without the `probe-merges` claim reads its own kept deployments through
+`merge_sweep(..., scan=False)` so one path and one set of rules apply. Each project's turn —
+its source choice, the `Forge.still_chosen` check before each kept read, the kept reads through
+`_Sources.run`, and the scan — runs inside that project's own error boundary so a deleted
+project ends only its turn and drops its entries. The round passes its chosen reader into
+`announce_deploy` (no second `for_project` choice; an unanswered choice raises). An entry is
+let go only on a definitive outcome (`answered is True` with no non-forge error: read from the
+forge, ticker off, or repository changed) or a vanished project, and kept for the next round on
+any excluded source (`NotCoveredError`, `not chosen.probes`, spent budget, silent provider,
+refusal, share used, changed choice, hub stopping, or non-forge error) (card tsk-r2cwmh039tp9,
+2026-12-25).
+
+A deployment's read is held to the repository the project had when its delivery came, the
+queued job as much as a kept entry (third round of #2851, 2026-12-26). The job is
+`("deploy", project, id, repository_url)` carrying its delivery, and `_do` passes the repository
+to `announce_deploy` as `expected_repository`.
+`None` is never a wildcard: a GitHub `deployment_status` delivery for a project without a
+repository is `ignored` (as GitLab's `same_repository` already does), `Worker.deploy_now` drops
+one, `KeptDeploys` takes a repository always, `merge_sweep` lets an entry go when the project now
+has another repository or none, and `announce_deploy` reads nothing for an expected `None`. Only
+`UNCHECKED`, a direct call that names no repository, skips the check. Two repositories can
+number their deployments alike, so the repository is part of the key in the queue and in
+`KeptDeploys` alike: deliveries from the old and the new repository wait apart, and each is
+checked on its own. Rejected: one job per deployment id, the later delivery replacing the waiting
+one's payload when its repository differs (tried in the fourth round). The webhook callbacks can
+finish in either order, so a delivery that captured the old repository could arrive last and
+displace the valid one, which the check then discards, leaving nothing read (re-reviews of
+#2851). Rejected as well: picking by a configuration generation, which the hub does not keep
+for the repository URL. A project with a repository change can hold one extra job or entry for
+the same id at most per repository seen, within the existing bounds (`QUEUE_MAX`,
+`DEPLOYS_KEPT`). Reason: a deployment id
+names a deployment of one repository. Before, a redelivery that also entered the queue read the
+old id against a replacement repository after the kept copy was let go (Codex review), and an
+entry kept while the project had no repository matched whatever repository came next, so a
+detached repository that still held the webhook secret could have a deployment announced against
+its replacement (Google review, security). Rejected: avoiding the duplicate job instead. That
+leaves the queued job unchecked whenever no kept entry exists, while carrying the repository
+covers both paths with one rule.
 
 The merge scan reads with the reader the merge round chose for the project
 (`announce_merges(…, reader=…)`), and only while it is still the project's choice:
@@ -1671,16 +1719,6 @@ coding the hub did not ask for, a gzip stream without its footer or with a secon
 that project's, never its host not answering; a transfer cut short or past its deadline still
 is the host not answering (round 6).
 
-**Superseded (history, rounds 2 to 6 of the reviews of #2629):** a deployment that found the
-queue full was kept (`KeptDeploys`, at most 16 per project and 256 projects) and read inside
-the merge round, before each project's scan and under the round's rules, let go only on an
-outcome that stood, with a generation per kept id against a later delivery, and read by a pod
-that did not hold the merge round through `merge_sweep(…, scan=False)`. Each review round found
-another gap in that second path (a separate drain without the round's rules, then a second
-choice inside the read, a busy project's scan putting it off, a reader reused across reads,
-the per-project boundary around its re-checks). The lead took recovery out of this card
-(2026-12-13) into card tsk-r2cwmh039tp9, which will design it with the boundary and the source
-predicate as one rule; until then a dropped deployment is lost, as before this card.
 `announce_merges` takes the waiting deliveries
 (`waited`) beside the old `delivery` and `named_pr`. `stop` no longer waits for room: the
 thread also looks at `stopping` after each job.
@@ -1689,15 +1727,17 @@ thread also looks at `stopping` after each job.
 and the same scan or read ran once per delivery. One scan reads every merge since its cursor
 anyway, so the deliveries that waited for it lose nothing but their own scan, and
 `origin.delivery` (§17.4) stays on the merge each named. A job left out is one the rounds make
-anyway (a report without an observation, the merge round, the links), except a deployment's
-read, which nothing else makes; at 1000 waiting jobs that is the accepted loss until card
-tsk-r2cwmh039tp9 recovers it.
+anyway (a report without an observation, the merge round, the links); a deployment, which no
+round reads on its own, is kept for the next merge round within its bounds (above).
 
 **Rejected alternatives:**
 - A queue that blocks its producers when full: a request would wait on the forge.
 - Dropping the oldest job instead of the new one: `queue.Queue` has no such operation, and
   the newest is as likely to be made by a round.
 - One merge job per delivery with a bound only: the same scan would still run up to the bound.
+- A separate drain for kept deployments outside `merge_sweep`, or letting `announce_deploy`
+  choose a reader a second time: earlier review rounds of #2629 showed a separate path drifted
+  from the round's shares, outage scope, stale-reader checks and per-project error boundary.
 
 ## A probe round goes by source: a spent or slow source leaves out only its own projects
 
@@ -1750,11 +1790,15 @@ project's links are read in `due`'s order whatever their kind (`links._runs`: ru
 links and runs of the others, the others still in batches on GitHub), so commit links read
 already do not keep a link never read from its turn.
 
-**Changed after round 6 of the reviews of #2629:** the merge round's rows are the ticker's
-projects only; the kept deployments it also read in rounds 3 to 5 are out of this card
-(superseded, see 2307f482; card tsk-r2cwmh039tp9). The round passes the reader it chose to the
+**Changed after round 6 of the reviews of #2629:** the round passes the reader it chose to the
 project's scan, which asks `Forge.still_chosen` inside `_Sources.run`, so a project deleted
 or rechosen meanwhile ends only its own turn.
+
+**Changed for card tsk-r2cwmh039tp9 (2026-12-25):** `merge_sweep` also includes projects with
+kept deployments (`KeptDeploys`, see 2307f482) and reads them before each project's merge scan
+through `_Sources.run` with the reader chosen here, checking `Forge.still_chosen` before each
+kept read inside the project's own error boundary; a pod without the `probe-merges` claim runs
+`merge_sweep(..., scan=False)` for its own kept deployments.
 
 **Reason:** the worker reads one source after the other on one thread. A round ended at the
 first spent budget whatever the source, and the next one waited for the operator's token's

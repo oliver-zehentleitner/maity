@@ -15,7 +15,7 @@ from sqlalchemy import Engine
 from maity_hub import namespace, paths
 from maity_hub.cli import main
 from maity_hub.registration_accounts import check_names
-from tests import flow
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_handles import _organisation_holding
 from tests.test_paths import _section
@@ -283,3 +283,132 @@ def test_kept_holders_names_exactly_these(migrated: Engine) -> None:
         ]
     )
     assert set(paths.RESERVED_FIRST) <= set(KEPT_HOLDERS), "every reserved word is in the table"
+
+
+# --- id-shaped handles (§6.24, "The new handle") ---------------------------------------------
+# `hum-` or `agt-` and exactly 12 characters of lower-case Crockford base32: where a field takes
+# a person or an agent by id or by handle, such a string is always the id, so no handle may take
+# it. Written out, not made with `ids.new_id`, so a change of the rule fails here.
+HUMAN_SHAPED = "hum-0123456789ab"
+AGENT_SHAPED = "agt-zyxwvtsrqpnm"
+ID_SHAPED = {
+    HUMAN_SHAPED: True,
+    AGENT_SHAPED: True,
+    "hum-hjkmnpqrstvw": True,
+    "agt-000000000000": True,
+    # One character short or long.
+    "hum-0123456789a": False,
+    "hum-0123456789abc": False,
+    "agt-zyxwvtsrqpn": False,
+    # A letter Crockford base32 leaves out: i, l, o, u.
+    "hum-0123456789ai": False,
+    "hum-0123456789al": False,
+    "agt-zyxwvtsrqpno": False,
+    "agt-zyxwvtsrqpnu": False,
+    # Another kind of id, or no prefix of one.
+    "prj-0123456789ab": False,
+    "org-0123456789ab": False,
+    "tsk-0123456789ab": False,
+    "hum0123456789abc": False,
+    "xhum-0123456789a": False,
+    "hum--123456789ab": False,
+}
+
+
+@pytest.mark.parametrize(("handle", "shaped"), ID_SHAPED.items())
+def test_id_shaped_is_exactly_a_humans_or_an_agents_id(handle: str, shaped: bool) -> None:
+    """Every entry is a valid handle by syntax, so only the shape decides; an id-shaped one is
+    reserved for a person, an organisation, an agent and the operator alike."""
+    assert re.fullmatch(r"[a-z0-9][a-z0-9-]{1,30}", handle)
+    assert paths.id_shaped(handle) is shaped
+    assert paths.handle_reserved(handle) is shaped
+    assert paths.handle_reserved(handle, of_agent=True) is shaped
+    assert paths.handle_reserved(handle, by_operator=True) is shaped
+
+
+def test_the_hubs_own_ids_are_id_shaped() -> None:
+    from maity_hub import ids
+
+    assert paths.id_shaped(ids.new_id("human")) and paths.id_shaped(ids.new_id("agent"))
+    assert not paths.id_shaped(ids.new_id("org")) and not paths.id_shaped(ids.new_id("project"))
+
+
+@pytest.mark.parametrize("handle", [HUMAN_SHAPED, AGENT_SHAPED])
+def test_sign_up_refuses_an_id_shaped_handle(migrated: Engine, handle: str) -> None:
+    with migrated.connect() as conn:
+        assert check_names(conn, handle, "Someone") == {"handle": "reserved"}
+
+
+@pytest.mark.parametrize("handle", [HUMAN_SHAPED, AGENT_SHAPED])
+def test_a_rename_and_an_organisation_refuse_an_id_shaped_handle(
+    make_client: ClientFactory, migrated: Engine, handle: str
+) -> None:
+    owner = flow.human(make_client, migrated)
+    refused = owner.patch("/me", {"handle": handle})
+    assert (refused.status_code, _fields(refused)) == (400, {"handle": "reserved"})
+    org = owner.post("/orgs", {"handle": handle, "display_name": "Shaped"})
+    assert (org.status_code, _fields(org)) == (400, {"handle": "reserved"})
+    made = owner.post("/orgs", {"handle": "real-org", "display_name": "Real"})
+    assert made.status_code == 201, made.text
+    renamed = owner.patch("/orgs/real-org", {"handle": handle})
+    assert (renamed.status_code, _fields(renamed)) == (400, {"handle": "reserved"})
+
+
+@pytest.mark.parametrize("handle", [HUMAN_SHAPED, AGENT_SHAPED])
+def test_an_agent_profile_refuses_an_id_shaped_handle(
+    make_client: ClientFactory, migrated: Engine, handle: str
+) -> None:
+    """`POST /agents`, a rename of the profile and a join that creates one (§6.3, §3.1): unlike
+    the handles kept for the product, the shape holds for an agent too."""
+    owner = flow.human(make_client, migrated)
+    made = owner.post("/agents", {"handle": handle, "display_name": "Shaped agent"})
+    assert (made.status_code, _fields(made)) == (400, {"handle": "reserved"})
+    real = owner.post("/agents", {"handle": "real-agent", "display_name": "Real agent"})
+    assert real.status_code == 201, real.text
+    renamed = owner.patch(f"/agents/{real.json()['id']}", {"handle": handle})
+    assert (renamed.status_code, _fields(renamed)) == (400, {"handle": "reserved"})
+    flow.project(owner, "shaped")
+    body = {"agent": {"handle": handle, "display_name": "Shaped"}, "role": "coder"}
+    body["trust"], body["role"] = factory.trust_and_role("coder")
+    joined = owner.post("/projects/maintainer/shaped/joins", body)
+    assert joined.status_code == 400, joined.text
+    assert "reserved" in _fields(joined).values()
+
+
+@pytest.mark.parametrize("handle", [HUMAN_SHAPED, AGENT_SHAPED])
+def test_owner_create_refuses_an_id_shaped_handle(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, handle: str
+) -> None:
+    assert _owner_create(handle, monkeypatch) == 2
+    assert "is reserved" in capsys.readouterr().err
+
+
+def test_a_holder_from_before_keeps_an_id_shaped_handle_but_cannot_take_it_back(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """No earlier rule kept handles from the shape (§6.24): the holder keeps it, and setting it
+    again is the no-op `200`. Given up, it is an alias, and unlike a handle kept for the product
+    the contract does not let its own id take it back; nobody else can take it either."""
+    holder = flow.human(make_client, migrated, HUMAN_SHAPED)
+    assert holder.get("/me").json()["member"]["handle"] == HUMAN_SHAPED
+    same = holder.patch("/me", {"handle": HUMAN_SHAPED})
+    assert same.status_code == 200, same.text
+    assert same.json()["member"]["handle"] == HUMAN_SHAPED
+    away = holder.patch("/me", {"handle": "shaped-away"})
+    assert away.status_code == 200, away.text
+    assert away.json()["member"]["aliases"] == [HUMAN_SHAPED]
+    back = holder.patch("/me", {"handle": HUMAN_SHAPED})
+    assert (back.status_code, _fields(back)) == (400, {"handle": "reserved"})
+    other = flow.human(make_client, migrated, "someone-else")
+    refused = other.patch("/me", {"handle": HUMAN_SHAPED})
+    assert (refused.status_code, _fields(refused)) == (400, {"handle": "reserved"})
+
+
+def test_a_holder_from_before_stops_neither_the_migration_nor_the_start(
+    migrated: Engine, database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory.human(migrated, HUMAN_SHAPED)
+    with migrated.connect() as conn:
+        assert namespace.reserved_holders(conn) == []
+    monkeypatch.setenv("MAITY_DATABASE_URL", database_url)
+    assert main(["migrate"]) == 0

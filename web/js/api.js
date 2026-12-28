@@ -75,6 +75,12 @@ window.Maity = window.Maity || {};
     "POST /me/notification-settings/email/address-change/reject",
     "POST /me/forge/github/link",
     "PUT /me/forge/github/token",
+    "POST /me/forge/credentials",
+    "PATCH /me/forge/credentials/{credential_id}",
+    "PUT /me/forge/credentials/{credential_id}/token",
+    "DELETE /me/forge/credentials/{credential_id}",
+    "PUT /agents/{agent_id}/forge-credentials",
+    "PUT /me/forge/credential-defaults",
     "POST /runners/enrollments",
     "DELETE /orgs/{org}",
     "PATCH /projects/{owner}/{slug}",
@@ -98,13 +104,17 @@ window.Maity = window.Maity || {};
   ];
   // Where the hub asks only in some cases: a change of restricted_access, of the address, a mail
   // path (sign_in_link, password_reset) that is off turned back on, a go (the hub on a project
-  // transfer's go only), never on a reject.
+  // transfer's go only), never on a reject, a forge write credential's repositories (§11.8; the
+  // hub asks only when they change, the fixture whenever they are sent). An agent's forge
+  // assignments and the owner's defaults the hub asks for only when the set changes; the
+  // fixture asks for every PUT of them.
   const mailPathOn = (e) => ["sign_in_link", "password_reset"].some((k) => e[k] === true
     && fixtures()["notifications.json"].settings.email[k] === false);
   const STEP_UP_WHEN = {
     "PATCH /projects/{owner}/{slug}": (b) => !!(b.settings && "restricted_access" in b.settings),
     "PATCH /me/notification-settings": (b) => !!(b.email && ("address" in b.email || mailPathOn(b.email))),
     "POST /me/notification-settings/email/address-change/reject": () => false,
+    "PATCH /me/forge/credentials/{credential_id}": (b) => "repositories" in b,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",
   };
@@ -269,7 +279,7 @@ window.Maity = window.Maity || {};
   // (hub/src/maity_hub/namespace.py ROUTE_WORDS) and the dashboard's project views (paths.py
   // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
   const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
-    "conversations", "credentials", "events", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+    "conversations", "credentials", "events", "files", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
     "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "pulls", "repository",
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
@@ -1050,6 +1060,11 @@ window.Maity = window.Maity || {};
   // project:admin and to a member in the set, `{mode, included}` to every other (§6.1).
   function servedProject(slug, p) {
     const value = (p.settings || {}).restricted_access;
+    // §8.7 "Quota": what the project stores and its quota, null under unlimited, for project:admin
+    // (a human's scope: an admin agent and a proxy get null, as mine.may answers); null for others.
+    const as = fixtureAs && ((fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === fixtureAs) || {});
+    p = Object.assign({}, p, { attachments: scopeIn(slug, "project:admin", as || null)
+      ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null });
     if (!value) return p;
     const who = caller(slug, "").member;
     const included = restrictedSet(slug).has(who.id);
@@ -1193,7 +1208,8 @@ window.Maity = window.Maity || {};
   // The policy fields no agent changes in a project PATCH (routes/projects.py HUMANS_ONLY_POLICY).
   const PATCH_HUMANS_ONLY_POLICY = ["spawn_consent_by", "signing", "tag_authority", "on_runner_revoke", "spawn_requests", "merged_closes",
     "max_placements", "member_agents", "member_agents_max", "agent_owners", "outside_roles", "own_approvals", "own_agents", "head_approvals",
-    "looking_for_coders", "outside_claims", "outside_claims_max", "outside_claim_requests_open_max", "keep_the_why", "keep_the_why_defaults"];
+    "review_approvals", "review_distinct_vendors", "review_outside_max", "review_outside_allow", "review_outside_deny", "review_own_min",
+    "review_merge_role", "looking_for_coders", "outside_claims", "outside_claims_max", "outside_claim_requests_open_max", "keep_the_why", "keep_the_why_defaults"];
   // A trust and a built-in role's scopes, as scopes._granted gives them (§2.3): a trust the hub does
   // not know, or a role that is no built-in one, gives none; a guest reads; trust outside holds the
   // role's scopes but line:lead; a proxy its role's and requests:answer, never GOVERNANCE, whatever
@@ -1355,10 +1371,67 @@ window.Maity = window.Maity || {};
     return data[slug + "/invitations.json"].items;
   }
 
+  // §6.4 `policy.head_approvals`: the done refusal of a card merged on a head that is not approved.
+  // Counted is only a human's own move (§2.3) and signatures on the current revision. Left out, where
+  // the hub counts it: a member's `approve` review result for the card; the fixtures hold none for a
+  // card and the smoke test sends none. An outside agent gets `needed` alone, as from the hub.
+  function headApprovalsGate(slug, card, signed, path) {
+    const p = project(slug, path);
+    const needed = (p.policy || {}).head_approvals;
+    const report = card.report || {};
+    const seen = report.observed || {};
+    if (!Number.isInteger(needed) || needed < 1 || report.code === false || report.pr_status !== "found"
+      || seen.pr_state !== "merged" || typeof seen.pr_head_sha !== "string") return;
+    const leftOut = [card.claim && card.claim.holder, report.reported_by];
+    const by = {};
+    const give = (head, who) => { if (who && who.startsWith("hum-") && !leftOut.includes(who)) (by[head] = by[head] || new Set()).add(who); };
+    if (me().member.kind === "human" && (tasksReview(slug) || tasksTest(slug))) give(seen.pr_head_sha, me().member.id);
+    Object.values(signed || {}).forEach((mark) => { if (mark && mark.revision === report.revision && typeof report.head === "string") give(report.head, mark.by); });
+    const counted = (by[seen.pr_head_sha] || new Set()).size;
+    if (counted >= needed) return;
+    const approved = Object.keys(by).filter((head) => by[head].size >= needed).sort().pop() || null;
+    const outside = trustIn(slug) === "outside" && p.repository_public !== true;
+    fail(403, "forbidden", "the pull request was merged on a head that is not an approved head of this card", path,
+      outside ? { reason: "head_approvals", needed } : { reason: "head_approvals", merged_head: seen.pr_head_sha, approved_head: approved, needed, counted });
+  }
+
+  // §6.4 "The override": `head_override` as the hub checks it (routes/tasks.py, approved_head.override_reason):
+  // an agent, then a human without project:admin, whatever the value; then the value, stored as sent.
+  // Differences: white space is JavaScript's (trim), and the credential check (§1.3) is not played.
+  function headOverride(slug, value, path) {
+    if (me().member.kind !== "human") fail(403, "forbidden", "only a human overrides the approved head", path, { reason: "humans_only" });
+    if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "an override of the approved head needs it", path, { scope: "project:admin" });
+    const bad = typeof value !== "string" || !value.trim() ? "required" : /\x00|\p{Cs}/u.test(value) ? "control_character"
+      : [...value].length > 16384 ? "too_long" : null;
+    if (bad) fail(400, "invalid", "the request does not validate", path, { fields: { head_override: bad } });
+    return value;
+  }
+  // The `status` entry of a move made with an override (§6.15). The fixture hub records no other
+  // PATCH in the history; this one it does, so the card's panel shows the override.
+  function overrideEntry(slug, id, before, override) {
+    const data = fixtures();
+    const key = slug + "/task-history.json";
+    if (!data[key]) data[key] = {};
+    const entries = data[key][id] || (data[key][id] = []);
+    const who = me().member;
+    entries.unshift({ id: localId("hst"), at: nowIso(), actor: { member_id: who.id, handle: who.handle, kind: who.kind, session_id: null },
+      field: "status", before, after: "done", diff: null, override });
+  }
+  // An entry as its reader gets it (§6.15): from outside, while the repository is not known to be
+  // public, an override is its gate alone, redacted or not.
+  function historyFor(slug, entry, path) {
+    if (!entry.override || !(trustIn(slug) === "outside" && project(slug, path).repository_public !== true)) return entry;
+    return Object.assign({}, entry, { override: { gate: entry.override.gate } });
+  }
+
   function patchCard(slug, id, body, path) {
     // open_to_outsiders first, as the hub checks it (§6.4, routes/tasks.py patch_task): before the
     // card is looked up and before the editor rule, so a refused PATCH takes no effect at all.
     openToOutsiders(slug, body, path);
+    // §6.4 "The override": who sends it, then what it holds, both before the card (patch_task).
+    const overrideReason = "head_override" in body ? headOverride(slug, body.head_override, path) : null;
+    const notNeeded = () => fail(400, "invalid", "the request does not validate", path, { fields: { head_override: "not_needed" } });
+    let override = null;
     const list = file(slug, "tasks.json", path).items;
     const card = list.find((x) => x.id === id);
     if (!card) fail(404, "not_found", "no such card", path);
@@ -1371,13 +1444,16 @@ window.Maity = window.Maity || {};
     const report = card.report || {};
     const mergedBlocked = card.status === "blocked" && card.status_before_block === "review" && authority !== "reviewer_and_tester"
       && (report.observed || {}).pr_state === "merged" && report.mismatch === false;
-    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status")
+    const reviewMove = keys.filter((k) => k !== "approve" && k !== "head_override").length === 1 && keys.includes("status")
       && (card.status === "review" ? ["done", "in_progress"].includes(body.status) : mergedBlocked && body.status === "done");
     if ("approve" in body && !(authority === "reviewer_and_tester" && card.status === "review" && body.status === "done")) fail(400, "invalid", "the request does not validate", path, { fields: { approve: "not_applicable" } });
     const hasAuthority = authority === "holder" ? holds : authority === "reviewer" ? tasksReview(slug) : authority === "tester" ? tasksTest(slug)
       : authority === "reviewer_and_tester" ? tasksReview(slug) || tasksTest(slug) : tasksAdmin(slug);
     const editor = holds || card.created_by === meId || tasksAdmin(slug);
     if (!editor && !(reviewMove && hasAuthority)) fail(403, "forbidden", "only the holder, the creator or an admin edits a card", path, { scope: "tasks:admin" });
+    // No move to done in this call: before anything is written (the hub decides it last, with nothing kept).
+    if (overrideReason !== null && !(body.status === "done" && card.status !== "done")) notNeeded();
+    const statusWas = card.status;
     if ("parent" in body || "related" in body || ("status" in body && card.parent)) {
       subtaskEdges(slug, list, card, body, path, { parent: card.parent || null, status: card.status });
     }
@@ -1396,6 +1472,9 @@ window.Maity = window.Maity || {};
       }
       // §6.4: a signature, and the card stays in review until both are there; a rework clears them.
       if (authority === "reviewer_and_tester" && from === "review" && to === "in_progress") card.approvals = null;
+      // For the approved-head gate below.
+      const signedWas = JSON.stringify(card.approvals);
+      let signed = null;
       if (authority === "reviewer_and_tester" && from === "review" && to === "done") {
         const held = [["review", tasksReview(slug)], ["test", tasksTest(slug)]].filter(([, may]) => may).map(([slot]) => slot);
         const slot = body.approve || (held.length === 1 ? held[0] : null);
@@ -1407,7 +1486,13 @@ window.Maity = window.Maity || {};
         if (!a[slot]) a[slot] = { by: meId, at: nowIso(), revision: card.report ? card.report.revision : null };
         card.approvals = a;
         const revision = card.report ? card.report.revision : null;
-        if (!(a.review && a.test && a.review.revision === revision && a.test.revision === revision)) { card.updated_at = nowIso(); return card; }
+        if (!(a.review && a.test && a.review.revision === revision && a.test.revision === revision)) {
+          // A signature that does not close the card meets no gate: with an override nothing of the call is kept.
+          if (overrideReason !== null) { if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas); notNeeded(); }
+          card.updated_at = nowIso();
+          return card;
+        }
+        signed = a;
         card.approvals = null;
       }
       if (to === "done") {
@@ -1419,8 +1504,22 @@ window.Maity = window.Maity || {};
         if (card.kind === "release" && !(card.release && card.release.readiness && card.release.readiness.ready)) {
           fail(409, "release_not_ready", "the release is not ready", path, { blocking: (card.release.readiness || {}).blocking || [] });
         }
+        // §6.4 `policy.head_approvals`, last; refused, nothing changes, this call's signature included.
+        // With `head_override` the refusal is lifted and kept for the history; without a refusal, `not_needed`.
+        try { headApprovalsGate(slug, card, signed, path); } catch (refused) {
+          if (overrideReason === null) {
+            if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas);
+            throw refused;
+          }
+          override = { gate: "head_approvals", reason: overrideReason, merged_head: card.report.observed.pr_head_sha };
+        }
+        if (overrideReason !== null && !override) {
+          if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas);
+          notNeeded();
+        }
       }
       card.status = to;
+      if (override) overrideEntry(slug, card.id, statusWas, override);
       card.closed_at = closed.includes(to) ? nowIso() : null;
       // A closed card holds no claim, and no block (§6.4: the remembered status goes too).
       if (closed.includes(to)) { card.claim = null; card.blocked_by_request = null; card.status_before_block = null; }
@@ -2271,6 +2370,115 @@ window.Maity = window.Maity || {};
   // Another member's pending upload: its size and uploader, nothing that says what it is.
   const hiddenUpload = (a) => ({ id: a.id, uploaded_by: a.uploaded_by, size: a.size, uploaded_at: a.uploaded_at, expires_at: a.expires_at,
     name: null, type: null, kind: null, sha256: null, width: null, height: null, message_seq: null });
+  // §8.7.1 the human an upload counts to: a human uploader, else the agent's owner (from /agents
+  // for one's own agent that left the project); an owner outside the project included.
+  function shareHolder(slug, memberId) {
+    const x = (fixtures()[slug + "/members.json"] || { items: [] }).items.find((y) => y.id === memberId)
+      || fixtures()["agents.json"].items.find((y) => y.id === memberId);
+    if (x) return x.owner_id || x.id;
+    return /^hum-/.test(memberId) ? memberId : null;
+  }
+  const storedOf = (slug) => attachmentsOf(slug).filter((a) => !a.deleted_at);
+  const sizeOf = (rows) => rows.reduce((n, a) => n + a.size, 0);
+  const humanUsed = (slug, humanId) => sizeOf(storedOf(slug).filter((a) => shareHolder(slug, a.uploaded_by) === humanId));
+  const capOf = (v) => (v === "unlimited" ? null : v);
+  const ownsUploader = (slug, a, humanId) => a.uploaded_by !== humanId && shareHolder(slug, a.uploaded_by) === humanId;
+  // Whether a reader reads a row (§8.7 "Who reads it"): a pending one its uploader alone, a sent one
+  // whoever reads its message (the log's rule, a group chat's participants and those who read along,
+  // a chat with an agent its owner).
+  function attachmentReadable(slug, a, who) {
+    if (a.message_seq === null) return !a.deleted_at && a.uploaded_by === who.id;
+    const logged = eventsOf(slug).find((e) => e.seq === a.message_seq);
+    if (logged) return !logged.redacted && readable(slug, logged, fixtureAs ? { id: who.id, trust: who.trust, role: who.role } : null);
+    const where = messageOfSeq(slug, a.message_seq);
+    if (where && where.group) return where.group.view.participants.some((p) => p.member_id === who.id || (p.kind === "agent" && p.owner_id === who.id));
+    return !!(where && where.direct && (where.direct === who.id || shareHolder(slug, where.direct) === who.id));
+  }
+  // The chat a sent row's message was posted in, null for a project message (§8.7.1).
+  function attachmentChat(slug, a) {
+    const logged = eventsOf(slug).find((e) => e.seq === a.message_seq);
+    if (logged) return (logged.payload && logged.payload.conversation_id) || logged._conversation || null;
+    const where = messageOfSeq(slug, a.message_seq);
+    return where ? (where.group ? where.group.view.id : where.direct) : null;
+  }
+  // A row of the files view (§8.7.1): whole with readable: true, else built from the contract's
+  // reduced fields alone, as attachments.reduced does: id, uploader, size, times, the null fields,
+  // readable: false and expires_at while pending (no deleted_by, no deleted_reason).
+  function filesRow(slug, a, who) {
+    if (attachmentReadable(slug, a, who)) return Object.assign({}, a, { conversation_id: a.message_seq === null ? null : attachmentChat(slug, a), readable: true });
+    const row = { id: a.id, size: a.size, uploaded_by: a.uploaded_by, uploaded_at: a.uploaded_at, deleted_at: a.deleted_at || null,
+      name: null, type: null, kind: null, sha256: null, width: null, height: null, message_seq: null, conversation_id: null, readable: false };
+    if (a.message_seq === null && !a.deleted_at) row.expires_at = a.expires_at;
+    return row;
+  }
+  // The files view's list (§8.7.1): who=mine what counts to the reader's share, who=all what a
+  // human with members:admin reads and no other row; deleted ones never. Paged by an offset the
+  // cursor carries with the status, who and sort it was handed out for.
+  function filesList(slug, status, who, sort, query, path) {
+    if (query.get("uploaded_by") !== null) fail(400, "invalid", "the request does not validate", path, { fields: { uploaded_by: "extra_forbidden" } });
+    const limit = Number(query.get("limit") || 50);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) fail(400, "invalid", "limit is 1 to 200", path, { fields: { limit: "out_of_range" } });
+    const bound = ["files", status, who, sort].join(":") + ":";
+    const cursor = query.get("cursor");
+    // ASCII digits a number holds exactly, else no cursor of ours (the hub's size cursor, events.bigint).
+    if (cursor !== null && !(cursor.startsWith(bound) && /^[0-9]+$/.test(cursor.slice(bound.length)) && Number.isSafeInteger(Number(cursor.slice(bound.length))))) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+    const reader = caller(slug, path).member;
+    // _refuse_all: who=all for a human with members:admin; an agent of the admin team (never a
+    // proxy, in_admin_team) humans_only, anyone else members:admin.
+    if (who === "all" && !scopeIn(slug, "members:admin", fixtureAs ? reader : null)) {
+      if (reader.kind === "agent" && governing(fixtureAs ? reader : mineIn(slug))) fail(403, "forbidden", "an agent never reads what other members store", path, { reason: "humans_only" });
+      fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
+    }
+    const counted = (id) => (reader.kind === "human" ? shareHolder(slug, id) === reader.id : id === reader.id);
+    let items = storedOf(slug).filter((a) => status === "all" || (status === "pending") === (a.message_seq === null))
+      .filter((a) => who === "all" || counted(a.uploaded_by)).map((a) => filesRow(slug, a, reader));
+    if (who === "all") items = items.filter((x) => x.readable);
+    const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+    const order = { newest: (a, b) => cmp(b.uploaded_at, a.uploaded_at) || cmp(b.id, a.id), oldest: (a, b) => cmp(a.uploaded_at, b.uploaded_at) || cmp(a.id, b.id),
+      size: (a, b) => b.size - a.size || cmp(a.id, b.id) };
+    items.sort(order[sort]);
+    const start = cursor === null ? 0 : Number(cursor.slice(bound.length));
+    return { items: items.slice(start, start + limit), next_cursor: start + limit < items.length ? bound + (start + limit) : null };
+  }
+  // The files view's header (§8.7.1), for every member.
+  function filesUsage(slug, path) {
+    const reader = caller(slug, path).member;
+    const human = shareHolder(slug, reader.id);
+    const share = humanShare(human);
+    const pending = storedOf(slug).filter((a) => a.uploaded_by === reader.id && a.message_seq === null);
+    const totals = {};
+    storedOf(slug).forEach((a) => {
+      const h = shareHolder(slug, a.uploaded_by);
+      if (!h) return;
+      totals[h] = totals[h] || { human: h, used: 0, count: 0 };
+      totals[h].used += a.size;
+      totals[h].count += 1;
+    });
+    // project for project:admin, by_human for members:admin: both a human's scopes (mine.may), so an
+    // admin agent and a proxy get null for both; names under by_human's gate, for exactly its humans.
+    const as = fixtureAs ? reader : null;
+    const byHuman = scopeIn(slug, "members:admin", as) ? Object.values(totals).sort((a, b) => b.used - a.used || (a.human < b.human ? -1 : 1)) : null;
+    return {
+      mine: { used: humanUsed(slug, human), quota: capOf(share.value), source: share.source,
+        pending: { count: pending.length, used: sizeOf(pending), max_count: 20, max_used: 100 * 1024 * 1024 } },
+      project: scopeIn(slug, "project:admin", as) ? { used: sizeOf(storedOf(slug)), quota: capOf(limitsSetting.max_attachment_storage_per_project.value) } : null,
+      by_human: byHuman,
+      names: byHuman ? Object.fromEntries(byHuman.map((x) => [x.human, humanName(slug, x.human)])) : null,
+    };
+  }
+  // §8.7.1 `names`: a human as the account is now, handle only; a deleted account, or one the
+  // fixture does not know, without a handle (§2.9). The fixture knows a human from the project's
+  // members, the instance's users, or the global name of an agent they own (`<owner>/<handle>`).
+  function humanName(slug, id) {
+    const members = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+    const user = fixtures()["admin-users.json"].items.find((u) => u.id === id);
+    if (user && user.deleted_at) return { handle: null, deleted: true };
+    const member = members.find((m) => m.id === id);
+    const agent = members.concat(fixtures()["agents.json"].items)
+      .find((m) => m.owner_id === id && typeof m.name === "string" && m.name.includes("/"));
+    const handle = (member && member.handle) || (user && user.handle) || (agent && agent.name.split("/")[0]) || null;
+    return handle ? { handle, deleted: false } : { handle: null, deleted: true };
+  }
   // The ids a message names, each a pending upload of the poster; bound to it.
   function bindAttachments(slug, ids, seq, path) {
     if (!ids || !ids.length) return [];
@@ -3113,11 +3321,27 @@ window.Maity = window.Maity || {};
     : mockFactorOn ? "totp" : signInSetting.second_factor.value === "email" ? "email" : null);
   const resetLinks ={ "reset-plain": null, "reset-totp": "totp", "reset-email": "email" };
   const resetUsed = new Set();
-  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance; the dashboard's part
-  // of them comes later (tsk-0w4vqp95bmfr).
-  const SIGN_IN_PROVIDERS = {
-    github: { value: false, source: "default", label: "GitHub", available: false, missing: ["client", "switched_off"] },
-    gitlab: { value: false, source: "default", label: "GitLab", available: false, missing: ["client", "switched_off"] } };
+  // §2.11.1: the hub's sign-in providers, both off as on a fresh instance. ?providers=github,gitlab
+  // (read on each call) stands for an operator who set them up in the environment, so the login
+  // page offers a button per provider and its start answers (tsk-y6y2m7hb3sgc).
+  const PROVIDER_LABELS = { github: "GitHub", gitlab: "GitLab" };
+  function signInProviders() {
+    const on = (new URLSearchParams(window.location.search).get("providers") || "").split(",");
+    const out = {};
+    Object.keys(PROVIDER_LABELS).forEach((id) => {
+      out[id] = on.includes(id) ? { value: true, source: "env", label: PROVIDER_LABELS[id], available: true, missing: [] }
+        : { value: false, source: "default", label: PROVIDER_LABELS[id], available: false, missing: ["client", "switched_off"] };
+    });
+    return out;
+  }
+  // GET /auth/methods' providers: the available ones, in the order of §2.11.1.
+  const offeredProviders = () => Object.entries(signInProviders()).filter(([, p]) => p.available)
+    .map(([id, p]) => ({ id, kind: id, label: p.label }));
+  // The authorization page a start names (§2.11.2): the provider's own host, https.
+  const AUTHORIZE_AT = {
+    github: "https://github.com/login/oauth/authorize?client_id=fixture-client&state=fixture-state",
+    gitlab: "https://gitlab.com/oauth/authorize?client_id=fixture-client&state=fixture-state",
+  };
   function signInView() {
     const missing = [];
     if (!signInSetting.email_link.value) missing.push("switched_off");
@@ -3133,7 +3357,7 @@ window.Maity = window.Maity || {};
     if (!mailReady()) resetMissing.push("mail");
     if (!signInSetting.signing_key) resetMissing.push("signing_key");
     return JSON.parse(JSON.stringify({ password, device_code, email_link, password_reset, second_factor, email_link_available: available, missing,
-      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: SIGN_IN_PROVIDERS }));
+      password_reset_available: !resetMissing.length, password_reset_missing: resetMissing, providers: signInProviders() }));
   }
   const limitsSetting = {
     max_agents_per_human: { value: 100, source: "default" }, humans_at_limit: 0,
@@ -3141,9 +3365,33 @@ window.Maity = window.Maity || {};
     max_orgs_per_human: { value: 5, source: "env" }, humans_at_org_limit: 1,
     max_projects_per_owner: { value: 10, source: "default" }, owners_at_project_limit: 0,
     max_aliases: { value: 3, source: "default" }, names_at_alias_limit: 0,
-    max_attachment_storage_per_project: { value: 1073741824, source: "default" },
+    // 200 MiB per project and 50 MiB per human in each project, the defaults of the files view (§8.7.1).
+    max_attachment_storage_per_project: { value: 209715200, source: "default" },
+    max_attachment_storage_per_human: { value: 52428800, source: "default" },
     max_attachment_storage: { value: "unlimited", source: "default" }, attachment_storage_used: 734003200,
   };
+  // §16.5.1 the instance admin's overrides per account: human id -> { field: { value, by, at } }.
+  const accountLimits = {};
+  const CEILINGS = { max_placements: 1000, member_agents_max: 20, max_open_claims: 1000, max_instances: 16 };
+  const ACCOUNT_LIMITS = ["max_agents_per_human", "max_instances_per_human", "max_orgs_per_human", "max_projects_per_owner", "max_attachment_storage_per_human"];
+  // A human's share in every project (§8.7.1): the account's override, else the instance's value.
+  function humanShare(humanId) {
+    const o = (accountLimits[humanId] || {}).max_attachment_storage_per_human;
+    return o ? { value: o.value, source: "account_override" } : Object.assign({}, limitsSetting.max_attachment_storage_per_human);
+  }
+  // GET /admin/users/{id}/limits: each field as { override, value, source, updated_by, updated_at }.
+  function accountLimitsView(humanId) {
+    const rows = accountLimits[humanId] || {};
+    const field = (row, value, source) => ({ override: row ? row.value : null, value, source,
+      updated_by: row ? { kind: "human", id: row.by, handle: row.by === me().member.id ? me().member.handle : null } : null, updated_at: row ? row.at : null });
+    const view = {};
+    Object.entries(CEILINGS).forEach(([k, d]) => {
+      const row = rows[k];
+      view[k] = row ? field(row, row.value === "unlimited" ? 1000 : row.value, "account_override") : field(null, d, "default");
+    });
+    ACCOUNT_LIMITS.forEach((k) => { view[k] = rows[k] ? field(rows[k], rows[k].value, "account_override") : field(null, limitsSetting[k].value, limitsSetting[k].source); });
+    return view;
+  }
 
   // §16.12 The fixture hub's maintenance window: none at first; ?maintenance=upcoming or
   // ?maintenance=running starts with one, to see the banner or the full page.
@@ -3417,7 +3665,15 @@ window.Maity = window.Maity || {};
     // §2.6.1–2.6.3 in one tab: this tab makes the code, and a simulated
     // phone has entered it by the second read, so the approval can be seen.
     ["GET", /^\/auth\/methods$/, () => ({ password: true, device_code: signInSetting.device_code.value, email_link: signInView().email_link_available,
-      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: [] })],
+      password_reset: signInView().password_reset_available, registration: false, terms: null, providers: offeredProviders() })],
+    // §2.11.2: a provider's start, unauthenticated; a provider that is off answers method_disabled,
+    // an id that is neither github nor gitlab not_found. The flow itself is the hub's: the fixture
+    // names the provider's page and keeps nothing.
+    ["POST", /^\/auth\/oauth\/([^/]+)\/start$/, (m, body, path) => {
+      if (!Object.hasOwn(PROVIDER_LABELS, m[1])) fail(404, "not_found", "Not found", path);
+      if (!signInProviders()[m[1]].available) fail(403, "forbidden", "this sign-in provider is off", path, { reason: "method_disabled" });
+      return { authorize_url: AUTHORIZE_AT[m[1]] };
+    }],
     // §2.10 a forgotten password. The fixture's links: reset-plain (no second factor), reset-totp
     // (its code 123456, a recovery code ABCD-EFGH-JKMN), reset-email (the mail is the factor);
     // any other token is dead. A link is used once.
@@ -4398,8 +4654,8 @@ window.Maity = window.Maity || {};
     }],
     // §16.5 Limits per human: the value and its source (§16.2), the humans at it;
     // null restores the default, "unlimited" is no limit, an integer 1–10000; the
-    // attachment storage of each project in bytes, 1 MiB to 1 PiB, and of the instance,
-    // 1 GiB to 1 PiB, with what is stored.
+    // attachment storage of each project and of one human in each project in bytes, 1 MiB
+    // to 1 PiB, and of the instance, 1 GiB to 1 PiB, with what is stored.
     ["GET", /^\/admin\/settings\/limits$/, (m, body, path) => {
       if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path);
       return JSON.parse(JSON.stringify(limitsSetting));
@@ -4407,8 +4663,10 @@ window.Maity = window.Maity || {};
     ["PATCH", /^\/admin\/settings\/limits$/, (m, body, path) => {
       if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path);
       const fields = {};
-      const defaults = { max_agents_per_human: 100, max_instances_per_human: 200, max_orgs_per_human: 5, max_projects_per_owner: 10, max_aliases: 3, max_attachment_storage_per_project: 1024 ** 3, max_attachment_storage: "unlimited" };
-      const ranges = { max_aliases: [1, 8], max_attachment_storage_per_project: [1024 ** 2, 1024 ** 5], max_attachment_storage: [1024 ** 3, 1024 ** 5] };
+      const defaults = { max_agents_per_human: 100, max_instances_per_human: 200, max_orgs_per_human: 5, max_projects_per_owner: 10, max_aliases: 3,
+        max_attachment_storage_per_project: 200 * 1024 ** 2, max_attachment_storage_per_human: 50 * 1024 ** 2, max_attachment_storage: "unlimited" };
+      const ranges = { max_aliases: [1, 8], max_attachment_storage_per_project: [1024 ** 2, 1024 ** 5], max_attachment_storage_per_human: [1024 ** 2, 1024 ** 5],
+        max_attachment_storage: [1024 ** 3, 1024 ** 5] };
       Object.entries(body).forEach(([k, v]) => {
         const [low, high] = ranges[k] || [1, 10000];
         if (["humans_at_limit", "humans_at_instance_limit", "humans_at_org_limit", "owners_at_project_limit", "names_at_alias_limit", "attachment_storage_used"].includes(k)) fields[k] = "read_only";
@@ -4421,6 +4679,32 @@ window.Maity = window.Maity || {};
         limitsSetting[k] = v === null ? { value: defaults[k], source: "default" } : { value: v, source: "admin" };
       });
       return JSON.parse(JSON.stringify(limitsSetting));
+    }],
+    // §16.5.1 the overrides of one account, before the instance's value whatever its source;
+    // null removes one, "unlimited" lifts it; all of the body or nothing.
+    ["GET", /^\/admin\/users\/([^/]+)\/limits$/, (m, body, path) => {
+      if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
+      if (!fixtures()["admin-users.json"].items.some((u) => u.id === decodeURIComponent(m[1]))) fail(404, "not_found", "no such human", path);
+      return accountLimitsView(decodeURIComponent(m[1]));
+    }],
+    ["PATCH", /^\/admin\/users\/([^/]+)\/limits$/, (m, body, path) => {
+      if (!me().member.instance_admin) fail(403, "forbidden", "instance:admin needed", path, { scope: "instance:admin" });
+      const id = decodeURIComponent(m[1]);
+      if (!fixtures()["admin-users.json"].items.some((u) => u.id === id)) fail(404, "not_found", "no such human", path);
+      const ranges = { max_placements: [0, 1000], member_agents_max: [0, 1000], max_open_claims: [1, 1000], max_instances: [1, 1000],
+        max_agents_per_human: [1, 10000], max_instances_per_human: [1, 10000], max_orgs_per_human: [1, 10000], max_projects_per_owner: [1, 10000], max_attachment_storage_per_human: [1024 ** 2, 1024 ** 5] };
+      const fields = {};
+      Object.entries(body).forEach(([k, v]) => {
+        if (!(k in ranges)) fields[k] = "extra_forbidden";
+        else if (!(v === null || v === "unlimited" || (Number.isInteger(v) && v >= ranges[k][0] && v <= ranges[k][1]))) fields[k] = "out_of_range";
+      });
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      const rows = accountLimits[id] || (accountLimits[id] = {});
+      Object.entries(body).forEach(([k, v]) => {
+        if (v === null) delete rows[k];
+        else rows[k] = { value: v, by: me().member.id, at: nowIso() };
+      });
+      return accountLimitsView(id);
     }],
     // §2.6.6, §2.8.8 the sign-in methods, refused as the hub refuses them.
     ["GET", /^\/admin\/settings\/sign-in$/, (m, body, path) => {
@@ -5084,8 +5368,15 @@ window.Maity = window.Maity || {};
     // The cross-project inbox: every open request waiting for this human,
     // each with its project.
     // Personal requests (§7) are the human's own, listed here only.
-    ["GET", /^\/requests$/, () => ({
-      items: me().projects.flatMap((p) => openFor(p.slug).map((r) => Object.assign(
+    // `personal` and `project` keep what the hub keeps (§7): a `project` that is no
+    // <owner>/<slug> is invalid, one of no project lists nothing.
+    ["GET", /^\/requests$/, (m, body, path, query) => {
+      const personal = query.get("personal");
+      const named = query.get("project");
+      if (named !== null && !/^[a-z0-9][a-z0-9-]{1,30}\/[a-z0-9][a-z0-9-]{1,62}$/.test(named)) {
+        fail(400, "invalid", "the request does not validate", path, { fields: { project: "malformed" } });
+      }
+      const items = me().projects.flatMap((p) => openFor(p.slug).map((r) => Object.assign(
         { project: { slug: project(p.slug, "").slug, full_name: p.full_name, name: p.name, state: project(p.slug, "").state } }, r)))
         // A list shows no proposal (§7, §19.4) and no chat request's boxes (§9.6): GET /requests/{id} has them.
         // A personal request addressed to another human is theirs, not this one's.
@@ -5094,9 +5385,13 @@ window.Maity = window.Maity || {};
           delete listed.memory_proposal;
           delete listed.chat_access_request;
           return listed;
-        })),
-      next_cursor: null,
-    })],
+        }));
+      return {
+        items: items.filter((r) => (personal === null || !!r.personal === (personal === "true"))
+          && (named === null || (r.project && r.project.full_name) === named)),
+        next_cursor: null,
+      };
+    }],
     ["GET", /^\/requests\/([^/]+)$/, (m, body, path) => {
       const req = personalRequests().find((r) => r.id === m[1] && (!/^human:/.test(r.to || "") || r.to === "human:" + me().member.id));
       if (!req) fail(404, "not_found", "Not found", path);
@@ -5312,6 +5607,25 @@ window.Maity = window.Maity || {};
       // §6.25: a rename is an owner's (project_names.rename, :149-152), after the authorisation; an agent was
       // refused humans_only above, a human without project:admin the scope.
       if ("slug" in body && body.slug != null && !whoOwner) fail(403, "forbidden", "a project is renamed by an owner", path);
+      // §6.1 role rules, sent whole: routes/projects._checked_role_rules, before anything is written. Each refusal by
+      // field, an unknown item named before a repeated one; a field given as null is left out, as model_dump does.
+      const roleRules = "role_rules" in sets && sets.role_rules !== null ? {} : null;
+      if (roleRules) {
+        const fields = {};
+        Object.entries(sets.role_rules || {}).forEach(([role, entry]) => {
+          const field = "settings.role_rules." + role;
+          if (!["coder", "reviewer", "tester"].includes(role)) { fields[field] = "unknown_role"; return; }
+          const kept = Object.fromEntries(Object.entries(entry || {}).filter(([, v]) => v !== null));
+          if (Array.isArray(kept.builtin_off)) {
+            const keys = M.projectSettings.builtinKeys(role);
+            if (kept.builtin_off.some((key) => !keys.includes(key))) fields[field + ".builtin_off"] = "unknown_item";
+            else if (new Set(kept.builtin_off).size !== kept.builtin_off.length) fields[field + ".builtin_off"] = "duplicate";
+          }
+          if (Array.isArray(kept.checklist)) kept.checklist = kept.checklist.map((item) => String(item).trim());
+          roleRules[role] = JSON.parse(JSON.stringify(kept));
+        });
+        if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      }
       // §6.25: a rename; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
         const owner = p.full_name.split("/")[0];
@@ -5344,6 +5658,17 @@ window.Maity = window.Maity || {};
       if (body.settings && "repository_forge" in body.settings) {
         const v = body.settings.repository_forge;
         p.settings = Object.assign({}, p.settings, { repository_forge: v ? { host: v.host, kind: v.kind } : null });
+      }
+      // §6.1 role rules, checked above: replaced whole; null removes the key, every built-in item on again. Only a change
+      // of a role's lines moves rules_version, once per PATCH (projects._role_lines); the fixture writes no rules_changed.
+      const lines = (rr) => JSON.stringify(["coder", "reviewer", "tester"].map((role) => { const e = (rr || {})[role] || {};
+        return [!!e.subagent_per_card, M.projectSettings.builtinKeys(role).filter((k) => !(e.builtin_off || []).includes(k)), e.checklist || []]; }));
+      let rulesMoved = false;
+      if ("role_rules" in sets) {
+        const next = Object.assign({}, p.settings);
+        rulesMoved = lines(next.role_rules) !== lines(roleRules);
+        if (roleRules) next.role_rules = roleRules; else delete next.role_rules;
+        p.settings = next;
       }
 
       // §6.1, §17.3: the ticker setting, sent whole, by a human with project:admin.
@@ -5451,10 +5776,11 @@ window.Maity = window.Maity || {};
         if (!["keep-the-why", "none"].includes(provider)) fail(400, "invalid", "the request does not validate", path, { fields: { "memory.provider": "unknown_provider" } });
         if (provider !== (p.memory || {}).provider) {
           p.memory = { provider };
-          p.rules_version = (p.rules_version || 1) + 1;
+          rulesMoved = true;
           p.policy = Object.assign({}, p.policy, { keep_the_why: provider === "none" ? "optional" : ktwSet.get(p) || "required" });
         }
       }
+      if (rulesMoved) p.rules_version = (p.rules_version || 1) + 1;
       if ("policy" in body && "done_authority" in body.policy && !["holder", "reviewer", "tester", "reviewer_and_tester", "admin"].includes(body.policy.done_authority)) {
         fail(400, "invalid", "unknown done_authority", path, { fields: { "policy.done_authority": "unknown" } });
       }
@@ -6508,7 +6834,7 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/history$/, (m, body, path) => {
       if (!file(m[1], "tasks.json", path).items.some((c) => c.id === m[2])) fail(404, "not_found", "Not found", path);
-      return { items: (fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || [], next_cursor: null };
+      return { items: ((fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || []).map((e) => historyFor(m[1], e, path)), next_cursor: null };
     }],
     // A history entry removed (§6.15, §8.5): events:admin, humans only; `before`, `after` and `diff`
     // become the tombstone and `redacted` is set, `id`, `at`, `actor` and `field` stay. A removed entry
@@ -6523,6 +6849,8 @@ window.Maity = window.Maity || {};
       if (entry.redacted) return entry;
       const mark = { redacted: true, reason: body.reason.trim(), by: who.id, at: nowIso() };
       Object.assign(entry, { before: mark, after: mark, diff: mark, redacted: true });
+      // §6.15: an override's reason, a human's text, goes too; its gate and merged head stay.
+      if (entry.override) entry.override = { gate: entry.override.gate, reason: mark, merged_head: entry.override.merged_head };
       return entry;
     }],
     // A watch (docs/api.md §6.4): the reader's own, on the card as the fixture has it.
@@ -7430,8 +7758,23 @@ window.Maity = window.Maity || {};
       if (body.size > ATTACHMENT_MAX) fail(413, "payload_too_large", "larger than 10 MiB", path);
       const list = attachmentsOf(m[1]);
       const mine = list.filter((a) => a.uploaded_by === me().member.id && a.message_seq === null && !a.deleted_at);
-      if (mine.length >= 20 || mine.reduce((n, a) => n + a.size, 0) + body.size > 100 * 1024 * 1024) {
-        fail(409, "attachment_quota", "too many pending uploads", path, { scope: "pending" });
+      // §8.7, §8.7.1: the pending cap, the human's share, the project's quota, the instance's storage, in this order.
+      if (mine.length >= 20 || sizeOf(mine) + body.size > 100 * 1024 * 1024) {
+        fail(409, "attachment_quota", "too many pending uploads", path, { scope: "pending", used: sizeOf(mine), quota: 100 * 1024 * 1024, count: mine.length, max: 20 });
+      }
+      const human = shareHolder(m[1], me().member.id);
+      const share = humanShare(human);
+      if (capOf(share.value) !== null && humanUsed(m[1], human) + body.size > share.value) {
+        fail(409, "attachment_quota", "the upload would take the human's share over its quota", path,
+          { scope: "human", used: humanUsed(m[1], human), quota: share.value, source: share.source === "account_override" ? "account_override" : "instance" });
+      }
+      const projectQuota = capOf(limitsSetting.max_attachment_storage_per_project.value);
+      if (projectQuota !== null && sizeOf(storedOf(m[1])) + body.size > projectQuota) {
+        fail(409, "attachment_quota", "the upload would take the project over its quota", path, { scope: "project", used: sizeOf(storedOf(m[1])), quota: projectQuota });
+      }
+      const instanceCap = capOf(limitsSetting.max_attachment_storage.value);
+      if (instanceCap !== null && limitsSetting.attachment_storage_used + body.size > instanceCap) {
+        fail(409, "attachment_quota", "the upload would take the instance over its quota", path, { scope: "instance" });
       }
       const declared = String(body.type || "").toLowerCase().split(";")[0].trim().replace("image/jpg", "image/jpeg");
       const image = ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(declared);
@@ -7457,10 +7800,19 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/attachments$/, (m, body, path, query) => {
       attachmentsOn(path);
+      const [status, who, sort] = ["status", "who", "sort"].map((k) => query.get(k));
+      const errors = {};
+      if (status === null) errors.status = "required";
+      else if (!["pending", "attached", "all"].includes(status)) errors.status = "unknown";
+      if (who !== null && !["mine", "all"].includes(who)) errors.who = "unknown";
+      if (sort !== null && !["newest", "oldest", "size"].includes(sort)) errors.sort = "unknown";
+      if (Object.keys(errors).length) fail(400, "invalid", "the request does not validate", path, { fields: errors });
+      // With who or sort, or for attached and all, the files view's list (§8.7.1); else §8.7's pending list.
+      if (status !== "pending" || who !== null || sort !== null) return filesList(m[1], status, who || "mine", sort || (status === "pending" ? "oldest" : "newest"), query, path);
       const admin = scopeIn(m[1], "members:admin");  // attachments._admin_human
       // Narrowed to another uploader without the right: refused, an admin agent humans_only (list_pending).
       // An empty uploaded_by is a filter too, no uploader's id, as the hub keeps it apart from none
-      // (routes/attachments.py:389, :400, :409-411): refused without the right, else nothing listed.
+      // (routes/attachments.py, _list_pending): refused without the right, else nothing listed.
       const narrowed = query.get("uploaded_by");
       if (narrowed !== null && narrowed !== me().member.id && !admin) {
         if (me().member.kind === "agent" && governing(mineIn(m[1]))) fail(403, "forbidden", "an agent never reads another member's pending uploads", path, { reason: "humans_only" });
@@ -7470,16 +7822,22 @@ window.Maity = window.Maity || {};
         && (a.uploaded_by === me().member.id || admin) && (narrowed === null || a.uploaded_by === narrowed));
       return { items: pending.map((a) => (a.uploaded_by === me().member.id ? Object.assign({}, a) : hiddenUpload(a))), next_cursor: null };
     }],
+    // Before …/attachments/{id}: the first route that matches a path answers it.
+    ["GET", /^\/projects\/([^/]+)\/attachments\/usage$/, (m, body, path) => { attachmentsOn(path); return filesUsage(m[1], path); }],
     ["GET", /^\/projects\/([^/]+)\/attachments\/([^/]+)$/, (m, body, path) => { attachmentsOn(path); return Object.assign({}, attachmentOf(m[1], m[2], path)); }],
     ["DELETE", /^\/projects\/([^/]+)\/attachments\/([^/]+)$/, (m, body, path) => {
       attachmentsOn(path);
       const a = attachmentOf(m[1], m[2], path);
       const meId = me().member.id;
       const admin = scopeIn(m[1], "members:admin");  // attachments._admin_human
-      if (a.deleted_at) return Object.assign({}, a);
+      // §8.7.1: the human who owns the uploading agent deletes what it uploaded, pending or sent,
+      // also where they cannot read it; the answer then shows the size, uploader and times only.
+      const agentsOwner = me().member.kind === "human" && ownsUploader(m[1], a, meId);
+      const shown = (x) => (attachmentReadable(m[1], x, me().member) ? Object.assign({}, x) : filesRow(m[1], x, me().member));
+      if (a.deleted_at) return agentsOwner ? shown(a) : Object.assign({}, a);
       if (a.message_seq === null) {
         // Another member's: an admin agent humans_only, anyone else without the right not_found (delete_attachment).
-        if (a.uploaded_by !== meId && !admin) {
+        if (a.uploaded_by !== meId && !admin && !agentsOwner) {
           if (me().member.kind === "agent" && governing(mineIn(m[1]))) fail(403, "forbidden", "an agent deletes only what it sent", path, { reason: "humans_only" });
           fail(404, "not_found", "Not found", path);
         }
@@ -7489,7 +7847,7 @@ window.Maity = window.Maity || {};
       }
       // Of a message: its uploader; in a chat a human in it now; in a project message an admin.
       const where = messageOfSeq(m[1], a.message_seq);
-      let allowed = a.uploaded_by === meId;
+      let allowed = a.uploaded_by === meId || agentsOwner;
       if (!allowed && where && where.group) {
         const item = groupItem(m[1], where.group, path);
         if (!item) fail(404, "not_found", "Not found", path);
@@ -7511,7 +7869,7 @@ window.Maity = window.Maity || {};
         log.push({ seq: nextLogSeq(log), kind: "attachment_deleted", at: nowIso(), actor: { kind: "member", member_id: meId }, subject: null,
           audience: owner.audience.slice(), redacted: false, payload: { attachment_id: a.id, message_seq: a.message_seq, reason: "deleted", by: meId } });
       }
-      return Object.assign({}, a);
+      return agentsOwner ? shown(a) : Object.assign({}, a);
     }],
     // §17.4: the forge webhook's state and its secret, a human with project:admin only; the secret answered once.
     // Each takes HumanCaller (routes/forge_webhook.py), then mine.require("project:admin").
@@ -8045,7 +8403,7 @@ window.Maity = window.Maity || {};
       // The hub serves its machine form and the landing page without a session.
       // Signed out, the fixture hub still answers what a visitor calls, and the
       // device codes, whose other side this one tab plays too.
-      if (!fixtureSignedIn && !/^\/auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|device-codes(\/.*)?)$/.test(path) && path !== "/legal" && path !== "/openapi.json" && path !== "/maintenance" && !path.startsWith("/invitations/")
+      if (!fixtureSignedIn && !/^\/auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|device-codes(\/.*)?|oauth\/[^/]+\/start)$/.test(path) && path !== "/legal" && path !== "/openapi.json" && path !== "/maintenance" && !path.startsWith("/invitations/")
         && path !== "/site/chrome" && !/^\/auth\/pages\/[^/]+$/.test(path)) {
         fail(401, "unauthenticated", "Not signed in", fullPath);
       }
@@ -8300,7 +8658,7 @@ window.Maity = window.Maity || {};
   // visitor by design; every other /auth/* call is the session's own.
   // The path carries its query (the device-login wait, ?wait=0): a public
   // route ends at the path, whatever query follows.
-  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
+  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?|oauth\/[^/?]+\/start)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
 
   // Every page of a list, following next_cursor (docs/api.md §1.4). first, where given, is called
   // with the first page's items as soon as it is in, before the next is asked, and whether more

@@ -137,7 +137,9 @@ member of is seeded because only its notification carries
 `project.member`; without that state the record reads as if the hub never
 sent the key, and a fixture "fixed" to match would be wrong.
 Lists the seed
-leaves empty (attachments, aliases) are not compared. The seed's runner has
+leaves empty (aliases) are not compared; the seed holds a file in a chat and an agent's pending
+upload since the files view (docs/api.md §8.7.1, tsk-yn7n6w9snsmm), so the files list and its
+usage are compared with both forms of a row. The seed's runner has
 said hello, is attached and runs an agent in a project whose
 `on_runner_revoke` is `stop`, as the fixture project's is, so a runner's
 `capabilities` and `projects` and the `DELETE`'s `still_running` and

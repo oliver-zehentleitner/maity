@@ -42,7 +42,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         {
             "max_placements", "member_agents_max", "max_open_claims", "max_instances",
             "max_agents_per_human", "max_instances_per_human", "max_orgs_per_human",
-            "max_projects_per_owner",
+            "max_projects_per_owner", "max_attachment_storage_per_human",
         },
     ),  # fmt: skip
     "/admin/instance": (
@@ -111,6 +111,9 @@ KNOWN_GAPS: dict[str, set[str]] = {}
 # GET routes under /api/v1/ that answer no contract shape, each with its reason.
 OUTSIDE = {
     "/auth/oauth/{}/callback",  # a page or a `303` for the browser, no JSON shape (§2.11.2)
+    # Answers only a browser with a sign-up draft's cookie, which this test's caller has not;
+    # its keys are checked in test_oauth_signup (§2.11.3).
+    "/auth/oauth/signup",
     "/openapi.json",  # the machine form of the routes, not an answer the contract shapes (§12)
 }
 
@@ -139,6 +142,7 @@ PENDING = {
     "/admin/users",
     "/agents",
     "/agents/{}",
+    "/agents/{}/forge-credentials",  # needs a profile's id; checked in test_forge_assignments
     "/agents/{}/soul",
     "/agents/{}/soul/versions",
     "/auth/device-codes/{}",
@@ -168,6 +172,9 @@ PENDING = {
     "/me/cross-chats/{}/messages",
     "/me/export",
     "/me/forge",
+    "/me/forge/credential-defaults",  # checked whole in test_forge_assignments
+    "/me/forge/credentials",  # its key is checked in test_forge_credentials
+    "/me/forge/credentials/{}",  # needs a credential's id; checked in test_forge_credentials
     "/me/notification-settings",
     "/me/notifications",
     "/me/preferences",
@@ -183,6 +190,7 @@ PENDING = {
     "/people/{}",
     "/projects",
     "/projects/{}/{}/attachments",
+    "/projects/{}/{}/attachments/usage",
     "/projects/{}/{}/attachments/{}",
     "/projects/{}/{}/attachments/{}/content",
     "/projects/{}/{}/banner",

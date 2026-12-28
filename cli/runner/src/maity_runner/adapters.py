@@ -32,8 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import __version__, clonecheck, ghpr, gitpush, proc
-from maity.runner import plaincall, skillop, trust
+from maity import __version__, clonecheck, forgetoken, ghpr, gitpush, proc
+from maity.runner import plaincall, pushserve, skillop, trust
 
 from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
@@ -148,6 +148,18 @@ GIT_PUSH_DENIED = ("git push", "git push *")
 GITLAB_PUSH_PROMPT = GIT_PUSH_PROMPT.replace(
     "merges go through the pull request", "merges go through a merge request"
 )
+# A sandboxed Codex placement on GitLab with a push key (pushes_through_maity): its sandbox has
+# no network to the forge and no way to the key, so `maity git push` hands the push to the
+# runner through a push request in `.git/maity`, and the runner pushes from outside the sandbox
+# (docs/runners.md, "The push request of a Codex placement"). Nothing is denied (Codex has no
+# command rules); the session's own `git push` just reaches nothing.
+CODEX_PUSH_PROMPT = GIT_PROMPT.replace(
+    "push it with `git push origin <branch>`",
+    "push it with `maity git push origin <branch>`: the runner pushes it from outside this "
+    "sandbox, which reaches neither the forge nor the push key, and the command waits up to "
+    f"{int(gitpush.WAIT)} s for the runner's answer (the default branch and tags are refused, "
+    "merges go through a merge request; `git push` itself reaches nothing from here)",
+)
 # Where a repository's grant has `pull_requests = true`. The two run commands need that grant
 # alone since tsk-rgeztsygayh0 (cli/context/runner.md); a `maity` older than that still refuses
 # them without the lead's grant, and says so.
@@ -160,8 +172,10 @@ PULL_REQUEST_PROMPT = (
     "run here."
 )
 # The same grant on a repository the runner's `[forges]` lists as GitLab: maity has no GitLab
-# commands yet (cli/context/runner.md), so the prompt names none and says what refuses; merge
-# requests go through the lead. The push is the session's own `git push`, which stays allowed
+# command for a member who is not the lead (cli/context/runner.md), so this part names none and
+# says what refuses; merge requests go through the lead, whose own command is named beside it
+# where the runner wrote a token source (GITLAB_MERGE_PROMPT). The push is the session's own
+# `git push`, which stays allowed
 # on GitLab (pushes_through_maity): the prompt names it itself, because GIT_PROMPT stands
 # beside it only under Claude Code's sandbox (_sandbox_prompt), and promises no login, since
 # the runner sets none up for a GitLab host.
@@ -179,6 +193,16 @@ GITLAB_KEY_PROMPT = (
     " This clone's repository is on GitLab: `maity gh` works on GitHub only and refuses here, "
     "and neither `gh` nor `glab` runs here. Merge requests on this project go through your "
     "lead: tell your lead which branch you pushed."
+)
+# After either of the two, only where the runner wrote the placement a `forge_token` record
+# (forge_token_record: the lead record and a token file in the grant): the one GitLab command
+# maity has, the lead's merge. Whether the member is the lead is the hub's to say at each call,
+# so the sentence is conditional; a placement without the record is never told of a command
+# that would refuse there.
+GITLAB_MERGE_PROMPT = (
+    " If you are this project's lead, merge a merge request with `maity glab mr merge <iid> "
+    "--match-head-commit <sha> --subject <text> --body-file <file>`: a squash merge of exactly "
+    "that head, and the only `maity glab` command."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
@@ -770,12 +794,65 @@ def launch(ctx: Context) -> Launch:
     ctx.as_user.write(records / ghpr.PULL_REQUESTS, pull_requests_record(ctx))
     # Whether `maity gh`'s lead commands are granted here; the role is checked per call.
     ctx.as_user.write(records / ghpr.LEAD, lead_record(ctx))
-    # Where `maity git push` pushes and the gh whose login it uses, or nothing.
-    ctx.as_user.write(records / gitpush.PUSH, push_record(ctx))
+    # Where `maity glab mr merge` reads its token from, or nothing (an empty record also clears
+    # one a former grant left). Never into a Codex placement's clone: maity reads this record
+    # from the runner's own directory only (forgetoken.source), and Codex gets no lead record.
+    if ctx.harness.id != "codex":
+        ctx.as_user.write(records / forgetoken.RECORD, forge_token_record(ctx))
+    # Where `maity git push` pushes and the gh whose login it uses, or nothing. Codex's own
+    # copy in the clone is always empty: its maity never pushes itself (push_requests_records).
+    in_clone = ctx.harness.id == "codex"
+    ctx.as_user.write(records / gitpush.PUSH, "" if in_clone else push_record(ctx))
     # Where maity also reads a file the agent names (inclone): its scratch, or nowhere.
     scratch_record = f"{ctx.scratch}\n" if ctx.scratch is not None else ""
     ctx.as_user.write(records / clonecheck.SCRATCH_RECORD, scratch_record)
+    if in_clone:
+        push_requests_records(ctx, git, scratch_record, device, inode)
     return pg_launch(ctx, _harness_launch(ctx, env), beside)
+
+
+def push_requests_records(
+    ctx: Context, git: str | None, scratch_record: str, device: int, inode: int
+) -> None:
+    """A Codex placement's push channel (cli/context/runner.md, docs/runners.md "The push
+    request of a Codex placement"). Where the runner offered it a push key (`ctx.push_key`,
+    a local target only), the runner pushes for it from outside the sandbox with the records
+    `maity git push` reads there, so they are written where the runner keeps them for Claude
+    Code: `git`, `push` and `scratch` in `agents/<placement>/git`, beside the `push_ssh` record
+    `pushkey.offer` wrote, a directory the sandbox hides. Then the requests and answers a
+    former session left go, and the mark `push_requests` (`v1`) is written into the clone's
+    `.git/maity` last, both by `pushserve.start` through the `.git/maity` it opened from the
+    `.git` this start recorded (device and inode), never by a path. Without a key the push
+    record there is emptied, whatever a former start wrote, and on this machine the channel is
+    cleared the same way (`pushserve.clear`), so the session's `maity git push` refuses as
+    before. A clear that cannot be done, or fails, is let be: no runner serves that clone, so
+    a mark the session left itself only makes its own call wait in vain. On an ssh host the
+    runner never writes a mark, and does not look."""
+    outside = ctx.agent_dir / "git"
+    record = push_record(ctx)  # empty for a repository that is not GitLab's
+    if not ctx.push_key or not record:
+        if ctx.as_user.exists(outside / gitpush.PUSH, "-f"):
+            ctx.as_user.write(outside / gitpush.PUSH, "")
+        if ctx.as_user.here:
+            with contextlib.suppress(OSError):
+                ctx.as_user.push_requests("clear", push_channel(ctx, device, inode))
+        return
+    ctx.as_user.mkdir(outside)
+    if git is not None:
+        ctx.as_user.write(outside / clonecheck.GIT_PATH.name, git + "\n")
+    ctx.as_user.write(outside / gitpush.PUSH, record)
+    ctx.as_user.write(outside / clonecheck.SCRATCH_RECORD, scratch_record)
+    started = ctx.as_user.push_requests("start", push_channel(ctx, device, inode))
+    if started.get("skipped") is not None:
+        raise OSError(f"the clone's push requests could not be set up ({started['skipped']})")
+
+
+def push_channel(ctx: Context, device: int, inode: int) -> pushserve.Channel:
+    """What the runner hands `pushserve` for this placement (supervisor `_serve_pushes`)."""
+    return pushserve.Channel(
+        str(ctx.clone), device, inode, ctx.placement["id"], str(ctx.agent_dir / "git"),
+        ctx.agent_path or "",
+    )  # fmt: skip
 
 
 def _harness_launch(ctx: Context, env: dict[str, str]) -> Launch:
@@ -1167,21 +1244,26 @@ def _with_path(kind: str, repository: str) -> str:
 def push_record(ctx: Context) -> str:
     """The content of the runner's record `gitpush.PUSH`: the placement's repository and the
     runner's PATH (`_with_path`, where `maity git push` looks gh up at each call), for Claude
-    Code, whose `maity` runs outside its sandbox; else empty, which also clears one a former
-    launch left. Codex's `maity` runs inside its sandbox, opencode and agy have none. Only a
+    Code, whose `maity` runs outside its sandbox, and for Codex on a GitLab repository, whose
+    push the runner runs outside the sandbox on its request (push_requests_records); else
+    empty, which also clears one a former launch left. opencode and agy have none. Only a
     plain `host/<path>` (`gitpush.plain_repository`: no port, the hub's segment rule, no `.`,
-    `..` or `-` segment): the push goes to `https://<host>/<path>.git`."""
-    repository = pushed_repository(ctx.harness.id, ctx.placement)
+    `..` or `-` segment): the push goes to `https://<host>/<path>.git`, or over ssh on GitLab."""
+    repository = pushed_repository(ctx.harness.id, ctx.placement, ctx.forge)
     return _with_path(ctx.forge, repository) if repository else ""
 
 
-def pushed_repository(harness_id: str, placement: dict[str, Any]) -> str:
+def pushed_repository(harness_id: str, placement: dict[str, Any], forge: str = ghpr.GITHUB) -> str:
     """The repository a placement of `harness_id` pushes to through the runner (`push_record`),
     as a plain `host/<path>`, or empty: one predicate for the push record and for a GitHub
     repository's forge login (supervisor `_forge_login`), so no GitHub placement has its login
     hidden without a push record. A GitLab repository's does not hang on it: gh's login
-    serves nothing there, record or not."""
-    if harness_id != "claude-code":
+    serves nothing there, record or not. Codex only on a repository `forge` names GitLab's
+    (`[forges]`): on GitHub its push stays its own `git push` until the gh route goes through
+    its push request too (tsk-jwjs3hsnjjsp, a later part), and its gh login stays as it is."""
+    if harness_id == "codex" and forge != ghpr.GITLAB:
+        return ""
+    if harness_id not in ("claude-code", "codex"):
         return ""
     workspace = placement.get("workspace") or {}
     repository = config.normalise_repository(workspace.get("repository") or "")
@@ -1194,7 +1276,10 @@ def pushes_through_maity(ctx: Context) -> bool:
     (GIT_PUSH_DENIED). On a GitLab repository (`Context.forge`) only where the runner offered
     the placement a push key (`Context.push_key`): without one `maity git push` refuses its
     record, so its `git push` stays as it was (only gh's login directory is hidden there,
-    supervisor `_forge_login`). Other placements: unchanged."""
+    supervisor `_forge_login`). A sandboxed Codex placement on GitLab with a push key too: its
+    `maity git push` hands the push to the runner (CODEX_PUSH_PROMPT); Codex has no command
+    rules, so nothing is denied, and its own `git push` has no network to the forge. Other
+    placements: unchanged."""
     if not ctx.sandbox or not push_record(ctx):
         return False
     return ctx.forge != ghpr.GITLAB or ctx.push_key
@@ -1259,6 +1344,44 @@ def lead_record(ctx: Context) -> str:
     return "lead\n" if ctx.grant.lead and pull_requests_record(ctx) else ""
 
 
+def forge_token_record(ctx: Context) -> str:
+    """The content of the runner's record `forgetoken.RECORD`: the form and `file <path>` for
+    the grant's `forge_token_file`, exactly as maity's own writer gives it
+    (`forgetoken.record_text`, which reads the text back with the reader `maity glab mr merge`
+    uses), else empty, which also clears one a former grant left. Written only where the lead
+    record is (`lead_record`: `lead` and `pull_requests` in the grant, never for Codex) and
+    only for a repository `[forges]` makes GitLab's (`Context.forge`): on every harness and
+    target that gets the lead record, with or without a sandbox. The record names the source
+    and never holds the token; the runner does not open the file here."""
+    path = ctx.grant.forge_token_file
+    if path is None or ctx.forge != ghpr.GITLAB or not lead_record(ctx):
+        return ""
+    return forgetoken.record_text(forgetoken.Source(forgetoken.FILE, path))
+
+
+# What the runner logs at a placement's start about the token source (supervisor `_start`):
+# the source's kind and who can read it, never the path, what the file holds or the token.
+SOURCE_SANDBOXED = "file, kept out of the session's sandbox"
+SOURCE_OPEN = "file, readable by every command of the session"
+
+
+def forge_token_state(ctx: Context) -> str | None:
+    """What the start's log line says about the placement's token source, or None when the
+    grant names none: the kind (`file`) and whether the session's own commands can read the
+    file, or why no record is written. The file is among the paths a sandbox is denied
+    (supervisor `_private`); only under a sandbox outside which `maity` runs (Claude Code's)
+    does that keep it from the session's commands while the merge command still reads it."""
+    if ctx.grant.forge_token_file is None:
+        return None
+    if not forge_token_record(ctx):
+        if ctx.harness.id == "codex":
+            return "none (not given to codex, which gets no lead record)"
+        if ctx.forge != ghpr.GITLAB:
+            return "none (the repository is not GitLab's)"
+        return "none (no lead record: the grant needs pull_requests = true and lead = true)"
+    return SOURCE_SANDBOXED if ctx.sandbox and ctx.harness.id == "claude-code" else SOURCE_OPEN
+
+
 def _sandbox_prompt(ctx: Context) -> str:
     """What the start prompt adds. Claude Code's `dontAsk` allowlist is set for every placement
     (claude_settings), sandbox or not, so a claude-code session always gets the command-phrasing
@@ -1275,13 +1398,17 @@ def _sandbox_prompt(ctx: Context) -> str:
         pulls = PULL_REQUEST_PROMPT
         if gitlab:
             pulls = GITLAB_KEY_PROMPT if through else GITLAB_PROMPT
+            if forge_token_record(ctx):
+                pulls += GITLAB_MERGE_PROMPT
     is_claude = ctx.harness.id == "claude-code"
     command = CLAUDE_COMMAND_PROMPT if is_claude else ""
     if not writes_denied(ctx):
         return command + pulls
     maity = CLAUDE_MAITY_PROMPT if is_claude else ""
     git = GIT_PROMPT
-    if through:
+    if through and ctx.harness.id == "codex":
+        git = CODEX_PUSH_PROMPT
+    elif through:
         git = GITLAB_PUSH_PROMPT if gitlab else GIT_PUSH_PROMPT
     return git + maity + command + pulls
 

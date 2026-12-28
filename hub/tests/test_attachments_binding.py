@@ -276,7 +276,7 @@ def test_the_project_view_shows_the_quota_to_a_project_admin_only(
     upload(owner, "a.bin", b"x" * 100)
     upload(agent, "b.bin", b"y" * 50)
     view = owner.get("/projects/maintainer/maity").json()
-    assert view["attachments"] == {"used": 150, "quota": 1024**3}
+    assert view["attachments"] == {"used": 150, "quota": 200 * 1024**2}
     assert agent.get("/projects/maintainer/maity").json()["attachments"] is None
     listing = owner.get("/projects").json()["items"][0]
     assert listing["attachments"]["used"] == 150

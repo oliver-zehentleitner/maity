@@ -27,6 +27,7 @@ from maity_hub import (
     environment,
     events,
     first_steps,
+    forge_identity,
     group_chats,
     handles,
     handover,
@@ -49,6 +50,7 @@ from maity_hub import (
     public_people,
     public_projects,
     ranks,
+    review_lists,
     rules,
     seen_release,
     stars,
@@ -56,6 +58,8 @@ from maity_hub import (
     subagents,
     ticker,
     told,
+    unconfirmed,
+    vendors,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
@@ -125,8 +129,7 @@ WAIT_TIMEOUTS = {name: seconds for seconds, names in _WAIT_TIMEOUTS.items() for 
 def wait_timeout(harness: str | None) -> int:
     """The hint for a declared harness, by name as agents write it ("Claude Code",
     "claude-code", "Oh-My-Pi"): case, hyphens, underscores and spacing do not matter."""
-    name = " ".join((harness or "").lower().replace("-", " ").replace("_", " ").split())
-    return WAIT_TIMEOUTS.get(name, WAIT_TIMEOUT_DEFAULT)
+    return WAIT_TIMEOUTS.get(vendors.harness_key(harness), WAIT_TIMEOUT_DEFAULT)
 
 
 # The operations an agent may call, by scope, or by any of several; each slice adds its
@@ -765,6 +768,8 @@ def _packet(
             # Who stands below it, as the member answers count it (§6.2): what a lead resumes to.
             "manages": instance_counts.manages(members, views, [mine.row.id])[mine.row.id],
             "placement": _placement_block(conn, mine.id, caller.credential_id),
+            # Its own resolved forge write credential here, never a memo or a token (§11.8).
+            "forge_identity": forge_identity.own_identity(conn, mine.row),
         },
         "team": siblings,
         "project": {
@@ -779,7 +784,13 @@ def _packet(
                 namespace.owner_of(conn, project)["handle"],
                 confirmed_by_of(conn, [project])[project.id],
             ),
-            "policy": policy_shown(conn, policy_of(project)),  # own_agents by handle (§6.1)
+            # `own_agents` by handle; the review lists as counts, since only a human with
+            # `project:admin` reads their entries (§6.1, §6.36).
+            "policy": review_lists.served(
+                conn,
+                policy_shown(conn, policy_of(project)),
+                review_lists.reads_lists(mine),
+            ),
             "absence": absence(project),
             "memory": memory_of(project),
             "rules_version": project.rules_version,
@@ -1077,6 +1088,12 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
                 {"meat_proxy": "conflicts_with_parts"}, "off, and a part on, in one request"
             )
         assert caller.human_id is not None
+        # An unconfirmed account renames nothing, so no alias is taken, and turns nothing
+        # public: its profile and presence stay off until it is confirmed (§2.11.4).
+        if (
+            body.handle is not None or body.public_profile is True or body.public_presence is True
+        ) and unconfirmed.is_unconfirmed(conn, caller.human_id):
+            raise unconfirmed.refusal()
         if body.handle is not None:  # a human renames themselves (§6.24)
             alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(conn, caller.human_id, None, body.handle, alias_limit=alias_limit)

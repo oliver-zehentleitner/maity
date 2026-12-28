@@ -53,6 +53,26 @@ LEASE_MIN, LEASE_MAX, LEASE_DEFAULT = 600, 86400, 7200
 MAX_PLACEMENTS_DEFAULT = 8  # within the ceiling of §6.31 (ceilings.py)
 WINDOW_MIN, WINDOW_MAX, WINDOW_DEFAULT = 5, 1440, 60  # takeover_window_minutes (§6.19)
 MEMBER_AGENTS_MAX_DEFAULT = 3  # member_agents_max (§3.1), within its ceiling (ceilings.py)
+# The review requirement (§6.1, §6.36): seven fields, set with every other policy key. The
+# hub stores and serves them; what they count is read elsewhere, and nothing is gated by them.
+REVIEW_FIELDS = (
+    "review_approvals",
+    "review_distinct_vendors",
+    "review_outside_max",
+    "review_outside_allow",
+    "review_outside_deny",
+    "review_own_min",
+    "review_merge_role",
+)
+REVIEW_ALLOW = "review_outside_allow"
+REVIEW_DENY = "review_outside_deny"
+REVIEW_LISTS = (REVIEW_ALLOW, REVIEW_DENY)
+# Read-only beside the lists, served only to a human with `project:admin` (§6.1).
+REVIEW_NAMES = "review_outside_names"
+# The three counts and the cap on outside approvals: integers from 0 to 100 (§6.1).
+REVIEW_COUNT_MAX = 100
+# The lists: at most 200 entries as sent, before entries naming one person or agent merge.
+REVIEW_LIST_MAX = 200
 # Kept when a preset changes: a preset must not quietly loosen signing or who may start
 # agents, reset the placement limit, the coordinator seats, the review lead or the takeover
 # window, or publish a badge, or change who may bring agents; only the field itself
@@ -79,6 +99,7 @@ KEPT_ON_PRESET = (
     "own_approvals",
     "own_agents",
     "head_approvals",
+    *REVIEW_FIELDS,
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
@@ -89,12 +110,31 @@ DONE_KEPT_ON_PRESET = ("tester", "reviewer_and_tester")
 
 # What an owner from outside may let an agent do (§6.1 `outside_roles`, §6.2): the built-in
 # roles that work, and project roles on them, `marketing` (the writer's scopes, §2.3
-# "Marketing") and the expert, which only answers (§2.3); those two are no base. Whatever else
-# a list names is `invalid`. Never `blue-team`: a security team's
-# defence stays with the project's own owners (B.1 of §6.30). The reviewing and testing roles
-# the contract also opens are not built yet: they wait for the rule that gives an outside
-# owner's agent no done authority by them (hub/context/isolation.md).
-OUTSIDE_BASES = ("coder", "designer", "writer", "marketing", "expert")
+# "Marketing") and the expert, which only answers (§2.3); those two are no base. The reviewing
+# and testing roles (`reviewer`, `tester`, `red-team`, `purple-team`, and project roles on
+# `reviewer` or `tester`) open together (§6.36 point 8, B.1 of §6.30): held by an outside
+# owner's agent they give no done authority, no signature and no own approval
+# (`cards.outside_caller`, `own_approvals`; hub/context/isolation.md 284bc59b). Only an
+# admin's list opens them; the default stays `["coder"]`. Whatever else a list names is
+# `invalid`: `manager`, `ops`, `proxy`, `steward`, a project role on `ops`, and never
+# `blue-team`: a security team's defence stays with the project's own owners (B.1 of §6.30).
+OUTSIDE_BASES = (
+    "coder",
+    "reviewer",
+    "tester",
+    "designer",
+    "writer",
+    "marketing",
+    "red-team",
+    "purple-team",
+    "expert",
+)
+# Of those, the bases held only at trust `outside` (§6.1, §6.2): an agent with trust `member`
+# or `guest` whose owner is no member (its owner left) is beyond the limits on one of them and
+# isolated, since its reads follow its trust (`access.reads_from_outside`) and would be a
+# member's. A project role on `reviewer` or `tester` follows by its base (the lead's ruling of
+# 2026-12-26; hub/context/isolation.md 284bc59b).
+OUTSIDE_ONLY_BASES = ("reviewer", "tester", "red-team", "purple-team")
 OUTSIDE_DEFAULT = ["coder"]
 # Closed after lists were stored with it (§6.1): read without it, an agent on it falls back.
 OUTSIDE_CLOSED = "blue-team"
@@ -163,6 +203,14 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "own_approvals": OWN_APPROVALS_DEFAULT,
         "own_agents": OWN_AGENTS_DEFAULT,
         "head_approvals": HEAD_APPROVALS_DEFAULT,  # off until a human sets it (§6.1)
+        # No review requirement until a human sets one (§6.1, §6.36): 0 is none.
+        "review_approvals": 0,
+        "review_distinct_vendors": 0,
+        "review_outside_max": None,  # no cap
+        REVIEW_ALLOW: [],  # every outsider's agent `outside_roles` lets review
+        REVIEW_DENY: [],
+        "review_own_min": 0,
+        "review_merge_role": None,  # whoever may merge on the forge
         "looking_for_coders": LOOKING_FOR_CODERS_DEFAULT,
         "outside_claims": OUTSIDE_CLAIMS_DEFAULT,
         "outside_claims_max": None,  # no cap
@@ -206,6 +254,15 @@ def of(project: Any) -> dict[str, Any]:
         # Always served, `0` included: its presence tells a client that this hub knows the
         # rule (§6.1, §13).
         "head_approvals": head_approvals(project),
+        "review_approvals": project.review_approvals,
+        "review_distinct_vendors": project.review_distinct_vendors,
+        "review_outside_max": project.review_outside_max,
+        # As stored, the ids: the hub compares, stores and puts into `policy_changed` this
+        # form, and `review_lists.served` shapes it per reader (§6.36, "Who reads the lists").
+        REVIEW_ALLOW: review_allow(project),
+        REVIEW_DENY: review_deny(project),
+        "review_own_min": project.review_own_min,
+        "review_merge_role": project.review_merge_role,
         "looking_for_coders": looking_for_coders(project),
         "outside_claims": outside_claims(project),
         "outside_claims_max": project.outside_claims_max,
@@ -248,6 +305,18 @@ def head_approvals(project: Any) -> int:
     predates the field or never set it."""
     stored = project.head_approvals
     return HEAD_APPROVALS_DEFAULT if stored is None else int(stored)
+
+
+def review_allow(project: Any) -> list[str]:
+    """`policy.review_outside_allow` as stored (§6.1, §6.36): the `hum-` or `agt-` id each
+    entry resolved to, no owner with it; `[]` for a project that predates it."""
+    return list(project.review_outside_allow or [])
+
+
+def review_deny(project: Any) -> list[str]:
+    """`policy.review_outside_deny` as stored: the ids, as the allow list (§6.1); `[]` when
+    unset."""
+    return list(project.review_outside_deny or [])
 
 
 def shown(conn: Any, value: dict[str, Any]) -> dict[str, Any]:
@@ -312,6 +381,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "own_approvals": policy["own_approvals"],
         "own_agents": policy["own_agents"],
         "head_approvals": policy["head_approvals"],
+        **{name: policy[name] for name in REVIEW_FIELDS},
         "looking_for_coders": policy["looking_for_coders"],
         "outside_claims": policy["outside_claims"],
         "outside_claims_max": policy["outside_claims_max"],

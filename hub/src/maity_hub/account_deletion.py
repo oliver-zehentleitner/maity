@@ -34,6 +34,7 @@ from maity_hub import (
     chat_access_history,
     clock,
     contacts,
+    forge_identity,
     forge_project_tokens,
     invitations,
     namespace,
@@ -740,6 +741,10 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     )
     conn.execute(delete(t.forge_link_state).where(t.forge_link_state.c.human_id == human_id))
     conn.execute(delete(t.forge_token).where(t.forge_token.c.human_id == human_id))
+    # The forge write credentials with their tokens, their assignments and the defaults
+    # (§11.8), no record: the account goes. The assignments and defaults first, which name them.
+    forge_identity.forget_human(conn, human_id)
+    conn.execute(delete(t.forge_credential).where(t.forge_credential.c.human_id == human_id))
     conn.execute(delete(t.forge_link).where(t.forge_link.c.human_id == human_id))
     if hub.github_app is not None:  # an installation's cached token, as an unlink drops it
         for installation_id in installations:
@@ -819,6 +824,7 @@ def _remove_person(conn: Connection, human_id: str, secret_key: bytes | None) ->
     addresses.forget_locks(conn, secret_key, known)
     for table in (
         t.notification_settings,  # the address, the language, the mail settings
+        t.unconfirmed_account,  # an unconfirmed address and its link (§2.11.4)
         t.preferences_version,
         t.preferences,
         t.mail_item_sent,
@@ -905,8 +911,9 @@ def _forget_mail(conn: Connection, human_id: str, known: set[str]) -> None:
     row sent to one of its addresses (an invitation, a registration's link), loses its
     recipient, subject, text and headers, whatever its status; kind, status, times and
     attempts stay for the counters. `mail_delivery` holds no address. Pending
-    registrations of those addresses go, and so does the address on an invitation the
-    account used: it was bound to this person."""
+    registrations of those addresses go, and so do sign-up drafts (§2.11.3, which store the
+    address normalized), and so does the address on an invitation the account used: it was
+    bound to this person."""
     mine = t.mail_outbox.c.human_id == human_id
     if known:
         mine = mine | func.lower(func.trim(t.mail_outbox.c.recipient)).in_(known)
@@ -919,6 +926,7 @@ def _forget_mail(conn: Connection, human_id: str, known: set[str]) -> None:
                 t.pending_registration.c.address_normalized.in_(known)
             )
         )
+        conn.execute(delete(t.oauth_signup).where(t.oauth_signup.c.address.in_(known)))
     conn.execute(
         update(t.invitation)
         .where(t.invitation.c.used_by == human_id, t.invitation.c.address.is_not(None))

@@ -10,6 +10,7 @@ from maity import (
     __version__,
     ghpr,
     gitpush,
+    glabmr,
     sign,
     versioninfo,
 )
@@ -71,6 +72,7 @@ from maity.commands.report import (
     cmd_dormant,
     cmd_gh,
     cmd_git_push,
+    cmd_glab,
     cmd_report,
 )
 from maity.commands.restricted import (
@@ -356,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_wait)
 
     ghpr.parser(sub).set_defaults(handler=cmd_gh)
+    glabmr.parser(sub).set_defaults(handler=cmd_glab)
     gitpush.parser(sub).set_defaults(handler=cmd_git_push)
 
     p = add(
@@ -665,7 +668,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="review_file",
         metavar="PATH",
         help="with --type review_result, required: the review object (subject, head, verdict, "
-        "cites) as JSON from PATH, - for stdin; sent as given once its cites stand at the head "
+        "cites, and model where your session reports none) as JSON from PATH, - for stdin; "
+        "sent as given once its cites stand at the head "
         "in this clone and every file:line, name in backticks and hash in the message is there "
         "(commands and their output go under a heading `## Ran`, which is not checked); each "
         "cite quote stays on one line, at most 300 characters (the hub's limit)",

@@ -21,8 +21,10 @@ from sqlalchemy import Connection, Engine, and_, delete, insert, or_, select, up
 from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
+    account_deletion,
     campaigns,
     clock,
+    events,
     landing,
     languages,
     paging,
@@ -30,10 +32,20 @@ from maity_hub import (
     registration,
     registration_accounts,
     registration_mail,
+    unconfirmed,
+    unconfirmed_purge,
 )
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
-from maity_hub.auth import anonymous, known_sources, passwords, second_factor, single_use
+from maity_hub.auth import (
+    anonymous,
+    known_sources,
+    oauth_signups,
+    passwords,
+    second_factor,
+    sign_in_settings,
+    single_use,
+)
 from maity_hub.deps import HumanCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.ids import new_id
@@ -181,9 +193,12 @@ def _store(
     origin: dict[str, Any] | None = None,
     interface_language: str | None = None,
     chosen_language: str | None = None,
+    signup: dict[str, Any] | None = None,
 ) -> None:
     """§2.7.1 step 3, after the answer: drop, mail the account's owner, or make a pending
-    registration and mail its link."""
+    registration and mail its link. `signup`: a provider sign-up's (§2.11.3) identity, handle,
+    display name and the terms version its page accepted, kept with the pending registration;
+    the same step 3 runs for it, the allowlist, the invitation, the account and the block."""
     normalized = registration.normalized(given)
     address.prepare(engine, hub.secret_key)  # before the key's read and the lock's transaction
     with engine.connect() as conn:
@@ -217,12 +232,31 @@ def _store(
                 hub=hub,
             )
             return
+        terms = resolved.value("terms")
+        provider_fields = dict(signup or {})
+        if signup is None:
+            provider_fields["terms_version"] = terms["version"] if terms else None
+        else:
+            # The identity only while its provider is available and its used draft stands, read
+            # under lock here: a provider turned off since the use deleted the draft, and on
+            # again restores nothing (§2.11.1). The draft's lock comes before the address's
+            # lock and the pending registrations below, the order a switch-off takes them in
+            # (`oauth_signups.void_open`: the drafts, then the pending registrations). One
+            # order for every writer, so none waits for another in a cycle on PostgreSQL or
+            # MariaDB: oauth_flow, oauth_signup, pending registration and the per-address
+            # lock, then the account (context/sign-in.md, 0863d7b3).
+            draft = provider_fields.pop("draft")
+            if not (
+                oauth_signups.carried(conn, draft)
+                and sign_in_settings.provider_available(conn, hub, provider_fields["provider"])
+            ):
+                provider_fields.update(provider=None, provider_user_id=None, provider_login=None)
         lock_address(conn, hub.secret_key, normalized)
         _void_earlier(conn, normalized, source, now)
         pending_id = new_id("pending_registration")
-        terms = resolved.value("terms")
         conn.execute(
             insert(t.pending_registration).values(
+                **provider_fields,
                 id=pending_id,
                 address=given,
                 address_normalized=normalized,
@@ -232,7 +266,6 @@ def _store(
                 language=(language or "")[:35] or None,
                 interface_language=interface_language,
                 chosen_language=chosen_language,
-                terms_version=terms["version"] if terms else None,
                 next=next_path,
                 # Kept only while it names a variant and a campaign that exist (§16.7.2).
                 origin=campaigns.keep(landing.stored(conn), origin),
@@ -384,6 +417,15 @@ def approve_registration(human_id: str, request: Request, caller: HumanCaller) -
     with engine_of(request).begin() as conn:
         require_instance_admin(conn, caller.principal_id)
         row = _decidable(conn, human_id, settings_of(request))
+        if unconfirmed.is_unconfirmed(conn, human_id):
+            # Only a proved address is approved (§2.11.4, §16.4); the item shows
+            # `address_confirmed: false`.
+            raise ApiError(
+                409,
+                "conflict",
+                "the account's address is not confirmed",
+                {"reason": "address_unconfirmed"},
+            )
         registration_accounts.approve(conn, row, caller.principal_id, settings_of(request))
         return JSONResponse({**registration_accounts.item(conn, row), "account_status": "active"})
 
@@ -394,10 +436,38 @@ def reject_registration(
 ) -> JSONResponse:
     if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in body.reason):
         raise invalid({"reason": "invalid"})
-    with engine_of(request).begin() as conn:
+    hub = settings_of(request)
+    with events.transaction(engine_of(request)) as conn:
         require_instance_admin(conn, caller.principal_id)
-        row = _decidable(conn, human_id, settings_of(request))
-        registration_accounts.remove(
-            conn, row, "rejected", caller.principal_id, body.reason, settings_of(request)
-        )
+        # The account's lock before the registration's row: an unconfirmed account's end takes
+        # it first and then writes that row (`unconfirmed_purge.end`), as its own deletion and
+        # the sweep do.
+        account_deletion.lock_account(conn, human_id)
+        row = _decidable(conn, human_id, hub)
+        if unconfirmed.is_unconfirmed(conn, human_id):
+            _reject_unconfirmed(conn, hub, row, caller.principal_id, body.reason)
+        else:
+            registration_accounts.remove(
+                conn, row, "rejected", caller.principal_id, body.reason, hub
+            )
         return JSONResponse({"id": human_id, "status": "rejected"})
+
+
+def _reject_unconfirmed(conn: Connection, hub: Any, row: Any, by: str, reason: str) -> None:
+    """A rejection before the address is proved (§2.11.4): the account ends as at its deadline,
+    with no mail and no block, and the reason stays in the admin's record only. While a
+    moderation hold or an open report stands, `409 conflict` with `details.reason:
+    moderation_hold`, and the registration stays pending (the lead's ruling, seq 329731)."""
+    outcome = unconfirmed_purge.end(conn, hub, row.human_id, ending="rejected")
+    if outcome in ("blocked", "refused"):
+        raise ApiError(
+            409,
+            "conflict",
+            "a moderation hold stands on the account",
+            {"reason": "moderation_hold"},
+        )
+    conn.execute(
+        update(t.account_registration)
+        .where(t.account_registration.c.human_id == row.human_id)
+        .values(status="rejected", decided_at=clock.now(), decided_by=by, reason=reason)
+    )

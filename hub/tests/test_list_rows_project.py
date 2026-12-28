@@ -560,6 +560,44 @@ def test_pending_attachments_cost_the_same_for_3_and_for_30(
     )
 
 
+@flat_rows("/projects/{}/{}/attachments")
+def test_the_files_view_costs_the_same_for_3_and_for_30(
+    make_client: ClientFactory, migrated: Engine, tmp_path: Any
+) -> None:
+    """§8.7.1: sent attachments, each judged by the read rule of its message, for the owner of
+    the agents that sent them (`who=mine`): messages to everyone, to the owner's other agent,
+    and to an agent of another member, which the owner reads as the project's owner too."""
+    from maity_hub import attachments
+    from tests.test_attachments import put
+    from tests.test_attachments_sent import send
+
+    blobs = tmp_path / "blobs"
+    blobs.mkdir()
+    stored: Any = lambda **o: make_client(attachment_dir=blobs, **o)  # noqa: E731
+    owner = flow.human(stored, migrated)
+    flow.project(owner)
+    senders: list[Any] = [flow.agent(stored, owner) for _ in range(2)]
+    audiences = ["all", senders[1].id, senders[0].id]
+
+    def grow(n: int) -> None:
+        for i in range(n):
+            attachments.UPLOADS.reset()
+            attachments.VOLUME.reset()
+            step = next(_STEP)
+            who = senders[step % len(senders)]
+            uploaded = put(who, f"file-{i}.txt", b"a sent file")
+            assert uploaded.status_code == 201, uploaded.text
+            send(who, audiences[step % len(audiences)], [uploaded.json()["id"]])
+
+    same_for_3_and_30(
+        migrated,
+        "/projects/{}/{}/attachments",
+        lambda: owner.get(f"{P}/attachments?status=all&limit=200"),
+        grow,
+        case="the files view",  # flat, unlike the pending list in GROWING
+    )
+
+
 @flat_rows("/projects/{}/{}/jour-fixe")
 def test_the_jour_fixe_overview_costs_the_same_for_3_and_for_30_series(
     owner: flow.Human, migrated: Engine

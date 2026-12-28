@@ -60,6 +60,9 @@ window.Maity = window.Maity || {};
     { route: "messages", get label() { return M.t("nav.messages"); } },
     // The change feed (js/ticker.js); new items from the feed, in place.
     { route: "ticker", get label() { return M.t("nav.ticker"); } },
+    // The files counted to one's share and, for members:admin, every one the reader may read
+    // (js/files.js, §8.7.1); a human's view, as Agents is.
+    { route: "files", get label() { return M.t("nav.files"); }, when: (ctx) => ctx.me.kind === "human" },
     // No tab: opened from the Chat tab, the Messages view and a chat (js/project-message.js).
     { route: "message", get label() { return M.t("nav.message"); }, tab: false },
     // One event by its number (js/event.js, §8.9), the target of a `seq 68216` link: it opens

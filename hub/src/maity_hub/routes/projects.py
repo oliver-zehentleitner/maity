@@ -44,15 +44,18 @@ from maity_hub import (
     policy,
     project_links,
     project_names,
+    project_roles,
     public_pages,
     public_projects,
     releases,
     restricted,
+    review_lists,
     rules,
     seats,
     setup_cards,
     start_tabs,
     ticker,
+    unconfirmed,
     wakeups,
 )
 from maity_hub import tables as t
@@ -124,6 +127,17 @@ class PolicyIn(Strict):
     own_agents: Any = None
     # §6.1: an integer from 0 (off) up, never null, checked in `_apply_policy` as the count above.
     head_approvals: Any = None
+    # §6.1, §6.36, the review requirement: each checked in `_apply_policy` so that every
+    # refusal is named under the field, as for the counts above. `review_outside_names` is
+    # read-only and taken here only to be refused by name.
+    review_approvals: Any = None
+    review_distinct_vendors: Any = None
+    review_outside_max: Any = None
+    review_outside_allow: Any = None
+    review_outside_deny: Any = None
+    review_outside_names: Any = None
+    review_own_min: Any = None
+    review_merge_role: Any = None
     # §6.1, an outsider's claim: two choices, and `null` or an integer ≥ 1, checked in
     # `_apply_policy` so that a bool or a string is named `out_of_range` as for `own_approvals`.
     # The two choices take anything here, so that `null` and a value that is no string are
@@ -177,6 +191,7 @@ class RoleRuleIn(Strict):
     """One role's rule lines (§6.1 "Role rules")."""
 
     subagent_per_card: bool | None = None
+    builtin_off: list[str] | None = None
     checklist: list[str] | None = None
 
 
@@ -186,7 +201,8 @@ CHECKLIST_ITEM_MAX = 300
 
 def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
     """`settings.role_rules` as stored (§6.1): every refusal named, nothing dropped silently,
-    each checklist item trimmed; a field a role does not name stays absent."""
+    `builtin_off` as given, each checklist item trimmed; a field a role does not name stays
+    absent."""
     errors: dict[str, str] = {}
     stored: dict[str, Any] = {}
     for role, rules_in in given.items():
@@ -195,9 +211,11 @@ def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
             errors[field] = "unknown_role"
             continue
         entry = rules_in.model_dump(exclude_unset=True, exclude_none=True)
+        if "builtin_off" in entry and (error := _builtin_off_error(role, entry["builtin_off"])):
+            errors[f"{field}.builtin_off"] = error
         if "checklist" in entry:
             items = [item.strip() for item in entry["checklist"]]
-            error = _checklist_error(role, items)
+            error = _checklist_error(items)
             if error is not None:
                 errors[f"{field}.checklist"] = error
             entry["checklist"] = items
@@ -207,9 +225,17 @@ def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
     return stored
 
 
-def _checklist_error(role: str, items: list[str]) -> str | None:
-    if role == "coder":
-        return "not_allowed"
+def _builtin_off_error(role: str, keys: list[str]) -> str | None:
+    """§6.1: each key a built-in item for `role`, matched exactly, none twice; an unknown key
+    is named before a repeated one."""
+    if any(key not in rules.builtin_keys(role) for key in keys):
+        return "unknown_item"
+    if len(set(keys)) != len(keys):
+        return "duplicate"
+    return None
+
+
+def _checklist_error(items: list[str]) -> str | None:
     if len(items) > CHECKLIST_MAX:
         return "too_many"
     for item in items:
@@ -224,14 +250,10 @@ def _checklist_error(role: str, items: list[str]) -> str | None:
     return None
 
 
-def _effective_role_rules(stored: dict[str, Any] | None) -> dict[str, Any]:
-    """The rules `settings.role_rules` adds, without the values that add none (`false`, `[]`,
-    a role with nothing on): equal when the generated rules text is (§6.9)."""
-    effective = {
-        role: {field: value for field, value in entry.items() if value}
-        for role, entry in (stored or {}).items()
-    }
-    return {role: entry for role, entry in effective.items() if entry}
+def _role_lines(stored: dict[str, Any] | None) -> list[list[str]]:
+    """Each role's lines as `settings.role_rules` makes them read (§6.1, §6.9): equal before
+    and after a PATCH exactly when no role's lines changed, whatever was stored."""
+    return [rules.role_rule_lines(stored, role) for role in rules.RULE_ROLES]
 
 
 def _announced_role_rules(stored: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -719,9 +741,10 @@ def _apply_policy(
     # The project's row, read once for the checks that need it: the ceilings, the roles of
     # outsiders' agents and the stored `own_agents` list. Nothing below writes it.
     needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
+    by_row = {"own_agents", "review_merge_role"}
     project = (
         conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
-        if any(value is not None for value in needs_row) or "own_agents" in change.model_fields_set
+        if any(value is not None for value in needs_row) or by_row & change.model_fields_set
         else None
     )
     ceiling_hit: list[int] = []
@@ -774,6 +797,7 @@ def _apply_policy(
             errors["head_approvals"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["head_approvals"] = approvals
+    _apply_review(conn, project, current, change, proposed, errors)
     if "outside_claims_max" in change.model_fields_set:
         cap = change.outside_claims_max
         # `null` (no cap) or an integer from 1 to the column's width (§6.1).
@@ -838,6 +862,59 @@ def _apply_policy(
             raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
+
+
+REVIEW_COUNTS = ("review_approvals", "review_distinct_vendors", "review_own_min")
+# Never above `review_approvals` once the whole PATCH is applied (§6.1 `above_approvals`).
+REVIEW_BELOW_APPROVALS = ("review_distinct_vendors", "review_own_min")
+
+
+def _apply_review(
+    conn: Connection,
+    project: Any,
+    current: dict[str, Any],
+    change: PolicyIn,
+    proposed: dict[str, Any],
+    errors: dict[str, str],
+) -> None:
+    """The review requirement's fields of a `PATCH` (§6.1, §6.36), named plain as
+    `own_approvals` is. Who may write each is `_authorise_patch`'s; nothing here is refused
+    for a value the project cannot meet, only for one outside the field's form."""
+    named = change.model_fields_set
+    if policy.REVIEW_NAMES in named:
+        errors[policy.REVIEW_NAMES] = "read_only"
+    for name in REVIEW_COUNTS:
+        if name in named:
+            value = getattr(change, name)
+            if _int_in(value, 0, policy.REVIEW_COUNT_MAX):
+                proposed[name] = value
+            else:
+                errors[name] = "out_of_range"
+    if "review_outside_max" in named:
+        cap = change.review_outside_max
+        # `null` (no cap) or an integer from 0, which counts none, to 100.
+        if cap is None or _int_in(cap, 0, policy.REVIEW_COUNT_MAX):
+            proposed["review_outside_max"] = cap
+        else:
+            errors["review_outside_max"] = "out_of_range"
+    if named & set(REVIEW_COUNTS) and "review_approvals" not in errors:
+        for name in REVIEW_BELOW_APPROVALS:
+            if name not in errors and proposed[name] > proposed["review_approvals"]:
+                errors[name] = "above_approvals"
+    for name in policy.REVIEW_LISTS:
+        if name in named:
+            checked = review_lists.checked(conn, getattr(change, name), current[name])
+            if isinstance(checked, str):
+                errors[name] = checked
+            else:
+                proposed[name] = checked
+    if "review_merge_role" in named:
+        role = change.review_merge_role
+        # `null`, or a role the project offers, built in or its own (§2.3).
+        if role is None or (isinstance(role, str) and project_roles.base_of(project, role)):
+            proposed["review_merge_role"] = role
+        else:
+            errors["review_merge_role"] = "unknown_role"
 
 
 def _int_in(value: Any, low: int, high: int) -> bool:
@@ -983,11 +1060,13 @@ def _serve_restricted(
     """`settings.restricted_access` per reader (§6.1 "Reading the setting"): `null` without
     the key, `{mode, members, included, cards_with_text}` to a human with `project:admin` and
     to a member in the set, `{mode, included}` to every other."""
-    view["settings"]["restricted_access"] = restricted.served(
-        conn, project, _reader(conn, project, request) if isinstance(mine, _Unread) else mine
+    reader = _reader(conn, project, request) if isinstance(mine, _Unread) else mine
+    view["settings"]["restricted_access"] = restricted.served(conn, project, reader)
+    # Every member read passes here: `own_agents` names the picked people by handle, and the
+    # review lists are read whole only by a human with `project:admin` (§6.1, §6.36).
+    view["policy"] = review_lists.served(
+        conn, policy.shown(conn, view["policy"]), review_lists.reads_lists(reader)
     )
-    # Every member read passes here: `own_agents` names the picked people by handle (§6.1).
-    view["policy"] = policy.shown(conn, view["policy"])
     return view
 
 
@@ -1176,6 +1255,8 @@ def create_project(body: ProjectCreate, request: Request, caller: HumanCaller) -
         page = (body.public_page or "on") if owns_namespace else "off"
         if page == "on" and body.repository is not None and not seen_public:
             page = "off"
+        if unconfirmed.is_unconfirmed(conn, caller.human_id):
+            page = "off"  # nothing public until the address is confirmed (§2.11.4)
         now = clock.now()
         project_id = new_id("project")
         filled = policy.filled("hierarchical", caller.principal_id)
@@ -1368,6 +1449,7 @@ def patch_project(
         mine = orgs.lock_for(conn, mine, orgs_first="slug" in given, relock=lock_project)
         _refuse_for_agents(mine, body, given)
         _authorise_patch(mine, body, given)
+        _unconfirmed_fields(conn, caller, body)
         if given & PUBLIC_FIELDS:
             _namespace_owner_only(conn, mine)
         project = mine.project
@@ -1394,6 +1476,8 @@ def patch_project(
                 raise invalid({"public_page": "required"})
             if body.public_page != project.public_page:
                 if body.public_page == "on":  # a hidden or removed project stays so (§16.8)
+                    if unconfirmed.is_unconfirmed(conn, caller.human_id):
+                        raise unconfirmed.refusal()  # no public page until confirmed (§2.11.4)
                     moderation.refuse_held(conn, "project", project.id)
                     if project.owner_org_id is not None:  # and so does a suspended org's
                         moderation.refuse_held(conn, "org", project.owner_org_id, "suspend")
@@ -1478,9 +1562,9 @@ def patch_project(
                 elif key == "role_rules":
                     if merged.get(key) != dumped[key]:
                         settings_changed["settings.role_rules"] = _announced_role_rules(dumped[key])
-                    # Only a change of what the rules say moves `rules_version`: `false` and
-                    # `[]` read as every rule off, like an absent key (§6.1).
-                    if _effective_role_rules(merged.get(key)) != _effective_role_rules(dumped[key]):
+                    # Only a change of a role's lines moves `rules_version`: `false`, `[]` or a
+                    # reordered `builtin_off` read as before (§6.1).
+                    if _role_lines(merged.get(key)) != _role_lines(dumped[key]):
                         rules_inputs_changed = role_rules_moved = True
                 elif key != "onboarding" and merged.get(key) != dumped[key]:
                     settings_changed[f"settings.{key}"] = (
@@ -1890,6 +1974,15 @@ HUMANS_ONLY_POLICY = {
     "own_approvals",  # set by a human with project:admin (§6.1)
     "own_agents",  # set by a human with trust owner (§6.1, checked in `_authorise_patch`)
     "head_approvals",  # set by a human with project:admin (§6.1)
+    # The review requirement (§6.1, §6.36): a human with project:admin; the two lists a human
+    # with trust owner (checked in `_authorise_patch`).
+    "review_approvals",
+    "review_distinct_vendors",
+    "review_outside_max",
+    "review_outside_allow",
+    "review_outside_deny",
+    "review_own_min",
+    "review_merge_role",
     # An outsider's claim (§6.1): a human with project:admin; `outside_claims` `agent` and
     # `direct` a human with trust owner (checked in `_authorise_patch`).
     "looking_for_coders",
@@ -1931,6 +2024,19 @@ def _refuse_against_a_hold(
         or any(h.action in ("remove", "suspend") for h in holds)
     ):
         raise moderation.held()
+
+
+# The settings of a project's PATCH that wait for an unconfirmed account (§2.11.4): those on
+# §2.8.4's list. The other fields of the same PATCH stay open to it in its own projects.
+UNCONFIRMED_WAITS = frozenset({"restricted_access"})
+
+
+def _unconfirmed_fields(conn: Connection, caller: Any, body: Any) -> None:
+    """An unconfirmed account's project edits are checked per field (§2.11.4), before any
+    write: the gate before the route admits the call by its path alone."""
+    named = body.settings.model_fields_set if body.settings is not None else set()
+    if named & UNCONFIRMED_WAITS and unconfirmed.is_unconfirmed(conn, caller.human_id):
+        raise unconfirmed.refusal()
 
 
 def _refuse_for_agents(mine: Membership, body: Any, given: set[str]) -> None:
@@ -1991,6 +2097,15 @@ def _authorise_patch(mine: Membership, body: ProjectPatch, given: set[str]) -> N
     named = body.policy.model_fields_set if "policy" in given and body.policy else set()
     if "own_agents" in named and (mine.trust != "owner" or mine.kind != "human"):
         raise ApiError(403, "forbidden", "own_agents is set by an owner", {"reason": "owner_only"})
+    # And whose outside approvals count or never count, whatever the value sent (§6.1, §6.36).
+    lists = named & set(policy.REVIEW_LISTS)
+    if lists and (mine.trust != "owner" or mine.kind != "human"):
+        raise ApiError(
+            403,
+            "forbidden",
+            f"{sorted(lists)[0]} is set by an owner",
+            {"reason": "owner_only"},
+        )
     # So is letting an agent, or nobody, confirm an outsider's claim (§6.1 `outside_claims`):
     # a body that names `agent` or `direct`, the stored value too. `human` back is any
     # `project:admin` human's (the lead's ruling of 2026-11-25, Q9).

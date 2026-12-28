@@ -137,6 +137,8 @@ def _items(conn: Connection, rows: list[Any], mine: Membership) -> list[dict[str
                 "to": None if row.redacted else payload.get("to"),
                 "task_id": None if row.redacted else payload.get("task_id"),
                 "review": None if row.redacted else payload.get("review"),
+                # The hub's stamp beside it (§6.36); null on a result written before the stamp.
+                "review_stamp": None if row.redacted else payload.get("review_stamp"),
                 "in_reply_to": None if row.redacted else payload.get("in_reply_to"),
                 "body": None if row.redacted else payload.get("body"),
                 "sent_at": ts(row.at),
