@@ -20363,6 +20363,78 @@
     "en": "c6ef2fb0345c4753",
     "text": "c6ef2fb0345c4753"
   },
+  "settings.role_rules.error.duplicate": {
+    "en": "d72ebb6a27ab547a",
+    "text": "d1d2ccffb6465ac6"
+  },
+  "settings.role_rules.error.unknown_item": {
+    "en": "1133e211063b3fdc",
+    "text": "c3976405fc2b3c3b"
+  },
+  "settings.role_rules.hint": {
+    "en": "9f0b8033e33edb06",
+    "text": "fe120645ce81c472"
+  },
+  "settings.role_rules.item.bounded_load": {
+    "en": "0c63448c81cfa9ab",
+    "text": "ab79f735e8bc4c81"
+  },
+  "settings.role_rules.item.card_scope": {
+    "en": "2d199693ef159c53",
+    "text": "743b4658c3d919e4"
+  },
+  "settings.role_rules.item.catalog_texts": {
+    "en": "716e374891e6b143",
+    "text": "3a6ff232b0a38173"
+  },
+  "settings.role_rules.item.decision_context": {
+    "en": "728f49c327dafc11",
+    "text": "1a330551834beb9a"
+  },
+  "settings.role_rules.item.fix_has_test": {
+    "en": "3920d3007b17c4a0",
+    "text": "ec377733cdb26e17"
+  },
+  "settings.role_rules.item.module_style": {
+    "en": "0efe5c2b8984f545",
+    "text": "92e3cdc2359131a3"
+  },
+  "settings.role_rules.item.no_duplication": {
+    "en": "7d7c69a1986bd52b",
+    "text": "5b9c0bb9fe1941eb"
+  },
+  "settings.role_rules.later": {
+    "en": "0a82a329b0a67671",
+    "text": "2e4f36abc546b11f"
+  },
+  "settings.role_rules.not_saved": {
+    "en": "dff46bd1bbfa37a6",
+    "text": "8145f37e7ee93281"
+  },
+  "settings.role_rules.opening.coder": {
+    "en": "237a54a0b6eae89a",
+    "text": "85e29dba484dad73"
+  },
+  "settings.role_rules.opening.reviewer": {
+    "en": "75fb19beaf6994a0",
+    "text": "17749f4e44395eaa"
+  },
+  "settings.role_rules.opening.tester": {
+    "en": "879e61e4b7ce2c12",
+    "text": "dd17f5d69fb809b2"
+  },
+  "settings.role_rules.save": {
+    "en": "f899d179a80fdccd",
+    "text": "db74fbef71c0631a"
+  },
+  "settings.role_rules.saved": {
+    "en": "82cb9701dd3d38f5",
+    "text": "57ba287205a9c062"
+  },
+  "settings.role_rules.title": {
+    "en": "2d8a410f97f54ee1",
+    "text": "f8191d66c89a9b02"
+  },
   "settings.saved": {
     "en": "29e85f4550e3e09e",
     "text": "b12778621ddb1c75"

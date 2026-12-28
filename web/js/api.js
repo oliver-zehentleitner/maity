@@ -5518,6 +5518,25 @@ window.Maity = window.Maity || {};
       // §6.25: a rename is an owner's (project_names.rename, :149-152), after the authorisation; an agent was
       // refused humans_only above, a human without project:admin the scope.
       if ("slug" in body && body.slug != null && !whoOwner) fail(403, "forbidden", "a project is renamed by an owner", path);
+      // §6.1 role rules, sent whole: routes/projects._checked_role_rules, before anything is written. Each refusal by
+      // field, an unknown item named before a repeated one; a field given as null is left out, as model_dump does.
+      const roleRules = "role_rules" in sets && sets.role_rules !== null ? {} : null;
+      if (roleRules) {
+        const fields = {};
+        Object.entries(sets.role_rules || {}).forEach(([role, entry]) => {
+          const field = "settings.role_rules." + role;
+          if (!["coder", "reviewer", "tester"].includes(role)) { fields[field] = "unknown_role"; return; }
+          const kept = Object.fromEntries(Object.entries(entry || {}).filter(([, v]) => v !== null));
+          if (Array.isArray(kept.builtin_off)) {
+            const keys = M.projectSettings.builtinKeys(role);
+            if (kept.builtin_off.some((key) => !keys.includes(key))) fields[field + ".builtin_off"] = "unknown_item";
+            else if (new Set(kept.builtin_off).size !== kept.builtin_off.length) fields[field + ".builtin_off"] = "duplicate";
+          }
+          if (Array.isArray(kept.checklist)) kept.checklist = kept.checklist.map((item) => String(item).trim());
+          roleRules[role] = JSON.parse(JSON.stringify(kept));
+        });
+        if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      }
       // §6.25: a rename; the old full name an alias.
       if ("slug" in body && body.slug !== p.slug) {
         const owner = p.full_name.split("/")[0];
@@ -5550,6 +5569,17 @@ window.Maity = window.Maity || {};
       if (body.settings && "repository_forge" in body.settings) {
         const v = body.settings.repository_forge;
         p.settings = Object.assign({}, p.settings, { repository_forge: v ? { host: v.host, kind: v.kind } : null });
+      }
+      // §6.1 role rules, checked above: replaced whole; null removes the key, every built-in item on again. Only a change
+      // of a role's lines moves rules_version, once per PATCH (projects._role_lines); the fixture writes no rules_changed.
+      const lines = (rr) => JSON.stringify(["coder", "reviewer", "tester"].map((role) => { const e = (rr || {})[role] || {};
+        return [!!e.subagent_per_card, M.projectSettings.builtinKeys(role).filter((k) => !(e.builtin_off || []).includes(k)), e.checklist || []]; }));
+      let rulesMoved = false;
+      if ("role_rules" in sets) {
+        const next = Object.assign({}, p.settings);
+        rulesMoved = lines(next.role_rules) !== lines(roleRules);
+        if (roleRules) next.role_rules = roleRules; else delete next.role_rules;
+        p.settings = next;
       }
 
       // §6.1, §17.3: the ticker setting, sent whole, by a human with project:admin.
@@ -5657,10 +5687,11 @@ window.Maity = window.Maity || {};
         if (!["keep-the-why", "none"].includes(provider)) fail(400, "invalid", "the request does not validate", path, { fields: { "memory.provider": "unknown_provider" } });
         if (provider !== (p.memory || {}).provider) {
           p.memory = { provider };
-          p.rules_version = (p.rules_version || 1) + 1;
+          rulesMoved = true;
           p.policy = Object.assign({}, p.policy, { keep_the_why: provider === "none" ? "optional" : ktwSet.get(p) || "required" });
         }
       }
+      if (rulesMoved) p.rules_version = (p.rules_version || 1) + 1;
       if ("policy" in body && "done_authority" in body.policy && !["holder", "reviewer", "tester", "reviewer_and_tester", "admin"].includes(body.policy.done_authority)) {
         fail(400, "invalid", "unknown done_authority", path, { fields: { "policy.done_authority": "unknown" } });
       }
