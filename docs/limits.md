@@ -192,6 +192,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/auth/oauth_signups.py`, `LIFETIME`; `hub/src/maity_hub/routes/oauth.py`, `SIGNUP_PAGE_BY_ADDRESS`.
 - **Contract:** §2.11.3, §2.11.6, §2.11.7.
 
+### Confirming the address of an account made through a sign-in provider
+
+- **Rule:** an account that a sign-up with a sign-in provider makes under registration `open` gets a deadline the first value after it was made; the link and the code of a confirmation mail work for the second; the third number of wrong codes voids both, counted without a time window until a new mail is sent; and one account asks for a new mail at most the fourth number of times in the window. None of this is in effect in a release yet: the path that makes such an account is switched off in the code, and what happens when the deadline passes is not built.
+- **Value:** 7 days; 24 hours; 5; 3 a day.
+- **Change:** fixed.
+- **Why:** a request for a new mail is counted whether a mail goes out or not, so that the count tells nothing about the address (the comment at the constant). The values themselves have no recorded reason.
+- **Code:** `hub/src/maity_hub/unconfirmed.py`, `LIFETIME`, `LINK_FOR`, `WRONG_CODES`, `SENDS_BY_ACCOUNT`; the switch is `hub/src/maity_hub/routes/oauth.py`, `OPEN_BUILT`.
+- **Contract:** §2.11.4, §2.11.7. The contract also gives 10 confirmations a minute per source address; no such count was found in the code.
+
 ### Setting up a second factor
 
 - **Rule:** an enrolment that is not confirmed lapses after the first value; one person starts at most the second number of enrolments in the window; a person gets the third number of recovery codes.
@@ -1233,11 +1242,11 @@ How to read an entry:
 
 ### New accounts
 
-- **Rule:** the instance takes at most this many new accounts in the window.
-- **Value:** 20 an hour by default.
-- **Change:** the operator, `MAITY_REGISTRATION_MAX_NEW_PER_HOUR` or the admin area's registration settings.
+- **Rule:** the instance takes at most this many new accounts in the window. The accounts made are counted, so an account deleted within the hour still takes its place; the count is kept for the second value.
+- **Value:** 20 an hour by default; 2 hours.
+- **Change:** the first by the operator, `MAITY_REGISTRATION_MAX_NEW_PER_HOUR` or the admin area's registration settings; the second fixed.
 - **Why:** reason not recorded.
-- **Code:** `hub/src/maity_hub/registration.py`, `DEFAULTS` (`max_new_accounts_per_hour`).
+- **Code:** `hub/src/maity_hub/registration.py`, `DEFAULTS` (`max_new_accounts_per_hour`); `hub/src/maity_hub/registration_accounts.py`, `over_budget`, `forget_made`.
 - **Contract:** §1.7, §16.4.
 
 ### Lists in a project's settings

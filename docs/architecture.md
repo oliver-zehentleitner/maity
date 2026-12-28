@@ -426,8 +426,12 @@ default and not usable yet. The hub signs in an identity that is linked
 to an account, and the login page offers a provider the operator
 switched on. But an identity is linked only by signing up with it, which
 the hub does for an instance whose registration is `allowlist` or
-`closed` while the dashboard has no page for that sign-up, and linking a
-provider to an existing account is not built.
+`closed` while the dashboard has no page for that sign-up. Under `open`
+the hub holds the code that makes the account at once, held to a short
+list of writes until its address is confirmed (§2.11.4), but that path
+is switched off in the code and no setting turns it on, so the return
+from the provider still ends with a page saying that no account uses
+the identity. Linking a provider to an existing account is not built.
 
 A human who enrolled a **second factor** (TOTP with ten recovery codes)
 gives it after every first factor, and again before a few sensitive

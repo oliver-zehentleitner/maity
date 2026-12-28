@@ -33,8 +33,11 @@
 - docs: the hub's settings table and the architecture page say how far
   sign-in with GitHub or GitLab goes and that it is not usable yet: a
   linked identity signs in, and signing up with a provider is built in the
-  hub for `allowlist` and `closed` while the dashboard has no page for it;
-  the limits page has the life of a sign-up draft and the rate of its read.
+  hub for `allowlist` and `closed` while the dashboard has no page for it,
+  and the path for `open` is in the code and switched off;
+  the limits page has the life of a sign-up draft and the rate of its read,
+  the times and counts of confirming such an account's address, and that
+  the hour's count of new accounts keeps a deleted account's place.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.
