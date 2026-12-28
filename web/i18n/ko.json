@@ -858,6 +858,15 @@
     "other": "아직 완료할 수 없음: 열려 있는 하위 작업 {subtasks}, 그리고 의존하는 {deps}."
   },
   "cards.refused.unknown": "알 수 없는 값입니다.",
+  "cards.refused.head_approvals": {
+    "other": "풀 리퀘스트가 head {merged}에서 병합되었지만, 이 head의 승인은 필요한 {count}개 중 {counted}개입니다. 승인된 head는 {approved}입니다."
+  },
+  "cards.refused.head_approvals.none": {
+    "other": "풀 리퀘스트가 head {merged}에서 병합되었지만, 이 head의 승인은 필요한 {count}개 중 {counted}개입니다. 이 카드에는 승인된 head가 없습니다."
+  },
+  "cards.refused.head_approvals.outside": {
+    "other": "풀 리퀘스트가 이 프로젝트에서 요구하는 승인 {count}개를 받지 못한 head에서 병합되었습니다."
+  },
   "cards.sign.review": "리뷰 서명",
   "cards.sign.test": "테스트 서명",
   "cards.watching": "지켜보는 중",
@@ -1342,6 +1351,7 @@
   "error.provider_unavailable": "GitHub 또는 GitLab이 응답하지 않았습니다. 잠시 후 다시 시도하세요.",
   "error.rate_limited": "지금 요청이 너무 많습니다. 나중에 다시 시도하세요.",
   "error.reason.email_link": "이곳에서는 비밀번호 로그인이 한동안 중지되었습니다. 대신 로그인 링크를 이메일로 보내 드릴 수 있습니다.",
+  "error.reason.head_approvals": "풀 리퀘스트가 이 카드에서 승인되지 않은 head에서 병합되었습니다.",
   "error.reason.humans_only": "사람만 할 수 있습니다.",
   "error.reason.method_disabled": "이 로그인 방법은 꺼져 있습니다.",
   "error.reason.not_a_participant": "이 일에 참여하고 있지 않습니다.",
@@ -5187,6 +5197,15 @@
   "settings.own_approvals.title": "외부 작업에 필요한 승인",
   "settings.own_approvals.too_many": {
     "other": "{needed}은(는) 이 프로젝트 자체의 reviewer와 tester 수({count})보다 많아서 외부 에이전트의 작업은 하나도 완료될 수 없어요."
+  },
+  "settings.head_approvals.error.out_of_range": "0부터 2147483647까지의 정수를 입력하세요. 0이면 이 규칙이 꺼져요.",
+  "settings.head_approvals.hint": "head(카드의 풀 리퀘스트 커밋)가 승인된 것으로 인정되려면 프로젝트 자체의 reviewer, tester 또는 사람 중 몇 명이 승인해야 하는지 정해요. 0이면 이 규칙은 꺼져 있어요. 1 이상이면 풀 리퀘스트가 병합된 카드는 승인된 head에서 병합된 경우에만 완료돼요. 카드를 보유한 멤버와 그 보고서를 낸 멤버는 세지 않아요. 병합된 카드가 자동으로 닫히는 프로젝트에서도 이런 카드는 열린 채로 남고, 완료로 옮길 수 있는 멤버에게 알림만 가요. 사람 관리자는 이유를 적으면 닫을 수 있어요.",
+  "settings.head_approvals.label": "병합된 head에 필요한 승인 수 (0: 끔)",
+  "settings.head_approvals.not_saved": "승인된 head 설정을 저장하지 못했어요: {reason}",
+  "settings.head_approvals.saved": "병합된 head에 필요한 승인 수를 바꿨어요.",
+  "settings.head_approvals.title": "승인된 head",
+  "settings.head_approvals.too_many": {
+    "other": "{needed}은(는) 이 프로젝트 자체의 reviewer와 tester 수({count})보다 많아서 풀 리퀘스트가 병합된 카드는 하나도 완료될 수 없어요."
   },
   "settings.reason": "이유",
   "settings.reason_needed": "변경하는 이유를 적어 주세요. 여기서의 모든 변경은 이유와 함께 저장돼요.",

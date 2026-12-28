@@ -7014,6 +7014,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(document.activeElement && document.activeElement === bMenu("tsk-0005", "card-move") && bCard("tsk-0005").querySelector(".card-move .menu").hidden,
     "board: after a refused move the focus is back on the card's status menu button, the menu closed");
   bProto.focus = bFocus; document.activeElement = undefined;
+  // The approved head (§6.4 `policy.head_approvals`; tsk-mnkb8rrg6a6a): a refused move to Done is said from the refusal's
+  // details, the two heads short (7 characters) and the approvals counted of those needed; without an approved head the
+  // sentence says there is none; the reduced form a caller from outside gets (`needed` alone, the other keys left out)
+  // has its own; without a whole `needed` the hub's words stand. Done stays offered: the page does not predict the refusal.
+  {
+    const haHead = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", haOk = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+    const haHub = "the pull request was merged on a head that is not an approved head of this card";
+    const haSaid = async (details) => {
+      win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError(haHub, 403, p, "forbidden", details));
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      return text(main);
+    };
+    const haFull = await haSaid({ reason: "head_approvals", merged_head: haHead, approved_head: haOk, needed: 2, counted: 1 });
+    expect(haFull.includes("Moving failed: The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. The approved head is 9f8e7d6.")
+      && !haFull.includes(haHead) && !haFull.includes(haOk),
+      "approved head: a refused move to Done names the merged head and the approved one, short, and the approvals counted of those needed");
+    const haNone = await haSaid({ reason: "head_approvals", merged_head: haHead, approved_head: null, needed: 1, counted: 0 });
+    expect(haNone.includes("Moving failed: The pull request was merged on head 1a2b3c4, which has 0 of the 1 approval it needs. No head of this card is approved."),
+      "approved head: without an approved head (null) the refusal says the card has none, the plural by what it needs");
+    const haOutside = await haSaid({ reason: "head_approvals", needed: 2 });
+    expect(haOutside.includes("Moving failed: The pull request was merged on a head that does not have the 2 approvals this project asks for.")
+      && !haOutside.includes("undefined") && !haOutside.includes("null"),
+      "approved head: the reduced refusal a caller from outside gets says what the project asks for, and no head or count");
+    const haBare = await haSaid({ reason: "head_approvals" });
+    expect(haBare.includes("Moving failed: " + haHub), "approved head: a refusal without a whole `needed` keeps the hub's own words");
+    // The fixture hub refuses as the hub does (§6.4): above 0, a card whose pull request is observed merged on a head
+    // short of its approvals; a human's own move counts as one approval of the merged head, so 2 needed leaves 1 of 2.
+    // Nothing changes, and the board still offered Done (bPick fails where it is not).
+    const haFx = win.Maity.api.fixturesLive();
+    const haCard = haFx["maity/tasks.json"].items.find((t) => t.id === "tsk-0005");
+    const haMe = haFx["me.json"], haMine = haMe.projects.find((p) => p.slug === "maity");
+    // The card's claim is kept whole and put back as it was: by now it is null, since the isolation case above
+    // isolated its holder (Agent B), which gives the holder's claims back; the report (by agt-b) stays.
+    const haWas = { observed: JSON.stringify(haCard.report.observed), policy: haFx["maity/project.json"].policy, kind: haMe.member.kind, trust: haMine.trust, claim: haCard.claim };
+    const haAsk = () => bPatch("/projects/maintainer/maity/tasks/tsk-0005", { status: "done" }).then(() => "moved", (e) => e.code + ":" + JSON.stringify(e.details));
+    let haMember = null, haAgent = null;
+    try {
+      Object.assign(haCard.report.observed, { pr_state: "merged", pr_head_sha: haHead });
+      haFx["maity/project.json"].policy = Object.assign({}, haWas.policy, { head_approvals: 2 });
+      win.Maity.api.patch = bPatch;
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      haMember = [text(main).includes("Moving failed: The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. No head of this card is approved."),
+        haCard.status, await haAsk()];
+      // To an agent with trust outside that holds the card and is its done authority, while the repository is not
+      // known to be public: the reason and `needed` alone.
+      haFx["maity/project.json"].policy = Object.assign({}, haWas.policy, { head_approvals: 2, done_authority: "holder" });
+      // A claim of the caller's own, in the shape the fixture hub gives a claim (js/api.js, the claim route).
+      haMe.member.kind = "agent"; haMine.trust = "outside";
+      haCard.claim = Object.assign({ instance: null, session_id: null, since: "2026-10-21T10:15:00Z", lease_until: "2026-10-21T15:20:00Z", expired: false },
+        haWas.claim, { holder: haMe.member.id });
+      haAgent = await haAsk();
+    } finally {
+      haCard.report.observed = JSON.parse(haWas.observed);
+      haFx["maity/project.json"].policy = haWas.policy;
+      haMe.member.kind = haWas.kind; haMine.trust = haWas.trust; haCard.claim = haWas.claim;
+    }
+    expect(haMember && haMember[0] && haMember[1] === "review"
+      && haMember[2] === "forbidden:" + JSON.stringify({ reason: "head_approvals", merged_head: haHead, approved_head: null, needed: 2, counted: 1 }),
+      "approved head: the fixture hub refuses a merged card short of its approvals with the five details, the mover's own move counted, and the board says it " + JSON.stringify(haMember));
+    expect(haAgent === "forbidden:" + JSON.stringify({ reason: "head_approvals", needed: 2 }),
+      "approved head: the fixture hub gives an outside agent the reason and `needed` alone " + haAgent);
+  }
   win.Maity.api.patch = (p, b) => { bWrites.push(["PATCH", p, b]); return bPatch(p, b); };
   // Assign, and the live lease refused.
   await bPick("tsk-0006", "card-assign", "@agent-d");
@@ -8680,6 +8742,100 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = oaGet; win.Maity.onWrite("/projects/maintainer/maity");
   expect(JSON.stringify(oaAnswers) === JSON.stringify(['invalid:{"fields":{"own_approvals":"out_of_range"}}', 'invalid:{"fields":{"own_agents":"not_a_member"}}', 'invalid:{"fields":{"own_agents":"unknown"}}']),
     "fixture hub: own_approvals 0, a pick who is no member and an unknown own_agents are refused as the hub refuses them " + JSON.stringify(oaAnswers));
+  // The approved head (§6.1 head_approvals, §2.3 "Approved head"; tsk-mnkb8rrg6a6a): a section of Way of working after
+  // the own approvals, for a human admin; 0 is off; a number above the members who can approve is warned of and still
+  // saved (the hub takes it); out_of_range is said at the field, typed or from the hub; nothing is sent while the number
+  // is unchanged or the reason is missing; an admin agent and a human without project:admin see no section.
+  {
+    const HA_BASE = "/projects/maintainer/maity";
+    const haPatch = win.Maity.api.patch, haGet = win.Maity.api.get;
+    const haSent = [];
+    const haForm = () => main.querySelector("form.head-approvals-form");
+    const haWarn = () => byId("head-approvals-warning");
+    const haNumber = () => byId("head-approvals-number");
+    const haOpen = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick(); };
+    const haSave = async () => { haForm().dispatch("submit"); for (let k = 0; k < 12; k++) await tick(); };
+    // Whatever happens between, the fixture project's number, the page's calls and what it keeps are as before.
+    const haBack = () => {
+      win.Maity.api.patch = haPatch; win.Maity.api.get = haGet;
+      const haLive = win.Maity.api.fixturesLive()["maity/project.json"];
+      haLive.policy = Object.assign({}, haLive.policy, { head_approvals: 0 });
+      win.Maity.onWrite(HA_BASE);
+    };
+    try {
+    win.Maity.api.patch = (p, b) => { if (p === HA_BASE && b && b.policy && "head_approvals" in b.policy) haSent.push(JSON.parse(JSON.stringify(b))); return haPatch(p, b); };
+    await haOpen();
+    const haTitles = main.querySelectorAll("h2.panel-title").map((t) => text(t));
+    expect(haForm() && haTitles.indexOf("Approved head") === haTitles.indexOf("Approvals for outsiders' work") + 1 && haTitles.indexOf("Approved head") > 0
+      && haNumber().value === "0" && haWarn().hidden && !text(byId("head-approvals-error"))
+      && text(haForm()).includes("At 0 the rule is off.") && text(haForm()).includes("moves to done only if it was merged on an approved head")
+      && text(haForm()).includes("is only notified")
+      && text(haForm()).includes("A human admin can still close it, with a reason."),
+      "approved head: Way of working shows the section after the own approvals, off at 0, with what a number above 0 does " + JSON.stringify(haTitles));
+    // The fixture's own reviewers and testers are three (the own approvals above): 4 is warned of, 3 is not.
+    haNumber().value = "4"; haNumber().dispatch("input");
+    expect(!haWarn().hidden && text(haWarn()) === "4 is more than the 3 own reviewers and testers this project has: no card with a merged pull request could move to done.",
+      "approved head: more than the members who can approve is said in plain words " + text(haWarn()));
+    haNumber().value = "3"; haNumber().dispatch("input");
+    expect(haWarn().hidden, "approved head: as many as there are is no warning");
+    // Unchanged: nothing is sent. Changed without a reason: nothing is sent, and the form says a reason is needed.
+    haNumber().value = "0"; haNumber().dispatch("input");
+    await haSave();
+    haNumber().value = "4"; haNumber().dispatch("input");
+    await haSave();
+    expect(haSent.length === 0 && text(byId("head-approvals-error")) === "Say why it changes: every change here is saved with a reason."
+      && byId("head-approvals-reason").attrs["aria-invalid"] === "true",
+      "approved head: an unchanged number sends nothing, and a change without a reason is asked for one " + JSON.stringify(haSent));
+    // Out of range, typed: said at the field, nothing sent.
+    byId("head-approvals-reason").value = "two reviews";
+    const haTyped = [];
+    for (const wrong of ["-1", "1.5", "", "2147483648"]) {
+      haNumber().value = wrong;
+      await haSave();
+      haTyped.push([text(byId("head-approvals-error")), haNumber().attrs["aria-invalid"]]);
+    }
+    expect(haSent.length === 0 && haTyped.every(([said, invalid]) => said === "Enter a whole number from 0 to 2147483647; 0 turns the rule off." && invalid === "true"),
+      "approved head: a negative number, a fraction, nothing and one past the range are refused at the field before they are sent " + JSON.stringify(haTyped));
+    // Above the count and saved through the fixture hub: warned of, never refused; stored, said, and read back.
+    haNumber().value = "4"; haNumber().dispatch("input");
+    await haSave();
+    const haStored = (await haGet(HA_BASE)).policy.head_approvals;
+    const haSavedSaid = text(main).includes("The approvals a merged head needs were changed.");
+    await haOpen();
+    expect(haSent.length === 1 && JSON.stringify(haSent[0]) === JSON.stringify({ policy: { head_approvals: 4 }, reason: "two reviews" }) && haStored === 4
+      && haSavedSaid && haNumber().value === "4" && !haWarn().hidden,
+      "approved head: a number above the count is sent with its reason, stored and read back with its warning " + JSON.stringify([haSent, haStored]));
+    // The hub's own refusal of the number is said at the field; the status line says nothing was saved.
+    win.Maity.api.patch = (p, b) => (p === HA_BASE && b && b.policy && "head_approvals" in b.policy
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { head_approvals: "out_of_range" } }))
+      : haPatch(p, b));
+    haNumber().value = "5"; byId("head-approvals-reason").value = "five";
+    await haSave();
+    expect(text(byId("head-approvals-error")) === "Enter a whole number from 0 to 2147483647; 0 turns the rule off." && haNumber().attrs["aria-invalid"] === "true"
+      && text(main).includes("Approved head not saved: see the fields marked below"),
+      "approved head: the hub's out_of_range is said at the field, the status line says nothing was saved " + text(byId("head-approvals-error")));
+    win.Maity.api.patch = haPatch;
+    await haPatch(HA_BASE, { policy: { head_approvals: 0 }, reason: "back" });
+    // A human admin's alone (§6.1): an admin agent and a human without project:admin are offered no section.
+    // The page's read of /me is answered as that caller (a copy: the fixture's own stays as it is), and what
+    // the page keeps between switches is dropped, so the drawing reads it.
+    const haAs = (member, project) => {
+      win.Maity.api.get = (p, o) => (p === "/me" ? haGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, member),
+        projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, project) : y)) })) : haGet(p, o));
+      win.Maity.onWrite(HA_BASE);
+    };
+    haAs({ kind: "agent" }, { trust: "admin" });
+    await haOpen();
+    const haAgent = [win.location.hash, !!haForm(), !!byId("head-approvals-number")];
+    haAs({ kind: "human" }, { trust: "member", role: "coder" });
+    await haOpen();
+    const haMember = [win.location.hash, !!haForm(), !!byId("head-approvals-number")];
+    haBack();
+    await haOpen();
+    expect(!haAgent[1] && !haAgent[2] && !haMember[1] && !haMember[2] && !!haForm() && haNumber().value === "0",
+      "approved head: an admin agent and a human without project:admin see no section, the human admin sees it again " + JSON.stringify([haAgent, haMember]));
+    } finally { haBack(); }
+  }
   // §6.1 head_approvals: an integer from 0 (off) to 2147483647, never null; a refused value is not stored.
   const haAnswers = [];
   for (const wrong of [-1, null, true, 1.5, "2", 2147483648]) haAnswers.push(await oaHub({ head_approvals: wrong }));
@@ -12312,7 +12468,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const ownSaid = [said("forbidden", { reason: "own_approvals", needed: 1, counted: 0 }, "hub"), said("forbidden", { reason: "own_approvals", needed: 2, counted: 1 }, "hub")];
     expect(JSON.stringify(ownSaid) === JSON.stringify(["Braucht 1 Freigabe, hat 0.", "Braucht 2 Freigaben, hat 1."]),
       "errors: the own-approvals refusal says what the work needs and has, its plural by what it needs " + JSON.stringify(ownSaid));
+    // §6.4 `policy.head_approvals`: a known reason, said as its kind whatever details it carries (a caller from outside
+    // gets `needed` alone), not as missing rights with the reason in brackets.
+    win.MAITY_I18N.de["error.reason.head_approvals"] = "Auf einem Head gemergt, der nicht freigegeben ist.";
+    const headSaid = [said("forbidden", { reason: "head_approvals", needed: 2 }, "hub"),
+      said("forbidden", { reason: "head_approvals", merged_head: "a".repeat(40), approved_head: null, needed: 2, counted: 1 }, "hub")];
+    expect(headSaid.every((s) => s === "Auf einem Head gemergt, der nicht freigegeben ist."),
+      "errors: the approved-head refusal has words of its own in a translation " + JSON.stringify(headSaid));
     i18n.language = was;
+    expect(said("forbidden", { reason: "head_approvals", needed: 2 }, "the pull request was merged on a head that is not an approved head of this card")
+      === "the pull request was merged on a head that is not an approved head of this card", "errors: in English the approved-head refusal is the hub's own message");
     expect(said("forbidden", { reason: "own_approvals", needed: 2, counted: 1 }, "outsiders' work needs the project's own approvals before it is done")
       === "outsiders' work needs the project's own approvals before it is done", "errors: in English the own-approvals refusal is the hub's own message");
     delete win.MAITY_I18N.de;

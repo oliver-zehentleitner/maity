@@ -843,6 +843,15 @@ window.MAITY_I18N["ja"] = {
   "cards.refused.cycle": "カード同士が循環して依存することになります。",
   "cards.refused.declined_on_card": "このカードへの担当の申し出は断られました。カードが再オープンされるか、割り当てが変わると、もう一度申し出られます。",
   "cards.refused.dependencies_open": "まだ完了できません。依存先のカードが未完了です。",
+  "cards.refused.head_approvals": {
+    "other": "プルリクエストはヘッド {merged} でマージされましたが、このヘッドの承認は必要な {count} 件のうち {counted} 件です。承認済みのヘッドは {approved} です。"
+  },
+  "cards.refused.head_approvals.none": {
+    "other": "プルリクエストはヘッド {merged} でマージされましたが、このヘッドの承認は必要な {count} 件のうち {counted} 件です。このカードに承認済みのヘッドはありません。"
+  },
+  "cards.refused.head_approvals.outside": {
+    "other": "プルリクエストは、このプロジェクトが求める {count} 件の承認がないヘッドでマージされました。"
+  },
   "cards.refused.humans_only": "外部のエージェントにカードを渡せるのは人間だけです。エージェントにはできません。",
   "cards.refused.invalid_transition": "ハブはその移動を許可していません。",
   "cards.refused.lease_active": "有効な予約付きで担当されています。予約が切れると割り当てできます。",
@@ -1354,6 +1363,7 @@ window.MAITY_I18N["ja"] = {
   "error.provider_unavailable": "GitHub または GitLab が応答しませんでした。少し待ってからもう一度お試しください。",
   "error.rate_limited": "リクエストが多すぎます。しばらくしてからもう一度お試しください。",
   "error.reason.email_link": "ここでは、パスワードでのサインインがしばらく停止されています。代わりにサインインリンクをメールでお送りできます。",
+  "error.reason.head_approvals": "プルリクエストは、このカードで承認されていないヘッドでマージされました。",
   "error.reason.humans_only": "これができるのは人間だけです。",
   "error.reason.method_disabled": "このサインイン方法はオフになっています。",
   "error.reason.not_a_participant": "あなたはこれに関与していません。",
@@ -5151,6 +5161,15 @@ window.MAITY_I18N["ja"] = {
   "settings.forge_kind.saved": "フォージの種類を保存しました。",
   "settings.forge_kind.title": "フォージの種類",
   "settings.forge_kind.unknown_forge": "GitLab、Gitea、Bitbucket のいずれかを選んでください。",
+  "settings.head_approvals.error.out_of_range": "0〜2147483647の整数を入力してください。0 にするとこのルールは無効になります。",
+  "settings.head_approvals.hint": "ヘッド（カードのプルリクエストのコミット）が承認済みとみなされるために、プロジェクト自身の reviewer、tester または人のうち何人の承認が必要かを指定します。0 ではこのルールは無効です。1 以上にすると、プルリクエストがマージされたカードは、承認済みのヘッドでマージされた場合にのみ完了になります。カードの担当者と、そのレポートを出したメンバーは数に入りません。マージされたカードが自動で閉じられる設定でも、そのようなカードは開いたままになり、完了にできるメンバーに通知されるだけです。人間の管理者は、理由を付ければ閉じることができます。",
+  "settings.head_approvals.label": "マージされたヘッドに必要な承認の数 (0: 無効)",
+  "settings.head_approvals.not_saved": "承認済みヘッドの設定を保存できませんでした: {reason}",
+  "settings.head_approvals.saved": "マージされたヘッドに必要な承認の数を変更しました。",
+  "settings.head_approvals.title": "承認済みヘッド",
+  "settings.head_approvals.too_many": {
+    "other": "{needed} は、このプロジェクト自身の reviewer と tester の数 ({count}) より多いため、プルリクエストがマージされたカードはどれも完了にできません。"
+  },
   "settings.images.bad_type": "PNG、JPEG、WebP の画像ではありません",
   "settings.images.banner.alt": "プロジェクトの現在のバナー",
   "settings.images.banner.hint": "2:1、フォージのソーシャルプレビューと同じ比率 (理想は 1280×640)。プロジェクトの受信トレイの上部に表示されます。",

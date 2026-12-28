@@ -65,6 +65,19 @@ window.Maity = window.Maity || {};
       return { message: M.t("cards.refused.outside_claim_requests_open_max", { max: err.details.max }) };
     }
     if (cap && err.message) return { message: err.message };
+    // §6.4 `policy.head_approvals`: said from the refusal's details, in every language. A caller from
+    // outside gets `needed` alone; without a whole `needed` the hub's own words stand.
+    const head = err.code === "forbidden" && err.details && err.details.reason === "head_approvals" ? err.details : null;
+    if (head && Number.isInteger(head.needed)) {
+      const short = (sha) => sha.slice(0, 7);
+      if (typeof head.merged_head !== "string" || !Number.isInteger(head.counted)) {
+        return { message: M.t("cards.refused.head_approvals.outside", { count: head.needed }) };
+      }
+      const o = { merged: short(head.merged_head), counted: head.counted, count: head.needed };
+      return { message: typeof head.approved_head === "string"
+        ? M.t("cards.refused.head_approvals", { merged: o.merged, approved: short(head.approved_head), counted: o.counted, count: o.count })
+        : M.t("cards.refused.head_approvals.none", { merged: o.merged, counted: o.counted, count: o.count }) };
+    }
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {

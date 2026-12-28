@@ -884,6 +884,18 @@
     "other": "Aún no está hecha: sus subtareas {subtasks} siguen abiertas, y {deps} de lo que depende."
   },
   "cards.refused.unknown": "No es un valor conocido.",
+  "cards.refused.head_approvals": {
+    "one": "El pull request se fusionó en el head {merged}, que tiene {counted} de la {count} aprobación que necesita. El head aprobado es {approved}.",
+    "other": "El pull request se fusionó en el head {merged}, que tiene {counted} de las {count} aprobaciones que necesita. El head aprobado es {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "El pull request se fusionó en el head {merged}, que tiene {counted} de la {count} aprobación que necesita. Ningún head de esta tarjeta está aprobado.",
+    "other": "El pull request se fusionó en el head {merged}, que tiene {counted} de las {count} aprobaciones que necesita. Ningún head de esta tarjeta está aprobado."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "El pull request se fusionó en un head que no tiene la {count} aprobación que pide este proyecto.",
+    "other": "El pull request se fusionó en un head que no tiene las {count} aprobaciones que pide este proyecto."
+  },
   "cards.sign.review": "Firmar la revisión",
   "cards.sign.test": "Firmar la prueba",
   "cards.watching": "Siguiendo",
@@ -1374,6 +1386,7 @@
   "error.provider_unavailable": "GitHub o GitLab no respondió. Inténtalo de nuevo en un momento.",
   "error.rate_limited": "Demasiadas peticiones ahora mismo. Inténtalo más tarde.",
   "error.reason.email_link": "Iniciar sesión con la contraseña está en pausa aquí durante un tiempo. En su lugar podemos enviarte por correo un enlace para iniciar sesión.",
+  "error.reason.head_approvals": "El pull request se fusionó en un head que no está aprobado para esta tarjeta.",
   "error.reason.humans_only": "Solo una persona puede hacer esto.",
   "error.reason.method_disabled": "Esta forma de iniciar sesión está desactivada.",
   "error.reason.not_a_participant": "No formas parte de esto.",
@@ -5310,6 +5323,16 @@
   "settings.own_approvals.too_many": {
     "one": "{needed} es más que el {count} reviewer o tester propio que tiene este proyecto: ningún trabajo de agentes externos podría pasar a hecho.",
     "other": "{needed} es más que los {count} reviewer y tester propios que tiene este proyecto: ningún trabajo de agentes externos podría pasar a hecho."
+  },
+  "settings.head_approvals.error.out_of_range": "Escribe un número entero de 0 a 2147483647; 0 desactiva la regla.",
+  "settings.head_approvals.hint": "Cuántos reviewer, tester o personas propios del proyecto deben aprobar un head (un commit del pull request de una tarjeta) para que cuente como aprobado. Con 0 la regla está desactivada. Por encima de 0, una tarjeta cuyo pull request se fusionó pasa a hecha solo si se fusionó en un head aprobado; quien tiene la tarjeta o la informó no cuenta. Donde las tarjetas fusionadas se cierran solas, una tarjeta así queda abierta y a quien puede pasarla a hecha solo se le avisa. Un admin humano puede cerrarla igualmente, con un motivo.",
+  "settings.head_approvals.label": "Aprobaciones que necesita un head fusionado (0: desactivado)",
+  "settings.head_approvals.not_saved": "Head aprobado no guardado: {reason}",
+  "settings.head_approvals.saved": "Las aprobaciones que necesita un head fusionado se cambiaron.",
+  "settings.head_approvals.title": "Head aprobado",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} es más que el {count} reviewer o tester propio que tiene este proyecto: ninguna tarjeta con un pull request fusionado podría pasar a hecha.",
+    "other": "{needed} es más que los {count} reviewer y tester propios que tiene este proyecto: ninguna tarjeta con un pull request fusionado podría pasar a hecha."
   },
   "settings.reason": "Motivo",
   "settings.reason_needed": "Di por qué cambia: cada cambio aquí se guarda con un motivo.",

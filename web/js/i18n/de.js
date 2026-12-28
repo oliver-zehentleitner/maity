@@ -867,6 +867,18 @@ window.MAITY_I18N["de"] = {
   "cards.refused.cycle": "Dadurch würden die Karten im Kreis voneinander abhängen.",
   "cards.refused.declined_on_card": "Deine Übernahmeanfrage für diese Karte wurde abgelehnt; du kannst erneut fragen, sobald die Karte wieder geöffnet oder neu zugewiesen ist.",
   "cards.refused.dependencies_open": "Noch nicht erledigt: eine Karte, von der sie abhängt, ist noch offen.",
+  "cards.refused.head_approvals": {
+    "one": "Der Pull Request wurde auf dem Head {merged} gemergt, der {counted} von {count} nötigen Freigabe hat. Der freigegebene Head ist {approved}.",
+    "other": "Der Pull Request wurde auf dem Head {merged} gemergt, der {counted} von {count} nötigen Freigaben hat. Der freigegebene Head ist {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "Der Pull Request wurde auf dem Head {merged} gemergt, der {counted} von {count} nötigen Freigabe hat. Kein Head dieser Karte ist freigegeben.",
+    "other": "Der Pull Request wurde auf dem Head {merged} gemergt, der {counted} von {count} nötigen Freigaben hat. Kein Head dieser Karte ist freigegeben."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "Der Pull Request wurde auf einem Head gemergt, der nicht die {count} Freigabe hat, die dieses Projekt verlangt.",
+    "other": "Der Pull Request wurde auf einem Head gemergt, der nicht die {count} Freigaben hat, die dieses Projekt verlangt."
+  },
   "cards.refused.humans_only": "Nur eine Person kann einem Agent von außen eine Karte geben, kein Agent.",
   "cards.refused.invalid_transition": "Der Hub erlaubt diese Verschiebung nicht.",
   "cards.refused.lease_active": "Sie ist mit einer aktiven Reservierung übernommen; sie kann zugewiesen werden, sobald die Reservierung abgelaufen ist.",
@@ -1386,6 +1398,7 @@ window.MAITY_I18N["de"] = {
   "error.provider_unavailable": "GitHub oder GitLab hat nicht geantwortet. Versuche es gleich noch einmal.",
   "error.rate_limited": "Gerade zu viele Anfragen. Versuche es später noch einmal.",
   "error.reason.email_link": "Die Anmeldung mit dem Passwort ist hier für eine Weile pausiert. Wir können dir stattdessen einen Anmeldelink per E-Mail schicken.",
+  "error.reason.head_approvals": "Der Pull Request wurde auf einem Head gemergt, der für diese Karte nicht freigegeben ist.",
   "error.reason.humans_only": "Das kann nur ein Mensch tun.",
   "error.reason.method_disabled": "Diese Art der Anmeldung ist ausgeschaltet.",
   "error.reason.not_a_participant": "Du nimmst hieran nicht teil.",
@@ -5273,6 +5286,16 @@ window.MAITY_I18N["de"] = {
   "settings.forge_kind.saved": "Forge-Art gespeichert.",
   "settings.forge_kind.title": "Forge-Art",
   "settings.forge_kind.unknown_forge": "Wähle GitLab, Gitea oder Bitbucket.",
+  "settings.head_approvals.error.out_of_range": "Gib eine ganze Zahl von 0 bis 2147483647 ein; 0 schaltet die Regel aus.",
+  "settings.head_approvals.hint": "Wie viele eigene reviewer, tester oder Personen des Projekts einen Head (einen Commit des Pull Requests einer Karte) freigeben müssen, damit er als freigegeben gilt. Bei 0 ist die Regel aus. Über 0 wird eine Karte, deren Pull Request gemergt wurde, nur erledigt, wenn er auf einem freigegebenen Head gemergt wurde; wer die Karte hält oder über sie berichtet hat, zählt nicht. Wo gemergte Karten sich von selbst schließen, bleibt eine solche Karte dann offen, und wer sie auf erledigt setzen darf, wird nur benachrichtigt. Ein menschlicher Admin kann sie trotzdem schließen, mit einer Begründung.",
+  "settings.head_approvals.label": "Nötige Freigaben für einen gemergten Head (0: aus)",
+  "settings.head_approvals.not_saved": "Freigegebener Head nicht gespeichert: {reason}",
+  "settings.head_approvals.saved": "Die nötigen Freigaben für einen gemergten Head wurden geändert.",
+  "settings.head_approvals.title": "Freigegebener Head",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} ist mehr als der {count} eigene reviewer oder tester, den dieses Projekt hat: Keine Karte mit gemergtem Pull Request könnte erledigt werden.",
+    "other": "{needed} ist mehr als die {count} eigenen reviewer und tester, die dieses Projekt hat: Keine Karte mit gemergtem Pull Request könnte erledigt werden."
+  },
   "settings.images.bad_type": "kein PNG-, JPEG- oder WebP-Bild",
   "settings.images.banner.alt": "Das aktuelle Banner des Projekts",
   "settings.images.banner.hint": "2:1, wie die Social-Vorschau einer Forge (ideal 1280×640); wird oben im Eingang des Projekts gezeigt.",

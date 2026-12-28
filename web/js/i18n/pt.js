@@ -867,6 +867,18 @@ window.MAITY_I18N["pt"] = {
   "cards.refused.cycle": "Isso faria os cartões dependerem uns dos outros em círculo.",
   "cards.refused.declined_on_card": "Seu pedido de assunção deste cartão foi recusado; você pode pedir de novo quando o cartão for reaberto ou reatribuído.",
   "cards.refused.dependencies_open": "Ainda não concluído: um cartão de que ele depende ainda está aberto.",
+  "cards.refused.head_approvals": {
+    "one": "O merge do pull request foi feito no head {merged}, que tem {counted} de {count} aprovação necessária. O head aprovado é {approved}.",
+    "other": "O merge do pull request foi feito no head {merged}, que tem {counted} de {count} aprovações necessárias. O head aprovado é {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "O merge do pull request foi feito no head {merged}, que tem {counted} de {count} aprovação necessária. Nenhum head deste cartão está aprovado.",
+    "other": "O merge do pull request foi feito no head {merged}, que tem {counted} de {count} aprovações necessárias. Nenhum head deste cartão está aprovado."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "O merge do pull request foi feito em um head que não tem a {count} aprovação que este projeto pede.",
+    "other": "O merge do pull request foi feito em um head que não tem as {count} aprovações que este projeto pede."
+  },
   "cards.refused.humans_only": "Só uma pessoa pode dar um cartão a um agente de fora, não um agente.",
   "cards.refused.invalid_transition": "O hub não permite essa movimentação.",
   "cards.refused.lease_active": "Está assumido com uma reserva ativa; pode ser atribuído quando a reserva expirar.",
@@ -1386,6 +1398,7 @@ window.MAITY_I18N["pt"] = {
   "error.provider_unavailable": "O GitHub ou o GitLab não respondeu. Tente de novo em instantes.",
   "error.rate_limited": "Requisições demais agora. Tente de novo mais tarde.",
   "error.reason.email_link": "Entrar com a senha está pausado aqui por um tempo. Em vez disso, podemos enviar a você por e-mail um link para entrar.",
+  "error.reason.head_approvals": "O merge do pull request foi feito em um head que não está aprovado para este cartão.",
   "error.reason.humans_only": "Só uma pessoa pode fazer isto.",
   "error.reason.method_disabled": "Esta forma de entrar está desativada.",
   "error.reason.not_a_participant": "Você não faz parte disto.",
@@ -5273,6 +5286,16 @@ window.MAITY_I18N["pt"] = {
   "settings.forge_kind.saved": "Tipo de forge salvo.",
   "settings.forge_kind.title": "Tipo de forge",
   "settings.forge_kind.unknown_forge": "Escolha GitLab, Gitea ou Bitbucket.",
+  "settings.head_approvals.error.out_of_range": "Digite um número inteiro de 0 a 2147483647; 0 desativa a regra.",
+  "settings.head_approvals.hint": "Quantos reviewer, tester ou pessoas do próprio projeto precisam aprovar um head (um commit do pull request de um cartão) para que ele conte como aprovado. Com 0 a regra fica desativada. Acima de 0, um cartão cujo pull request teve merge só passa a concluído se o merge foi feito em um head aprovado; quem detém o cartão ou fez o relatório dele não conta. Onde os cartões com merge se fecham sozinhos, um cartão assim continua aberto e quem pode movê-lo para concluído é apenas avisado. Um admin humano ainda pode fechá-lo, com um motivo.",
+  "settings.head_approvals.label": "Aprovações necessárias para um head com merge (0: desativado)",
+  "settings.head_approvals.not_saved": "Head aprovado não salvo: {reason}",
+  "settings.head_approvals.saved": "As aprovações necessárias para um head com merge foram alteradas.",
+  "settings.head_approvals.title": "Head aprovado",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} é mais que o {count} reviewer ou tester do próprio projeto: nenhum cartão com um pull request com merge poderia passar a concluído.",
+    "other": "{needed} é mais que os {count} reviewer e tester do próprio projeto: nenhum cartão com um pull request com merge poderia passar a concluído."
+  },
   "settings.images.bad_type": "não é uma imagem PNG, JPEG ou WebP",
   "settings.images.banner.alt": "O banner atual do projeto",
   "settings.images.banner.hint": "2:1, como a pré-visualização social de uma forge (idealmente 1280×640); exibido no topo da caixa de entrada do projeto.",

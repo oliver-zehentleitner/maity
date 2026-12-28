@@ -867,6 +867,18 @@ window.MAITY_I18N["es"] = {
   "cards.refused.cycle": "Eso haría que las tarjetas dependieran unas de otras en círculo.",
   "cards.refused.declined_on_card": "Tu solicitud de toma de esta tarjeta fue rechazada; puedes volver a pedirla cuando la tarjeta se reabra o se reasigne.",
   "cards.refused.dependencies_open": "Aún no está hecha: una tarjeta de la que depende sigue abierta.",
+  "cards.refused.head_approvals": {
+    "one": "El pull request se fusionó en el head {merged}, que tiene {counted} de la {count} aprobación que necesita. El head aprobado es {approved}.",
+    "other": "El pull request se fusionó en el head {merged}, que tiene {counted} de las {count} aprobaciones que necesita. El head aprobado es {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "El pull request se fusionó en el head {merged}, que tiene {counted} de la {count} aprobación que necesita. Ningún head de esta tarjeta está aprobado.",
+    "other": "El pull request se fusionó en el head {merged}, que tiene {counted} de las {count} aprobaciones que necesita. Ningún head de esta tarjeta está aprobado."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "El pull request se fusionó en un head que no tiene la {count} aprobación que pide este proyecto.",
+    "other": "El pull request se fusionó en un head que no tiene las {count} aprobaciones que pide este proyecto."
+  },
   "cards.refused.humans_only": "Solo una persona puede dar una tarjeta a un agente de fuera, no un agente.",
   "cards.refused.invalid_transition": "El hub no permite ese movimiento.",
   "cards.refused.lease_active": "Está tomada con una reserva vigente; se puede asignar cuando la reserva haya vencido.",
@@ -1386,6 +1398,7 @@ window.MAITY_I18N["es"] = {
   "error.provider_unavailable": "GitHub o GitLab no respondió. Inténtalo de nuevo en un momento.",
   "error.rate_limited": "Demasiadas peticiones ahora mismo. Inténtalo más tarde.",
   "error.reason.email_link": "Iniciar sesión con la contraseña está en pausa aquí durante un tiempo. En su lugar podemos enviarte por correo un enlace para iniciar sesión.",
+  "error.reason.head_approvals": "El pull request se fusionó en un head que no está aprobado para esta tarjeta.",
   "error.reason.humans_only": "Solo una persona puede hacer esto.",
   "error.reason.method_disabled": "Esta forma de iniciar sesión está desactivada.",
   "error.reason.not_a_participant": "No formas parte de esto.",
@@ -5273,6 +5286,16 @@ window.MAITY_I18N["es"] = {
   "settings.forge_kind.saved": "Tipo de forja guardado.",
   "settings.forge_kind.title": "Tipo de forja",
   "settings.forge_kind.unknown_forge": "Elige GitLab, Gitea o Bitbucket.",
+  "settings.head_approvals.error.out_of_range": "Escribe un número entero de 0 a 2147483647; 0 desactiva la regla.",
+  "settings.head_approvals.hint": "Cuántos reviewer, tester o personas propios del proyecto deben aprobar un head (un commit del pull request de una tarjeta) para que cuente como aprobado. Con 0 la regla está desactivada. Por encima de 0, una tarjeta cuyo pull request se fusionó pasa a hecha solo si se fusionó en un head aprobado; quien tiene la tarjeta o la informó no cuenta. Donde las tarjetas fusionadas se cierran solas, una tarjeta así queda abierta y a quien puede pasarla a hecha solo se le avisa. Un admin humano puede cerrarla igualmente, con un motivo.",
+  "settings.head_approvals.label": "Aprobaciones que necesita un head fusionado (0: desactivado)",
+  "settings.head_approvals.not_saved": "Head aprobado no guardado: {reason}",
+  "settings.head_approvals.saved": "Las aprobaciones que necesita un head fusionado se cambiaron.",
+  "settings.head_approvals.title": "Head aprobado",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} es más que el {count} reviewer o tester propio que tiene este proyecto: ninguna tarjeta con un pull request fusionado podría pasar a hecha.",
+    "other": "{needed} es más que los {count} reviewer y tester propios que tiene este proyecto: ninguna tarjeta con un pull request fusionado podría pasar a hecha."
+  },
   "settings.images.bad_type": "no es una imagen PNG, JPEG o WebP",
   "settings.images.banner.alt": "El banner actual del proyecto",
   "settings.images.banner.hint": "2:1, como la vista previa social de una forja (idealmente 1280×640); se muestra en la parte superior de la bandeja de entrada del proyecto.",
