@@ -43,8 +43,6 @@ NOT_ROUTED = {
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
     ("POST", "/agents/{}/instances/{}/revoke"),  # no route yet: tsk-jrwpngsn584f, revoke everywhere
-    ("POST", "/me/address-confirmation"),  # no route yet: tsk-0w4vqp95bmfr, unconfirmed accounts
-    ("POST", "/me/address-confirmation/confirm"),  # no route yet: tsk-0w4vqp95bmfr
     ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd

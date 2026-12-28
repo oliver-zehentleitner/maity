@@ -28,12 +28,14 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from pydantic_core import PydanticCustomError
-from sqlalchemy import Connection, select, update
+from sqlalchemy import Connection, insert, select, update
+from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
     catalog,
     clock,
+    handle_register,
     handles,
     landing,
     languages,
@@ -41,6 +43,8 @@ from maity_hub import (
     maintenance,
     paths,
     registration,
+    registration_accounts,
+    unconfirmed,
     visitor_language,
     write_guard,
 )
@@ -59,7 +63,10 @@ from maity_hub.auth.caller import SESSION_COOKIE, cross_site_navigation, require
 from maity_hub.config import ProviderClient
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, humans_only, invalid, not_found, rate_limited
+from maity_hub.ids import new_id
+from maity_hub.mail import address as mail_address
 from maity_hub.notifications import address as account_addresses
+from maity_hub.notifications import preferences
 from maity_hub.plain_text import display_name_ok
 from maity_hub.ratelimit import Limiter
 from maity_hub.routes import auth
@@ -394,10 +401,24 @@ def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple
     if account_addresses.has_verified_address(conn, address):
         # Step 3: an account of any status. Never linked or signed in through its address.
         return "address_has_account", 409
-    if resolved.effective_mode == "open":
-        # Part 2b (the `open` path, §2.11.4) is not built: no draft, step 2's page.
+    if resolved.effective_mode == "open" and not open_built(conn, settings_of(request)):
+        # The `open` path waits for part 2b-ii (§2.11): no draft, step 2's page.
         return "no_account", 404
     return None
+
+
+# The `open` path of the sign-up (§2.11.3, §2.11.4) is built in part 2b-i and stays switched off
+# until part 2b-ii adds what an unconfirmed account still lacks: its expiry and reminder, its
+# own deletion at once, approval and rejection, and the mail factor to its address. So no
+# account is made before its address is proved. Tests switch it on to test the path; nothing
+# else may (`context/sign-in.md`, 4bdf2811).
+OPEN_BUILT = False
+
+
+def open_built(conn: Connection, hub: Any) -> bool:
+    """Whether the `open` path answers: never in production until part 2b-ii, and never under
+    `second_factor: email`, whose mail factor to the unconfirmed address is part 2b-ii's."""
+    return OPEN_BUILT and second_factor.policy(conn, hub) != "email"
 
 
 # --- the sign-up of an identity no account has (§2.11.3) ----------------------------------------
@@ -439,8 +460,8 @@ def _usable_draft(conn: Connection, request: Request) -> tuple[Any, registration
     if draft is None or not sign_in_settings.provider_available(conn, hub, draft.provider):
         raise not_found()
     resolved = registration_routes._resolved(conn, hub)
-    if resolved.effective_mode == "open":
-        raise not_found()  # the `open` path stays unreachable until part 2b (§2.11)
+    if resolved.effective_mode == "open" and not open_built(conn, hub):
+        raise not_found()  # the `open` path stays unreachable until part 2b-ii (§2.11)
     return draft, resolved
 
 
@@ -540,6 +561,8 @@ async def signup(request: Request, background: BackgroundTasks) -> JSONResponse:
     if wait:
         raise rate_limited(wait)
     hashed = await run_in_threadpool(passwords.hash_password, body.password)
+    if resolved.effective_mode == "open":
+        return await run_in_threadpool(_open_signup, request, body, hashed)
 
     def use() -> Any:
         """The draft used, once, in the transaction that acts on it."""
@@ -578,6 +601,167 @@ async def signup(request: Request, background: BackgroundTasks) -> JSONResponse:
     response = JSONResponse({"expires_in": int(registration.PENDING_FOR.total_seconds())}, 202)
     _clear_signup_cookie(response, request)
     return response
+
+
+def _open_signup(request: Request, body: SignupIn, hashed: str) -> JSONResponse:
+    """The `open` path of the `POST` (§2.11.3): the account at once, unconfirmed (§2.11.4).
+
+    One transaction, in this order: the draft used once (locked first, the order of every
+    writer), the address's lock, the handle and the display name (a field error rolls the use
+    back: the draft stays), the hour's budget (`429`, likewise), then the two races that use the
+    draft either way: the address verified on an account meanwhile (`409 address_has_account`)
+    and the identity linked meanwhile (`404`). The address's lock is held throughout, so no
+    claim of it comes between the check and the account."""
+    hub = settings_of(request)
+    mail_address.prepare(engine_of(request), hub.secret_key)  # the lock's key, before
+    with engine_of(request).begin() as conn:
+        draft, resolved = _usable_draft(conn, request)
+        if resolved.effective_mode != "open":
+            raise not_found()  # the mode changed since the page was read: start again
+        # The draft used first, its row locked before the address's lock and the account, the
+        # one order of every writer here (oauth_flow, oauth_signup, pending registration and
+        # the per-address lock, then the account; context/sign-in.md 0863d7b3). A refusal
+        # below rolls the use back with the rest: the draft stays as it was.
+        if not oauth_signups.use(conn, request.cookies.get(oauth_signups.COOKIE)):
+            raise not_found()  # another `POST` with this draft acted first
+        normalized = registration.normalized(draft.address)
+        registration_routes.lock_address(conn, hub.secret_key, normalized)
+        now = clock.now()
+        # The registration's own checks (§2.11.3, §2.7): a blocked address, or an instance
+        # whose operator has no account yet, gets the `allowlist` page's answer, the draft
+        # used and nothing made or sent, as a registration's completion makes nothing then.
+        held = registration_accounts.held_back(conn, normalized, now)
+        if not held:
+            if handles.FORMAT.fullmatch(body.handle):
+                handles.lock(conn, handles.HUMANS, body.handle)  # a rename to it waits (§6.24)
+            errors = registration_accounts.check_names(conn, body.handle, body.display_name)
+            if errors:
+                raise invalid(errors)  # a taken handle too, under `open` (§2.11.3)
+            if registration_accounts.over_budget(
+                conn, hub.secret_key, resolved.value("max_new_accounts_per_hour"), now
+            ):
+                raise ApiError(
+                    429,
+                    "rate_limited",
+                    "the instance takes no more new accounts this hour",
+                    {"reason": "new_accounts_per_hour", "retry_after": 3600},
+                    headers={"Retry-After": "3600"},
+                )
+            outcome = _made(conn, request, body, hashed, draft, resolved, normalized, now)
+    if held:
+        response = JSONResponse({"expires_in": int(registration.PENDING_FOR.total_seconds())}, 202)
+        _clear_signup_cookie(response, request)
+        return response
+    if outcome == "address_has_account":
+        raise ApiError(
+            409, "conflict", "this address has an account", {"reason": "address_has_account"}
+        )
+    if outcome == "linked":
+        raise not_found()  # the identity was linked meanwhile: the dead flow's page
+    human_id, session_id, csrf, device, next_path = outcome
+    with engine_of(request).begin() as conn:
+        member = auth.member_of(conn, human_id)
+    response = JSONResponse({"member": member, "next": next_path})
+    auth.set_session_cookies(response, request, session_id, csrf, device)
+    _clear_signup_cookie(response, request)
+    return response
+
+
+def _made(
+    conn: Connection,
+    request: Request,
+    body: SignupIn,
+    hashed: str,
+    draft: Any,
+    resolved: registration.Resolved,
+    normalized: str,
+    now: Any,
+) -> Any:
+    """The account of the `open` path, after the draft's use: a lost race returns its name
+    and makes nothing; otherwise (human id, session id, CSRF token, device cookie, next)."""
+    hub, origin = settings_of(request), origin_of(request)
+    if account_addresses.has_verified_address(conn, normalized):
+        return "address_has_account"
+    found = t.sign_in_identity.c
+    linked = conn.execute(
+        select(found.id).where(
+            found.provider == draft.provider, found.provider_user_id == draft.provider_user_id
+        )
+    ).first()
+    if linked is not None:
+        return "linked"
+    terms = resolved.value("terms")
+    status = "pending" if resolved.value("approval") == "operator" else "active"
+    human_id = new_id("human")
+    making = conn.begin_nested()
+    try:
+        conn.execute(
+            insert(t.human).values(
+                id=human_id,
+                handle=body.handle,
+                display_name=body.display_name,
+                password_hash=hashed,
+                created_at=now,
+                last_login_at=now,
+                last_seen_at=now,
+                account_status=status,
+                registered_at=now,
+                interface_language=body.interface_language,
+                terms_version=terms["version"] if terms is not None else None,
+                terms_accepted_at=now if terms is not None else None,
+                # Nothing public until the address is confirmed (§2.11.4); kept after it until
+                # the human changes them.
+                public_profile=False,
+                public_presence=False,
+            )
+        )
+        conn.execute(
+            insert(t.sign_in_identity).values(
+                id=new_id("sign_in_identity"),
+                human_id=human_id,
+                provider=draft.provider,
+                provider_user_id=draft.provider_user_id,
+                login=draft.login,
+                linked_at=now,
+            )
+        )
+    except IntegrityError:
+        making.rollback()
+        # The handle was locked and checked above, so the identity is what was taken.
+        return "linked"
+    making.commit()
+    write_guard.make_row(conn, human_id)
+    if not handle_register.claim(conn, body.handle, handle_register.HUMAN, human_id):
+        raise invalid({"handle": "taken"})  # an organisation took it: nothing made, draft kept
+    if body.language is not None:
+        preferences.set_language(conn, human_id, body.language)
+    registration_accounts.count_made(conn, now)
+    unconfirmed.make(conn, hub, human_id, address=draft.address, provider=draft.provider, now=now)
+    next_path = paths.safe_next(draft.next_path)
+    if status == "pending":
+        registration_accounts.wait_for_approval(
+            conn, human_id, body.handle, draft.address, normalized, origin.address, now
+        )
+        next_path = registration_accounts.PENDING_PAGE
+    auth.end_presented(conn, request.cookies.get(SESSION_COOKIE))  # session fixation (§2.6.5)
+    sessions.forget_expired_addresses(conn)
+    session_id, csrf, _, state = second_factor.begin(
+        conn,
+        hub,
+        human_id,
+        method="provider",
+        address=origin.address,
+        user_agent=request.headers.get("user-agent"),
+        next_route=next_path,
+        provider=draft.provider,
+    )
+    device = None
+    if state == "full":
+        device = sessions.remember_device(
+            conn, human_id, request.cookies.get(sessions.DEVICE_COOKIE)
+        )
+    unconfirmed.first_mail(conn, hub, human_id)  # the confirmation mail (§2.11.4)
+    return human_id, session_id, csrf, device, next_path
 
 
 def _page(request: Request, which: str, provider: str, status: int) -> HTMLResponse:

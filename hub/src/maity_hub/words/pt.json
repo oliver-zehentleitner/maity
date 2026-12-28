@@ -172,6 +172,8 @@
   "register_page.terms": "Aceito os termos ({url}, versão {version})",
   "register_page.terms_changed": "Os termos mudaram enquanto esta página estava aberta. Leia-os novamente e confirme.",
   "register_page.title": "Crie sua conta do Maity",
+  "address_confirmation.subject": "[Maity] Confirme seu endereço",
+  "address_confirmation.mail": "Uma conta do Maity foi criada em {url} com este endereço.\n\nConfirme-o no navegador em que você está conectado a essa conta: {link}\n\nOu digite lá este código: {code}\n\nO link e o código são válidos até {until}.\n\nSe você não criou uma conta do Maity, ignore este e-mail.\n",
   "registration_mail.approved": "Sua conta do Maity em {url} foi aprovada.\n\nEntre: {login}\n",
   "registration_mail.approved_subject": "[Maity] Sua conta do Maity foi aprovada",
   "registration_mail.confirm": "Alguém pediu para criar uma conta do Maity com este endereço em {url}.\n\nConfirme seu endereço e escolha seu nome: {link}\n\nO link é válido por 24 horas.\n\nSolicitado: {time}, a partir de {browser} em {os}, endereço {ip}.\n\nSe você não pediu isso, ignore este e-mail; nenhuma conta é criada sem o link e a senha escolhida com ele.\n",

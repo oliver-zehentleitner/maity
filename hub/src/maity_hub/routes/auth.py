@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, select, update
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import account_deletion, avatars, clock, paths, write_guard
+from maity_hub import account_deletion, avatars, clock, paths, unconfirmed, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import (
     anonymous,
@@ -333,9 +333,13 @@ def session_body(conn: Connection, settings: Settings, caller: Caller) -> dict[s
     row = conn.execute(
         select(t.human_session).where(t.human_session.c.id_hash == caller.human_session)
     ).one()
+    # An unconfirmed account's deadline and whether an `address_taken` left it without an
+    # address (§2.11.4); the key only for such an account.
+    waiting = unconfirmed.session_view(conn, row.human_id)
+    extra = {"unconfirmed": waiting} if waiting is not None else {}
     owed = second_factor.session_view(conn, settings, row)
     if owed is not None:
-        return owed  # no member before the step is done (§2.8.2)
+        return {**owed, **extra}  # no member before the step is done (§2.8.2)
     return {
         "member": member_of(conn, caller.principal_id),
         "csrf_token": row.csrf_token,
@@ -343,6 +347,7 @@ def session_body(conn: Connection, settings: Settings, caller: Caller) -> dict[s
         "session_id": row.public_id,
         # The dashboard offers "join link via <join host>" only when one is set.
         "join_url": settings.join_url,
+        **extra,
     }
 
 

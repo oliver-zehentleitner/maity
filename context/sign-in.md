@@ -839,6 +839,20 @@ provider's outage, and the lock is held until the decision commits, so
 a switch-off during the exchange is never told apart by the page (a
 third review of #2855, at b4bb18fc).
 
+Every writer takes these locks in one global order: the flow
+(`oauth_flow`), then the draft (`oauth_signup`), then the pending
+registrations and the per-address lock, then the account (its
+unconfirmed row, the human). The switch-off already deletes drafts
+before it touches pending registrations; the insert's transaction
+(`routes/registration.py`, `_store`) now locks the used draft before it
+takes the address's lock and updates earlier pending registrations of
+that address, and the `open` sign-up (`routes/oauth.py`,
+`_open_signup`) uses its draft before it takes the address's lock. In
+the other order a same-address retry and a switch-off could deadlock
+on PostgreSQL or MariaDB; SQLite takes no row locks, so no test shows
+it, and a comment at each writer states the order (a review of #2855
+at 3ea2408d).
+
 **Reason:** the draft row is already the one thing a switch-off deletes
 and a re-enable never restores, so it answers "was the provider turned
 off after this use" with no new state, and its row lock orders the
@@ -887,20 +901,24 @@ what the human types is never changed.
 **Rejected alternative:** a free variant such as `ada-2`: it needs a
 lookup at every page view and offers a name the human did not choose.
 
-## Until part 2b, the sign-up under `open` ends at the callback with step 2's page
+## Until part 2b-ii, the sign-up under `open` ends at the callback with step 2's page
 
 **Id:** 4bdf2811-48fa-4952-9850-5619a3f4d057
 **Type:** workaround
 **Status:** active
 **Evidence:** inferred
-**Source:** the lead's split of card tsk-wycwxdrk1y0q into 2a and 2b ("the `open` path stays unreachable until 2b is in"); `docs/api.md` §2.11; `hub/src/maity_hub/routes/oauth.py` (`_before_the_draft`, `_usable_draft`)
-**Revisit when:** part 2b builds the `open` path; this entry is then superseded
+**Source:** the lead's split of card tsk-wycwxdrk1y0q into 2a and 2b ("the `open` path stays unreachable until 2b is in"), and of 2b into 2b-i and 2b-ii (seq 329382: 2b-i builds the path behind the guard, 2b-ii lifts it); `docs/api.md` §2.11; `hub/src/maity_hub/routes/oauth.py` (`OPEN_BUILT`, `open_built`, `_before_the_draft`, `_usable_draft`)
+**Revisit when:** part 2b-ii lifts the guard; this entry is then superseded
 
 - Under `open` the callback runs steps 1 to 3 as under the other modes,
   then answers step 2's page (`404`) where step 4 would store a draft,
   and stores nothing.
 - A draft read when the mode is `open` (it changed after the callback)
   is `not_found` to `GET` and `POST /auth/oauth/signup` and is not used.
+- Part 2b-i builds the `open` path behind this guard: `oauth.OPEN_BUILT`
+  is `False` as shipped, and tests switch it on to test the path. Even
+  switched on, the path stays off under `second_factor: email`, since
+  the mail factor to an unconfirmed address is part 2b-ii's.
 
 **Reason:** under `open` the contract makes the account at once, before
 the hub's mail proves the address (§2.11.4, part 2b). Ending at the

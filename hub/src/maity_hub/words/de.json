@@ -172,6 +172,8 @@
   "register_page.terms": "Ich akzeptiere die Bedingungen ({url}, Version {version})",
   "register_page.terms_changed": "Die Bedingungen haben sich geändert, während die Seite offen war. Lies sie noch einmal und bestätige sie.",
   "register_page.title": "Maity-Konto anlegen",
+  "address_confirmation.subject": "[Maity] Bestätige deine Adresse",
+  "address_confirmation.mail": "Mit dieser Adresse wurde ein Maity-Konto auf {url} angelegt.\n\nBestätige sie in dem Browser, in dem du in diesem Konto angemeldet bist: {link}\n\nOder gib dort diesen Code ein: {code}\n\nLink und Code gelten bis {until}.\n\nWenn du kein Maity-Konto angelegt hast, ignoriere diese Mail.\n",
   "registration_mail.approved": "Dein Maity-Konto auf {url} ist freigegeben.\n\nAnmelden: {login}\n",
   "registration_mail.approved_subject": "[Maity] Dein Maity-Konto ist freigegeben",
   "registration_mail.confirm": "Jemand wollte mit dieser Adresse ein Maity-Konto auf {url} anlegen.\n\nBestätige deine Adresse und wähle deinen Namen: {link}\n\nDer Link gilt 24 Stunden.\n\nAngefragt: {time}, von {browser} auf {os}, Adresse {ip}.\n\nWenn du das nicht warst, ignoriere diese Mail; ohne den Link und das dabei gewählte Passwort entsteht kein Konto.\n",
