@@ -2619,6 +2619,18 @@
     "en": "2fa2e722ad6a32b5",
     "text": "2c7613db270e97e3"
   },
+  "cardpanel.history.override": {
+    "en": "d54510464cea2c31",
+    "text": "b68eab42c5d779ff"
+  },
+  "cardpanel.history.override.head": {
+    "en": "0514c9b39f7adac6",
+    "text": "3fbe4cbd12984896"
+  },
+  "cardpanel.history.override.reason_removed": {
+    "en": "a2279687e2ff3843",
+    "text": "1308fe6d7fb50d4a"
+  },
   "cardpanel.history.read_failed": {
     "en": "1753270b3ec4c5bb",
     "text": "c6d3be9fc1839456"
@@ -3123,6 +3135,50 @@
     "en": "764e427d5dbd60dd",
     "text": "027b3b9027e4935e"
   },
+  "cards.override.busy": {
+    "en": "a45ade664504a319",
+    "text": "2c1219d051d671c9"
+  },
+  "cards.override.error.control_character": {
+    "en": "fa3a0741ce2ffc11",
+    "text": "9a7c9883fbc1daaf"
+  },
+  "cards.override.error.not_needed": {
+    "en": "9d05d59a4cfb7e90",
+    "text": "47cf2057d0131bd1"
+  },
+  "cards.override.error.required": {
+    "en": "73882a7d32f6207d",
+    "text": "0afbd5cc07825948"
+  },
+  "cards.override.error.too_long": {
+    "en": "ad7e45dbb8bb08aa",
+    "text": "a9b670d157a81d56"
+  },
+  "cards.override.failed": {
+    "en": "6e9d0b09d23509e9",
+    "text": "3f0c9b4f97c5941b"
+  },
+  "cards.override.hint": {
+    "en": "dc1776459a3cfe4a",
+    "text": "6081696e0d0ba62e"
+  },
+  "cards.override.reason": {
+    "en": "6abfec055edac9fe",
+    "text": "13e6101b87458b1d"
+  },
+  "cards.override.see_field": {
+    "en": "e652d35c39d53a8c",
+    "text": "f270b5c2b67fa985"
+  },
+  "cards.override.submit": {
+    "en": "80bf1b6c5d52951f",
+    "text": "924898e953b7c260"
+  },
+  "cards.override.title": {
+    "en": "c439492a4c2e7e3d",
+    "text": "8ceec35ef39b87f7"
+  },
   "cards.place.bottom": {
     "en": "782f0aa5d721ff83",
     "text": "580aaf7e145cf0eb"
@@ -3162,6 +3218,18 @@
   "cards.refused.dependencies_open": {
     "en": "5dbecb696e153ff0",
     "text": "9b1281b19365f6bc"
+  },
+  "cards.refused.head_approvals": {
+    "en": "b783f6c7373c5595",
+    "text": "3ac978493ed76395"
+  },
+  "cards.refused.head_approvals.none": {
+    "en": "a4b2c4c3096839ae",
+    "text": "3c6f10e2ea231650"
+  },
+  "cards.refused.head_approvals.outside": {
+    "en": "8c9da9148303b29e",
+    "text": "013924ad8fce4da1"
   },
   "cards.refused.humans_only": {
     "en": "22d8ce42a6288aef",
@@ -5142,6 +5210,10 @@
   "error.reason.email_link": {
     "en": "daacd2a8b64c5175",
     "text": "7385d28f03f20489"
+  },
+  "error.reason.head_approvals": {
+    "en": "65b649463cd5da89",
+    "text": "dd0246a419550c0a"
   },
   "error.reason.humans_only": {
     "en": "e91cf4befa5cade9",
@@ -19610,6 +19682,34 @@
   "settings.forge_kind.unknown_forge": {
     "en": "b71a6ae07ab4b5a1",
     "text": "33129c141e21e142"
+  },
+  "settings.head_approvals.error.out_of_range": {
+    "en": "2a399aa7e42d18c4",
+    "text": "da2e549d5e23a882"
+  },
+  "settings.head_approvals.hint": {
+    "en": "ea6e018ef154630c",
+    "text": "0541a446fec45300"
+  },
+  "settings.head_approvals.label": {
+    "en": "ef397eba41d4c4d2",
+    "text": "3e1d088264b78916"
+  },
+  "settings.head_approvals.not_saved": {
+    "en": "648c12ae060a538d",
+    "text": "e015a0df380efeb2"
+  },
+  "settings.head_approvals.saved": {
+    "en": "ca1b8ea11e68885a",
+    "text": "125680a1334513ee"
+  },
+  "settings.head_approvals.title": {
+    "en": "d57a6d479ac960c4",
+    "text": "9b61be00451a4df0"
+  },
+  "settings.head_approvals.too_many": {
+    "en": "5e88d7874b110036",
+    "text": "35d8d9e6b9fa5ed2"
   },
   "settings.images.bad_type": {
     "en": "4fd24a3b6bfe844a",

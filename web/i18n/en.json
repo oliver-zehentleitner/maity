@@ -735,6 +735,9 @@
   "cardpanel.history.removed": "Removed: {reason}",
   "cardpanel.history.removed.unsaid": "Removed.",
   "cardpanel.history.removed_by": "Removed by {who}: {reason}",
+  "cardpanel.history.override": "Closed past the approved-head rule.",
+  "cardpanel.history.override.head": "Closed past the approved-head rule; the pull request was merged on head {merged}.",
+  "cardpanel.history.override.reason_removed": "The reason given for it was removed.",
   "cardpanel.history.removed_by.unsaid": "Removed by {who}.",
   "cardpanel.history.what_changed": "What changed",
   "cardpanel.link.ahead": "{link}; the default branch has moved past it",
@@ -884,6 +887,29 @@
     "other": "Not done yet: its subtasks {subtasks} still open, and {deps} it depends on."
   },
   "cards.refused.unknown": "Not a known value.",
+  "cards.refused.head_approvals": {
+    "one": "The pull request was merged on head {merged}, which has {counted} of the {count} approval it needs. The approved head is {approved}.",
+    "other": "The pull request was merged on head {merged}, which has {counted} of the {count} approvals it needs. The approved head is {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "The pull request was merged on head {merged}, which has {counted} of the {count} approval it needs. No head of this card is approved.",
+    "other": "The pull request was merged on head {merged}, which has {counted} of the {count} approvals it needs. No head of this card is approved."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "The pull request was merged on a head that does not have the {count} approval this project asks for.",
+    "other": "The pull request was merged on a head that does not have the {count} approvals this project asks for."
+  },
+  "cards.override.title": "Close past the approved-head rule",
+  "cards.override.hint": "A human admin can close this card anyway, with a reason. The reason is kept in the card's history, where the project's members read it.",
+  "cards.override.reason": "Why it is closed anyway (Markdown)",
+  "cards.override.submit": "Close anyway",
+  "cards.override.busy": "Closing…",
+  "cards.override.failed": "Not closed: {reason}",
+  "cards.override.see_field": "see the reason field",
+  "cards.override.error.required": "Write why the card is closed anyway.",
+  "cards.override.error.too_long": "The reason is too long: at most 16384 characters.",
+  "cards.override.error.not_needed": "No reason is needed: this move is no longer refused for the approved head. Move the card to Done as usual.",
+  "cards.override.error.control_character": "The reason holds a character that cannot be stored. Remove it and try again.",
   "cards.sign.review": "Sign the review",
   "cards.sign.test": "Sign the test",
   "cards.watching": "Watching",
@@ -1374,6 +1400,7 @@
   "error.provider_unavailable": "GitHub or GitLab did not answer. Try again in a moment.",
   "error.rate_limited": "Too many requests just now. Try again later.",
   "error.reason.email_link": "Signing in with the password is paused here for a while. We can email you a sign-in link instead.",
+  "error.reason.head_approvals": "The pull request was merged on a head that is not approved for this card.",
   "error.reason.humans_only": "Only a person can do this.",
   "error.reason.method_disabled": "This way of signing in is turned off.",
   "error.reason.not_a_participant": "You are not part of this.",
@@ -5311,6 +5338,16 @@
   "settings.own_approvals.too_many": {
     "one": "{needed} is more than the {count} own reviewer or tester this project has: no work by outside agents could move to done.",
     "other": "{needed} is more than the {count} own reviewers and testers this project has: no work by outside agents could move to done."
+  },
+  "settings.head_approvals.error.out_of_range": "Enter a whole number from 0 to 2147483647; 0 turns the rule off.",
+  "settings.head_approvals.hint": "How many of the project's own reviewers, testers or people must approve a head (a commit of a card's pull request) for it to count as approved. At 0 the rule is off. Above 0, a card whose pull request was merged moves to done only if it was merged on an approved head; whoever holds the card or reported it does not count. Where merged cards close by themselves, such a card then stays open and whoever may move it to done is only notified. A human admin can still close it, with a reason.",
+  "settings.head_approvals.label": "Approvals a merged head needs (0: off)",
+  "settings.head_approvals.not_saved": "Approved head not saved: {reason}",
+  "settings.head_approvals.saved": "The approvals a merged head needs were changed.",
+  "settings.head_approvals.title": "Approved head",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} is more than the {count} own reviewer or tester this project has: no card with a merged pull request could move to done.",
+    "other": "{needed} is more than the {count} own reviewers and testers this project has: no card with a merged pull request could move to done."
   },
   "settings.reason": "Reason",
   "settings.reason_needed": "Say why it changes: every change here is saved with a reason.",

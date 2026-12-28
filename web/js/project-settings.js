@@ -351,6 +351,7 @@ window.Maity = window.Maity || {};
     // policy field (§2.3 ʰ); the commitment follows the memory provider.
     { tab: "work", when: humanAdminOf, build: (ctx, save) => doneAuthorityForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => ownApprovalsForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => headApprovalsForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => outsideClaimsForm(ctx, save) },
     { tab: "work", when: (ctx) => ctx.canAdmin && !!M.projectSetup, build: (ctx, save) => memoryPanel(ctx, save, humanAdminOf(ctx)) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyForm(ctx, save) },
@@ -853,6 +854,17 @@ window.Maity = window.Maity || {};
     not_a_member: () => M.t("settings.own_agents.error.not_a_member"),
     too_many: () => M.t("settings.own_agents.error.too_many"),
   };
+  // The project's own reviewers and testers as `own_agents` reads them: its humans who review or
+  // test, and the agents that do whose owner it names; an agent with trust `outside` never counts,
+  // nor does an isolated member, until an admin lifts the isolation (§2.3, §6.1 own_agents).
+  function ownReviewersOf(ctx, mode, picked) {
+    const humans = (ctx.members || []).filter((x) => x.kind === "human");
+    const owners = mode === "owners" ? humans.filter((x) => M.trust.owner(x))
+      : mode === "owners_of" ? humans.filter((x) => picked.includes(x.handle)) : humans;
+    const ownerIds = owners.map((x) => x.id);
+    return (ctx.members || []).filter((x) => !x.isolated && (M.trust.reviews(x) || M.trust.tests(x))
+      && (x.kind === "human" || (x.trust !== "outside" && ownerIds.includes(x.owner_id)))).length;
+  }
   function ownApprovalsForm(ctx, save) {
     const pol = ctx.project.policy;
     const needed = Number.isInteger(pol.own_approvals) ? pol.own_approvals : 1;
@@ -883,16 +895,8 @@ window.Maity = window.Maity || {};
     const warning = h("p", { class: "flag", id: "own-approvals-warning", role: "status" });
     const error = h("p", { class: "field-error", id: "own-approvals-error", role: "alert" });
     const picked = () => handles.filter((handle, i) => boxes[i].checked);
-    // The project's own reviewers and testers as `own_agents` reads them: its humans who review or
-    // test, and the agents that do whose owner it names; an agent with trust `outside` never counts,
-    // nor does an isolated member, until an admin lifts the isolation (§2.3, §6.1 own_agents).
-    const ownReviewers = () => {
-      const owners = mode.value === "owners" ? humans.filter((x) => M.trust.owner(x))
-        : mode.value === "owners_of" ? humans.filter((x) => picked().includes(x.handle)) : humans;
-      const ownerIds = owners.map((x) => x.id);
-      return (ctx.members || []).filter((x) => !x.isolated && (M.trust.reviews(x) || M.trust.tests(x))
-        && (x.kind === "human" || (x.trust !== "outside" && ownerIds.includes(x.owner_id)))).length;
-    };
+    // As the form stands now, unsaved.
+    const ownReviewers = () => ownReviewersOf(ctx, mode.value, picked());
     const update = () => {
       picker.hidden = mode.value !== "owners_of";
       const n = Number(number.value);
@@ -940,6 +944,75 @@ window.Maity = window.Maity || {};
     picker,
     error,
     h("label", { for: "own-approvals-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("board.save")));
+  }
+
+  // §6.1 head_approvals, §2.3 "Approved head"; 0 is off. A number above the members who can approve
+  // is warned of and sent: the hub takes it. The count is own approvals' one, from the stored
+  // `own_agents`, an upper bound (web/context/settings.md).
+  const HEAD_APPROVALS_MAX = 2147483647;
+  function headApprovalsForm(ctx, save) {
+    const pol = ctx.project.policy;
+    const current = Number.isInteger(pol.head_approvals) ? pol.head_approvals : 0;
+    const stored = pol.own_agents || "members";
+    const approvers = ownReviewersOf(ctx, typeof stored === "object" ? "owners_of" : stored, typeof stored === "object" ? (stored.owners_of || []) : []);
+    const number = h("input", { id: "head-approvals-number", type: "number", min: "0", max: String(HEAD_APPROVALS_MAX), step: "1",
+      "aria-describedby": "head-approvals-hint head-approvals-error" });
+    number.value = String(current);
+    const warning = h("p", { class: "flag", id: "head-approvals-warning", role: "status" });
+    const error = h("p", { class: "field-error", id: "head-approvals-error", role: "alert" });
+    const update = () => {
+      const n = Number(number.value);
+      // Only for a number the hub would take: one past the range has the field's error instead.
+      warning.textContent = number.value.trim() !== "" && Number.isInteger(n) && n > approvers && n <= HEAD_APPROVALS_MAX
+        ? M.t("settings.head_approvals.too_many", { needed: n, count: approvers }) : "";
+      warning.hidden = !warning.textContent;
+    };
+    number.addEventListener("input", update);
+    update();
+    const reason = h("input", { id: "head-approvals-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
+      "aria-describedby": "head-approvals-error" });
+    const outOfRange = () => {
+      error.textContent = M.t("settings.head_approvals.error.out_of_range");
+      number.setAttribute("aria-invalid", "true");
+      number.focus();
+    };
+    return h("form", {
+      class: "inline-form head-approvals-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        number.removeAttribute("aria-invalid");
+        reason.removeAttribute("aria-invalid");
+        const typed = number.value.trim();
+        const n = Number(typed);
+        // An unfinished number reads as "" with badInput: neither is a wish for 0.
+        if (typed === "" || (number.validity && number.validity.badInput) || !Number.isInteger(n) || n < 0 || n > HEAD_APPROVALS_MAX) { outOfRange(); return; }
+        if (n === current) return;
+        // novalidate turns the browser's own `required` off: the form says a missing reason itself.
+        if (!reason.value.trim()) {
+          error.textContent = M.t("settings.reason_needed");
+          reason.setAttribute("aria-invalid", "true");
+          reason.focus();
+          return;
+        }
+        save({ policy: { head_approvals: n }, reason: reason.value.trim() },
+          { saved: M.t("settings.head_approvals.saved"), notSaved: M.t("settings.head_approvals.not_saved") },
+          (err) => {
+            const fields = (err.details || {}).fields || {};
+            if ((fields.head_approvals || fields["policy.head_approvals"]) !== "out_of_range") return false;
+            outOfRange();
+            return true;
+          });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.head_approvals.title")),
+    h("p", { class: "hint", id: "head-approvals-hint" }, M.t("settings.head_approvals.hint")),
+    h("label", { for: "head-approvals-number" }, M.t("settings.head_approvals.label")), number,
+    warning,
+    error,
+    h("label", { for: "head-approvals-reason" }, M.t("settings.reason")), reason,
     h("button", { type: "submit" }, M.t("board.save")));
   }
 

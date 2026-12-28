@@ -352,6 +352,27 @@ What the page cannot see makes its count an upper bound: the hub also leaves out
 - An exact count from a new hub field: a change of contract for a warning, while the hub takes the value anyway; the per-card exclusions have no project-wide number in any case.
 - Refusing the value in the form: the contract says the hub takes it (a project may be about to add reviewers), so the form warns and sends.
 
+## The approved-head form warns from the same upper bound, read from the stored `own_agents`, and never refuses
+
+**Id:** 4591406a-1ae5-4c67-9ff0-62f54affee80
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision on the card, 2026-12-27 (tsk-mnkb8rrg6a6a, part 3: a section of its own under Way of working, a warning and never a refusal, the hint's three statements); docs/api.md §6.1 (`head_approvals`), §2.3 "Approved head", §6.4; `web/js/project-settings.js` `headApprovalsForm`, `ownReviewersOf`
+**Revisit when:** the project view carries the number of members whose approval counts for a head, or `head_approvals` counts other members than `own_approvals` does
+**See:** settings.md#the-own-approvals-form-warns-from-an-upper-bound-of-the-projects-own-reviewers-counted-in-the-page — 8b2ff9b6-466b-47c4-833c-9da189f0e91e — as of 2026-12-27
+
+**Approved head** is a section of its own under **Way of working**, after the own approvals, for a human with `project:admin`: one number (`policy.head_approvals`, 0 is off) and a reason. It warns when the number is more than the project's own reviewers and testers, since no card with a merged pull request could then move to done, and still sends the number: the hub takes it. A number outside 0 to 2147483647 is said at the field, typed or refused by the hub (`out_of_range`). The hint says what a number above 0 does: a merged card closes only on an approved head, a card that would close by itself then stays open and whoever may close it is only notified, and a human admin can close it with a reason.
+
+Confirmed by the owner's decision: the section, that the form warns and never refuses, and what the hint says. Read by the page's author, hence `inferred`: the count. It is the one the own-approvals form warns from (`ownReviewersOf`, lifted out of that form so both use it), read from the stored `own_agents`, not from that form's unsaved select. It is an upper bound for the same reasons, and here by one more: on each card the hub leaves out whoever holds or reported it. The warning never shows wrongly and can stay silent where the hub would still refuse a card.
+
+**Reason:** one count in the page for two warnings about the same members, so the two cannot disagree; and the stored value, because the approved-head form saves by itself and must not read a choice the other form has not saved.
+
+**Rejected alternatives:**
+- A second field in the own-approvals form: the two numbers are saved with different sentences and reasons, and `own_agents` there is the owner's alone, which would make the form's rights harder to say.
+- Following the own-approvals form's select as it changes: the warning would speak of a setting that is not stored and may never be.
+- Refusing a number above the count: the hub takes it (§6.1), and a project may be about to add reviewers.
+
 ## The public page's form appears for the namespace owner, and its link cannot know the instance's switch
 
 **Id:** 7e873b54-6e5d-45de-b8e3-4db3621e7588

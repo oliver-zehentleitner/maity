@@ -1959,6 +1959,47 @@ workers can reach fits under 400 with room.
 Not done: closing the five `TestClient` uses that run without their lifespan (bounded; a card of its own if
 needed). `hub-load.yml` uses the same service and is left as it is.
 
+## hub-postgresql turns off fsync, synchronous_commit and full_page_writes, and checkpoints every minute
+
+**Id:** 5dfc7805-bf93-4373-b8d7-974a57946c72
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-2qbwrvxk8wfy (the service log of a hub-postgresql job, its cleanup step, read by the team lead; the change ordered by the team lead); `.github/workflows/ci.yml`, `hub/tests/conftest.py`
+**Revisit when:** the job's checkpoint lines after the change still show long syncs or a growing data directory, a "could not create file" failure comes back, the per-test cleanup stops truncating every table, or the service gets a way to take server options directly
+
+`hub-postgresql` (`ci.yml`) sets, in the same `ALTER SYSTEM` step and restart as `max_connections`, `fsync = off`,
+`synchronous_commit = off`, `full_page_writes = off` and `checkpoint_timeout = '1min'`; the check step fails
+unless `SHOW` gives each value. A last step, also when the tests failed, prints the service's checkpoint lines and
+`df -h` and `df -i` of the data directory. The database is the job's own and is thrown away with it, so a crash
+losing data costs nothing.
+
+The `engine` fixture of `hub/tests/conftest.py` empties every table with one `TRUNCATE ... RESTART IDENTITY
+CASCADE` before each test that keeps the schema; each gives about 730 relations a new file. The old files are
+unlinked only after the next checkpoint. Confirmed in the service log of one job: WAL was not the problem
+(checkpoint distance 110-270 MB, 0 WAL files added, 7-16 recycled), but the checkpoints synced 357507, 306829 and
+148262 files, took 220-550 s for write and sync (sync alone up to 276 s) and so ran back to back; the job failed
+on "could not create file" (ENOSPC). Inferred, until the job's checkpoint lines show it: that the pending files
+(inodes, or their bytes) filled the disk, and that without the fsync of every file a checkpoint takes seconds and
+the old files go promptly.
+
+**Reason:** `fsync = off` removes the sync phase that made the checkpoints lag; `synchronous_commit = off` spares
+each test's commits a WAL flush; `full_page_writes = off` spares the first change of each page after a checkpoint
+its full image, which matters more with a checkpoint every minute; `checkpoint_timeout = '1min'` (default 5)
+unlinks the old files in batches of a minute's truncates instead of five. None of them is safe for data that
+must survive a crash, and none is needed here.
+
+**Rejected alternatives:**
+- WAL tuning (`max_wal_size`, `wal_compression`): the checkpoint distance was small and no WAL file was added;
+  the time went into syncing data files.
+- `wal_level = minimal` (with `max_wal_senders = 0`): it would cut WAL that was not the bottleneck, and it is a
+  second setting the server refuses to start without; not added.
+- A targeted `TRUNCATE` of only the tables a test wrote to, or `DELETE` instead of `TRUNCATE`: a change to the
+  test isolation, not to the service; a card of its own (an empty table's sequence may still have moved, and the
+  statistics views are not exact per transaction).
+
+`hub-load.yml` uses the same service and is left as it is.
+
 ## MariaDB checks main after every ci run and every hour, not every pull request; PostgreSQL and SQLite stay in the gate
 
 **Id:** 75a2382c-6a3d-450d-873e-8aade80d6e3b

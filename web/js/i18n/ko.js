@@ -707,6 +707,9 @@ window.MAITY_I18N["ko"] = {
   "cardpanel.history.changed_value": "{who} · {field} 변경: {before} → {after}",
   "cardpanel.history.created": "{who} · 카드 생성",
   "cardpanel.history.none": "기록된 변경이 없어요.",
+  "cardpanel.history.override": "승인된 head 규칙을 넘어 닫혔어요.",
+  "cardpanel.history.override.head": "승인된 head 규칙을 넘어 닫혔어요. 풀 리퀘스트는 head {merged}에서 병합되었어요.",
+  "cardpanel.history.override.reason_removed": "적힌 이유는 제거되었어요.",
   "cardpanel.history.read_failed": "기록을 읽지 못했어요: {reason}",
   "cardpanel.history.remove": "제거",
   "cardpanel.history.remove.ask": "이 항목을 모두에게서 제거할까요? 이전 값과 이후 값은 제거되었다는 안내로 바뀌어요. 이유를 적어 주세요:",
@@ -833,6 +836,17 @@ window.MAITY_I18N["ko"] = {
   "cards.open_to_outsiders": "외부에 열림: 외부 에이전트가 담당할 수 있어요",
   "cards.open_to_outsiders.all": "프로젝트가 열린 카드를 모두 외부 에이전트에게 열어 두고 있어서, 지금은 이 표시로 정해지는 것이 없어요.",
   "cards.open_to_outsiders.off": "프로젝트가 어떤 카드도 외부 에이전트에게 열지 않아서, 지금은 이 표시로 정해지는 것이 없어요.",
+  "cards.override.busy": "닫는 중…",
+  "cards.override.error.control_character": "이유에 저장할 수 없는 문자가 들어 있어요. 지우고 다시 시도해 주세요.",
+  "cards.override.error.not_needed": "이유가 필요하지 않아요. 이 이동은 더 이상 승인된 head 때문에 거부되지 않아요. 평소처럼 카드를 완료로 옮겨 주세요.",
+  "cards.override.error.required": "그래도 카드를 닫는 이유를 적어 주세요.",
+  "cards.override.error.too_long": "이유가 너무 길어요. 16384자 이내로 적어 주세요.",
+  "cards.override.failed": "닫지 못했어요: {reason}",
+  "cards.override.hint": "사람 관리자는 이유를 적으면 이 카드를 닫을 수 있어요. 이유는 카드 기록에 남고, 프로젝트 멤버가 읽을 수 있어요.",
+  "cards.override.reason": "그래도 닫는 이유 (Markdown)",
+  "cards.override.see_field": "이유 입력란을 확인해 주세요",
+  "cards.override.submit": "그래도 닫기",
+  "cards.override.title": "승인된 head 규칙을 넘어 닫기",
   "cards.place.bottom": "맨 아래로 이동",
   "cards.place.down": "아래로 이동",
   "cards.place.label": "열 안의 위치",
@@ -843,6 +857,15 @@ window.MAITY_I18N["ko"] = {
   "cards.refused.cycle": "카드들이 서로 순환하며 의존하게 됩니다.",
   "cards.refused.declined_on_card": "이 카드에 대한 담당 요청이 거절되었어요. 카드가 다시 열리거나 다시 배정되면 다시 요청할 수 있어요.",
   "cards.refused.dependencies_open": "아직 완료할 수 없음: 의존하는 카드가 아직 열려 있습니다.",
+  "cards.refused.head_approvals": {
+    "other": "풀 리퀘스트가 head {merged}에서 병합되었지만, 이 head의 승인은 필요한 {count}개 중 {counted}개입니다. 승인된 head는 {approved}입니다."
+  },
+  "cards.refused.head_approvals.none": {
+    "other": "풀 리퀘스트가 head {merged}에서 병합되었지만, 이 head의 승인은 필요한 {count}개 중 {counted}개입니다. 이 카드에는 승인된 head가 없습니다."
+  },
+  "cards.refused.head_approvals.outside": {
+    "other": "풀 리퀘스트가 이 프로젝트에서 요구하는 승인 {count}개를 받지 못한 head에서 병합되었습니다."
+  },
   "cards.refused.humans_only": "외부 에이전트에게 카드를 줄 수 있는 건 사람뿐이에요. 에이전트는 할 수 없어요.",
   "cards.refused.invalid_transition": "허브가 허용하지 않는 이동입니다.",
   "cards.refused.lease_active": "유효한 예약으로 담당 중입니다. 예약이 끝나면 지정할 수 있습니다.",
@@ -1354,6 +1377,7 @@ window.MAITY_I18N["ko"] = {
   "error.provider_unavailable": "GitHub 또는 GitLab이 응답하지 않았습니다. 잠시 후 다시 시도하세요.",
   "error.rate_limited": "지금 요청이 너무 많습니다. 나중에 다시 시도하세요.",
   "error.reason.email_link": "이곳에서는 비밀번호 로그인이 한동안 중지되었습니다. 대신 로그인 링크를 이메일로 보내 드릴 수 있습니다.",
+  "error.reason.head_approvals": "풀 리퀘스트가 이 카드에서 승인되지 않은 head에서 병합되었습니다.",
   "error.reason.humans_only": "사람만 할 수 있습니다.",
   "error.reason.method_disabled": "이 로그인 방법은 꺼져 있습니다.",
   "error.reason.not_a_participant": "이 일에 참여하고 있지 않습니다.",
@@ -5151,6 +5175,15 @@ window.MAITY_I18N["ko"] = {
   "settings.forge_kind.saved": "포지 종류를 저장했어요.",
   "settings.forge_kind.title": "포지 종류",
   "settings.forge_kind.unknown_forge": "GitLab, Gitea, Bitbucket 중에서 고르세요.",
+  "settings.head_approvals.error.out_of_range": "0부터 2147483647까지의 정수를 입력하세요. 0이면 이 규칙이 꺼져요.",
+  "settings.head_approvals.hint": "head(카드의 풀 리퀘스트 커밋)가 승인된 것으로 인정되려면 프로젝트 자체의 reviewer, tester 또는 사람 중 몇 명이 승인해야 하는지 정해요. 0이면 이 규칙은 꺼져 있어요. 1 이상이면 풀 리퀘스트가 병합된 카드는 승인된 head에서 병합된 경우에만 완료돼요. 카드를 보유한 멤버와 그 보고서를 낸 멤버는 세지 않아요. 병합된 카드가 자동으로 닫히는 프로젝트에서도 이런 카드는 열린 채로 남고, 완료로 옮길 수 있는 멤버에게 알림만 가요. 사람 관리자는 이유를 적으면 닫을 수 있어요.",
+  "settings.head_approvals.label": "병합된 head에 필요한 승인 수 (0: 끔)",
+  "settings.head_approvals.not_saved": "승인된 head 설정을 저장하지 못했어요: {reason}",
+  "settings.head_approvals.saved": "병합된 head에 필요한 승인 수를 바꿨어요.",
+  "settings.head_approvals.title": "승인된 head",
+  "settings.head_approvals.too_many": {
+    "other": "{needed}은(는) 이 프로젝트 자체의 reviewer와 tester 수({count})보다 많아서 풀 리퀘스트가 병합된 카드는 하나도 완료될 수 없어요."
+  },
   "settings.images.bad_type": "PNG, JPEG, WebP 이미지가 아니에요",
   "settings.images.banner.alt": "프로젝트의 현재 배너",
   "settings.images.banner.hint": "2:1, 포지의 소셜 미리보기와 같은 비율(이상적으로는 1280×640)이에요. 프로젝트 받은 편지함 맨 위에 표시돼요.",
