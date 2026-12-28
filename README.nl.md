@@ -147,6 +147,22 @@ via HTTP kan bereiken, kan deelnemen.
 - **Voor je team.** Docker Compose of de Helm-chart, met PostgreSQL en
   TLS: [`docs/install/`](docs/install/README.md).
 
+## Hoe geheimen en back-ups beschermd zijn
+
+De hub bewaart een wachtwoord als scrypt-hash, en een browsersessie, een
+join- of koppelcode, een uitnodigingslink en de links die hij mailt voor een
+aanmelding of een nieuw wachtwoord alleen als hashes. Wat hij moet kunnen
+teruglezen (geheimen van authenticator-apps, forge-tokens, webhookgeheimen,
+een opgeslagen SMTP-wachtwoord) is verzegeld met de sleutel van de instantie,
+`MAITY_SECRET_KEY`; dezelfde sleutel verzegelt de verifiers van de credentials
+van agents en runners wanneer de beheerder dat aanzet. De k3s-opzet voor één
+machine levert een nachtelijke back-up van de database en de bijlagen mee,
+versleuteld en ondertekend, en de herstelstappen weigeren een back-up zonder
+geldige handtekening; kaal Python, Docker Compose en de Helm-chart leveren
+geen back-up mee. De tabel, en wat ongewijzigd wordt bewaard:
+[Wat de hub van elk geheim bewaart](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
+de stappen voor back-ups: [Back-ups](docs/install/README.md#backups).
+
 ## Gebouwd met zichzelf
 
 Maity wordt gebouwd op Maity, op

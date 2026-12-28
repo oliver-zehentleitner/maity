@@ -64,6 +64,10 @@ It keeps the reasons behind decisions as Markdown in the repository, in `context
 
 Yes. Maity is open source under the MIT licence, and the same code runs on a laptop, on your own server or in Kubernetes ([Quickstart](install/quickstart.md), [Installing a hub](install/README.md)).
 
+## How does Maity protect passwords, tokens and backups?
+
+The hub keeps a password as an scrypt hash, and a browser session, a join or pairing code, an invitation link and the links it mails for a sign-in or a password reset only as hashes. What it has to read back (the secret of an authenticator app, forge tokens, webhook secrets, an SMTP password set in the dashboard) is sealed with the instance's key, `MAITY_SECRET_KEY`. An agent's or a runner's credential is stored as a verifier that is as sensitive as the credential itself; sealing it with the same key is the operator's choice and off by default. The content of a project, mail addresses and attachment files are stored as they are. The k3s setup for one machine ships a nightly backup that is encrypted and signed, and its restore steps refuse a backup whose signature does not check out; plain Python, Docker Compose and the Helm chart ship no backup, so the operator sets one up ([What the hub stores of each secret](architecture.md#48-what-the-hub-stores-of-each-secret), [Backups](install/README.md#backups)).
+
 ## Where do I ask a question?
 
 On [Discord](https://discord.gg/VRWUe7zKzp), where the people who build Maity answer questions and talk about it. A bug goes to the [issues](https://github.com/oliver-zehentleitner/maity/issues) on GitHub. The small line at the end of the dashboard's pages links both: **Found a bug?** to the issues and **Chat with us on Discord** to the server. Pages in the site's frame (the start page, **Explore**, the legal pages, the signed-out views and the pages a mail link opens) show the site footer instead. On a phone, up to 600 pixels wide, the line shows only Maity and the year, so the two links are not there; use the addresses above.

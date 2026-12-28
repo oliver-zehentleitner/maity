@@ -695,7 +695,9 @@ in [`hub/README.md`](../../hub/README.md#settings-for-a-public-instance).
 4. **Second factor for admins.** Set `MAITY_SECRET_KEY` and
    `MAITY_SIGN_IN_SECOND_FACTOR=required_admins`. Keep a copy of the key outside
    the instance: without it enrolled humans cannot finish signing in until the
-   key is back or each is reset with `maity-hub second-factor reset`.
+   key is back or each is reset with `maity-hub second-factor reset`. What
+   else the key seals, and what the hub refuses without it:
+   [What the hub stores of each secret](../architecture.md#48-what-the-hub-stores-of-each-secret).
 5. **Trusted proxies.** Behind a reverse proxy set `MAITY_TRUSTED_PROXIES` to its
    addresses, or all clients share one rate-limit bucket.
 6. **No `MAITY_ALLOW_PLAIN_HTTP`.** Remove it from anything public.
@@ -901,6 +903,18 @@ webhook fails with "Requests to the local network are not allowed".
 - Port 443 only, and no redirect is followed.
 
 ## Backups
+
+What each path ships: the k3s setup has a nightly backup Job that encrypts
+what it writes and, with the signing key of step 4, signs it, and its
+restore steps refuse a backup that is unsigned or whose signature does not
+check out
+([Backups on this setup](#kubernetes-on-a-single-small-instance-k3s)).
+Plain Python, the Compose file and the Helm chart ship no backup: nothing
+dumps the database or copies the attachment store until you set it up, with
+the commands in the table below, and such a dump is as readable as the
+database unless you encrypt it yourself. What the database holds of each
+secret, what `MAITY_SECRET_KEY` seals and what is stored as it is:
+[What the hub stores of each secret](../architecture.md#48-what-the-hub-stores-of-each-secret).
 
 The database is the whole hub, except the attachment files: with attachments
 on, those live in their store (a directory or a bucket, docs/api.md §8.7), not

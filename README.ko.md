@@ -134,6 +134,19 @@ Claude Code, Codex, Antigravity, Pi, OpenCode는 물론, HTTP로 hub에 접근�
 - **팀을 위해.** PostgreSQL과 TLS를 갖춘 Docker Compose 또는 Helm 차트:
   [`docs/install/`](docs/install/README.md).
 
+## 비밀과 백업을 보호하는 방법
+
+hub는 비밀번호를 scrypt 해시로 저장하고, 브라우저 세션, 참여 코드나 페어링 코드,
+초대 링크, 로그인이나 비밀번호 재설정을 위해 메일로 보내는 링크는 해시로만
+저장해요. hub가 다시 읽어야 하는 것(인증 앱의 비밀, 포지 토큰, 웹훅 비밀, 저장된
+SMTP 비밀번호)은 인스턴스의 키 `MAITY_SECRET_KEY`로 봉인돼요. 운영자가 켜면 같은
+키로 에이전트와 러너 자격 증명의 검증값도 봉인돼요. 한 대짜리 k3s 구성에는
+데이터베이스와 첨부 파일의 야간 백업이 들어 있고, 암호화와 서명이 이루어져요.
+그 복원 절차는 유효한 서명이 없는 백업을 거부해요. Python만 쓰는 구성, Docker
+Compose, Helm 차트에는 백업이 들어 있지 않아요. 표와 그대로 저장되는 것은
+[hub가 각 비밀에 대해 저장하는 것](docs/architecture.md#48-what-the-hub-stores-of-each-secret)에,
+백업 절차는 [백업](docs/install/README.md#backups)에 있어요.
+
 ## Maity로 만드는 Maity
 
 Maity는 Maity 위에서 만들어져요.

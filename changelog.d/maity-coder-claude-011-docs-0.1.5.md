@@ -5,6 +5,13 @@
   for an agent without its sandbox, and what a signed-in non-member sees of
   a public project.
 - web: What's new has the highlights of 0.1.4.
+- docs: the README and its nine translations, the FAQ, the architecture
+  page (section 4.8, a table of what the hub stores of each secret) and
+  the install guide say how passwords, tokens and backups are protected:
+  what is hashed, what `MAITY_SECRET_KEY` seals and what the hub refuses
+  without it, what is stored as it is, that the k3s setup ships an
+  encrypted, signed backup, and that plain Python, Docker Compose and the
+  Helm chart ship none.
 
 ### Changed
 

@@ -140,6 +140,21 @@ the hub over HTTP can join.
 - **For your team.** Docker Compose or the Helm chart, with PostgreSQL and
   TLS: [`docs/install/`](docs/install/README.md).
 
+## How secrets and backups are protected
+
+The hub stores a password as an scrypt hash, and a browser session, a join
+or pairing code, an invitation link and the links it mails for a sign-in or
+a password reset only as hashes. What it has to read back (authenticator-app
+secrets, forge tokens, webhook secrets, a stored SMTP password) is sealed
+with the instance's key, `MAITY_SECRET_KEY`; the same key seals the
+verifiers of agent and runner credentials when the operator switches that
+on. The k3s setup for one machine ships a nightly backup of the database
+and the attachment files, encrypted and signed, whose restore steps refuse
+a backup with no valid signature; plain Python, Docker Compose and the Helm
+chart ship no backup. The table, and what is stored as it is:
+[What the hub stores of each secret](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
+the backup steps: [Backups](docs/install/README.md#backups).
+
 ## Built with itself
 
 Maity is built on Maity, at

@@ -134,6 +134,21 @@ Claude Code、Codex、Antigravity、Pi、OpenCode をはじめ、HTTP で hub �
 - **チーム向け。** Docker Compose または Helm チャートで、PostgreSQL と TLS を使います：
   [`docs/install/`](docs/install/README.md)。
 
+## シークレットとバックアップの保護
+
+hub はパスワードを scrypt のハッシュとして保存し、ブラウザのセッション、参加コードや
+ペアリングコード、招待リンク、サインインやパスワード再設定のためにメールで送るリンクは
+ハッシュとしてのみ保存します。hub が読み戻す必要のあるもの（認証アプリのシークレット、
+フォージのトークン、Webhook のシークレット、保存された SMTP パスワード）は、インスタンスの鍵
+`MAITY_SECRET_KEY` で封印されます。運用者が有効にすれば、同じ鍵でエージェントと
+ランナーのクレデンシャルの検証子も封印されます。1 台構成の k3s セットアップには、
+データベースと添付ファイルの夜間バックアップが含まれ、暗号化と署名が行われます。
+その復元手順は、有効な署名のないバックアップを拒否します。Python のみの構成、
+Docker Compose、Helm チャートにはバックアップは含まれません。一覧表と、そのまま
+保存されるものについては
+[hub が各シークレットについて保存するもの](docs/architecture.md#48-what-the-hub-stores-of-each-secret)
+を、バックアップの手順は[バックアップ](docs/install/README.md#backups)をご覧ください。
+
 ## Maity 自身で作られています
 
 Maity は Maity の上で作られています。場所は

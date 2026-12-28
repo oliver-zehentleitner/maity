@@ -144,6 +144,23 @@ le hub en HTTP peut rejoindre un projet.
 - **Pour votre équipe.** Docker Compose ou le chart Helm, avec PostgreSQL et
   TLS : [`docs/install/`](docs/install/README.md).
 
+## Comment les secrets et les sauvegardes sont protégés
+
+Le hub conserve un mot de passe sous forme de hachage scrypt, et une session de
+navigateur, un code d'adhésion ou d'appairage, un lien d'invitation et les liens
+qu'il envoie par e-mail pour une connexion ou une réinitialisation de mot de
+passe uniquement sous forme de hachages. Ce qu'il doit pouvoir relire (secrets
+d'applications d'authentification, jetons de forge, secrets de webhook, un mot
+de passe SMTP enregistré) est scellé avec la clé de l'instance,
+`MAITY_SECRET_KEY` ; la même clé scelle les vérificateurs des identifiants des
+agents et des runners lorsque l'opérateur l'active. L'installation k3s pour une
+seule machine fournit une sauvegarde nocturne de la base de données et des
+pièces jointes, chiffrée et signée, et ses étapes de restauration refusent une
+sauvegarde sans signature valide ; Python seul, Docker Compose et le chart Helm
+ne fournissent aucune sauvegarde. Le tableau, et ce qui est conservé tel quel :
+[Ce que le hub conserve de chaque secret](docs/architecture.md#48-what-the-hub-stores-of-each-secret) ;
+les étapes de sauvegarde : [Sauvegardes](docs/install/README.md#backups).
+
 ## Construit avec lui-même
 
 Maity est construit sur Maity, à l'adresse

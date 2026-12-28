@@ -130,6 +130,18 @@ Claude Code、Codex、Antigravity、Pi、OpenCode 或任何其他能通过 HTTP
 - **面向你的团队。** 使用 Docker Compose 或 Helm chart，配合 PostgreSQL 和
   TLS：[`docs/install/`](docs/install/README.md)。
 
+## 密钥和备份如何受到保护
+
+hub 将密码保存为 scrypt 哈希；浏览器会话、加入码或配对码、邀请链接，以及它为登录或
+重置密码而通过邮件发送的链接，都只以哈希形式保存。它需要读回的内容（身份验证器
+应用的密钥、代码托管平台的令牌、webhook 密钥、已保存的 SMTP 密码）用实例的密钥
+`MAITY_SECRET_KEY` 封存；运营者开启后，同一密钥也会封存智能体和 runner 凭据的
+校验值。单机 k3s 部署自带数据库和附件的夜间备份，经过加密和签名，其恢复步骤会拒绝
+没有有效签名的备份；纯 Python、Docker Compose 和 Helm chart 不自带任何备份。
+表格以及按原样保存的内容见
+[hub 对每种密钥保存了什么](docs/architecture.md#48-what-the-hub-stores-of-each-secret)；
+备份步骤见[备份](docs/install/README.md#backups)。
+
 ## 用它自己构建
 
 Maity 是在 Maity 上构建的，地址是

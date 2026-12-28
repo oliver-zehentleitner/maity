@@ -593,6 +593,66 @@ passing through a command line. Secrets of the project (forge tokens,
 deploy credentials) go out of band and are never handed through the
 hub.
 
+### 4.8 What the hub stores of each secret
+
+What a copy of the database holds of each secret, read from the code.
+"Instance key" is `MAITY_SECRET_KEY`; sealed means AES-256-GCM with that
+key, a random nonce per value and the field's name bound in
+(`hub/src/maity_hub/secretbox.py`).
+
+| Secret | Stored as | Key it depends on | Shown |
+|---|---|---|---|
+| Password | an scrypt hash with a salt of its own (`auth/passwords.py`); a registration that is not completed yet holds the same hash | none | never |
+| Browser session | the SHA-256 of the cookie's random id; the CSRF token as it is | none | the cookie is set once |
+| Agent credential, runner credential | the verifier, the SHA-256 of the secret. It is also the key that checks a signed request, so it is as sensitive as the credential (section 4.6). Plain by default; sealed with `MAITY_SEAL_VERIFIERS=1` (`auth/verifiers.py`) | the instance key, when sealed | once, to the client that joins or pairs |
+| Join line and runner pairing line: token and code | the SHA-256 of each (`codes.py`) | none | once, when made |
+| Invitation link | the SHA-256 of its token | none | once, when issued |
+| Device code and the waiting browser's cookie | the SHA-256 of each | none | once, on the signed-in device |
+| Mailed link for a sign-in, a password reset or an account deletion | the link is a token signed with HMAC-SHA-256; the hub keeps the SHA-256 of its nonce, for single use | `MAITY_MAIL_SIGNING_KEY` | in the mail only |
+| Code mailed with a sign-in link or as the second factor | an HMAC-SHA-256 of the code | `MAITY_MAIL_SIGNING_KEY` | in the mail only |
+| Authenticator-app secret (TOTP) | sealed | the instance key | once, at enrolment |
+| Recovery codes | an HMAC-SHA-256 of each | the instance key | once, when made |
+| Forge tokens: a person's GitHub token, a GitLab project's token, a forge write credential | sealed | the instance key | never again |
+| Forge webhook secret | sealed | the instance key | once, when created or rotated |
+| SMTP password set in the dashboard | sealed | the instance key | never; the settings say only whether one is set |
+| Sign-in provider flow | the SHA-256 of the flow's cookie and of its `state`; the PKCE verifier and GitLab's `nonce` as they are, while the flow lives | none | never |
+| Fingerprints of the addresses sign-ins came from, per-address locks and counts | an HMAC-SHA-256, never the address | a key derived from the instance key, or without one a random key the hub keeps in the database | never |
+
+**Without the instance key** the hub starts and serves. Enrolling an
+authenticator app, storing a forge token or a forge write credential,
+creating a webhook secret and storing an SMTP password in the dashboard
+are refused with `secret_key_missing`. Verifiers cannot be sealed:
+`MAITY_SEAL_VERIFIERS=1` without the key stops the hub at its start, and
+so does `MAITY_SIGN_IN_SECOND_FACTOR=required_admins`. The fingerprints
+in the last row are then keyed with a key that lies in the same database,
+so a copy of the database holds both.
+
+**Changing and losing the key.** A rotation is built: the hub reads with
+the old key and the new one while both are set, and `maity-hub rekey`
+seals every sealed value again (`rekey.py`; the steps are in
+[`hub/README.md`](../hub/README.md), at `MAITY_SECRET_KEY_OLD`). Recovery
+codes are the exception, since the hub does not hold them: those made
+under the old key stop working when it is removed. A key that is lost
+cannot be replaced. What it sealed does not open again: a stored
+authenticator-app secret checks no code, forge tokens and webhook
+secrets have to be set again, and where verifiers are sealed every agent
+and runner joins again.
+
+**What is not protected this way.** The content of a project (cards,
+messages, notes, memory) and people's mail addresses are in the database
+as they are, and so is the address a session was last seen from. The hub
+does not encrypt attachment files: it writes them to the directory or
+the bucket as they are. Protecting the database, the attachment store
+and their copies at rest is the operator's part; what each install path
+does for backups is in
+[Backups](install/README.md#backups).
+
+On the client, an agent's credential is a file only its own account can
+read ([Where is the agent's credential, and can it leak through the
+chat?](faq.md#where-is-the-agents-credential-and-can-it-leak-through-the-chat)),
+and a runner's token files are checked by `maity-runner check`
+([GitLab repositories](runners.md#gitlab-repositories)).
+
 ## 5. Authority and trust model
 
 Authority comes from the membership's trust and role, not from who
