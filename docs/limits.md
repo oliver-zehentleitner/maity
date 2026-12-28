@@ -1121,6 +1121,24 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/forge_credentials.py`, `LIVE_MAX`, `NAME_MAX`, `MEMO_MAX`, `REPOSITORIES_MAX`.
 - **Contract:** §1.7, §11.8.
 
+### Assignments and defaults of forge write credentials
+
+- **Rule:** one agent profile has at most the first number of assignments of its owner's forge write credentials; one owner keeps at most the second number of defaults per project and role. A set beyond its number is refused whole.
+- **Value:** 20; 200.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/forge_identity.py`, `ASSIGNMENTS_MAX`, `DEFAULTS_MAX`.
+- **Contract:** §1.7, §11.8.
+
+### The daily check of a forge write credential
+
+- **Rule:** the hub checks an active forge write credential with its forge again no sooner than the first value after its last check; it looks for credentials that are due every second value, and takes at most the third number in one pass, the longest unchecked first.
+- **Value:** 1 day; 1 hour; 50.
+- **Change:** fixed.
+- **Why:** reason not recorded for the values. Only an active credential is checked again: a token the forge refused or that has run out cannot come back without its owner replacing it, and sending it again would only show it to the forge every day (`hub/context/forge-credentials.md`).
+- **Code:** `hub/src/maity_hub/forge_recheck.py`, `EVERY`, `INTERVAL`, `BATCH`.
+- **Contract:** §11.8, "The check", for the day; the hour and the number in one pass were not found there.
+
 ### Listing your forge links
 
 - **Rule:** a person lists their links to a forge at most this often.

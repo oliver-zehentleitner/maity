@@ -1,7 +1,7 @@
 ### Added
 
 - docs: the upgrade page for 0.1.5 (`docs/upgrade/0.1.5.md`), written ahead of
-  the release for what main holds since 0.1.4: the nine migrations, the
+  the release for what main holds since 0.1.4: the ten migrations, the
   storage defaults, the reserved slugs `pulls` and `files`, and the way back.
 - docs: the dashboard guide describes the help menu with first steps and
   What's new, the Files view and the storage share per person, the notice
