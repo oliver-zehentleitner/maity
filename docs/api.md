@@ -4353,8 +4353,7 @@ The sensitive calls:
   later step names (§11.8, "Who grants and revokes"); only a `PATCH` of a
   credential's `name` or `memo` alone needs none;
 - linking and unlinking a sign-in provider (`POST
-  /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11;
-  not built yet);
+  /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11);
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - a change of a project's `settings.restricted_access` (§6.1);
@@ -5080,13 +5079,14 @@ a reset is not the sign-in an admin needs to end the window, and
 
 ### 2.11 Human: sign-up and sign-in with GitHub or GitLab
 
-**Partly built** (cards tsk-0w4vqp95bmfr, tsk-wycwxdrk1y0q). The owner's
+**Partly built** (cards tsk-0w4vqp95bmfr, tsk-442pn7s8vd3n, tsk-wycwxdrk1y0q). The owner's
 decisions of 2026-12-11 (`context/sign-in.md`, 045bff96). Built: the
 settings (§2.11.1), the flow (§2.11.2), the sign-in of an identity
 already linked to an account (§2.11.3, "A linked identity"), with the
-identities' table, and the whole sign-up below (part 2). Not built
-yet: linking and unlinking (§2.11.5), the identities in the export
-(§2.11.6), and the dashboard's page `/register/provider` (§16.11).
+identities' table, the whole sign-up below (part 2), linking and
+unlinking (§2.11.5), and the identities and link/unlink records in the
+export (§2.11.6). Not built yet: the dashboard's page
+`/register/provider` (§16.11).
 
 Part 2 (card tsk-wycwxdrk1y0q) was built in three steps, as the lead
 split it: **2a**, steps 2 to 4 of §2.11.3, the sign-up draft and the
@@ -5231,7 +5231,9 @@ It stores a **flow**:
 
 `start` sets the flow cookie `maity_oauth`: a random value of 32 bytes
 (stored as `sha256`), `HttpOnly; Secure; SameSite=Lax;
-Path=/api/v1/auth/oauth`, for 10 minutes. The cookie must be `Lax`
+Path=/api/v1`, for 10 minutes (covering both `/auth/oauth/{provider}/start`
+and `/me/identities/{provider}/start` so replacement applies across both
+flow types). The cookie must be `Lax`
 because the provider's redirect back is a cross-site top-level
 navigation, which does not carry a `Strict` cookie. There is one flow
 per browser, and a new `start` replaces it. A new `start` also voids
@@ -5274,7 +5276,10 @@ other text from it is never shown, logged or stored.
   no query from the provider, so `code` and `state` leave the address bar
   at once.
 - A callback that consumed a flow clears `maity_oauth` (`Max-Age=0`) in
-  its answer, whatever follows. A callback that failed a check before
+  its answer, whatever follows. Both `start` responses and a callback
+  that consumed a flow also expire a `maity_oauth` a browser still holds
+  on the earlier path `/api/v1/auth/oauth` (`Max-Age=0` on that path).
+  A callback that failed a check before
   consuming one leaves the cookie as it is, as it leaves the flow: a
   navigation another site forces with a made-up `state` carries the
   `Lax` cookie, and clearing it would end the human's live flow. The
@@ -5936,7 +5941,7 @@ is complete. The expiry is the owner's decision.
 
 #### 2.11.5 Linking and unlinking
 
-Not built yet. Account → Sign-in lists the human's identities and offers "Link GitHub"
+Account → Sign-in lists the human's identities and offers "Link GitHub"
 and the like for each available provider:
 
 | Endpoint | Caller | Effect |
@@ -5987,19 +5992,20 @@ account's own address. A flow lives 10 minutes, a sign-up draft 10
 minutes (§2.11.3), and a pending registration from a provider 24 hours, as in
 §2.7.1. Each is deleted when it expires (a flow by the next `start` or
 callback of any browser, which delete every expired flow first). The
-export (§2.9; not built yet) carries
+export (§2.9) carries
 `identities`: per identity `{provider, provider_user_id, login,
 linked_at, last_used_at}`, the human's own data. It also carries the
 account records `identity_linked`, `identity_unlinked`,
-`address_confirmed` and `address_taken` with the other account
-records. The identities go with the account. Nobody but the human reads
+`address_confirmed` and `address_taken` (the last two come with
+§2.11.4) with the other account records. The identities go with the account. Nobody but the human reads
 them: no other member, and no agent. Neither the profile page nor the
 instance admin's user list shows them.
 
 #### 2.11.7 Rate limits
 
-Built for `start`, the callback, `GET` and `POST /auth/oauth/signup` and
-the sign-up mails (part 2a); the other rows come with what they limit.
+Built for `start`, the callback, `POST /me/identities/{provider}/start`, `GET` and
+`POST /auth/oauth/signup` and the sign-up mails (part 2a); the other rows come with what
+they limit.
 
 | What | Limit |
 |---|---|

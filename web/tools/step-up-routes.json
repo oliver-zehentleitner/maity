@@ -8,6 +8,12 @@
       "route": "POST /me/deletion"
     },
     {
+      "route": "POST /me/identities/{provider}/start"
+    },
+    {
+      "route": "DELETE /me/identities/{identity_id}"
+    },
+    {
       "route": "POST /auth/password"
     },
     {

@@ -839,6 +839,14 @@ provider's outage, and the lock is held until the decision commits, so
 a switch-off during the exchange is never told apart by the page (a
 third review of #2855, at b4bb18fc).
 
+The callback of a link flow (§2.11.5, pull request #2854) has the same
+gap, and merging #2866 into that branch closed it the same way: the
+transaction that links reads the consumed flow again, locked, before
+`identities.link`, and links nothing when it is gone, so a provider turned
+off while it answered links no identity, also when it is on again by
+then. The flow is read before the account's lock, as the lock order
+above has it.
+
 Every writer takes these locks in one global order: the flow
 (`oauth_flow`), then the draft (`oauth_signup`), then the pending
 registrations and the per-address lock, then the account (its
