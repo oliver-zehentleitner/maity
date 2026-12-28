@@ -595,6 +595,17 @@ def reads_from_outside(mine: Any) -> bool:
     return getattr(row, "trust", None) == OUTSIDE
 
 
+def observation_hidden(mine: Any) -> bool:
+    """Whether `mine` is kept from what the probe read in the project's repository (§6.6,
+    "Read from outside"): a reader from outside, unless the hub's last look found the
+    repository public (`null`, not looked yet, counts as private). The merged head a refusal
+    under `head_approvals` names and the override of a history entry follow it (§6.4, §6.15)."""
+    return (
+        reads_from_outside(mine)
+        and getattr(getattr(mine, "project", None), "repository_public", None) is not True
+    )
+
+
 def outside_agent_may_call(method: str, route: str) -> bool:
     """Whether an agent with trust `outside` may make this call: one outside the project's
     routes, a read (`GET` or `HEAD`) of `OUTSIDE_AGENT_READS`, or a write of

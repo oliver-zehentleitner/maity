@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, events, forge, merged, own_approvals, probe
+from maity_hub import approved_head, clock, events, forge, merged, own_approvals, probe
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import factory, flow
@@ -1553,3 +1553,97 @@ def test_under_admin_the_merge_stands_for_the_admin_step(
     probe.observe_report(migrated, READER, card_id)
     assert _closed_or_why(migrated, card_id) == (True, [])
     assert _status(migrated, card_id) == "done"
+
+
+# --- the approved head (§2.3 "Approved head", §6.6; tsk-pr6nnta8jaf5) ---------------------------
+
+
+def _approve(who: Any, card_id: str, head: str) -> None:
+    sent = who.post(
+        f"{BASE}/events",
+        {
+            "kind": "message",
+            "type": "review_result",
+            "to": "all",
+            "body": "Approved.",
+            "task_id": card_id,
+            "review": {
+                "subject": "#7",
+                "head": head,
+                "verdict": "approve",
+                "cites": [{"path": "docs/api.md", "line": 1, "quote": "x"}],
+            },
+        },
+    )
+    assert sent.status_code == 201, sent.text
+
+
+@pytest.mark.parametrize("authority", ["holder", "admin"])
+def test_auto_acts_as_notify_on_a_card_whose_merged_head_is_not_approved(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: FakeGitHub,
+    authority: str,
+) -> None:
+    """Under `policy.head_approvals` above 0 the hub's own close needs the merged head, here
+    the reported one, to be an approved head: with one approval short, or an approval of
+    another head, `task_merged` says `closed: false` with `blocked_by: head_approvals`."""
+    _policy(owner, done_authority=authority, merged_closes="auto", head_approvals=2)
+    github.pull(7, merged=True)
+    _, card_id = _reported(github, owner, make_client)
+    _approve(flow.agent(make_client, owner, role="reviewer"), card_id, _report()["head"])
+    _approve(flow.agent(make_client, owner, role="reviewer"), card_id, OTHER)
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (False, ["head_approvals"])
+    assert _status(migrated, card_id) == "review"
+
+
+def test_auto_closes_a_card_whose_merged_head_is_an_approved_head(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    _policy(owner, done_authority="holder", merged_closes="auto", head_approvals=2)
+    github.pull(7, merged=True)
+    _, card_id = _reported(github, owner, make_client)
+    for _ in range(2):
+        _approve(flow.agent(make_client, owner, role="reviewer"), card_id, _report()["head"])
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (True, [])
+    assert _status(migrated, card_id) == "done"
+
+
+def test_at_0_auto_closes_a_card_nobody_approved_as_before(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """The default, set by hand here: no head is approved and none needs to be."""
+    _policy(owner, done_authority="holder", merged_closes="auto", head_approvals=0)
+    github.pull(7, merged=True)
+    _, card_id = _reported(github, owner, make_client)
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (True, [])
+    assert _status(migrated, card_id) == "done"
+
+
+def test_the_hubs_own_close_is_nobodys_move_and_counts_review_results_only(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """A human's signature left on the card from an earlier policy approves nothing for the
+    hub's own close (§6.6): only review results count for it."""
+    _policy(owner, done_authority="holder", merged_closes="auto", head_approvals=1)
+    github.pull(7, merged=True)
+    _, card_id = _reported(github, owner, make_client)
+    mark = {"by": owner.id, "at": clock.rfc3339(clock.now()), "revision": 1}
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card_id)
+            .values(approvals={"review": mark, "test": None})
+        )
+    probe.observe_report(migrated, READER, card_id)
+    assert _closed_or_why(migrated, card_id) == (False, ["head_approvals"])
+    # By hand the same signature counts: the holder's own move passes on it (§2.3).
+    with migrated.connect() as conn:
+        card = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
+        project = conn.execute(select(t.project)).one()
+        assert approved_head.unapproved(conn, card, project, signatures=False) is not None
+        assert approved_head.unapproved(conn, card, project) is None

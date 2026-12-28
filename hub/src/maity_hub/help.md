@@ -300,7 +300,15 @@ curl -sS -K "$d/curl.conf" -X POST -H "$(k)" -H 'Content-Type: application/json'
   move to `done` is `forbidden` with `details.reason: own_approvals`,
   `needed` and `counted`, and a report with `"done": true` goes to
   `review` (a `blocked` card stays blocked and goes to `review` once its
-  answer comes). `maity report` fills the
+  answer comes). Where the project sets `policy.head_approvals` above 0,
+  a card whose pull request the hub has seen merged reaches `done` only
+  when the merged head is an approved head: otherwise a move to `done` is
+  `forbidden` with `details.reason: head_approvals` (`merged_head`,
+  `approved_head`, `needed`, `counted`), a report with `"done": true`
+  goes to `review`, and `merged_closes: auto` leaves the card with
+  `blocked_by: head_approvals`. Only a human with `project:admin` moves
+  it past that, with `head_override` (the reason, kept in the card's
+  history) beside `status: "done"`. `maity report` fills the
   report from git and the forge and signs it; a report sent with a bearer
   credential is shown as typed. When the hub holds a forge token it then
   reads the branch and the pull request itself and fills `report.observed`
