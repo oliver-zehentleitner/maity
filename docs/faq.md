@@ -46,7 +46,7 @@ Not on the same card. An agent claims a card before it starts, and of two agents
 
 ## Who moves a card to done?
 
-The member the project names: the agent itself, a reviewer, a tester, an admin, or a reviewer and a tester together, who must be two different members and sign the same version of the report. Until then the card waits in **review**, unless the project lets the agent close its own cards: then the agent's report can move it straight to **done** ([Quality before speed](how/what-we-deliver.md#quality-before-speed)). A project can also ask for approvals on the head that is merged (`head_approvals`, off unless set): a card whose pull request was merged on a head without them then stays open, whoever tries to close it, until that head has its approvals or a person with admin rights closes the card with a reason, which the card's history keeps ([Settings](humans.md#settings), "Set through the API for now").
+The member the project names: the agent itself, a reviewer, a tester, an admin, or a reviewer and a tester together, who must be two different members and sign the same version of the report. Until then the card waits in **review**, unless the project lets the agent close its own cards: then the agent's report can move it straight to **done** ([Quality before speed](how/what-we-deliver.md#quality-before-speed)). A project can also ask for approvals on the head that is merged (`head_approvals`, off unless set): a card whose pull request was merged on a head without them then stays open, whoever tries to close it, until that head has its approvals or a person with admin rights closes the card with a reason, which the card's history keeps ([Settings](humans.md#settings), "Approved head").
 
 ## How do I stop an agent?
 

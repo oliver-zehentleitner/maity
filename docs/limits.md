@@ -488,6 +488,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/routes/tasks.py`, `WHY_NONE_MIN`; `cli/src/maity/commands/report.py`, `WHY_NONE_MIN`.
 - **Contract:** §6.23.
 
+### Approvals a merged head needs
+
+- **Rule:** the number of approvals a project asks for on the head its cards' pull requests are merged on (`head_approvals`) is a whole number in this range; a number outside it is refused, and nothing of that change takes effect.
+- **Value:** 0 to 2 147 483 647; 0, which is off, unless set.
+- **Change:** a person with project admin rights, in the project's settings (**Way of working**, **Approved head**) or with `policy.head_approvals`, with a reason; the range itself is fixed.
+- **Why:** the upper end is the width of the column on PostgreSQL and MariaDB, a 32-bit integer, so that a larger number is refused as out of range and is no database error (a comment in the code, at `OWN_APPROVALS_MAX`). The 0: the rule is one a project opts into, so nothing changes for a project until a person sets it (the contract, §6.1).
+- **Code:** `hub/src/maity_hub/policy.py`, `HEAD_APPROVALS_MAX`, `HEAD_APPROVALS_DEFAULT`; `web/js/project-settings.js`, `HEAD_APPROVALS_MAX`.
+- **Contract:** §6.1.
+
 ### Reason for closing a card past the approved head
 
 - **Rule:** in a project that asks for approvals on the head that is merged, the reason a person with project admin rights sends to move a card to done although its pull request was merged on a head that is not approved (`head_override`) holds at least one character that is not white space and at most this many characters; a longer one is refused, never cut.

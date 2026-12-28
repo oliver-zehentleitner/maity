@@ -23,9 +23,11 @@
   project" and the architecture page say what a project
   that asks for approvals on the merged head (`policy.head_approvals`)
   does to a card's move to done, what lifts the refusal and who may; the
-  limits page has the length of the reason given with an override; the
-  dashboard guide describes **Rules for each role**,
-  the switches for the built-in quality items.
+  limits page has the length of the reason given with an override and the
+  range of the number; the dashboard guide describes **Approved head**
+  under Way of working and what the board says when such a move is
+  refused, and **Rules for each role**, the switches for the built-in
+  quality items.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.
