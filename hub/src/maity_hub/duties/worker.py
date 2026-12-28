@@ -99,7 +99,8 @@ def _advance(conn: Connection, duty: Any, now: datetime) -> None:
 
 def _closed(conn: Connection, project_id: str, now: datetime) -> None:
     """An archived project (§21.2): a `pending` occurrence ends `skipped` (`project_closed`),
-    and no due time opens; on leaving `archived` the times count from then."""
+    and no due time opens: each is passed over as it comes. The anchor stays, so on leaving
+    `archived` the due times keep their rhythm."""
     for row in _pending(conn, project_id):
         occurrences.end_by_hub(
             conn, row, duties.load(conn, row.duty_id), "skipped", "project_closed"

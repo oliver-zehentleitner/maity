@@ -253,7 +253,7 @@ occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's ten answers to the C1 plan on card tsk-qc2p15ekfyx9, 2026-12-28; contract `docs/api.md` §21.1, §21.2, §21.3, §21.4
+**Source:** the lead's ten answers to the C1 plan on card tsk-qc2p15ekfyx9, 2026-12-28; the lead's rulings on the C1 report the same day (points 4 and 5); contract `docs/api.md` §21.1, §21.2, §21.3, §21.4
 **Revisit when:** C3 (tsk-gkn3qzantgsd) builds role duties, the consent path and the §21.4 hooks, or the digest card builds the missed-duty lines
 
 The calendar is built in parts. C1 is member duties end to end: the tables, the
@@ -287,6 +287,13 @@ Within C1, the lead settled what the contract left open:
   under it.
 - **A delete** removes the duty's row. Its occurrences keep `duty_id` and read the
   text as `null`.
+- **Leaving `archived`** does not reset a duty's anchor (the lead's ruling on the C1
+  report): the due times keep their rhythm, and those of the archived time open nothing.
+  The plan reset it, as after a change of `schedule`; C1 was built without that, and the
+  lead had §21.2 say so as the rule, so nobody expects otherwise.
+- **The §9.6 check of a named `escalate_to`** on a duty set by others is built in C1, not
+  left to a later card (the lead's ruling on the C1 report): the hub's own gate judges
+  the target as a work message of the setter's, so the check cannot drift from §9.6.
 
 **Reason:**
 - **Why refuse, not half-build.** A role owner stored without its offer would open
@@ -312,23 +319,24 @@ Within C1, the lead settled what the contract left open:
 - Recomputing `self_set` after an edit: a duty would move in and out of the agent's
   bounds by who last touched its text.
 
-## Whether a snooze resets the unanswered count is open between the contract and the C1 answers
+## A snooze keeps the unanswered count: the contract stands over the C1 answer
 
 **Id:** 23b02a55-303b-4070-aa1b-55a4b862152f
 **Type:** constraint
-**Status:** open
+**Status:** active
 **Evidence:** confirmed
-**Verification:** contradicted — the lead's answer 5 to the C1 plan (card tsk-qc2p15ekfyx9, 2026-12-28) resets `unanswered` on any action of the holder, a snooze included; `docs/api.md` §21.3 ("Snooze") and the entry above (3b1e960e-bae3-476e-a032-45872fc5f049, "Why a snooze keeps the unanswered count") keep it
-**Source:** the lead's answer 5 to the C1 plan; contract `docs/api.md` §21.3; the entry 3b1e960e-bae3-476e-a032-45872fc5f049 of this file
-**Revisit when:** the lead rules on which one stands
+**Verification:** corroborated — the lead's ruling on the C1 report (card tsk-qc2p15ekfyx9, 2026-12-28) names `docs/api.md` §21.3 the rule and its own earlier answer 5 wrong; the hub builds §21.3
+**Source:** the lead's ruling on the C1 report, 2026-12-28; the lead's answer 5 to the C1 plan; contract `docs/api.md` §21.3; the entry 3b1e960e-bae3-476e-a032-45872fc5f049 of this file
+**Revisit when:** holders routinely snooze into an escalation they meant to put off
 
-Both sources are recorded; neither overwrites the other. C1 keeps the contract as it
-stands: a snooze leaves `unanswered` as it is, and `done` and `skipped` reset it. The
-change to reset it on a snooze too is one line in the hub and one sentence in §21.3,
-should the lead confirm the answer over the contract.
+The contract and the lead's answer 5 to the C1 plan disagreed: the answer reset
+`unanswered` on any action of the holder, a snooze included; §21.3 keeps it. The lead
+ruled for the contract. A snooze leaves `unanswered` as it is, and only `done` and
+`skipped` reset it. That is what C1 builds.
 
-**Reason:** the contract's own reason, recorded above: resetting the count on a snooze
-lets a holder snooze past the escalation without anyone being told. The C1 answer may
-not have weighed it; that is not known.
+**Reason:** the contract's own reason, recorded above (3b1e960e-bae3-476e-a032-45872fc5f049,
+"Why a snooze keeps the unanswered count"): resetting the count on a snooze lets a holder
+snooze past the escalation without anyone being told.
 
-**Rejected alternatives:** unknown until the ruling.
+**Rejected alternative:** resetting `unanswered` on a snooze too, as the answer 5 had it:
+withdrawn by the lead in favour of §21.3.

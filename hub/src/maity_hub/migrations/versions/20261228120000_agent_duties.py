@@ -14,7 +14,7 @@ Empty, no backfill: no duty existed before. The downgrade drops the three tables
 every duty and occurrence written since.
 
 Revision ID: 20261228120000_agent_duties
-Revises: 20261227120000_unconfirmed_end
+Revises: 20261225215500_unlinked_ids
 Create Date: 2026-12-28
 """
 
@@ -26,7 +26,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql, postgresql
 
 revision: str = "20261228120000_agent_duties"
-down_revision: str | None = "20261227120000_unconfirmed_end"
+down_revision: str | None = "20261225215500_unlinked_ids"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

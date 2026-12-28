@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, delete, func, insert, select, update
 
-from maity_hub import agent_owners, clock, events
+from maity_hub import agent_owners, chat_gate, clock, events
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.duties import schedule as sched
@@ -222,9 +222,13 @@ def _number(name: str, value: Any) -> int:
     return value
 
 
-def check_escalate_to(conn: Connection, project_id: str, target: Any, value: Any) -> str | None:
+def check_escalate_to(
+    conn: Connection, project_id: str, target: Any, value: Any, setter: Membership | None = None
+) -> str | None:
     """A named target (§21.1, "Escalation targets"), stored as its member id; `reports_to`
-    and null are stored as null. Only a member of the agent's own owner passes."""
+    and null are stored as null. Only a member of the agent's own owner passes. On a duty set
+    by others, `setter` is the member writing it: an agent target must also be one the setter
+    may already wake under §9.6, judged as a work message of the setter's to it is."""
     if value is None or value == "reports_to":
         return None
     if not isinstance(value, str):
@@ -247,13 +251,27 @@ def check_escalate_to(conn: Connection, project_id: str, target: Any, value: Any
             "a duty escalates within the agent's owner only",
             {"reason": "escalate_cross_owner"},
         )
+    if setter is not None and row.agent_id is not None:
+        _, held = chat_gate.gate(conn, project_id, setter, [f"member:{row.agent_id}"])
+        if held:
+            raise ApiError(
+                403,
+                "forbidden",
+                "a duty escalates only to a member its setter may already wake",
+                {"reason": "escalate_not_admitted"},
+            )
     return member_id(row)
 
 
 def checked(
-    conn: Connection, project_id: str, target: Any, fields: dict[str, Any], now: datetime
+    conn: Connection,
+    project_id: str,
+    target: Any,
+    fields: dict[str, Any],
+    now: datetime,
+    setter: Membership | None = None,
 ) -> dict[str, Any]:
-    """The columns the given fields set, each checked."""
+    """The columns the given fields set, each checked; `setter` as for `check_escalate_to`."""
     values: dict[str, Any] = {}
     if "title" in fields:
         values["title"] = _title(fields["title"])
@@ -268,7 +286,9 @@ def checked(
         if name in fields:
             values[name] = _number(name, fields[name])
     if "escalate_to" in fields:
-        values["escalate_to"] = check_escalate_to(conn, project_id, target, fields["escalate_to"])
+        values["escalate_to"] = check_escalate_to(
+            conn, project_id, target, fields["escalate_to"], setter
+        )
     if "enabled" in fields:
         if not isinstance(fields["enabled"], bool):
             raise invalid({"enabled": "not_a_boolean"})
@@ -392,8 +412,8 @@ def create(
             raise invalid({name: "required"})
     now = clock.now()
     values: dict[str, Any] = {**DEFAULTS, "enabled": True, "body": None, "escalate_to": None}
-    values.update(checked(conn, project.id, target, fields, now))
     self_set = kind == "self"
+    values.update(checked(conn, project.id, target, fields, now, None if self_set else mine))
     check_bounds(
         conn, project.id, target, None, values["schedule"], values["enabled"], self_set, now
     )
@@ -456,7 +476,7 @@ def update_duty(
     if project.state == "archived" and (enabling or "schedule" in given):
         raise project_closed(project.state)
     now = clock.now()
-    values = checked(conn, project.id, target, given, now)
+    values = checked(conn, project.id, target, given, now, None if row.self_set else mine)
     schedule = values.get("schedule", row.schedule)
     enabled = values.get("enabled", bool(row.enabled))
     if enabling and "schedule" not in values and sched.is_one_off(schedule):

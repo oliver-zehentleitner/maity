@@ -361,6 +361,49 @@ def test_another_owners_admin_is_refused_until_c3_but_may_delete(
     assert delete(admin, duty["id"], {"reason": "gone"}).status_code == 200
 
 
+def test_a_setter_names_only_an_escalation_target_it_may_already_wake(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # §21.1, "Escalation targets": on a duty set by others, a named target is one the setter
+    # may already wake under §9.6. A boss of another owner (with `line_consent`) sets a duty
+    # for its subordinate; the subordinate's owner has admitted nobody for that boss.
+    friend = flow.human(make_client, migrated, "friend")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "member", human_id=friend.id)
+    lent = factory.agent(migrated, project_id, friend.id)
+    peer = factory.agent(migrated, project_id, friend.id)
+    boss = flow.agent(make_client, owner)
+    with migrated.begin() as conn:
+        boss_row = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == boss.id)
+        ).scalar_one()
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == lent.membership_id)
+            .values(reports_to=boss_row, line_consent=True)
+        )
+    held = create(boss, body(lent.agent_id, now, escalate_to=peer.agent_id))
+    assert held.status_code == 403, held.text
+    assert reason_of(held) == "escalate_not_admitted"
+    # A human is no agent the gate holds, and `reports_to` names nobody: both pass.
+    to_friend = create(boss, body(lent.agent_id, now, escalate_to=friend.id))
+    assert to_friend.status_code == 201, to_friend.text
+    duty = to_friend.json()
+    edit = boss.patch(
+        f"{BASE}/duties/{duty['id']}", {"escalate_to": peer.agent_id, "reason": "to the peer"}
+    )
+    assert edit.status_code == 403, edit.text
+    assert reason_of(edit) == "escalate_not_admitted"
+    # The agent's own duty is self-managed: any member of its own owner passes.
+    itself = flow.Agent(make_client(), lent.value, lent.credential_id, lent.agent_id, lent.instance)
+    own = create(itself, body(lent.agent_id, now, escalate_to=peer.agent_id))
+    assert own.status_code == 201, own.text
+
+
 def test_an_archived_project_takes_no_new_duty(
     owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
 ) -> None:
