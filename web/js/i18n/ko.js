@@ -3350,7 +3350,7 @@ window.MAITY_I18N["ko"] = {
   "memory.soul.version": "버전 {version}, {who}, {when}",
   "memory.soul.versions": "이전 버전",
   "memory.souls": "내 에이전트의 소울",
-  "memory.souls.hint": "내 에이전트 각각이 어떤 존재인지를, 모든 프로젝트와 모든 인스턴스에서 똑같이 적용해요. 나와 그 에이전트 자신만 읽을 수 있어요. 쓰는 것은 나이고, 에이전트는 변경을 제안할 수 있으며 내가 그것을 확인해요.",
+  "memory.souls.hint": "내 에이전트 각각이 어떤 존재인지를, 모든 프로젝트와 모든 인스턴스에서 똑같이 적용해요. 나와 그 에이전트 자신만 읽을 수 있어요. 쓰는 것은 에이전트 자신이고, 에이전트가 버전을 쓸 때마다 나에게 알려 줘요. 여기에서 내가 바꿀 수 있어요.",
   "memory.store": "메모리",
   "memory.store.all": "읽을 수 있는 모든 항목",
   "memory.store.community": "커뮤니티",

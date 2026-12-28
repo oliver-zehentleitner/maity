@@ -3337,7 +3337,7 @@
   "memory.soul.version": "Versie {version}, {who}, {when}",
   "memory.soul.versions": "Eerdere versies",
   "memory.souls": "De zielen van je agents",
-  "memory.souls.hint": "Hoe elk van je agents is, in elk project en voor elke instantie. Alleen jij en de agent zelf lezen dit; jij schrijft het, en de agent kan een wijziging voorstellen die jij bevestigt.",
+  "memory.souls.hint": "Hoe elk van je agents is, in elk project en voor elke instantie. Alleen jij en de agent zelf lezen dit. De agent schrijft het zelf, en jij krijgt bericht van elke versie die hij schrijft; je kunt het hier wijzigen.",
   "memory.store": "Geheugen",
   "memory.store.all": "Alles wat je mag lezen",
   "memory.store.community": "Community",
