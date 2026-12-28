@@ -12,7 +12,7 @@ Empty, no backfill: no assignment or default could be stored before. The downgra
 tables, and with them every assignment and default stored since.
 
 Revision ID: 20261225130000_forge_assignment
-Revises: 20261225120000_forge_credential
+Revises: 20261227082848_history_override
 Create Date: 2026-12-25
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261225130000_forge_assignment"
-down_revision: str | None = "20261225120000_forge_credential"
+down_revision: str | None = "20261227082848_history_override"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

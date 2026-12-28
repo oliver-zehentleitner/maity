@@ -6140,12 +6140,14 @@ together.
 
 **Id:** 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the pull request of card tsk-hbe2rrx3h2ja, 2026-12-14 and 2026-12-15, where neither the card nor the design settled these (inferred: the one kind, the prompt naming no `maity` command); for what the prompt says about the push, the lead's decisions of 2026-12-22 (confirmed): on #2601, a GitLab placement keeps the plain `git push`, and on card tsk-3wn3zrafw4ss, the text follows that behaviour and promises no login; for the prompt where a push key is offered, the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (a push to GitLab through `maity git push` with a key the runner holds; confirmed) and card tsk-8y6f60znbr6c, whose wording of the two forms is its own (inferred); `adapters.py` (GITLAB_PROMPT, GITLAB_KEY_PROMPT, GITLAB_PUSH_PROMPT, `_sandbox_prompt`), `commands.py` (`_check_repositories`); tests in `cli/tests/test_adapters.py`, `cli/tests/test_runner.py` and `cli/tests/test_pushkey.py`
 **Revisit when:** another kind than `gitlab` is needed in `[forges]`, or `maity glab mr` lands (the design's card 5) and the prompt names it, or another harness, Claude Code without its sandbox or an ssh host is offered a push key and its prompt has to say what its rules can and cannot deny
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-15
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
+**See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
+**See:** runner.md#the-runner-names-the-token-file-and-keeps-it-out-of-every-sandbox-check-warns-and-never-refuses-and-a-token-in-a-variable-is-refused-in-words — 5cf82b58-8878-43bb-84b8-6ad2e3b90e52 — as of 2026-12-27
 
 A host `[forges]` does not name is GitHub's, so `gitlab` is the only
 kind an entry takes; `github.com` cannot be listed, and `gitlab.com`
@@ -11258,6 +11260,7 @@ where the grant's `network` lets it reach GitHub, no longer gets it.
 **Source:** the owner's decision of 2026-12-22 on card tsk-qdcg3ecg11kw (an SSH key or deploy key per repository grant, held by the runner's stock ssh-agent, the key fed on standard input; every runner and harness in the end; the key's source later the hub) and the lead's answers of 2026-12-22 on the part-2 plan (one agent per placement; a path the record does not take is refused and said, not moved; 2a in two pull requests, sandboxed Claude Code on a local target first; Codex and ssh hosts with the owner) (confirmed); the module's shape, the file checks, the host key selection, the order of record and agent, the configurations that get a key and the cleanup are the two pull requests' own (inferred; cards tsk-4vsyqe7r28bq and tsk-8y6f60znbr6c, the second on the lead's go of 2026-12-22 for slice 2a-B), read against ssh-agent(1), ssh-add(1), sshd(8), ssh_config(5) and sudoers(5) on the build machine; the review round 1 of the first pull request, #2819 (the host key rule, the tick's end of agents, the end's waits, the loader's own session; the review ran the start and the stop against OpenSSH 10.0p2, where `ssh-add -` took the key on standard input: reported by the review, not run here) and its round 2 (which reading of the sessions judges an agent; local targets only) and round 3 (one state per placement under one lock; the probe that answers yes, no or nothing) and round 4 (a start whose thread cannot be started); the review round 1 of the second pull request, #2822 (the record read from the disk at every start; the record's size) and its second review (the tools of a start found as `check` finds them); card tsk-p5d5nza8vkt3 (the listing and a name that goes while it reads), 2026-12-23; the review of #2835 and card tsk-1n85bfjsd5bs (the listing by directory handle; the shape of a name read as a placement's), 2026-12-23; `cli/runner/src/maity_runner/pushkey.py`, `config.py` (`push_key`, `[forge_ssh]`), `supervisor.py` (`_push_key`, `_end_push_agents`, `_read_push_agents`, `_stop_push_agent`, `_private`), `adapters.py` (`Context.push_key`, `pushes_through_maity`), `commands.py` (`_check_push_keys`); tests in `cli/tests/test_pushkey.py` and `cli/tests/test_pushkey_push.py`
 **See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-22
 **See:** runner.md#a-codex-placements-push-goes-to-the-runner-through-a-push-request-file-and-the-runner-pushes-from-outside-the-sandbox — 52fdc47f-e82e-4694-8867-7028f59ac8ae — as of 2026-12-25
+**See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
 **Revisit when:** the hub hands out the keys (`push_key_for` gets a second source); the owner decides Codex or ssh hosts (their lines in `pushkey.excluded`); other harnesses get a key; an `ssh-add` older than the one the review ran turns out not to take a private key on standard input (`load_key` is the one function to replace, and how is the owner's to say); agents are to be shared by a repository's placements; ssh turns out to match a host name otherwise than `pushkey._matches` (the case of letters is this code's reading, not the manuals'); a record or an agent is to be gone sooner than the tick after its session; a start loses its agent's pid before the pid file is written (then nothing finds that agent)
 
 Decided by the owner and the lead (confirmed): the key is one per
@@ -11650,6 +11653,7 @@ writing what maity refuses, whichever of the two changes.
 **See:** runner.md#which-forge-a-repository-is-on-is-the-runners-own-forges-list-only-gitlabs-records-carry-a-first-line — ad67c871-730e-4cb8-bdfb-ab4af39b9d3f — as of 2026-12-22
 **See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-22
 **See:** runner.md#a-codex-placements-push-goes-to-the-runner-through-a-push-request-file-and-the-runner-pushes-from-outside-the-sandbox — 52fdc47f-e82e-4694-8867-7028f59ac8ae — as of 2026-12-25
+**See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
 **Revisit when:** the record's form changes (the runner reads back what it writes with `ssh_record_fields`); the hub hands out the keys instead of a file on the runner; a Codex placement is to push through maity (its maity runs inside its sandbox and its records lie in the clone); `maity git fetch` or the HTTPS token is built; a forge takes git over ssh under another account than `git`; an ssh older than the options here is to be supported, or one that reads them differently
 
 Decided by the owner and the lead (confirmed): a push to a GitLab
@@ -11974,3 +11978,426 @@ channel, and begin its key's agent beside a running push); persisting
 `push_pending` (a restart leaves at most the mark, requests and answers
 of a channel being cleared, which the placement's next Codex start
 clears).
+
+## `maity glab mr merge` reads its token itself, from the source the runner's `forge_token` record names; the hub holds, sees and limits nothing
+
+**Id:** e4a1b9ac-2859-4d3e-9f35-36380e151069
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's answer on the token source (request req-qexs15etjsvg), 2026-12-25, relayed on card tsk-4tsssng2mzkt, and the plan's delta written after it (confirmed: maity reads the token itself from a file or a variable the runner's configuration names per repository; the hub and the command limit neither the token's kind nor how many projects an agent has one for); the lead's order on the card, 2026-12-27, to record this with slice 1 (confirmed); the lead's ruling on the card, 2026-12-27, that the record takes both forms and only the file is built, no variable source for now (confirmed); the record's form and grammar and the read of the file are slice 1's own (inferred); the design file `docs/design/gitlab-agent-side.md` (Q1 (A), "The transport"); `cli/src/maity/forgetoken.py`, `cli/src/maity/glabmr.py` (`run`); tests in `cli/tests/test_forgetoken.py` and `cli/tests/test_glabmr.py`; the review of the pull request #2885, 2026-12-27, for the link in a parent directory
+**See:** runner.md#maity-git-push-pushes-to-a-gitlab-repository-over-ssh-with-what-the-runners-push_ssh-record-names-the-key-stays-behind-an-ssh-agent — 5ce144b1-b282-471c-8bda-8e7d492d3ce4 — as of 2026-12-27
+**See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-27
+**See:** runner.md#gitlab-is-the-only-forges-kind-and-the-gitlab-prompt-names-no-merge-request-command-before-maity-glab-exists-it-names-maity-git-push-only-where-a-push-key-is-offered — 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4 — as of 2026-12-27
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-27
+**See:** https://github.com/oliver-zehentleitner/maity — f15d5d35-a53a-4a65-9208-8ee2f77b6478 — as of 2026-12-27
+**See:** runner.md#the-runner-names-the-token-file-and-keeps-it-out-of-every-sandbox-check-warns-and-never-refuses-and-a-token-in-a-variable-is-refused-in-words — 5cf82b58-8878-43bb-84b8-6ad2e3b90e52 — as of 2026-12-27
+**Revisit when:** an `env` source is to be read; a source kind is added to the record (a helper of the runner's that holds the token, the hub's credential store); the record's form changes; the command is to run for a lead joined by hand, without a runner; a token file is to be read on Windows
+
+Decided by the owner (confirmed): a placed lead's merge of a GitLab
+merge request is made by `maity` itself, with a token `maity` reads at
+each call from a file or an environment variable that the agent's admin
+configures per repository on the runner. The hub neither holds nor sees
+that token. Neither the hub nor the command limits which kind of token
+it is, what it may do, or how many projects an agent has one for.
+
+What slice 1 builds of it is maity's side only, and its shape is the
+build's own (inferred). One record of the runner's, `forge_token`,
+beside the lead record in the placement's own directory, names the
+source and never the token: `v1`, then `file <absolute path>` or
+`env <NAME>`. The record is the seam, as `push_ssh` is for the push key
+(5ce144b1-b282-471c-8bda-8e7d492d3ce4): the command asks
+`forgetoken.source` and `forgetoken.read` and knows nothing else about
+where a token is kept, so a later source is one more second line of the
+same record. The grammar takes both kinds from the start; only `file`
+is read, and an `env` record is refused in words without the variable
+being looked at. The file is opened once, its own name no link
+(`O_NOFOLLOW`), never waited on, a regular file of at most 4096 bytes
+that holds exactly one line; POSIX only, refused in words on Windows.
+
+The runner's side is slice 2 of the same card, built on 2026-12-27:
+the grant's key `forge_token_file`, the record written beside the lead
+record, the file among the paths every sandbox is denied, `check` and
+its warnings, the lead's prompt sentence and the admin's documentation
+of the trade-off. What that slice decided where nothing was fixed is
+its own entry (5cf82b58-8878-43bb-84b8-6ad2e3b90e52). Without the key
+in the grant every call still ends with "the runner names no token
+source". With the prompt sentence, the condition of the entry on the
+GitLab prompt fired (74e08d8a-b4ad-4d09-a34c-aed0c052fbb4, set to
+`needs-review`).
+
+What the push's entry recorded on 2026-12-22 stands for the push: there
+the key stays behind an ssh agent, and "maity's git reading the key
+file" was rejected because the file would have to be readable by the
+agents' user. For the merge the owner now accepts exactly that: a token
+file the agents' user reads. The two differ on purpose, by the owner's
+two decisions, and neither entry replaces the other.
+
+Limits the build leaves as they are (inferred, accepted in the review
+of the pull request on condition that they are recorded):
+- The command does not check the token file's owner or mode. Who may
+  read the file is the admin's choice under the owner's answer; the
+  runner's `check` warns about it with the mode and does not refuse.
+- `O_NOFOLLOW` covers the file's own name only. A link in a directory
+  above it is followed. The path comes from the runner's record, which
+  lies in the runner's directory for the placement and which the agent
+  does not write, so the session cannot point the read elsewhere.
+
+**Reason:** the owner's answer, which asks for the direct read and for
+no limit by the hub or the command. Why the owner preferred it to the
+helper is not recorded here beyond that answer. For the record as the
+seam: the command then depends on one small grammar, and a later source
+changes the runner and `forgetoken`, not the merge command.
+
+**Rejected alternatives:**
+- A helper on the runner's side that holds the token and makes the call
+  or hands the token out, built first (the plan's earlier
+  recommendation): dropped from this card by the owner's answer. It
+  stays possible as a later source kind in the same record.
+- The hub's forge write credential store first
+  (f15d5d35-a53a-4a65-9208-8ee2f77b6478): its runner part is built
+  after the work on the existing paths, and the contract names this
+  card's path as one that stays beside it. It too is a later source
+  kind.
+- Prescribing the token (a project access token with one role): ruled
+  out by "must not limit"; it becomes advice in the admin's
+  documentation, and any token GitLab accepts is taken.
+- Refusing on the `single` layout, where every process of the one user
+  can read the file: `check` warns and nothing refuses, for the same
+  reason.
+- Checking the token file's owner and mode in the command: the same
+  reason; the warning belongs to `check`.
+- Reading the `env` source now: in a placed session the variable
+  exists only if the runner passes it in, and then every command of the
+  session reads it, sandboxed code included, which a file avoids. The
+  lead ruled on 2026-12-27 (confirmed): the record takes both forms and
+  only the file is built, no variable source for now. Neither slice
+  reads or writes one.
+
+## What the build of `maity glab mr merge` settled where the plan did not: no check after the merge, fields fail closed, and no output holds the token however GitLab's answer spells it
+
+**Id:** 2451810b-cb45-47ba-a039-689eefe09eb0
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the pull request #2885 of card tsk-4tsssng2mzkt, slice 1, where the plan left these open (inferred: every decision below is the build's own); the review of the pull request, 2026-12-27, which accepted decisions 1 and 5 on condition that they are recorded, found that a token spelled in JSON escapes reached the output, and noted that 406 is not documented for the merge endpoint (confirmed for the findings); the lead's order on the card, 2026-12-27, to redact after decoding or refuse such an answer (confirmed); the design file `docs/design/gitlab-agent-side.md`, Q3 (A); `cli/src/maity/glabmr.py`, `cli/src/maity/gitlabapi.py`, `cli/src/maity/forgetoken.py` (`Token.within`, `Token.blanked`); tests in `cli/tests/test_glabmr.py` and `cli/tests/test_gitlabapi.py`; for decision 9, the pull request's Windows CI jobs on 4888c8c3, 2026-12-27, as the lead reported them on the card (the logs were not read where the fix was written), and the fix's tests, which run the Windows way on Linux with stand-in stores (inferred: the fix was not run on Windows before its push); the second review of the pull request, 2026-12-27, which found that the train check took a JSON 0 and 0.0 for false and that a body whose end came after the call's limit counted as an answer (confirmed for the findings; what decision 8 now says stays unbounded is the fix's own reading of `http.client`, inferred). GitLab's names and statuses are from its documentation and were run against no GitLab
+**See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
+**See:** commands.md#which-head-a-merge-command-merges-is-decided-in-one-module-that-knows-no-forge-no-failed-read-is-ever-read-as-the-rule-is-off — c6f58b3c-5570-44e7-8543-487e6a5beb85 — as of 2026-12-27
+**See:** runner.md#a-placed-lead-merges-edits-readies-and-reads-ci-through-maity-gh-gated-by-a-grant-and-the-hubs-role — fada2113-3767-4eb2-a26a-c21e693a4e1a — as of 2026-12-27
+**See:** https://github.com/oliver-zehentleitner/maity — f99367c3-b4bc-4af6-a6a6-71333b44afc4 — as of 2026-12-27
+**See:** https://github.com/oliver-zehentleitner/maity — 94a63a78-717b-4efa-a298-452c6c3af4d5 — as of 2026-12-27
+**Revisit when:** the test bed runs the command against a real GitLab (every name and status here is unverified); the check after the merge is wanted (it needs the target branch's head read before the call); GitLab's merge endpoint answers 406, or its documentation lists it; a caller shows a number, a header or a status text of GitLab's answer; `textsafe` changes how it writes a character it does not pass; a token source other than a file is read; the command's time limits prove too short or too long on the test bed; a call must end by its limit and not only refuse what came after it (the timer of the hub's client is the known way); the token file is read on Windows, so that the command runs there (the Windows trust store then decides a real connection for the first time)
+
+`maity glab mr merge` takes the gates of `maity gh pr merge`
+(fada2113-3767-4eb2-a26a-c21e693a4e1a) and the head from the shared
+decision (c6f58b3c-5570-44e7-8543-487e6a5beb85, called with the merge
+request shown as `!<iid>`; nothing of the seven cases differs for
+GitLab). What differs is that maity makes the forge's calls itself.
+The plan left the points below open; each is the build's own
+(inferred), and none was ruled on except where it says so.
+
+1. **No check after the merge.** A deviation from the design file,
+   whose Q3 (A) says that after a 2xx maity still checks that the
+   target's new head has the old target head as its one parent, and
+   says so if not. It is not built. The design itself calls the
+   refusal before the call the gate, and the property rests on three
+   things the command holds before and in the call: the project merges
+   by fast-forward, the merge is a squash, and the head is always sent
+   as the call's `sha`. The check would add reads whose names are as
+   unverified as the rest, and it would need the target branch's head
+   read before the merge call as well. The review accepted leaving it
+   out if this entry records it.
+2. **Where a failure is said.** Everything that stops before the merge
+   call, a failed read of GitLab included, is exit 4 and says
+   `nothing merged`. A merge call that was sent and not confirmed is
+   exit 1 and says when it may have taken effect. The 401, 403, 409,
+   405, 406 and 422 answers to the merge call say that nothing was
+   merged.
+3. **Fields fail closed.** `draft` must be plainly `false`;
+   `merge_method` must be `ff` and `squash_option` one that allows a
+   squash; a missing field or another type refuses. Only
+   `merge_trains_enabled` may be absent or null, since the free
+   feature set leaves it out (the design's test-bed note). It passes
+   as absent, null or the boolean `false` and nothing else. Each check
+   is by the value's type, never by a comparison alone: in Python
+   `0 == False` and `1.0 == 1`, so a comparison takes a number of
+   another JSON type for the value (the second review found the train
+   check doing so for 0 and 0.0; the other checks already held).
+4. **406 counts as "cannot be merged now".** GitLab documents 405 and
+   422 for the merge call; 406 is documented for cancelling an
+   auto-merge, not here. It is kept in the list: the message says that
+   nothing was merged and to read the merge request, which is right
+   for any refusal of that call.
+5. **No output holds the token, however GitLab's answer spells it.**
+   Three places, each for what the one before cannot see. The client
+   replaces the token's bytes in the answer's body. `Reply.object`
+   replaces it in every string of the decoded value, keys included, at
+   any depth. And `glabmr.run` looks at each of its own messages as a
+   whole before raising it (`_tokenless`): the fixed word in the
+   token's place, or, where that text would hold the token again, a
+   fixed sentence with nothing of GitLab's. The match is the token's
+   exact text; the same letters in another case are not the token.
+   Numbers of an answer are left alone, and no message shows one. A
+   body the replacement in the bytes leaves as no JSON is no answer
+   (refused, or for the merge call "may have taken effect").
+6. **A merge whose answer names no usable commit id is still a
+   merge.** When the answer says `merged` and its `squash_commit_sha`
+   is missing or no full commit id (which it is once the token was
+   taken out of it), the command prints `merged !<iid> at <head>`,
+   exits 0, and says on stderr in fixed words that the merge is made
+   and that the answer named no commit id it can show.
+7. **Order of refusals.** A record that is not one the runner writes
+   and an `env` source refuse before the hub is asked. The token file
+   is read after the hub's decision, just before the calls to GitLab,
+   so the token is in the process only once a merge is to be tried,
+   and a bad token file shows only after the hub was asked.
+8. **Time limits.** 20 s per call and 60 s for GitLab's whole part,
+   and at most 1 MiB of an answer. The values are not measured. A
+   call's limit decides what counts as an answer: the time is asked
+   before each read of the body and after it, a read is begun only
+   with time left, and what a read gave after the limit, bytes or the
+   body's end, is no answer and none of it is used (a read that
+   returned exactly at the limit counts). Each read of the body is one
+   read of the socket where the stream has one (`read1`), with the
+   socket's timeout set to what is left of the limit; the socket is
+   found under the answer the way the hub's client finds it, since
+   `http.client` has no public name for it. The limit is not a bound
+   on how long a call can take. Up to the answer's head, each wait on
+   the socket (each address tried, the handshake, each read of the
+   head) has the call's timeout, not their sum. Inside a chunked body
+   `http.client` reads a chunk's size line and the trailer lines in
+   loops of its own, each wait with the timeout set before that read
+   and their number unbounded, so a server that sends those lines a
+   byte at a time can hold a call past its limit. An answer that such
+   a wait made late is refused when it returns. The hub client's
+   deadline (one timer per call that shuts the connection, on sockets
+   of its own classes) would bound the length too; it is not reused:
+   this client is the standard library with an opener the tests
+   replace.
+9. **The trust store is looked up when the first call is about to be
+   sent, and on Windows it is the system's certificate stores.** The
+   real opener builds its TLS context at its first call, once, after
+   the address check and before the request exists; a client that was
+   given an opener never looks a store up. Where the system is not
+   Windows the context takes OpenSSL's file and directory as it was
+   built to find them. Windows has neither, so there the context takes
+   the certificates the system's `CA` and `ROOT` stores hold for
+   checking a server, the stores Python's own default context reads.
+   Either way the chain and the host name are verified, `SSL_CERT_FILE`
+   and `SSL_CERT_DIR` are not read, and a system that gives no trust
+   root refuses in fixed words with nothing sent. The command itself
+   still does not run on Windows, since the token file is read on
+   POSIX only; the Windows way exists so that the module is right
+   there and its tests run there.
+
+**Reason:** for 9, the first build looked the store up when the opener
+was made and knew OpenSSL's paths only. On Windows that refused before
+any call, also in tests that replace the connection, which is how the
+pull request's Windows jobs showed it. For 5, the first build replaced the token's bytes in the
+body only. The review found that JSON spells one string in many ways
+(escapes for any character, also mixed with plain ones), so a body
+without those bytes decoded to the token and a refusal printed it,
+and a token in the shape of a commit id was printed as the squash
+commit. Only the decoded string says what a caller would show, so the
+replacement moved there. The third place exists because cleaning a
+value for the terminal writes a control character as visible text
+(`\x1b`), and a token may hold exactly those characters: such a value
+holds no token until it is cleaned. The bytes are still replaced
+because a body that is no JSON never reaches the second place. For 6,
+the merge has happened; an exit code that says otherwise would send a
+lead to merge again.
+
+**Rejected alternatives:**
+- Replacing the token in the body's bytes only (the first build):
+  see the reason.
+- Looking for escaped spellings in the bytes: mixed spellings and
+  JSON's other encodings would still pass.
+- Refusing any answer whose decoded strings hold the token (the
+  review's other suggestion): for the merge call's answer it would
+  report a merge that was made as one that may or may not have been,
+  and a refusal would no longer say which field was wrong. The values
+  are replaced and the fields then fail closed on their own.
+- Relying on the command never printing a text of GitLab's: it prints
+  short field values on purpose, so that a refusal says what GitLab
+  named.
+- Printing the squash commit's field with the word in it, or a
+  non-zero exit, when the answer's commit id is unusable: the first
+  prints something that is no commit id as one; for the second see
+  the reason.
+- The check after the merge (the design's text): see 1.
+- Dropping 406: nothing is gained, and an instance that answers it
+  would get the unspecific "GitLab answered HTTP 406".
+- For 9, Python's own default context on Windows
+  (`ssl.create_default_context`, `load_default_certs`): after the
+  stores it reads OpenSSL's default paths, which `SSL_CERT_FILE` and
+  `SSL_CERT_DIR` name.
+- For 9, refusing every call on Windows in the client, as the token
+  read does: the tests of the transport would then be skipped there,
+  and the day the token file is read on Windows the client would have
+  no trust store behind it.
+- For 9, keeping the lookup where the opener is made and replacing it
+  in the tests only: a refused address and a client that never sends
+  would still read the store.
+
+Known limit of 5: a token that is part of maity's own fixed words, or
+of the head or the iid the command prints, cannot be kept out of a
+line that is made of them; what holds is that nothing GitLab answers
+puts the token into the output.
+
+## The runner names the token file and keeps it out of every sandbox; `check` warns and never refuses, and a token in a variable is refused in words
+
+**Id:** 5cf82b58-8878-43bb-84b8-6ad2e3b90e52
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's rulings on card tsk-4tsssng2mzkt, 2026-12-27 (confirmed: the record takes both forms and only the file is built; every placement with the lead record gets the source, with warnings instead of refusals; a lead joined by hand stays out; the general name `forge_token_file`); the owner's answer on the token source (request req-qexs15etjsvg), 2026-12-25, relayed on the card (confirmed: the admin's trade-off is documented and not enforced); the build of slice 2, 2026-12-27, for everything else below (inferred); two reviews of the pull request that built this (#2886), 2026-12-27, taken up in a follow-up change of the same day (confirmed that the notes were made; how each is met is the follow-up's own, inferred: the remedy by owner, the bits tested, the sentence about agy, the quoted path); a review note on that follow-up, 2026-12-27 (confirmed that the note was made: the remedy for another user's file knows the owner but not the group's members; the prerequisite before the command and the rejected look at the group are the follow-up's own, inferred); `cli/runner/src/maity_runner/config.py` (`_token_file`, `ENV_SOURCE_KEY`), `adapters.py` (`forge_token_record`, `forge_token_state`, `GITLAB_MERGE_PROMPT`, `antigravity_settings`), `supervisor.py` (`_private`), `commands.py` (`_check_forge_tokens`, `_token_look`, `_token_remedy`, `TOKEN_REACH`), `tokenlook.py`; tests in `cli/tests/test_runner_forgetoken.py`
+**See:** runner.md#maity-glab-mr-merge-reads-its-token-itself-from-the-source-the-runners-forge_token-record-names-the-hub-holds-sees-and-limits-nothing — e4a1b9ac-2859-4d3e-9f35-36380e151069 — as of 2026-12-27
+**See:** runner.md#a-gitlab-repositorys-push-key-comes-from-one-key-source-and-is-held-by-one-ssh-agent-per-placement-started-before-the-push_ssh-record-is-written-and-ended-after-it-is-emptied — 26db5b7b-b1aa-48f6-bc01-77c1d955483c — as of 2026-12-27
+**See:** runner.md#gitlab-is-the-only-forges-kind-and-the-gitlab-prompt-names-no-merge-request-command-before-maity-glab-exists-it-names-maity-git-push-only-where-a-push-key-is-offered — 74e08d8a-b4ad-4d09-a34c-aed0c052fbb4 — as of 2026-12-27
+**Revisit when:** a harness other than Claude Code runs `maity` outside a sandbox of its own, or Codex is to get the lead record; `check` is to look at a token file on an ssh host (it needs an op the host's `maity` carries); an `env` source or another source kind is built; a token file is to be refused instead of warned about; admins follow the remedy for another user's token file wrongly (the look could then report whether the looking user is in the file's group); the lead's prompt is to name further `maity glab` commands; the test bed shows that a sandbox's deny of the file keeps the merge command from reading it
+
+The runner's side of the token source
+(e4a1b9ac-2859-4d3e-9f35-36380e151069). The lead's rulings fixed who
+gets it and that nothing refuses (confirmed). The points below were
+open in the plan and are the build's own (inferred).
+
+1. **How the file stays out of a sandbox while the merge command
+   reads it.** The push key's mechanism does not carry over: there the
+   key never has to be read by the agents' side, since an ssh agent
+   holds it (26db5b7b-b1aa-48f6-bc01-77c1d955483c). The token file must
+   be read by `maity` as the agents' user. What does carry over is the
+   deny: every grant's token file is among the paths each placement's
+   sandbox is denied, exactly where the push key files are added, on an
+   ssh host as well, with the path as the configuration spells it. That
+   is enough only where `maity` runs outside the sandbox, which is
+   Claude Code's: there the session's commands cannot read the file and
+   `maity glab mr merge` can. Codex, whose `maity` runs inside its
+   sandbox, gets no lead record and so no token source. On a harness
+   without such a sandbox, and in Claude Code without its sandbox,
+   every command of the session reads the file. agy is counted among
+   these although its settings do name the file among its denied
+   paths (`antigravity_settings` takes every private path): whether
+   that rule keeps a session's command from the file is not
+   established, so `check` says the file counts as readable there and
+   why, and the log state is the open one. The runner says which of
+   the two holds in its log at each start and in `check`, and builds
+   nothing more.
+2. **The path is validated by the record's own writer.**
+   `forge_token_file` is judged with `forgetoken.record_text`, which
+   reads its text back with the reader the merge command uses, so the
+   configuration takes exactly the paths the command will read. The
+   path stays a string as written: no `~`, nothing resolved, since on
+   an ssh host it names a file of that host. The key is refused for a
+   repository on a host `[forges]` does not list as GitLab.
+3. **`forge_token_env` is refused in words.** The loader refuses every
+   unknown key, so the key was never going to be taken silently; the
+   choice was only between "unknown key" and a sentence. It says that a
+   token in a variable is not built yet and names `forge_token_file`.
+4. **The runner does not open the file at a start.** A start writes
+   the record, or an empty one, and reads nothing: a missing or wrong
+   file stops no placement, and the merge command says what is wrong
+   at the call. The record is written empty where the grant has no
+   key or the placement no lead record, as the lead record beside it,
+   and never into a Codex placement's clone, from which maity never
+   reads it.
+5. **`check` reads the file with the merge command's reader, as the
+   agents' user, and only warns.** In the `single` layout in-process;
+   for an agents' user of their own through a module of the runner's
+   package started as that user with the runner's interpreter
+   (`tokenlook`), which answers maity's fixed words, the file's
+   permission bits and whether the looking user owns the file, and
+   never the token. Every finding is a warning:
+   missing, unreadable, a link, no regular file, too large, not one
+   line with a token, readable or writable by group or others (with
+   the mode), a grant without `pull_requests` or `lead`, a repository
+   entry with a port. A file on an ssh host is not looked at, and
+   `check` says so.
+   The warning about group or others tests what it says: the read and
+   write bits of group and others (`TOKEN_REACH`, 0o066), since a
+   reader gets the token and a writer replaces the one the lead merges
+   with; an execute bit says nothing about a regular file's secrecy
+   and is neither tested nor named. Its remedy goes by the owner,
+   because a token file may be another user's (root's, say) that the
+   agents' user reads through the file's group or through others:
+   owner-only where the agents' user owns it; where it does not, the
+   command gives the read to the file's group alone (said as giving,
+   since at a mode like 0604 the group has no read to be left). The
+   check knows the owner but
+   not who is in that group, so that remedy states its prerequisite
+   before the command (the file's group is one whose only member is
+   the agents' user) and says that without it the command takes the
+   agents' user's read away; it is no promise that the read is kept.
+   A file of another user's that only its group reads is that
+   intended setup and is still warned about, without a command: the
+   line names who else reads the token (every member of the group),
+   and the admin decides. Where the look does not say who owns the
+   file, both ways are given, each with its condition.
+6. **The prompt sentence is conditional and stands only beside the
+   record.** GitHub's prompt names no merge command at all, so there
+   was no place "where the prompt names the GitHub merge command". The
+   sentence follows the GitLab part of a placement that gets the
+   record, and begins "If you are this project's lead", since the role
+   is the hub's to say at each call.
+
+**Reason:** for 1, the owner accepted a token file the agents' user
+reads, so the only thing left to the runner is to keep sandboxed code
+away from it and to say plainly where it cannot. For 2, a path taken by
+the configuration and refused by the reader would show only at the
+lead's first merge. For 4 and 5, the lead ruled warnings instead of
+refusals; a start that read the file would either refuse on it or log
+about it at every start, and would bring the token into the runner's
+process for nothing. For 5's reader, two rules about what a token file
+is would drift.
+
+**Rejected alternatives:**
+- A helper of the runner's that holds the token, as the ssh agent
+  holds the push key, so that no session process can read the file:
+  dropped from this card by the owner's answer
+  (e4a1b9ac-2859-4d3e-9f35-36380e151069); a later source kind.
+- Offering the source only to sandboxed Claude Code placements on a
+  local target, as the push key's first build did: the lead ruled
+  every placement with the lead record, with warnings.
+- Refusing, in the configuration or at a start, a token file that
+  group or others can read, or one that is missing: the lead ruled
+  warnings; who may read the file is the admin's choice.
+- One remedy for every such file, `chmod 600`, and a test of all six
+  group and others bits (0o077), as first built: run on a file another
+  user owns, the command takes the agents' user's read away, and the
+  sentence spoke of reading and writing while an execute bit alone
+  raised it (review of pull request #2886, 2026-12-27; changed in
+  the follow-up of the same day).
+- Letting the look report whether the looking user is in the file's
+  group, so that the remedy could say whether `chmod 640` is safe:
+  more facts about the file's surroundings in the look's answer than
+  the review note on the follow-up asks for; the prerequisite in
+  words comes first instead. Revisit if admins follow the remedy
+  wrongly.
+- Staying silent about a file of another user's that only its group
+  reads, since that is the setup the remedy itself names: the warning
+  is the only place the admin is told that the whole group reads the
+  token, and nothing is refused.
+- Leaving `forge_token_env` to the loader's "unknown key": true, but
+  it tells an admin who read of the variable form nothing about why.
+- Accepting `forge_token_env` and writing an `env` record: the merge
+  command refuses that record, so the placement would be told of a
+  command that cannot work.
+- A path rule of the runner's own for the key (the push key's
+  `_file_path`, which expands `~`): it takes paths the record refuses
+  and would expand a home on the runner's machine for a file on a
+  host.
+- Probing the file from `check` with shell tools through sudo
+  (`test`, `wc`, `stat`): a second definition of "one line with a
+  token", and `stat`'s options differ between systems.
+- An op of `maity`'s own for the look, so that an ssh host could be
+  checked too: it would add a subcommand to the agent-side package for
+  a warning; left until someone needs it.
+- Adding the token source to what a Codex placement is told it starts
+  without (`codex_left_out`): a grant with any such part refuses an
+  unsandboxed Codex start, which would turn a warning into a refusal.
+
+Known gaps, none of them run against a real harness or GitLab: whether
+agy's or opencode's own rules keep a session's command from the file
+is not established and the runner assumes they do not; that Claude
+Code's sandbox denies the file while `maity` outside it reads it rests
+on the same mechanism as the push key file's deny and the clone's
+credential, and was not run for this file.

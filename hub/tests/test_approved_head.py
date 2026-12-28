@@ -1,7 +1,7 @@
 """docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §11.7: the policy field, off by
 default, and `GET …/pulls/{number}/approved-head`, which answers from the cards, the review
 results and the hub's stored read of the pull request (tsk-mnkb8rrg6a6a, part 1). The refusal
-of a move to `done` under the field is not built here and not tested here."""
+of a move to `done` under the field is tested in `test_done_head_refusal.py`."""
 
 from __future__ import annotations
 
