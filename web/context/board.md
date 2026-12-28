@@ -105,6 +105,11 @@ steps per action and still three labels per card. A single overflow menu
 for all actions: Place is used repeatedly while ordering a column, and a
 menu per press would make that slow.
 
+**Re-checked 2026-12-28** (tsk-mnkb8rrg6a6a, part 3): closing a card past the
+approved-head rule is an action that fits none of the three. The row stays
+as it is; the action has its form in the card's panel (entry
+9193222e-68f7-4537-9539-0671c1deb820).
+
 ## A card opens as a panel on the board, not as a page of its own
 
 **Id:** 254c3ddf-d7be-4e70-ad71-384a6eb3d36b
@@ -587,6 +592,50 @@ Confirmed by the owner's decision: that Done stays offered and that the refusal 
 - Hiding or disabling Done when the page thinks the head is not approved: a copy of the hub's rule from data the page does not have.
 - The hub's message as it is: it says that the head is not approved, not which head or how many approvals are missing.
 - Showing the full 40 characters: the forge and the card's report show heads short, and the line is read, not copied.
+
+## A move refused for the approved head is closed from the card's panel: a form there, after the refusal alone, for a human who governs the project
+
+**Id:** 9193222e-68f7-4537-9539-0671c1deb820
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision on the card, 2026-12-27 (tsk-mnkb8rrg6a6a, part 3: the override in the card's panel, above the description, offered after the hub's refusal and not before); docs/api.md §6.4 "The override"; `web/js/board-edit.js` `overridable` and `overrideForm`, `web/js/board.js` `offerOverride`, 2026-12-28
+**Revisit when:** a card's read carries its approved head, the hub exposes the moves a caller may make, or a second gate can be overridden
+**See:** board.md#done-stays-offered-under-head_approvals-a-refused-move-is-said-from-the-refusals-details-in-the-boards-own-sentences — 8b87d887-b12f-4726-aeca-74753512448c — as of 2026-12-28
+**See:** board.md#a-board-card-ends-in-one-row-of-controls-a-status-menu-an-assign-menu-and-four-place-arrows — 6f06c1b3-656b-4631-aa2f-c9dff1f86556 — as of 2026-12-28
+**See:** board.md#a-note-is-edited-in-place-in-the-card-panel-remove-asks-its-reason-as-a-chat-removal-does — 5260ca07-539c-40fb-bdcb-5cd21d3c181e — as of 2026-12-28
+
+When the hub refuses a move to Done for the approved head (`forbidden`, `details.reason: head_approvals`) and the reader is a human who governs the project (`ctx.canAdmin`), the board says the refusal as before and opens the card's panel with a form above the description: the refusal in words, a reason (Markdown) with its label, hint and error, **Close anyway** and **Cancel**. It sends the move again with `head_override`, as typed, and with `approve` when the refused move was a signature. Blank and more than 16384 characters (counted as the hub counts them) are said at the field before anything is sent; what the hub refuses of the reason (`required`, `too_long`, `control_character`, `not_needed`) is said at the field too, any other refusal in the form's own line. After the move the form goes, the history is read again and the board says the card is done. An agent, a member without the scope and a reader from outside get the refusal's sentence and nothing more.
+
+Confirmed by the owner's decision: the form in the panel above the description, offered after the refusal alone, to a human with `project:admin` only, with the page's two checks. Chosen by the page's author, hence `inferred`: the panel opens by going to the card's address, a new entry in the browser's history; the refusal is held by the board that got it and dropped when that board is drawn afresh; the focus goes to the reason; a second refusal of the same move keeps what was typed; the field has no `maxlength`; `control_character` is said at the field; `humans_only` reads in the hub's words, since the board's sentence for that reason is about handing a card to an outside agent.
+
+**Reason:** the page cannot know the approved heads (the entry above), so a field shown before the refusal would mostly be answered with `not_needed`. The override is an action that fits none of the three controls of a card's row and needs room for a text that the project's members will read, which the panel has. The address change is how every panel opens, so back closes it and the board keeps one way in. `maxlength` counts UTF-16 units, the hub characters: a limit in the control would cut a reason the hub takes.
+
+**Rejected alternatives:**
+- A field always shown on a card with a merged pull request while the policy is above 0: needs the approved heads to be right, and says `not_needed` otherwise.
+- `window.prompt`, as a removal asks its reason: one line, no Markdown, no place for the refusal or an error, and the override is no removal.
+- A fourth control in the card's row: no room for the reason, and the row is the same on every card while this is offered after one refusal.
+- Opening the panel without changing the address: a panel the back button does not close, and a second way to open one.
+
+## An override is said under its history entry, with the merged head and the reason; a redaction leaves the line and says the reason was removed
+
+**Id:** aa5eb26b-52d1-4a83-84a8-7fda0c2cb14c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision on the card, 2026-12-27 (tsk-mnkb8rrg6a6a, part 3: the history line and what stands after a redaction); docs/api.md §6.4 "The override", §6.15 (`override` on the `status` entry, its redaction, the reader from outside); `web/js/card-panel.js` `historyOverride`, 2026-12-28
+**Revisit when:** `override` gets a second gate, or the hub gives a reader from outside more than the gate
+**See:** board.md#a-cards-history-entry-is-removed-from-the-card-panel-as-a-note-is-the-hub-redacts-the-entrys-events — bf775bc9-9fb1-4814-9d3f-e319b0e7ad4f — as of 2026-12-28
+
+Under the `status` entry of a move made with an override the card's history has one more line: that the card was closed past the approved-head rule, with the merged head shortened to 7 characters, and below it the reason through the one Markdown renderer. A reader who gets the gate alone (from outside, while the repository is not known to be public) reads the first words without a head and without a reason. After a redaction the entry's tombstone stands as for any entry; the override line keeps its words and its head, and where the reason was it says "The reason given for it was removed."; for the reader from outside nothing changes. An `override` whose gate the page has no words for gets no line.
+
+Confirmed by the owner's decision: the line, the short head, the reason as Markdown, the gate alone for a reader from outside, and that after a redaction the tombstone stands while gate and head stay without the reason. Chosen by the page's author, hence `inferred`: that the missing reason is said in words of its own rather than left out, and that an unknown gate shows nothing.
+
+**Reason:** the override is the one place where a card was closed against a rule, so it is said where the move is recorded, not in a view of its own. After a redaction a line that only stopped showing the reason would read as if none had been given; the hub asks for one on every override, so the page says it was removed.
+
+**Rejected alternatives:**
+- Showing the tombstone's own reason a second time on the override line: the entry's tombstone line already says who removed it and why.
+- Words for any gate, built from its key: a key is not a sentence, and the hub has one gate today.
 
 ## Before a way into the restricted-access set, the page says who will read, and no more than it knows
 

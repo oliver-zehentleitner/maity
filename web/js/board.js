@@ -1017,14 +1017,54 @@ window.Maity = window.Maity || {};
     const move = (c, to, focusKey, slot) => {
       // Under two signatures (§6.4) done is a signature, and the card may stay in review.
       const approve = slot || (to === "done" && E.signSlots(ctx, c)[0]);
-      if (approve) {
-        return write({ busy: M.t("board.sign.busy"), failed: M.t("board.sign.failed") },
+      // The hub's approved-head refusal is kept for the card's panel (offerOverride, below).
+      const patch = (body) => async () => {
+        overrideAsked = null;
+        try { return await M.api.patch(cardPath(c), body); } catch (err) {
+          if (to === "done" && E.overridable(ctx, err)) overrideAsked = { id: c.id, approve: approve || null, err };
+          throw err;
+        }
+      };
+      const wrote = approve
+        ? write({ busy: M.t("board.sign.busy"), failed: M.t("board.sign.failed") },
           (card) => (card && card.status === "done" ? M.t("board.move.done", { id: c.id, status: statusWord("done") }) : M.t("board.sign.saved", { id: c.id })),
-          () => M.api.patch(cardPath(c), { status: "done", approve }), focusKey || "move:" + c.id);
-      }
-      return write({ busy: M.t("board.move.busy"), failed: M.t("board.move.failed") }, M.t("board.move.done", { id: c.id, status: statusWord(to) }),
-        () => M.api.patch(cardPath(c), { status: to }), focusKey || "move:" + c.id);
+          patch({ status: "done", approve }), focusKey || "move:" + c.id)
+        : write({ busy: M.t("board.move.busy"), failed: M.t("board.move.failed") }, M.t("board.move.done", { id: c.id, status: statusWord(to) }),
+          patch({ status: to }), focusKey || "move:" + c.id);
+      return wrote.then((ok) => { offerOverride(c); return ok; });
     };
+    // §6.4 "The override" (context/board.md): after the hub refused a move to Done for the approved
+    // head, a human with project:admin gets a form in the card's panel, which opens for it.
+    let overrideAsked = null;  // {id, approve, err}: the refusal, until the panel takes it
+    let overrideShown = null;  // the form in the open panel
+    function showOverride(c, asked) {
+      const mine = () => panel && panel.id === c.id && overrideShown === form;
+      const form = E.overrideForm(ctx, c, asked.err, async (reason) => {
+        await M.api.patch(cardPath(c), Object.assign({ status: "done", head_override: reason }, asked.approve ? { approve: asked.approve } : {}));
+        const done = M.t("board.move.done", { id: c.id, status: statusWord("done") });
+        const open = mine();
+        if (open) { overrideShown = null; panel.override(null); panel.history(); }
+        // The move is made: a failed re-read is said as one, never as a refusal of the reason.
+        try { await reload("move:" + c.id, open); } catch (err) { status.fail((why) => M.t("board.could_not_refresh", { done, reason: why }), err); return; }
+        status.ok(done);
+      }, () => { if (mine()) { overrideShown = null; panel.override(null); panel.focus(); } });
+      form.approve = asked.approve;
+      overrideShown = form;
+      panel.override(form.el);
+    }
+    function offerOverride(c) {
+      const asked = overrideAsked;
+      if (!asked || asked.id !== c.id) return;
+      // Not from a board that was left meanwhile.
+      if (boardLeft) { overrideAsked = null; return; }
+      if (panel && panel.id === c.id) {
+        overrideAsked = null;
+        // A form already there for the same move keeps what was typed in it.
+        if (!(overrideShown && overrideShown.approve === asked.approve)) showOverride(c, asked);
+        overrideShown.focus();
+      // The card's address opens its panel (followRoute, openPanel), which takes the refusal.
+      } else if (!M.route.go(ctx.link("tasks", c.id))) overrideAsked = null;
+    }
     // Within a column (§6.4): the order changes once the hub has answered,
     // never before; a neighbour gone or moved to another column meanwhile
     // re-reads the board.
@@ -1549,9 +1589,14 @@ window.Maity = window.Maity || {};
       showPanelPart(part, false, c);
       boardBody.className = "board-body has-panel";
       append(boardBody, panel.el);
+      // A move to Done the hub just refused for the approved head (offerOverride): its form, and the focus in it.
+      const asked = overrideAsked && overrideAsked.id === c.id ? overrideAsked : null;
+      overrideAsked = null;
+      if (asked) showOverride(c, asked);
+      const form = asked ? overrideShown : null;
       // Closed, or another card opened, before the timer: the focus stays where that left it.
       const opened = panel;
-      window.setTimeout(() => { if (panel === opened) opened.focus(); }, 0);
+      window.setTimeout(() => { if (panel === opened) (form && overrideShown === form ? form : opened).focus(); }, 0);
     }
 
     // Closed on the board itself (the route follows, below): the panel goes, the card keeps its mark.
@@ -1560,6 +1605,7 @@ window.Maity = window.Maity || {};
       if (panel.el.parentNode) panel.el.parentNode.removeChild(panel.el);
       boardBody.className = "board-body";
       panel = null;
+      overrideShown = null;
       panelCard = null;
       panelPart = null;
       panelDrawn = null;

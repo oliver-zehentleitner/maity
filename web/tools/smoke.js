@@ -7039,6 +7039,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "approved head: the reduced refusal a caller from outside gets says what the project asks for, and no head or count");
     const haBare = await haSaid({ reason: "head_approvals" });
     expect(haBare.includes("Moving failed: " + haHub), "approved head: a refusal without a whole `needed` keeps the hub's own words");
+    // What the hub never sends reads as the hub's words too, never as a sentence with a hole: a `needed` below 1, an empty head.
+    const haOdd = [];
+    for (const odd of [{ merged_head: haHead, approved_head: haOk, needed: 0, counted: 0 }, { merged_head: "", approved_head: null, needed: 2, counted: 1 },
+      { merged_head: haHead, approved_head: "", needed: 2, counted: 1 }]) {
+      haOdd.push((await haSaid(Object.assign({ reason: "head_approvals" }, odd))).includes("Moving failed: " + haHub));
+    }
+    expect(haOdd.length === 3 && haOdd.every(Boolean),
+      "approved head: a `needed` below 1, an empty merged head and an empty approved head keep the hub's own words " + JSON.stringify(haOdd));
     // The fixture hub refuses as the hub does (§6.4): above 0, a card whose pull request is observed merged on a head
     // short of its approvals; a human's own move counts as one approval of the merged head, so 2 needed leaves 1 of 2.
     // Nothing changes, and the board still offered Done (bPick fails where it is not).
@@ -7075,6 +7083,210 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "approved head: the fixture hub refuses a merged card short of its approvals with the five details, the mover's own move counted, and the board says it " + JSON.stringify(haMember));
     expect(haAgent === "forbidden:" + JSON.stringify({ reason: "head_approvals", needed: 2 }),
       "approved head: the fixture hub gives an outside agent the reason and `needed` alone " + haAgent);
+    // A human admin's refused move also went to the card's address, for its panel (the override, below); the shim
+    // follows no fragment by itself, so the board stands, and the address is the board's again.
+    win.location.hash = "#/maintainer/maity/board";
+  }
+  // The override (§6.4 "The override"; tsk-mnkb8rrg6a6a, W2): after the hub refused a move to Done for the approved head,
+  // a human with project:admin gets a form in the card's panel, above the description, which opens for it: the refusal
+  // in words, a reason with its label, hint and error. Blank and too long are said at the field and nothing is sent;
+  // what the hub refuses of the reason is said at the field too, any other refusal in the form's own line. Sent as
+  // typed with `status: "done"`, and `approve` under two signatures; then the form goes, the board shows the card
+  // done and its history the override. The fixture hub answers as the hub: who, then the value, then `not_needed`.
+  {
+    const ovHead = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    const ovPath = "/projects/maintainer/maity/tasks/tsk-0005";
+    const ovFx = win.Maity.api.fixturesLive();
+    const ovCard = ovFx["maity/tasks.json"].items.find((t) => t.id === "tsk-0005");
+    const ovMe = ovFx["me.json"], ovMine = ovMe.projects.find((p) => p.slug === "maity");
+    const ovKey = "maity/task-history.json";
+    // The card whole, as it stands here (in review, its claim null by now, see above), and whether it had a history.
+    const ovWas = { card: JSON.stringify(ovCard), policy: ovFx["maity/project.json"].policy, kind: ovMe.member.kind, trust: ovMine.trust,
+      file: Object.hasOwn(ovFx, ovKey), list: ovFx[ovKey] && Object.hasOwn(ovFx[ovKey], "tsk-0005") ? ovFx[ovKey]["tsk-0005"] : null };
+    const ovHistory = () => (ovFx[ovKey] && ovFx[ovKey]["tsk-0005"]) || [];
+    // The card and its history as they were, then the pull request observed merged on ovHead again.
+    const ovReset = (merged) => {
+      Object.keys(ovCard).forEach((k) => { delete ovCard[k]; });
+      Object.assign(ovCard, JSON.parse(ovWas.card));
+      if (ovFx[ovKey]) { if (ovWas.list) ovFx[ovKey]["tsk-0005"] = ovWas.list; else delete ovFx[ovKey]["tsk-0005"]; }
+      if (!ovWas.file) delete ovFx[ovKey];
+      if (merged) Object.assign(ovCard.report.observed, { pr_state: "merged", pr_head_sha: ovHead });
+    };
+    const ovPolicy = (more) => { ovFx["maity/project.json"].policy = Object.assign({}, ovWas.policy, more); };
+    const ovAsk = (body) => bPatch(ovPath, body).then(() => "moved", (e) => e.code + ":" + JSON.stringify(e.details));
+    const ovField = (reason) => "invalid:" + JSON.stringify({ fields: { head_override: reason } });
+    const ovSent = [];
+    const ovSpy = (p, b) => { ovSent.push([p, b]); return bPatch(p, b); };
+    const ovPanel = () => main.querySelector("aside.card-panel");
+    const ovForm = () => main.querySelector("aside.card-panel form.card-override");
+    const ovText = () => ovForm().querySelector("textarea");
+    const ovError = () => text(ovForm().querySelector("p.field-error")).trim();
+    const ovSubmit = async (value, ticks) => { ovText().value = value; ovForm().dispatch("submit"); for (let k = 0; k < (ticks || 4); k++) await tick(); };
+    const ovNul = "a" + String.fromCharCode(0) + "b", ovFace = String.fromCodePoint(0x1F600);
+    const ovId = "card-override-tsk-0005";
+    const ov = {};
+    let ovCrash = null;
+    try {
+      ovReset(true);
+      ovPolicy({ head_approvals: 2 });
+      // The fixture hub, asked directly. The value: blank, not a string, a NUL, a lone surrogate, one character too many.
+      ov.values = [await ovAsk({ status: "done", head_override: " \n\t" }), await ovAsk({ status: "done", head_override: 7 }),
+        await ovAsk({ status: "done", head_override: ovNul }), await ovAsk({ status: "done", head_override: "a" + String.fromCharCode(0xD800) }),
+        await ovAsk({ status: "done", head_override: ovFace.repeat(16385) })];
+      // Not needed: no move to done in the call, and a move the gate does not refuse (the policy at 0).
+      ov.unneeded = [await ovAsk({ head_override: "why" }), await ovAsk({ status: "in_progress", head_override: "why" })];
+      ovPolicy({ head_approvals: 0 });
+      ov.unneeded.push(await ovAsk({ status: "done", head_override: "why" }));
+      ovPolicy({ head_approvals: 2 });
+      // Who: an agent, then a human without project:admin, each whatever the value.
+      ovMe.member.kind = "agent";
+      ov.who = [await ovAsk({ status: "done", head_override: "why" }), await ovAsk({ status: "done", head_override: "" })];
+      ovMe.member.kind = ovWas.kind; ovMine.trust = "member";
+      ov.who.push(await ovAsk({ status: "done", head_override: "why" }), await ovAsk({ status: "done", head_override: "" }));
+      ovMine.trust = ovWas.trust;
+      ov.untouched = [ovCard.status, ovHistory().length];
+
+      // The page. The refused move opens the card's panel with the form; the shim follows the new address when told.
+      win.Maity.api.patch = ovSpy;
+      bProto.focus = function () { document.activeElement = this; };
+      ov.before = !!ovPanel();
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      ov.address = win.location.hash;
+      win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+      const ovHeads = ovPanel() ? ovPanel().querySelectorAll("h3").map((x) => text(x).trim()) : [];
+      ov.form = !!ovForm() && {
+        heads: ovHeads.indexOf("Close past the approved-head rule") >= 0 && ovHeads.indexOf("Close past the approved-head rule") < ovHeads.indexOf("Description"),
+        refused: text(ovForm().querySelector("p.card-override-refused")).trim(),
+        label: ovForm().querySelector("label").getAttribute("for"), id: ovText().getAttribute("id"), named: ovForm().getAttribute("aria-labelledby"),
+        title: ovForm().querySelector("h3").getAttribute("id"), hint: ovForm().querySelector("p.hint").getAttribute("id"),
+        error: ovForm().querySelector("p.field-error").getAttribute("id"), alert: ovForm().querySelector("p.field-error").getAttribute("role"),
+        described: ovText().getAttribute("aria-describedby"), max: ovText().getAttribute("maxlength"), invalid: ovText().getAttribute("aria-invalid"),
+        focused: document.activeElement === ovText(), buttons: ovForm().querySelectorAll("button").map((b) => text(b).trim()), sent: JSON.stringify(ovSent),
+      };
+      // Blank, and one character too many, counted as the hub counts (a face is one): at the field, nothing sent.
+      document.activeElement = undefined;
+      await ovSubmit("  \n");
+      ov.blank = [ovError(), ovText().getAttribute("aria-invalid"), document.activeElement === ovText(), ovSent.length];
+      await ovSubmit(ovFace.repeat(16385));
+      ov.long = [ovError(), ovText().getAttribute("aria-invalid"), ovSent.length];
+      // What the hub refuses of the reason: at the field, the form's line pointing there; the card as it was.
+      await ovSubmit(ovNul, 6);
+      ov.nul = [ovError(), ovText().getAttribute("aria-invalid"), text(ovForm()).includes("Not closed: see the reason field"), ovSent.length, ovCard.status,
+        JSON.stringify(ovSent[ovSent.length - 1][1]) === JSON.stringify({ status: "done", head_override: ovNul })];
+      ovPolicy({ head_approvals: 0 });
+      await ovSubmit("No longer refused.", 6);
+      ovPolicy({ head_approvals: 2 });
+      ov.unneededSaid = [ovError(), ovCard.status, ovHistory().length];
+      // Any other refusal: in the form's own line, in the hub's words, the field left alone.
+      win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError("only a human overrides the approved head", 403, p, "forbidden", { reason: "humans_only" }));
+      await ovSubmit("Asked by an agent.", 6);
+      ov.general = [text(ovForm()).includes("Not closed: only a human overrides the approved head"), ovError(), ovText().getAttribute("aria-invalid") === undefined];
+      win.Maity.api.patch = ovSpy;
+      // Refused once more while the form stands: the same form, what was typed kept.
+      ovText().value = "Typed and kept.";
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      ov.again = [main.querySelectorAll("form.card-override").length, ovText().value, document.activeElement === ovText()];
+      // Sent as typed; the card is done, the form gone, the history says it, with the reason as Markdown.
+      await ovSubmit(" Hotfix, **docs only**.\n", 10);
+      const ovEntry = ovHistory()[0] || {};
+      const ovLine = ovPanel() ? ovPanel().querySelector(".card-history-list li") : null;
+      ov.done = [JSON.stringify(ovSent[ovSent.length - 1]) === JSON.stringify([ovPath, { status: "done", head_override: " Hotfix, **docs only**.\n" }]),
+        ovCard.status, !ovForm(), !!ovPanel(), text(main).includes("tsk-0005 is now done."), colOf("tsk-0005").attrs["data-status"],
+        ovHistory().length, ovEntry.field, ovEntry.before, ovEntry.after, ovEntry.actor && ovEntry.actor.member_id,
+        JSON.stringify(ovEntry.override) === JSON.stringify({ gate: "head_approvals", reason: " Hotfix, **docs only**.\n", merged_head: ovHead }),
+        !!ovLine && text(ovLine).includes("Closed past the approved-head rule; the pull request was merged on head 1a2b3c4.")
+          && !!ovLine.querySelector(".history-override-reason strong") && text(ovLine.querySelector(".history-override-reason strong")) === "docs only"];
+      // The fixture hub's history: a reader from outside gets the gate alone; a redaction takes the reason and keeps the rest.
+      const ovRead = async () => { const page = await win.Maity.api.get(ovPath + "/history"); return JSON.stringify(page.items[0].override); };
+      ovMine.trust = "outside";
+      ov.cut = [await ovRead()];
+      ovMine.trust = ovWas.trust;
+      await bPost(ovPath + "/history/" + ovEntry.id + "/redact", { reason: "pasted a name" });
+      const ovGone = (await win.Maity.api.get(ovPath + "/history")).items[0];
+      ov.redacted = [ovGone.redacted, ovGone.override.gate, ovGone.override.merged_head, ovGone.override.reason && ovGone.override.reason.redacted,
+        ovGone.override.reason && ovGone.override.reason.reason, ovGone.override.reason && ovGone.override.reason.by, Object.keys(ovGone.override).join()];
+      ovMine.trust = "outside";
+      ov.cut.push(await ovRead());
+      ovMine.trust = ovWas.trust;
+      // The bound is the hub's, in characters: 16384 faces pass, and are stored as sent.
+      ovReset(true);
+      ov.bound = [await ovAsk({ status: "done", head_override: ovFace.repeat(16384) }), ovCard.status,
+        ovHistory().length === 1 && ovHistory()[0].override.reason === ovFace.repeat(16384)];
+
+      // Two signatures: a signature that does not close the card meets no gate (`not_needed`, the signature not kept);
+      // the one that closes it is refused, and the form sends it again with the reason.
+      ovReset(true);
+      ovCard.report.revision = 1;
+      ovPolicy({ head_approvals: 2, done_authority: "reviewer_and_tester" });
+      // This refused write also has the next drawing read the project again (js/app.js `kept`), so the board knows the policy.
+      ov.first = [await ovAsk({ status: "done", approve: "review", head_override: "why" }), ovCard.status, JSON.stringify(ovCard.approvals || null), ovHistory().length];
+      ovCard.approvals = { review: null, test: { by: "hum-other", at: "2026-10-21T13:35:00Z", revision: 1 } };
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      const ovBefore = ovSent.length;
+      await bPick("tsk-0005", "card-move", "Sign the review");
+      win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+      ov.signRefused = [JSON.stringify(ovSent.slice(ovBefore)) === JSON.stringify([[ovPath, { status: "done", approve: "review" }]]),
+        !!ovForm() && text(ovForm().querySelector("p.card-override-refused")).trim(), JSON.stringify(ovCard.approvals.review), ovCard.status];
+      await ovSubmit("Second signature, same reason.", 10);
+      ov.signed = [JSON.stringify(ovSent[ovSent.length - 1]) === JSON.stringify([ovPath, { status: "done", head_override: "Second signature, same reason.", approve: "review" }]),
+        ovCard.status, !ovForm(), ovHistory().length === 1 && ovHistory()[0].override.reason, text(main).includes("tsk-0005 is now done.")];
+      // Who is offered the form: a human who governs the project, after this refusal alone.
+      const OV = win.Maity.boardEdit.overridable;
+      const ovErr = (details, code) => new win.Maity.api.ApiError("no", 403, ovPath, code || "forbidden", details);
+      ov.offered = [OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" })), OV({ me: { kind: "agent" }, canAdmin: true }, ovErr({ reason: "head_approvals", needed: 2 })),
+        OV({ me: { kind: "human" }, canAdmin: false }, ovErr({ reason: "head_approvals", needed: 2 })), OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "own_approvals" })),
+        OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" }, "invalid")), OV({ me: { kind: "human" }, canAdmin: true }, null)];
+    } catch (err) { ovCrash = err; } finally {
+      ovReset(false);
+      ovFx["maity/project.json"].policy = ovWas.policy;
+      ovMe.member.kind = ovWas.kind; ovMine.trust = ovWas.trust;
+      win.Maity.api.patch = bPatch;
+      bProto.focus = bFocus; document.activeElement = undefined;
+    }
+    expect(!ovCrash, "override: the cases ran to their end " + (ovCrash ? ovCrash.stack || String(ovCrash) : ""));
+    expect(JSON.stringify(ov.values) === JSON.stringify([ovField("required"), ovField("required"), ovField("control_character"), ovField("control_character"), ovField("too_long")]),
+      "override: the fixture hub refuses a blank reason, one that is no string, a NUL, a lone surrogate and one character too many " + JSON.stringify(ov.values));
+    expect(JSON.stringify(ov.unneeded) === JSON.stringify([ovField("not_needed"), ovField("not_needed"), ovField("not_needed")]),
+      "override: the fixture hub answers not_needed without a move to done, and for a move the gate does not refuse " + JSON.stringify(ov.unneeded));
+    expect(JSON.stringify(ov.who) === JSON.stringify(["forbidden:" + JSON.stringify({ reason: "humans_only" }), "forbidden:" + JSON.stringify({ reason: "humans_only" }),
+      "forbidden:" + JSON.stringify({ scope: "project:admin" }), "forbidden:" + JSON.stringify({ scope: "project:admin" })]),
+      "override: the fixture hub refuses an agent, then a human without project:admin, whatever the value " + JSON.stringify(ov.who));
+    expect(JSON.stringify(ov.untouched) === JSON.stringify(["review", 0]), "override: a refused override leaves the card in review and its history as it was " + JSON.stringify(ov.untouched));
+    expect(ov.before === false && ov.address === "#/maintainer/maity/tasks/tsk-0005" && ov.form && ov.form.heads
+      && ov.form.refused === "The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. No head of this card is approved."
+      && ov.form.sent === JSON.stringify([[ovPath, { status: "done" }]]),
+      "override: after the refusal the card's panel opens with the form above the description, the refusal in words, nothing sent but the move " + JSON.stringify(ov.form) + " " + ov.address);
+    expect(ov.form && ov.form.label === ovId && ov.form.id === ovId && ov.form.named === ovId + "-title" && ov.form.title === ovId + "-title"
+      && ov.form.hint === ovId + "-hint" && ov.form.error === ovId + "-error" && ov.form.alert === "alert" && ov.form.described === ovId + "-hint " + ovId + "-error"
+      && ov.form.max === undefined && ov.form.invalid === undefined && ov.form.focused
+      && JSON.stringify(ov.form.buttons) === JSON.stringify(["Cancel", "Close anyway"]),
+      "override: the form is named by its heading, the reason has its label, its hint and error by aria-describedby, no maxlength, and the focus " + JSON.stringify(ov.form));
+    expect(JSON.stringify(ov.blank) === JSON.stringify(["Write why the card is closed anyway.", "true", true, 1])
+      && JSON.stringify(ov.long) === JSON.stringify(["The reason is too long: at most 16384 characters.", "true", 1]),
+      "override: a blank reason and one of 16385 characters are said at the field, marked invalid and focused, nothing sent " + JSON.stringify([ov.blank, ov.long]));
+    expect(JSON.stringify(ov.nul) === JSON.stringify(["The reason holds a character that cannot be stored. Remove it and try again.", "true", true, 2, "review", true])
+      && JSON.stringify(ov.unneededSaid) === JSON.stringify(["No reason is needed: this move is no longer refused for the approved head. Move the card to Done as usual.", "review", 0]),
+      "override: the hub's refusal of the reason is said at the field, the form's line points there, the card stays " + JSON.stringify([ov.nul, ov.unneededSaid]));
+    expect(JSON.stringify(ov.general) === JSON.stringify([true, "", true]), "override: any other refusal is said in the form's own line, the field left alone " + JSON.stringify(ov.general));
+    expect(JSON.stringify(ov.again) === JSON.stringify([1, "Typed and kept.", true]), "override: refused once more, the same form stands with what was typed, the focus in it " + JSON.stringify(ov.again));
+    expect(JSON.stringify(ov.done) === JSON.stringify([true, "done", true, true, true, "done", 1, "status", "review", "done", "hum-maintainer", true, true]),
+      "override: sent as typed with the move; the card is done, the form gone, the fixture hub's history holds the override and the panel shows it " + JSON.stringify(ov.done));
+    expect(JSON.stringify(ov.cut) === JSON.stringify([JSON.stringify({ gate: "head_approvals" }), JSON.stringify({ gate: "head_approvals" })])
+      && JSON.stringify(ov.redacted) === JSON.stringify([true, "head_approvals", ovHead, true, "pasted a name", "hum-maintainer", "gate,reason,merged_head"]),
+      "override: the fixture hub gives a reader from outside the gate alone, redacted or not; a redaction turns the reason into the tombstone and keeps gate and head "
+      + JSON.stringify([ov.cut, ov.redacted]));
+    expect(JSON.stringify(ov.bound) === JSON.stringify(["moved", "done", true]), "override: 16384 characters outside the BMP pass the fixture hub and are stored as sent " + JSON.stringify(ov.bound && ov.bound.slice(0, 2)));
+    expect(JSON.stringify(ov.first) === JSON.stringify([ovField("not_needed"), "review", "null", 0]),
+      "override: under two signatures one that does not close the card is not_needed, and the signature is not kept " + JSON.stringify(ov.first));
+    expect(JSON.stringify(ov.signRefused) === JSON.stringify([true, "The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. The approved head is 5c1e0aa.", "null", "review"])
+      && JSON.stringify(ov.signed) === JSON.stringify([true, "done", true, "Second signature, same reason.", true]),
+      "override: under two signatures the closing signature is refused with nothing kept, and the form sends it again with the reason and `approve` " + JSON.stringify([ov.signRefused, ov.signed]));
+    expect(JSON.stringify(ov.offered) === JSON.stringify([true, false, false, false, false, false]),
+      "override: offered to a human who governs the project after the approved-head refusal alone, not to an agent, a member without it, or after another refusal " + JSON.stringify(ov.offered));
+    // The board as the cases below expect it: drawn again from the fixtures put back. Twice: the first drawing comes
+    // back to the card whose panel was open (js/board.js `lastBoard`) and marks it, the second knows of none.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
   }
   win.Maity.api.patch = (p, b) => { bWrites.push(["PATCH", p, b]); return bPatch(p, b); };
   // Assign, and the live lease refused.
@@ -8778,6 +8990,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "approved head: more than the members who can approve is said in plain words " + text(haWarn()));
     haNumber().value = "3"; haNumber().dispatch("input");
     expect(haWarn().hidden, "approved head: as many as there are is no warning");
+    // Past the range the field's error speaks at Save; the warning, which is about a number the hub takes, stays out.
+    haNumber().value = "2147483648"; haNumber().dispatch("input");
+    const haPast = [haWarn().hidden, text(haWarn())];
+    haNumber().value = "2147483647"; haNumber().dispatch("input");
+    expect(haPast[0] && haPast[1] === "" && !haWarn().hidden,
+      "approved head: a number past the range has no too-many warning, the largest number in range has it " + JSON.stringify(haPast));
     // Unchanged: nothing is sent. Changed without a reason: nothing is sent, and the form says a reason is needed.
     haNumber().value = "0"; haNumber().dispatch("input");
     await haSave();
@@ -13658,6 +13876,59 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!hrOutside[0].querySelector("button") && !hrOutside[1].querySelector("button"), "history remove: an outsider is not offered Remove");
   expect(hrClosed[0].querySelectorAll("button.history-remove").length === 1 && !hrClosed[1].querySelector("button"), "history remove: a closed project's admin still removes, a tombstone has no button");
   win.Maity.api.get = hrGetWas;
+  // The override in a card's history (§6.4 "The override", §6.15; tsk-mnkb8rrg6a6a, W2): under the `status` entry of a move
+  // made past the approved-head rule stands one more line, that it was, with the merged head short, and the reason as
+  // Markdown, text only. A reader from outside gets the gate alone: the first words, no head, no reason. After a
+  // redaction the entry's tombstone stands as before, the override keeps its words and its head, and where the reason
+  // was the line says it was removed; for a reader from outside nothing changes. No other entry gets the line.
+  {
+    const hoHead = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    const hoMark = (reason) => ({ redacted: true, reason, by: "hum-maintainer", at: "2026-10-21T12:00:00Z" });
+    const hoEntry = (override, mark) => Object.assign({ id: "hst-9", at: "2026-10-21T13:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "status" },
+      mark ? { before: mark, after: mark, diff: mark, redacted: true } : { before: "review", after: "done", diff: null }, override ? { override } : {});
+    const hoGetWas = win.Maity.api.get;
+    // The panel as the history-removal cases above draw it (hrReader), with one entry as the hub would send it.
+    const hoDraw = async (entry) => {
+      win.Maity.api.get = (p, ...r) => (p.endsWith("/history") ? Promise.resolve({ items: [entry], next_cursor: null }) : hoGetWas(p, ...r));
+      const panel = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state: "build" }, link: () => "#", canAdmin: false,
+        me: { id: "hum-x", kind: "human" }, members: [], memberById: {} }, { id: "tsk-0001", title: "Notes", links: [] }, win.Maity.dom.h("article"), () => {});
+      for (let k = 0; k < 4; k++) await tick();
+      return panel.el.querySelector(".card-history-list li");
+    };
+    const hoHas = (li, sel) => !!(li && li.querySelector(sel));
+    const hoSaid = (li) => (li ? text(li) : "");
+    const hoWords = "Closed past the approved-head rule; the pull request was merged on head 1a2b3c4.";
+    let hoCrash = null;
+    try {
+      const hoFull = await hoDraw(hoEntry({ gate: "head_approvals", reason: "Hotfix, **docs only**.\n\n<b>not markup</b>", merged_head: hoHead }));
+      const hoStrong = hoFull && hoFull.querySelector(".history-override-reason strong");
+      expect(hoSaid(hoFull).includes(hoWords) && !hoSaid(hoFull).includes(hoHead) && !!hoStrong && text(hoStrong) === "docs only"
+        && hoSaid(hoFull).includes("<b>not markup</b>") && !hoHas(hoFull, "b") && !hoHas(hoFull, ".history-override-removed") && !hoHas(hoFull, ".history-removed"),
+        "override history: a member reads that the card was closed past the rule, the merged head short, and the reason as Markdown, text only " + hoSaid(hoFull));
+      const hoOutside = await hoDraw(hoEntry({ gate: "head_approvals" }));
+      expect(hoSaid(hoOutside).includes("Closed past the approved-head rule.") && !hoSaid(hoOutside).includes("merged on head")
+        && hoHas(hoOutside, ".history-override") && !hoHas(hoOutside, ".history-override-reason") && !hoHas(hoOutside, ".history-override-removed")
+        && !hoSaid(hoOutside).includes("undefined"),
+        "override history: a reader from outside gets the first words alone, no head and no reason " + hoSaid(hoOutside));
+      // After a redaction: the reason is the tombstone, with the reason of the removal only where the hub gives it.
+      const hoGone = [await hoDraw(hoEntry({ gate: "head_approvals", reason: hoMark(null), merged_head: hoHead }, hoMark(null))),
+        await hoDraw(hoEntry({ gate: "head_approvals", reason: hoMark("pasted a name"), merged_head: hoHead }, hoMark("pasted a name")))];
+      expect(hoGone.every((li) => hoSaid(li).includes("(removed)") && hoSaid(li).includes(hoWords) && hoHas(li, ".history-removed")
+        && hoHas(li, ".history-override-removed") && text(li.querySelector(".history-override-removed")) === "The reason given for it was removed."
+        && !hoHas(li, ".history-override-reason") && !hoSaid(li).includes("[object") && !hoSaid(li).includes("null"))
+        && hoSaid(hoGone[0]).includes("Removed by hum-maintainer.") && hoSaid(hoGone[1]).includes("Removed by hum-maintainer: pasted a name"),
+        "override history: after a redaction the tombstone stands, the override keeps its words and its head, and the reason is said to be removed "
+        + JSON.stringify(hoGone.map(hoSaid)));
+      const hoOutsideGone = await hoDraw(hoEntry({ gate: "head_approvals" }, hoMark(null)));
+      expect(hoSaid(hoOutsideGone).includes("Closed past the approved-head rule.") && !hoSaid(hoOutsideGone).includes("merged on head")
+        && hoHas(hoOutsideGone, ".history-removed") && !hoHas(hoOutsideGone, ".history-override-removed") && !hoHas(hoOutsideGone, ".history-override-reason"),
+        "override history: a redaction changes nothing of the override for a reader from outside " + hoSaid(hoOutsideGone));
+      const hoPlain = [await hoDraw(hoEntry(null)), await hoDraw(hoEntry({ gate: "another_gate", reason: "x", merged_head: hoHead }))];
+      expect(hoPlain.every((li) => !!li && !hoHas(li, ".history-override")),
+        "override history: an entry without an override, or with a gate the page has no words for, gets no line " + JSON.stringify(hoPlain.map(hoSaid)));
+    } catch (err) { hoCrash = err; } finally { win.Maity.api.get = hoGetWas; }
+    expect(!hoCrash, "override history: the cases ran to their end " + (hoCrash ? hoCrash.stack || String(hoCrash) : ""));
+  }
   // Escape closes, as Close does: the board again, the card marked, its title focused.
   cpPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5));
   expect(win.location.hash === "#/maintainer/maity/board" && !cpPanel() && cpCard().classList.contains("wanted") && document.activeElement === cpCard().querySelector("a.card-open"),
