@@ -69,7 +69,9 @@
 - docs: the storage defaults are 200 MiB per project and 50 MiB per person
   in a project; `docs/api.md` §6.36 and §8.7.1 carry their built state,
   and its marks on linking and unlinking a sign-in provider no longer say
-  "not built yet".
+  "not built yet"; nor do its marks on the sign-up page
+  `/register/provider`, and §2.11.5 names the place of the linked
+  accounts as the dashboard has it, Your account, Security, Sign-in.
 - docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
   notifications of a linked and an unlinked sign-in provider, and §2.11.7
   names every sign-in rate limit that is built.

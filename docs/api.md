@@ -5135,7 +5135,7 @@ already linked to an account (§2.11.3, "A linked identity"), with the
 identities' table, the whole sign-up below (part 2), linking and
 unlinking (§2.11.5), and the identities and link/unlink records in the
 export (§2.11.6). Not built yet: the dashboard's page
-`/register/provider` (§16.11).
+`/account/confirm-address` (§16.11).
 
 Part 2 (card tsk-wycwxdrk1y0q) was built in three steps, as the lead
 split it: **2a**, steps 2 to 4 of §2.11.3, the sign-up draft and the
@@ -5998,8 +5998,8 @@ is complete. The expiry is the owner's decision.
 
 #### 2.11.5 Linking and unlinking
 
-Account → Sign-in lists the human's identities and offers "Link GitHub"
-and the like for each available provider:
+Your account → Security → Sign-in lists the human's identities and
+offers "Link GitHub" and the like for each available provider:
 
 | Endpoint | Caller | Effect |
 |---|---|---|
@@ -6019,7 +6019,8 @@ and the like for each available provider:
   linked to another Maity account" (`conflict`, `details.reason:
   identity_linked`). One identity belongs to one account; linking never
   follows an address. Otherwise the identity is linked and the browser
-  is sent to Account → Sign-in; a link flow has no `next` of its own.
+  is sent to Your account → Security → Sign-in; a link flow has no
+  `next` of its own.
   An account holds at most one identity per provider, and a provider's
   user id belongs to at most one account: both are unique constraints,
   checked in the transaction that links. A race for either is the
@@ -37591,7 +37592,7 @@ names:
 | `/settings/forge` | the account's forge settings (§11.4) |
 | `/agents`, `/agents/<id>`, `/agents/placements`, `/agents/maintenance` | the human's agent profiles across projects (§6.3), and one of them marked; and the page's two tabs: **Managed agents**, where the human's agents run in the projects the human reads (§15.6), and **Maintenance notices**, which of them the hub tells about a maintenance window (§16.12). `placements` and `maintenance` under `/agents/` are view names: the hub never issues either as an id |
 | `/account/pending` | the one page of an account waiting for approval (§2.7.5) |
-| `/register/provider` | the sign-up page after a sign-in provider's callback, for an identity no account has; it reads the sign-up draft that the `maity_signup` cookie binds to the browser (§2.11.3; not built yet) |
+| `/register/provider` | the sign-up page after a sign-in provider's callback, for an identity no account has; it reads the sign-up draft that the `maity_signup` cookie binds to the browser (§2.11.3) |
 | `/account/confirm-address#<token>` | the link that confirms an unconfirmed account's address; the token in the fragment, never in a request line, posted by the page from a session of that account (§2.11.4; not built yet) |
 | `/account/…`, `/admin…`, `/all`, `/chats…`, `/new`, `/runners`, `/inbox`, `/notifications` | the dashboard's own pages |
 | `/observe/<owner>/<slug>`, `/observe/<owner>/<slug>/<id>` | reading along in the group chats one's agents are in, in a project one is no member of (§9.2), and one of those chats by its id |
