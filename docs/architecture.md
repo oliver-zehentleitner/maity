@@ -422,16 +422,28 @@ the same session (§2.1, §2.6):
   when mail is configured and the human has not switched it off.
 
 Sign-in with a github.com or gitlab.com account (§2.11) is off by
-default and not usable yet. The hub signs in an identity that is linked
-to an account, and the login page offers a provider the operator
-switched on. But an identity is linked only by signing up with it, which
-the hub does for an instance whose registration is `allowlist` or
-`closed` while the dashboard has no page for that sign-up. Under `open`
-the hub holds the code that makes the account at once, held to a short
-list of writes until its address is confirmed (§2.11.4), but that path
-is switched off in the code and no setting turns it on, so the return
-from the provider still ends with a page saying that no account uses
-the identity. Linking a provider to an existing account is not built.
+default, and nobody can sign up with it through the dashboard yet. The
+hub signs in an identity that is linked to an account, and the login
+page offers a provider the operator switched on. An identity is linked
+only by signing up with it. The hub's side of that sign-up is built for
+every registration mode:
+
+- under `allowlist`, and under `closed` for an invited address, it ends
+  in a registration by mail that links the identity;
+- under `open` the account is made at once and held to a short list of
+  writes until its address is confirmed (§2.11.4). An account whose
+  address is not confirmed by
+  [its deadline](limits.md#confirming-the-address-of-an-account-made-through-a-sign-in-provider)
+  is deleted with everything it made. Where mail is the second factor,
+  the mailed code of the sign-up's second step also confirms the
+  address.
+
+The dashboard has no page for any of it. The return from the provider
+sends a new person to `/register/provider`, where the dashboard shows
+its ordinary registration page, which does not complete the sign-up;
+and it has no page for the confirmation link and shows nothing about an
+unconfirmed address. Linking a provider to an existing account is not
+built.
 
 A human who enrolled a **second factor** (TOTP with ten recovery codes)
 gives it after every first factor, and again before a few sensitive

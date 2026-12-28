@@ -38,13 +38,18 @@
   and **Rules for each role**, the switches for the built-in quality
   items.
 - docs: the hub's settings table and the architecture page say how far
-  sign-in with GitHub or GitLab goes and that it is not usable yet: a
-  linked identity signs in, and signing up with a provider is built in the
-  hub for `allowlist` and `closed` while the dashboard has no page for it,
-  and the path for `open` is in the code and switched off;
+  sign-in with GitHub or GitLab goes: it is off by default, a linked
+  identity signs in, and signing up with a provider is built in the hub
+  for every registration mode, under `open` with an account that is
+  limited until its address is confirmed and deleted if it is not
+  confirmed by its deadline; the dashboard has no page for the sign-up or
+  for the confirmation yet, so nobody can sign up with a provider through
+  the dashboard;
   the limits page has the life of a sign-up draft and the rate of its read,
-  the times and counts of confirming such an account's address, and that
-  the hour's count of new accounts keeps a deleted account's place.
+  the times and counts of confirming such an account's address, the rate
+  of confirmation calls from one source address, the reminder and the end
+  of an account whose address was not confirmed, and that the hour's count
+  of new accounts keeps a deleted account's place.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.

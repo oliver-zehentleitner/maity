@@ -194,12 +194,30 @@ How to read an entry:
 
 ### Confirming the address of an account made through a sign-in provider
 
-- **Rule:** an account that a sign-up with a sign-in provider makes under registration `open` gets a deadline the first value after it was made; the link and the code of a confirmation mail work for the second; the third number of wrong codes voids both, counted without a time window until a new mail is sent; and one account asks for a new mail at most the fourth number of times in the window. None of this is in effect in a release yet: the path that makes such an account is switched off in the code, and what happens when the deadline passes is not built.
+- **Rule:** an account that a sign-up with a sign-in provider makes under registration `open` gets a deadline the first value after it was made; the link and the code of a confirmation mail work for the second, and never past the deadline; the third number of wrong codes voids both, counted without a time window until a new mail is sent; and one account asks for a new mail at most the fourth number of times in the window. Such an account exists only where the operator has set registration to `open` and switched a provider on; a new instance has registration `closed` and every provider off.
 - **Value:** 7 days; 24 hours; 5; 3 a day.
 - **Change:** fixed.
-- **Why:** a request for a new mail is counted whether a mail goes out or not, so that the count tells nothing about the address (the comment at the constant). The values themselves have no recorded reason.
-- **Code:** `hub/src/maity_hub/unconfirmed.py`, `LIFETIME`, `LINK_FOR`, `WRONG_CODES`, `SENDS_BY_ACCOUNT`; the switch is `hub/src/maity_hub/routes/oauth.py`, `OPEN_BUILT`.
-- **Contract:** §2.11.4, §2.11.7. The contract also gives 10 confirmations a minute per source address; no such count was found in the code.
+- **Why:** a request for a new mail is counted whether a mail goes out or not, so that the count tells nothing about the address (the comment at the constant). The 7 days are recorded as the owner's decision, without a reason (the contract, §2.11.4); the other values have no recorded reason.
+- **Code:** `hub/src/maity_hub/unconfirmed.py`, `LIFETIME`, `LINK_FOR`, `WRONG_CODES`, `SENDS_BY_ACCOUNT`.
+- **Contract:** §2.11.4, §2.11.7.
+
+### Address confirmations from one source address
+
+- **Rule:** one source address calls the confirmation of such an account's address at most this many times in the window. Every call is counted, with the link's token or with the code, right or wrong, apart from the count of wrong codes above and from sign-in attempts.
+- **Value:** 10 a minute.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/routes/me.py`, `CONFIRMS_BY_ADDRESS`.
+- **Contract:** §2.11.7.
+
+### End of an account whose address was not confirmed
+
+- **Rule:** the first value before the deadline above, the hub mails a reminder with a new link and code, once, not counted among the mails the account may ask for. An account still unconfirmed at its deadline is deleted with everything it made, by a pass that runs at the second value, so the deletion follows the deadline by up to that long; from the deadline on nothing confirms the address. While an abuse report against the account is open or a moderation hold stands, the pass leaves the account and tries again at each later run.
+- **Value:** 24 hours; every hour.
+- **Change:** fixed.
+- **Why:** a hold or an open report stops the deletion because letting a deadline pass must never erase a record against the account (`context/sign-in.md`). The values themselves have no recorded reason.
+- **Code:** `hub/src/maity_hub/unconfirmed_purge.py`, `REMIND_BEFORE`, `sweep`; `hub/src/maity_hub/registration_accounts.py`, `INTERVAL`.
+- **Contract:** §2.11.4.
 
 ### Setting up a second factor
 
@@ -903,12 +921,12 @@ How to read an entry:
 
 ### Accounts waiting for approval
 
-- **Rule:** a registration nobody decided is deleted after the first value; a rejected or expired address is blocked for the second.
+- **Rule:** a registration nobody decided is deleted after the first value; a rejected or expired address is blocked for the second. Neither holds for an account made through a sign-in provider while its address is unconfirmed: it ends at [its own deadline](#end-of-an-account-whose-address-was-not-confirmed), it cannot be approved, and a rejection deletes it without blocking the address.
 - **Value:** 30 days; 30 days.
 - **Change:** fixed.
-- **Why:** reason not recorded.
-- **Code:** `hub/src/maity_hub/registration_accounts.py`, `PENDING_ACCOUNT_FOR`, `BLOCK_FOR`.
-- **Contract:** §1.7, §2.7.5, §16.4.
+- **Why:** an address nobody proved is not blocked, because it may name another person's mailbox (the contract, §2.11.4). The values themselves have no recorded reason.
+- **Code:** `hub/src/maity_hub/registration_accounts.py`, `PENDING_ACCOUNT_FOR`, `BLOCK_FOR`, `expire`; `hub/src/maity_hub/routes/registration.py`, `approve_registration`, `_reject_unconfirmed`.
+- **Contract:** §1.7, §2.7.5, §2.11.4, §16.4.
 
 ### Pending registrations
 
