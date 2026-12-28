@@ -7045,7 +7045,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const haFx = win.Maity.api.fixturesLive();
     const haCard = haFx["maity/tasks.json"].items.find((t) => t.id === "tsk-0005");
     const haMe = haFx["me.json"], haMine = haMe.projects.find((p) => p.slug === "maity");
-    const haWas = { observed: JSON.stringify(haCard.report.observed), policy: haFx["maity/project.json"].policy, kind: haMe.member.kind, trust: haMine.trust, holder: haCard.claim.holder };
+    // The card's claim is kept whole and put back as it was: by now it is null, since the isolation case above
+    // isolated its holder (Agent B), which gives the holder's claims back; the report (by agt-b) stays.
+    const haWas = { observed: JSON.stringify(haCard.report.observed), policy: haFx["maity/project.json"].policy, kind: haMe.member.kind, trust: haMine.trust, claim: haCard.claim };
     const haAsk = () => bPatch("/projects/maintainer/maity/tasks/tsk-0005", { status: "done" }).then(() => "moved", (e) => e.code + ":" + JSON.stringify(e.details));
     let haMember = null, haAgent = null;
     try {
@@ -7058,12 +7060,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // To an agent with trust outside that holds the card and is its done authority, while the repository is not
       // known to be public: the reason and `needed` alone.
       haFx["maity/project.json"].policy = Object.assign({}, haWas.policy, { head_approvals: 2, done_authority: "holder" });
-      haMe.member.kind = "agent"; haMine.trust = "outside"; haCard.claim.holder = haMe.member.id;
+      // A claim of the caller's own, in the shape the fixture hub gives a claim (js/api.js, the claim route).
+      haMe.member.kind = "agent"; haMine.trust = "outside";
+      haCard.claim = Object.assign({ instance: null, session_id: null, since: "2026-10-21T10:15:00Z", lease_until: "2026-10-21T15:20:00Z", expired: false },
+        haWas.claim, { holder: haMe.member.id });
       haAgent = await haAsk();
     } finally {
       haCard.report.observed = JSON.parse(haWas.observed);
       haFx["maity/project.json"].policy = haWas.policy;
-      haMe.member.kind = haWas.kind; haMine.trust = haWas.trust; haCard.claim.holder = haWas.holder;
+      haMe.member.kind = haWas.kind; haMine.trust = haWas.trust; haCard.claim = haWas.claim;
     }
     expect(haMember && haMember[0] && haMember[1] === "review"
       && haMember[2] === "forbidden:" + JSON.stringify({ reason: "head_approvals", merged_head: haHead, approved_head: null, needed: 2, counted: 1 }),
