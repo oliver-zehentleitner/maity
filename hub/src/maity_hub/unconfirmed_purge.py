@@ -117,6 +117,9 @@ def end(
     keep_human = decision == "tombstone"
     if keep_human:
         doomed.rows["human"] = set()
+        # Every human keeps its `account_lock` row (`write_guard`): a later lock of the account
+        # finds the tombstone and is refused as an ended session.
+        doomed.rows["account_lock"] = set()
     _forget_counts(conn, human_id)
     for name, (_, writer) in OWN_SETTINGS.items():  # what it wrote on others stays theirs
         table = metadata.tables[name]

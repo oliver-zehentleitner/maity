@@ -34,6 +34,7 @@ from maity_hub import (
     registration_mail,
     unconfirmed,
     unconfirmed_purge,
+    write_guard,
 )
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
@@ -441,8 +442,15 @@ def reject_registration(
         require_instance_admin(conn, caller.principal_id)
         # The account's lock before the registration's row: an unconfirmed account's end takes
         # it first and then writes that row (`unconfirmed_purge.end`), as its own deletion and
-        # the sweep do.
+        # the sweep do. The admin's own account: its lock is taken exclusively as the first, with
+        # no shared take before it (`write_guard`'s one order), and `_decidable` answers it as
+        # any account that is not pending.
+        own = human_id == caller.principal_id
+        if own:
+            write_guard.own_lock_first(conn)
         account_deletion.lock_account(conn, human_id)
+        if own:
+            write_guard.refuse_ended(conn, human_id)
         row = _decidable(conn, human_id, hub)
         if unconfirmed.is_unconfirmed(conn, human_id):
             _reject_unconfirmed(conn, hub, row, caller.principal_id, body.reason)

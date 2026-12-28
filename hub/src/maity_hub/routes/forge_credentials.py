@@ -242,7 +242,10 @@ def replace_token(
     credential_id: str, body: TokenIn, request: Request, caller: AnyCaller
 ) -> JSONResponse:
     """Check the new token on the credential's own forge and host, then store it in place of
-    the old one (§11.8): a new `set_at`, the status from the check."""
+    the old one (§11.8): a new `set_at`, the status from the check. The identity is compared
+    with the status as stored, as the daily check compares it: a passed expiry still stored
+    `active` that a token already expired replaces is stored `expired` here, never by the
+    daily check, so its event comes here."""
     human_id = _directly(caller)
     forge_credentials.well_formed_token(body.token)
     settings = settings_of(request)
@@ -257,14 +260,14 @@ def replace_token(
     found = _check(forge_name, host, body.token, request)  # no connection held
     with events.transaction(engine) as conn:
         principal_locks.lock_human(conn, human_id)
-        before = forge_identity.snapshot(conn, human_id)
+        before = forge_identity.snapshot(conn, human_id, stored=True)
         replaced = forge_credentials.replace_token(
             conn, key, human_id, credential_id, body.token, found
         )
         if replaced is None:  # deleted while the forge was asked
             raise not_found()
         after, login_before = replaced
-        forge_identity.emit_changes(conn, human_id, before, _actor_in(conn, caller))
+        forge_identity.emit_changes(conn, human_id, before, _actor_in(conn, caller), stored=True)
         return JSONResponse(forge_credentials.shown(conn, after, login_before=login_before))
 
 
