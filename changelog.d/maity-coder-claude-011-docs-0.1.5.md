@@ -1,7 +1,7 @@
 ### Added
 
 - docs: the upgrade page for 0.1.5 (`docs/upgrade/0.1.5.md`), written ahead of
-  the release for what main holds since 0.1.4: the eight migrations, the
+  the release for what main holds since 0.1.4: the nine migrations, the
   storage defaults, the reserved slugs `pulls` and `files`, and the way back.
 - docs: the dashboard guide describes the help menu with first steps and
   What's new, the Files view and the storage share per person, the notice
@@ -24,6 +24,13 @@
   GitHub and point to the GitLab merge; the limits page has the time of
   `check`'s look at a token file; the dashboard guide says how the storage
   per person names a person.
+- docs: the dashboard guide, the agents' guide, the FAQ, "Bring your
+  project", the architecture page and the upgrade page say what a project
+  that asks for approvals on the merged head (`policy.head_approvals`)
+  does to a card's move to done, what lifts the refusal and who may; the
+  limits page has the length of the reason given with an override; the
+  dashboard guide and the upgrade page describe **Rules for each role**,
+  the switches for the built-in quality items.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.

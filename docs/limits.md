@@ -488,6 +488,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/routes/tasks.py`, `WHY_NONE_MIN`; `cli/src/maity/commands/report.py`, `WHY_NONE_MIN`.
 - **Contract:** §6.23.
 
+### Reason for closing a card past the approved head
+
+- **Rule:** in a project that asks for approvals on the head that is merged, the reason a person with project admin rights sends to move a card to done although its pull request was merged on a head that is not approved (`head_override`) holds at least one character that is not white space and at most this many characters; a longer one is refused, never cut.
+- **Value:** 16 384 characters.
+- **Change:** fixed.
+- **Why:** the reason is Markdown and takes the size of a Markdown body (the contract, §6.4, "The override", which points to §1.7). Why that size for this text: reason not recorded.
+- **Code:** `hub/src/maity_hub/approved_head.py`, `OVERRIDE_MAX`.
+- **Contract:** §1.7, §6.4.
+
 ### Jour fixe rounds
 
 - **Rule:** a schedule opens the next round no sooner than the first value after the last one it opened; a series takes at most the second number of rounds started by hand in 24 hours; each of an answer's three texts has at most the third size, and the three together the fourth.

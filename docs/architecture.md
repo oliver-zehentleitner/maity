@@ -902,7 +902,13 @@ chart's numbers and the database's limit agree.
 Server-enforced freeze gates and server-side merge gating were rejected:
 a gate keyed on self-declared labels turns the maintainer's own orders
 into exemption clicks, and CI gating is the forge's job — the hub only
-observes the forge. Capabilities (`tag`) are policy and not in the left
+observes the forge. A project may still ask for approvals on the head
+that is merged (`policy.head_approvals`, off by default): the hub says
+which head is approved, the lead's merge command merges no other, and
+the hub refuses a card's move to `done` when the merge it observed was
+on a head that is not approved. That gates the card, not the merge: the
+hub still only reads the forge (`docs/api.md` §6.4).
+Capabilities (`tag`) are policy and not in the left
 column by decision (`context/trust.md`).
 
 ## 10. Keep the Why's place
