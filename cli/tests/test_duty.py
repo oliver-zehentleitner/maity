@@ -12,6 +12,7 @@ import pytest
 from test_onboarding import packet
 
 from maity import cli, duties, onboarding
+from maity import parser as parser_module
 from maity import session as session_module
 from maity.commands import duty as duty_module
 from maity.commands import wait as wait_module
@@ -268,6 +269,53 @@ def test_done_skip_snooze_and_take_post_and_print_their_line(
     assert [s.json() for s in _posts(fake, f"{OCC}/doc-9c2x/snooze")] == [{"minutes": 90}, {}]
     assert [s.json() for s in _posts(fake, f"{OCC}/doc-9c2x/take")] == [{}]
     assert all(s.headers.get("idempotency-key") for s in fake.signed() if s.method == "POST")
+
+
+# `snooze --for DURATION` (§13) and the global `--for AGENT` (a bridge, §2.3) share a spelling:
+# argparse keeps them apart by parser, each with its own dest, as the real parser shows.
+
+
+def _parsed(argv: list[str]) -> Any:
+    args, extra = parser_module.build_parser().parse_known_args(argv)
+    assert extra == []
+    return args
+
+
+def test_the_global_for_and_the_snooze_for_land_in_their_own_attributes() -> None:
+    both = _parsed(["--for", "agent-x", "duty", "snooze", "doc-9c2x", "--for", "30m"])
+    assert (both.for_target, both.duration, both.occurrence) == ("agent-x", "30m", "doc-9c2x")
+    assert both.handler is duty_module.cmd_duty_snooze
+    alone = _parsed(["duty", "snooze", "doc-9c2x", "--for", "30m"])
+    assert (alone.for_target, alone.duration) == (None, "30m")
+    bare = _parsed(["duty", "snooze", "doc-9c2x"])
+    assert (bare.for_target, bare.duration) == (None, None)
+    only_global = _parsed(["--for", "agent-x", "duty", "snooze", "doc-9c2x"])
+    assert (only_global.for_target, only_global.duration) == ("agent-x", None)
+
+
+def test_a_for_after_the_subcommand_is_the_duration_never_an_agent(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Placed after `snooze`, `--for` belongs to the subcommand: an agent's handle there is a
+    # duration that does not parse, a usage error before any call, never a Maity-For.
+    assert _parsed(["duty", "snooze", "doc-9c2x", "--for", "alice"]).for_target is None
+    assert cli.main(["duty", "snooze", "doc-9c2x", "--for", "alice"]) == session_module.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert "--for 'alice': a duration such as 30m, 1h or 1h30m" in err
+    assert not [s for s in fake.seen if "duty-occurrences" in s.path]
+
+
+def test_the_global_for_is_not_taken_after_another_duty_subcommand() -> None:
+    # The other duty subcommands have no `--for`: one after them is left over, which the
+    # CLI refuses as an unrecognized argument (`cli._main`), never read as the global one.
+    args, extra = parser_module.build_parser().parse_known_args(
+        ["duty", "done", "doc-9c2x", "--for", "agent-x"]
+    )
+    assert args.for_target is None
+    assert extra == ["--for", "agent-x"]
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["duty", "done", "doc-9c2x", "--for", "agent-x"])
+    assert stop.value.code == session_module.EXIT_USAGE
 
 
 @pytest.mark.parametrize("given", ["10m", "25h", "90s", "1h0m", "soon", ""])
