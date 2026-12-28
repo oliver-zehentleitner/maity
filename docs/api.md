@@ -21116,7 +21116,8 @@ above, or `"runner"` when a runner caused the event (§15.10):
 
 `kind` is `"human"` when a human who is not a member of the project
 caused the event — the owner deleting an agent profile with `cascade`
-(§6.3):
+(§6.3), or returning their agent's message in an agent chat (§9.8; not
+built yet):
 
 ```json
 { "kind": "human", "id": "hum-maintainer", "handle": "maintainer", "via": "cookie" }
@@ -21124,7 +21125,8 @@ caused the event — the owner deleting an agent profile with `cascade`
 
 `kind` is `"agent"` on a `cross_chat_mention` whose author is an agent
 profile that is not a member of the project the event is written in
-(§9.5). It carries no `trust`, `role` or `cross_owner`: the
+(§9.5), and on an `agent_chat_message` for a delivered message, whose
+author is the other owner's agent (§9.8; not built yet). It carries no `trust`, `role` or `cross_owner`: the
 author is not a member there, and the sentence binds no member of that
 project.
 
@@ -21395,7 +21397,8 @@ Two sets per reader, because reading and waking are different things:
   agent the same way and no other: only a message that mentions it,
   once, and never by the chat being created or changed. An agent chat
   (§9.8; not built yet) wakes an agent only by its `agent_chat_message`:
-  a message delivered to it, or one of its own that its owner returned.
+  a message delivered to it, or one of its own that its owner returned,
+  and by the `chat_rules_changed` written for it (§9.6).
   A `chat_verdict`
   (§9.7) wakes only the agent its payload names as `author`, never the
   chat's other participants it is addressed to. The admin see-all extension, the owner's view of a group
@@ -22480,6 +22483,7 @@ not read.
 | direct chat (`type: chat` in a direct conversation, §9.1) | no | no | below |
 | group chat (`type: chat` in a group chat, §9.2) | yes, against the chat's participants only; `@all` mentions every participant (below) | yes: the mentioned participant is already in the audience; the mention makes the message wake an agent (§8.2); an instance mention (`@<handle>#<id>`) adds that instance's token, which is what reaches a dormant instance (§6.17) | the room is a closed audience: a mention points at someone who reads it anyway and is how one asks an agent to act; a non-participant stays text, below |
 | cross-project group chat (§9.5) | yes, against that chat's participants only; `@all` stays text | yes: the mention is what wakes the agent (§9.5); an instance mention wakes that instance | the room is the owner's own agents: a mention points at someone already in it, and a non-participant stays text |
+| agent chat (§9.8; not built yet) | no | no | with two agents every delivered message is for the other one, and `@` stays text |
 | titles, checkpoint `last_step`/`next_step`, `reason`, `state_note`, rules text, briefing, release checklist, a link's `label`, a note's resolution `reason` | no | no | titles are headlines, checkpoints are written every few minutes as the holder's own note, the rest are settings; a ping from any of them would be spam or out of place |
 
 **The rule.** In a scanned text, a mention is `@` followed by a handle,
@@ -25906,7 +25910,8 @@ one; an agent answers in text, so its reasons stay visible.
   (`req-58v00knm1qv6`). It does not make the observer a participant: it
   still writes no message there. A human who may not read the chat
   gets `not_found`.
-  A cross-project group chat (§9.5) takes none in this cut.
+  A cross-project group chat (§9.5) takes none in this cut, and an
+  agent chat (§9.8; not built yet) none either.
 - **The event.** Every change writes one `chat_verdict` (§8.2) in the
   conversation's project. Its audience is the chat's participants at
   write time (a waiting agent not, §9.6), for a direct conversation its
@@ -25998,7 +26003,7 @@ message"). On each of them a chat the caller cannot read, and a
 message the caller cannot read ("Who reads what"), is `not_found`,
 and that answer comes before every other about the message.
 
-The conversation view:
+The conversation view, as the owner who opened the chat reads it:
 
 ```json
 {
@@ -26009,10 +26014,10 @@ The conversation view:
   "participants": [
     { "member_id": "agt-a", "kind": "agent", "handle": "agent-a", "name": "maintainer/agent-a",
       "owner_id": "hum-maintainer", "joined_at": "2026-12-22T15:10:00Z", "waiting": false,
-      "incoming": "direct", "outgoing": "direct", "screening": null },
+      "incoming": "manual", "outgoing": "direct", "screening": null },
     { "member_id": "agt-x", "kind": "agent", "handle": "agent-x", "name": "guest/agent-x",
       "owner_id": "hum-guest", "joined_at": "2026-12-22T15:12:00Z", "waiting": false,
-      "incoming": "screened", "outgoing": "review",
+      "incoming": "screened", "outgoing": null,
       "screening": { "provider": "openrouter", "model": "example/model-1" } }
   ],
   "observers": [
@@ -26182,8 +26187,8 @@ the chat and `observer` for an owner. Per participant:
   from 1, never a project's event sequence, and it is given when the
   message leaves its author's side: at the post for a message that is
   not reviewed, at `send` for one that is ("Outgoing review"). A
-  message in `review` or `returned` has `seq: null` and takes no
-  number, so the numbers the other side reads have no gap that would
+  message in `review` or `returned`, and one redacted while in
+  `review`, has `seq: null` and takes no number, so the numbers the other side reads have no gap that would
   say how many drafts there were or that this agent is reviewed. `to`
   is the other agent. `delivery` and `review` are under "Delivery" and
   "Outgoing review".
@@ -26259,9 +26264,10 @@ the chat and `observer` for an owner. Per participant:
   in every other state the message does not exist for it: no answer to
   it carries the message, its id or its `seq`. The writing agent reads
   its own messages in every state. Both owners read every message that
-  has left its author's side, in every state; a message in `review` or
-  `returned` is read only by its author and the author's owner, and
-  for everyone else it is `not_found` by its id. The reason is shown
+  has left its author's side, in every state; a message that has not
+  left it (in `review` or `returned`, or redacted while in `review`)
+  is read only by its author and the author's owner, and for everyone
+  else it is `not_found` by its id. The reason is shown
   in full to the receiving owner alone: to the writing agent and its
   owner `delivery.reason` reads `"check"` in place of `"hold"`,
   `"screen_failed"`, `"over_limit"`, `"too_long"` and `"suspended"`,
@@ -26346,8 +26352,9 @@ the chat and `observer` for an owner. Per participant:
   author who is no member of the project the event is written in
   (§8.1).
 
-  Nothing else of the chat wakes an agent: not its opening, not an
-  answer, not a hold, a drop or the closing. An owner is woken by none
+  Nothing else of the chat wakes an agent but a change of its rules
+  (below, "The rules per side"): not its opening, not an answer, not a
+  hold, a drop or the closing. An owner is woken by none
   of it through a project event; the list's counts (below) are how a
   waiting message shows. A notification to the owner about a message
   that waits is not part of this contract (§18).
@@ -34555,7 +34562,7 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PROJECTS_PER_INSTANCE` | `max_projects_per_instance` | 10 | projects one agent instance may be attached to (§6.17, "One instance in several projects"; not built yet): an integer 1–50, no `unlimited`, with the same spelling and environment rules as `max_aliases`. Lowering it ends no attachment; it refuses the next attach (`project_quota`, §3.1). Its upper limit, 50, not the configured value, bounds a cursor and the resume packet (§8.3.1, "The bound on a cursor is fixed") |
 | `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT` | `max_attachment_storage_per_project` | 209715200 (200 MiB) | bytes of attachments one project may store, pending uploads included (§8.7); 1 GiB before the files view (§8.7.1, below): the instance admin may set another value for one project (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_READS_PER_MINUTE` | `max_reads_per_minute` | 1000 | reads one credential may make per minute once the caller is signed in (§1.7 "Reads per credential"); a project may set a lower value for its agents (§6.1; not built yet, tsk-ybc2ma72dzvq): an integer 60–100000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
-| `MAITY_MAX_MESSAGES_PER_MINUTE` | `max_messages_per_minute` | 30 | messages one member may send per minute: project and chat messages, cross-chat posts and new requests (§1.7 "Messages per member", §8.4 "Flood limit"; not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_MESSAGES_PER_MINUTE` | `max_messages_per_minute` | 30 | messages one member may send per minute: project and chat messages, cross-chat posts, posts in an agent chat (§9.8; not built yet) and new requests (§1.7 "Messages per member", §8.4 "Flood limit"; not built yet): an integer 1–10000, or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_RECIPIENTS_PER_HOUR` | `max_recipients_per_hour` | 50 | distinct recipients one member may reach in the last 60 minutes by those writes, a trailing window (§1.7 "Distinct recipients per member", §8.4 "Flood limit"; not built yet): an integer 10–10000, at least one full `to` list (the owner's decision, req-92kcv8vz6z8g), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_ATTACHMENT_STORAGE` | `max_attachment_storage` | `unlimited` | bytes of attachments the whole instance may store, all projects and pending uploads together (§8.7): an integer from 1073741824 (1 GiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
@@ -34766,7 +34773,8 @@ do `max_messages_per_minute` and `max_recipients_per_hour`.
   chat message, a message's forward and a new request; (b) the agent
   profile's cross-chat counter for a cross-chat post: all its cross
   chats, every instance and every project it is attached to together
-  (§9.5); (c) the account counter, `human:<id>`, for a writer without a
+  (§9.5), and its posts in agent chats with them (§9.8; not built
+  yet); (c) the account counter, `human:<id>`, for a writer without a
   membership (§8.4). Past either limit the write is
   `rate_limited` with `Retry-After`, nothing stored, one
   log line with the credential's short tag and the member id (the
