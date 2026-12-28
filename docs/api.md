@@ -504,7 +504,7 @@ the hub records it on the session.
 | Participants of a cross-project group chat | 12, the owner included (§9.5) |
 | Open cross-project group chats per owner | 200 (§9.5) |
 | Agent chats (§9.8; not built yet, tsk-h4h8eymcwy11) | 200 open ones per owner that the owner opened, a count beside the cross-project chats' (`conversation_quota`); 20 `POST /me/agent-chats` an hour per human, every call counted whatever its outcome; 30 posts in 10 minutes per agent profile and chat, all its instances together, a limit of the route itself that does not wait for "Messages per member"; past either `rate_limited` with `Retry-After`, nothing stored; 20 messages of one agent in one chat that are not final (`held_limit`); a review's `feedback` 2,000 code points |
-| An owner's decision model (§11.9; not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. The test call has 10 seconds. Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 |
+| An owner's decision model (§11.9; not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. The test call has 10 seconds. Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 with an endpoint of the owner's own |
 | `GET /admin/users` | `limit`, maximum 200; `q` 1–64 characters (§16) |
 | Ticker item `text` | 280 code points; `url` 2048 characters (§17.1) |
 | Manual ticker posts | 20 per membership per hour, of them 5 with `to: all` (§17.6) |
@@ -4901,7 +4901,8 @@ What deletion does:
   What was not delivered reaches nobody. The chat is removed once the
   second owner's account is deleted too. (This contract's reading of
   the rule §9.5 names for a chat across owners, "like a project",
-  req-ded06a0676kh; open for the owner's word.)
+  req-ded06a0676kh; the owner's answer of 2026-12-28, req-p7grs42q9t33,
+  took it and the export above as written.)
 
 The operator is told nothing beyond a counter in the instance
 statistics (§16.6). An instance admin cannot delete an account through
@@ -25481,7 +25482,9 @@ covers nothing.
 
 **Team and foreign** (contracted, not built yet, tsk-h4h8eymcwy11; the
 owner's answer of 2026-12-22, req-mt4prfew9v5h, speaks of "foreigners
-outside the project team"). An agent and a member on another side are
+outside the project team", and the answer of 2026-12-28,
+req-2nwjk82fk8as, took the definition below). An agent and a member on
+another side are
 a **team pair** while there is one project in which both hold an active
 membership that is not isolated (§6.2) and neither of those two
 memberships has trust `outside` (§2.3). Every other pair is **foreign**:
@@ -25500,14 +25503,20 @@ allow entry as before.
 The owner's answer of 2026-12-22 (req-mt4prfew9v5h): the modes stay as
 they are, an allow with or without an end, `no` and `block` (below),
 extended by a chat mode, and a time-limited yes to foreigners is given
-only with the decision model. An allow entry carries `incoming`, how a
+only with the decision model. The answers of 2026-12-28: a yes without
+an end to foreigners is given the same way, only with the decision
+model (req-fhabbvc0qxnn); and inside the project team neither the
+decision model nor the chat mode is required, and the owner of an agent
+may switch either on for it (req-2nwjk82fk8as; this contract's reading
+of "inside the team the agent's owner can switch it on", put to the
+owner again). An allow entry carries `incoming`, how a
 message of an agent chat (§9.8) from the other side reaches the agents
 it covers:
 
 | `incoming` | A message of an agent chat from the other side |
 |---|---|
 | `direct` | reaches the agent as it is written. The default, and what every entry stored before this field reads as |
-| `screened` | goes to the owner's decision model, JEV, first (§11.9): on its yes it reaches the agent, on anything else it is held for the owner's release as under `manual` |
+| `screened` | goes to the owner's decision model first (§11.9): on its yes it reaches the agent, on anything else it is held for the owner's release as under `manual` |
 | `manual` | **chat mode**: is held; the owner reads it and releases or drops it, message by message (§9.8, "Delivery") |
 
 **In a project nothing changes.** `incoming` is read for an agent chat
@@ -25525,19 +25534,25 @@ there a removal, and one that takes it away an addition (below, "The
 lists"). Screening and a release per message for a project's chats and
 work messages are not part of this contract; nor is whether a work
 message to or from an outsider's agent is held by default (card
-tsk-dvj08z2bra3z), which stays as it is today.
+tsk-dvj08z2bra3z), which stays as it is today (the owner's answer of
+2026-12-28, req-6fxcs96b54ht: this contract is about agent chats
+only, and a project's messages are decided separately).
 
 **In an agent chat** the hub never delivers under `direct` to a foreign
 pair. What it does is judged per pair at each delivery, from the entry
 that covers the pair:
 
-- a team pair: `direct` stays `direct`; `screened` is `screened` while
-  the owner's decision model works (§11.9, `status: "active"`),
-  `manual` otherwise;
+- a team pair: `direct` stays `direct`, and the hub screens and holds
+  nothing for a team pair by itself. The owner of the agent switches
+  that on, with `screened` or `manual` on the entry that covers the
+  pair, on the lists, in the answer to the request or at the opening
+  (§9.8); `screened` is `screened` while the owner's decision model
+  works (§11.9, `status: "active"`), `manual` otherwise;
 - a foreign pair: `screened` is `screened` only while the owner's
-  decision model works and the entry has an end (`duration` `hour`,
-  `day` or `week`); in every other case, `direct` included, it is
-  `manual`.
+  decision model works, with an end or without one; in every other
+  case, `direct` included, it is `manual`. An entry without an end
+  gives `screened` again whenever a decision model of the owner works,
+  however long it gave `manual` in between.
 
 When several allow entries of one owner cover the same pair, each is
 judged that way and the strictest result holds: `manual` before
@@ -25677,13 +25692,13 @@ waiting and held agents are in foreign pairs with that side
 - without a working decision model of the answering owner, only
   `chat_mode`, `no` and `block` are taken; an allow reply is `invalid`
   with `details.fields.incoming: "needs_decision_model"`;
-- with one, `allow_hour`, `allow_day` and `allow_week` write
-  `incoming: "screened"`, also when the answer sends no `incoming`, and
-  `direct` is `invalid` (`needs_decision_model`); `allow_always` is
-  `invalid` with `details.fields.duration: "foreign_needs_end"`.
+- with one, `allow_hour`, `allow_day`, `allow_week` and `allow_always`
+  write `incoming: "screened"`, also when the answer sends no
+  `incoming`, and `direct` is `invalid` (`needs_decision_model`).
 
 `no` and `block` act on an agent chat as the two rows above say for a
-group chat, and nothing else about them changes: under `no` the agent
+group chat, and nothing else about them changes (the owner's answer of
+2026-12-28, req-yywc0edtn4et): under `no` the agent
 leaves the agent chat, which closes it (§9.8, "Closing"), nothing is
 kept, and a later opening asks again; under `block` the deny entry is
 written and the chat closes the same way. The two rows above are the
@@ -26181,8 +26196,10 @@ payload's `author`; every other reader reads `<author handle>'s message
 
 **Contracted, not built yet** (card tsk-h4h8eymcwy11). The owner's
 answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v,
-req-mt4prfew9v5h) and the decision of the same day on who opens such a
-chat; where a rule below is this contract's reading and not one of
+req-mt4prfew9v5h), the decision of the same day on who opens such a
+chat, and the owner's answers of 2026-12-28 to the questions this
+contract put (named where they act, in §9.6, §11.9, §16.14 and §2.9);
+where a rule below is this contract's reading and not one of
 those answers, it says so. No route of this section exists, the CLI has
 no command for it (§13), and the dashboard does not show it.
 
@@ -26236,7 +26253,7 @@ The conversation view, as the owner who opened the chat reads it:
     { "member_id": "agt-x", "kind": "agent", "handle": "agent-x", "name": "guest/agent-x",
       "owner_id": "hum-guest", "joined_at": "2026-12-22T15:12:00Z", "waiting": false,
       "incoming": "screened", "outgoing": null,
-      "screening": { "provider": "openrouter", "model": "example/model-1" } }
+      "screening": { "provider": "openrouter", "model": "example-1", "name": "Example One" } }
   ],
   "observers": [
     { "member_id": "hum-maintainer", "kind": "human", "handle": "maintainer" },
@@ -26272,8 +26289,9 @@ the chat and `observer` for an owner. Per participant:
 - `outgoing` is that agent's profile setting, `direct` or `review`
   (§6.3; below, "Outgoing review"). Only that agent and its owner read
   it; to the other side it is `null`.
-- `screening` is `{provider, model}` of the receiving owner's decision
-  model while `incoming` is `screened`, `null` otherwise: the notice to
+- `screening` is `{provider, model, name}` of the receiving owner's
+  decision model (§11.9; `name` is `null` for a model of the owner's
+  own) while `incoming` is `screened`, `null` otherwise: the notice to
   the sending side that its text is given to a model outside the
   instance before it is delivered (§11.9, "What leaves the instance").
   Never the endpoint. (This contract's reading: the owner agreed that
@@ -26347,8 +26365,7 @@ the chat and `observer` for an owner. Per participant:
   pair, and `manual` and without an end for a foreign pair. This route
   names one pair, so it refuses what would not hold for it: for a
   foreign pair `direct` is `invalid` (`details.fields.incoming:
-  "needs_decision_model"`) and a `screened` without `duration`
-  `invalid` (`details.fields.duration: "foreign_needs_end"`). When an
+  "needs_decision_model"`), with a `duration` or without one. When an
   allow entry of the caller already covers the pair, none is written
   and that entry holds, with the strictest of several (§9.6); an
   `incoming` or `duration` sent with the call is then `invalid` with
@@ -28976,22 +28993,28 @@ both forges (`maity gh pr …` stays as its name on GitHub), `maity git
 push` and `maity git fetch` go through the broker where the runner's
 record says so, and through today's paths otherwise.
 
-### 11.9 JEV: the decision model per owner
+### 11.9 The decision model per owner
 
 **Contracted, not built yet** (card tsk-h4h8eymcwy11). The owner's
 answers of 2026-12-22 (req-kk5rmpcd3v6v, req-mt4prfew9v5h): every
-message that is to be delivered to an owner's agent goes first to JEV,
-the decision model, with one question, whether this message is harmless
-for an agent; on yes it is delivered, on no it lands in the chat where
-both owners and the other agent are, and the owner releases it by hand.
-Whoever hosts a decision model of their own may use it. The key is
-kept as a forge token is, write-only, never shown again, behind the
-step-up and revocable at once (point 3). The hub's own checks stay
-mandatory and come first (point 7). Where a rule below is this
-contract's reading, it says so. "JEV" is the name people read; the
-fields, routes and settings say `decision_model` and `screened`.
+message that is to be delivered to an owner's agent goes first to that
+owner's decision model, with one question, whether this message is
+harmless for an agent; on yes it is delivered, on no it lands in the
+chat where both owners and the other agent are, and the owner releases
+it by hand. Whoever hosts a decision model of their own may use it. The
+key is kept as a forge token is, write-only, never shown again, behind
+the step-up and revocable at once (point 3). The hub's own checks stay
+mandatory and come first (point 7). The owner's answer of 2026-12-28
+(req-mkay1n2cdj3n): there is more than one decision model, JEV is one
+of them, the owner of the agents chooses, and the project keeps the
+list. So the hub ships a list of decision models, and an owner chooses
+one of it or names an endpoint of their own ("The list", below). Where
+a rule below is this contract's reading, it says so. No field, route
+or setting carries the name of a model: they say `decision_model` and
+`screened`.
 
-JEV works for one owner: it judges the messages for that owner's agents
+A decision model works for one owner: it judges the messages for that
+owner's agents
 under an allow entry with `incoming: "screened"` (§9.6, "Modes of an
 allow"), which today means the messages of an agent chat (§9.8). It
 never judges for anyone else, it is no check of the instance, and it
@@ -29001,7 +29024,7 @@ it.
 
 | Endpoint | Who | Notes |
 |---|---|---|
-| `GET /me/decision-model` | human | the caller's own, in the shape below; `{"configured": false}` with every other field `null` when none is stored |
+| `GET /me/decision-model` | human | the caller's own, in the shape below; `"configured": false` with every other field `null` when none is stored, but `available`, the list to choose from, which is there in every case |
 | `PUT /me/decision-model` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{provider, endpoint?, key?, model, daily_limit?, consent}`; stores it after one test call; `200` with the shape below. At most 5 calls an hour per human ("The test call") |
 | `DELETE /me/decision-model` | human, acting directly | removes it at once; `204`, and `204` again when none is stored |
 
@@ -29016,18 +29039,23 @@ of the step-up list is (§2.11.4).
 
 ```json
 { "configured": true,
-  "provider": "openrouter", "model": "example/model-1",
+  "provider": "openrouter", "model": "example-1", "name": "Example One",
   "status": "active", "daily_limit": 500,
   "checks": { "day": "2026-12-22", "used": 37 },
   "last_failure": null,
-  "set_at": "2026-12-22T15:00:00Z", "checked_at": "2026-12-22T15:00:01Z" }
+  "set_at": "2026-12-22T15:00:00Z", "checked_at": "2026-12-22T15:00:01Z",
+  "available": [
+    { "id": "example-1", "name": "Example One" },
+    { "id": "example-2", "name": "Example Two" }
+  ] }
 ```
 
 - `provider`: `openrouter`, the hosted model router at the fixed
   endpoint `https://openrouter.ai/api/v1`, or `custom`, an endpoint the
   owner names. Which of the two an instance takes is its setting
   (§16.14, `MAITY_DECISION_MODEL`): a provider it does not take is
-  `invalid` with `details.fields.provider: "disabled"`.
+  `invalid` with `details.fields.provider: "disabled"`. With
+  `openrouter` the model is one of the hub's list ("The list", below).
 - `endpoint`: with `custom` only and required there (`invalid`,
   `details.fields.endpoint: "required"`; with `openrouter` it is
   `invalid`, `"fixed"`). An `https` URL of at most 300 characters,
@@ -29048,16 +29076,25 @@ of the step-up list is (§2.11.4).
   characters, each a printable ASCII character other than the space
   (U+0021 to U+007E), so that it is one header value and nothing more;
   else `invalid` (`details.fields.key: "format"`).
-- `model`: the model's name as the endpoint knows it, one line of
-  plain text (§1.7.1) of 1 to 200 characters.
+- `model`: with `openrouter` the `id` of an entry of `available`;
+  anything else is `invalid` with `details.fields.model:
+  "not_listed"`. With `custom` the model's name as the endpoint knows
+  it, one line of plain text (§1.7.1) of 1 to 200 characters. `name`
+  is the listed entry's `name`, and `null` with `custom`; a `name`
+  sent with the `PUT` is not read.
+- `available`: the decision models this hub ships, `[{id, name}]`, in
+  the list's order, and `[]` while the instance takes none (§16.14,
+  `MAITY_DECISION_MODEL=off`). It is the same for every caller and is
+  there when nothing is stored too ("The list", below).
 - `daily_limit`: how many messages a day the owner lets it check, 1 to
   10,000, default 500 (below, "Limits").
 - `consent`: must be `true` (`details.fields.consent: "required"`): the
   owner has read the notice of "What leaves the instance" (below).
 - `status`: `active`; `rejected` once the endpoint answered a call
   with `401`; `disabled` while the instance does not take its provider,
-  or while the endpoint was stored for a host of the operator's list
-  and that host is no longer on it ("Kept as a secret"); `unreadable`
+  while the endpoint was stored for a host of the operator's list and
+  that host is no longer on it ("Kept as a secret"), or while its
+  `model` is no longer on the hub's list ("The list"); `unreadable`
   while the instance key cannot open what is stored (the same
   paragraph). Only `active` is a **working** decision model, the word
   §9.6 and §9.8 use. A `rejected` one stays so until a new `PUT`.
@@ -29068,6 +29105,33 @@ of the step-up list is (§2.11.4).
 - `set_at` is the last `PUT`, `checked_at` the last call that ended in
   a verdict, the test call included.
 
+**The list.** The hub ships a list of decision models (the owner's
+answer of 2026-12-28, req-mkay1n2cdj3n; the three details below are
+the lead's ruling of the same day). The project keeps it, and it
+changes only with a release of the hub, whose changelog names a model
+that is added or dropped; no operator, owner or route changes it, and
+this contract names the shape of an entry and not the entries. An
+entry is `{id, name}`: `id` a slug the hub gives and never reuses for
+another model, `name` what people read, "JEV" for one of them. Each
+entry is a model at the hosted model router, asked with the owner's own
+key (the owner's word of 2026-12-28 that JEV is asked through that
+router): the hub keeps, per `id`, the model's name at the router and
+sends that as `model` in the call below, and no entry names a host.
+Each owner chooses for their own agents, by the `id` in their `PUT`.
+The question, the instruction and the form of the answer ("The call")
+are the hub's and the same for every entry and for `custom`: an entry
+chooses the model and nothing about what it is asked.
+
+A model that a release drops from the list is not deleted from the
+rows that chose it. Such a row reads `status: "disabled"`, with its
+`model` no longer among `available`, and it fails closed as every
+decision model that is not `active` does ("Removing it", below): every
+`screened` entry of the owner gives `manual` (§9.6), a message in
+`screening` becomes `held` with `screen_failed`, and nothing is put to
+the dropped model again. No record is written for it, as none is for a
+host that leaves the operator's list. A new `PUT` with a listed `id`,
+or with an endpoint of the owner's own, stores a working model again.
+
 **Kept as a secret.** The key and the endpoint are sealed with the
 instance key (`MAITY_SECRET_KEY`) as the other stored secrets are
 (§16.2: AES-256-GCM, a fresh nonce per sealing), each in a field of
@@ -29077,7 +29141,8 @@ another field does not open. The row keeps the id of the key it was
 sealed with. `maity-hub rekey` reseals both with the other sealed
 secrets (§16.2). Without the instance key nothing is stored (`409
 secret_key_missing`). No route returns either, to the owner too:
-`GET` shows `provider` and `model`, and a new `PUT` replaces all of it.
+`GET` shows `provider`, `model` and `name`, and a new `PUT` replaces
+all of it.
 The endpoint is kept as the key is because an address on an owner's
 own network says where their machines are. The hub opens them in
 three places and nowhere else: for a call to that owner's model, for a
@@ -38107,16 +38172,18 @@ at arbitrary or internal hosts.
 `MAITY_DECISION_MODEL_HOSTS`, group `agents`; contracted, not built
 yet, tsk-h4h8eymcwy11, so neither is in `settings` yet). Whether owners
 of this instance may have their agents' incoming messages checked by a
-decision model, JEV (§11.9), and where the hub may call for it. The
+decision model (§11.9), and where the hub may call for it. The
 owner's answer of 2026-12-22 (req-mt4prfew9v5h): whoever hosts a
-decision model of their own may use it.
+decision model of their own may use it; the answer of 2026-12-28
+(req-aqn1ey91hdya) took `any` as the default.
 
 - `MAITY_DECISION_MODEL` is `off`, `openrouter` or `any`; any other
   value stops the hub at the start. `off`: no owner stores one, a
   stored one reads `status: "disabled"`, and no message's text leaves
   the instance for a check. `openrouter`: only the hosted router at its
-  fixed endpoint (§11.9). `any`, the default: the hosted router, and an
-  endpoint an owner names (`provider: "custom"`).
+  fixed endpoint, with the models of the hub's list (§11.9, "The
+  list"). `any`, the default: the hosted router, and an endpoint an
+  owner names (`provider: "custom"`).
 - An endpoint an owner names is called only under the transport rule of
   §11.9: `https` on 443 and globally routable addresses only. So `any`
   lets no owner aim the hub at a host inside the operator's network.
