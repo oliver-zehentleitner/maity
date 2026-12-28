@@ -3128,7 +3128,9 @@ def test_check_asks_gh_and_its_login_only_of_a_grant_on_a_github_host(
 def test_a_refused_gh_or_glab_rule_names_the_remedy_of_the_hosts_forge() -> None:
     """Review of #2721: the remedy follows the runner's own forge decision (`[forges]`,
     gitlab.com built in). A GitHub grant keeps the `maity gh pr create` hint; a GitLab grant is
-    pointed at no command maity does not have. The other grant checks stay as they were."""
+    pointed at no command maity does not have: its one GitLab command is the lead's merge
+    (tsk-4tsssng2mzkt), which the remedy names with the grant's key for it. The other grant
+    checks stay as they were."""
     grants = (
         '\n[repositories."github.com/o/n"]\nallow = ["make test", "glab mr list"]\n'
         '\n[repositories."gitlab.com/g/p"]\nallow = ["make test", "glab mr list", "gh pr list"]\n'
@@ -3143,7 +3145,8 @@ def test_a_refused_gh_or_glab_rule_names_the_remedy_of_the_hosts_forge() -> None
     assert not report.failed
     gitlab_remedy = (
         "remove it; merge requests on this GitLab repository go through the lead, and a session "
-        "pushes with its own `git push` (maity has no GitLab commands yet)"
+        "pushes with its own `git push` (maity's one GitLab merge request command is the lead's "
+        "`maity glab mr merge`, with forge_token_file in the grant)"
     )
     assert [text for level, text in report.lines if level == "warn"] == [
         "repositories.github.com/o/n: allow 'glab mr list' is not applied: no session runs gh or"

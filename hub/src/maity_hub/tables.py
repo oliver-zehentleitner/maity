@@ -314,6 +314,13 @@ pending_registration = Table(
     Column("created_at", UtcDateTime, nullable=False),
     Column("expires_at", UtcDateTime, nullable=False),
     Column("voided_at", UtcDateTime),
+    # A registration made through a sign-in provider (§2.11.3): the identity its completion
+    # links, and the handle and display name its sign-up page asked for; null otherwise.
+    Column("provider", String(16)),
+    Column("provider_user_id", String(255)),
+    Column("provider_login", String(255)),
+    Column("handle", String(HANDLE)),
+    Column("display_name", String(TITLE)),
     **MYSQL_TABLE,
 )
 
@@ -656,6 +663,26 @@ oauth_flow = Table(
     **MYSQL_TABLE,
 )
 
+# A sign-up draft (docs/api.md §2.11.3, step 4), one per browser: keyed by the `sha256` of the
+# cookie `maity_signup`, with the identity the callback found (the provider, its user id and the
+# login name), the address the provider reported, the flow's checked `next`, and its expiry 10
+# minutes away. `used_at` is set once, by the conditional update of the `POST` that uses it.
+oauth_signup = Table(
+    "oauth_signup",
+    metadata,
+    Column("cookie_hash", String(HEX_SHA256), primary_key=True),
+    Column("provider", String(16), nullable=False),
+    Column("provider_user_id", String(255), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("address", String(254), nullable=False),
+    Column("next_path", String(512), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("expires_at", UtcDateTime, nullable=False),
+    Column("used_at", UtcDateTime),
+    Index("ix_oauth_signup_expires_at", "expires_at"),
+    **MYSQL_TABLE,
+)
+
 # A provider identity linked to an account (docs/api.md §2.11.6): the provider, its user id,
 # which never changes and alone matches the identity, and the login name, only shown. Nothing
 # else: no token, no address. One identity belongs to one account, and an account holds at most
@@ -672,6 +699,43 @@ sign_in_identity = Table(
     Column("last_used_at", UtcDateTime),
     UniqueConstraint("provider", "provider_user_id", name="uq_sign_in_identity_user"),
     UniqueConstraint("human_id", "provider", name="uq_sign_in_identity_human_provider"),
+    **MYSQL_TABLE,
+)
+
+# An account made under `open` through a sign-in provider, until its address is confirmed
+# (docs/api.md §2.11.4). The address reserves nothing: `address_normalized` is not unique, and
+# a claim of the address by any account voids it here (`address_taken`, address null). The
+# open confirmation is one link (its nonce) and one code (its `sha256`), both until
+# `link_expires_at`; five wrong codes void them. The row goes at the confirm.
+unconfirmed_account = Table(
+    "unconfirmed_account",
+    metadata,
+    _ref("human_id", "human.id", primary_key=True),
+    Column("provider", String(16)),
+    Column("address", String(254)),
+    Column("address_normalized", String(254)),
+    Column("address_taken", Boolean, nullable=False, server_default=false()),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("deadline", UtcDateTime, nullable=False),
+    Column("link_nonce", String(32)),
+    Column("code_hash", String(HEX_SHA256)),
+    Column("link_expires_at", UtcDateTime),
+    Column("wrong_codes", Integer, nullable=False, server_default="0"),
+    Column("updated_at", UtcDateTime, nullable=False),
+    Index("ix_unconfirmed_account_address", "address_normalized"),
+    **MYSQL_TABLE,
+)
+
+# One row per account a registration made, whatever became of the account since: the hourly
+# budget `max_new_accounts_per_hour` counts the accounts made in the hour, so a deletion gives
+# no place back (docs/api.md §2.11.3, §16.4). No account is named; rows older than two hours
+# are deleted by the registration sweep.
+account_made = Table(
+    "account_made",
+    metadata,
+    Column("id", BIG_ID, primary_key=True, autoincrement=True),
+    Column("made_at", UtcDateTime, nullable=False),
+    Index("ix_account_made_made_at", "made_at"),
     **MYSQL_TABLE,
 )
 
@@ -1929,6 +1993,9 @@ card_history = Table(
     Column("event_seq", BIG_ID),
     Column("redacted", Boolean, nullable=False),
     Column("redaction", JSON_VALUE),  # the tombstone of §8.5 once redacted
+    # `{gate, reason, merged_head}` on the `status` entry of a move to `done` made with
+    # `head_override` (§6.4 "The override"); a redaction removes `reason`.
+    Column("override", JSON_VALUE),
     Index("ix_card_history_card_at", "card_id", "at", "id"),
     Index("ix_card_history_link", "link_id"),
     **MYSQL_TABLE,
@@ -3433,6 +3500,74 @@ forge_project_token = Table(
     Column("scopes", JSON_VALUE, nullable=False),
     Column("last_result", String(16), nullable=False),
     Index("ix_forge_project_token_set_by", "set_by"),
+    **MYSQL_TABLE,
+)
+
+# A human's forge write credential (docs/api.md §11.8): the owner's own, of no project, which
+# the owner assigns to their agents. The token sealed with MAITY_SECRET_KEY (`secretbox`,
+# `forge_credentials.field`), never in an answer, an event, a record or the export.
+# `token_type`, `login`, `scopes` and `expires_at` as the forge reported them at the last
+# check. `repositories` null (every repository) or a list of stored repository URLs. A
+# deleted credential's row goes: nothing of its token stays.
+forge_credential = Table(
+    "forge_credential",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("name", String(80), nullable=False),
+    Column("memo", Text),
+    Column("forge", String(16), nullable=False),  # github, gitlab
+    Column("host", String(255), nullable=False),
+    Column("kind", String(16), nullable=False),  # token
+    Column("token_type", String(32), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("scopes", JSON_VALUE),
+    Column("expires_at", UtcDateTime),
+    Column("repositories", JSON_VALUE),
+    Column("status", String(16), nullable=False),  # active, rejected, expired
+    Column("token_sealed", LargeBinary, nullable=False),
+    # A random value written with every stored token: names that token apart from any other,
+    # so a later check's answer lands only on the token it asked about (rekey leaves it).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_credential_human_id", "human_id", "created_at"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an agent profile's forge write credential assignments (docs/api.md §11.8): one
+# of its owner's credentials, for one project by its id (a rename or a transfer keeps it) or
+# for every project (`project_id` null). The whole set is written by `PUT
+# /agents/{id}/forge-credentials`; it goes with the profile's deletion and the credential's.
+forge_assignment = Table(
+    "forge_assignment",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("agent_id", "agent_profile.id", nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    _ref("project_id", "project.id"),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_assignment_agent_id", "agent_id"),
+    Index("ix_forge_assignment_credential_id", "credential_id"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an owner's forge write credential defaults (docs/api.md §11.8): for the owner's
+# own agents holding `role` (a membership role of the project, compared exactly) in the
+# project, one of the owner's credentials. Written whole by `PUT
+# /me/forge/credential-defaults`; it goes with the credential's deletion and the account's.
+forge_default = Table(
+    "forge_default",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("human_id", "human.id", nullable=False),
+    _ref("project_id", "project.id", nullable=False),
+    Column("role", String(24), nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_default_human_id", "human_id"),
+    Index("ix_forge_default_credential_id", "credential_id"),
     **MYSQL_TABLE,
 )
 

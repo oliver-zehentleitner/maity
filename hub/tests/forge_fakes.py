@@ -3,6 +3,7 @@ probe's reads, the App's calls and the OAuth code exchange."""
 
 from __future__ import annotations
 
+import email.message
 import io
 import json
 import urllib.error
@@ -14,13 +15,21 @@ import pytest
 from maity_hub import forge
 
 
+class WithHeaders:
+    """A successful answer that carries headers: the JSON body and the headers as sent."""
+
+    def __init__(self, body: Any, headers: dict[str, str]) -> None:
+        self.body = body
+        self.headers = headers
+
+
 class FakeOpener:
     """Answers by URL, records each request it was given.
 
     `answers` is keyed by the full URL or, on the API host, by the path; each with its query
     or without it. An answer is the JSON body, None for a 404, an int for that status, a
-    `(status, headers)` pair, or an exception to raise. `raw` holds a file's bytes for a
-    request in the raw media type."""
+    `(status, headers)` pair, a `WithHeaders` success, or an exception to raise. `raw` holds a
+    file's bytes for a request in the raw media type."""
 
     def __init__(self) -> None:
         self.answers: dict[str, Any] = {}
@@ -46,6 +55,13 @@ class FakeOpener:
         answer = self._answer(request.full_url)
         if isinstance(answer, BaseException):
             raise answer
+        if isinstance(answer, WithHeaders):
+            said = email.message.Message()
+            for name, value in answer.headers.items():
+                said[name] = value
+            body = io.BytesIO(json.dumps(answer.body).encode())
+            body.headers = said  # type: ignore[attr-defined]
+            return body
         if isinstance(answer, tuple):  # (status, headers)
             status, headers = answer
             raise urllib.error.HTTPError(request.full_url, status, "error", headers, None)

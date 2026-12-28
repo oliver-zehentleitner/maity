@@ -7014,6 +7014,280 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(document.activeElement && document.activeElement === bMenu("tsk-0005", "card-move") && bCard("tsk-0005").querySelector(".card-move .menu").hidden,
     "board: after a refused move the focus is back on the card's status menu button, the menu closed");
   bProto.focus = bFocus; document.activeElement = undefined;
+  // The approved head (§6.4 `policy.head_approvals`; tsk-mnkb8rrg6a6a): a refused move to Done is said from the refusal's
+  // details, the two heads short (7 characters) and the approvals counted of those needed; without an approved head the
+  // sentence says there is none; the reduced form a caller from outside gets (`needed` alone, the other keys left out)
+  // has its own; without a whole `needed` the hub's words stand. Done stays offered: the page does not predict the refusal.
+  {
+    const haHead = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", haOk = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
+    const haHub = "the pull request was merged on a head that is not an approved head of this card";
+    const haSaid = async (details) => {
+      win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError(haHub, 403, p, "forbidden", details));
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      return text(main);
+    };
+    const haFull = await haSaid({ reason: "head_approvals", merged_head: haHead, approved_head: haOk, needed: 2, counted: 1 });
+    expect(haFull.includes("Moving failed: The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. The approved head is 9f8e7d6.")
+      && !haFull.includes(haHead) && !haFull.includes(haOk),
+      "approved head: a refused move to Done names the merged head and the approved one, short, and the approvals counted of those needed");
+    const haNone = await haSaid({ reason: "head_approvals", merged_head: haHead, approved_head: null, needed: 1, counted: 0 });
+    expect(haNone.includes("Moving failed: The pull request was merged on head 1a2b3c4, which has 0 of the 1 approval it needs. No head of this card is approved."),
+      "approved head: without an approved head (null) the refusal says the card has none, the plural by what it needs");
+    const haOutside = await haSaid({ reason: "head_approvals", needed: 2 });
+    expect(haOutside.includes("Moving failed: The pull request was merged on a head that does not have the 2 approvals this project asks for.")
+      && !haOutside.includes("undefined") && !haOutside.includes("null"),
+      "approved head: the reduced refusal a caller from outside gets says what the project asks for, and no head or count");
+    const haBare = await haSaid({ reason: "head_approvals" });
+    expect(haBare.includes("Moving failed: " + haHub), "approved head: a refusal without a whole `needed` keeps the hub's own words");
+    // What the hub never sends reads as the hub's words too, never as a sentence with a hole: a `needed` below 1, an empty head.
+    const haOdd = [];
+    for (const odd of [{ merged_head: haHead, approved_head: haOk, needed: 0, counted: 0 }, { merged_head: "", approved_head: null, needed: 2, counted: 1 },
+      { merged_head: haHead, approved_head: "", needed: 2, counted: 1 }]) {
+      haOdd.push((await haSaid(Object.assign({ reason: "head_approvals" }, odd))).includes("Moving failed: " + haHub));
+    }
+    expect(haOdd.length === 3 && haOdd.every(Boolean),
+      "approved head: a `needed` below 1, an empty merged head and an empty approved head keep the hub's own words " + JSON.stringify(haOdd));
+    // The fixture hub refuses as the hub does (§6.4): above 0, a card whose pull request is observed merged on a head
+    // short of its approvals; a human's own move counts as one approval of the merged head, so 2 needed leaves 1 of 2.
+    // Nothing changes, and the board still offered Done (bPick fails where it is not).
+    const haFx = win.Maity.api.fixturesLive();
+    const haCard = haFx["maity/tasks.json"].items.find((t) => t.id === "tsk-0005");
+    const haMe = haFx["me.json"], haMine = haMe.projects.find((p) => p.slug === "maity");
+    // The card's claim is kept whole and put back as it was: by now it is null, since the isolation case above
+    // isolated its holder (Agent B), which gives the holder's claims back; the report (by agt-b) stays.
+    const haWas = { observed: JSON.stringify(haCard.report.observed), policy: haFx["maity/project.json"].policy, kind: haMe.member.kind, trust: haMine.trust, claim: haCard.claim };
+    const haAsk = () => bPatch("/projects/maintainer/maity/tasks/tsk-0005", { status: "done" }).then(() => "moved", (e) => e.code + ":" + JSON.stringify(e.details));
+    let haMember = null, haAgent = null;
+    try {
+      Object.assign(haCard.report.observed, { pr_state: "merged", pr_head_sha: haHead });
+      haFx["maity/project.json"].policy = Object.assign({}, haWas.policy, { head_approvals: 2 });
+      win.Maity.api.patch = bPatch;
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      haMember = [text(main).includes("Moving failed: The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. No head of this card is approved."),
+        haCard.status, await haAsk()];
+      // To an agent with trust outside that holds the card and is its done authority, while the repository is not
+      // known to be public: the reason and `needed` alone.
+      haFx["maity/project.json"].policy = Object.assign({}, haWas.policy, { head_approvals: 2, done_authority: "holder" });
+      // A claim of the caller's own, in the shape the fixture hub gives a claim (js/api.js, the claim route).
+      haMe.member.kind = "agent"; haMine.trust = "outside";
+      haCard.claim = Object.assign({ instance: null, session_id: null, since: "2026-10-21T10:15:00Z", lease_until: "2026-10-21T15:20:00Z", expired: false },
+        haWas.claim, { holder: haMe.member.id });
+      haAgent = await haAsk();
+    } finally {
+      haCard.report.observed = JSON.parse(haWas.observed);
+      haFx["maity/project.json"].policy = haWas.policy;
+      haMe.member.kind = haWas.kind; haMine.trust = haWas.trust; haCard.claim = haWas.claim;
+    }
+    expect(haMember && haMember[0] && haMember[1] === "review"
+      && haMember[2] === "forbidden:" + JSON.stringify({ reason: "head_approvals", merged_head: haHead, approved_head: null, needed: 2, counted: 1 }),
+      "approved head: the fixture hub refuses a merged card short of its approvals with the five details, the mover's own move counted, and the board says it " + JSON.stringify(haMember));
+    expect(haAgent === "forbidden:" + JSON.stringify({ reason: "head_approvals", needed: 2 }),
+      "approved head: the fixture hub gives an outside agent the reason and `needed` alone " + haAgent);
+    // A human admin's refused move also went to the card's address, for its panel (the override, below); the shim
+    // follows no fragment by itself, so the board stands, and the address is the board's again.
+    win.location.hash = "#/maintainer/maity/board";
+  }
+  // The override (§6.4 "The override"; tsk-mnkb8rrg6a6a, W2): after the hub refused a move to Done for the approved head,
+  // a human with project:admin gets a form in the card's panel, above the description, which opens for it: the refusal
+  // in words, a reason with its label, hint and error. Blank and too long are said at the field and nothing is sent;
+  // what the hub refuses of the reason is said at the field too, any other refusal in the form's own line. Sent as
+  // typed with `status: "done"`, and `approve` under two signatures; then the form goes, the board shows the card
+  // done and its history the override. The fixture hub answers as the hub: who, then the value, then `not_needed`.
+  {
+    const ovHead = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    const ovPath = "/projects/maintainer/maity/tasks/tsk-0005";
+    const ovFx = win.Maity.api.fixturesLive();
+    const ovCard = ovFx["maity/tasks.json"].items.find((t) => t.id === "tsk-0005");
+    const ovMe = ovFx["me.json"], ovMine = ovMe.projects.find((p) => p.slug === "maity");
+    const ovKey = "maity/task-history.json";
+    // The card whole, as it stands here (in review, its claim null by now, see above), and whether it had a history.
+    const ovWas = { card: JSON.stringify(ovCard), policy: ovFx["maity/project.json"].policy, kind: ovMe.member.kind, trust: ovMine.trust,
+      file: Object.hasOwn(ovFx, ovKey), list: ovFx[ovKey] && Object.hasOwn(ovFx[ovKey], "tsk-0005") ? ovFx[ovKey]["tsk-0005"] : null };
+    const ovHistory = () => (ovFx[ovKey] && ovFx[ovKey]["tsk-0005"]) || [];
+    // The card and its history as they were, then the pull request observed merged on ovHead again.
+    const ovReset = (merged) => {
+      Object.keys(ovCard).forEach((k) => { delete ovCard[k]; });
+      Object.assign(ovCard, JSON.parse(ovWas.card));
+      if (ovFx[ovKey]) { if (ovWas.list) ovFx[ovKey]["tsk-0005"] = ovWas.list; else delete ovFx[ovKey]["tsk-0005"]; }
+      if (!ovWas.file) delete ovFx[ovKey];
+      if (merged) Object.assign(ovCard.report.observed, { pr_state: "merged", pr_head_sha: ovHead });
+    };
+    const ovPolicy = (more) => { ovFx["maity/project.json"].policy = Object.assign({}, ovWas.policy, more); };
+    const ovAsk = (body) => bPatch(ovPath, body).then(() => "moved", (e) => e.code + ":" + JSON.stringify(e.details));
+    const ovField = (reason) => "invalid:" + JSON.stringify({ fields: { head_override: reason } });
+    const ovSent = [];
+    const ovSpy = (p, b) => { ovSent.push([p, b]); return bPatch(p, b); };
+    const ovPanel = () => main.querySelector("aside.card-panel");
+    const ovForm = () => main.querySelector("aside.card-panel form.card-override");
+    const ovText = () => ovForm().querySelector("textarea");
+    const ovError = () => text(ovForm().querySelector("p.field-error")).trim();
+    const ovSubmit = async (value, ticks) => { ovText().value = value; ovForm().dispatch("submit"); for (let k = 0; k < (ticks || 4); k++) await tick(); };
+    const ovNul = "a" + String.fromCharCode(0) + "b", ovFace = String.fromCodePoint(0x1F600);
+    const ovId = "card-override-tsk-0005";
+    const ov = {};
+    let ovCrash = null;
+    try {
+      ovReset(true);
+      ovPolicy({ head_approvals: 2 });
+      // The fixture hub, asked directly. The value: blank, not a string, a NUL, a lone surrogate, one character too many.
+      ov.values = [await ovAsk({ status: "done", head_override: " \n\t" }), await ovAsk({ status: "done", head_override: 7 }),
+        await ovAsk({ status: "done", head_override: ovNul }), await ovAsk({ status: "done", head_override: "a" + String.fromCharCode(0xD800) }),
+        await ovAsk({ status: "done", head_override: ovFace.repeat(16385) })];
+      // Not needed: no move to done in the call, and a move the gate does not refuse (the policy at 0).
+      ov.unneeded = [await ovAsk({ head_override: "why" }), await ovAsk({ status: "in_progress", head_override: "why" })];
+      ovPolicy({ head_approvals: 0 });
+      ov.unneeded.push(await ovAsk({ status: "done", head_override: "why" }));
+      ovPolicy({ head_approvals: 2 });
+      // Who: an agent, then a human without project:admin, each whatever the value.
+      ovMe.member.kind = "agent";
+      ov.who = [await ovAsk({ status: "done", head_override: "why" }), await ovAsk({ status: "done", head_override: "" })];
+      ovMe.member.kind = ovWas.kind; ovMine.trust = "member";
+      ov.who.push(await ovAsk({ status: "done", head_override: "why" }), await ovAsk({ status: "done", head_override: "" }));
+      ovMine.trust = ovWas.trust;
+      ov.untouched = [ovCard.status, ovHistory().length];
+
+      // The page. The refused move opens the card's panel with the form; the shim follows the new address when told.
+      win.Maity.api.patch = ovSpy;
+      bProto.focus = function () { document.activeElement = this; };
+      ov.before = !!ovPanel();
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      ov.address = win.location.hash;
+      win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+      const ovHeads = ovPanel() ? ovPanel().querySelectorAll("h3").map((x) => text(x).trim()) : [];
+      ov.form = !!ovForm() && {
+        heads: ovHeads.indexOf("Close past the approved-head rule") >= 0 && ovHeads.indexOf("Close past the approved-head rule") < ovHeads.indexOf("Description"),
+        refused: text(ovForm().querySelector("p.card-override-refused")).trim(),
+        label: ovForm().querySelector("label").getAttribute("for"), id: ovText().getAttribute("id"), named: ovForm().getAttribute("aria-labelledby"),
+        title: ovForm().querySelector("h3").getAttribute("id"), hint: ovForm().querySelector("p.hint").getAttribute("id"),
+        error: ovForm().querySelector("p.field-error").getAttribute("id"), alert: ovForm().querySelector("p.field-error").getAttribute("role"),
+        described: ovText().getAttribute("aria-describedby"), max: ovText().getAttribute("maxlength"), invalid: ovText().getAttribute("aria-invalid"),
+        focused: document.activeElement === ovText(), buttons: ovForm().querySelectorAll("button").map((b) => text(b).trim()), sent: JSON.stringify(ovSent),
+      };
+      // Blank, and one character too many, counted as the hub counts (a face is one): at the field, nothing sent.
+      document.activeElement = undefined;
+      await ovSubmit("  \n");
+      ov.blank = [ovError(), ovText().getAttribute("aria-invalid"), document.activeElement === ovText(), ovSent.length];
+      await ovSubmit(ovFace.repeat(16385));
+      ov.long = [ovError(), ovText().getAttribute("aria-invalid"), ovSent.length];
+      // What the hub refuses of the reason: at the field, the form's line pointing there; the card as it was.
+      await ovSubmit(ovNul, 6);
+      ov.nul = [ovError(), ovText().getAttribute("aria-invalid"), text(ovForm()).includes("Not closed: see the reason field"), ovSent.length, ovCard.status,
+        JSON.stringify(ovSent[ovSent.length - 1][1]) === JSON.stringify({ status: "done", head_override: ovNul })];
+      ovPolicy({ head_approvals: 0 });
+      await ovSubmit("No longer refused.", 6);
+      ovPolicy({ head_approvals: 2 });
+      ov.unneededSaid = [ovError(), ovCard.status, ovHistory().length];
+      // Any other refusal: in the form's own line, in the hub's words, the field left alone.
+      win.Maity.api.patch = (p) => Promise.reject(new win.Maity.api.ApiError("only a human overrides the approved head", 403, p, "forbidden", { reason: "humans_only" }));
+      await ovSubmit("Asked by an agent.", 6);
+      ov.general = [text(ovForm()).includes("Not closed: only a human overrides the approved head"), ovError(), ovText().getAttribute("aria-invalid") === undefined];
+      win.Maity.api.patch = ovSpy;
+      // Refused once more while the form stands: the same form, what was typed kept.
+      ovText().value = "Typed and kept.";
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      ov.again = [main.querySelectorAll("form.card-override").length, ovText().value, document.activeElement === ovText()];
+      // Sent as typed; the card is done, the form gone, the history says it, with the reason as Markdown.
+      await ovSubmit(" Hotfix, **docs only**.\n", 10);
+      const ovEntry = ovHistory()[0] || {};
+      const ovLine = ovPanel() ? ovPanel().querySelector(".card-history-list li") : null;
+      ov.done = [JSON.stringify(ovSent[ovSent.length - 1]) === JSON.stringify([ovPath, { status: "done", head_override: " Hotfix, **docs only**.\n" }]),
+        ovCard.status, !ovForm(), !!ovPanel(), text(main).includes("tsk-0005 is now done."), colOf("tsk-0005").attrs["data-status"],
+        ovHistory().length, ovEntry.field, ovEntry.before, ovEntry.after, ovEntry.actor && ovEntry.actor.member_id,
+        JSON.stringify(ovEntry.override) === JSON.stringify({ gate: "head_approvals", reason: " Hotfix, **docs only**.\n", merged_head: ovHead }),
+        !!ovLine && text(ovLine).includes("Closed past the approved-head rule; the pull request was merged on head 1a2b3c4.")
+          && !!ovLine.querySelector(".history-override-reason strong") && text(ovLine.querySelector(".history-override-reason strong")) === "docs only"];
+      // The fixture hub's history: a reader from outside gets the gate alone; a redaction takes the reason and keeps the rest.
+      const ovRead = async () => { const page = await win.Maity.api.get(ovPath + "/history"); return JSON.stringify(page.items[0].override); };
+      ovMine.trust = "outside";
+      ov.cut = [await ovRead()];
+      ovMine.trust = ovWas.trust;
+      await bPost(ovPath + "/history/" + ovEntry.id + "/redact", { reason: "pasted a name" });
+      const ovGone = (await win.Maity.api.get(ovPath + "/history")).items[0];
+      ov.redacted = [ovGone.redacted, ovGone.override.gate, ovGone.override.merged_head, ovGone.override.reason && ovGone.override.reason.redacted,
+        ovGone.override.reason && ovGone.override.reason.reason, ovGone.override.reason && ovGone.override.reason.by, Object.keys(ovGone.override).join()];
+      ovMine.trust = "outside";
+      ov.cut.push(await ovRead());
+      ovMine.trust = ovWas.trust;
+      // The bound is the hub's, in characters: 16384 faces pass, and are stored as sent.
+      ovReset(true);
+      ov.bound = [await ovAsk({ status: "done", head_override: ovFace.repeat(16384) }), ovCard.status,
+        ovHistory().length === 1 && ovHistory()[0].override.reason === ovFace.repeat(16384)];
+
+      // Two signatures: a signature that does not close the card meets no gate (`not_needed`, the signature not kept);
+      // the one that closes it is refused, and the form sends it again with the reason.
+      ovReset(true);
+      ovCard.report.revision = 1;
+      ovPolicy({ head_approvals: 2, done_authority: "reviewer_and_tester" });
+      // This refused write also has the next drawing read the project again (js/app.js `kept`), so the board knows the policy.
+      ov.first = [await ovAsk({ status: "done", approve: "review", head_override: "why" }), ovCard.status, JSON.stringify(ovCard.approvals || null), ovHistory().length];
+      ovCard.approvals = { review: null, test: { by: "hum-other", at: "2026-10-21T13:35:00Z", revision: 1 } };
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      const ovBefore = ovSent.length;
+      await bPick("tsk-0005", "card-move", "Sign the review");
+      win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+      ov.signRefused = [JSON.stringify(ovSent.slice(ovBefore)) === JSON.stringify([[ovPath, { status: "done", approve: "review" }]]),
+        !!ovForm() && text(ovForm().querySelector("p.card-override-refused")).trim(), JSON.stringify(ovCard.approvals.review), ovCard.status];
+      await ovSubmit("Second signature, same reason.", 10);
+      ov.signed = [JSON.stringify(ovSent[ovSent.length - 1]) === JSON.stringify([ovPath, { status: "done", head_override: "Second signature, same reason.", approve: "review" }]),
+        ovCard.status, !ovForm(), ovHistory().length === 1 && ovHistory()[0].override.reason, text(main).includes("tsk-0005 is now done.")];
+      // Who is offered the form: a human who governs the project, after this refusal alone.
+      const OV = win.Maity.boardEdit.overridable;
+      const ovErr = (details, code) => new win.Maity.api.ApiError("no", 403, ovPath, code || "forbidden", details);
+      ov.offered = [OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" })), OV({ me: { kind: "agent" }, canAdmin: true }, ovErr({ reason: "head_approvals", needed: 2 })),
+        OV({ me: { kind: "human" }, canAdmin: false }, ovErr({ reason: "head_approvals", needed: 2 })), OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "own_approvals" })),
+        OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" }, "invalid")), OV({ me: { kind: "human" }, canAdmin: true }, null)];
+    } catch (err) { ovCrash = err; } finally {
+      ovReset(false);
+      ovFx["maity/project.json"].policy = ovWas.policy;
+      ovMe.member.kind = ovWas.kind; ovMine.trust = ovWas.trust;
+      win.Maity.api.patch = bPatch;
+      bProto.focus = bFocus; document.activeElement = undefined;
+    }
+    expect(!ovCrash, "override: the cases ran to their end " + (ovCrash ? ovCrash.stack || String(ovCrash) : ""));
+    expect(JSON.stringify(ov.values) === JSON.stringify([ovField("required"), ovField("required"), ovField("control_character"), ovField("control_character"), ovField("too_long")]),
+      "override: the fixture hub refuses a blank reason, one that is no string, a NUL, a lone surrogate and one character too many " + JSON.stringify(ov.values));
+    expect(JSON.stringify(ov.unneeded) === JSON.stringify([ovField("not_needed"), ovField("not_needed"), ovField("not_needed")]),
+      "override: the fixture hub answers not_needed without a move to done, and for a move the gate does not refuse " + JSON.stringify(ov.unneeded));
+    expect(JSON.stringify(ov.who) === JSON.stringify(["forbidden:" + JSON.stringify({ reason: "humans_only" }), "forbidden:" + JSON.stringify({ reason: "humans_only" }),
+      "forbidden:" + JSON.stringify({ scope: "project:admin" }), "forbidden:" + JSON.stringify({ scope: "project:admin" })]),
+      "override: the fixture hub refuses an agent, then a human without project:admin, whatever the value " + JSON.stringify(ov.who));
+    expect(JSON.stringify(ov.untouched) === JSON.stringify(["review", 0]), "override: a refused override leaves the card in review and its history as it was " + JSON.stringify(ov.untouched));
+    expect(ov.before === false && ov.address === "#/maintainer/maity/tasks/tsk-0005" && ov.form && ov.form.heads
+      && ov.form.refused === "The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. No head of this card is approved."
+      && ov.form.sent === JSON.stringify([[ovPath, { status: "done" }]]),
+      "override: after the refusal the card's panel opens with the form above the description, the refusal in words, nothing sent but the move " + JSON.stringify(ov.form) + " " + ov.address);
+    expect(ov.form && ov.form.label === ovId && ov.form.id === ovId && ov.form.named === ovId + "-title" && ov.form.title === ovId + "-title"
+      && ov.form.hint === ovId + "-hint" && ov.form.error === ovId + "-error" && ov.form.alert === "alert" && ov.form.described === ovId + "-hint " + ovId + "-error"
+      && ov.form.max === undefined && ov.form.invalid === undefined && ov.form.focused
+      && JSON.stringify(ov.form.buttons) === JSON.stringify(["Cancel", "Close anyway"]),
+      "override: the form is named by its heading, the reason has its label, its hint and error by aria-describedby, no maxlength, and the focus " + JSON.stringify(ov.form));
+    expect(JSON.stringify(ov.blank) === JSON.stringify(["Write why the card is closed anyway.", "true", true, 1])
+      && JSON.stringify(ov.long) === JSON.stringify(["The reason is too long: at most 16384 characters.", "true", 1]),
+      "override: a blank reason and one of 16385 characters are said at the field, marked invalid and focused, nothing sent " + JSON.stringify([ov.blank, ov.long]));
+    expect(JSON.stringify(ov.nul) === JSON.stringify(["The reason holds a character that cannot be stored. Remove it and try again.", "true", true, 2, "review", true])
+      && JSON.stringify(ov.unneededSaid) === JSON.stringify(["No reason is needed: this move is no longer refused for the approved head. Move the card to Done as usual.", "review", 0]),
+      "override: the hub's refusal of the reason is said at the field, the form's line points there, the card stays " + JSON.stringify([ov.nul, ov.unneededSaid]));
+    expect(JSON.stringify(ov.general) === JSON.stringify([true, "", true]), "override: any other refusal is said in the form's own line, the field left alone " + JSON.stringify(ov.general));
+    expect(JSON.stringify(ov.again) === JSON.stringify([1, "Typed and kept.", true]), "override: refused once more, the same form stands with what was typed, the focus in it " + JSON.stringify(ov.again));
+    expect(JSON.stringify(ov.done) === JSON.stringify([true, "done", true, true, true, "done", 1, "status", "review", "done", "hum-maintainer", true, true]),
+      "override: sent as typed with the move; the card is done, the form gone, the fixture hub's history holds the override and the panel shows it " + JSON.stringify(ov.done));
+    expect(JSON.stringify(ov.cut) === JSON.stringify([JSON.stringify({ gate: "head_approvals" }), JSON.stringify({ gate: "head_approvals" })])
+      && JSON.stringify(ov.redacted) === JSON.stringify([true, "head_approvals", ovHead, true, "pasted a name", "hum-maintainer", "gate,reason,merged_head"]),
+      "override: the fixture hub gives a reader from outside the gate alone, redacted or not; a redaction turns the reason into the tombstone and keeps gate and head "
+      + JSON.stringify([ov.cut, ov.redacted]));
+    expect(JSON.stringify(ov.bound) === JSON.stringify(["moved", "done", true]), "override: 16384 characters outside the BMP pass the fixture hub and are stored as sent " + JSON.stringify(ov.bound && ov.bound.slice(0, 2)));
+    expect(JSON.stringify(ov.first) === JSON.stringify([ovField("not_needed"), "review", "null", 0]),
+      "override: under two signatures one that does not close the card is not_needed, and the signature is not kept " + JSON.stringify(ov.first));
+    expect(JSON.stringify(ov.signRefused) === JSON.stringify([true, "The pull request was merged on head 1a2b3c4, which has 1 of the 2 approvals it needs. The approved head is 5c1e0aa.", "null", "review"])
+      && JSON.stringify(ov.signed) === JSON.stringify([true, "done", true, "Second signature, same reason.", true]),
+      "override: under two signatures the closing signature is refused with nothing kept, and the form sends it again with the reason and `approve` " + JSON.stringify([ov.signRefused, ov.signed]));
+    expect(JSON.stringify(ov.offered) === JSON.stringify([true, false, false, false, false, false]),
+      "override: offered to a human who governs the project after the approved-head refusal alone, not to an agent, a member without it, or after another refusal " + JSON.stringify(ov.offered));
+    // The board as the cases below expect it: drawn again from the fixtures put back. Twice: the first drawing comes
+    // back to the card whose panel was open (js/board.js `lastBoard`) and marks it, the second knows of none.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+  }
   win.Maity.api.patch = (p, b) => { bWrites.push(["PATCH", p, b]); return bPatch(p, b); };
   // Assign, and the live lease refused.
   await bPick("tsk-0006", "card-assign", "@agent-d");
@@ -8680,6 +8954,106 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = oaGet; win.Maity.onWrite("/projects/maintainer/maity");
   expect(JSON.stringify(oaAnswers) === JSON.stringify(['invalid:{"fields":{"own_approvals":"out_of_range"}}', 'invalid:{"fields":{"own_agents":"not_a_member"}}', 'invalid:{"fields":{"own_agents":"unknown"}}']),
     "fixture hub: own_approvals 0, a pick who is no member and an unknown own_agents are refused as the hub refuses them " + JSON.stringify(oaAnswers));
+  // The approved head (§6.1 head_approvals, §2.3 "Approved head"; tsk-mnkb8rrg6a6a): a section of Way of working after
+  // the own approvals, for a human admin; 0 is off; a number above the members who can approve is warned of and still
+  // saved (the hub takes it); out_of_range is said at the field, typed or from the hub; nothing is sent while the number
+  // is unchanged or the reason is missing; an admin agent and a human without project:admin see no section.
+  {
+    const HA_BASE = "/projects/maintainer/maity";
+    const haPatch = win.Maity.api.patch, haGet = win.Maity.api.get;
+    const haSent = [];
+    const haForm = () => main.querySelector("form.head-approvals-form");
+    const haWarn = () => byId("head-approvals-warning");
+    const haNumber = () => byId("head-approvals-number");
+    const haOpen = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick(); };
+    const haSave = async () => { haForm().dispatch("submit"); for (let k = 0; k < 12; k++) await tick(); };
+    // Whatever happens between, the fixture project's number, the page's calls and what it keeps are as before.
+    const haBack = () => {
+      win.Maity.api.patch = haPatch; win.Maity.api.get = haGet;
+      const haLive = win.Maity.api.fixturesLive()["maity/project.json"];
+      haLive.policy = Object.assign({}, haLive.policy, { head_approvals: 0 });
+      win.Maity.onWrite(HA_BASE);
+    };
+    try {
+    win.Maity.api.patch = (p, b) => { if (p === HA_BASE && b && b.policy && "head_approvals" in b.policy) haSent.push(JSON.parse(JSON.stringify(b))); return haPatch(p, b); };
+    await haOpen();
+    const haTitles = main.querySelectorAll("h2.panel-title").map((t) => text(t));
+    expect(haForm() && haTitles.indexOf("Approved head") === haTitles.indexOf("Approvals for outsiders' work") + 1 && haTitles.indexOf("Approved head") > 0
+      && haNumber().value === "0" && haWarn().hidden && !text(byId("head-approvals-error"))
+      && text(haForm()).includes("At 0 the rule is off.") && text(haForm()).includes("moves to done only if it was merged on an approved head")
+      && text(haForm()).includes("is only notified")
+      && text(haForm()).includes("A human admin can still close it, with a reason."),
+      "approved head: Way of working shows the section after the own approvals, off at 0, with what a number above 0 does " + JSON.stringify(haTitles));
+    // The fixture's own reviewers and testers are three (the own approvals above): 4 is warned of, 3 is not.
+    haNumber().value = "4"; haNumber().dispatch("input");
+    expect(!haWarn().hidden && text(haWarn()) === "4 is more than the 3 own reviewers and testers this project has: no card with a merged pull request could move to done.",
+      "approved head: more than the members who can approve is said in plain words " + text(haWarn()));
+    haNumber().value = "3"; haNumber().dispatch("input");
+    expect(haWarn().hidden, "approved head: as many as there are is no warning");
+    // Past the range the field's error speaks at Save; the warning, which is about a number the hub takes, stays out.
+    haNumber().value = "2147483648"; haNumber().dispatch("input");
+    const haPast = [haWarn().hidden, text(haWarn())];
+    haNumber().value = "2147483647"; haNumber().dispatch("input");
+    expect(haPast[0] && haPast[1] === "" && !haWarn().hidden,
+      "approved head: a number past the range has no too-many warning, the largest number in range has it " + JSON.stringify(haPast));
+    // Unchanged: nothing is sent. Changed without a reason: nothing is sent, and the form says a reason is needed.
+    haNumber().value = "0"; haNumber().dispatch("input");
+    await haSave();
+    haNumber().value = "4"; haNumber().dispatch("input");
+    await haSave();
+    expect(haSent.length === 0 && text(byId("head-approvals-error")) === "Say why it changes: every change here is saved with a reason."
+      && byId("head-approvals-reason").attrs["aria-invalid"] === "true",
+      "approved head: an unchanged number sends nothing, and a change without a reason is asked for one " + JSON.stringify(haSent));
+    // Out of range, typed: said at the field, nothing sent.
+    byId("head-approvals-reason").value = "two reviews";
+    const haTyped = [];
+    for (const wrong of ["-1", "1.5", "", "2147483648"]) {
+      haNumber().value = wrong;
+      await haSave();
+      haTyped.push([text(byId("head-approvals-error")), haNumber().attrs["aria-invalid"]]);
+    }
+    expect(haSent.length === 0 && haTyped.every(([said, invalid]) => said === "Enter a whole number from 0 to 2147483647; 0 turns the rule off." && invalid === "true"),
+      "approved head: a negative number, a fraction, nothing and one past the range are refused at the field before they are sent " + JSON.stringify(haTyped));
+    // Above the count and saved through the fixture hub: warned of, never refused; stored, said, and read back.
+    haNumber().value = "4"; haNumber().dispatch("input");
+    await haSave();
+    const haStored = (await haGet(HA_BASE)).policy.head_approvals;
+    const haSavedSaid = text(main).includes("The approvals a merged head needs were changed.");
+    await haOpen();
+    expect(haSent.length === 1 && JSON.stringify(haSent[0]) === JSON.stringify({ policy: { head_approvals: 4 }, reason: "two reviews" }) && haStored === 4
+      && haSavedSaid && haNumber().value === "4" && !haWarn().hidden,
+      "approved head: a number above the count is sent with its reason, stored and read back with its warning " + JSON.stringify([haSent, haStored]));
+    // The hub's own refusal of the number is said at the field; the status line says nothing was saved.
+    win.Maity.api.patch = (p, b) => (p === HA_BASE && b && b.policy && "head_approvals" in b.policy
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { head_approvals: "out_of_range" } }))
+      : haPatch(p, b));
+    haNumber().value = "5"; byId("head-approvals-reason").value = "five";
+    await haSave();
+    expect(text(byId("head-approvals-error")) === "Enter a whole number from 0 to 2147483647; 0 turns the rule off." && haNumber().attrs["aria-invalid"] === "true"
+      && text(main).includes("Approved head not saved: see the fields marked below"),
+      "approved head: the hub's out_of_range is said at the field, the status line says nothing was saved " + text(byId("head-approvals-error")));
+    win.Maity.api.patch = haPatch;
+    await haPatch(HA_BASE, { policy: { head_approvals: 0 }, reason: "back" });
+    // A human admin's alone (§6.1): an admin agent and a human without project:admin are offered no section.
+    // The page's read of /me is answered as that caller (a copy: the fixture's own stays as it is), and what
+    // the page keeps between switches is dropped, so the drawing reads it.
+    const haAs = (member, project) => {
+      win.Maity.api.get = (p, o) => (p === "/me" ? haGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, member),
+        projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, project) : y)) })) : haGet(p, o));
+      win.Maity.onWrite(HA_BASE);
+    };
+    haAs({ kind: "agent" }, { trust: "admin" });
+    await haOpen();
+    const haAgent = [win.location.hash, !!haForm(), !!byId("head-approvals-number")];
+    haAs({ kind: "human" }, { trust: "member", role: "coder" });
+    await haOpen();
+    const haMember = [win.location.hash, !!haForm(), !!byId("head-approvals-number")];
+    haBack();
+    await haOpen();
+    expect(!haAgent[1] && !haAgent[2] && !haMember[1] && !haMember[2] && !!haForm() && haNumber().value === "0",
+      "approved head: an admin agent and a human without project:admin see no section, the human admin sees it again " + JSON.stringify([haAgent, haMember]));
+    } finally { haBack(); }
+  }
   // §6.1 head_approvals: an integer from 0 (off) to 2147483647, never null; a refused value is not stored.
   const haAnswers = [];
   for (const wrong of [-1, null, true, 1.5, "2", 2147483648]) haAnswers.push(await oaHub({ head_approvals: wrong }));
@@ -10426,6 +10800,46 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
         + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
+  // A placement that creates its agent profile (`agent.id` null, tsk-t31j72f4bwzm) has its creator
+  // for the profile's owner, as the hub's profile_owner counts it (§15.5, §15.6): on a runner of
+  // someone else, the creator gets Stop and Remove (no Start: that is the runner's side) and the row
+  // in the global list; someone else, neither the creator nor the runner's owner, gets no action and
+  // no row there; the creator's row waiting for consent is listed but offers no action.
+  {
+    const crAll = win.Maity.api.getAll;
+    const me = (await plGet("/me")).member.id;
+    // Built on a fixture row, without the runner owner's fields (`logs_hint`, `session_hint`, §15.5).
+    const crRow = (base, id, creator, extra) => {
+      const row = Object.assign(JSON.parse(JSON.stringify(base)), {
+        id, agent: { id: null, handle: "fresh-" + id.slice(-1), display_name: "Fresh " + id.slice(-1), avatar_url: null },
+        runner: { id: "rnr-cr-theirs", name: "their-box" }, desired: "running", credential_id: null, instance: null,
+        reported_current: false, reported: null, created_by: creator, proposed_by: null, foreign: true }, extra);
+      delete row.logs_hint; delete row.session_hint;
+      return row;
+    };
+    win.Maity.api.getAll = (p, ...rest) => (p === "/projects/maintainer/maity/placements"
+      ? crAll(p, ...rest).then((r) => Object.assign({}, r, { items: r.items.concat([
+        crRow(r.items[0], "plc-cr1", me),
+        crRow(r.items[0], "plc-cr2", "hum-someone-else"),
+        crRow(r.items[0], "plc-cr3", me, { approval: { status: "pending", request_id: "req-cr3", pending_change: null } })]) }))
+      : crAll(p, ...rest));
+    const crButtons = (id) => {
+      const li = main.querySelector('li.placement[data-placement="' + id + '"]');
+      return li ? li.querySelectorAll(".placement-actions button").map((b) => text(b)) : null;
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 12; k++) await tick();
+      const inProject = { cr1: crButtons("plc-cr1"), cr2: crButtons("plc-cr2"), cr3: crButtons("plc-cr3") };
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const inGlobal = { cr1: crButtons("plc-cr1"), cr2: crButtons("plc-cr2"), cr3: crButtons("plc-cr3") };
+      expect(JSON.stringify(inProject) === JSON.stringify({ cr1: ["Stop", "Remove"], cr2: [], cr3: [] })
+        && JSON.stringify(inGlobal) === JSON.stringify({ cr1: ["Stop", "Remove"], cr2: null, cr3: [] }),
+      "placements: a placement that creates its profile is its creator's: Stop and Remove on another's runner, listed in /agents/placements; "
+        + "someone else gets no action and no row there; the creator's row waiting for consent no action " + JSON.stringify({ inProject, inGlobal }));
+    } finally {
+      win.Maity.api.getAll = crAll;
+    }
+  }
   // Only the projects where an agent of one's own is a member, or an agent on one's own runner runs, get a
   // section (spq4's gap at #1667): with the profiles' memberships of maintainer/sample taken away, one section.
   // With none left, the agents on one's own runners stay, as the runner's short rows (no project is read);
@@ -10831,8 +11245,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const plRunner = (owner) => Promise.resolve({ items: [{ id: "rnr-0002", name: "home-laptop", owner_id: owner }], next_cursor: null });
   // The hub sends a placement's session and logs commands to the runner's owner only (§15.5).
   const plNoHints = (r) => ({ ...r, items: r.items.map(({ session_hint, logs_hint, ...rest }) => rest) });
+  // The placements the start cases above made create their profiles (`agent.id` null), and their
+  // creator is the profile's owner (§15.5, tsk-t31j72f4bwzm): for the cases of another owner, someone
+  // else created them.
+  const plOthersCreate = (r) => ({ ...r, items: r.items.map((x) => (x.agent && !x.agent.id ? { ...x, created_by: "hum-other" } : x)) });
   win.Maity.api.getAll = (p) => (p === "/runners" ? plRunner("hum-other")
-    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints)
+    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints).then(plOthersCreate)
     : p === "/projects/maintainer/maity/members" ? plGetAll(p).then((r) => ({ items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})), next_cursor: null })) : plGetAll(p));
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? plGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})) })) : plGet(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); await openAgentCards();
@@ -10918,7 +11336,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const othersOwn = (r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})) });
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? plGet(p).then(othersOwn) : plGet(p));
   win.Maity.api.getAll = (p) => (p === "/runners" ? Promise.resolve({ items: [], next_cursor: null })
-    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints)
+    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints).then(plOthersCreate)
     : p === "/projects/maintainer/maity/members" ? plGetAll(p).then(othersOwn) : plGetAll(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); await openAgentCards();
   expect(plBox() && plBox().querySelectorAll("li.placement").length === 6 && !plActs().length,
@@ -12268,7 +12686,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const ownSaid = [said("forbidden", { reason: "own_approvals", needed: 1, counted: 0 }, "hub"), said("forbidden", { reason: "own_approvals", needed: 2, counted: 1 }, "hub")];
     expect(JSON.stringify(ownSaid) === JSON.stringify(["Braucht 1 Freigabe, hat 0.", "Braucht 2 Freigaben, hat 1."]),
       "errors: the own-approvals refusal says what the work needs and has, its plural by what it needs " + JSON.stringify(ownSaid));
+    // §6.4 `policy.head_approvals`: a known reason, said as its kind whatever details it carries (a caller from outside
+    // gets `needed` alone), not as missing rights with the reason in brackets.
+    win.MAITY_I18N.de["error.reason.head_approvals"] = "Auf einem Head gemergt, der nicht freigegeben ist.";
+    const headSaid = [said("forbidden", { reason: "head_approvals", needed: 2 }, "hub"),
+      said("forbidden", { reason: "head_approvals", merged_head: "a".repeat(40), approved_head: null, needed: 2, counted: 1 }, "hub")];
+    expect(headSaid.every((s) => s === "Auf einem Head gemergt, der nicht freigegeben ist."),
+      "errors: the approved-head refusal has words of its own in a translation " + JSON.stringify(headSaid));
     i18n.language = was;
+    expect(said("forbidden", { reason: "head_approvals", needed: 2 }, "the pull request was merged on a head that is not an approved head of this card")
+      === "the pull request was merged on a head that is not an approved head of this card", "errors: in English the approved-head refusal is the hub's own message");
     expect(said("forbidden", { reason: "own_approvals", needed: 2, counted: 1 }, "outsiders' work needs the project's own approvals before it is done")
       === "outsiders' work needs the project's own approvals before it is done", "errors: in English the own-approvals refusal is the hub's own message");
     delete win.MAITY_I18N.de;
@@ -13449,6 +13876,59 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!hrOutside[0].querySelector("button") && !hrOutside[1].querySelector("button"), "history remove: an outsider is not offered Remove");
   expect(hrClosed[0].querySelectorAll("button.history-remove").length === 1 && !hrClosed[1].querySelector("button"), "history remove: a closed project's admin still removes, a tombstone has no button");
   win.Maity.api.get = hrGetWas;
+  // The override in a card's history (§6.4 "The override", §6.15; tsk-mnkb8rrg6a6a, W2): under the `status` entry of a move
+  // made past the approved-head rule stands one more line, that it was, with the merged head short, and the reason as
+  // Markdown, text only. A reader from outside gets the gate alone: the first words, no head, no reason. After a
+  // redaction the entry's tombstone stands as before, the override keeps its words and its head, and where the reason
+  // was the line says it was removed; for a reader from outside nothing changes. No other entry gets the line.
+  {
+    const hoHead = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+    const hoMark = (reason) => ({ redacted: true, reason, by: "hum-maintainer", at: "2026-10-21T12:00:00Z" });
+    const hoEntry = (override, mark) => Object.assign({ id: "hst-9", at: "2026-10-21T13:00:00Z", actor: { member_id: "hum-x", handle: "x", kind: "human" }, field: "status" },
+      mark ? { before: mark, after: mark, diff: mark, redacted: true } : { before: "review", after: "done", diff: null }, override ? { override } : {});
+    const hoGetWas = win.Maity.api.get;
+    // The panel as the history-removal cases above draw it (hrReader), with one entry as the hub would send it.
+    const hoDraw = async (entry) => {
+      win.Maity.api.get = (p, ...r) => (p.endsWith("/history") ? Promise.resolve({ items: [entry], next_cursor: null }) : hoGetWas(p, ...r));
+      const panel = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state: "build" }, link: () => "#", canAdmin: false,
+        me: { id: "hum-x", kind: "human" }, members: [], memberById: {} }, { id: "tsk-0001", title: "Notes", links: [] }, win.Maity.dom.h("article"), () => {});
+      for (let k = 0; k < 4; k++) await tick();
+      return panel.el.querySelector(".card-history-list li");
+    };
+    const hoHas = (li, sel) => !!(li && li.querySelector(sel));
+    const hoSaid = (li) => (li ? text(li) : "");
+    const hoWords = "Closed past the approved-head rule; the pull request was merged on head 1a2b3c4.";
+    let hoCrash = null;
+    try {
+      const hoFull = await hoDraw(hoEntry({ gate: "head_approvals", reason: "Hotfix, **docs only**.\n\n<b>not markup</b>", merged_head: hoHead }));
+      const hoStrong = hoFull && hoFull.querySelector(".history-override-reason strong");
+      expect(hoSaid(hoFull).includes(hoWords) && !hoSaid(hoFull).includes(hoHead) && !!hoStrong && text(hoStrong) === "docs only"
+        && hoSaid(hoFull).includes("<b>not markup</b>") && !hoHas(hoFull, "b") && !hoHas(hoFull, ".history-override-removed") && !hoHas(hoFull, ".history-removed"),
+        "override history: a member reads that the card was closed past the rule, the merged head short, and the reason as Markdown, text only " + hoSaid(hoFull));
+      const hoOutside = await hoDraw(hoEntry({ gate: "head_approvals" }));
+      expect(hoSaid(hoOutside).includes("Closed past the approved-head rule.") && !hoSaid(hoOutside).includes("merged on head")
+        && hoHas(hoOutside, ".history-override") && !hoHas(hoOutside, ".history-override-reason") && !hoHas(hoOutside, ".history-override-removed")
+        && !hoSaid(hoOutside).includes("undefined"),
+        "override history: a reader from outside gets the first words alone, no head and no reason " + hoSaid(hoOutside));
+      // After a redaction: the reason is the tombstone, with the reason of the removal only where the hub gives it.
+      const hoGone = [await hoDraw(hoEntry({ gate: "head_approvals", reason: hoMark(null), merged_head: hoHead }, hoMark(null))),
+        await hoDraw(hoEntry({ gate: "head_approvals", reason: hoMark("pasted a name"), merged_head: hoHead }, hoMark("pasted a name")))];
+      expect(hoGone.every((li) => hoSaid(li).includes("(removed)") && hoSaid(li).includes(hoWords) && hoHas(li, ".history-removed")
+        && hoHas(li, ".history-override-removed") && text(li.querySelector(".history-override-removed")) === "The reason given for it was removed."
+        && !hoHas(li, ".history-override-reason") && !hoSaid(li).includes("[object") && !hoSaid(li).includes("null"))
+        && hoSaid(hoGone[0]).includes("Removed by hum-maintainer.") && hoSaid(hoGone[1]).includes("Removed by hum-maintainer: pasted a name"),
+        "override history: after a redaction the tombstone stands, the override keeps its words and its head, and the reason is said to be removed "
+        + JSON.stringify(hoGone.map(hoSaid)));
+      const hoOutsideGone = await hoDraw(hoEntry({ gate: "head_approvals" }, hoMark(null)));
+      expect(hoSaid(hoOutsideGone).includes("Closed past the approved-head rule.") && !hoSaid(hoOutsideGone).includes("merged on head")
+        && hoHas(hoOutsideGone, ".history-removed") && !hoHas(hoOutsideGone, ".history-override-removed") && !hoHas(hoOutsideGone, ".history-override-reason"),
+        "override history: a redaction changes nothing of the override for a reader from outside " + hoSaid(hoOutsideGone));
+      const hoPlain = [await hoDraw(hoEntry(null)), await hoDraw(hoEntry({ gate: "another_gate", reason: "x", merged_head: hoHead }))];
+      expect(hoPlain.every((li) => !!li && !hoHas(li, ".history-override")),
+        "override history: an entry without an override, or with a gate the page has no words for, gets no line " + JSON.stringify(hoPlain.map(hoSaid)));
+    } catch (err) { hoCrash = err; } finally { win.Maity.api.get = hoGetWas; }
+    expect(!hoCrash, "override history: the cases ran to their end " + (hoCrash ? hoCrash.stack || String(hoCrash) : ""));
+  }
   // Escape closes, as Close does: the board again, the card marked, its title focused.
   cpPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5));
   expect(win.location.hash === "#/maintainer/maity/board" && !cpPanel() && cpCard().classList.contains("wanted") && document.activeElement === cpCard().querySelector("a.card-open"),
@@ -20511,10 +20991,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && main.querySelector(".entries-box").childNodes[0] === caPointer(),
       "chat request: not in a project's inbox, whose list starts with how many personal requests wait on All projects, linked");
     const caAll = win.Maity.api.getAll;
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
+    // The project's inbox asks for its personal requests with a query (§7, `personal=true`).
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerNone = !caPointer() && !!main.querySelector(".entries-box");
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerOne = caPointer() && text(caPointer()) === "1 personal request waits on All projects.";
     win.Maity.api.getAll = caAll;
@@ -22061,6 +22542,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(humansOnly(aForge) && humansOnly(aForgeNull) && aForgeBad && aForgeBad.code === "invalid"
     && aForgeBad.details.fields["settings.repository_forge.host"] === "github_not_remapped",
     "mock as an admin agent: the forge kind is a human's (humans_only), after the value's own check");
+  // §6.1 settings.role_rules, the built-in items' switches included: a human's, refused humans_only before any value check.
+  const aRules = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { role_rules: { coder: { builtin_off: ["card_scope"] } } } }));
+  const aRulesBad = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { role_rules: { tester: { builtin_off: ["card_scope"] } } } }));
+  expect(humansOnly(aRules) && humansOnly(aRulesBad), "mock as an admin agent: the role rules are a human's (humans_only), before the items are checked");
   // An expert's fields from an admin agent (§6.2, §2.3 ᵃ, admin_agents.check_target): another expert with trust
   // member or guest, never its own membership, an admin's or a human's; the role expert is one it may give.
   const exAgFixtures = win.MAITY_FIXTURES;
@@ -22325,7 +22810,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(fvUsage) === JSON.stringify({
       mine: { used: 49807360, quota: 52428800, source: "default", pending: { count: 1, used: 2097152, max_count: 20, max_used: 104857600 } },
       project: { used: 104337408, quota: 209715200 },
-      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }] }),
+      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }],
+      names: { "hum-anna": { handle: "anna", deleted: false }, "hum-maintainer": { handle: "maintainer", deleted: false } } }),
       "files fixture: the usage of the owner, near their share, the project's under the 200 MiB default, and anna's over hers " + JSON.stringify(fvUsage));
     const fvProject = await win.Maity.api.get("/projects/maintainer/sample");
     const fvLimits = await win.Maity.api.get("/admin/settings/limits");
@@ -22372,7 +22858,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvAnnaMine = await win.Maity.api.get(FV + "?status=all&who=mine");
     const fvAnnaAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     expect(fvAnna.mine.used === 54530048 && fvAnna.mine.quota === 52428800 && fvAnna.mine.source === "default" && fvAnna.mine.pending.count === 0
-      && fvAnna.project === null && fvAnna.by_human === null
+      && fvAnna.project === null && fvAnna.by_human === null && fvAnna.names === null
       && JSON.stringify(fvIds(fvAnnaMine)) === JSON.stringify(["att-s206", "att-s205", "att-s207", "att-s204", "att-s203", "att-s202", "att-s201"])
       && fvAnnaMine.items.filter((x) => !x.readable).map((x) => x.id).join() === "att-s206,att-s205"
       && fvAnnaAll.status === 403 && fvAnnaAll.details.scope === "members:admin",
@@ -22384,7 +22870,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvAgentAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     const fvAgentProject = await win.Maity.api.get("/projects/maintainer/sample");
     // project:admin and members:admin are a human's (scopes.HUMAN_ONLY): an admin agent gets no project numbers and no totals.
-    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null
+    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null && fvAgent.names === null
       && fvAgent.project === null && fvAgentProject.attachments === null
       && fvAgentAll.status === 403 && fvAgentAll.details.reason === "humans_only",
       "files fixture: an admin agent reads its owner's share and its own pending cap, no project numbers or totals; who=all is refused as humans_only "
@@ -22395,7 +22881,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvProxy = await win.Maity.api.get(FV + "/usage");
     const fvProxyAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     const fvProxyProject = await win.Maity.api.get("/projects/maintainer/sample");
-    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxyProject.attachments === null
+    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxy.names === null && fvProxyProject.attachments === null
       && fvProxyAll.status === 403 && fvProxyAll.code === "forbidden" && fvProxyAll.details.scope === "members:admin" && fvProxyAll.details.reason === undefined,
       "files fixture: a proxy with trust admin gets no project numbers or totals; who=all is refused for members:admin "
       + JSON.stringify([fvProxy, fvProxyProject.attachments, fvProxyAll.details]));
@@ -22547,6 +23033,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && byId("files-who").parentNode.className === "field-stack"
       && fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").includes(".field-stack[hidden] { display: none; }"),
       "files view: a member sees their own share, full and set for their account, and no who=all, project or totals; [hidden] wins over the field's grid");
+    // names (§8.7.1, req-bycbmc2adczf): a human who is no member and owns no agent here by the handle the hub
+    // gave, never the id; names before an agent's name; a deleted account said so, without a handle.
+    flUsage = async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } }, project: null,
+      by_human: [{ human: "hum-zoe", used: 3072, count: 1 }, { human: "hum-gone", used: 2048, count: 2 }, { human: "hum-anna", used: 1024, count: 1 }],
+      names: { "hum-zoe": { handle: "zoe", deleted: false }, "hum-gone": { handle: null, deleted: true }, "hum-anna": { handle: "anna-renamed", deleted: false } } });
+    await flOpen();
+    expect(flHuman("hum-zoe") && text(flHuman("hum-zoe").querySelector("th")) === "@zoe" && !text(flHuman("hum-zoe")).includes("hum-zoe")
+      && text(flHuman("hum-gone").querySelector("th")) === "Deleted account" && !text(flHuman("hum-gone")).includes("hum-gone")
+      && text(flHuman("hum-anna").querySelector("th")) === "@anna-renamed",
+      "files view: names give a non-member owner's handle, not the id, before an agent's name; a deleted account is said so "
+      + JSON.stringify(["hum-zoe", "hum-gone", "hum-anna"].map((id) => flHuman(id) && text(flHuman(id).querySelector("th")))));
+    // Review of PR 2875: the member list is read apart from the usage, so it may still hold an account the usage
+    // already marks deleted; the current marker wins over the cached member, whose name is never shown then.
+    const flStaleUsage = (names) => async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } },
+      project: null, by_human: [{ human: "hum-maintainer", used: 1024, count: 1 }], names });
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: "maintainer", deleted: false } });
+    await flOpen();
+    const flLive = flHuman("hum-maintainer");
+    const flLiveRef = flLive && flLive.querySelector("th").querySelector(".member-ref");
+    const flLiveText = flLive && text(flLive.querySelector("th"));
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: null, deleted: true } });
+    await flOpen();
+    const flStale = flHuman("hum-maintainer");
+    const flStaleText = flStale && text(flStale.querySelector("th"));
+    // The same id while live is drawn from the member list (its member ref, not the bare @handle): the cache holds it.
+    expect(flLive && !!flLiveRef && flLiveRef.getAttribute("data-member") === "hum-maintainer" && flLiveText !== "Deleted account" && flLiveText !== "hum-maintainer" && flLiveText !== "@maintainer"
+      && flStaleText === "Deleted account" && flStaleText !== flLiveText,
+      "files view: a member still in the cached member list whom the usage marks deleted shows as deleted, not by the cached name "
+      + JSON.stringify([flLiveText, !!flLiveRef, flStaleText]));
     // Attachments not set up: said, no filters.
     flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
     await flOpen();
@@ -22789,6 +23304,126 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!main.querySelector("form.steward-writes-form") && !byId("steward-writes-select") && !byId("steward-writes-reason"),
     "keep the why: under no memory provider the steward setting is not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
+  // The built-in quality items per role (§6.1 settings.role_rules.<role>.builtin_off, §6.9; tsk-ptc3pbmc110w): a section of
+  // Way of working, every item on while nothing is stored, each of the hub's three roles with its own items, one save that
+  // sends role_rules whole with the other stored fields and a key this page does not know kept; the hub's refusal said at
+  // the role's fieldset; a human admin's alone.
+  {
+    const RR_BASE = "/projects/maintainer/maity";
+    const rrPatch = win.Maity.api.patch, rrGet = win.Maity.api.get;
+    const rrSent = [];
+    const rrForm = () => main.querySelector("form.role-rules-form");
+    const rrBoxes = (role) => main.querySelectorAll("input").filter((i) => i.getAttribute("type") === "checkbox" && i.id.startsWith("role-rules-" + role + "-"));
+    const rrKeys = (role) => rrBoxes(role).map((b) => b.id.slice(("role-rules-" + role + "-").length));
+    const rrOn = (role) => rrBoxes(role).filter((b) => b.checked).length;
+    const rrBox = (role, key) => byId("role-rules-" + role + "-" + key);
+    const rrOpen = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick(); };
+    const rrSave = async () => { rrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick(); };
+    const ALL = "no_duplication,card_scope,fix_has_test,module_style,bounded_load,decision_context,catalog_texts";
+    win.Maity.api.patch = (p, b) => { if (p === RR_BASE && b && b.settings && "role_rules" in b.settings) rrSent.push(JSON.parse(JSON.stringify(b))); return rrPatch(p, b); };
+    await rrOpen();
+    const rrLabel = main.querySelectorAll("label").find((l) => l.getAttribute("for") === "role-rules-coder-card_scope");
+    expect(rrForm() && text(rrForm().querySelector("h2.panel-title")) === "Rules for each role"
+      && rrKeys("coder").join() === ALL && rrKeys("reviewer").join() === ALL && rrKeys("tester").join() === "fix_has_test,bounded_load,catalog_texts"
+      && rrOn("coder") === 7 && rrOn("reviewer") === 7 && rrOn("tester") === 3
+      && rrLabel && rrLabel.getAttribute("title") == null
+      && text(rrLabel).includes("the change does only what the card asks: no speculative extension, no dead leftovers")
+      && text(rrForm()).includes("In every change, make sure:") && text(rrForm()).includes("In every test, check:")
+      && text(rrForm()).includes("An item the hub adds later is on until you switch it off.") && btn(rrForm(), "Save rules"),
+      "role rules: Way of working shows each role's items in the hub's order, all on while nothing is stored, the tester's three, no raw key as a tooltip "
+        + JSON.stringify([rrKeys("coder"), rrKeys("tester"), rrOn("coder")]));
+    // Unchanged: nothing is sent.
+    await rrSave();
+    expect(rrSent.length === 0, "role rules: a save with no switch changed sends nothing " + JSON.stringify(rrSent));
+    // Switched off and saved through the fixture hub: stored, said, drawn again off.
+    rrBox("reviewer", "module_style").checked = false;
+    await rrSave();
+    const rrNow = await rrGet(RR_BASE);
+    expect(JSON.stringify(rrSent[0]) === JSON.stringify({ settings: { role_rules: { coder: { builtin_off: [] }, reviewer: { builtin_off: ["module_style"] }, tester: { builtin_off: [] } } } })
+      && JSON.stringify(rrNow.settings.role_rules.reviewer) === JSON.stringify({ builtin_off: ["module_style"] })
+      && text(main).includes("Rules saved.") && rrBox("reviewer", "module_style") && !rrBox("reviewer", "module_style").checked && rrOn("reviewer") === 6,
+      "role rules: one switch off sends the three roles whole, the hub stores it and the form reads it back off " + JSON.stringify(rrSent));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // What is stored besides the switches stays as it was, and a key this page does not know is sent back after the known ones.
+    const STORED = { coder: { subagent_per_card: true, builtin_off: ["decision_context", "future_item"], checklist: ["run the linter"] }, tester: { checklist: ["run the e2e suite"] } };
+    win.Maity.api.get = (p, o) => (p === RR_BASE ? rrGet(p, o).then((x) => ({ ...x, settings: { ...x.settings, role_rules: JSON.parse(JSON.stringify(STORED)) } })) : rrGet(p, o));
+    win.Maity.api.patch = (p, b) => {
+      if (p === RR_BASE && b && b.settings && "role_rules" in b.settings) { rrSent.push(JSON.parse(JSON.stringify(b))); return rrGet(p); }
+      return rrPatch(p, b);
+    };
+    await rrOpen();
+    expect(rrOn("coder") === 6 && !rrBox("coder", "decision_context").checked && !rrBox("coder", "future_item") && rrOn("tester") === 3,
+      "role rules: a stored key reads off, a key this page does not know is not shown");
+    rrBox("coder", "card_scope").checked = false;
+    rrBox("tester", "bounded_load").checked = false;
+    const rrBefore = rrSent.length;
+    await rrSave();
+    expect(rrSent.length === rrBefore + 1 && JSON.stringify(rrSent[rrBefore]) === JSON.stringify({ settings: { role_rules: {
+      coder: { subagent_per_card: true, builtin_off: ["card_scope", "decision_context", "future_item"], checklist: ["run the linter"] },
+      reviewer: { builtin_off: [] },
+      tester: { checklist: ["run the e2e suite"], builtin_off: ["bounded_load"] } } } }),
+      "role rules: the save keeps subagent_per_card and checklist, writes the keys in the hub's order and the unknown one after them " + JSON.stringify(rrSent[rrBefore]));
+    // The hub's refusal at the role's fieldset; the status line says nothing was saved.
+    win.Maity.api.patch = (p, b) => (p === RR_BASE && b && b.settings && "role_rules" in b.settings
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { "settings.role_rules.tester.builtin_off": "unknown_item" } }))
+      : rrPatch(p, b));
+    await rrOpen();
+    rrBox("tester", "catalog_texts").checked = false;
+    await rrSave();
+    expect(text(byId("role-rules-tester-error")) === "The hub does not know one of these items for this role. Reload the page and try again."
+      && byId("role-rules-tester").getAttribute("aria-invalid") === "true" && !text(byId("role-rules-coder-error"))
+      && text(main).includes("Rules not saved: see the fields marked below"),
+      "role rules: unknown_item is said at the tester's fieldset, the status line says nothing was saved");
+    win.Maity.api.get = rrGet; win.Maity.api.patch = rrPatch;
+    // The fixture hub refuses as _checked_role_rules does, each role at its key, an unknown key before a repeated one; a
+    // refused PATCH changes nothing.
+    await rrPatch(RR_BASE, { settings: { role_rules: { tester: { builtin_off: ["bounded_load"] } } } });
+    const rrFields = async (v) => { const e = await rrPatch(RR_BASE, { settings: { role_rules: v } }).catch((x) => x); return e && e.details ? JSON.stringify(e.details.fields) : "ok"; };
+    expect(await rrFields({ tester: { builtin_off: ["card_scope"] } }) === JSON.stringify({ "settings.role_rules.tester.builtin_off": "unknown_item" })
+      && await rrFields({ coder: { builtin_off: ["card_scope", "card_scope"] } }) === JSON.stringify({ "settings.role_rules.coder.builtin_off": "duplicate" })
+      && await rrFields({ coder: { builtin_off: ["nope", "nope"] } }) === JSON.stringify({ "settings.role_rules.coder.builtin_off": "unknown_item" })
+      && await rrFields({ designer: { builtin_off: [] } }) === JSON.stringify({ "settings.role_rules.designer": "unknown_role" })
+      && JSON.stringify((await rrGet(RR_BASE)).settings.role_rules) === JSON.stringify({ tester: { builtin_off: ["bounded_load"] } }),
+      "role rules: the fixture hub refuses unknown_item, duplicate and unknown_role as the hub does, and keeps what was stored");
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // rules_version moves on a change of a role's lines alone (§6.1, projects._role_lines): an empty builtin_off where
+    // nothing was set, or the same keys again with subagent_per_card false, store without a bump; emptying one that had
+    // switched items off brings them back and bumps.
+    const rrVersion = async () => (await rrGet(RR_BASE)).rules_version;
+    const rrV = [await rrVersion()];
+    for (const v of [{ coder: { builtin_off: [] } }, { coder: { builtin_off: ["card_scope"] } },
+      { coder: { builtin_off: ["card_scope"], subagent_per_card: false } }, { coder: { builtin_off: [] } }]) {
+      await rrPatch(RR_BASE, { settings: { role_rules: v } });
+      rrV.push(await rrVersion());
+    }
+    expect(rrV[1] === rrV[0] && rrV[2] === rrV[0] + 1 && rrV[3] === rrV[2] && rrV[4] === rrV[2] + 1,
+      "role rules: the fixture hub bumps rules_version on an effective change only " + JSON.stringify(rrV));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // Two admins: a coder checklist stored by another after this form opened survives a reviewer switch, since the save
+    // reads role_rules again and moves only the switch flipped here.
+    await rrOpen();
+    await rrPatch(RR_BASE, { settings: { role_rules: { coder: { checklist: ["run the linter"] } } } });
+    rrBox("reviewer", "module_style").checked = false;
+    await rrSave();
+    const rrBoth = (await rrGet(RR_BASE)).settings.role_rules;
+    expect(JSON.stringify(rrBoth) === JSON.stringify({ coder: { checklist: ["run the linter"], builtin_off: [] }, reviewer: { builtin_off: ["module_style"] }, tester: { builtin_off: [] } })
+      && text(main).includes("Rules saved."),
+      "role rules: another admin's coder checklist added after the form opened survives a reviewer switch " + JSON.stringify(rrBoth));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // A human admin's alone (§6.1): an admin agent and a human without project:admin are offered no section.
+    const rrAs = (member, project) => { win.Maity.api.get = (p, o) => (p === "/me" ? rrGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, member),
+      projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, project) : y)) })) : rrGet(p, o)); };
+    rrAs({ kind: "agent" }, { trust: "admin" });
+    await rrOpen();
+    const rrAgent = [win.location.hash, !!rrForm(), !!byId("role-rules-coder")];
+    rrAs({ kind: "human" }, { trust: "member", role: "coder" });
+    await rrOpen();
+    const rrMember = [win.location.hash, !!rrForm(), !!byId("role-rules-coder")];
+    win.Maity.api.get = rrGet;
+    expect(rrAgent[0] === "#/maintainer/maity/settings/work" && !rrAgent[1] && !rrAgent[2] && !rrMember[1] && !rrMember[2],
+      "role rules: an admin agent and a human without project:admin see no section " + JSON.stringify([rrAgent, rrMember]));
+    await go("#/maintainer/maity/inbox");
+  }
   // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
   // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
   // nothing is sent; with the reason it sends its one field and the reason (the badge alone without one, §6.20), and the
@@ -25026,7 +25661,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(Object.keys(msWhere).length > 15 && Object.values(msWhere).every((tabs) => tabs.length === 1)
       && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository", "Forge kind"].every((t) => msOn(t, "General"))
       && ["Members' own agents", "Agents of owners who are not members", "Onboarding", "Agent signing", "Restricted access"].every((t) => msOn(t, "Members and agents"))
-      && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
+      && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Rules for each role", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
       && ["Remove a reported message"].every((t) => msOn(t, "Moderation")) && msOn("Your absence", "Mine"),
       "settings: every section on exactly one tab, where it belongs " + JSON.stringify(msWhere));
     // settings/general is General's longer name, a word that is no tab leads to General; both replace the address.
@@ -30733,7 +31368,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const waitPersonal = { id: "req-pm01", class: "info", title: "agent-b is not listening", summary: "", options: [], replies: [{ id: "seen", label: "Seen" }],
     priority: "normal", to: "human:hum-maintainer", asked_by: { member_id: "hub", display_name: "Maity" }, task_id: null, task: null,
     while_open: "proceed", personal: true, status: "open", answer: null, project: { full_name: "maintainer/maity", name: "Maity" }, created_at: "2026-10-29T10:00:00Z" };
-  win.Maity.api.getAll = (p) => (p === "/requests" ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
+  // The project's inbox reads GET /requests?status=open&personal=true (§7): only the personal requests.
+  const waitPersonalRead = (p) => p.split("?")[0] === "/requests";
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelector(".waiting-activity") && !text(main).includes("Request updates") && !text(main).includes("Reading what else is new"),
     "inbox: the requests alone, no block of other activity under them");
@@ -30749,7 +31386,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelectorAll("li.entry").some((li) => text(li).includes("agent-b is not listening")), "inbox: another project's personal request is not listed there");
   // The personal requests failing to read: the project's own are listed, the failure said, no list quietly short of the tab.
-  win.Maity.api.getAll = (p) => (p === "/requests" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelectorAll("li.entry").length > 0 && text(main).includes("Your personal requests about this project could not be read: down"),
     "inbox: a failed read of the personal requests is said, the project's own still listed");

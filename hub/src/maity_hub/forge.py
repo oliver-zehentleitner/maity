@@ -948,6 +948,7 @@ def request(
     method: str | None = None,
     raw_cap: int | None = None,
     status: int | None = None,
+    headers_into: dict[str, str] | None = None,
 ) -> Any | None:
     """Every request the hub sends to GitHub: the probe's reads (`Forge._send`), the App's
     calls and the OAuth code exchange (`github_app`). JSON, or with `raw_cap` a file's raw
@@ -962,7 +963,11 @@ def request(
 
     `status`, when given, is the one success status the caller takes: any other 2xx is
     `ForgeUnavailableError` too, its body unread (the sign-in's code exchange, which §2.11.2
-    holds to exactly `200`). Unset, every 2xx is an answer, as for every other caller."""
+    holds to exactly `200`). Unset, every 2xx is an answer, as for every other caller.
+
+    `headers_into`, when given, gets a successful answer's headers, their names in lower case:
+    the check of a forge write credential reads the token's scopes and expiry from them
+    (§11.8). Nothing is put there for an answer that is no success."""
     if source is not None:
         held = _take(source)
         if held is not None:
@@ -989,6 +994,10 @@ def request(
             answered = getattr(response, "status", None)
             if status is not None and answered != status:
                 raise ForgeUnavailableError(f"the forge answered {answered}", answered)
+            said = getattr(response, "headers", None)
+            if headers_into is not None and said is not None:
+                for name in said:
+                    headers_into[str(name).lower()] = str(said.get(name))
             if raw_cap is not None:
                 return read_bounded(response, raw_cap + 1)
             return json_answer(response)

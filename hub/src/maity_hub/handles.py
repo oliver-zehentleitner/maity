@@ -56,6 +56,15 @@ def held_for_instance(conn: Connection, handle: str) -> bool:
     return handle in _instance_names and holder(conn, HUMANS, handle) is None
 
 
+def fixed_reserved(handle: str) -> bool:
+    """Whether a human's `handle` hits one of §2.7.4's fixed reservations, looking nothing up:
+    a first segment or a product word of §16.11, five characters or fewer, or a name the
+    operator lists for the instance token (§11.4). The provider sign-up's suggestion and its
+    `POST` under `allowlist` and `closed` ask this alone; whether a listed name is somebody's
+    handle already, as whether any handle is taken, is the completion's answer (§2.11.3)."""
+    return paths.handle_reserved(handle, of_agent=False) or handle in _instance_names
+
+
 def unserved_instance_names(conn: Connection, names: frozenset[str]) -> tuple[list[str], list[str]]:
     """The listed `names` the hub warns about at start (§11.4): those held because nobody has
     them, and those that are only an alias, whose namespace is not served under that name. Given

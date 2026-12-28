@@ -6,7 +6,6 @@ statement it repeats is paid on every call."""
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from datetime import timedelta
 from typing import Any
@@ -18,25 +17,26 @@ from maity_hub import clock, instance_settings
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
-from tests.statements import listening
+from tests.statements import listening, outer_table
 
 # A route whose own work reads neither the sessions nor the settings, and the human table
 # once: the project's owner by handle (namespace.resolve). Every other read counted is the
-# authentication's. Standalone SELECTs are counted by the first table after FROM, so the session
-# read, which joins its human, counts as `human_session`; a subquery inside an UPDATE is not.
+# authentication's. Standalone SELECTs are counted by the first table of their own FROM, outside
+# any parentheses, so the session read, which joins its human and carries subqueries in its
+# select list (the unconfirmed flag's EXISTS), counts as `human_session`; a subquery inside an
+# UPDATE is not counted.
 TASKS = "/projects/maintainer/maity/tasks"
 NOTIFICATIONS = "/me/notifications"  # one of the calls a moved session keeps (§2.8.5)
-_FROM = re.compile(r"^\s*SELECT\b.*?\bFROM\s+(\w+)", re.IGNORECASE | re.DOTALL)
 
 
 def _reads(engine: Engine, call: Any) -> Counter[str]:
-    """The SELECTs `call` sends, by the first table after FROM."""
+    """The SELECTs `call` sends, by the first table of their own FROM."""
     seen: Counter[str] = Counter()
 
     def count(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
-        found = _FROM.match(statement)
-        if found:
-            seen[found.group(1)] += 1
+        table = outer_table(statement)
+        if table is not None:
+            seen[table] += 1
 
     with listening(engine, count):
         response = call()
@@ -55,6 +55,23 @@ def test_a_cookie_call_reads_session_human_and_settings_once(
         instance_settings.put(conn, "sign_in.second_factor", policy, None)
     reads = _reads(migrated, lambda: owner.get(TASKS))
     assert (reads["human_session"], reads["human"], reads["instance_setting"]) == (1, 1, 1), reads
+
+
+@pytest.mark.parametrize(
+    ("statement", "table"),
+    [
+        ("SELECT a.x FROM human_session JOIN human ON 1", "human_session"),
+        (
+            "SELECT a.x, EXISTS (SELECT y FROM unconfirmed_account WHERE z) AS f\n"
+            "FROM human_session JOIN human ON 1",
+            "human_session",
+        ),
+        ("SELECT (SELECT max(y) FROM a) FROM (SELECT 1 FROM b) AS c", None),
+        ("UPDATE human_session SET x = (SELECT y FROM human)", None),
+    ],
+)
+def test_a_read_counts_by_the_table_of_its_own_from(statement: str, table: str | None) -> None:
+    assert outer_table(statement) == table
 
 
 def test_a_confirmation_committed_just_before_the_call_counts(

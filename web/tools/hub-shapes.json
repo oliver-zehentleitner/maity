@@ -381,6 +381,7 @@
    "member": {
     "object": {
      "account_status": "string",
+     "address_confirmation": "null",
      "aliases": {
       "array": null
      },
@@ -762,6 +763,14 @@
      "used": "number"
     }
    },
+   "names": {
+    "map": {
+     "object": {
+      "deleted": "boolean",
+      "handle": "string"
+     }
+    }
+   },
    "project": {
     "object": {
      "quota": "number",
@@ -1058,6 +1067,16 @@
       "expert_for": "null",
       "expert_sources": {
        "array": null
+      },
+      "forge_identity": {
+       "object": {
+        "credential": "null",
+        "forge": "string",
+        "host": "string",
+        "login": "null",
+        "source": "string",
+        "status": "null"
+       }
       },
       "handle": "string",
       "handover": "null",
@@ -2180,6 +2199,16 @@
    "expert_for": "null",
    "expert_sources": {
     "array": null
+   },
+   "forge_identity": {
+    "object": {
+     "credential": "null",
+     "forge": "string",
+     "host": "string",
+     "login": "null",
+     "source": "string",
+     "status": "null"
+    }
    },
    "handle": "string",
    "handover": "null",

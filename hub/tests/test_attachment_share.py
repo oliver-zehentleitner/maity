@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
-from maity_hub import attachments, paging
+from maity_hub import account_deletion, attachments, events, paging
 from maity_hub import tables as t
 from maity_hub.config import ConfigError, Settings
 from tests import factory, flow
@@ -244,13 +244,71 @@ def test_the_usage_shows_each_caller_what_its_rights_cover(
             {"human": owner.id, "used": 1000, "count": 1},
             {"human": member.id, "used": 500, "count": 2},  # the agent's counted to its owner
         ],
+        "names": {
+            owner.id: {"handle": "maintainer", "deleted": False},
+            member.id: {"handle": "second", "deleted": False},
+        },
     }
     plain = member.get(USAGE).json()
-    assert plain["project"] is None and plain["by_human"] is None
+    assert plain["project"] is None and plain["by_human"] is None and plain["names"] is None
     assert plain["mine"]["used"] == 500 and plain["mine"]["pending"]["count"] == 1
     agent = theirs.get(USAGE).json()
     assert agent["mine"]["used"] == 500 and agent["mine"]["pending"]["used"] == 300
-    assert agent["by_human"] is None
+    assert agent["by_human"] is None and agent["names"] is None
+
+
+def test_names_give_each_human_of_by_human_by_handle_and_no_one_else(
+    stored: ClientFactory, migrated: Engine, owner: flow.Human, member: flow.Human
+) -> None:
+    """The owner's decision req-bycbmc2adczf: `names` beside `by_human`, handle only, for an
+    owner outside the project too; exactly the ids of `by_human`."""
+    outsider = flow.human(stored, migrated, handle="outsider")  # no membership of their own
+    theirs = agent_of(stored, migrated, outsider)
+    uploaded(theirs, "a.bin", 70)
+    uploaded(member, "b.bin", 20)
+    usage = owner.get(USAGE).json()
+    assert [r["human"] for r in usage["by_human"]] == [outsider.id, member.id]
+    assert usage["names"] == {
+        outsider.id: {"handle": "outsider", "deleted": False},
+        member.id: {"handle": "second", "deleted": False},
+    }
+    assert set(usage["names"]) == {r["human"] for r in usage["by_human"]}
+    for named in usage["names"].values():
+        assert set(named) == {"handle", "deleted"}  # no display name, no address
+
+
+def test_names_show_a_deleted_account_without_its_handle(
+    migrated: Engine, settings: Settings, owner: flow.Human, member: flow.Human
+) -> None:
+    """§2.9: a deleted account's handle stays taken but is never shown; its bytes still count."""
+    sent = uploaded(member, "kept.bin", 25)
+    send(member, "all", [sent])
+    with events.transaction(migrated) as conn:
+        account_deletion.delete_account(conn, settings, member.id)
+    usage = owner.get(USAGE).json()
+    assert {r["human"]: r["used"] for r in usage["by_human"]} == {member.id: 25}
+    assert usage["names"] == {member.id: {"handle": None, "deleted": True}}
+
+
+def test_names_are_null_wherever_by_human_is(
+    stored: ClientFactory, migrated: Engine, owner: flow.Human, member: flow.Human
+) -> None:
+    """The gate of `by_human`: a human with `members:admin`; an agent's `members:admin` does not
+    cover it."""
+    nothing = owner.get(USAGE).json()
+    assert nothing["by_human"] == [] and nothing["names"] == {}
+    uploaded(member, "a.bin", 10)
+    boss = agent_of(stored, migrated, owner)
+    with migrated.begin() as conn:
+        conn.execute(
+            t.membership.update().where(t.membership.c.agent_id == boss.id).values(trust="admin")
+        )
+    for who in (member, boss):
+        usage = who.get(USAGE).json()
+        assert usage["by_human"] is None and usage["names"] is None, usage
+    admin = owner.get(USAGE).json()
+    assert admin["by_human"] == [{"human": member.id, "used": 10, "count": 1}]
+    assert list(admin["names"]) == [member.id]
 
 
 # --- the list --------------------------------------------------------------------------------
