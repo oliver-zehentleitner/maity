@@ -654,7 +654,7 @@ key, a random nonce per value and the field's name bound in
 | Forge tokens: a person's GitHub token, a GitLab project's token, a forge write credential | sealed | the instance key | never again |
 | Forge webhook secret | sealed | the instance key | once, when created or rotated |
 | SMTP password set in the dashboard | sealed | the instance key | never; the settings say only whether one is set |
-| Sign-in provider flow | the SHA-256 of the flow's cookie and of its `state`; the PKCE verifier and GitLab's `nonce` as they are, while the flow lives | none | never |
+| Sign-in provider flow | the SHA-256 of the flow's cookie and of its `state`, and for a link the SHA-256 of the id of the session that started it; the PKCE verifier and GitLab's `nonce` as they are, while the flow lives | none | never |
 | Fingerprints of the addresses sign-ins came from, per-address locks and counts | an HMAC-SHA-256, never the address | a key derived from the instance key, or without one a random key the hub keeps in the database | never |
 
 **Without the instance key** the hub starts and serves. Enrolling an

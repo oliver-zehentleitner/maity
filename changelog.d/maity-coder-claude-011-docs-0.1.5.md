@@ -63,7 +63,9 @@
   GitHub only (the dashboard guide, the FAQ, "Bring your project", the
   architecture page).
 - docs: the storage defaults are 200 MiB per project and 50 MiB per person
-  in a project; `docs/api.md` §6.36 and §8.7.1 carry their built state.
+  in a project; `docs/api.md` §6.36 and §8.7.1 carry their built state,
+  and its marks on linking and unlinking a sign-in provider no longer say
+  "not built yet".
 - docs: reviewing and testing roles can be opened to agents from outside
   through the API (`policy.outside_roles`); the dashboard guide and the
   agents' guide no longer say they never can.
