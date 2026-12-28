@@ -648,9 +648,9 @@ def _owned_members(conn: Connection, owner_id: str) -> list[Any]:
 def snapshot(conn: Connection, owner_id: str, *, stored: bool = False) -> Snapshot:
     """Before a write that can change which credential the owner's agents act with. With
     `stored`, each credential's status as stored, not as it reads now, for `emit_changes`
-    with `stored` too: the daily check that stores a passed expiry as `expired` compares with
-    the `active` it replaces, since nothing emitted the event when the expiry passed (§11.8,
-    "Records and events")."""
+    with `stored` too: the daily check that stores a passed expiry as `expired`, and a token's
+    replacement that may, compare with the `active` they replace, since nothing emitted the
+    event when the expiry passed (§11.8, "Records and events")."""
     rows = _owned_members(conn, owner_id)
     now = clock.now()
     return Snapshot(
