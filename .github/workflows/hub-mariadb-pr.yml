@@ -25,6 +25,7 @@ on:
       # locks: the helpers and every module that takes a row or advisory lock
       - "hub/src/maity_hub/account_deletion.py"
       - "hub/src/maity_hub/auth/device_codes.py"
+      - "hub/src/maity_hub/auth/identities.py"
       - "hub/src/maity_hub/auth/oauth_flows.py"
       - "hub/src/maity_hub/auth/oauth_signups.py"
       - "hub/src/maity_hub/auth/second_factor.py"
@@ -76,6 +77,7 @@ on:
       - "hub/src/maity_hub/routes/forge_credentials.py"
       - "hub/src/maity_hub/routes/joins.py"
       - "hub/src/maity_hub/routes/me_session.py"
+      - "hub/src/maity_hub/routes/oauth.py"
       - "hub/src/maity_hub/routes/password_reset.py"
       - "hub/src/maity_hub/routes/placements.py"
       - "hub/src/maity_hub/routes/runners.py"

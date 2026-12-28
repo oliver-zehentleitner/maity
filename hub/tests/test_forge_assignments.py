@@ -687,6 +687,67 @@ def test_a_passed_expiry_is_one_event_at_the_daily_check_and_never_again(
     assert len(identity_events(migrated)) == assigned + 1
 
 
+def replace(who: flow.Human, credential_id: str) -> None:
+    replaced = who.client.put(
+        f"/api/v1{PATH}/{credential_id}/token",
+        json={"token": FINE},
+        headers={"X-CSRF-Token": who.csrf},
+    )
+    assert replaced.status_code == 200, replaced.text
+
+
+def test_a_passed_expiry_replaced_by_an_expired_token_is_one_event_at_the_replacement(
+    human: flow.Human,
+    placed: flow.Agent,
+    migrated: Engine,
+    settings: Settings,
+    github: FakeOpener,
+    moment: Clock,
+) -> None:
+    """Before the daily check stores the passed expiry, the owner replaces the token with one
+    already expired: read `expired` before and after, but stored `active` before and
+    `expired` after, so the replacement emits the event, compared as stored as the daily check
+    compares, and the daily check, finding the row stored `expired`, emits none after it."""
+    expired = WithHeaders(
+        USER, {"GitHub-Authentication-Token-Expiration": "2026-10-26 00:00:00 UTC"}
+    )
+    github.answers["/user"] = expired
+    credential_id = credential(human, "coder bot")
+    assign(human, placed.id, (credential_id, PROJECT))
+    assigned = len(identity_events(migrated))
+    moment.move(days=2)
+    assert resolved(human, placed.id)["status"] == "expired"  # read at once, no event yet
+    replace(human, credential_id)
+    assert stored(migrated, credential_id).status == "expired"
+    [event] = identity_events(migrated)[assigned:]
+    assert event.payload["forge_identity"]["status"] == "expired"
+    moment.move(days=1, minutes=1)
+    assert forge_recheck.run(migrated, settings) == 0  # stored `expired`: not due
+    assert len(identity_events(migrated)) == assigned + 1
+
+
+def test_a_replacement_that_leaves_the_stored_status_and_login_is_no_event(
+    human: flow.Human, placed: flow.Agent, migrated: Engine, github: FakeOpener, moment: Clock
+) -> None:
+    """Active before and after with the same login: no event. Nor after a passed expiry that
+    nothing announced, replaced by a live token: stored `active` before and after."""
+    credential_id = credential(human, "coder bot")
+    assign(human, placed.id, (credential_id, PROJECT))
+    assigned = len(identity_events(migrated))
+    replace(human, credential_id)
+    assert len(identity_events(migrated)) == assigned
+    github.answers["/user"] = WithHeaders(
+        USER, {"GitHub-Authentication-Token-Expiration": "2026-10-26 00:00:00 UTC"}
+    )
+    replace(human, credential_id)  # still live now, so stored `active`
+    moment.move(days=2)
+    assert resolved(human, placed.id)["status"] == "expired"
+    github.answers["/user"] = WithHeaders(USER, {})
+    replace(human, credential_id)
+    assert stored(migrated, credential_id).status == "active"
+    assert len(identity_events(migrated)) == assigned
+
+
 def test_a_check_lands_only_on_the_token_it_asked_about(
     human: flow.Human, migrated: Engine, settings: Settings, github: FakeOpener, moment: Clock
 ) -> None:

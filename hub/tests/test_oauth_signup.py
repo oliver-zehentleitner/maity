@@ -227,28 +227,23 @@ def test_otherwise_the_callback_makes_the_draft_and_sends_the_browser_to_the_sig
     assert shown.headers["cache-control"] == "no-store"
 
 
-def test_under_open_the_sign_up_stays_unreachable_until_part_2b(
+def test_under_open_the_callback_makes_the_draft_too(
     make_client: ClientFactory, maintainer: str, migrated: Engine, github: GitHub
 ) -> None:
-    """§2.11, "Partly built": the `open` path stays unreachable. Under `open` the callback
-    answers step 2's page where step 4 would make a draft, and a draft made before the mode
-    became `open` is `not_found` to `GET` and `POST`: no account is made before its address is
-    proved. Guard: the `effective_mode == "open"` checks in `oauth._before_the_draft` and
-    `oauth._usable_draft`."""
+    """Step 4 under `open` as under the other modes (§2.11.3): the draft and the sign-up page;
+    a draft made before the mode became `open` is read under the mode in force at the `POST`."""
     opened = browser_of(make_client, hub("open"))
     answer = arrive(opened, github)
-    assert answer.status_code == 404 and "No Maity account" in answer.text
-    assert drafts(migrated) == [] and signup_cookie(answer) is None
+    assert answer.status_code == 303 and answer.headers["location"] == "/register/provider"
     listed = browser_of(make_client, hub())
     assert arrive(listed, github).status_code == 303
     cookie = listed.cookies.get("maity_signup")
     later = browser_of(make_client, hub("open"))  # the same database, the mode now `open`
     later.cookies.set("maity_signup", cookie, domain="hub.example", path="/api/v1/auth/oauth")
-    assert later.get(SIGNUP).status_code == 404
-    assert later.post(SIGNUP, json=BODY).status_code == 404
-    with migrated.begin() as conn:
-        assert conn.execute(select(t.human).where(t.human.c.handle == "adalove")).all() == []
-    assert pending(migrated) == [] and drafts(migrated)[0].used_at is None
+    assert later.get(SIGNUP).status_code == 200
+    made = later.post(SIGNUP, json=BODY)
+    assert made.status_code == 200, made.text  # the `open` path: the account at once
+    assert pending(migrated) == []
 
 
 # --- GET /auth/oauth/signup ----------------------------------------------------------------------

@@ -3,6 +3,14 @@
     "en": "40697f043ff178bb",
     "text": "b3d74859218fe805"
   },
+  "address_confirmation.reminder": {
+    "en": "22932529162d463e",
+    "text": "84f673c904b4da15"
+  },
+  "address_confirmation.reminder_subject": {
+    "en": "df2e6a7ae11e3950",
+    "text": "ea140ce500b4d6ac"
+  },
   "address_confirmation.subject": {
     "en": "014f0bfcc0649e56",
     "text": "f1a87c652e446e72"
@@ -435,6 +443,14 @@
     "en": "d9b26d1b91424725",
     "text": "76cdc1f776ef6830"
   },
+  "notify.identity_linked": {
+    "en": "9fa528fe7e806a1a",
+    "text": "d4adba19c408a113"
+  },
+  "notify.identity_unlinked": {
+    "en": "f905f6b37631de56",
+    "text": "e963926a4509b03e"
+  },
   "notify.jf_no_moderator": {
     "en": "e34dc5e8e1bcde70",
     "text": "86723be67f878d8f"
@@ -579,6 +595,10 @@
     "en": "ed9f2b4aa1a0d252",
     "text": "d605f8d5082cb8b8"
   },
+  "oauth.identity_linked": {
+    "en": "854da92c9b215af0",
+    "text": "ca172860de2fcb60"
+  },
   "oauth.no_account": {
     "en": "469043dde163e106",
     "text": "2b54fa128c6e3c91"
@@ -586,6 +606,10 @@
   "oauth.no_address": {
     "en": "d41eee0a5024b531",
     "text": "2ea7c438698850db"
+  },
+  "oauth.provider_linked": {
+    "en": "dc439912ab65e68d",
+    "text": "a870b0a544835088"
   },
   "oauth.unavailable": {
     "en": "00cea93e0ff9ac9e",
