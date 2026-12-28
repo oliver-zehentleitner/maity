@@ -17,6 +17,8 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # and path, its reason on the same line: a pull request adding or removing an entry touches only
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
+    ("DELETE", "/me/agent-chats/{}"),  # no route yet: tsk-h4h8eymcwy11, agent chats
+    ("DELETE", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("DELETE", "/me/identities/{}"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
@@ -25,6 +27,10 @@ NOT_ROUTED = {
     ("DELETE", "/projects/{}/{}/tasks/{}/objection-hold"),  # no route yet: tsk-4xqfxezvz0dh
     ("DELETE", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("GET", "/agents/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
+    ("GET", "/me/agent-chats"),  # no route yet: tsk-h4h8eymcwy11, agent chats
+    ("GET", "/me/agent-chats/{}"),  # no route yet: tsk-h4h8eymcwy11, agent chats
+    ("GET", "/me/agent-chats/{}/messages"),  # no route yet: tsk-h4h8eymcwy11, agent chats
+    ("GET", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
     ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
@@ -43,6 +49,11 @@ NOT_ROUTED = {
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
     ("POST", "/agents/{}/instances/{}/revoke"),  # no route yet: tsk-jrwpngsn584f, revoke everywhere
+    ("POST", "/me/agent-chats"),  # no route yet: tsk-h4h8eymcwy11, agent chats
+    ("POST", "/me/agent-chats/{}/messages"),  # no route yet: tsk-h4h8eymcwy11, agent chats
+    ("POST", "/me/agent-chats/{}/messages/{}/delivery"),  # no route yet: tsk-h4h8eymcwy11
+    ("POST", "/me/agent-chats/{}/messages/{}/redact"),  # no route yet: tsk-h4h8eymcwy11
+    ("POST", "/me/agent-chats/{}/messages/{}/review"),  # no route yet: tsk-h4h8eymcwy11
     ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd
@@ -62,6 +73,7 @@ NOT_ROUTED = {
     ("POST", "/runner/placements/{}/forge/merge-authorization"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/forge/operations"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
+    ("PUT", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("PUT", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("PUT", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
 }
