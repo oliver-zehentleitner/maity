@@ -1956,6 +1956,9 @@ card_history = Table(
     Column("event_seq", BIG_ID),
     Column("redacted", Boolean, nullable=False),
     Column("redaction", JSON_VALUE),  # the tombstone of §8.5 once redacted
+    # `{gate, reason, merged_head}` on the `status` entry of a move to `done` made with
+    # `head_override` (§6.4 "The override"); a redaction removes `reason`.
+    Column("override", JSON_VALUE),
     Index("ix_card_history_card_at", "card_id", "at", "id"),
     Index("ix_card_history_link", "link_id"),
     **MYSQL_TABLE,
@@ -3493,6 +3496,41 @@ forge_credential = Table(
     Column("set_at", UtcDateTime, nullable=False),
     Column("created_at", UtcDateTime, nullable=False),
     Index("ix_forge_credential_human_id", "human_id", "created_at"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an agent profile's forge write credential assignments (docs/api.md §11.8): one
+# of its owner's credentials, for one project by its id (a rename or a transfer keeps it) or
+# for every project (`project_id` null). The whole set is written by `PUT
+# /agents/{id}/forge-credentials`; it goes with the profile's deletion and the credential's.
+forge_assignment = Table(
+    "forge_assignment",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("agent_id", "agent_profile.id", nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    _ref("project_id", "project.id"),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_assignment_agent_id", "agent_id"),
+    Index("ix_forge_assignment_credential_id", "credential_id"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an owner's forge write credential defaults (docs/api.md §11.8): for the owner's
+# own agents holding `role` (a membership role of the project, compared exactly) in the
+# project, one of the owner's credentials. Written whole by `PUT
+# /me/forge/credential-defaults`; it goes with the credential's deletion and the account's.
+forge_default = Table(
+    "forge_default",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("human_id", "human.id", nullable=False),
+    _ref("project_id", "project.id", nullable=False),
+    Column("role", String(24), nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_default_human_id", "human_id"),
+    Index("ix_forge_default_credential_id", "credential_id"),
     **MYSQL_TABLE,
 )
 

@@ -966,9 +966,10 @@ a.icon-button:hover { border-color: var(--accent); }
 .pair-projects .check { display: flex; align-items: center; gap: 8px; min-height: 28px; color: var(--text); }
 .pair-projects input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
 .project-private { display: grid; gap: 4px; }
-.outside-roles { border: 0; margin: 0; padding: 0; }
-.outside-roles .check, .restricted-members .check { min-height: 28px; }
-.outside-roles input[type=checkbox], .restricted-members input[type=checkbox] { width: 18px; height: 18px; margin: 0; }
+.outside-roles, .role-rules-role { border: 0; margin: 0; padding: 0; }
+.role-rules-role legend { padding: 0; font-weight: 600; }
+.outside-roles .check, .restricted-members .check, .role-rules-role .check { min-height: 28px; }
+.outside-roles input[type=checkbox], .restricted-members input[type=checkbox], .role-rules-role input[type=checkbox] { width: 18px; height: 18px; margin: 0; flex: none; }
 .pair-steps { margin: 12px 0; }
 .pair-steps ol { padding-left: 20px; display: grid; gap: 8px; }
 .pair-steps ol[hidden] { display: none; }

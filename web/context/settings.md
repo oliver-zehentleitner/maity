@@ -551,3 +551,59 @@ of that address.
 - Falling back to `ctx.project.policy.max_placements` or a literal `8` on `placement_quota`: rejected because the refusal's own details carry the active limit (which may be a ceiling), whereas policy or a hardcoded default can be stale or wrong.
 - Cleaning up the fake hub's default `8` in `web/js/api.js` in the same change: left out on purpose because the fake hub mirrors the hub's own default and fixture clean-up would widen scope (left to tsk-808exssdj9wt). Narrowed on review of #2784: without the dashboard default the sample shop and fixture-made projects showed an empty field and "0 of undefined", so `web/fixtures/sample/project.json` and the fake hub's `PRESETS` now carry `max_placements: 8`, as the real hub's project view always does; a default back in `project-settings.js` was rejected for the reasons above.
 - Trusting any integer `details.ceiling` on `above_ceiling`: a negative one falls back to the status line, as `validLimit` in `placements.js` does.
+
+## The built-in quality items are switched in Way of working from a catalog copy the check holds to the hub's; role_rules goes whole, unknown keys kept
+
+**Id:** 54d757d3-7293-4538-aba6-6612047db28a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's answers on the card tsk-ptc3pbmc110w, 2026-12-26 (where the section stands, one save, translated texts); the lead's decision on the same card (unknown keys kept); docs/api.md §6.1 "Role rules", §6.9 "The built-in quality items"
+**Revisit when:** the hub gets an endpoint that lists the built-in items with their texts, or `role_rules` becomes mergeable by role, or the project `PATCH` takes a precondition
+
+Settings → Way of working has a section "Rules for each role" for a human with
+`project:admin` (an agent, an admin one included, and a member without the
+right see none, as the hub answers an agent `humans_only`). Per role (coder,
+reviewer, tester; a security team or a project role follows its base) it shows
+the hub's built-in items as checkboxes, ticked when on, and one Save for the
+whole section; the opening the role reads and each item come from the
+dashboard's catalog in the dashboard's language; no hub key is shown (as a
+tooltip it is a text outside the catalog, which `tools/pseudo_run.py --strict` refuses).
+The keys and their roles are a copy in `js/project-settings.js`
+(`BUILTIN_ITEMS`), which `tools/check.py` `check_hub_lists` holds to
+`hub/src/maity_hub/rules.py` `BUILTIN_ITEMS` (keys, order and roles) and which
+the fixture hub checks `builtin_off` by. A save sends `role_rules` whole, since
+the hub replaces it: each role's other stored fields (`subagent_per_card`,
+`checklist`) copied unchanged, the switched-off known keys in the hub's order,
+then any stored key this page does not know, not shown and sent back as stored.
+Nothing is sent while no switch changed. Right before the `PATCH` the save reads
+the project again and builds `role_rules` from that value, moving only the
+switches flipped in this form (off adds the key, on removes it): what another
+admin stored since the form opened, a checklist or a switch, stays.
+
+**Reason:** no endpoint lists the items, so the dashboard needs its own list of
+keys and texts; the parity check turns a hub item added, removed or moved to
+other roles into a finding before the page shows a stale list. Sending the
+other fields as stored is the only way not to drop them, as `role_rules` is
+replaced whole. A key the page does not know is an item the hub added after
+this page: dropping it would switch it on again by a save that never showed it.
+The fresh read, because the project `PATCH` takes no precondition (no
+`If-Match`, no version to compare) and replaces `role_rules` whole: built from
+the value the form opened with, a save deleted another admin's later checklist
+(the review of PR 2881).
+
+**Rejected alternatives:**
+- Refusing a stale save with a "reload" message: the hub gives nothing to tell
+  stale from current but a second read, and with that read the save can merge
+  the switches instead of making the admin redo them.
+- Sending `rules_version` as a precondition: the hub does not check it, and it
+  does not move on a no-op change of `role_rules`, so it would not see one.
+- A hub endpoint that serves the catalog of items: a contract change for a list
+  that changes with a hub release; the catalog copy with its parity test serves
+  the same, translated.
+- The hub's English texts shown as they are: the owner chose texts in the
+  dashboard's language.
+- A save per switch: one PATCH per click, each bumping `rules_version` and
+  writing `rules_changed`; the owner chose one Save for the section.
+- Dropping or showing a stored key the page does not know: dropping switches
+  the item on unseen; showing it needs words the catalog does not have.

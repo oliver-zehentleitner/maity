@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import (
     access,
+    approved_head,
     availability,
     card_events,
     card_search,
@@ -149,6 +150,9 @@ class TaskPatch(Written):
     status: str | None = None
     approve: Literal["review", "test"] | None = None  # §6.4, under `reviewer_and_tester`
     approvals: Any = None  # the hub's alone
+    # §6.4 "The override": the reason, checked by hand after the caller, so that an agent
+    # and a human without `project:admin` are refused whatever the value.
+    head_override: Any = None
     depends_on: list[str] | None = Field(default=None, max_length=100)
     ships_with: list[str] | None = Field(default=None, max_length=100)
     parent: str | None = Field(default=None, max_length=40)
@@ -1384,6 +1388,17 @@ def patch_task(
         # schema-valid body: never a trust-`outside` caller's (§6.4).
         open_to_outsiders = _open_to_outsiders(mine, given, body.open_to_outsiders)
         _refuse_outside_assignment(mine, given)  # as `open_to_outsiders`, before the card
+        # §6.4 "The override": who sends it before what it holds, and both before the card,
+        # so neither an agent nor a human without the scope learns whether its text, or its
+        # move, would have passed. Whether the move needs it is decided last, at the gate.
+        override_reason: str | None = None
+        if "head_override" in given:
+            if mine.kind != "human":
+                raise humans_only("only a human overrides the approved head")
+            if not mine.may("project:admin"):
+                raise forbidden("project:admin", "an override of the approved head needs it")
+            override_reason = approved_head.override_reason(body.head_override)
+        override: dict[str, Any] | None = None
         card = project_card(conn, mine, card_id)
         new_assignee: int | None = None
         if "assigned_to" in given and body.assigned_to:
@@ -1399,7 +1414,8 @@ def patch_task(
             _refuse_against_a_human(conn, mine, card)
         # A status-only move out of review is done authority's, whoever holds it (§6.4),
         # and so is closing a merged report that waits behind a request (§6.6).
-        review_move = given - {"approve"} == {"status"} and (
+        # An override rides on the move and gives no power of its own (§6.4 "The override").
+        review_move = given - {"approve", "head_override"} == {"status"} and (
             (card.status == "review" and body.status in ("done", "in_progress"))
             or (
                 card.status == "blocked"
@@ -1561,20 +1577,33 @@ def patch_task(
                     # §2.3 "Own approvals": every move of outsiders' work to done, the
                     # signature that completes `approvals` included, after the done
                     # authority's check; a human's own move counts as one approval first.
-                    own_approvals.gate(
-                        conn,
-                        SimpleNamespace(
-                            **{
-                                **card._mapping,
-                                **({"approvals": signed} if signed is not None else {}),
-                            }
-                        ),
-                        mine.project,
-                        mine.principal_id if mine.kind == "human" else None,
+                    gated = SimpleNamespace(
+                        **{
+                            **card._mapping,
+                            **({"approvals": signed} if signed is not None else {}),
+                        }
                     )
+                    mover = mine.principal_id if mine.kind == "human" else None
+                    own_approvals.gate(conn, gated, mine.project, mover)
+                    # §6.4, `policy.head_approvals`: the same moves, after own approvals: a
+                    # pull request the hub has observed merged was merged on an approved
+                    # head, or a human with `project:admin` says why it was not.
+                    unapproved = approved_head.unapproved(conn, gated, mine.project, mover)
+                    if unapproved is not None:
+                        if override_reason is None:
+                            raise unapproved.refused(access.observation_hidden(mine))
+                        override = {
+                            "gate": approved_head.REASON,
+                            "reason": override_reason,
+                            "merged_head": unapproved.merged_head,
+                        }
                 values["status"] = body.status
                 if body.status in cards.CLOSED:
                     values.update(card_events.closing(card))
+        if override_reason is not None and override is None:
+            # No move to `done` here that `head_approvals` refuses: no override is recorded
+            # where none took place, and nothing of the call takes effect (§6.4).
+            raise invalid({"head_override": "not_needed"})
         previous_mentions = card.mentions or []
         changed = {k: v for k, v in values.items() if getattr(card, k) != v}
         signature = (
@@ -1632,6 +1661,7 @@ def patch_task(
                 )
             },
             extra=extra,
+            override=override,
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
@@ -2891,7 +2921,11 @@ def report(
             )
             reported = _card(conn, card.id)
             mover = mine.principal_id if mine.kind == "human" else None
-            if own_approvals.missing(conn, reported, mine.project, mover)[0]:
+            # §6.6, `policy.head_approvals`: likewise a `done` whose `PATCH` by the same
+            # caller would be refused, the pull request already observed merged on a head
+            # that is not approved. The answer carries no reason and no head.
+            short = own_approvals.missing(conn, reported, mine.project, mover)[0]
+            if short or approved_head.unapproved(conn, reported, mine.project, mover) is not None:
                 closing = False
         values: dict[str, Any] = {
             "report": stored,

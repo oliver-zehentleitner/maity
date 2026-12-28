@@ -10426,6 +10426,46 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "placements: a Stop on /agents/placements draws the stopped row without reading the runners again; the tab drawn again reads them "
         + JSON.stringify({ id: rnId, afterStop: rnAfterStop, reads: rnReads }));
   }
+  // A placement that creates its agent profile (`agent.id` null, tsk-t31j72f4bwzm) has its creator
+  // for the profile's owner, as the hub's profile_owner counts it (§15.5, §15.6): on a runner of
+  // someone else, the creator gets Stop and Remove (no Start: that is the runner's side) and the row
+  // in the global list; someone else, neither the creator nor the runner's owner, gets no action and
+  // no row there; the creator's row waiting for consent is listed but offers no action.
+  {
+    const crAll = win.Maity.api.getAll;
+    const me = (await plGet("/me")).member.id;
+    // Built on a fixture row, without the runner owner's fields (`logs_hint`, `session_hint`, §15.5).
+    const crRow = (base, id, creator, extra) => {
+      const row = Object.assign(JSON.parse(JSON.stringify(base)), {
+        id, agent: { id: null, handle: "fresh-" + id.slice(-1), display_name: "Fresh " + id.slice(-1), avatar_url: null },
+        runner: { id: "rnr-cr-theirs", name: "their-box" }, desired: "running", credential_id: null, instance: null,
+        reported_current: false, reported: null, created_by: creator, proposed_by: null, foreign: true }, extra);
+      delete row.logs_hint; delete row.session_hint;
+      return row;
+    };
+    win.Maity.api.getAll = (p, ...rest) => (p === "/projects/maintainer/maity/placements"
+      ? crAll(p, ...rest).then((r) => Object.assign({}, r, { items: r.items.concat([
+        crRow(r.items[0], "plc-cr1", me),
+        crRow(r.items[0], "plc-cr2", "hum-someone-else"),
+        crRow(r.items[0], "plc-cr3", me, { approval: { status: "pending", request_id: "req-cr3", pending_change: null } })]) }))
+      : crAll(p, ...rest));
+    const crButtons = (id) => {
+      const li = main.querySelector('li.placement[data-placement="' + id + '"]');
+      return li ? li.querySelectorAll(".placement-actions button").map((b) => text(b)) : null;
+    };
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 12; k++) await tick();
+      const inProject = { cr1: crButtons("plc-cr1"), cr2: crButtons("plc-cr2"), cr3: crButtons("plc-cr3") };
+      await go("#/maintainer/maity/inbox"); await go("#/agents/placements"); for (let k = 0; k < 12; k++) await tick();
+      const inGlobal = { cr1: crButtons("plc-cr1"), cr2: crButtons("plc-cr2"), cr3: crButtons("plc-cr3") };
+      expect(JSON.stringify(inProject) === JSON.stringify({ cr1: ["Stop", "Remove"], cr2: [], cr3: [] })
+        && JSON.stringify(inGlobal) === JSON.stringify({ cr1: ["Stop", "Remove"], cr2: null, cr3: [] }),
+      "placements: a placement that creates its profile is its creator's: Stop and Remove on another's runner, listed in /agents/placements; "
+        + "someone else gets no action and no row there; the creator's row waiting for consent no action " + JSON.stringify({ inProject, inGlobal }));
+    } finally {
+      win.Maity.api.getAll = crAll;
+    }
+  }
   // Only the projects where an agent of one's own is a member, or an agent on one's own runner runs, get a
   // section (spq4's gap at #1667): with the profiles' memberships of maintainer/sample taken away, one section.
   // With none left, the agents on one's own runners stay, as the runner's short rows (no project is read);
@@ -10831,8 +10871,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const plRunner = (owner) => Promise.resolve({ items: [{ id: "rnr-0002", name: "home-laptop", owner_id: owner }], next_cursor: null });
   // The hub sends a placement's session and logs commands to the runner's owner only (§15.5).
   const plNoHints = (r) => ({ ...r, items: r.items.map(({ session_hint, logs_hint, ...rest }) => rest) });
+  // The placements the start cases above made create their profiles (`agent.id` null), and their
+  // creator is the profile's owner (§15.5, tsk-t31j72f4bwzm): for the cases of another owner, someone
+  // else created them.
+  const plOthersCreate = (r) => ({ ...r, items: r.items.map((x) => (x.agent && !x.agent.id ? { ...x, created_by: "hum-other" } : x)) });
   win.Maity.api.getAll = (p) => (p === "/runners" ? plRunner("hum-other")
-    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints)
+    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints).then(plOthersCreate)
     : p === "/projects/maintainer/maity/members" ? plGetAll(p).then((r) => ({ items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})), next_cursor: null })) : plGetAll(p));
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? plGet(p).then((r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})) })) : plGet(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); await openAgentCards();
@@ -10918,7 +10962,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const othersOwn = (r) => Object.assign({}, r, { items: r.items.map((x) => Object.assign({}, x, x.kind === "agent" ? { owner_id: "hum-other" } : {})) });
   win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/members" ? plGet(p).then(othersOwn) : plGet(p));
   win.Maity.api.getAll = (p) => (p === "/runners" ? Promise.resolve({ items: [], next_cursor: null })
-    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints)
+    : p === "/projects/maintainer/maity/placements" ? plGetAll(p).then(plNoHints).then(plOthersCreate)
     : p === "/projects/maintainer/maity/members" ? plGetAll(p).then(othersOwn) : plGetAll(p));
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); await openAgentCards();
   expect(plBox() && plBox().querySelectorAll("li.placement").length === 6 && !plActs().length,
@@ -20357,10 +20401,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && main.querySelector(".entries-box").childNodes[0] === caPointer(),
       "chat request: not in a project's inbox, whose list starts with how many personal requests wait on All projects, linked");
     const caAll = win.Maity.api.getAll;
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
+    // The project's inbox asks for its personal requests with a query (§7, `personal=true`).
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project) })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerNone = !caPointer() && !!main.querySelector(".entries-box");
-    win.Maity.api.getAll = (p) => (p === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
+    win.Maity.api.getAll = (p) => (p.split("?")[0] === "/requests" ? caAll(p).then((r) => Object.assign({}, r, { items: r.items.filter((x) => !x.personal || x.project || x.id === "req-ch01") })) : caAll(p));
     await go("#/all"); await go("#/maintainer/maity/inbox"); await hgSettle();
     const caPointerOne = caPointer() && text(caPointer()) === "1 personal request waits on All projects.";
     win.Maity.api.getAll = caAll;
@@ -21907,6 +21952,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(humansOnly(aForge) && humansOnly(aForgeNull) && aForgeBad && aForgeBad.code === "invalid"
     && aForgeBad.details.fields["settings.repository_forge.host"] === "github_not_remapped",
     "mock as an admin agent: the forge kind is a human's (humans_only), after the value's own check");
+  // §6.1 settings.role_rules, the built-in items' switches included: a human's, refused humans_only before any value check.
+  const aRules = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { role_rules: { coder: { builtin_off: ["card_scope"] } } } }));
+  const aRulesBad = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity", { settings: { role_rules: { tester: { builtin_off: ["card_scope"] } } } }));
+  expect(humansOnly(aRules) && humansOnly(aRulesBad), "mock as an admin agent: the role rules are a human's (humans_only), before the items are checked");
   // An expert's fields from an admin agent (§6.2, §2.3 ᵃ, admin_agents.check_target): another expert with trust
   // member or guest, never its own membership, an admin's or a human's; the role expert is one it may give.
   const exAgFixtures = win.MAITY_FIXTURES;
@@ -22171,7 +22220,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(JSON.stringify(fvUsage) === JSON.stringify({
       mine: { used: 49807360, quota: 52428800, source: "default", pending: { count: 1, used: 2097152, max_count: 20, max_used: 104857600 } },
       project: { used: 104337408, quota: 209715200 },
-      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }] }),
+      by_human: [{ human: "hum-anna", used: 54530048, count: 7 }, { human: "hum-maintainer", used: 49807360, count: 8 }],
+      names: { "hum-anna": { handle: "anna", deleted: false }, "hum-maintainer": { handle: "maintainer", deleted: false } } }),
       "files fixture: the usage of the owner, near their share, the project's under the 200 MiB default, and anna's over hers " + JSON.stringify(fvUsage));
     const fvProject = await win.Maity.api.get("/projects/maintainer/sample");
     const fvLimits = await win.Maity.api.get("/admin/settings/limits");
@@ -22218,7 +22268,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvAnnaMine = await win.Maity.api.get(FV + "?status=all&who=mine");
     const fvAnnaAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     expect(fvAnna.mine.used === 54530048 && fvAnna.mine.quota === 52428800 && fvAnna.mine.source === "default" && fvAnna.mine.pending.count === 0
-      && fvAnna.project === null && fvAnna.by_human === null
+      && fvAnna.project === null && fvAnna.by_human === null && fvAnna.names === null
       && JSON.stringify(fvIds(fvAnnaMine)) === JSON.stringify(["att-s206", "att-s205", "att-s207", "att-s204", "att-s203", "att-s202", "att-s201"])
       && fvAnnaMine.items.filter((x) => !x.readable).map((x) => x.id).join() === "att-s206,att-s205"
       && fvAnnaAll.status === 403 && fvAnnaAll.details.scope === "members:admin",
@@ -22230,7 +22280,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvAgentAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     const fvAgentProject = await win.Maity.api.get("/projects/maintainer/sample");
     // project:admin and members:admin are a human's (scopes.HUMAN_ONLY): an admin agent gets no project numbers and no totals.
-    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null
+    expect(fvAgent.mine.used === 49807360 && fvAgent.mine.pending.count === 1 && fvAgent.mine.pending.used === MIB && fvAgent.by_human === null && fvAgent.names === null
       && fvAgent.project === null && fvAgentProject.attachments === null
       && fvAgentAll.status === 403 && fvAgentAll.details.reason === "humans_only",
       "files fixture: an admin agent reads its owner's share and its own pending cap, no project numbers or totals; who=all is refused as humans_only "
@@ -22241,7 +22291,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fvProxy = await win.Maity.api.get(FV + "/usage");
     const fvProxyAll = await fvTry(() => win.Maity.api.get(FV + "?status=all&who=all"));
     const fvProxyProject = await win.Maity.api.get("/projects/maintainer/sample");
-    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxyProject.attachments === null
+    expect(fvProxy.mine.used === 49807360 && fvProxy.project === null && fvProxy.by_human === null && fvProxy.names === null && fvProxyProject.attachments === null
       && fvProxyAll.status === 403 && fvProxyAll.code === "forbidden" && fvProxyAll.details.scope === "members:admin" && fvProxyAll.details.reason === undefined,
       "files fixture: a proxy with trust admin gets no project numbers or totals; who=all is refused for members:admin "
       + JSON.stringify([fvProxy, fvProxyProject.attachments, fvProxyAll.details]));
@@ -22393,6 +22443,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && byId("files-who").parentNode.className === "field-stack"
       && fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").includes(".field-stack[hidden] { display: none; }"),
       "files view: a member sees their own share, full and set for their account, and no who=all, project or totals; [hidden] wins over the field's grid");
+    // names (§8.7.1, req-bycbmc2adczf): a human who is no member and owns no agent here by the handle the hub
+    // gave, never the id; names before an agent's name; a deleted account said so, without a handle.
+    flUsage = async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } }, project: null,
+      by_human: [{ human: "hum-zoe", used: 3072, count: 1 }, { human: "hum-gone", used: 2048, count: 2 }, { human: "hum-anna", used: 1024, count: 1 }],
+      names: { "hum-zoe": { handle: "zoe", deleted: false }, "hum-gone": { handle: null, deleted: true }, "hum-anna": { handle: "anna-renamed", deleted: false } } });
+    await flOpen();
+    expect(flHuman("hum-zoe") && text(flHuman("hum-zoe").querySelector("th")) === "@zoe" && !text(flHuman("hum-zoe")).includes("hum-zoe")
+      && text(flHuman("hum-gone").querySelector("th")) === "Deleted account" && !text(flHuman("hum-gone")).includes("hum-gone")
+      && text(flHuman("hum-anna").querySelector("th")) === "@anna-renamed",
+      "files view: names give a non-member owner's handle, not the id, before an agent's name; a deleted account is said so "
+      + JSON.stringify(["hum-zoe", "hum-gone", "hum-anna"].map((id) => flHuman(id) && text(flHuman(id).querySelector("th")))));
+    // Review of PR 2875: the member list is read apart from the usage, so it may still hold an account the usage
+    // already marks deleted; the current marker wins over the cached member, whose name is never shown then.
+    const flStaleUsage = (names) => async () => ({ mine: { used: 0, quota: 52428800, source: "default", pending: { count: 0, used: 0, max_count: 20, max_used: 104857600 } },
+      project: null, by_human: [{ human: "hum-maintainer", used: 1024, count: 1 }], names });
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: "maintainer", deleted: false } });
+    await flOpen();
+    const flLive = flHuman("hum-maintainer");
+    const flLiveRef = flLive && flLive.querySelector("th").querySelector(".member-ref");
+    const flLiveText = flLive && text(flLive.querySelector("th"));
+    flUsage = flStaleUsage({ "hum-maintainer": { handle: null, deleted: true } });
+    await flOpen();
+    const flStale = flHuman("hum-maintainer");
+    const flStaleText = flStale && text(flStale.querySelector("th"));
+    // The same id while live is drawn from the member list (its member ref, not the bare @handle): the cache holds it.
+    expect(flLive && !!flLiveRef && flLiveRef.getAttribute("data-member") === "hum-maintainer" && flLiveText !== "Deleted account" && flLiveText !== "hum-maintainer" && flLiveText !== "@maintainer"
+      && flStaleText === "Deleted account" && flStaleText !== flLiveText,
+      "files view: a member still in the cached member list whom the usage marks deleted shows as deleted, not by the cached name "
+      + JSON.stringify([flLiveText, !!flLiveRef, flStaleText]));
     // Attachments not set up: said, no filters.
     flUsage = async () => { throw new win.Maity.api.ApiError("off", 409, FL + "/usage", "attachments_not_configured"); };
     await flOpen();
@@ -22635,6 +22714,126 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(!main.querySelector("form.steward-writes-form") && !byId("steward-writes-select") && !byId("steward-writes-reason"),
     "keep the why: under no memory provider the steward setting is not offered");
   win.Maity.api.get = ktGet; win.Maity.api.patch = ktPatch;
+  // The built-in quality items per role (§6.1 settings.role_rules.<role>.builtin_off, §6.9; tsk-ptc3pbmc110w): a section of
+  // Way of working, every item on while nothing is stored, each of the hub's three roles with its own items, one save that
+  // sends role_rules whole with the other stored fields and a key this page does not know kept; the hub's refusal said at
+  // the role's fieldset; a human admin's alone.
+  {
+    const RR_BASE = "/projects/maintainer/maity";
+    const rrPatch = win.Maity.api.patch, rrGet = win.Maity.api.get;
+    const rrSent = [];
+    const rrForm = () => main.querySelector("form.role-rules-form");
+    const rrBoxes = (role) => main.querySelectorAll("input").filter((i) => i.getAttribute("type") === "checkbox" && i.id.startsWith("role-rules-" + role + "-"));
+    const rrKeys = (role) => rrBoxes(role).map((b) => b.id.slice(("role-rules-" + role + "-").length));
+    const rrOn = (role) => rrBoxes(role).filter((b) => b.checked).length;
+    const rrBox = (role, key) => byId("role-rules-" + role + "-" + key);
+    const rrOpen = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/settings/work"); for (let k = 0; k < 6; k++) await tick(); };
+    const rrSave = async () => { rrForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick(); };
+    const ALL = "no_duplication,card_scope,fix_has_test,module_style,bounded_load,decision_context,catalog_texts";
+    win.Maity.api.patch = (p, b) => { if (p === RR_BASE && b && b.settings && "role_rules" in b.settings) rrSent.push(JSON.parse(JSON.stringify(b))); return rrPatch(p, b); };
+    await rrOpen();
+    const rrLabel = main.querySelectorAll("label").find((l) => l.getAttribute("for") === "role-rules-coder-card_scope");
+    expect(rrForm() && text(rrForm().querySelector("h2.panel-title")) === "Rules for each role"
+      && rrKeys("coder").join() === ALL && rrKeys("reviewer").join() === ALL && rrKeys("tester").join() === "fix_has_test,bounded_load,catalog_texts"
+      && rrOn("coder") === 7 && rrOn("reviewer") === 7 && rrOn("tester") === 3
+      && rrLabel && rrLabel.getAttribute("title") == null
+      && text(rrLabel).includes("the change does only what the card asks: no speculative extension, no dead leftovers")
+      && text(rrForm()).includes("In every change, make sure:") && text(rrForm()).includes("In every test, check:")
+      && text(rrForm()).includes("An item the hub adds later is on until you switch it off.") && btn(rrForm(), "Save rules"),
+      "role rules: Way of working shows each role's items in the hub's order, all on while nothing is stored, the tester's three, no raw key as a tooltip "
+        + JSON.stringify([rrKeys("coder"), rrKeys("tester"), rrOn("coder")]));
+    // Unchanged: nothing is sent.
+    await rrSave();
+    expect(rrSent.length === 0, "role rules: a save with no switch changed sends nothing " + JSON.stringify(rrSent));
+    // Switched off and saved through the fixture hub: stored, said, drawn again off.
+    rrBox("reviewer", "module_style").checked = false;
+    await rrSave();
+    const rrNow = await rrGet(RR_BASE);
+    expect(JSON.stringify(rrSent[0]) === JSON.stringify({ settings: { role_rules: { coder: { builtin_off: [] }, reviewer: { builtin_off: ["module_style"] }, tester: { builtin_off: [] } } } })
+      && JSON.stringify(rrNow.settings.role_rules.reviewer) === JSON.stringify({ builtin_off: ["module_style"] })
+      && text(main).includes("Rules saved.") && rrBox("reviewer", "module_style") && !rrBox("reviewer", "module_style").checked && rrOn("reviewer") === 6,
+      "role rules: one switch off sends the three roles whole, the hub stores it and the form reads it back off " + JSON.stringify(rrSent));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // What is stored besides the switches stays as it was, and a key this page does not know is sent back after the known ones.
+    const STORED = { coder: { subagent_per_card: true, builtin_off: ["decision_context", "future_item"], checklist: ["run the linter"] }, tester: { checklist: ["run the e2e suite"] } };
+    win.Maity.api.get = (p, o) => (p === RR_BASE ? rrGet(p, o).then((x) => ({ ...x, settings: { ...x.settings, role_rules: JSON.parse(JSON.stringify(STORED)) } })) : rrGet(p, o));
+    win.Maity.api.patch = (p, b) => {
+      if (p === RR_BASE && b && b.settings && "role_rules" in b.settings) { rrSent.push(JSON.parse(JSON.stringify(b))); return rrGet(p); }
+      return rrPatch(p, b);
+    };
+    await rrOpen();
+    expect(rrOn("coder") === 6 && !rrBox("coder", "decision_context").checked && !rrBox("coder", "future_item") && rrOn("tester") === 3,
+      "role rules: a stored key reads off, a key this page does not know is not shown");
+    rrBox("coder", "card_scope").checked = false;
+    rrBox("tester", "bounded_load").checked = false;
+    const rrBefore = rrSent.length;
+    await rrSave();
+    expect(rrSent.length === rrBefore + 1 && JSON.stringify(rrSent[rrBefore]) === JSON.stringify({ settings: { role_rules: {
+      coder: { subagent_per_card: true, builtin_off: ["card_scope", "decision_context", "future_item"], checklist: ["run the linter"] },
+      reviewer: { builtin_off: [] },
+      tester: { checklist: ["run the e2e suite"], builtin_off: ["bounded_load"] } } } }),
+      "role rules: the save keeps subagent_per_card and checklist, writes the keys in the hub's order and the unknown one after them " + JSON.stringify(rrSent[rrBefore]));
+    // The hub's refusal at the role's fieldset; the status line says nothing was saved.
+    win.Maity.api.patch = (p, b) => (p === RR_BASE && b && b.settings && "role_rules" in b.settings
+      ? Promise.reject(new win.Maity.api.ApiError("the request does not validate", 400, p, "invalid", { fields: { "settings.role_rules.tester.builtin_off": "unknown_item" } }))
+      : rrPatch(p, b));
+    await rrOpen();
+    rrBox("tester", "catalog_texts").checked = false;
+    await rrSave();
+    expect(text(byId("role-rules-tester-error")) === "The hub does not know one of these items for this role. Reload the page and try again."
+      && byId("role-rules-tester").getAttribute("aria-invalid") === "true" && !text(byId("role-rules-coder-error"))
+      && text(main).includes("Rules not saved: see the fields marked below"),
+      "role rules: unknown_item is said at the tester's fieldset, the status line says nothing was saved");
+    win.Maity.api.get = rrGet; win.Maity.api.patch = rrPatch;
+    // The fixture hub refuses as _checked_role_rules does, each role at its key, an unknown key before a repeated one; a
+    // refused PATCH changes nothing.
+    await rrPatch(RR_BASE, { settings: { role_rules: { tester: { builtin_off: ["bounded_load"] } } } });
+    const rrFields = async (v) => { const e = await rrPatch(RR_BASE, { settings: { role_rules: v } }).catch((x) => x); return e && e.details ? JSON.stringify(e.details.fields) : "ok"; };
+    expect(await rrFields({ tester: { builtin_off: ["card_scope"] } }) === JSON.stringify({ "settings.role_rules.tester.builtin_off": "unknown_item" })
+      && await rrFields({ coder: { builtin_off: ["card_scope", "card_scope"] } }) === JSON.stringify({ "settings.role_rules.coder.builtin_off": "duplicate" })
+      && await rrFields({ coder: { builtin_off: ["nope", "nope"] } }) === JSON.stringify({ "settings.role_rules.coder.builtin_off": "unknown_item" })
+      && await rrFields({ designer: { builtin_off: [] } }) === JSON.stringify({ "settings.role_rules.designer": "unknown_role" })
+      && JSON.stringify((await rrGet(RR_BASE)).settings.role_rules) === JSON.stringify({ tester: { builtin_off: ["bounded_load"] } }),
+      "role rules: the fixture hub refuses unknown_item, duplicate and unknown_role as the hub does, and keeps what was stored");
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // rules_version moves on a change of a role's lines alone (§6.1, projects._role_lines): an empty builtin_off where
+    // nothing was set, or the same keys again with subagent_per_card false, store without a bump; emptying one that had
+    // switched items off brings them back and bumps.
+    const rrVersion = async () => (await rrGet(RR_BASE)).rules_version;
+    const rrV = [await rrVersion()];
+    for (const v of [{ coder: { builtin_off: [] } }, { coder: { builtin_off: ["card_scope"] } },
+      { coder: { builtin_off: ["card_scope"], subagent_per_card: false } }, { coder: { builtin_off: [] } }]) {
+      await rrPatch(RR_BASE, { settings: { role_rules: v } });
+      rrV.push(await rrVersion());
+    }
+    expect(rrV[1] === rrV[0] && rrV[2] === rrV[0] + 1 && rrV[3] === rrV[2] && rrV[4] === rrV[2] + 1,
+      "role rules: the fixture hub bumps rules_version on an effective change only " + JSON.stringify(rrV));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // Two admins: a coder checklist stored by another after this form opened survives a reviewer switch, since the save
+    // reads role_rules again and moves only the switch flipped here.
+    await rrOpen();
+    await rrPatch(RR_BASE, { settings: { role_rules: { coder: { checklist: ["run the linter"] } } } });
+    rrBox("reviewer", "module_style").checked = false;
+    await rrSave();
+    const rrBoth = (await rrGet(RR_BASE)).settings.role_rules;
+    expect(JSON.stringify(rrBoth) === JSON.stringify({ coder: { checklist: ["run the linter"], builtin_off: [] }, reviewer: { builtin_off: ["module_style"] }, tester: { builtin_off: [] } })
+      && text(main).includes("Rules saved."),
+      "role rules: another admin's coder checklist added after the form opened survives a reviewer switch " + JSON.stringify(rrBoth));
+    await rrPatch(RR_BASE, { settings: { role_rules: null } });
+    // A human admin's alone (§6.1): an admin agent and a human without project:admin are offered no section.
+    const rrAs = (member, project) => { win.Maity.api.get = (p, o) => (p === "/me" ? rrGet(p, o).then((x) => Object.assign({}, x, { member: Object.assign({}, x.member, member),
+      projects: x.projects.map((y) => (y.slug === "maity" ? Object.assign({}, y, project) : y)) })) : rrGet(p, o)); };
+    rrAs({ kind: "agent" }, { trust: "admin" });
+    await rrOpen();
+    const rrAgent = [win.location.hash, !!rrForm(), !!byId("role-rules-coder")];
+    rrAs({ kind: "human" }, { trust: "member", role: "coder" });
+    await rrOpen();
+    const rrMember = [win.location.hash, !!rrForm(), !!byId("role-rules-coder")];
+    win.Maity.api.get = rrGet;
+    expect(rrAgent[0] === "#/maintainer/maity/settings/work" && !rrAgent[1] && !rrAgent[2] && !rrMember[1] && !rrMember[2],
+      "role rules: an admin agent and a human without project:admin see no section " + JSON.stringify([rrAgent, rrMember]));
+    await go("#/maintainer/maity/inbox");
+  }
   // The Settings forms that are one select, a reason and a save, pinned alike before they become one helper
   // (tsk-k1qt4bt2hpgf): each sends nothing while its select is unchanged; changed, an empty reason takes the focus and
   // nothing is sent; with the reason it sends its one field and the reason (the badge alone without one, §6.20), and the
@@ -24872,7 +25071,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(Object.keys(msWhere).length > 15 && Object.values(msWhere).every((tabs) => tabs.length === 1)
       && ["Project state", "Project language", "Logo and banner", "Links", "README badge", "Repository", "Forge kind"].every((t) => msOn(t, "General"))
       && ["Members' own agents", "Agents of owners who are not members", "Onboarding", "Agent signing", "Restricted access"].every((t) => msOn(t, "Members and agents"))
-      && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
+      && ["Who closes a card", "Keep the Why commitment", "Keep the Why personal settings", "Memory", "Rules for each role", "Jour fixe series"].every((t) => msOn(t, "Way of working"))
       && ["Remove a reported message"].every((t) => msOn(t, "Moderation")) && msOn("Your absence", "Mine"),
       "settings: every section on exactly one tab, where it belongs " + JSON.stringify(msWhere));
     // settings/general is General's longer name, a word that is no tab leads to General; both replace the address.
@@ -30579,7 +30778,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const waitPersonal = { id: "req-pm01", class: "info", title: "agent-b is not listening", summary: "", options: [], replies: [{ id: "seen", label: "Seen" }],
     priority: "normal", to: "human:hum-maintainer", asked_by: { member_id: "hub", display_name: "Maity" }, task_id: null, task: null,
     while_open: "proceed", personal: true, status: "open", answer: null, project: { full_name: "maintainer/maity", name: "Maity" }, created_at: "2026-10-29T10:00:00Z" };
-  win.Maity.api.getAll = (p) => (p === "/requests" ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
+  // The project's inbox reads GET /requests?status=open&personal=true (§7): only the personal requests.
+  const waitPersonalRead = (p) => p.split("?")[0] === "/requests";
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? waitGetAll(p).then((r) => Object.assign({}, r, { items: r.items.concat([waitPersonal]) })) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelector(".waiting-activity") && !text(main).includes("Request updates") && !text(main).includes("Reading what else is new"),
     "inbox: the requests alone, no block of other activity under them");
@@ -30595,7 +30796,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/sample/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(!main.querySelectorAll("li.entry").some((li) => text(li).includes("agent-b is not listening")), "inbox: another project's personal request is not listed there");
   // The personal requests failing to read: the project's own are listed, the failure said, no list quietly short of the tab.
-  win.Maity.api.getAll = (p) => (p === "/requests" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
+  win.Maity.api.getAll = (p) => (waitPersonalRead(p) ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : waitGetAll(p));
   await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelectorAll("li.entry").length > 0 && text(main).includes("Your personal requests about this project could not be read: down"),
     "inbox: a failed read of the personal requests is said, the project's own still listed");
