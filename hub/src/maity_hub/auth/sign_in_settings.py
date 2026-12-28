@@ -11,7 +11,14 @@ from typing import Any
 from sqlalchemy import Connection
 
 from maity_hub import instance_settings as store
-from maity_hub.auth import device_codes, email_links, mail_factor, oauth_flows, password_resets
+from maity_hub.auth import (
+    device_codes,
+    email_links,
+    mail_factor,
+    oauth_flows,
+    oauth_signups,
+    password_resets,
+)
 from maity_hub.config import SECOND_FACTOR_POLICIES, ProviderClient, Settings
 from maity_hub.db import xact_lock
 from maity_hub.errors import invalid
@@ -246,7 +253,9 @@ def _settled(conn: Connection, hub: Settings, by: str) -> None:
         password_resets.void_open(conn)
     for provider, shown in providers(conn, hub).items():
         if not shown["available"]:
-            oauth_flows.void_open(conn, provider)  # a provider turned off voids its flows (§2.11.1)
+            # A provider turned off voids its flows and its sign-up drafts (§2.11.1).
+            oauth_flows.void_open(conn, provider)
+            oauth_signups.void_open(conn, provider)
     note_second_factor(conn, hub, by)
 
 

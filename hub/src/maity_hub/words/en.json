@@ -95,6 +95,7 @@
   "mail_links.verify_done": "The address is confirmed.",
   "mail_links.verify_text": "Confirm that Maity may send mail to {address}.",
   "mail_links.verify_title": "Confirm your address",
+  "oauth.address_has_account": "This address already has an account here. Sign in as usual and link {provider} under Account → Sign-in.",
   "oauth.cancelled": "Sign-in was cancelled.",
   "oauth.dead": "This sign-in can no longer be used. Start again from the login page.",
   "oauth.no_account": "No Maity account uses this {provider} account. Sign in another way and link it under Account → Sign-in.",

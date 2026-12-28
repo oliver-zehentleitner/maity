@@ -763,7 +763,7 @@ since loading the page again is no sign-in attempt.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 4 and 9 of the part 2 proposal, card tsk-wycwxdrk1y0q; point 9 offered as two parts, both taken); contract in `docs/api.md` §2.1, §2.11.1, §2.11.2, §2.11.3 and §2.11.6
+**Source:** owner decision req-rn5403w6k9na, 2026-12-25 (points 4 and 9 of the part 2 proposal, card tsk-wycwxdrk1y0q; point 9 offered as two parts, both taken); for the clause that turning the provider on again restores no link, lead ruling, seq 329079, 2026-12-25; contract in `docs/api.md` §2.1, §2.11.1, §2.11.2, §2.11.3 and §2.11.6
 **Revisit when:** the sign-up page gains steps that need more than 10 minutes; a provider's switch keeps drafts across an off and on
 **See:** sign-in.md#github-and-gitlab-are-a-linked-alternative-to-mail-and-password-a-new-human-may-start-with-a-provider-alone-in-an-account-that-stays-limited-until-the-hubs-mail-is-confirmed — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-25
 
@@ -777,9 +777,9 @@ since loading the page again is no sign-in attempt.
   without the link, and the human links the identity later. Turning the
   provider on again before the completion does not restore the link;
   the completion links only an identity the pending registration still
-  carries. This clarifies the owner's decision (a review of the
-  contract pull request asked how a re-enable applies); it is not a
-  separate ruling.
+  carries. That clause is the lead's ruling (seq 329079, 2026-12-25),
+  given after a review of the contract pull request asked how a
+  re-enable applies; the human links the identity later under §2.11.5.
 
 **Reason:** a draft should not outlive the visit that made it; 10
 minutes leave room to fill in four fields, and a human who runs out
@@ -802,6 +802,61 @@ a way in that the switch-off had removed.
 **Accepted limit:** an unconfirmed account whose provider is turned off
 cannot sign in once its sessions have ended, since its password signs
 in only after the address is verified, and it expires at its deadline.
+
+## What a provider answered acts only while its used flow or draft stands, read under lock where it acts
+
+**Id:** 0863d7b3-f2f8-4221-9df7-504818ad3f22
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** two reviews of pull request #2855 at 89357f60 (Security P1: a switch-off between the draft's use and the background insert left the identity in memory; and a switch-off during the callback's provider exchange left a new draft behind), the lead's fix orders of 2026-12-25 naming the options; contract in `docs/api.md` §2.11.1 and §2.11.3
+**See:** sign-in.md#a-sign-up-draft-lives-10-minutes-and-dies-with-the-visit-a-pending-registration-outlives-its-provider-being-turned-off — 76500e7a-7af3-49e5-a8b2-346bf90159c6 — as of 2026-12-25
+
+The `POST /auth/oauth/signup` of the mail path uses the draft and
+answers `202`; §2.7.1's step 3 inserts the pending registration after
+the answer, with the identity copied at the use. In the insert's
+transaction the hub reads the used draft again, locked
+(`oauth_signups.carried`), and the registration carries the identity
+only when the draft still stands. A provider switch-off deletes its
+drafts, used ones included, in the transaction that strips its pending
+registrations, so the two serialize: the insert commits first and the
+switch-off strips it, or the switch-off commits first and the insert
+finds no draft and goes ahead without the identity. Turning the
+provider on again brings no draft back. A used draft is kept 10 minutes
+past its use, so expiry does not remove it before that read. The
+provider's availability is checked in the same transaction as well, a
+second check that alone would miss an off and on again.
+
+The callback has the same gap one step earlier: it consumes its flow,
+then waits for the provider's answer. The same pattern closes it: a
+switch-off deletes the provider's flows, consumed ones included, and
+the transaction that makes the sign-up draft or a linked identity's
+session reads the consumed flow again, locked (`oauth_flows.standing`),
+and makes nothing when it is gone: the dead flow's page. That read comes
+first, before any answer that depends on the identity (no address at
+the provider, no mail, an address that is an account's) or on the
+provider's outage, and the lock is held until the decision commits, so
+a switch-off during the exchange is never told apart by the page (a
+third review of #2855, at b4bb18fc).
+
+**Reason:** the draft row is already the one thing a switch-off deletes
+and a re-enable never restores, so it answers "was the provider turned
+off after this use" with no new state, and its row lock orders the
+insert against the switch-off on every database. The answer stays the
+uniform `202`; the identity is dropped silently.
+
+**Rejected alternatives:**
+- A per-provider generation counter written by every switch-off and
+  compared at insert: the same guarantee, but new stored state that
+  every path turning a provider off (the admin's `PATCH`, the
+  environment at start) must remember to bump, plus a lock of its own.
+- Inserting the pending registration in the transaction that uses the
+  draft: step 3 runs after the answer so that the allowlist, the
+  existing account and the block do not show in the response time
+  (§2.7.1); moving it before the answer would undo that.
+- Taking a per-provider lock in both places: it serializes the two, but
+  still needs a record that a switch-off happened in between, which is
+  what the draft's absence already is.
 
 ## The handle suggestion looks nothing up; under `allowlist` and `closed` a taken handle is decided at completion
 
@@ -831,6 +886,32 @@ what the human types is never changed.
 
 **Rejected alternative:** a free variant such as `ada-2`: it needs a
 lookup at every page view and offers a name the human did not choose.
+
+## Until part 2b, the sign-up under `open` ends at the callback with step 2's page
+
+**Id:** 4bdf2811-48fa-4952-9850-5619a3f4d057
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's split of card tsk-wycwxdrk1y0q into 2a and 2b ("the `open` path stays unreachable until 2b is in"); `docs/api.md` §2.11; `hub/src/maity_hub/routes/oauth.py` (`_before_the_draft`, `_usable_draft`)
+**Revisit when:** part 2b builds the `open` path; this entry is then superseded
+
+- Under `open` the callback runs steps 1 to 3 as under the other modes,
+  then answers step 2's page (`404`) where step 4 would store a draft,
+  and stores nothing.
+- A draft read when the mode is `open` (it changed after the callback)
+  is `not_found` to `GET` and `POST /auth/oauth/signup` and is not used.
+
+**Reason:** under `open` the contract makes the account at once, before
+the hub's mail proves the address (§2.11.4, part 2b). Ending at the
+callback keeps that path closed without building half of it: no draft
+exists that 2b would have to honour, and steps 1 to 3 already answer as
+the contract says.
+
+**Rejected alternatives:** sending `open` through the `allowlist` mail
+path: it would build an answer the contract does not have, which 2b
+would then change. Storing the draft and refusing only at the `POST`:
+the human fills in a page that cannot succeed.
 
 ## Every write that verifies an address voids another account's unconfirmed copy of it; the hourly count is of accounts made
 
