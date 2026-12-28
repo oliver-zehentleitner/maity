@@ -29,6 +29,7 @@ from maity_hub import (
     start_tabs,
     unconfirmed,
     unconfirmed_purge,
+    write_guard,
 )
 from maity_hub import tables as t
 from maity_hub.admin import is_instance_admin
@@ -215,8 +216,11 @@ def _delete_unconfirmed(
     with events.transaction(engine_of(request)) as conn:
         # The account's lock first (`unconfirmed_purge.end` takes it first too), and under it
         # the account read again: a confirm that committed since the caller chose this path
-        # leaves a confirmed account, whose deletion is §2.9's.
+        # leaves a confirmed account, whose deletion is §2.9's. The exclusive lock is the
+        # transaction's first: no shared take of it before (`write_guard`'s one order).
+        write_guard.own_lock_first(conn)
         account_deletion.lock_account(conn, caller.principal_id)
+        write_guard.refuse_ended(conn, caller.principal_id)
         deleted = unconfirmed.is_unconfirmed(conn, caller.principal_id)
         if deleted:
             if not way_out:

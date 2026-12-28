@@ -23,6 +23,7 @@ from maity_hub import (
     shared_counts,
     unconfirmed,
     unconfirmed_purge,
+    write_guard,
 )
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, password_limits, password_resets, passwords
@@ -619,6 +620,92 @@ def test_a_confirm_before_its_own_deletion_takes_the_lock_leaves_the_account(
     with migrated.begin() as conn:
         human = conn.execute(select(t.human).where(t.human.c.id == ada.id)).one()
     assert (human.handle, human.deleted_at) == ("adalove", None)
+
+
+def reauthenticated(make_client: ClientFactory, migrated: Engine, github: GitHub) -> flow.Human:
+    """An unconfirmed account with a password, re-authenticated: ready for its own deletion."""
+    ada = signed_up(make_client, github)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.human)
+            .where(t.human.c.id == ada.id)
+            .values(password_hash=passwords.hash_password(PASSWORD))
+        )
+    assert ada.post("/auth/reauthenticate", {"password": PASSWORD}).status_code == 200
+    return ada
+
+
+def test_its_own_deletion_takes_the_account_lock_exclusively_first(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deleting transaction's first take of the account's `account_lock` is exclusive, with
+    no shared take before it (`write_guard`'s one order: a deletion takes the row exclusively
+    before anything else). SQLite drops the lock clause, so the order is observed: the guard is
+    told that `lock_row`'s read of `account_lock` locks, as it does with its `FOR UPDATE`/`FOR
+    SHARE` on PostgreSQL and MariaDB, and every take through `write_guard.lock_row` is recorded
+    once its statement has run, with its transaction, so a shared take the guard makes before
+    the exclusive one's statement comes first. Guard: `write_guard.own_lock_first` in
+    `routes.me._delete_unconfirmed`."""
+    ada = reauthenticated(make_client, migrated, github)
+    # The transaction object itself, kept alive, so that no later one can reuse its id.
+    taken: list[tuple[Any, str, bool]] = []
+    real, really_locking = write_guard.lock_row, write_guard.locking
+
+    def recorded(conn: Any, human_id: str, *, shared: bool) -> None:
+        real(conn, human_id, shared=shared)
+        taken.append((conn.get_transaction(), human_id, shared))
+
+    def locking(statement: str) -> bool:
+        return (
+            really_locking(statement) or re.search(r"\bFROM account_lock\b", statement) is not None
+        )
+
+    monkeypatch.setattr(write_guard, "lock_row", recorded)
+    monkeypatch.setattr(write_guard, "locking", locking)
+    answer = ada.post("/me/deletion", {"confirm": "adalove"})
+    assert (answer.status_code, answer.json()) == (200, {"deleted": True}), answer.text
+    exclusive = [txn for txn, human_id, shared in taken if human_id == ada.id and not shared]
+    assert exclusive and all(txn is exclusive[0] for txn in exclusive), taken
+    own = [shared for txn, human_id, shared in taken if txn is exclusive[0] and human_id == ada.id]
+    assert own[0] is False and True not in own, own
+
+
+@pytest.mark.parametrize("column", ["deleted_at", "suspended_at"])
+def test_its_own_deletion_refuses_an_account_ended_under_the_lock(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    monkeypatch: pytest.MonkeyPatch,
+    column: str,
+) -> None:
+    """An account deleted or suspended after the call was authenticated and before it holds the
+    account's lock answers as an ended session, and nothing of the deletion is done. Guard:
+    `write_guard.refuse_ended` after the lock in `routes.me._delete_unconfirmed`."""
+    ada = reauthenticated(make_client, migrated, github)
+    real = account_deletion.lock_account
+
+    def ended_meanwhile(conn: Any, human_id: str) -> None:
+        real(conn, human_id)
+        # The ending that held the lock committed first (SQLite has one writer, so its write
+        # is made here, as it stands once the lock is granted).
+        conn.execute(update(t.human).where(t.human.c.id == human_id).values({column: clock.now()}))
+
+    monkeypatch.setattr(account_deletion, "lock_account", ended_meanwhile)
+    answer = ada.post("/me/deletion", {"confirm": "adalove"})
+    assert answer.status_code == 401, answer.text
+    assert answer.json()["error"]["code"] == "unauthenticated"
+    with migrated.begin() as conn:
+        human = conn.execute(select(t.human).where(t.human.c.id == ada.id)).one()
+        still = conn.execute(
+            select(t.unconfirmed_account).where(t.unconfirmed_account.c.human_id == ada.id)
+        ).first()
+    assert human.handle == "adalove" and still is not None
+    assert (human.deleted_at, human.suspended_at) == (None, None)  # rolled back with the call
 
 
 def signed_up_again(make_client: ClientFactory, github: GitHub) -> Any:
