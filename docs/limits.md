@@ -219,6 +219,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/unconfirmed_purge.py`, `REMIND_BEFORE`, `sweep`; `hub/src/maity_hub/registration_accounts.py`, `INTERVAL`.
 - **Contract:** §2.11.4.
 
+### Linking a sign-in provider
+
+- **Rule:** a person starts the linking of a sign-in provider to their account at most the first number of times in the window. The flow that a start opens must come back from the provider within the second value and is used once; a sign-in through a provider has a flow of the same life. An account holds at most the third number of identities of each provider, and one account at a provider is linked to at most one account here. The return from the provider counts among [the attempts from one source address](#attempts-from-one-source-address). A link can be started only where the operator has switched a provider on; a new instance has every provider off.
+- **Value:** 5 an hour; 10 minutes; 1.
+- **Change:** fixed.
+- **Why:** reason not recorded.
+- **Code:** `hub/src/maity_hub/routes/identities.py`, `LINK_START_BY_HUMAN`; `hub/src/maity_hub/auth/oauth_flows.py`, `LIFETIME`; `hub/src/maity_hub/tables.py`, `uq_sign_in_identity_human_provider`, `uq_sign_in_identity_user`.
+- **Contract:** §2.11.2, §2.11.5, §2.11.6, §2.11.7.
+
 ### Setting up a second factor
 
 - **Rule:** an enrolment that is not confirmed lapses after the first value; one person starts at most the second number of enrolments in the window; a person gets the third number of recovery codes.

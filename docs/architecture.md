@@ -422,11 +422,12 @@ the same session (§2.1, §2.6):
   when mail is configured and the human has not switched it off.
 
 Sign-in with a github.com or gitlab.com account (§2.11) is off by
-default, and nobody can sign up with it through the dashboard yet. The
-hub signs in an identity that is linked to an account, and the login
-page offers a provider the operator switched on. An identity is linked
-only by signing up with it. The hub's side of that sign-up is built for
-every registration mode:
+default, and nobody can sign up with it or link it to an account
+through the dashboard yet. The hub signs in an identity that is linked
+to an account, and the login page offers a provider the operator
+switched on. An identity is linked by signing up with it, or by linking
+it to an existing account through the API (below). The hub's side of the
+sign-up is built for every registration mode:
 
 - under `allowlist`, and under `closed` for an invited address, it ends
   in a registration by mail that links the identity;
@@ -438,12 +439,38 @@ every registration mode:
   the mailed code of the sign-up's second step also confirms the
   address.
 
-The dashboard has no page for any of it. The return from the provider
+The dashboard has no page for the sign-up. The return from the provider
 sends a new person to `/register/provider`, where the dashboard shows
 its ordinary registration page, which does not complete the sign-up;
 and it has no page for the confirmation link and shows nothing about an
-unconfirmed address. Linking a provider to an existing account is not
-built.
+unconfirmed address.
+
+Linking a provider to an existing account, listing the linked
+identities and unlinking one are built in the hub (`docs/api.md`
+§2.11.5) and have no page in the dashboard either: **Linked accounts**
+in the account menu is greyed out, and nothing in the dashboard calls
+these routes. The hub's pages that tell a person to link a provider
+under their account's sign-in settings therefore lead to no control
+yet. Through the API:
+
+- starting a link needs a provider that is switched on, a session in
+  good standing, the password given again shortly before (an account
+  without a password needs a session of some age instead) and, where a
+  second factor is set up, that factor again (step-up); the times are in
+  [the limits](limits.md#fresh-proof-before-a-sensitive-step), and so is
+  [how often a link is started](limits.md#linking-a-sign-in-provider);
+- the return from the provider links the identity only while the
+  session that started the link is still alive and in good standing. An
+  identity that is linked to another account is refused, and so is a
+  second identity of a provider the account has linked already. After a
+  link the browser is sent to the account's **Security** page, which
+  does not show the identity;
+- unlinking needs a session in good standing and step-up, removes only
+  the link and ends no session. An account without a password cannot
+  unlink its last identity;
+- each link and each unlinking is a security notification with a mail
+  sent at once, and the account's export lists the linked identities
+  and both kinds of record (§2.11.6).
 
 A human who enrolled a **second factor** (TOTP with ten recovery codes)
 gives it after every first factor, and again before a few sensitive

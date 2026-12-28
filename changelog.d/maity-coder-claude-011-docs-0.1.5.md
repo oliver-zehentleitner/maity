@@ -42,10 +42,13 @@
   identity signs in, and signing up with a provider is built in the hub
   for every registration mode, under `open` with an account that is
   limited until its address is confirmed and deleted if it is not
-  confirmed by its deadline; the dashboard has no page for the sign-up or
-  for the confirmation yet, so nobody can sign up with a provider through
-  the dashboard;
-  the limits page has the life of a sign-up draft and the rate of its read,
+  confirmed by its deadline; linking a provider to an existing account,
+  listing the linked identities and unlinking one are built in the hub,
+  and the account's export lists the identities; the dashboard has no
+  page for the sign-up, for the confirmation or for linking yet, so
+  nobody can sign up with a provider or link one through the dashboard;
+  the limits page has the rate and the life of a link to a provider,
+  the life of a sign-up draft and the rate of its read,
   the times and counts of confirming such an account's address, the rate
   of confirmation calls from one source address, the reminder and the end
   of an account whose address was not confirmed, and that the hour's count
