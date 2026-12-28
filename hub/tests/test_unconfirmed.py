@@ -423,6 +423,20 @@ def test_five_wrong_codes_void_the_link(
     assert account(migrated, ada.id) is not None
 
 
+def test_confirming_has_a_limit_per_source_address_of_its_own(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
+) -> None:
+    """§2.11.7: 10 per minute per source address, every attempt (a token that does not work
+    counts too, which no link's count of wrong codes does), in a bucket of its own: the login's
+    stays unspent. Guard: `CONFIRMS_BY_ADDRESS` in `routes.me.confirm_address`."""
+    ada = signed_up(make_client, github)
+    answers = [ada.post(f"{CONFIRM}/confirm", {"token": "x"}).status_code for _ in range(11)]
+    assert answers[:10] == [404] * 10 and answers[10] == 429, answers
+    assert account(migrated, ada.id).wrong_codes == 0
+    login = ada.post("/auth/login", {"email": "x@example.org", "password": "wrong"})
+    assert login.status_code != 429, login.text
+
+
 def test_a_blocked_address_is_never_confirmed(
     make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str, opened: None
 ) -> None:

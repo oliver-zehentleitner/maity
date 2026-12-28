@@ -33,7 +33,7 @@ from maity_hub import tables as t
 from maity_hub.admin import is_instance_admin
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
-from maity_hub.deps import AnyCaller, engine_of, settings_of
+from maity_hub.deps import AnyCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import (
     ApiError,
     forbidden,
@@ -61,6 +61,9 @@ router = APIRouter()
 # One export per account in 10 minutes (§2.9): the document reads every project the
 # human was ever in, so a loop of it is a load on the hub, not a convenience.
 EXPORTS = Limiter(1, 600, name="routes.me.EXPORTS")
+# `POST /me/address-confirmation/confirm`: 10 per minute per source address (§2.11.7), every
+# attempt, token or code, in a bucket of its own; beside the 5 wrong codes per link.
+CONFIRMS_BY_ADDRESS = Limiter(10, 60, name="routes.me.CONFIRMS_BY_ADDRESS")
 
 
 @router.get("/me")
@@ -236,6 +239,9 @@ def confirm_address(body: AddressConfirmIn, request: Request, caller: AnyCaller)
     """Confirm the unconfirmed address by the mail's link (`token`) or code, from the account's
     own session (§2.11.4). A token of another account is `not_found`, as an invalid one."""
     human_id = _own_session(caller, "confirming an address is a human's own")
+    wait = CONFIRMS_BY_ADDRESS.hit(origin_of(request).limit_key)
+    if wait:
+        raise rate_limited(wait)
     if (body.token is None) == (body.code is None):
         raise invalid({"body": "token_or_code"})
     hub = settings_of(request)
