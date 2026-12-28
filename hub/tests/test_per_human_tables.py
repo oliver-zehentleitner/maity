@@ -25,6 +25,8 @@ from maity_hub import (
     contacts,
     cross_chats,
     export,
+    forge_credentials,
+    forge_identity,
     handles,
     org_invitations,
 )
@@ -101,6 +103,7 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
         "notification_settings",
         "address_ever_verified",
     ): False,  # a flag: an address was once verified
+    ("oauth_signup", "address"): True,  # normalized, as `pending_registration`'s (§2.11.3)
     ("org_invitation", "closed_by"): False,  # why: `accepted`, `revoked`, `expired`, …
     ("pending_registration", "address"): True,
     ("pending_registration", "address_normalized"): True,
@@ -122,6 +125,9 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("runner_credential", "revoked_by"): True,
     ("soul", "by_id"): True,  # who wrote the version: the agent or its owner (§19.1)
     ("soul_version", "by_id"): True,
+    ("unconfirmed_account", "address"): True,  # the account's own unconfirmed address
+    ("unconfirmed_account", "address_normalized"): True,
+    ("unconfirmed_account", "address_taken"): False,  # a flag: the address was voided
 }
 
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
@@ -134,6 +140,7 @@ DELETION_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # forget, both ways
     "cross_chat": cross_chats,  # remove_owned, which account_deletion calls
     "cross_chat_participant": cross_chats,
+    "forge_default": forge_identity,  # forget_human, before the credentials go (§11.8)
     "membership": members,  # apply_remove
     "org_invitation": org_invitations,  # withdraw_by_inviter_everywhere, withdraw_for_human
     "runner": runners,  # remove
@@ -192,6 +199,10 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The forge write credentials with their assignments and defaults (§11.8): `views`, which
+    # reads `forge_identity.uses_of` for the two.
+    "forge_credential": forge_credentials,
+    "forge_default": forge_identity,
     # The account's aliases, retired ones included (§2.9, §6.24): `handles.aliases`.
     "handle_alias": handles,
     "notification_settings": notification_preferences,
@@ -258,7 +269,11 @@ EXPORT_LEAVES_OUT = {
     "notification_recipient": _BOOKKEEPING,
     "outsider_setting": "a project's block of a person, which the project never tells them "
     f"(§3.1); {_UNLISTED}",
+    "oauth_signup": _SECRET,  # a sign-up draft, bound to a browser by its cookie (§2.11.3)
     "pending_registration": _SECRET,  # the password chosen with it
+    # The unconfirmed address is in `notification_settings`' pending address, which the
+    # export holds; the row adds the confirmation link's nonce and code (§2.11.4).
+    "unconfirmed_account": _SECRET,
     "placement": _WORKING_STATE,
     "project_alias": "a project's former name: the project's, not the person's (§2.9, §6.25)",
     "registration_block": _INSTANCE,

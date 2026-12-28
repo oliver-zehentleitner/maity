@@ -13,6 +13,8 @@ window.Maity = window.Maity || {};
     // only names what waits. Only on `forbidden`: the 409 of an approval (§16.4) is the admin's.
     address_unconfirmed: (d, code) => (code === "forbidden" ? M.t("error.reason.address_unconfirmed") : undefined),
     email_link: () => M.tOwn("error.reason.email_link"),
+    // §6.4: the kind alone; the board says the heads and the count itself (js/board-edit.js).
+    head_approvals: () => M.tOwn("error.reason.head_approvals"),
     humans_only: () => M.tOwn("error.reason.humans_only"),
     method_disabled: () => M.tOwn("error.reason.method_disabled"),
     not_a_participant: () => M.tOwn("error.reason.not_a_participant"),

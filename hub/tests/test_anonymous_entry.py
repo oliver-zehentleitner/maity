@@ -17,6 +17,8 @@ OTHER_SITE = "a sign-in from another site"
 ENTRIES: list[tuple[str, dict[str, Any]]] = [
     ("/api/v1/auth/login", {"email": "ada@example.com", "password": "not this one"}),
     ("/api/v1/auth/register", {"address": "ada@example.com"}),
+    ("/api/v1/auth/oauth/github/start", {}),
+    ("/api/v1/auth/oauth/signup", {"handle": "ada"}),
     ("/api/v1/auth/device-login", {"code": "ABCD-EFGH"}),
     ("/api/v1/auth/device-login/complete", {}),
     ("/api/v1/auth/email-link", {"address": "ada@example.com"}),

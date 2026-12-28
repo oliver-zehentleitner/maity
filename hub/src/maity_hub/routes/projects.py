@@ -55,6 +55,7 @@ from maity_hub import (
     setup_cards,
     start_tabs,
     ticker,
+    unconfirmed,
     wakeups,
 )
 from maity_hub import tables as t
@@ -190,6 +191,7 @@ class RoleRuleIn(Strict):
     """One role's rule lines (§6.1 "Role rules")."""
 
     subagent_per_card: bool | None = None
+    builtin_off: list[str] | None = None
     checklist: list[str] | None = None
 
 
@@ -199,7 +201,8 @@ CHECKLIST_ITEM_MAX = 300
 
 def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
     """`settings.role_rules` as stored (§6.1): every refusal named, nothing dropped silently,
-    each checklist item trimmed; a field a role does not name stays absent."""
+    `builtin_off` as given, each checklist item trimmed; a field a role does not name stays
+    absent."""
     errors: dict[str, str] = {}
     stored: dict[str, Any] = {}
     for role, rules_in in given.items():
@@ -208,9 +211,11 @@ def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
             errors[field] = "unknown_role"
             continue
         entry = rules_in.model_dump(exclude_unset=True, exclude_none=True)
+        if "builtin_off" in entry and (error := _builtin_off_error(role, entry["builtin_off"])):
+            errors[f"{field}.builtin_off"] = error
         if "checklist" in entry:
             items = [item.strip() for item in entry["checklist"]]
-            error = _checklist_error(role, items)
+            error = _checklist_error(items)
             if error is not None:
                 errors[f"{field}.checklist"] = error
             entry["checklist"] = items
@@ -220,9 +225,17 @@ def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
     return stored
 
 
-def _checklist_error(role: str, items: list[str]) -> str | None:
-    if role == "coder":
-        return "not_allowed"
+def _builtin_off_error(role: str, keys: list[str]) -> str | None:
+    """§6.1: each key a built-in item for `role`, matched exactly, none twice; an unknown key
+    is named before a repeated one."""
+    if any(key not in rules.builtin_keys(role) for key in keys):
+        return "unknown_item"
+    if len(set(keys)) != len(keys):
+        return "duplicate"
+    return None
+
+
+def _checklist_error(items: list[str]) -> str | None:
     if len(items) > CHECKLIST_MAX:
         return "too_many"
     for item in items:
@@ -237,14 +250,10 @@ def _checklist_error(role: str, items: list[str]) -> str | None:
     return None
 
 
-def _effective_role_rules(stored: dict[str, Any] | None) -> dict[str, Any]:
-    """The rules `settings.role_rules` adds, without the values that add none (`false`, `[]`,
-    a role with nothing on): equal when the generated rules text is (§6.9)."""
-    effective = {
-        role: {field: value for field, value in entry.items() if value}
-        for role, entry in (stored or {}).items()
-    }
-    return {role: entry for role, entry in effective.items() if entry}
+def _role_lines(stored: dict[str, Any] | None) -> list[list[str]]:
+    """Each role's lines as `settings.role_rules` makes them read (§6.1, §6.9): equal before
+    and after a PATCH exactly when no role's lines changed, whatever was stored."""
+    return [rules.role_rule_lines(stored, role) for role in rules.RULE_ROLES]
 
 
 def _announced_role_rules(stored: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -1246,6 +1255,8 @@ def create_project(body: ProjectCreate, request: Request, caller: HumanCaller) -
         page = (body.public_page or "on") if owns_namespace else "off"
         if page == "on" and body.repository is not None and not seen_public:
             page = "off"
+        if unconfirmed.is_unconfirmed(conn, caller.human_id):
+            page = "off"  # nothing public until the address is confirmed (§2.11.4)
         now = clock.now()
         project_id = new_id("project")
         filled = policy.filled("hierarchical", caller.principal_id)
@@ -1438,6 +1449,7 @@ def patch_project(
         mine = orgs.lock_for(conn, mine, orgs_first="slug" in given, relock=lock_project)
         _refuse_for_agents(mine, body, given)
         _authorise_patch(mine, body, given)
+        _unconfirmed_fields(conn, caller, body)
         if given & PUBLIC_FIELDS:
             _namespace_owner_only(conn, mine)
         project = mine.project
@@ -1464,6 +1476,8 @@ def patch_project(
                 raise invalid({"public_page": "required"})
             if body.public_page != project.public_page:
                 if body.public_page == "on":  # a hidden or removed project stays so (§16.8)
+                    if unconfirmed.is_unconfirmed(conn, caller.human_id):
+                        raise unconfirmed.refusal()  # no public page until confirmed (§2.11.4)
                     moderation.refuse_held(conn, "project", project.id)
                     if project.owner_org_id is not None:  # and so does a suspended org's
                         moderation.refuse_held(conn, "org", project.owner_org_id, "suspend")
@@ -1548,9 +1562,9 @@ def patch_project(
                 elif key == "role_rules":
                     if merged.get(key) != dumped[key]:
                         settings_changed["settings.role_rules"] = _announced_role_rules(dumped[key])
-                    # Only a change of what the rules say moves `rules_version`: `false` and
-                    # `[]` read as every rule off, like an absent key (§6.1).
-                    if _effective_role_rules(merged.get(key)) != _effective_role_rules(dumped[key]):
+                    # Only a change of a role's lines moves `rules_version`: `false`, `[]` or a
+                    # reordered `builtin_off` read as before (§6.1).
+                    if _role_lines(merged.get(key)) != _role_lines(dumped[key]):
                         rules_inputs_changed = role_rules_moved = True
                 elif key != "onboarding" and merged.get(key) != dumped[key]:
                     settings_changed[f"settings.{key}"] = (
@@ -2010,6 +2024,19 @@ def _refuse_against_a_hold(
         or any(h.action in ("remove", "suspend") for h in holds)
     ):
         raise moderation.held()
+
+
+# The settings of a project's PATCH that wait for an unconfirmed account (§2.11.4): those on
+# §2.8.4's list. The other fields of the same PATCH stay open to it in its own projects.
+UNCONFIRMED_WAITS = frozenset({"restricted_access"})
+
+
+def _unconfirmed_fields(conn: Connection, caller: Any, body: Any) -> None:
+    """An unconfirmed account's project edits are checked per field (§2.11.4), before any
+    write: the gate before the route admits the call by its path alone."""
+    named = body.settings.model_fields_set if body.settings is not None else set()
+    if named & UNCONFIRMED_WAITS and unconfirmed.is_unconfirmed(conn, caller.human_id):
+        raise unconfirmed.refusal()
 
 
 def _refuse_for_agents(mine: Membership, body: Any, given: set[str]) -> None:

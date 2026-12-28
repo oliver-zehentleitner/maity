@@ -3339,6 +3339,12 @@ class Supervisor:
                 began = self._push_key(p, context, target)
                 if began:
                     context = dataclasses.replace(context, push_key=True)
+                # The token source of a repository whose grant names a token file: its kind
+                # and who can read it, or why this placement gets none. A state only; the
+                # file is not opened here, and nothing of it is in the line.
+                token = adapters.forge_token_state(context)
+                if token is not None:
+                    self.log(f"{p['id']}: forge token: {token}")
                 if harness.id == "codex" and not target.remote:
                     # Its push channel is cleared and (with a key) marked in `launch`: never
                     # beside a former session's worker on the same `.git/maity`, which ends
@@ -4169,9 +4175,15 @@ class Supervisor:
                      f"{target.name} could be listed; not starting an agent whose sandbox "
                      "might read another placement's scratch")  # fmt: skip
             raise
+        # Every forge token file too (config.RepositoryGrant.forge_token_file), where the agents
+        # run, so also on an ssh host, as the configuration spells it there: the file is the
+        # agents' user's to read, and this deny is all that keeps a sandboxed command from it.
+        # `maity glab mr merge` reads it outside the sandbox (MAITY_OUTSIDE_HARNESSES).
+        tokens = tuple(Path(g.forge_token_file) for g in self.cfg.repositories.values()
+                       if g.forge_token_file is not None)  # fmt: skip
         if not as_user.here:  # an ssh host: its home was read on connecting
             return private_paths(None, target.agent_files.parent, place.repo, others,
-                                 (target.agent_files,), here=False,
+                                 (target.agent_files, *tokens), here=False,
                                  maity_outside=outside, forge_login=login)  # fmt: skip
         home = config.home_of(as_user.user) if as_user.user else Path.home()
         # Every push key's file too (pushkey.py): on this machine, where the file is. In the
@@ -4179,7 +4191,7 @@ class Supervisor:
         # sandboxed command from reading it.
         keys = tuple(g.push_key for g in self.cfg.repositories.values() if g.push_key is not None)
         return private_paths(self.cfg.state_dir, home, place.repo, others,
-                             (self.cfg.path, target.agent_files, *keys),
+                             (self.cfg.path, target.agent_files, *keys, *tokens),
                              maity_outside=outside, forge_login=login)  # fmt: skip
 
     def _forge_login(

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, forgeurl, ghpr, repourl, textsafe
+from maity import clonecheck, forgetoken, forgeurl, ghpr, repourl, textsafe
 from maity.hub import HubError, hub_base
 
 # A project as the hub names it (§6.25): the namespace owner's handle and the slug.
@@ -230,6 +230,13 @@ class RepositoryGrant:
     # `[forge_ssh."<host>"]` table for its host (pushkey.py, cli/context/runner.md). None: no
     # push key.
     push_key: Path | None = None
+    # The file that holds the repository's forge API token, one line, where the agents run and
+    # readable by their user: `maity glab mr merge` reads it itself at each call, from the
+    # `forge_token` record the runner writes beside the lead record (adapters.forge_token_record,
+    # maity's forgetoken.py). Only for a repository `[forges]` lists as GitLab. The path as the
+    # configuration spells it, the text the record carries: never expanded or resolved here,
+    # since on an ssh host it names a file of that host. None: no token source.
+    forge_token_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -688,7 +695,17 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
                     check=_strings(PYTHON_TOOLS_DIR, "a directory of the clone like web/tools"),
                 ))),
                 push_key=_expanded(table.get("push_key", str, None, check=_file_path)),
+                forge_token_file=table.get("forge_token_file", str, None, check=_token_file),
             )  # fmt: skip
+            # The record's grammar knows a second source, a variable (forgetoken.ENV), which
+            # neither this runner writes nor maity reads yet. Said in words, not as an unknown
+            # key: whoever read of it should learn that the file is the one source built.
+            if ENV_SOURCE_KEY in table.data:
+                table.used.add(ENV_SOURCE_KEY)
+                problems.append(
+                    f"repositories.{name}.{ENV_SOURCE_KEY}: a token in a variable is not built "
+                    "yet; name a token file with forge_token_file"
+                )
             table.done()
 
     git = GitIdentity()
@@ -708,6 +725,13 @@ def parse(raw: dict[str, Any], path: Path) -> Config:
             wrong = _push_key_problem(name, forges, forge_ssh)
             if wrong:
                 problems.append(f"repositories.{name}.push_key: {wrong}")
+        if grant.forge_token_file is not None and forge_of(forges, name) != ghpr.GITLAB:
+            repo = repourl.parse(name)
+            problems.append(
+                f"repositories.{name}.forge_token_file: {repo.host if repo else name} is not a "
+                "host [forges] lists as GitLab; a token file is for a GitLab repository, where "
+                "`maity glab mr merge` reads it (a GitHub repository's merge uses gh's login)"
+            )
 
     maity_update = "never"
     maity_in = root.table("maity")
@@ -758,6 +782,26 @@ def _file_path(value: str) -> str | None:
 
 def _expanded(value: str | None) -> Path | None:
     return Path(value).expanduser() if value else None
+
+
+# The key of a grant that is refused in words: the `env` source of the `forge_token` record.
+ENV_SOURCE_KEY = "forge_token_env"
+
+
+def _token_file(value: str) -> str | None:
+    """Why `value` is no path a `forge_token` record can name, or None. Judged by the record's
+    own writer (`forgetoken.record_text`, which reads its text back with maity's reader), so
+    the configuration takes exactly the paths `maity glab mr merge` will read and no other: a
+    path taken here and refused there would fail at the lead's first merge."""
+    try:
+        forgetoken.record_text(forgetoken.Source(forgetoken.FILE, value))
+    except ValueError:
+        return (
+            "expected an absolute path to the token file as it is on the agents' side: it "
+            "starts with /, has no empty, `.` or `..` segment and no `/` at its end, only "
+            f"printable characters, and at most {forgetoken.PATH_MAX} bytes (`~` is not expanded)"
+        )
+    return None
 
 
 def _forge_ssh(

@@ -1,5 +1,5 @@
 """The report commands: `report` with the git facts and pull request checks behind it, `gh`,
-`git push`, `ack` and `dormant`; split out of cli.py."""
+`glab`, `git push`, `ack` and `dormant`; split out of cli.py."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from maity import (
     ghpr,
     gitfacts,
     gitpush,
+    glabmr,
     hub,
     sign,
     state,
@@ -29,6 +30,7 @@ from maity.commands.common import (
 )
 from maity.names import FULL_NAME
 from maity.session import (
+    EXIT_ERROR,
     EXIT_OK,
     EXIT_REFUSED,
     NO_OPTIONS,
@@ -315,6 +317,28 @@ def cmd_gh(args: argparse.Namespace) -> int:
         _err(str(exc))
         return EXIT_REFUSED
     except ghpr.Refused as exc:
+        raise LocalRefusal(str(exc)) from None
+
+
+def cmd_glab(args: argparse.Namespace) -> int:
+    """`maity glab` (glabmr): a placed lead's merge of a GitLab merge request. The role and
+    the head come from the hub as `cmd_gh`'s do (`_hub_role`, `_hub_reads`), and a merge the
+    hub's answers do not allow prints the same line, `maity: not merged: …`. A check before
+    the merge call that does not hold is a local refusal; a merge call that GitLab did not
+    answer as a merge prints its line and exits 1."""
+    try:
+        return glabmr.run(
+            args,
+            lambda root, opened: _hub_role(root, opened, args.options),
+            lambda root, opened: _hub_reads(root, opened, args.options),
+        )
+    except approvedhead.NotMerged as exc:
+        _err(str(exc))
+        return EXIT_REFUSED
+    except glabmr.Failed as exc:
+        _err(str(exc))
+        return EXIT_ERROR
+    except (glabmr.Refused, ghpr.Refused) as exc:
         raise LocalRefusal(str(exc)) from None
 
 

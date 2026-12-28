@@ -351,11 +351,14 @@ window.Maity = window.Maity || {};
     // policy field (§2.3 ʰ); the commitment follows the memory provider.
     { tab: "work", when: humanAdminOf, build: (ctx, save) => doneAuthorityForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => ownApprovalsForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => headApprovalsForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => outsideClaimsForm(ctx, save) },
     { tab: "work", when: (ctx) => ctx.canAdmin && !!M.projectSetup, build: (ctx, save) => memoryPanel(ctx, save, humanAdminOf(ctx)) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyDefaultsForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => stewardWritesForm(ctx, save) },
+    // The built-in quality items per role (§6.1 role_rules, §6.9): a human's, as the hub answers an agent humans_only.
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => roleRulesForm(ctx, save) },
     // The jour fixe's series and their moderators (§20.1, §20.2) are kept at the top of the jour fixe
     // view (the maintainer, 2026-11-06); here only where to find them.
     { tab: "work", when: humanAdminOf, build: (ctx) => h("section", { class: "jf-series-moved", "aria-labelledby": "jfs-moved-title" },
@@ -454,7 +457,7 @@ window.Maity = window.Maity || {};
     const save = async (body, words, atFields) => {
       status.busy(M.t("settings.saving"));
       try {
-        await M.api.patch(ctx.base, body);
+        await M.api.patch(ctx.base, typeof body === "function" ? await body() : body);
         settingsSaved = words.saved;
         render();
       } catch (err) {
@@ -851,6 +854,17 @@ window.Maity = window.Maity || {};
     not_a_member: () => M.t("settings.own_agents.error.not_a_member"),
     too_many: () => M.t("settings.own_agents.error.too_many"),
   };
+  // The project's own reviewers and testers as `own_agents` reads them: its humans who review or
+  // test, and the agents that do whose owner it names; an agent with trust `outside` never counts,
+  // nor does an isolated member, until an admin lifts the isolation (§2.3, §6.1 own_agents).
+  function ownReviewersOf(ctx, mode, picked) {
+    const humans = (ctx.members || []).filter((x) => x.kind === "human");
+    const owners = mode === "owners" ? humans.filter((x) => M.trust.owner(x))
+      : mode === "owners_of" ? humans.filter((x) => picked.includes(x.handle)) : humans;
+    const ownerIds = owners.map((x) => x.id);
+    return (ctx.members || []).filter((x) => !x.isolated && (M.trust.reviews(x) || M.trust.tests(x))
+      && (x.kind === "human" || (x.trust !== "outside" && ownerIds.includes(x.owner_id)))).length;
+  }
   function ownApprovalsForm(ctx, save) {
     const pol = ctx.project.policy;
     const needed = Number.isInteger(pol.own_approvals) ? pol.own_approvals : 1;
@@ -881,16 +895,8 @@ window.Maity = window.Maity || {};
     const warning = h("p", { class: "flag", id: "own-approvals-warning", role: "status" });
     const error = h("p", { class: "field-error", id: "own-approvals-error", role: "alert" });
     const picked = () => handles.filter((handle, i) => boxes[i].checked);
-    // The project's own reviewers and testers as `own_agents` reads them: its humans who review or
-    // test, and the agents that do whose owner it names; an agent with trust `outside` never counts,
-    // nor does an isolated member, until an admin lifts the isolation (§2.3, §6.1 own_agents).
-    const ownReviewers = () => {
-      const owners = mode.value === "owners" ? humans.filter((x) => M.trust.owner(x))
-        : mode.value === "owners_of" ? humans.filter((x) => picked().includes(x.handle)) : humans;
-      const ownerIds = owners.map((x) => x.id);
-      return (ctx.members || []).filter((x) => !x.isolated && (M.trust.reviews(x) || M.trust.tests(x))
-        && (x.kind === "human" || (x.trust !== "outside" && ownerIds.includes(x.owner_id)))).length;
-    };
+    // As the form stands now, unsaved.
+    const ownReviewers = () => ownReviewersOf(ctx, mode.value, picked());
     const update = () => {
       picker.hidden = mode.value !== "owners_of";
       const n = Number(number.value);
@@ -938,6 +944,75 @@ window.Maity = window.Maity || {};
     picker,
     error,
     h("label", { for: "own-approvals-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("board.save")));
+  }
+
+  // §6.1 head_approvals, §2.3 "Approved head"; 0 is off. A number above the members who can approve
+  // is warned of and sent: the hub takes it. The count is own approvals' one, from the stored
+  // `own_agents`, an upper bound (web/context/settings.md).
+  const HEAD_APPROVALS_MAX = 2147483647;
+  function headApprovalsForm(ctx, save) {
+    const pol = ctx.project.policy;
+    const current = Number.isInteger(pol.head_approvals) ? pol.head_approvals : 0;
+    const stored = pol.own_agents || "members";
+    const approvers = ownReviewersOf(ctx, typeof stored === "object" ? "owners_of" : stored, typeof stored === "object" ? (stored.owners_of || []) : []);
+    const number = h("input", { id: "head-approvals-number", type: "number", min: "0", max: String(HEAD_APPROVALS_MAX), step: "1",
+      "aria-describedby": "head-approvals-hint head-approvals-error" });
+    number.value = String(current);
+    const warning = h("p", { class: "flag", id: "head-approvals-warning", role: "status" });
+    const error = h("p", { class: "field-error", id: "head-approvals-error", role: "alert" });
+    const update = () => {
+      const n = Number(number.value);
+      // Only for a number the hub would take: one past the range has the field's error instead.
+      warning.textContent = number.value.trim() !== "" && Number.isInteger(n) && n > approvers && n <= HEAD_APPROVALS_MAX
+        ? M.t("settings.head_approvals.too_many", { needed: n, count: approvers }) : "";
+      warning.hidden = !warning.textContent;
+    };
+    number.addEventListener("input", update);
+    update();
+    const reason = h("input", { id: "head-approvals-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
+      "aria-describedby": "head-approvals-error" });
+    const outOfRange = () => {
+      error.textContent = M.t("settings.head_approvals.error.out_of_range");
+      number.setAttribute("aria-invalid", "true");
+      number.focus();
+    };
+    return h("form", {
+      class: "inline-form head-approvals-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        number.removeAttribute("aria-invalid");
+        reason.removeAttribute("aria-invalid");
+        const typed = number.value.trim();
+        const n = Number(typed);
+        // An unfinished number reads as "" with badInput: neither is a wish for 0.
+        if (typed === "" || (number.validity && number.validity.badInput) || !Number.isInteger(n) || n < 0 || n > HEAD_APPROVALS_MAX) { outOfRange(); return; }
+        if (n === current) return;
+        // novalidate turns the browser's own `required` off: the form says a missing reason itself.
+        if (!reason.value.trim()) {
+          error.textContent = M.t("settings.reason_needed");
+          reason.setAttribute("aria-invalid", "true");
+          reason.focus();
+          return;
+        }
+        save({ policy: { head_approvals: n }, reason: reason.value.trim() },
+          { saved: M.t("settings.head_approvals.saved"), notSaved: M.t("settings.head_approvals.not_saved") },
+          (err) => {
+            const fields = (err.details || {}).fields || {};
+            if ((fields.head_approvals || fields["policy.head_approvals"]) !== "out_of_range") return false;
+            outOfRange();
+            return true;
+          });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.head_approvals.title")),
+    h("p", { class: "hint", id: "head-approvals-hint" }, M.t("settings.head_approvals.hint")),
+    h("label", { for: "head-approvals-number" }, M.t("settings.head_approvals.label")), number,
+    warning,
+    error,
+    h("label", { for: "head-approvals-reason" }, M.t("settings.reason")), reason,
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
@@ -1167,6 +1242,92 @@ window.Maity = window.Maity || {};
     });
   }
 
+  // The hub's built-in quality items (docs/api.md §6.9, hub/src/maity_hub/rules.py BUILTIN_ITEMS), in the order a role
+  // reads them: key -> [the roles that read it, its words]. tools/check.py holds the keys and roles to the hub's; the
+  // words are the catalog's, the hub's text translated, as no endpoint lists the items (web/context/settings.md).
+  const BUILTIN_ITEMS = {
+    no_duplication: [["coder", "reviewer"], () => M.t("settings.role_rules.item.no_duplication")],
+    card_scope: [["coder", "reviewer"], () => M.t("settings.role_rules.item.card_scope")],
+    fix_has_test: [["coder", "reviewer", "tester"], () => M.t("settings.role_rules.item.fix_has_test")],
+    module_style: [["coder", "reviewer"], () => M.t("settings.role_rules.item.module_style")],
+    bounded_load: [["coder", "reviewer", "tester"], () => M.t("settings.role_rules.item.bounded_load")],
+    decision_context: [["coder", "reviewer"], () => M.t("settings.role_rules.item.decision_context")],
+    catalog_texts: [["coder", "reviewer", "tester"], () => M.t("settings.role_rules.item.catalog_texts")],
+  };
+  // The roles that take role rules (rules.RULE_ROLES; a security team or a project role follows its base), each with
+  // the hub's opening of its items.
+  const RULE_ROLES = {
+    coder: () => M.t("settings.role_rules.opening.coder"),
+    reviewer: () => M.t("settings.role_rules.opening.reviewer"),
+    tester: () => M.t("settings.role_rules.opening.tester"),
+  };
+  const builtinKeys = (role) => Object.keys(BUILTIN_ITEMS).filter((key) => BUILTIN_ITEMS[key][0].includes(role));
+  const ROLE_RULES_REASONS = {
+    unknown_item: () => M.t("settings.role_rules.error.unknown_item"),
+    duplicate: () => M.t("settings.role_rules.error.duplicate"),
+  };
+  // The built-in items' switches (§6.1 `settings.role_rules.<role>.builtin_off`), for a human with project:admin: a ticked
+  // item applies, an unticked one is switched off. One save sends `role_rules` whole, as the hub replaces it: each role's
+  // other fields as stored, its known keys in the hub's order, then a stored key this page does not know, kept unseen
+  // (an item the hub added after this page). Nothing is sent while no switch changed. The hub takes no precondition, so
+  // the save reads role_rules again and moves only the switches flipped here: another admin's change since stays.
+  function roleRulesForm(ctx, save) {
+    const stored = (ctx.project.settings || {}).role_rules || {};
+    const roles = Object.keys(RULE_ROLES).map((role) => {
+      const kept = stored[role] || {};
+      const off = Array.isArray(kept.builtin_off) ? kept.builtin_off : [];
+      const keys = builtinKeys(role);
+      const id = "role-rules-" + role;
+      const boxes = keys.map((key) => {
+        const box = h("input", { type: "checkbox", id: id + "-" + key, value: key });
+        box.checked = !off.includes(key);
+        return box;
+      });
+      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+      const fieldset = h("fieldset", { class: "role-rules-role", id, "aria-describedby": id + "-error" },
+        h("legend", null, M.trust.roleLabel(role)),
+        h("p", { class: "hint" }, RULE_ROLES[role]()),
+        keys.map((key, i) => h("label", { class: "check", for: id + "-" + key }, boxes[i], " ", BUILTIN_ITEMS[key][1]())),
+        error);
+      const switchedOff = () => keys.filter((key, i) => !boxes[i].checked).concat(off.filter((key) => !keys.includes(key)));
+      return { role, keys, off, boxes, error, fieldset, switchedOff };
+    });
+    return h("form", {
+      class: "inline-form role-rules-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        roles.forEach((r) => { r.error.textContent = ""; r.fieldset.removeAttribute("aria-invalid"); });
+        const same = (a, b) => a.length === b.length && a.every((key) => b.includes(key));
+        if (roles.every((r) => same(r.switchedOff(), r.off))) return;
+        save(async () => {
+          const fresh = ((await M.api.get(ctx.base)).settings || {}).role_rules || {}, role_rules = {};
+          roles.forEach((r) => {
+            const now = r.switchedOff(), was = (fresh[r.role] || {}).builtin_off || [];
+            const off = (key) => (r.off.includes(key) !== now.includes(key) ? now : was).includes(key);
+            role_rules[r.role] = Object.assign({}, fresh[r.role], { builtin_off: r.keys.filter(off).concat(was.filter((key) => !r.keys.includes(key))) });
+          });
+          return { settings: { role_rules } };
+        }, { saved: M.t("settings.role_rules.saved"), notSaved: M.t("settings.role_rules.not_saved") }, (err) => {
+          const fields = M.dom.invalidFields(err) || {};
+          const hits = roles.filter((r) => fields["settings.role_rules." + r.role + ".builtin_off"]);
+          hits.forEach((r) => {
+            const why = fields["settings.role_rules." + r.role + ".builtin_off"];
+            r.error.textContent = Object.hasOwn(ROLE_RULES_REASONS, why) ? ROLE_RULES_REASONS[why]() : String(why);
+            r.fieldset.setAttribute("aria-invalid", "true");
+          });
+          if (hits.length && hits[0].boxes.length) hits[0].boxes[0].focus();
+          return hits.length > 0;
+        });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.role_rules.title")),
+    h("p", { class: "hint" }, M.t("settings.role_rules.hint")),
+    roles.map((r) => r.fieldset),
+    h("p", { class: "hint" }, M.t("settings.role_rules.later")),
+    h("button", { type: "submit" }, M.t("settings.role_rules.save")));
+  }
+
   function badgeForm(ctx, save) {
     const current = ctx.project.policy.badge;
     // As reached in this tab; a file:// page has no origin to name.
@@ -1273,5 +1434,6 @@ window.Maity = window.Maity || {};
   };
 
   // The address of a Settings tab with the focus in one of its fields (ctx.openSettings in js/app.js).
-  M.projectSettings = { focusLink: (path, id) => path + "?" + FOCUS + "=" + encodeURIComponent(id) };
+  // builtinKeys: the built-in items' keys a role reads (above), which the fixture hub (js/api.js) checks builtin_off by.
+  M.projectSettings = { focusLink: (path, id) => path + "?" + FOCUS + "=" + encodeURIComponent(id), builtinKeys };
 })(window.Maity);

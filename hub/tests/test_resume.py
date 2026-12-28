@@ -97,6 +97,15 @@ def test_the_packet_has_every_part_of_the_contract(
         "bridging_for": [],  # and it lends its hands to nobody
         "takes_over": None,  # §3.1: the join named none
         "handover": None,
+        # §5.2, §11.8: no repository, so no credential resolves.
+        "forge_identity": {
+            "credential": None,
+            "forge": None,
+            "host": None,
+            "login": None,
+            "status": None,
+            "source": "none",
+        },
         "team": {
             "max_instances": 1,
             "distribution": "free",

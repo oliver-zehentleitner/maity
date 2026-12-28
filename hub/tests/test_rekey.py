@@ -15,7 +15,16 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, forge_project_tokens, forge_tokens, forge_webhook, rekey, secretbox
+from maity_hub import (
+    clock,
+    forge_credentials,
+    forge_project_tokens,
+    forge_tokens,
+    forge_webhook,
+    ids,
+    rekey,
+    secretbox,
+)
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, second_factor
@@ -39,6 +48,7 @@ TOTP = b"totp-secret-twenty-b"
 TOKEN = b"ghp_the-forge-token"
 HOOK = b"the-webhook-secret"
 PROJECT_TOKEN = b"glpat-the-project-token"
+WRITE_TOKEN = b"github_pat_the-write-credential"
 PASSWORD = b"the smtp password"
 SOURCE = "198.51.100.7"
 
@@ -50,6 +60,7 @@ TOUCHED = (
     t.forge_token,
     t.forge_webhook,
     t.forge_project_token,
+    t.forge_credential,
     t.instance_secret,
     t.recovery_code,
     t.known_source,
@@ -153,6 +164,27 @@ def _seed(
                 last_result="ok",
             )
         )
+        write_credential = ids.derived_id("forge_credential", handle.encode())
+        conn.execute(
+            insert(t.forge_credential).values(
+                id=write_credential,
+                human_id=owner.id,
+                name="coder bot",
+                forge="github",
+                host="github.com",
+                kind="token",
+                token_type="github_fine_grained",
+                login="coder-bot",
+                status="active",
+                token_sealed=secretbox.seal(
+                    key, forge_credentials.field(write_credential), WRITE_TOKEN
+                ),
+                generation="b" * 32,
+                checked_at=now,
+                set_at=now,
+                created_at=now,
+            )
+        )
         store.put_sealed(
             conn,
             mail_settings.PASSWORD_SECRET,
@@ -227,6 +259,7 @@ def test_a_rotation_reseals_every_kind_and_deletes_what_it_cannot_rekey(
         "pending second-factor secrets": 1,
         "forge tokens": 1,
         "GitLab project tokens": 1,
+        "forge write credentials": 1,
         "forge webhook secrets": 1,
         "stored SMTP password": 1,
     }

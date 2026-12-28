@@ -1926,6 +1926,80 @@ length spread over its tests, the same finding as above. The SQLite job's logs w
 another, as the PostgreSQL shards do; pull requests stay hosted. Not chosen: a larger hosted runner class (costs money,
 the owner's call) and a higher timeout (the card keeps 90).)
 
+## hub-postgresql raises PostgreSQL's max_connections to 400, and the test engine keeps two idle connections
+
+**Id:** b1f20fa4-af94-4b3b-a9af-da1ded553dcd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-2qbwrvxk8wfy (no_slots failures in the hub-postgresql shards of two pull requests on 2026-12-27; the plan as a card note, approved by the team lead); `.github/workflows/ci.yml`, `hub/tests/conftest.py`
+**Revisit when:** the worker count per shard changes, the app's pools change size, a hub-postgresql job runs out of slots again, or the service gets a way to take server options directly
+
+`hub-postgresql` (`ci.yml`) runs `ALTER SYSTEM SET max_connections = 400` in its service container before the
+checkout, restarts the container, waits up to 60 s for `pg_isready` (on a timeout the step fails with the
+container's log), and a second step fails unless `SHOW max_connections` is 400. The `engine` fixture of
+`hub/tests/conftest.py` makes its engine with `pool_size=2, max_overflow=30`: the same ceiling of 32 as the
+default 16 + 16, but a burst no longer leaves 16 idle connections open per worker. SQLite takes no pool options.
+
+Each pytest worker (`make test`, `-n auto`) can hold, at most, the test engine's 32, the app's async pool of 8,
+its LISTEN connection, the health probe and the shared counters' 2: about 44 for one app, 10 more for each
+further `make_client` app. Eight workers come to about 352 against initdb's 100. These counts are read from the
+code, not measured; the no_slots failures are what was seen. The approval was the team lead's, not a measurement.
+
+**Reason:** the cheapest robust fix: no runtime cost, no test changes beyond the idle pool, and the ceiling the
+workers can reach fits under 400 with room.
+
+**Rejected alternatives:**
+- Fewer workers (`-n 6`): about a third more runtime on the scarcest runner class, and still not a guarantee.
+- A smaller test pool alone: it lowers the idle connections, not the peak.
+- A smaller async pool: it would move what `test_db_pool` and `test_request_stats` assert.
+- The service's `command` or an environment variable: a GitHub service container takes no command, and the
+  image has no variable for `max_connections`.
+
+Not done: closing the five `TestClient` uses that run without their lifespan (bounded; a card of its own if
+needed). `hub-load.yml` uses the same service and is left as it is.
+
+## hub-postgresql turns off fsync, synchronous_commit and full_page_writes, and checkpoints every minute
+
+**Id:** 5dfc7805-bf93-4373-b8d7-974a57946c72
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-2qbwrvxk8wfy (the service log of a hub-postgresql job, its cleanup step, read by the team lead; the change ordered by the team lead); `.github/workflows/ci.yml`, `hub/tests/conftest.py`
+**Revisit when:** the job's checkpoint lines after the change still show long syncs or a growing data directory, a "could not create file" failure comes back, the per-test cleanup stops truncating every table, or the service gets a way to take server options directly
+
+`hub-postgresql` (`ci.yml`) sets, in the same `ALTER SYSTEM` step and restart as `max_connections`, `fsync = off`,
+`synchronous_commit = off`, `full_page_writes = off` and `checkpoint_timeout = '1min'`; the check step fails
+unless `SHOW` gives each value. A last step, also when the tests failed, prints the service's checkpoint lines and
+`df -h` and `df -i` of the data directory. The database is the job's own and is thrown away with it, so a crash
+losing data costs nothing.
+
+The `engine` fixture of `hub/tests/conftest.py` empties every table with one `TRUNCATE ... RESTART IDENTITY
+CASCADE` before each test that keeps the schema; each gives about 730 relations a new file. The old files are
+unlinked only after the next checkpoint. Confirmed in the service log of one job: WAL was not the problem
+(checkpoint distance 110-270 MB, 0 WAL files added, 7-16 recycled), but the checkpoints synced 357507, 306829 and
+148262 files, took 220-550 s for write and sync (sync alone up to 276 s) and so ran back to back; the job failed
+on "could not create file" (ENOSPC). Inferred, until the job's checkpoint lines show it: that the pending files
+(inodes, or their bytes) filled the disk, and that without the fsync of every file a checkpoint takes seconds and
+the old files go promptly.
+
+**Reason:** `fsync = off` removes the sync phase that made the checkpoints lag; `synchronous_commit = off` spares
+each test's commits a WAL flush; `full_page_writes = off` spares the first change of each page after a checkpoint
+its full image, which matters more with a checkpoint every minute; `checkpoint_timeout = '1min'` (default 5)
+unlinks the old files in batches of a minute's truncates instead of five. None of them is safe for data that
+must survive a crash, and none is needed here.
+
+**Rejected alternatives:**
+- WAL tuning (`max_wal_size`, `wal_compression`): the checkpoint distance was small and no WAL file was added;
+  the time went into syncing data files.
+- `wal_level = minimal` (with `max_wal_senders = 0`): it would cut WAL that was not the bottleneck, and it is a
+  second setting the server refuses to start without; not added.
+- A targeted `TRUNCATE` of only the tables a test wrote to, or `DELETE` instead of `TRUNCATE`: a change to the
+  test isolation, not to the service; a card of its own (an empty table's sequence may still have moved, and the
+  statistics views are not exact per transaction).
+
+`hub-load.yml` uses the same service and is left as it is.
+
 ## MariaDB checks main after every ci run and every hour, not every pull request; PostgreSQL and SQLite stay in the gate
 
 **Id:** 75a2382c-6a3d-450d-873e-8aade80d6e3b

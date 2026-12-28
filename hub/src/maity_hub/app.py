@@ -32,6 +32,8 @@ from maity_hub import (
     foreign_agent,  # noqa: F401  (registers the consent for another owner's agent)
     forge,
     forge_access,
+    forge_identity,
+    forge_recheck,
     handles,
     idempotency,
     images,
@@ -108,6 +110,7 @@ from maity_hub.routes import (
     cross_chats,
     device_codes,
     email_sign_in,
+    forge_credentials,
     forge_links,
     forge_token,
     forge_webhook,
@@ -200,6 +203,7 @@ STOP_ORDER = (
     "reports",
     "sources",
     "keys",
+    "forge_credentials",
     "org_invitations",
     "handle_invitations",
     "registrations",
@@ -370,12 +374,14 @@ def start_once(engine: Engine, settings: Settings) -> None:
             from maity_hub.auth import password_resets
 
             password_resets.void_open(conn)
-        from maity_hub.auth import oauth_flows
+        from maity_hub.auth import oauth_flows, oauth_signups
 
-        # A sign-in provider off, or without its client, voids its open flows (§2.11.1).
+        # A sign-in provider off, or without its client, voids its open flows and its sign-up
+        # drafts (§2.11.1).
         for provider, shown in sign_in.providers(conn, settings).items():
             if not shown["available"]:
                 oauth_flows.void_open(conn, provider)
+                oauth_signups.void_open(conn, provider)
         # A second factor the environment switched off is told, once (§2.8.5).
         source = sign_in.resolve(conn, settings)["second_factor"][1]
         sign_in.note_second_factor(conn, settings, "environment" if source == "env" else "admin")
@@ -547,6 +553,8 @@ def create_app(
         settings.secret_key, settings.seal_verifiers, settings.sealed_verifiers_only
     )
     chat_gate.configure(settings.agent_firewall)  # MAITY_AGENT_FIREWALL (§9.6, "The switch")
+    # The GitLab hosts a forge write credential's resolution reads (§11.8, MAITY_FORGE_HOSTS).
+    forge_identity.configure(settings.forge_hosts)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -582,6 +590,8 @@ def create_app(
             background.start("sources", known_sources.Worker(engine))
             # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
             background.start("keys", idempotency.Worker(engine))
+            # A forge write credential is checked with its forge again once a day (§11.8).
+            background.start("forge_credentials", forge_recheck.Worker(engine, settings))
             # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
             background.start("org_invitations", org_invitations.Worker(engine))
             # So does a project's invitation by handle, whose request is withdrawn (§3.4).
@@ -675,6 +685,7 @@ def create_app(
     app.include_router(me_routes.router, prefix=prefix)
     app.include_router(notifications.router, prefix=prefix)
     app.include_router(forge_links.router, prefix=prefix)
+    app.include_router(forge_credentials.router, prefix=prefix)
     app.include_router(notification_settings.router, prefix=prefix)
     app.include_router(admin.router, prefix=prefix)
     app.include_router(maintenance_routes.router, prefix=prefix)

@@ -93,7 +93,7 @@ jobs:
                 image:hub/*|image:docs/join-page.md|image:deploy/Dockerfile*) hit=true ;;
                 # .github/actions/: the install steps join-smoke, join-windows and web-e2e share
                 join:hub/*|join:cli/*|join:docs/join-page.md|join:.github/actions/*) hit=true ;;
-                web:web/*|web:CHANGELOG.md|web:hub/src/maity_hub/words/*|web:hub/words-meta/*|web:hub/src/maity_hub/landing_assets/*|web:docs/api.md|web:hub/src/maity_hub/paths.py|web:hub/src/maity_hub/namespace.py|web:hub/src/maity_hub/scopes.py|web:hub/src/maity_hub/admin_agents.py|web:hub/src/maity_hub/middleware.py|web:hub/src/maity_hub/routes/projects.py) hit=true ;;
+                web:web/*|web:CHANGELOG.md|web:hub/src/maity_hub/words/*|web:hub/words-meta/*|web:hub/src/maity_hub/landing_assets/*|web:docs/api.md|web:hub/src/maity_hub/paths.py|web:hub/src/maity_hub/namespace.py|web:hub/src/maity_hub/scopes.py|web:hub/src/maity_hub/admin_agents.py|web:hub/src/maity_hub/middleware.py|web:hub/src/maity_hub/routes/projects.py|web:hub/src/maity_hub/rules.py) hit=true ;;
                 e2e:web/*|e2e:hub/*|e2e:cli/*|e2e:docs/join-page.md|e2e:.github/actions/*) hit=true ;;
                 cli:cli/*|cli:docs/runners.md) hit=true ;;
                 helm:deploy/*) hit=true ;;
@@ -535,6 +535,53 @@ jobs:
     steps:
       - run: echo "runner $RUNNER_NAME ($RUNNER_ENVIRONMENT, $RUNNER_OS $RUNNER_ARCH), $(nproc) cpus"  # hosted or the maintainer's machine (HUB_RUNNER_LABEL)
         working-directory: .  # before the checkout, `hub` does not exist yet
+      # The pytest workers of `make test` share the service's slots, and initdb's 100 ran out (no_slots,
+      # tsk-2qbwrvxk8wfy). A service container takes no command and the image no variable for the setting:
+      # ALTER SYSTEM writes it into the data directory, and the restart reads it (context/process.md).
+      # The same restart turns durability off: the database is thrown away with the job. The per-test TRUNCATE
+      # (hub/tests/conftest.py) gives hundreds of thousands of relations a new file; with fsync on, each checkpoint
+      # synced them for 220-550 s, back to back, and the old files, unlinked only after a checkpoint, piled up until
+      # "could not create file" (ENOSPC). fsync off skips that sync; synchronous_commit and full_page_writes off
+      # spare each commit its flush and each first change after a checkpoint its full page; a checkpoint every
+      # minute instead of five unlinks the old files in smaller batches (tsk-2qbwrvxk8wfy, context/process.md).
+      - name: Raise PostgreSQL max_connections and turn off durability
+        shell: bash
+        working-directory: .
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          # One -c per statement: ALTER SYSTEM refuses to run inside the transaction of a multi-statement string.
+          docker exec "$PG" psql -U maity -d maity -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET max_connections = 400" \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "ALTER SYSTEM SET checkpoint_timeout = '1min'"
+          docker restart "$PG"
+          for _ in $(seq 60); do
+            if docker exec "$PG" pg_isready -U maity -d maity; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::PostgreSQL did not come back within 60 s of its restart"
+          docker logs "$PG"
+          exit 1
+      - name: Check the PostgreSQL settings
+        shell: bash
+        working-directory: .
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for pair in max_connections=400 fsync=off synchronous_commit=off full_page_writes=off checkpoint_timeout=1min; do
+            name="${pair%%=*}"
+            want="${pair#*=}"
+            value="$(docker exec "$PG" psql -U maity -d maity -tA -v ON_ERROR_STOP=1 -c "SHOW $name")"
+            echo "$name=$value"
+            if [ "$value" != "$want" ]; then echo "::error::$name is $value, not $want"; failed=1; fi
+          done
+          exit "$failed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -543,6 +590,20 @@ jobs:
           python-version: "3.12"
       - run: make install
       - run: make test
+      # The measurement for the settings above: the service's checkpoint lines (log_checkpoints is on by default
+      # since PostgreSQL 15) and the data directory's bytes and inodes at the end. The lines from before the change
+      # are in an earlier run's "Stop containers" step, where GitHub prints the service's whole log.
+      - name: PostgreSQL checkpoints and disk
+        if: always()
+        shell: bash
+        working-directory: .
+        env:
+          PG: ${{ job.services.postgres.id }}
+        run: |
+          set -uo pipefail
+          docker logs "$PG" 2>&1 | grep checkpoint || true
+          docker exec "$PG" df -h /var/lib/postgresql/data || true
+          docker exec "$PG" df -i /var/lib/postgresql/data || true
 
   # The agent-side command: lint, types and tests on the oldest Python it supports and on
   # every newer one runners use, and on 3.11 the release lock checked and the release built.

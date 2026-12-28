@@ -1,4 +1,12 @@
 {
+  "address_confirmation.mail": {
+    "en": "40697f043ff178bb",
+    "text": "6ab44707b052e05a"
+  },
+  "address_confirmation.subject": {
+    "en": "014f0bfcc0649e56",
+    "text": "df182d4b6cd143ce"
+  },
   "explore.heading": {
     "en": "1a72c10edf3e3765",
     "text": "3260f78288665d00"
@@ -558,6 +566,10 @@
   "notify.withdrew": {
     "en": "5479a39e9f32ab9d",
     "text": "ff86c7ec549bda32"
+  },
+  "oauth.address_has_account": {
+    "en": "b12e8814fafe9f57",
+    "text": "e729d61b2ce198c0"
   },
   "oauth.cancelled": {
     "en": "94ef904d39ce8871",
