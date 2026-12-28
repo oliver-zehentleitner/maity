@@ -114,6 +114,8 @@ window.Maity = window.Maity || {};
         const answer = await M.api.post(path, next ? { next } : {});
         const url = M.dom.safeUrl(answer && answer.authorize_url);
         if (!url || !/^https:\/\//.test(url)) throw new M.api.ApiError(M.t("device.provider.bad_url"), 0, path, "bad_url");
+        // The address confirmation's link (§2.11.4): its token outlasts the round trip in this tab only.
+        if (M.unconfirmed) M.unconfirmed.keepForProvider(next);
         window.location.assign(url);
       } catch (err) {
         buttons.forEach((b) => { b.disabled = false; });
