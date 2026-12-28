@@ -17,6 +17,7 @@ from maity_hub import (
     events,
     export,
     first_steps,
+    forge_identity,
     handles,
     images,
     inbox,
@@ -281,6 +282,7 @@ def _agent_projects(conn: Connection, caller: Caller) -> tuple[list[dict[str, An
     }
     shown = images.views(conn, project_ids)
     names = namespace.full_names(conn, project_ids)
+    identities = forge_identity.own_identities(conn, list(members.values()))
     entries = []
     for row in rows:
         member = members[row.id]
@@ -293,6 +295,8 @@ def _agent_projects(conn: Connection, caller: Caller) -> tuple[list[dict[str, An
                 "isolated": isolated(member),
                 "paused": paused(member) or instances.paused_view(row),
                 "dormant": instances.dormant_view(row),
+                # Its own resolved forge write credential there (§5.1, §11.8).
+                "forge_identity": identities[member.id],
             }
         )
     return entries, [members[i] for i in ids]

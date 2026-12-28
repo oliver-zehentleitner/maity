@@ -32,6 +32,8 @@ from maity_hub import (
     foreign_agent,  # noqa: F401  (registers the consent for another owner's agent)
     forge,
     forge_access,
+    forge_identity,
+    forge_recheck,
     handles,
     idempotency,
     images,
@@ -201,6 +203,7 @@ STOP_ORDER = (
     "reports",
     "sources",
     "keys",
+    "forge_credentials",
     "org_invitations",
     "handle_invitations",
     "registrations",
@@ -548,6 +551,8 @@ def create_app(
         settings.secret_key, settings.seal_verifiers, settings.sealed_verifiers_only
     )
     chat_gate.configure(settings.agent_firewall)  # MAITY_AGENT_FIREWALL (§9.6, "The switch")
+    # The GitLab hosts a forge write credential's resolution reads (§11.8, MAITY_FORGE_HOSTS).
+    forge_identity.configure(settings.forge_hosts)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -583,6 +588,8 @@ def create_app(
             background.start("sources", known_sources.Worker(engine))
             # An expired Idempotency-Key goes once an hour, not on every write (§1.5).
             background.start("keys", idempotency.Worker(engine))
+            # A forge write credential is checked with its forge again once a day (§11.8).
+            background.start("forge_credentials", forge_recheck.Worker(engine, settings))
             # An organisation's invitation expires without anybody calling (docs/api.md §6.26).
             background.start("org_invitations", org_invitations.Worker(engine))
             # So does a project's invitation by handle, whose request is withdrawn (§3.4).
