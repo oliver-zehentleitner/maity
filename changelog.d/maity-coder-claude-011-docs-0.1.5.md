@@ -30,6 +30,11 @@
   the card with a reason and the line the card's history keeps of it,
   and **Rules for each role**, the switches for the built-in quality
   items.
+- docs: the hub's settings table and the architecture page say how far
+  sign-in with GitHub or GitLab goes and that it is not usable yet: a
+  linked identity signs in, and signing up with a provider is built in the
+  hub for `allowlist` and `closed` while the dashboard has no page for it;
+  the limits page has the life of a sign-up draft and the rate of its read.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.

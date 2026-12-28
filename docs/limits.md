@@ -183,6 +183,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/routes/auth.py`, `LOGIN_BY_ADDRESS`; `hub/src/maity_hub/routes/device_codes.py`, `REDEEM_BY_ADDRESS`; `hub/src/maity_hub/routes/oauth.py`, `CALLBACK_BY_ADDRESS`; `hub/src/maity_hub/routes/joins.py`, `EXCHANGE_BY_ADDRESS`; `hub/src/maity_hub/routes/runners.py`, `PAIR_BY_ADDRESS`.
 - **Contract:** §2.1, §2.6.4, §2.11, §3.1, §15.2.
 
+### Sign-up draft of a sign-in provider
+
+- **Rule:** the draft that the hub makes when a sign-in provider sends back an identity no account has can be used once, within the first value; one source address reads its draft at most the second number of times in the window, counted apart from sign-in attempts.
+- **Value:** 10 minutes; 10 a minute.
+- **Change:** fixed.
+- **Why:** a draft should not outlive the visit that made it: 10 minutes leave room to fill in four fields, and a person who runs out starts again from the login page (the contract, §2.11.3). The read has a count of its own because loading the page again is no sign-in attempt (the contract, §2.11.7); its value has no recorded reason.
+- **Code:** `hub/src/maity_hub/auth/oauth_signups.py`, `LIFETIME`; `hub/src/maity_hub/routes/oauth.py`, `SIGNUP_PAGE_BY_ADDRESS`.
+- **Contract:** §2.11.3, §2.11.6, §2.11.7.
+
 ### Setting up a second factor
 
 - **Rule:** an enrolment that is not confirmed lapses after the first value; one person starts at most the second number of enrolments in the window; a person gets the third number of recovery codes.

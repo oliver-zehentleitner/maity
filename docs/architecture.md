@@ -421,6 +421,14 @@ the same session (§2.1, §2.6):
 - **sign-in link by mail**, a link and a six-digit code, offered only
   when mail is configured and the human has not switched it off.
 
+Sign-in with a github.com or gitlab.com account (§2.11) is off by
+default and not usable yet. The hub signs in an identity that is linked
+to an account, and the login page offers a provider the operator
+switched on. But an identity is linked only by signing up with it, which
+the hub does for an instance whose registration is `allowlist` or
+`closed` while the dashboard has no page for that sign-up, and linking a
+provider to an existing account is not built.
+
 A human who enrolled a **second factor** (TOTP with ten recovery codes)
 gives it after every first factor, and again before a few sensitive
 calls (step-up, §2.8.4). An instance may make mail the second factor
