@@ -90,6 +90,20 @@ window.Maity = window.Maity || {};
     return h("p", { class: "muted msg-redacted history-removed", tabindex: "-1" }, said, t.at ? " · " + formatTime(t.at) : "");
   }
 
+  // A move to done made past the approved-head rule (§6.4 "The override", §6.15), under its `status`
+  // entry: that it was, the merged head, short, and the reason as Markdown. A reader from outside
+  // gets the gate alone; after a redaction the reason is the tombstone, and the line says it is gone.
+  function historyOverride(ctx, e) {
+    const o = e.override;
+    if (!o || typeof o !== "object" || o.gate !== "head_approvals") return null;
+    const head = typeof o.merged_head === "string" && o.merged_head ? o.merged_head.slice(0, 7) : "";
+    const said = h("p", { class: "history-override" }, head ? M.t("cardpanel.history.override.head", { merged: head }) : M.t("cardpanel.history.override"));
+    if (typeof o.reason === "string" && o.reason) {
+      return [said, h("div", { class: "md history-override-reason" }, M.markdown(o.reason, M.ids.where(ctx), { hrefOf: (id) => ctx.link("team", id), ctx }))];
+    }
+    return [said, o.reason && typeof o.reason === "object" ? h("p", { class: "muted msg-redacted history-override-removed" }, M.t("cardpanel.history.override.reason_removed")) : null];
+  }
+
   // `act` is {may(e), remove(e)} for a reader who may redact (§6.15), else null: Remove stands
   // under every entry that is not removed yet, and the tombstone under one that is.
   function historyLine(ctx, e, act) {
@@ -101,13 +115,14 @@ window.Maity = window.Maity || {};
       : act && act.may(e) ? h("p", { class: "history-actions" },
         h("button", { type: "button", class: "small history-remove", "aria-label": e.field === "created" ? M.t("cardpanel.history.remove.label_of_created", { who: whoText(ctx, e.actor), when: formatTime(e.at) }) : M.t("cardpanel.history.remove.label_of", { who: whoText(ctx, e.actor), field, when: formatTime(e.at) }), onclick: () => act.remove(e) }, M.t("cardpanel.history.remove"))) : null;
     if (e.field === "created") return h("li", attrs, M.tn("cardpanel.history.created", { who }), when, tail);
-    if (e.redacted) return h("li", attrs, M.tn("cardpanel.history.changed_removed", { who, field }), when, tail);
+    const over = historyOverride(ctx, e);
+    if (e.redacted) return h("li", attrs, M.tn("cardpanel.history.changed_removed", { who, field }), when, over, tail);
     if (e.diff) {
       return h("li", attrs, M.tn("cardpanel.history.changed", { who, field }), when,
         h("details", null, h("summary", null, M.t("cardpanel.history.what_changed")), h("pre", { class: "history-diff" }, e.diff)), tail);
     }
     return h("li", attrs, M.tn("cardpanel.history.changed_value", { who, field,
-      before: h("span", { class: "history-before" }, fieldValue(e.field, e.before)), after: h("span", { class: "history-after" }, fieldValue(e.field, e.after)) }), when, tail);
+      before: h("span", { class: "history-before" }, fieldValue(e.field, e.before)), after: h("span", { class: "history-after" }, fieldValue(e.field, e.after)) }), when, over, tail);
   }
 
   // A commit's checks and its required check's status (§6.13, §6.6), in words (js/words.js).
@@ -156,6 +171,8 @@ window.Maity = window.Maity || {};
     // bar beside Close, its title the panel's heading, where the focus goes.
     const heading = h("h2", { class: "panel-title", id: "card-panel-title", tabindex: "-1" }, M.ids.link(c.title, where));
     const cardSlot = h("div", { class: "card-panel-card" }, cardEl);
+    // The board's form for closing past the approved-head rule (js/board-edit.js overrideForm), above the description.
+    const overrideSlot = h("div", { class: "card-override-slot" });
     const notesBox = h("div", { class: "card-notes" });
     // The history list is drawn again by each read; a removal's line stays below it.
     const historyBox = h("div", { class: "card-history" });
@@ -195,6 +212,7 @@ window.Maity = window.Maity || {};
       reporting ? reporting.slot : null,
       heading,
       cardSlot,
+      overrideSlot,
       h("h3", null, M.t("cardpanel.description")),
       c.body ? h("div", { class: "md card-body" }, M.markdown(c.body, where, { mentions: c.mentions, hrefOf: (id) => ctx.link("team", id), ctx }))
         : h("p", { class: "muted" }, M.t("cardpanel.description.none")),
@@ -584,6 +602,9 @@ window.Maity = window.Maity || {};
       el: box,
       id: c.id,
       focus: () => heading.focus(),
+      // The override form shown (its element) or taken away (null); the history read again after the move.
+      override: (el) => { clear(overrideSlot); if (el) append(overrideSlot, el); },
+      history: () => history(),
       // The board redrew: the card part follows, and the heading with its
       // title, which may have changed (H on #461); the rest stays as read.
       update: (fresh) => {

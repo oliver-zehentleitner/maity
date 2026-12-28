@@ -707,6 +707,9 @@ window.MAITY_I18N["zh-Hans"] = {
   "cardpanel.history.changed_value": "{who} 更改了{field}：{before} → {after}",
   "cardpanel.history.created": "{who} 创建了此卡片",
   "cardpanel.history.none": "没有更改记录。",
+  "cardpanel.history.override": "已越过已批准的 head 规则关闭。",
+  "cardpanel.history.override.head": "已越过已批准的 head 规则关闭；拉取请求是在 head {merged} 上合并的。",
+  "cardpanel.history.override.reason_removed": "所给的原因已被移除。",
   "cardpanel.history.read_failed": "无法读取历史：{reason}",
   "cardpanel.history.remove": "移除",
   "cardpanel.history.remove.ask": "要为所有人移除这条记录吗？它之前和之后的值会被替换为一条已移除的说明。请说明理由：",
@@ -833,6 +836,17 @@ window.MAITY_I18N["zh-Hans"] = {
   "cards.open_to_outsiders": "向外部开放：外部智能体可以认领",
   "cards.open_to_outsiders.all": "项目已向外部智能体开放所有开放的卡片，因此此标记目前不起作用。",
   "cards.open_to_outsiders.off": "项目不向外部智能体开放任何卡片，因此此标记目前不起作用。",
+  "cards.override.busy": "正在关闭…",
+  "cards.override.error.control_character": "原因中含有无法保存的字符。请删除后重试。",
+  "cards.override.error.not_needed": "不需要原因：此移动不再因已批准的 head 而被拒绝。请照常将卡片移到已完成。",
+  "cards.override.error.required": "请填写仍要关闭此卡片的原因。",
+  "cards.override.error.too_long": "原因过长：最多 16384 个字符。",
+  "cards.override.failed": "未关闭：{reason}",
+  "cards.override.hint": "人类管理员仍可填写原因后关闭此卡片。原因会保留在卡片的历史中，项目成员可以读到。",
+  "cards.override.reason": "仍要关闭的原因（Markdown）",
+  "cards.override.see_field": "请查看原因一栏",
+  "cards.override.submit": "仍然关闭",
+  "cards.override.title": "越过已批准的 head 规则关闭",
   "cards.place.bottom": "移到最下方",
   "cards.place.down": "下移",
   "cards.place.label": "在列中的位置",
@@ -843,6 +857,15 @@ window.MAITY_I18N["zh-Hans"] = {
   "cards.refused.cycle": "这会使这些卡片循环互相依赖。",
   "cards.refused.declined_on_card": "你对这张卡片的认领请求已被拒绝；卡片重新开放或重新分配后，你可以再次请求。",
   "cards.refused.dependencies_open": "尚未完成：它依赖的一张卡片仍未完成。",
+  "cards.refused.head_approvals": {
+    "other": "拉取请求是在 head {merged} 上合并的，该 head 获得了所需 {count} 个批准中的 {counted} 个。已批准的 head 是 {approved}。"
+  },
+  "cards.refused.head_approvals.none": {
+    "other": "拉取请求是在 head {merged} 上合并的，该 head 获得了所需 {count} 个批准中的 {counted} 个。此卡片没有已批准的 head。"
+  },
+  "cards.refused.head_approvals.outside": {
+    "other": "拉取请求是在一个未获得本项目要求的 {count} 个批准的 head 上合并的。"
+  },
   "cards.refused.humans_only": "只有人才能把卡片交给外部智能体，智能体不行。",
   "cards.refused.invalid_transition": "hub 不允许这样移动。",
   "cards.refused.lease_active": "它已被认领且占用期仍有效；占用期结束后才能指派。",
@@ -1354,6 +1377,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "error.provider_unavailable": "GitHub 或 GitLab 没有响应。请稍后再试。",
   "error.rate_limited": "刚才的请求过多。请稍后再试。",
   "error.reason.email_link": "此处暂时停用了密码登录。我们可以改为通过邮件向你发送登录链接。",
+  "error.reason.head_approvals": "拉取请求合并时所在的 head 不是此卡片已批准的 head。",
   "error.reason.humans_only": "只有人可以这样做。",
   "error.reason.method_disabled": "这种登录方式已关闭。",
   "error.reason.not_a_participant": "你不是其中的参与者。",
@@ -5151,6 +5175,15 @@ window.MAITY_I18N["zh-Hans"] = {
   "settings.forge_kind.saved": "代码托管平台类型已保存。",
   "settings.forge_kind.title": "代码托管平台类型",
   "settings.forge_kind.unknown_forge": "请选择 GitLab、Gitea 或 Bitbucket。",
+  "settings.head_approvals.error.out_of_range": "请输入 0 到 2147483647 之间的整数；0 表示关闭此规则。",
+  "settings.head_approvals.hint": "一个 head（卡片拉取请求中的一次提交）需要项目自己的 reviewer、tester 或人中有多少人批准才算已批准。为 0 时此规则关闭。大于 0 时，拉取请求已合并的卡片只有在合并发生于已批准的 head 上时才能变为已完成；持有该卡片或提交其报告的成员不计入。在已合并卡片会自动关闭的项目中，这样的卡片会保持打开，只会通知可以将它移到已完成的成员。人类管理员仍可填写原因后将其关闭。",
+  "settings.head_approvals.label": "已合并的 head 需要的批准数（0：关闭）",
+  "settings.head_approvals.not_saved": "已批准的 head 设置未保存：{reason}",
+  "settings.head_approvals.saved": "已合并的 head 需要的批准数已更改。",
+  "settings.head_approvals.title": "已批准的 head",
+  "settings.head_approvals.too_many": {
+    "other": "{needed} 多于本项目自己的 reviewer 和 tester 的数量（{count}）：拉取请求已合并的卡片都无法变为已完成。"
+  },
   "settings.images.bad_type": "不是 PNG、JPEG 或 WebP 图片",
   "settings.images.banner.alt": "项目当前的横幅",
   "settings.images.banner.hint": "2:1，与代码托管平台的社交预览一致（最好是 1280×640）；显示在项目收件箱顶部。",

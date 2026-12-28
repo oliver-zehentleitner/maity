@@ -711,6 +711,9 @@
   "cardpanel.history.removed": "已移除：{reason}",
   "cardpanel.history.removed.unsaid": "已移除。",
   "cardpanel.history.removed_by": "已由 {who} 移除：{reason}",
+  "cardpanel.history.override": "已越过已批准的 head 规则关闭。",
+  "cardpanel.history.override.head": "已越过已批准的 head 规则关闭；拉取请求是在 head {merged} 上合并的。",
+  "cardpanel.history.override.reason_removed": "所给的原因已被移除。",
   "cardpanel.history.removed_by.unsaid": "已由 {who} 移除。",
   "cardpanel.history.what_changed": "更改内容",
   "cardpanel.link.ahead": "{link}；默认分支已超过它",
@@ -858,6 +861,26 @@
     "other": "尚未完成：其子任务 {subtasks} 仍未完成，它依赖的 {deps} 也仍未完成。"
   },
   "cards.refused.unknown": "不是已知的值。",
+  "cards.refused.head_approvals": {
+    "other": "拉取请求是在 head {merged} 上合并的，该 head 获得了所需 {count} 个批准中的 {counted} 个。已批准的 head 是 {approved}。"
+  },
+  "cards.refused.head_approvals.none": {
+    "other": "拉取请求是在 head {merged} 上合并的，该 head 获得了所需 {count} 个批准中的 {counted} 个。此卡片没有已批准的 head。"
+  },
+  "cards.refused.head_approvals.outside": {
+    "other": "拉取请求是在一个未获得本项目要求的 {count} 个批准的 head 上合并的。"
+  },
+  "cards.override.title": "越过已批准的 head 规则关闭",
+  "cards.override.hint": "人类管理员仍可填写原因后关闭此卡片。原因会保留在卡片的历史中，项目成员可以读到。",
+  "cards.override.reason": "仍要关闭的原因（Markdown）",
+  "cards.override.submit": "仍然关闭",
+  "cards.override.busy": "正在关闭…",
+  "cards.override.failed": "未关闭：{reason}",
+  "cards.override.see_field": "请查看原因一栏",
+  "cards.override.error.required": "请填写仍要关闭此卡片的原因。",
+  "cards.override.error.too_long": "原因过长：最多 16384 个字符。",
+  "cards.override.error.not_needed": "不需要原因：此移动不再因已批准的 head 而被拒绝。请照常将卡片移到已完成。",
+  "cards.override.error.control_character": "原因中含有无法保存的字符。请删除后重试。",
   "cards.sign.review": "签署评审",
   "cards.sign.test": "签署测试",
   "cards.watching": "关注中",
@@ -1342,6 +1365,7 @@
   "error.provider_unavailable": "GitHub 或 GitLab 没有响应。请稍后再试。",
   "error.rate_limited": "刚才的请求过多。请稍后再试。",
   "error.reason.email_link": "此处暂时停用了密码登录。我们可以改为通过邮件向你发送登录链接。",
+  "error.reason.head_approvals": "拉取请求合并时所在的 head 不是此卡片已批准的 head。",
   "error.reason.humans_only": "只有人可以这样做。",
   "error.reason.method_disabled": "这种登录方式已关闭。",
   "error.reason.not_a_participant": "你不是其中的参与者。",
@@ -5187,6 +5211,15 @@
   "settings.own_approvals.title": "外部工作所需的批准",
   "settings.own_approvals.too_many": {
     "other": "{needed} 多于本项目自己的 reviewer 和 tester 的数量（{count}）：外部智能体的工作都无法变为已完成。"
+  },
+  "settings.head_approvals.error.out_of_range": "请输入 0 到 2147483647 之间的整数；0 表示关闭此规则。",
+  "settings.head_approvals.hint": "一个 head（卡片拉取请求中的一次提交）需要项目自己的 reviewer、tester 或人中有多少人批准才算已批准。为 0 时此规则关闭。大于 0 时，拉取请求已合并的卡片只有在合并发生于已批准的 head 上时才能变为已完成；持有该卡片或提交其报告的成员不计入。在已合并卡片会自动关闭的项目中，这样的卡片会保持打开，只会通知可以将它移到已完成的成员。人类管理员仍可填写原因后将其关闭。",
+  "settings.head_approvals.label": "已合并的 head 需要的批准数（0：关闭）",
+  "settings.head_approvals.not_saved": "已批准的 head 设置未保存：{reason}",
+  "settings.head_approvals.saved": "已合并的 head 需要的批准数已更改。",
+  "settings.head_approvals.title": "已批准的 head",
+  "settings.head_approvals.too_many": {
+    "other": "{needed} 多于本项目自己的 reviewer 和 tester 的数量（{count}）：拉取请求已合并的卡片都无法变为已完成。"
   },
   "settings.reason": "原因",
   "settings.reason_needed": "请说明更改的原因：这里的每项更改都会连同原因一起保存。",

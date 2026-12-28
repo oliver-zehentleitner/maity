@@ -1369,10 +1369,67 @@ window.Maity = window.Maity || {};
     return data[slug + "/invitations.json"].items;
   }
 
+  // §6.4 `policy.head_approvals`: the done refusal of a card merged on a head that is not approved.
+  // Counted is only a human's own move (§2.3) and signatures on the current revision. Left out, where
+  // the hub counts it: a member's `approve` review result for the card; the fixtures hold none for a
+  // card and the smoke test sends none. An outside agent gets `needed` alone, as from the hub.
+  function headApprovalsGate(slug, card, signed, path) {
+    const p = project(slug, path);
+    const needed = (p.policy || {}).head_approvals;
+    const report = card.report || {};
+    const seen = report.observed || {};
+    if (!Number.isInteger(needed) || needed < 1 || report.code === false || report.pr_status !== "found"
+      || seen.pr_state !== "merged" || typeof seen.pr_head_sha !== "string") return;
+    const leftOut = [card.claim && card.claim.holder, report.reported_by];
+    const by = {};
+    const give = (head, who) => { if (who && who.startsWith("hum-") && !leftOut.includes(who)) (by[head] = by[head] || new Set()).add(who); };
+    if (me().member.kind === "human" && (tasksReview(slug) || tasksTest(slug))) give(seen.pr_head_sha, me().member.id);
+    Object.values(signed || {}).forEach((mark) => { if (mark && mark.revision === report.revision && typeof report.head === "string") give(report.head, mark.by); });
+    const counted = (by[seen.pr_head_sha] || new Set()).size;
+    if (counted >= needed) return;
+    const approved = Object.keys(by).filter((head) => by[head].size >= needed).sort().pop() || null;
+    const outside = trustIn(slug) === "outside" && p.repository_public !== true;
+    fail(403, "forbidden", "the pull request was merged on a head that is not an approved head of this card", path,
+      outside ? { reason: "head_approvals", needed } : { reason: "head_approvals", merged_head: seen.pr_head_sha, approved_head: approved, needed, counted });
+  }
+
+  // §6.4 "The override": `head_override` as the hub checks it (routes/tasks.py, approved_head.override_reason):
+  // an agent, then a human without project:admin, whatever the value; then the value, stored as sent.
+  // Differences: white space is JavaScript's (trim), and the credential check (§1.3) is not played.
+  function headOverride(slug, value, path) {
+    if (me().member.kind !== "human") fail(403, "forbidden", "only a human overrides the approved head", path, { reason: "humans_only" });
+    if (!scopeIn(slug, "project:admin")) fail(403, "forbidden", "an override of the approved head needs it", path, { scope: "project:admin" });
+    const bad = typeof value !== "string" || !value.trim() ? "required" : /\x00|\p{Cs}/u.test(value) ? "control_character"
+      : [...value].length > 16384 ? "too_long" : null;
+    if (bad) fail(400, "invalid", "the request does not validate", path, { fields: { head_override: bad } });
+    return value;
+  }
+  // The `status` entry of a move made with an override (§6.15). The fixture hub records no other
+  // PATCH in the history; this one it does, so the card's panel shows the override.
+  function overrideEntry(slug, id, before, override) {
+    const data = fixtures();
+    const key = slug + "/task-history.json";
+    if (!data[key]) data[key] = {};
+    const entries = data[key][id] || (data[key][id] = []);
+    const who = me().member;
+    entries.unshift({ id: localId("hst"), at: nowIso(), actor: { member_id: who.id, handle: who.handle, kind: who.kind, session_id: null },
+      field: "status", before, after: "done", diff: null, override });
+  }
+  // An entry as its reader gets it (§6.15): from outside, while the repository is not known to be
+  // public, an override is its gate alone, redacted or not.
+  function historyFor(slug, entry, path) {
+    if (!entry.override || !(trustIn(slug) === "outside" && project(slug, path).repository_public !== true)) return entry;
+    return Object.assign({}, entry, { override: { gate: entry.override.gate } });
+  }
+
   function patchCard(slug, id, body, path) {
     // open_to_outsiders first, as the hub checks it (§6.4, routes/tasks.py patch_task): before the
     // card is looked up and before the editor rule, so a refused PATCH takes no effect at all.
     openToOutsiders(slug, body, path);
+    // §6.4 "The override": who sends it, then what it holds, both before the card (patch_task).
+    const overrideReason = "head_override" in body ? headOverride(slug, body.head_override, path) : null;
+    const notNeeded = () => fail(400, "invalid", "the request does not validate", path, { fields: { head_override: "not_needed" } });
+    let override = null;
     const list = file(slug, "tasks.json", path).items;
     const card = list.find((x) => x.id === id);
     if (!card) fail(404, "not_found", "no such card", path);
@@ -1385,13 +1442,16 @@ window.Maity = window.Maity || {};
     const report = card.report || {};
     const mergedBlocked = card.status === "blocked" && card.status_before_block === "review" && authority !== "reviewer_and_tester"
       && (report.observed || {}).pr_state === "merged" && report.mismatch === false;
-    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status")
+    const reviewMove = keys.filter((k) => k !== "approve" && k !== "head_override").length === 1 && keys.includes("status")
       && (card.status === "review" ? ["done", "in_progress"].includes(body.status) : mergedBlocked && body.status === "done");
     if ("approve" in body && !(authority === "reviewer_and_tester" && card.status === "review" && body.status === "done")) fail(400, "invalid", "the request does not validate", path, { fields: { approve: "not_applicable" } });
     const hasAuthority = authority === "holder" ? holds : authority === "reviewer" ? tasksReview(slug) : authority === "tester" ? tasksTest(slug)
       : authority === "reviewer_and_tester" ? tasksReview(slug) || tasksTest(slug) : tasksAdmin(slug);
     const editor = holds || card.created_by === meId || tasksAdmin(slug);
     if (!editor && !(reviewMove && hasAuthority)) fail(403, "forbidden", "only the holder, the creator or an admin edits a card", path, { scope: "tasks:admin" });
+    // No move to done in this call: before anything is written (the hub decides it last, with nothing kept).
+    if (overrideReason !== null && !(body.status === "done" && card.status !== "done")) notNeeded();
+    const statusWas = card.status;
     if ("parent" in body || "related" in body || ("status" in body && card.parent)) {
       subtaskEdges(slug, list, card, body, path, { parent: card.parent || null, status: card.status });
     }
@@ -1410,6 +1470,9 @@ window.Maity = window.Maity || {};
       }
       // §6.4: a signature, and the card stays in review until both are there; a rework clears them.
       if (authority === "reviewer_and_tester" && from === "review" && to === "in_progress") card.approvals = null;
+      // For the approved-head gate below.
+      const signedWas = JSON.stringify(card.approvals);
+      let signed = null;
       if (authority === "reviewer_and_tester" && from === "review" && to === "done") {
         const held = [["review", tasksReview(slug)], ["test", tasksTest(slug)]].filter(([, may]) => may).map(([slot]) => slot);
         const slot = body.approve || (held.length === 1 ? held[0] : null);
@@ -1421,7 +1484,13 @@ window.Maity = window.Maity || {};
         if (!a[slot]) a[slot] = { by: meId, at: nowIso(), revision: card.report ? card.report.revision : null };
         card.approvals = a;
         const revision = card.report ? card.report.revision : null;
-        if (!(a.review && a.test && a.review.revision === revision && a.test.revision === revision)) { card.updated_at = nowIso(); return card; }
+        if (!(a.review && a.test && a.review.revision === revision && a.test.revision === revision)) {
+          // A signature that does not close the card meets no gate: with an override nothing of the call is kept.
+          if (overrideReason !== null) { if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas); notNeeded(); }
+          card.updated_at = nowIso();
+          return card;
+        }
+        signed = a;
         card.approvals = null;
       }
       if (to === "done") {
@@ -1433,8 +1502,22 @@ window.Maity = window.Maity || {};
         if (card.kind === "release" && !(card.release && card.release.readiness && card.release.readiness.ready)) {
           fail(409, "release_not_ready", "the release is not ready", path, { blocking: (card.release.readiness || {}).blocking || [] });
         }
+        // §6.4 `policy.head_approvals`, last; refused, nothing changes, this call's signature included.
+        // With `head_override` the refusal is lifted and kept for the history; without a refusal, `not_needed`.
+        try { headApprovalsGate(slug, card, signed, path); } catch (refused) {
+          if (overrideReason === null) {
+            if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas);
+            throw refused;
+          }
+          override = { gate: "head_approvals", reason: overrideReason, merged_head: card.report.observed.pr_head_sha };
+        }
+        if (overrideReason !== null && !override) {
+          if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas);
+          notNeeded();
+        }
       }
       card.status = to;
+      if (override) overrideEntry(slug, card.id, statusWas, override);
       card.closed_at = closed.includes(to) ? nowIso() : null;
       // A closed card holds no claim, and no block (§6.4: the remembered status goes too).
       if (closed.includes(to)) { card.claim = null; card.blocked_by_request = null; card.status_before_block = null; }
@@ -6749,7 +6832,7 @@ window.Maity = window.Maity || {};
     }],
     ["GET", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/history$/, (m, body, path) => {
       if (!file(m[1], "tasks.json", path).items.some((c) => c.id === m[2])) fail(404, "not_found", "Not found", path);
-      return { items: (fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || [], next_cursor: null };
+      return { items: ((fixtures()[m[1] + "/task-history.json"] || {})[m[2]] || []).map((e) => historyFor(m[1], e, path)), next_cursor: null };
     }],
     // A history entry removed (§6.15, §8.5): events:admin, humans only; `before`, `after` and `diff`
     // become the tombstone and `redacted` is set, `id`, `at`, `actor` and `field` stay. A removed entry
@@ -6764,6 +6847,8 @@ window.Maity = window.Maity || {};
       if (entry.redacted) return entry;
       const mark = { redacted: true, reason: body.reason.trim(), by: who.id, at: nowIso() };
       Object.assign(entry, { before: mark, after: mark, diff: mark, redacted: true });
+      // §6.15: an override's reason, a human's text, goes too; its gate and merged head stay.
+      if (entry.override) entry.override = { gate: entry.override.gate, reason: mark, merged_head: entry.override.merged_head };
       return entry;
     }],
     // A watch (docs/api.md §6.4): the reader's own, on the card as the fixture has it.

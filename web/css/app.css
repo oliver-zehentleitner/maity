@@ -2205,7 +2205,12 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .card-note-form button { justify-self: start; }
 /* A note's Edit and Remove under its text; the edit in place as the post form. */
 .card-note-actions, .card-note-edit-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
-.history-actions, .history-removed { margin: 4px 0 0; }
+.history-actions, .history-removed, .history-override, .history-override-removed { margin: 4px 0 0; }
+/* Closing a card past the approved-head rule (docs/api.md §6.4, "The override"): the form above the description. */
+.card-override { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; }
+.card-override h3 { margin-top: 0; }
+.card-override p { margin: 0; }
+.card-override textarea { width: 100%; box-sizing: border-box; }
 .card-note-edit-form { display: grid; gap: 6px; margin-top: 6px; }
 .card-note-edited { font-size: 0.875em; }
 .card a.card-open { color: inherit; text-decoration: none; }
