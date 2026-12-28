@@ -642,14 +642,15 @@ jobs:
           make lock-check UV="$RUNNER_TEMP/tools/bin/uv"
           make release-build
 
-  # About 15 minutes, against about 7 on Linux; only when cli/ changes. Not on 3.14 or 3.15 as
+  # About 29 minutes today (about 15 earlier), against about 7 on Linux; only when cli/ changes. Not on 3.14 or 3.15 as
   # the cli job is: what those Pythons changed is POSIX search permission, which Windows does not
-  # have, and each Windows leg costs every CLI pull request about 15 minutes (tsk-0tje3vzzedtx).
+  # have, and each Windows leg costs every CLI pull request that time (tsk-0tje3vzzedtx).
   cli-windows:
     needs: changes
     if: needs.changes.outputs.cli == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
+    # 45, not the 30 of the other jobs: the tests take about 29 minutes (req-g5n25gm86g6k).
+    timeout-minutes: 45  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     strategy:
       fail-fast: false
       matrix:
@@ -668,7 +669,7 @@ jobs:
       # The runner too: the tests import it (conftest), though its own tests are not collected here.
       - run: pip install --no-deps --no-build-isolation -e . -e runner
       # --durations=30: the 30 slowest test phases at the end of the log, the data for the next slow run
-      # (both legs took 26-28 of the 30 minutes, tsk-2qpv0jper2mn).
+      # (both legs took 26-28 of the 30 minutes the job then had, tsk-2qpv0jper2mn).
       - run: python -m pytest -q --tb=short --durations=30
 
   # The PowerShell join lines in the shells they are for. Its own job, not a step of cli-windows:
@@ -677,7 +678,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.join == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
+    # 45 as cli-windows, not the 30 of the other jobs (req-g5n25gm86g6k).
+    timeout-minutes: 45  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
     defaults:
       run:
         working-directory: .

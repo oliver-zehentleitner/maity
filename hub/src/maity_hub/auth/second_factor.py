@@ -99,6 +99,13 @@ UNCONFIRMED_ENROLMENT_CALLS = Calls(
     ("POST", "/me/address-confirmation"),
     ("POST", "/me/address-confirmation/confirm"),
 )
+# The two ways out of a `via: email` second-factor session of an unconfirmed account without
+# TOTP, so an address that was taken or never arrives does not hold the identity (§2.8.2,
+# §2.11.4); each takes the password in its body.
+UNCONFIRMED_SECOND_STEP_CALLS = Calls(
+    ("POST", "/me/address-confirmation"),
+    ("POST", "/me/deletion"),
+)
 
 
 # --- reading -------------------------------------------------------------------------
@@ -150,12 +157,22 @@ def must_enrol(
         # lost fails closed at the second step.
         if mail_factor.address_of(conn, human_id) is not None:
             return False
+        if _unconfirmed(conn, human_id):
+            # Never "never had one": its mail factor goes to the unconfirmed address, which an
+            # enrolment on the first factor alone would skip (§2.8.8, §2.11.3).
+            return False
         return reset or not mail_factor.ever_had_address(conn, human_id)
     if reset:
         return True
     return current == "required_admins" and (
         admin.is_instance_admin(conn, human_id) or owns_a_project(conn, human_id)
     )
+
+
+def _unconfirmed(conn: Connection, human_id: str) -> bool:
+    from maity_hub import unconfirmed  # here: `unconfirmed` imports from the auth package
+
+    return unconfirmed.is_unconfirmed(conn, human_id)
 
 
 def asks(conn: Connection, hub: Settings, human_id: str, *, current: str | None = None) -> bool:
@@ -246,6 +263,8 @@ def gate(conn: Connection, hub: Settings, caller: Caller, method: str, path: str
         raise SessionEnded(row.id_hash, by)
     # A path without `/api/v1` is read as one below it; only API routes come here.
     below = path.removeprefix(API)
+    if current == "second_factor" and _way_out(conn, hub, row, method, below):
+        return  # replacing the address, or the deletion, with the password (§2.11.4)
     if current == "second_factor" and not SECOND_STEP_CALLS.admits(method, below):
         raise refused("second_factor_required", "this session owes the second factor")
     if current == "enrolment" and _moved_call(conn, caller, row, method, below):
@@ -261,9 +280,25 @@ def _unconfirmed_call(conn: Connection, row: Any, method: str, path: str) -> boo
     enrolment session reaches (§2.8.5, §2.11.4)."""
     if not UNCONFIRMED_ENROLMENT_CALLS.admits(method, path):
         return False
-    from maity_hub import unconfirmed  # here: `unconfirmed` imports from the auth package
+    return _unconfirmed(conn, row.human_id)
 
-    return unconfirmed.is_unconfirmed(conn, row.human_id)
+
+def _way_out(conn: Connection, hub: Settings, row: Any, method: str, path: str) -> bool:
+    """Whether the call is one of the two ways out a `via: email` second-factor session of an
+    unconfirmed account without TOTP reaches, each with the password in its body (§2.8.2,
+    §2.11.4); never from a `via: totp` session, nor for a confirmed account."""
+    if not UNCONFIRMED_SECOND_STEP_CALLS.admits(method, path):
+        return False
+    return via(conn, hub, row.human_id) == mail_factor.VIA and _unconfirmed(conn, row.human_id)
+
+
+def is_way_out(conn: Connection, hub: Settings, caller: Caller) -> bool:
+    """Whether the caller is such a second-factor session (§2.11.4, "From a second-factor
+    session"): the route then takes the password in the body as its proof."""
+    row = caller.session_row
+    if caller.kind != "human" or row is None or row.state != "second_factor":
+        return False
+    return via(conn, hub, row.human_id) == mail_factor.VIA and _unconfirmed(conn, row.human_id)
 
 
 def _moved_call(conn: Connection, caller: Caller, row: Any, method: str, path: str) -> bool:
@@ -708,15 +743,21 @@ def unlock(conn: Connection, hub: Settings, token: str) -> bool:
 
 
 def _check_mail(
-    conn: Connection, hub: Settings, row: Any, code: str | None, token: str | None
+    conn: Connection,
+    hub: Settings,
+    row: Any,
+    code: str | None,
+    token: str | None,
+    *,
+    refuse: bool = False,
 ) -> str | None:
     """`email` when the mailed code or token is right, None when wrong, counted against the
     human's limit like any wrong code (§2.8.6, §2.8.8). Only for a human without TOTP, under the
-    `email` policy."""
+    `email` policy. `refuse` counts it wrong whatever it is: a blocked unconfirmed address."""
     with Attempt(WRONG_BY_HUMAN, row.human_id) as attempt:
         if policy(conn, hub) != "email" or via(conn, hub, row.human_id) != mail_factor.VIA:
             return None
-        if mail_factor.check(conn, hub, row, code=code, token=token):
+        if not refuse and mail_factor.check(conn, hub, row, code=code, token=token):
             return mail_factor.VIA
         attempt.wrong()
         return None
@@ -786,7 +827,14 @@ def verify(
     row = _session(conn, caller.human_session)
     human_id = row.human_id
     second_step = row.state == "second_factor"
+    confirming: str | None = None
     if email_code is not None or email_token is not None:
+        from maity_hub import unconfirmed  # here: `unconfirmed` imports from the auth package
+
+        if second_step and policy(conn, hub) == "email":
+            # An unconfirmed account's verify also confirms its address (§2.11.3): the
+            # address's lock before the session's code is read and used, the global order.
+            confirming = unconfirmed.lock_for_factor(conn, hub, human_id)
         used = _check_mail(
             conn,
             hub,
@@ -794,7 +842,17 @@ def verify(
             email_code,
             # a step-up takes the code only, never the link's token (§2.8.8)
             email_token if second_step else None,
+            # a blocked address is refused as a wrong code, a code issued before the block too
+            refuse=confirming is not None and unconfirmed.blocked_for_factor(conn, confirming),
         )
+        if used is not None and confirming is not None:
+            outcome = unconfirmed.confirm_by_factor(conn, human_id, confirming)
+            if outcome == "taken":
+                raise ApiError(
+                    409, "conflict", "another account has this address", {"reason": "address_taken"}
+                )
+            if outcome == "wrong":
+                used = None
     else:
         used = check(
             conn,

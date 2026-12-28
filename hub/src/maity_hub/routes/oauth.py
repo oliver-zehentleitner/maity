@@ -1,13 +1,12 @@
 """Sign-in with GitHub or GitLab (docs/api.md §2.11): `start`, the provider's callback, and the
 sign-up of an identity no account has (`GET` and `POST /auth/oauth/signup`).
 
-Built: the flow, its checks and the sign-in of an identity already linked to an account
-(§2.11.2, §2.11.3 "A linked identity"); for an identity no account has, the callback's steps 1 to
-4 and the sign-up draft, and the `allowlist` and `closed` path of the `POST` (part 2a). Not built:
-the `open` path and unconfirmed accounts (§2.11.4, part 2b), and linking (§2.11.5). Until part 2b
-the `open` path stays unreachable: under `open` the callback answers step 2's page where step 4
-would make a draft, and a draft read under `open` (the mode changed after the callback) is
-`not_found`, so no account is ever made before its address is proved.
+Built: the flow, its checks, the sign-in of an identity already linked to an account
+(§2.11.2, §2.11.3 "A linked identity"), and linking an identity to a signed-in account (§2.11.5);
+for an identity no account has, the callback's steps 1 to
+4 and the sign-up draft, the `allowlist` and `closed` path of the `POST` (part 2a), and the `open`
+path, which makes the account at once and unconfirmed (§2.11.4, part 2b). `open` is the
+operator's choice: registration is `closed` and every provider off on a fresh instance.
 
 **The callback's hygiene.** Every answer is `no-store` (the middleware's default) and carries
 `Referrer-Policy: no-referrer`: a page stands in the frame of §16.7.5 under its policy
@@ -42,6 +41,7 @@ from maity_hub import (
     link_frame,
     maintenance,
     paths,
+    principal_locks,
     registration,
     registration_accounts,
     unconfirmed,
@@ -51,6 +51,8 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.auth import (
     anonymous,
+    identities,
+    mail_factor,
     oauth_flows,
     oauth_signups,
     passwords,
@@ -59,8 +61,14 @@ from maity_hub.auth import (
     sign_in_settings,
 )
 from maity_hub.auth import oauth_providers as providers
-from maity_hub.auth.caller import SESSION_COOKIE, cross_site_navigation, require_secure_transport
+from maity_hub.auth.caller import (
+    SESSION_COOKIE,
+    cross_site_navigation,
+    live_session_row,
+    require_secure_transport,
+)
 from maity_hub.config import ProviderClient
+from maity_hub.db import retrying
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, humans_only, invalid, not_found, rate_limited
 from maity_hub.ids import new_id
@@ -84,6 +92,8 @@ SIGNUP_PAGE = "/register/provider"
 NO_REFERRER = {"Referrer-Policy": "no-referrer"}
 # Where a sign-in that owes a step goes (§2.8.2); the enrolment session finds its page from `/`.
 SECOND_FACTOR_PAGE = "/sign-in/second-factor"
+# Where a completed link flow goes (§2.11.5): Account → Sign-in.
+ACCOUNT_SIGN_IN_PAGE = "/account/security"
 
 
 class Start(BaseModel):
@@ -142,6 +152,15 @@ def start(provider: str, body: Start, request: Request) -> JSONResponse:
         secure=origin.tls,
         httponly=True,
         samesite="lax",  # the provider's redirect back is a cross-site navigation (§2.11.2)
+    )
+    # A browser from before the path was widened may still hold the cookie on
+    # the old path, which the broad-path cookie above neither replaces nor clears.
+    response.delete_cookie(
+        oauth_flows.COOKIE,
+        path=oauth_flows.LEGACY_COOKIE_PATH,
+        secure=origin.tls,
+        httponly=True,
+        samesite="lax",
     )
     if oauth_signups.COOKIE in request.cookies:
         _clear_signup_cookie(response, request)
@@ -202,11 +221,13 @@ def _callback(provider: str, request: Request) -> Response:
     # The flow's checks before any other query parameter is read and before the provider is
     # asked anything, and the flow used up in a transaction of its own (§2.11.2).
     with engine.begin() as conn:
+        live = live_session_row(conn, request.cookies.get(SESSION_COOKIE))
         flow = oauth_flows.consume(
             conn,
             provider=provider,
             cookie=request.cookies.get(oauth_flows.COOKIE),
             state=_single(request, "state"),
+            session_hash=live.id_hash if live is not None else None,
         )
     if flow is None:
         return _page(request, "dead", provider, 404)  # the flow and its cookie stay as they were
@@ -223,15 +244,35 @@ def _callback(provider: str, request: Request) -> Response:
         httponly=True,
         samesite="lax",
     )
+    # A browser from before the path was widened may still hold the cookie on
+    # the old path, which the broad-path cookie above neither replaces nor clears.
+    response.delete_cookie(
+        oauth_flows.COOKIE,
+        path=oauth_flows.LEGACY_COOKIE_PATH,
+        secure=origin.tls,
+        httponly=True,
+        samesite="lax",
+    )
     return response
 
 
 def _consumed(provider: str, flow: Any, client: ProviderClient, request: Request) -> Response:
     """What follows a consumed flow: the provider's `error` (read only now), the exchange,
-    then the sign-in."""
+    then the sign-in or link."""
     if request.query_params.getlist("error"):
         # The human cancelled; the provider's text is never shown, logged or stored.
         return _page(request, "cancelled", provider, 400)
+    if flow.purpose == oauth_flows.LINK:
+        # The callback stays open in maintenance for sign-in flows; a link flow refuses here
+        # after consumption and links nothing (§2.11.2).
+        engine = engine_of(request)
+        window = maintenance.window_now(engine)
+        if window is not None and window["state"] == "running":
+            page = maintenance.refusal_page(
+                window, maintenance.cached_frame(engine), request.headers.get("accept-language")
+            )
+            page.headers.update(NO_REFERRER)
+            return page
     code = _single(request, "code")
     if not code:
         return _page(request, "unavailable", provider, 503)
@@ -256,7 +297,39 @@ def _consumed(provider: str, flow: Any, client: ProviderClient, request: Request
             if on
             else _page(request, "dead", provider, 404)
         )
+    if flow.purpose == oauth_flows.LINK:
+        return _link(identity, flow, request)
     return _sign_in(identity, flow, request)
+
+
+def _link(identity: providers.Identity, flow: Any, request: Request) -> Response:
+    """Link `identity` to the account of the session that started `flow` (§2.11.5)."""
+    origin = origin_of(request)
+    browser, system = sessions.describe(request.headers.get("user-agent"))
+    engine = engine_of(request)
+
+    def run() -> identities.LinkOutcome:
+        with engine.begin() as conn:
+            # The flow first, locked: a provider turned off while it answered, perhaps on again
+            # since, deleted the consumed flow, and the link is made no more than a session or a
+            # draft would be (§2.11.1).
+            if not _still_on(conn, request, flow):
+                return "dead"
+            return identities.link(
+                conn,
+                session_hash=flow.session_hash,
+                identity=identity,
+                ip=origin.address,
+                browser=browser,
+                os_name=system,
+            )
+
+    outcome = retrying(run)
+    if outcome == "linked":
+        return RedirectResponse(ACCOUNT_SIGN_IN_PAGE, status_code=303, headers=NO_REFERRER)
+    if outcome in ("identity_linked", "provider_linked"):
+        return _page(request, outcome, identity.provider, 409)
+    return _page(request, "dead", identity.provider, 404)
 
 
 def _sign_in(identity: providers.Identity, flow: Any, request: Request) -> Response:
@@ -293,16 +366,26 @@ def _session_for(
     # The account's lock, shared, before any row of it: a deletion or a suspension takes it
     # first, so the account is read as it stands (`routes.auth.login`).
     write_guard.share(conn, linked.human_id)
+    # Lock `human` before updating `sign_in_identity`, matching `identities.link` and
+    # `identities.unlink` so concurrent sign-in and unlink cannot AB/BA deadlock.
+    principal_locks.lock_human(conn, linked.human_id)
     account = conn.execute(select(t.human).where(t.human.c.id == linked.human_id)).one()
     if account.deleted_at is not None or account.suspended_at is not None:
         return None
-    auth.end_presented(conn, request.cookies.get(SESSION_COOKIE))  # session fixation (§2.6.5)
-    sessions.forget_expired_addresses(conn)
-    conn.execute(
+    # Check rowcount before ending any session or issuing a new one: a concurrent unlink can
+    # remove the identity row between the unlocked read above and this lock (Google P3-3).
+    refreshed = conn.execute(
         update(t.sign_in_identity)
-        .where(t.sign_in_identity.c.id == linked.id)
+        .where(
+            t.sign_in_identity.c.id == linked.id,
+            t.sign_in_identity.c.human_id == linked.human_id,
+        )
         .values(login=identity.login, last_used_at=clock.now())  # refreshed at every sign-in
     )
+    if refreshed.rowcount != 1:
+        return None
+    auth.end_presented(conn, request.cookies.get(SESSION_COOKIE))  # session fixation (§2.6.5)
+    sessions.forget_expired_addresses(conn)
     session_id, csrf, _, state = second_factor.begin(
         conn,
         hub,
@@ -340,9 +423,8 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
     2. mail incomplete or disabled: step 2's page, before any account is looked up, so an
        instance without mail discloses nothing;
     3. the address is an account's verified address: "sign in and link", `409`, nothing made;
-    4. otherwise the sign-up draft, its cookie, and a `303` to the sign-up page.
-
-    Under `open`, step 4 answers step 2's page until part 2b builds that path: no draft."""
+    4. otherwise the sign-up draft, its cookie, and a `303` to the sign-up page, under every
+       mode."""
     engine = engine_of(request)
     window = maintenance.window_now(engine)
     if window is not None and window["state"] == "running":
@@ -391,9 +473,8 @@ def _unknown(identity: providers.Identity, flow: Any, request: Request) -> Respo
 
 
 def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple[str, int] | None:
-    """Steps 2 and 3, and the `open` mode until part 2b: the page and status that answer
-    instead of a draft, or None when step 4 follows. Read in the transaction that holds the
-    flow's lock (`_unknown`)."""
+    """Steps 2 and 3: the page and status that answer instead of a draft, or None when step 4
+    follows. Read in the transaction that holds the flow's lock (`_unknown`)."""
     resolved = registration_routes._resolved(conn, settings_of(request))
     if not resolved.mail_ready:
         # Step 2, the check §2.7.1's step 1 makes, before any account is looked up.
@@ -401,24 +482,7 @@ def _before_the_draft(conn: Connection, request: Request, address: str) -> tuple
     if account_addresses.has_verified_address(conn, address):
         # Step 3: an account of any status. Never linked or signed in through its address.
         return "address_has_account", 409
-    if resolved.effective_mode == "open" and not open_built(conn, settings_of(request)):
-        # The `open` path waits for part 2b-ii (§2.11): no draft, step 2's page.
-        return "no_account", 404
     return None
-
-
-# The `open` path of the sign-up (§2.11.3, §2.11.4) is built in part 2b-i and stays switched off
-# until part 2b-ii adds what an unconfirmed account still lacks: its expiry and reminder, its
-# own deletion at once, approval and rejection, and the mail factor to its address. So no
-# account is made before its address is proved. Tests switch it on to test the path; nothing
-# else may (`context/sign-in.md`, 4bdf2811).
-OPEN_BUILT = False
-
-
-def open_built(conn: Connection, hub: Any) -> bool:
-    """Whether the `open` path answers: never in production until part 2b-ii, and never under
-    `second_factor: email`, whose mail factor to the unconfirmed address is part 2b-ii's."""
-    return OPEN_BUILT and second_factor.policy(conn, hub) != "email"
 
 
 # --- the sign-up of an identity no account has (§2.11.3) ----------------------------------------
@@ -453,16 +517,13 @@ class SignupIn(BaseModel):
 
 def _usable_draft(conn: Connection, request: Request) -> tuple[Any, registration.Resolved]:
     """The browser's live draft, or `not_found`: no cookie, an unknown, used or expired draft,
-    a provider turned off since (§2.11.1), and, until part 2b, the `open` mode."""
+    or a provider turned off since (§2.11.1)."""
     hub = settings_of(request)
     oauth_signups.forget_expired(conn, clock.now())
     draft = oauth_signups.live(conn, request.cookies.get(oauth_signups.COOKIE))
     if draft is None or not sign_in_settings.provider_available(conn, hub, draft.provider):
         raise not_found()
-    resolved = registration_routes._resolved(conn, hub)
-    if resolved.effective_mode == "open" and not open_built(conn, hub):
-        raise not_found()  # the `open` path stays unreachable until part 2b-ii (§2.11)
-    return draft, resolved
+    return draft, registration_routes._resolved(conn, hub)
 
 
 def handle_suggestion(login: str) -> str | None:
@@ -658,10 +719,20 @@ def _open_signup(request: Request, body: SignupIn, hashed: str) -> JSONResponse:
         )
     if outcome == "linked":
         raise not_found()  # the identity was linked meanwhile: the dead flow's page
-    human_id, session_id, csrf, device, next_path = outcome
-    with engine_of(request).begin() as conn:
-        member = auth.member_of(conn, human_id)
-    response = JSONResponse({"member": member, "next": next_path})
+    human_id, session_id, csrf, device, next_path, state = outcome
+    if state == "second_factor":
+        # Under `second_factor: email` the session owes the mail factor, which went to the
+        # unconfirmed address; its verify confirms the address (§2.11.3). `next` stays on the
+        # session.
+        answer: dict[str, Any] = {
+            "second_factor": "required",
+            "via": mail_factor.VIA,
+            "expires_in": int(mail_factor.LIFETIME.total_seconds()),
+        }
+    else:
+        with engine_of(request).begin() as conn:
+            answer = {"member": auth.member_of(conn, human_id), "next": next_path}
+    response = JSONResponse(answer)
     auth.set_session_cookies(response, request, session_id, csrf, device)
     _clear_signup_cookie(response, request)
     return response
@@ -760,8 +831,11 @@ def _made(
         device = sessions.remember_device(
             conn, human_id, request.cookies.get(sessions.DEVICE_COOKIE)
         )
-    unconfirmed.first_mail(conn, hub, human_id)  # the confirmation mail (§2.11.4)
-    return human_id, session_id, csrf, device, next_path
+    if state != "second_factor":
+        # The confirmation mail (§2.11.4); a second-factor session got the mail factor's mail
+        # instead, whose verify confirms, and no confirmation mail it could not use (§2.11.3).
+        unconfirmed.first_mail(conn, hub, human_id)
+    return human_id, session_id, csrf, device, next_path, state
 
 
 def _page(request: Request, which: str, provider: str, status: int) -> HTMLResponse:

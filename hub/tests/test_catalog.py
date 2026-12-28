@@ -141,3 +141,21 @@ def test_values_with_braces_stay_as_they_are() -> None:
         code=None,
     )
     assert "Hello {evil}," in body
+
+
+@pytest.mark.parametrize("path", sorted(WORDS.glob("*.json")), ids=lambda path: path.name)
+def test_a_catalog_names_each_key_once(path: Path) -> None:
+    # json.loads keeps the last value of a repeated key without a word, so a merge that
+    # leaves a key twice passes the checks above and a later edit of the first copy is lost.
+    repeated: list[str] = []
+
+    def unique(pairs: list[tuple[str, str]]) -> dict[str, str]:
+        seen: set[str] = set()
+        for key, _ in pairs:
+            if key in seen:
+                repeated.append(key)
+            seen.add(key)
+        return dict(pairs)
+
+    json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    assert not repeated, f"{path.name}: {repeated}"

@@ -58,6 +58,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/me/chat-access/history": PAGE,  # §9.6 "History": newest first, paged (§1.4)
     "/me/contact-of": PAGE,
     "/me/contacts": PAGE,
+    "/me/identities": ("| `GET /me/identities` | human |", {"items"}),  # §2.11.5
     "/projects/{}/{}": (
         "### 6.1 Project",
         {
