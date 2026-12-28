@@ -475,7 +475,7 @@ rule.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; for what a reader from outside gets, the redaction of the override's reason, the project read that fails closed and the override's route, the full review of the contract pull request and the decisions taken on it, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Built since tsk-mnkb8rrg6a6a: the field, the count and the read (the entry below); the refusal of `done`, the override, `merged_closes` and the merge command's part are still contract only
+**Source:** the maintainer's decision as cards tsk-8q92j44e5chw and tsk-pr6nnta8jaf5 record it (2026-12-22, req-gqfm92620qmf Q5); the maintainer's decisions of 2026-12-22 on the override (the plan's question 7, option A) and that the rule be an opt-in setting, relayed by the lead; the lead's decisions on the plan's questions 1 to 6 and 8 to 10, 2026-12-22; for how the merge command tells an older hub, a finding of the review of the contract pull request, 2026-12-22, and the decision taken on it the same day; for what a reader from outside gets, the redaction of the override's reason, the project read that fails closed and the override's route, the full review of the contract pull request and the decisions taken on it, 2026-12-22; docs/api.md §2.3 "Approved head", §6.1 `head_approvals`, §6.4, §6.6, §11.7, §13. Built since tsk-mnkb8rrg6a6a: the field, the count and the read (the entry below), and the merge command's part in the CLI; built since tsk-pr6nnta8jaf5: the refusal of `done`, the override and the condition on `merged_closes` (8ea1da10)
 **See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-12-22
 **Revisit when:** the hub or the CLI part is built (the entries next to that code take over the details); the done-before-merge case gets its card; review results get a table of their own
 
@@ -838,6 +838,111 @@ read than to loosen in every installed client.
 - Shaping in `of_pull_request`, where the stored row is read: `answer`
   would then build a body of another form for an input its signature
   allows, and the generated test of `answer` could not show the form.
+
+## The refusal of `done` under `head_approvals` is one function three callers ask, and the override is a column of the history entry
+
+**Id:** 8ea1da10-07a7-4f5e-8ceb-442e7e6091cd
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-pr6nnta8jaf5, the build (2026-12-27) of what f99367c3 decided and aaecce73 left open; docs/api.md §2.3 "Approved head", §6.4 with "The override", §6.6, §6.15; `approved_head.unapproved`, `routes/tasks.patch_task` and `report`, `merged._blocked_by`, `board/history.py`, migration `20261227082848_history_override`, `tests/test_done_head_refusal.py`, `tests/test_merged_closes.py`. The readings listed below are the implementer's, where the contract leaves a point open; none is ruled on by the lead at the time of writing
+**See:** trust.md#the-approved-head-is-counted-in-a-module-of-its-own-on-own-approvals-one-reading-of-the-review-results-and-the-read-answers-from-a-function-of-what-was-read — aaecce73-468c-41e6-99d1-ddbdb03706d5 — as of 2026-12-27
+**Revisit when:** the lead rules on one of the readings below; a second gate gets an override (the column then holds more than one `gate`); review results get a table of their own; the done-before-merge case gets its card
+
+The refusal is `approved_head.unapproved`: it answers what refuses a
+move of a card to `done`, or nothing. Three callers ask it, each right
+after its own-approvals check: the `PATCH` (every move to `done` goes
+through the one status block of `patch_task`: `review→done`, a merged
+`blocked→done`, the completing signature, the holder's `review→done`
+and `in_progress→done`), the report with `done`, and the hub's own
+close after a merge. It counts on `approved_head.approvals`, the count
+of the read, as aaecce73 asked, and adds what the read leaves out: a
+human's signature on the current report revision, as an approval of
+that report's `head`, and the human making the move, as an approval of
+the merged head. Each caller holds the project's lock.
+
+The override is stored in a new nullable JSON column,
+`card_history.override`, on the `status` entry of the move, written by
+`history.record` and shaped per reader in `history.view`. A redaction
+removes `reason` from the stored value in the same conditional update
+that tombstones the entry, so the text is gone from the database and
+not only from the answer.
+
+Readings and choices the contract leaves open:
+
+- **The merged head comes from the hub's stored read of the pull
+  request, not from `report.observed`.** §6.4 names "its stored read of
+  the pull request, the read `report.observed` is filled from". A
+  report with `done` has `observed: null` when it is judged, since the
+  probe runs after the write, so only the stored read can show "already
+  merged" there (§6.6). The read is taken through
+  `approved_head.observed`, so the readings of aaecce73 hold here too:
+  a stored read whose state is none of the three, or whose head is not
+  40 hex, is no read, and the card is not checked.
+- **A report without the key `code` counts as code**, as everywhere
+  else in the hub (`code` defaults to true); only `code: false` is left
+  unchecked.
+- **Who sends `head_override` and what it holds are checked before the
+  card is read**, the move last, at the gate. So an agent gets
+  `humans_only`, and a human without `project:admin` its scope
+  refusal, also for a card that does not exist or that they could not
+  edit, and learns nothing about the card or the move from the answer.
+  The key counts as sent whenever the body has it, `null` included,
+  which is `required`.
+- **A `PATCH` of `status` and `head_override` alone is still the done
+  authority's status-only move.** `approve` is accepted only with such
+  a move, so without this the signature that completes `approvals`
+  under `reviewer_and_tester` could not carry an override: the call
+  would be `invalid` with `approve: not_applicable`. A human with
+  `project:admin` holds `tasks:admin` and edits the card in any case,
+  so nothing else follows from it.
+- **`not_needed` is raised after every other refusal of the move.** The
+  override is judged last, so a move that `dependencies_open`, the done
+  authority or own approvals refuse answers that refusal, with or
+  without the key. The first of two signatures moves nothing and is
+  `not_needed` too, and the signature is then not kept.
+- **A member counts once per head.** A human whose latest review result
+  is no approval still approves the merged head by their own move, as
+  with own approvals.
+- **Among several approved heads, one approved by signatures alone
+  counts as older than every review result.** So when one head is
+  approved by signatures alone and another has a review result,
+  `details.approved_head` names the one with the review result. A
+  signature has no seq to compare; the contract's "the one whose
+  latest counted approval is the newest" does not say where it stands.
+  Of two heads approved by signatures alone, the one whose text sorts
+  last is named, so the answer does not change between calls.
+- **The hub's own close counts neither a mover nor a signature**
+  (`signatures=False`): §6.6 says only review results count for it. A
+  signature can be on such a card only from an earlier
+  `reviewer_and_tester` policy.
+- **A history entry read with no reader shows the override's `gate`
+  alone**, as for a reader from outside: no caller passes none today.
+
+Not built here: the dashboard's text for the refusal and a form for the
+override (a later change in `web/`), and nothing in the CLI, by
+f99367c3.
+
+**Reason:** one function keeps the three places from disagreeing about
+which cards are checked and what counts, as `own_approvals.missing`
+does for the gate beside it. The override needs a place that survives
+the card, is redacted with its entry and never travels in an event;
+the history row is that place, and a column of its own leaves the
+entry's `before` and `after` what every reader of a `status` entry
+expects.
+
+**Rejected alternatives:**
+- The override inside the entry's `after` (`{"status": "done",
+  "override": …}`): every reader of a `status` entry, the redaction of
+  the event's values among them, takes `after` for the status itself.
+- The override in the `task_updated` payload: the contract keeps it
+  out of the event (§6.15).
+- Reading the merged head from `report.observed`: it is null on the
+  report that is being judged, and would let every report with `done`
+  through.
+- Checking the override's caller only at the gate, where the move is
+  known: an agent would then learn from `not_needed`, or from the
+  move's own refusal, what the card's state is.
 
 ## A new head takes outsiders' work from done to review with its claim, and an outside agent's role gives no done authority
 

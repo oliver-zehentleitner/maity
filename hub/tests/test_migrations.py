@@ -3845,6 +3845,65 @@ def test_report_author_reads_null_on_a_card_from_before_it_and_its_downgrade_dro
     migrate(engine)
 
 
+def test_history_override_reads_null_on_an_entry_from_before_it_and_its_downgrade_drops_it(
+    engine: Engine,
+) -> None:
+    """20261227082848 (§6.4 "The override", §6.15): a history entry written before the revision
+    keeps no override, null, and its other columns as they were; the downgrade drops the
+    column, a recorded override included, and the upgrade adds it again null."""
+    from sqlalchemy import insert, inspect, select, update
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261227082848_history_override"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("card_history")}
+
+    assert "override" not in columns()
+    project_id = factory.project(engine, "alpha")
+    member = factory.membership(engine, project_id, "owner", human_id=factory.human(engine, "h"))
+    now = clock.now()
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.card).values(
+                id="tsk-000000000001", project_id=project_id, kind="task", title="Old",
+                status="done", created_by=member, created_at=now, updated_at=now,
+            )  # fmt: skip
+        )
+        conn.execute(
+            insert(t.card_history).values(
+                id="hst-000000000001", card_id="tsk-000000000001", at=now,
+                actor_membership=member, field="status", before="review", after="done",
+                redacted=False,
+            )  # fmt: skip
+        )
+    recorded = {"gate": "head_approvals", "reason": "A hotfix.", "merged_head": "b" * 40}
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            entry = conn.execute(select(t.card_history)).one()
+        assert entry.override is None
+        assert (entry.field, entry.before, entry.after, entry.redacted) == (
+            "status", "review", "done", False,
+        )  # fmt: skip
+        with engine.begin() as conn:
+            conn.execute(update(t.card_history).values(override=recorded))
+        with engine.connect() as conn:
+            assert conn.execute(select(t.card_history.c.override)).scalar_one() == recorded
+        downgrade(engine, _before(engine, rev))
+        assert "override" not in columns()
+        with engine.connect() as conn:  # the entry itself outlives the column
+            kept = conn.exec_driver_sql("SELECT field FROM card_history").scalars().all()
+        assert kept == ["status"]
+    migrate(engine)
+
+
 def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
     migrated: Engine,
 ) -> None:

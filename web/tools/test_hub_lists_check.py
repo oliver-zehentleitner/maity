@@ -108,14 +108,20 @@ expect(excluded('WORK_ROLES = tuple(r for r in OTHER if r not in ("ops",))\n') i
        "WORK_ROLES over another list is not read as the roles'")
 
 
-def run(edit_hub=None, edit_api=None):
+def run(edit_hub=None, edit_api=None, edit_settings=None):
     """check_hub_lists on copies of the real hub sources and scripts, one of them edited; the
     findings it gives."""
     with tempfile.TemporaryDirectory() as tmp:
         web = os.path.join(tmp, "web")
         os.makedirs(os.path.join(web, "js"))
-        for name in ("api.js", "app.js"):
+        for name in ("api.js", "app.js", "project-settings.js"):
             shutil.copy(os.path.join(check.ROOT, "js", name), os.path.join(web, "js", name))
+        if edit_settings:
+            old, new = edit_settings
+            path = Path(web, "js", "project-settings.js")
+            text = path.read_text(encoding="utf-8")
+            assert old in text, old
+            path.write_text(text.replace(old, new, 1), encoding="utf-8")
         files = {}
         for key, path in check.HUB_SRC_FILES.items():
             files[key] = os.path.join(tmp, os.path.basename(path))
@@ -233,6 +239,41 @@ expect(len(got) == 1 and "PATCH_HUMANS_ONLY_POLICY is not in the canonical form"
 got = run(edit_hub=("projects", "HUMANS_ONLY_POLICY = {", "HUMANS_ONLY_POLICY_GONE = {"))
 expect(len(got) == 1 and "projects.py:1: no module-level `HUMANS_ONLY_POLICY = ...`" in got[0],
        "HUMANS_ONLY_POLICY missing in routes/projects.py: a finding there naming it", got)
+
+# --- BUILTIN_ITEMS (js/project-settings.js): keys, their order and roles, held to rules.py BUILTIN_ITEMS.
+ITEMS_OK = ('  const BUILTIN_ITEMS = {\n'
+            '    a_b: [["coder", "reviewer"], () => M.t("settings.role_rules.item.a_b")],\n'
+            '    c: [["tester"], () => M.t("settings.role_rules.item.c")],\n'
+            '  };\n')
+items, line, problems = check._js_builtin_items(ITEMS_OK)
+expect(items == [("a_b", ["coder", "reviewer"]), ("c", ["tester"])] and line == 1 and problems == [],
+       "built-in items in their canonical layout are read in order", (items, problems))
+
+
+def items_refused(src, what, at):
+    _, _, problems = check._js_builtin_items(src)
+    expect(any(p[0] == at for p in problems), "built-in items refused: " + what, problems)
+
+
+items_refused(ITEMS_OK.replace('item.c")', 'item.a_b")'), "words read from another item's key", 3)
+items_refused(ITEMS_OK.replace('    c: [["tester"]', '    a_b: [["tester"]').replace('item.c")', 'item.a_b")'), "an item listed twice", 3)
+items_refused(ITEMS_OK.replace('[["tester"]', '[[...MORE]'), "a spread in the roles", 3)
+items_refused(ITEMS_OK.replace('    c: [["tester"], () => M.t("settings.role_rules.item.c")],\n', '    ...MORE,\n'), "a spread", 3)
+items_refused(ITEMS_OK.replace('  };\n', ''), "the object left open", 4)
+
+SETTINGS_FIX = '    fix_has_test: [["coder", "reviewer", "tester"], '
+got = run(edit_settings=(SETTINGS_FIX, '    fix_has_test: [["coder", "reviewer"], '))
+expect(len(got) == 1 and got[0].startswith("js/project-settings.js:") and "BUILTIN_ITEMS fix_has_test is for ['coder', 'reviewer']" in got[0],
+       "an item whose roles differ from the hub's is a difference", got)
+got = run(edit_hub=("rules", '    "catalog_texts": (', '    "new_item": (\n        ("coder",),\n        "x",\n    ),\n    "catalog_texts": ('))
+expect(len(got) == 1 and "BUILTIN_ITEMS lists" in got[0] and "'new_item'" in got[0],
+       "an item the hub adds that the copy lacks is a difference", got)
+got = run(edit_settings=("    no_duplication: ", "    card_scope_moved: "))
+expect(any("is not `<key>" in g or "reads its words from the key" in g for g in got),
+       "an item whose key and catalog key differ is a finding", got)
+got = run(edit_hub=("rules", "BUILTIN_ITEMS: dict", "BUILTIN_ITEMS_GONE: dict"))
+expect(len(got) == 1 and "rules.py:1: BUILTIN_ITEMS is not a dict" in got[0],
+       "BUILTIN_ITEMS missing in rules.py: a finding there naming it", got)
 
 # --- MAINTENANCE_OPEN: re.compile of one string, the two exceptions at their fixed places.
 MAIL = 'r"|/mail/sign-in/[^/]+"'
