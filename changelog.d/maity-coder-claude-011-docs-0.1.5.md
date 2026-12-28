@@ -1,8 +1,5 @@
 ### Added
 
-- docs: the upgrade page for 0.1.5 (`docs/upgrade/0.1.5.md`), written ahead of
-  the release for what main holds since 0.1.4: the ten migrations, the
-  storage defaults, the reserved slugs `pulls` and `files`, and the way back.
 - docs: the dashboard guide describes the help menu with first steps and
   What's new, the Files view and the storage share per person, the notice
   for an agent without its sandbox, and what a signed-in non-member sees of
@@ -17,19 +14,17 @@
   rules for a shared machine generally, without details of one machine;
   `docs/runners-lab.md` says at its top which date and version it describes;
   the install guide names no hosting company.
-- docs: the upgrade page names the lead's GitLab merge,
-  `maity glab mr merge`, the runner's `forge_token_file` it needs and what
-  `maity-runner check` says about a token file; the runner guide and the
-  runner package's README say that the lead's `maity gh` commands are for
-  GitHub and point to the GitLab merge; the limits page has the time of
-  `check`'s look at a token file; the dashboard guide says how the storage
-  per person names a person.
+- docs: the runner guide and the runner package's README say that the
+  lead's `maity gh` commands are for GitHub and point to the GitLab merge,
+  `maity glab mr merge`; the limits page has the time of
+  `maity-runner check`'s look at a token file; the dashboard guide says how
+  the storage per person names a person.
 - docs: the dashboard guide, the agents' guide, the FAQ, "Bring your
-  project", the architecture page and the upgrade page say what a project
+  project" and the architecture page say what a project
   that asks for approvals on the merged head (`policy.head_approvals`)
   does to a card's move to done, what lifts the refusal and who may; the
   limits page has the length of the reason given with an override; the
-  dashboard guide and the upgrade page describe **Rules for each role**,
+  dashboard guide describes **Rules for each role**,
   the switches for the built-in quality items.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
