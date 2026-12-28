@@ -19,7 +19,6 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 NOT_ROUTED = {
     ("DELETE", "/me/agent-chats/{}"),  # no route yet: tsk-h4h8eymcwy11, agent chats
     ("DELETE", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
-    ("DELETE", "/me/identities/{}"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("DELETE", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
     ("DELETE", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
@@ -32,7 +31,6 @@ NOT_ROUTED = {
     ("GET", "/me/agent-chats/{}/messages"),  # no route yet: tsk-h4h8eymcwy11, agent chats
     ("GET", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
-    ("GET", "/me/identities"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
     ("GET", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
     ("GET", "/projects/{}/{}/duties/{}"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar
@@ -54,7 +52,6 @@ NOT_ROUTED = {
     ("POST", "/me/agent-chats/{}/messages/{}/delivery"),  # no route yet: tsk-h4h8eymcwy11
     ("POST", "/me/agent-chats/{}/messages/{}/redact"),  # no route yet: tsk-h4h8eymcwy11
     ("POST", "/me/agent-chats/{}/messages/{}/review"),  # no route yet: tsk-h4h8eymcwy11
-    ("POST", "/me/identities/{}/start"),  # no route yet: tsk-0w4vqp95bmfr, sign-in providers
     ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends
     ("POST", "/projects/{}/{}/claims/renew"),  # no route yet: tsk-p55zyn4pz0wd
     ("POST", "/projects/{}/{}/duties"),  # no route yet: tsk-qk2ywz5ak1yv, agent calendar

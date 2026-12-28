@@ -204,7 +204,15 @@ def account_limiters() -> tuple[Limiter, ...]:
     # Here: these modules import much of the hub, this module among it.
     from maity_hub import avatars, contacts, contract_text, cross_chats
     from maity_hub.auth import mail_factor, password_limits, second_factor, second_factor_reset
-    from maity_hub.routes import agents, device_codes, forge_links, joins, mail_settings, me
+    from maity_hub.routes import (
+        agents,
+        device_codes,
+        forge_links,
+        identities,
+        joins,
+        mail_settings,
+        me,
+    )
 
     return (
         password_limits.LOGIN,  # an account's id, else `address:` and the address's key
@@ -220,6 +228,7 @@ def account_limiters() -> tuple[Limiter, ...]:
         settings_address.VERIFY_BY_HUMAN_HOUR,
         settings_address.VERIFY_BY_HUMAN_DAY,
         me.EXPORTS,
+        identities.LINK_START_BY_HUMAN,  # §2.11.7: 5 per hour per human
         device_codes.CODES_BY_HUMAN,
         forge_links.LISTS,
         avatars.CHANGES,  # an avatar's owner: a human's id or an agent's

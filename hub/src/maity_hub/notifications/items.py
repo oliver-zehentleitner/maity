@@ -27,6 +27,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.auth import sign_in_settings
 from maity_hub.chunks import chunks
 from maity_hub.deleted_accounts import deleted, deleted_person
 from maity_hub.mentions import reaches as mention_reaches
@@ -954,6 +955,27 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     at=row.at,
                     record=row.n,
                     title=_cut(where.say(row.type, **seen_of(where.language, data))),
+                    target={"type": "settings", "id": "security"},
+                    url=_url(where, "/account/security"),
+                    read=row.read_at is not None,
+                    record_type=row.type,
+                )
+            )
+        elif row.type in ("identity_linked", "identity_unlinked"):
+            provider_id = str(data.get("provider") or "")
+            items.append(
+                Item(
+                    kind="security",
+                    at=row.at,
+                    record=row.n,
+                    title=_cut(
+                        where.say(
+                            row.type,
+                            provider=sign_in_settings.LABELS.get(provider_id, provider_id),
+                            login=str(data.get("login") or ""),
+                            **seen_of(where.language, data),
+                        )
+                    ),
                     target={"type": "settings", "id": "security"},
                     url=_url(where, "/account/security"),
                     read=row.read_at is not None,

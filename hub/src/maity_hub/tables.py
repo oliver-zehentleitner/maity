@@ -702,6 +702,19 @@ sign_in_identity = Table(
     **MYSQL_TABLE,
 )
 
+# An identity id this human has already unlinked (docs/api.md §2.11.5): kept so a repeated
+# `DELETE /me/identities/{id}` of the caller's own unlinked id answers 204 while an unknown or
+# another account's id answers `not_found`. Deleted with the account; never exported.
+sign_in_identity_unlinked = Table(
+    "sign_in_identity_unlinked",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("unlinked_at", UtcDateTime, nullable=False),
+    Index("ix_sign_in_identity_unlinked_human", "human_id"),
+    **MYSQL_TABLE,
+)
+
 # An account made under `open` through a sign-in provider, until its address is confirmed
 # (docs/api.md §2.11.4). The address reserves nothing: `address_normalized` is not unique, and
 # a claim of the address by any account voids it here (`address_taken`, address null). The

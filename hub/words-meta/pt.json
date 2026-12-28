@@ -443,6 +443,14 @@
     "en": "d9b26d1b91424725",
     "text": "288ddbd852d8e8a3"
   },
+  "notify.identity_linked": {
+    "en": "9fa528fe7e806a1a",
+    "text": "e1482a3afd2dacdd"
+  },
+  "notify.identity_unlinked": {
+    "en": "f905f6b37631de56",
+    "text": "064ff5d302b52f31"
+  },
   "notify.jf_no_moderator": {
     "en": "e34dc5e8e1bcde70",
     "text": "60744f06ec159152"
@@ -450,6 +458,14 @@
   "notify.jf_reported": {
     "en": "ddf80171e6c30d8e",
     "text": "a6a867e0f11e4e6c"
+  },
+  "notify.leaked_agent": {
+    "en": "865c6730d7ca3e63",
+    "text": "1051ab9a30ef2f31"
+  },
+  "notify.leaked_runner": {
+    "en": "a1f1fb806f9a08bf",
+    "text": "8b99aa8d38d402ef"
   },
   "notify.mail_disabled": {
     "en": "9bb8fee2e033a643",
@@ -483,6 +499,10 @@
     "en": "ee4080c05d6b2f77",
     "text": "6c375f48e7fcbaeb"
   },
+  "notify.policy_by_agent": {
+    "en": "57e2c71701b02794",
+    "text": "42bf37c5118bfd55"
+  },
   "notify.reported": {
     "en": "d9954ef211d54ced",
     "text": "fc013b946cb3ff2f"
@@ -494,6 +514,10 @@
   "notify.restricted_text": {
     "en": "801fe79d8edfbe65",
     "text": "b3f559e2b7cca2ea"
+  },
+  "notify.sandbox_off": {
+    "en": "f6b0725882bdb422",
+    "text": "387bbfe86d7cf2a0"
   },
   "notify.sign_in": {
     "en": "a01714534ab0e36a",
@@ -543,6 +567,10 @@
     "en": "515f3177da9bc9f0",
     "text": "0433bb5183e02fc0"
   },
+  "notify.trust_raised": {
+    "en": "f9a9b056368f2bd0",
+    "text": "830681067bfdbadc"
+  },
   "notify.unknown_os": {
     "en": "761c4d589d9d161f",
     "text": "0f817b558318477b"
@@ -567,6 +595,10 @@
     "en": "ed9f2b4aa1a0d252",
     "text": "4fa6f9e6ab1f825d"
   },
+  "oauth.identity_linked": {
+    "en": "854da92c9b215af0",
+    "text": "10a079d240228b4c"
+  },
   "oauth.no_account": {
     "en": "469043dde163e106",
     "text": "8fac7fdae2321021"
@@ -574,6 +606,10 @@
   "oauth.no_address": {
     "en": "d41eee0a5024b531",
     "text": "0284881130bd2e75"
+  },
+  "oauth.provider_linked": {
+    "en": "dc439912ab65e68d",
+    "text": "a830d8141cb34de1"
   },
   "oauth.unavailable": {
     "en": "00cea93e0ff9ac9e",

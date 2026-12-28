@@ -291,8 +291,8 @@ window.Maity = window.Maity || {};
 
   // The account's tabs (tsk-3banvfzv3nvs): one settings page whose tabs are the profile menu's
   // entries, each at an address of its own; the menu is drawn from this list too. Security and
-  // Organisations are a human's alone, as in the menu before; Linked accounts is to come, shown
-  // without an address. Security has tabs of its own.
+  // Organisations are a human's alone, as in the menu before. Security has tabs of its own; the
+  // linked accounts are on its Sign-in (req-jtr733a4gr5p), no tab of their own.
   const TABS = [
     { key: "profile", path: "/account", label: () => M.t("menu.profile") },
     { key: "settings", path: "/account/settings", label: () => M.t("menu.settings") },
@@ -301,7 +301,6 @@ window.Maity = window.Maity || {};
     { key: "orgs", path: "/account/orgs", label: () => M.t("menu.orgs"), human: true },
     // What one reported and what became of it (§16.8, GET /me/reports, tsk-7ze5w6ymf7bw).
     { key: "reports", path: "/account/reports", label: () => M.t("menu.reports") },
-    { key: "linked", label: () => M.t("menu.linked_accounts"), later: true },
   ];
   const SECURITY = [
     { key: "sign-in", path: "/account/security", label: () => M.t("account.security.sign_in") },
@@ -328,16 +327,14 @@ window.Maity = window.Maity || {};
   let wantedHeading = null;
 
   const shownTabs = (ctx) => TABS.filter((t) => !t.human || ctx.me.kind === "human");
-  // The profile menu's entries: the tabs, Linked accounts greyed (js/app.js).
-  const menuItems = (ctx) => shownTabs(ctx).map((t) => (t.later
-    ? { label: t.label(), disabled: true, why: M.t("menu.later") }
-    : { label: t.label(), href: t.path, current: ctx.scope === "orgs" ? t.key === "orgs" : null }));
+  // The profile menu's entries: the tabs (js/app.js).
+  const menuItems = (ctx) => shownTabs(ctx).map((t) => ({ label: t.label(), href: t.path, current: ctx.scope === "orgs" ? t.key === "orgs" : null }));
 
-  // A row of tabs: links, the current one marked; one to come greyed, with no address. It scrolls
-  // sideways where it is wider than the window, the current tab in sight: js/app.js sets that up
-  // once the view is in the page (a row not yet in it has no width).
+  // A row of tabs: links, the current one marked. It scrolls sideways where it is wider than the
+  // window, the current tab in sight: js/app.js sets that up once the view is in the page (a row
+  // not yet in it has no width).
   const tabRow = (list, chosen, label, extra) => M.tabBar("account-tabs" + (extra ? " " + extra : ""), label,
-    list.map((t) => [t.key, t.later ? null : t.path, t.label(), t.later ? M.t("menu.later") : null]), chosen);
+    list.map((t) => [t.key, t.path, t.label(), null]), chosen);
   // What stands on every tab: the page's heading and the tab row.
   const head = (ctx, chosen) => [h("h2", null, M.t("account.title")), tabRow(shownTabs(ctx), chosen, M.t("account.tabs.label"))];
 
@@ -501,10 +498,12 @@ window.Maity = window.Maity || {};
     }
     // The second factor first: the hub's mail and bell item about it link to /account/security
     // (hub notifications), so it is what that address shows at the top.
+    // Then the linked GitHub and GitLab accounts, the other ways in beside the password (§2.11.5,
+    // the owner's decision req-jtr733a4gr5p: here, not a tab of their own).
     const password = passwordPart();
-    const security = M.security ? await M.security.section() : null;
-    append(root, security ? security.el : null, password.el);
-    return { password: password.heading, security: security && security.heading };
+    const [security, identities] = M.security ? await Promise.all([M.security.section(), M.security.identities()]) : [null, null];
+    append(root, security ? security.el : null, password.el, identities ? identities.el : null);
+    return { password: password.heading, security: security && security.heading, identities: identities && identities.heading };
   }
 
   M.views.account = async function (ctx, root, args) {
@@ -513,7 +512,7 @@ window.Maity = window.Maity || {};
     // An address of the long page before the tabs, or the hub's: to its tab, in place of it in
     // the history; the view is drawn again there. One the page does not know: the profile.
     const moved = Object.hasOwn(MOVED, first) ? MOVED[first] : null;
-    const tab = TABS.find((t) => !t.later && t.key !== "orgs" && t.path === "/account/" + first);
+    const tab = TABS.find((t) => t.key !== "orgs" && t.path === "/account/" + first);
     const known = !first || (tab && (first === "security" ? !args[1] || SECURITY.some((t) => t.key === args[1] && t.key !== "sign-in") : !args[1]));
     if (moved || !known || (tab && tab.human && ctx.me.kind !== "human")) {
       // The query goes along: the forge's setup redirect says a failure in it (js/forge.js).
