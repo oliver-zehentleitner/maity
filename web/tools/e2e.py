@@ -3947,7 +3947,8 @@ def confirm_address_link_round(run: Run, browser) -> None:
             "Sign in to confirm your address. The link from your mail is kept and used once you are signed in."
         )
         run.a11y(page, "the login page for the address confirmation's link")
-        fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+        # The run's first hub: the scenario's change_password ran before every round.
+        fill_sign_in(page, OWNER_EMAIL, OWNER_CHANGED_PASSWORD)
         page.wait_for_url(run.base + "/account/confirm-address")
         expect(page.locator("main")).to_contain_text("Your address is confirmed already. There is nothing more to do here.")
         assert "#" not in page.url, page.url
