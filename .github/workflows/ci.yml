@@ -642,9 +642,9 @@ jobs:
           make lock-check UV="$RUNNER_TEMP/tools/bin/uv"
           make release-build
 
-  # About 15 minutes, against about 7 on Linux; only when cli/ changes. Not on 3.14 or 3.15 as
+  # About 29 minutes today (about 15 earlier), against about 7 on Linux; only when cli/ changes. Not on 3.14 or 3.15 as
   # the cli job is: what those Pythons changed is POSIX search permission, which Windows does not
-  # have, and each Windows leg costs every CLI pull request about 15 minutes (tsk-0tje3vzzedtx).
+  # have, and each Windows leg costs every CLI pull request that time (tsk-0tje3vzzedtx).
   cli-windows:
     needs: changes
     if: needs.changes.outputs.cli == 'true'

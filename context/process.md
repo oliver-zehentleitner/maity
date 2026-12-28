@@ -1733,7 +1733,8 @@ paragraph after the rejected alternatives.)
 
 `hub-sqlite` (`ci.yml`) and `hub-mariadb` (`hub-mariadb.yml`) carry `timeout-minutes: 90`, `hub-postgresql` 120 since
 2026-11-10 (90 before); every other job `ci-ok` waits for carries 30, except `web-vendor` with its 5 (`web-e2e` kept its 15
-until 2026-11-10). Without it a job runs to GitHub's limit of six hours; while main's one running ci run hangs, every newer
+until 2026-11-10) and, since 2026-12-28, `cli-windows` and `join-windows` with 45 (the note of that day below). Without
+it a job runs to GitHub's limit of six hours; while main's one running ci run hangs, every newer
 push only replaces the waiting run (the entry above), so nothing on main finishes and the MariaDB start from `ci` never
 comes. Green runs of the last day took up to 42 minutes (SQLite), 64 (PostgreSQL) and 29 (MariaDB, on the rented runners);
 the other jobs up to 17 (`cli-windows`), most of them under 10. 90 and 30 leave room for a slow runner and still fail a hang
@@ -1789,6 +1790,15 @@ runs was not read. `hub-mariadb-pr.yml`'s four 11.4 shards carry 150 as well, be
 holds their timeout equal to main's job (273d7464); they needed no more: on pull requests 2550, 2552 and 2557 the legs
 took 24 to 50 minutes (from each check's startedAt and completedAt). The 11.8 subset keeps 30 on both: 4 to 6 minutes on
 the same pull requests. Card tsk-32ev68tjy07h.)
+
+(2026-12-28: `cli-windows` and `join-windows` (`ci.yml`) now carry 45, not 30; every other job keeps its limit. The
+revisit condition fired: the Windows tests take 29:19 to 29:21 and reached the 30-minute limit, where this entry's
+measurement of 2026-11-02 had `cli-windows` at up to 17 minutes. The two durations are as the order for this change gives
+them; no run was read for this note, and which job or leg each belongs to is not recorded here. Decided by the owner
+on the owner decision request req-g5n25gm86g6k, option o1, which makes the 45 confirmed. The request offered other
+options; they are not recorded here, so the alternatives to 45 are unknown. The condition's "another job longer than
+about 20" no longer fits these two jobs, and no new threshold was decided for them. Status stays needs-review: the
+question of 2026-11-10 on card tsk-g6acq8cbajb4 was not re-checked here.)
 
 ## The team lead or ops may cancel a hanging CI run after a fixed limit; the limit is open
 
