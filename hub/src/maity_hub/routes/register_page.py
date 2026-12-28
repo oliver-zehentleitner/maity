@@ -62,6 +62,22 @@ AGAIN_FOR = 600  # seconds: long enough to follow the link, gone soon after
 # The browser anchors a `pattern` itself and compiles it with the `v` flag, where a bare `-` in a
 # class is a syntax error that drops the check: hence no `^…$`, and `\-`.
 HANDLE_PATTERN = models.HANDLE_PATTERN.removeprefix("^").removesuffix("$").replace("-]", "\\-]")
+# What the form asks beside the password: everything for a registration of §2.7.1.
+ASKS_ALL = frozenset({"handle", "display_name", "terms"})
+
+
+def asks_of(row: Any, terms: dict[str, str] | None, handle_refused: bool = False) -> frozenset[str]:
+    """What the form asks of this pending registration. A provider sign-up's page took the
+    handle, the display name and the terms already (§2.11.3): its completion asks for the
+    password again, for a new handle only when the chosen one is taken at completion, and for
+    the terms only when the instance's version is no longer the one that page accepted (§2.7.2).
+    Such a registration is told by its handle: its identity may have been stripped (§2.11.1)."""
+    if row.handle is None:
+        return ASKS_ALL
+    asks = {"handle"} if handle_refused else set()
+    if terms is not None and terms["version"] != row.terms_version:
+        asks.add("terms")
+    return frozenset(asks)
 
 
 def _frame_read(request: Request) -> FrameInputs:
@@ -214,7 +230,11 @@ def _form(
     notice: str | None = None,
     again: str | None = None,
     status: int = 200,
+    asks: frozenset[str] = ASKS_ALL,
 ) -> HTMLResponse:
+    """The completion form: the password always, and of the handle, the display name and the
+    terms those in `asks` (a provider registration's page asks only what it lacks, §2.11.3)."""
+
     def error(name: str, hints: tuple[str, ...] = ()) -> tuple[str, str]:
         """The field's error under it, and the attributes that tie the field to it and to its
         hints."""
@@ -237,7 +257,7 @@ def _form(
         )
 
     box = ""
-    if terms is not None:
+    if terms is not None and "terms" in asks:
         message, tied = error("terms")
         box = (
             '<p class="check"><label>'
@@ -255,24 +275,36 @@ def _form(
         # The rule beside the field, and a word while what is typed breaks it (an upper-case
         # letter first of all): the door's stylesheet shows `handle-check` for an invalid,
         # non-empty field, since the page has no script. Nothing is lower-cased for the person.
-        + row(
-            "handle",
-            words["handle"],
-            "text",
-            'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="31" '
-            f'pattern="{HANDLE_PATTERN}" placeholder=" "',
-            ("handle-rule",),
+        + (
+            row(
+                "handle",
+                words["handle"],
+                "text",
+                'autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="31" '
+                f'pattern="{HANDLE_PATTERN}" placeholder=" "',
+                ("handle-rule",),
+            )
+            + f'<p class="hint" id="handle-rule">{escape(words["handle_rule"])}</p>'
+            + f'<p class="hint handle-check" id="handle-check">{escape(words["handle_lower"])}</p>'
+            if "handle" in asks
+            else ""
         )
-        + f'<p class="hint" id="handle-rule">{escape(words["handle_rule"])}</p>'
-        + f'<p class="hint handle-check" id="handle-check">{escape(words["handle_lower"])}</p>'
-        + row("display_name", words["display_name"], "text", 'autocomplete="name"')
+        + (
+            row("display_name", words["display_name"], "text", 'autocomplete="name"')
+            if "display_name" in asks
+            else ""
+        )
         + f'<p class="note">{escape(words["public"])}</p>'  # §2.7.1, profiles are public
         + box
         # §2.7.1 step 5, §5.1 "Experiment notice": above the button, terms or not; it asks for
         # nothing of its own.
         + f'<p class="experiment-notice" role="note">{escape(words["experiment"])}</p>'
         + f'<input type="hidden" name="form" value="{escape(form_value)}">'
-        + f'<input type="hidden" name="terms_seen" value="{escape(terms_field)}">'
+        + (
+            f'<input type="hidden" name="terms_seen" value="{escape(terms_field)}">'
+            if "terms" in asks
+            else ""
+        )
         + f'<button type="submit" class="btn btn-primary">{escape(words["button"])}</button></form>'
     )
     return _html(frame, request, body, words["title"], status, lang=lang)
@@ -315,6 +347,7 @@ def register_page(token: str, request: Request) -> Response:
         terms_field=_terms_field(hub, str(payload["n"]), terms),
         given={},
         errors={},
+        asks=asks_of(row, terms),
     )
     _set_form_cookie(page, request, form_value)
     return page
@@ -348,6 +381,27 @@ class Outcome(NamedTuple):
     frame: FrameInputs  # the frame of the pages without a session (§16.7.5)
 
 
+def _names(hub: Any, row: Any, payload: dict[str, Any], fields: dict[str, str]) -> dict[str, Any]:
+    """The handle, the display name and the terms the completion goes by: the form's, or for a
+    provider sign-up (§2.11.3) what its page took, unless this form asked again (`asks_of`)."""
+    signed = fields.get("terms_seen", "")
+    seen = _seen_terms(hub, str(payload["n"]), signed)
+    if row.handle is None:
+        return {
+            "handle": fields.get("handle", "").strip(),
+            "display_name": fields.get("display_name", "").strip(),
+            "terms_seen": seen,
+            "terms_accepted": fields.get("terms_accepted") == "1",
+        }
+    return {
+        "handle": fields["handle"].strip() if "handle" in fields else (row.handle or ""),
+        "display_name": row.display_name or "",
+        # The version the sign-up page accepted, unless this form showed the terms anew.
+        "terms_seen": seen if signed else row.terms_version,
+        "terms_accepted": fields.get("terms_accepted") == "1" if signed else True,
+    }
+
+
 def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome | None:
     """The completion in its own transaction, which commits what a refusal leaves behind
     (a wrong password counted, a pending registration voided)."""
@@ -360,15 +414,13 @@ def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome |
             return None
         row, payload = found
         env = hub.registration or registration.RegistrationEnvironment()
+        names = _names(hub, row, payload, fields)
         done = registration_accounts.complete(
             conn,
             lambda c: registration.resolve(c, env, registration.mail_ready(c, hub), hub.public_url),
             row.id,
             password=fields.get("password", ""),
-            handle=fields.get("handle", "").strip(),
-            display_name=fields.get("display_name", "").strip(),
-            terms_seen=_seen_terms(hub, str(payload["n"]), fields.get("terms_seen", "")),
-            terms_accepted=fields.get("terms_accepted") == "1",
+            **names,
             source=origin.address,
             secret_key=hub.secret_key,
             user_agent=request.headers.get("user-agent"),
@@ -423,7 +475,11 @@ async def register_complete(token: str, request: Request) -> Response:
         return _message(frame, request, words["title"], words["closed"], 403, lang)
     if done.kind == "later":
         return _message(frame, request, words["title"], words["later"], 503, lang)
-    given = {"handle": fields.get("handle", ""), "display_name": fields.get("display_name", "")}
+    given = {
+        # A provider sign-up's handle refused at completion is shown as its page chose it.
+        "handle": fields.get("handle", row.handle or ""),
+        "display_name": fields.get("display_name", ""),
+    }
     errors: dict[str, str] = {}
     notice = None
     status = 400
@@ -452,6 +508,7 @@ async def register_complete(token: str, request: Request) -> Response:
         notice=notice,
         again=again,
         status=status,
+        asks=asks_of(row, terms, handle_refused="handle" in errors),
     )
     if again is not None:
         _set_again_cookie(page, request, row.address)

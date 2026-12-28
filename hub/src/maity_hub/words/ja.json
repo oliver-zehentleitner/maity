@@ -95,6 +95,7 @@
   "mail_links.verify_done": "アドレスを確認しました。",
   "mail_links.verify_text": "Maity が {address} にメールを送ってよいことを確認します。",
   "mail_links.verify_title": "アドレスを確認",
+  "oauth.address_has_account": "このアドレスにはすでにここでアカウントがあります。いつもどおりサインインし、「アカウント → サインイン」で {provider} をリンクしてください。",
   "oauth.cancelled": "サインインはキャンセルされました。",
   "oauth.dead": "このサインインはもう使えません。サインインページからやり直してください。",
   "oauth.no_account": "この {provider} アカウントを使う Maity アカウントはありません。別の方法でサインインし、「アカウント → サインイン」でリンクしてください。",

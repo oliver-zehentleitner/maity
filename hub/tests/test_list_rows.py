@@ -57,6 +57,7 @@ NOT_LISTS = {
     "/auth/device-codes/{}": "one code",
     "/auth/device-login": "one code's state",
     "/auth/methods": "the sign-in methods, from the settings; `providers`: at most two (§2.11.1)",
+    "/auth/oauth/signup": "the browser's one sign-up draft (§2.11.3)",
     "/auth/oauth/{}/callback": "a page or a redirect (§2.11.2)",
     "/auth/pages/{}": "one page",
     "/auth/second-factor": "the caller's factor",

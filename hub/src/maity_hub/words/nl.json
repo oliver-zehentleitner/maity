@@ -95,6 +95,7 @@
   "mail_links.verify_done": "Het adres is bevestigd.",
   "mail_links.verify_text": "Bevestig dat Maity e-mail naar {address} mag sturen.",
   "mail_links.verify_title": "Bevestig je adres",
+  "oauth.address_has_account": "Dit adres heeft hier al een account. Log zoals gewoonlijk in en koppel {provider} onder Account → Inloggen.",
   "oauth.cancelled": "Het inloggen is geannuleerd.",
   "oauth.dead": "Deze login kan niet meer worden gebruikt. Begin opnieuw op de inlogpagina.",
   "oauth.no_account": "Geen Maity-account gebruikt dit {provider}-account. Log op een andere manier in en koppel het onder Account → Inloggen.",

@@ -18,6 +18,7 @@ from maity_hub.auth import (
     device_codes,
     email_links,
     mail_factor,
+    oauth_signups,
     password_limits,
     password_resets,
     passwords,
@@ -260,6 +261,15 @@ def logout(request: Request, caller: HumanCaller) -> JSONResponse:
         answer = {"member": member_of(conn, caller.principal_id)} if complete else {}
     response = JSONResponse(answer)
     _clear_cookies(response, request)
+    # The browser's provider sign-up draft goes with its session: the cookie, on its own path,
+    # so the draft can no longer be used and is deleted at its expiry (§2.1, §2.11.3).
+    response.delete_cookie(
+        oauth_signups.COOKIE,
+        path=oauth_signups.COOKIE_PATH,
+        secure=origin_of(request).tls,
+        httponly=True,
+        samesite="strict",
+    )
     return response
 
 

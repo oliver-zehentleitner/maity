@@ -148,7 +148,13 @@ def complete(
     """§2.7.1 step 6, in its order. The caller has checked the link's signature and
     nonce (§18.6) and holds the transaction; this commits nothing itself. `resolve`
     reads the registration settings, called under the address's lock, so the admission
-    decided on is the one in force when the account is made."""
+    decided on is the one in force when the account is made.
+
+    A registration made through a sign-in provider (§2.11.3) links its identity in the
+    transaction that claims the address, if it still carries one: turning the provider off
+    strips it (`oauth_signups.void_open`), and that completion makes the account without the
+    link (§2.11.1). An identity linked to another account meanwhile makes the completion the
+    claim's loser (`gone`)."""
     now = clock.now()
     found = conn.execute(
         select(t.pending_registration.c.address_normalized).where(
@@ -233,6 +239,10 @@ def complete(
         made.rollback()
         _void(conn, pending.id, now)  # a loser: as an expired link, never why (§2.7.1)
         return Completion("gone")
+    if not _link(conn, pending, human_id, now):
+        made.rollback()
+        _void(conn, pending.id, now)  # the identity is another account's: the claim's loser
+        return Completion("gone")
     made.commit()
     if pending.chosen_language is not None:
         from maity_hub.notifications import preferences
@@ -275,6 +285,33 @@ def complete(
         session_id=session_id,
         csrf=csrf,
     )
+
+
+def _link(conn: Connection, pending: Any, human_id: str, now: Any) -> bool:
+    """Link the identity the pending registration still carries to the new account
+    (§2.11.3); False when it is linked to another account already. Nothing to link (a
+    registration of §2.7.1, or one whose provider was turned off, which stripped it) is True:
+    the account is made without the link (§2.11.1). The unique constraint on the provider's user
+    id is the guard, as the address's is for the claim."""
+    if pending.provider is None or pending.provider_user_id is None:
+        return True
+    linking = conn.begin_nested()
+    try:
+        conn.execute(
+            insert(t.sign_in_identity).values(
+                id=new_id("sign_in_identity"),
+                human_id=human_id,
+                provider=pending.provider,
+                provider_user_id=pending.provider_user_id,
+                login=pending.provider_login or "",
+                linked_at=now,
+            )
+        )
+    except IntegrityError:
+        linking.rollback()
+        return False
+    linking.commit()
+    return True
 
 
 def _registered_last_hour(conn: Connection, now: Any) -> int:
