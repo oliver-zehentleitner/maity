@@ -905,7 +905,8 @@ lookup at every page view and offers a name the human did not choose.
 
 **Id:** 4bdf2811-48fa-4952-9850-5619a3f4d057
 **Type:** workaround
-**Status:** active
+**Status:** superseded
+**Superseded by:** none — part 2b-ii lifted the guard (`OPEN_BUILT` and the exclusion of `second_factor: email` are gone); the contract, `docs/api.md` §2.11 and §2.11.4, is the record of the path as built
 **Evidence:** inferred
 **Source:** the lead's split of card tsk-wycwxdrk1y0q into 2a and 2b ("the `open` path stays unreachable until 2b is in"), and of 2b into 2b-i and 2b-ii (seq 329382: 2b-i builds the path behind the guard, 2b-ii lifts it); `docs/api.md` §2.11; `hub/src/maity_hub/routes/oauth.py` (`OPEN_BUILT`, `open_built`, `_before_the_draft`, `_usable_draft`)
 **Revisit when:** part 2b-ii lifts the guard; this entry is then superseded
@@ -962,3 +963,54 @@ confirmed yet.
 
 **Rejected alternatives:** unknown; the proposal named none for these
 points.
+
+## An unconfirmed account's end deletes everything it made, but never a record against it: a hold blocks, a closed report keeps a tombstone
+
+**Id:** d98faf05-cca3-48eb-a9e8-0835d5fbbb14
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead ruling, seq 329699 (the deletion's proposal 1–4 approved, the open point with (b) and the own-settings exception) and lead ruling, seq 329731 (what blocks, the tombstone, a rejection and an own deletion during a hold); card tsk-wycwxdrk1y0q part 2b-ii; contract `docs/api.md` §2.11.4; `hub/src/maity_hub/unconfirmed_purge.py`, `hub/src/maity_hub/row_purge.py`
+**Revisit when:** a table is added that names an account and only describes it (it joins `OWN_SETTINGS`), or a new record against an account joins abuse reports and holds
+**See:** sign-in.md#github-and-gitlab-are-a-linked-alternative-to-mail-and-password-a-new-human-may-start-with-a-provider-alone-in-an-account-that-stays-limited-until-the-hubs-mail-is-confirmed — 045bff96-74b4-4d00-8025-f3359f4a7cdd — as of 2026-12-26
+
+- At the deadline, by its own deletion, or by a rejection before the
+  address is proved, an unconfirmed account ends: everything it made
+  goes, found by the foreign-key walk the load test's purge uses
+  (shared in `row_purge`, the load test's behaviour unchanged), and
+  its handle is free at once, with no alias kept. The address is not
+  blocked; §16.4's registration row stays without address and source.
+- Rows that only describe the account's own settings go with it even
+  when they name someone else (an instance admin's `limit_override` on
+  it or on one of its projects), decided by what the row describes, not
+  by who wrote it: a limit the account wrote on someone else stays,
+  without its writer. Every other row that is another account's refuses
+  the end, which is logged and retried at the next pass.
+- A registration still pending closes with the end (`rejected`,
+  `deleted` or `expired`); §2.7.5's day-30 expiry never takes up an
+  unconfirmed account's registration, so a hold keeps it and no unproved
+  address is blocked (Codex 001's review of #2866, seq 329790).
+- An open abuse report or a moderation hold blocks the end and the pass
+  retries it: an account under moderation is purged only once the hold
+  is resolved. Once nothing is open the end runs; a closed report keeps
+  pointing at a tombstone human row (deleted, no name, password,
+  address or handle), with everything else gone.
+- During a hold, an admin's rejection is `409 conflict`
+  `moderation_hold` and the registration stays pending. The account's
+  own deletion answers as an accepted one, ends its sessions, removes
+  its runners, revokes its agents' credentials and locks it at once;
+  the pass deletes it once the hold is resolved.
+- The end takes the account's lock first, then the organisations' and
+  projects' locks of a §2.9 deletion, then the account's rows; the
+  runners go through `DELETE /runners/{id}` with `agents: stop`.
+
+**Reason:** letting a deadline pass must never erase a record against
+the account (seq 329699), and a closed report is such a record, so it
+needs a row to point at (seq 329731). An account nobody proved reached
+nobody, so everything it made can go, and its handle is no one's alias.
+
+**Rejected alternatives:** keeping a tombstone for every ended account,
+as a §2.9 deletion does: the handle would stay taken by an account that
+proved nothing. Purging past an open report: the deadline would become
+a way to escape moderation. Refusing an own deletion during a hold:
+the account would stay usable against its owner's wish.

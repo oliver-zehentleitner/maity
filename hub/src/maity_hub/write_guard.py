@@ -13,11 +13,16 @@ One lock order: the deletion takes the same row exclusively before anything else
 before any other lock. A write either holds the shared lock first, commits, and is then
 removed with the rest by the deletion, or waits for the deletion's commit and is refused.
 Neither waits for the other while holding a lock the other wants, so the two cannot
-form a cycle. `account_lock` is a row of its own, not the human row: the human row is
-locked `FOR UPDATE` by ordinary work (account records, a slug claim, the preferences, the
-avatar), often after project locks, and a shared lock on it held from a transaction's
-start would deadlock against those. Nothing but this module and the deletion locks
-`account_lock`.
+form a cycle. A deletion the human asks for in their own call (an unconfirmed account's,
+§2.11.4) keeps that order too: it skips the shared take (`own_lock_first`), takes the row
+exclusively as its first lock, and then refuses as the check does (`refuse_ended`); a
+shared lock first and the exclusive one after would wait for a second deletion of the same
+account holding its own shared lock.
+
+`account_lock` is a row of its own, not the human row: the human row is locked `FOR UPDATE`
+by ordinary work (account records, a slug claim, the preferences, the avatar), often after
+project locks, and a shared lock on it held from a transaction's start would deadlock
+against those. Nothing but this module and the deletion locks `account_lock`.
 
 Every human has the row from the transaction that makes the account (`make_row`; 0076 and
 a later backfill for the humans before). It is never made on first need: two transactions
@@ -191,6 +196,22 @@ def hold(conn: Connection, human_id: str) -> None:
     """Take the human's `account_lock` shared and refuse a deleted or suspended account.
     Called before the transaction's first locking statement (`_before`), and by tests."""
     share(conn, human_id)
+    refuse_ended(conn, human_id)
+
+
+def own_lock_first(conn: Connection) -> None:
+    """This transaction of the calling human takes the human's `account_lock` exclusively
+    itself, as its first lock (an unconfirmed account's own deletion, §2.11.4): the check's
+    shared take is skipped, so that no shared lock comes before the exclusive one. Called
+    before the transaction's first locking statement; the caller then takes the lock
+    (`account_deletion.lock_account`) and calls `refuse_ended`. A bridge's check is left as it
+    is (no bridge makes that call: it is a human's own)."""
+    conn.info[_HELD] = True
+
+
+def refuse_ended(conn: Connection, human_id: str) -> None:
+    """The check's refusal, under the account's lock: a deleted, suspended or missing account
+    answers as an ended session."""
     row = conn.execute(
         select(t.human.c.deleted_at, t.human.c.suspended_at).where(t.human.c.id == human_id)
     ).first()

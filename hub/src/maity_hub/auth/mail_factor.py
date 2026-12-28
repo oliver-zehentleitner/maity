@@ -123,9 +123,7 @@ def send(
     key = _key(hub)
     if key is None or not mail_ready(conn, hub):
         raise ApiError(409, "mail_not_configured", "the instance's mail settings are not complete")
-    address = verified_row(conn, row.human_id)
-    if address is None:
-        raise ApiError(409, "address_unverified", "the account has no verified address")
+    to, suppressed = _target(conn, row.human_id)
     now = clock.now()
     # the session's three: it will not send again, so the wait is the session's life left
     left = max(int((row.created_at + LIFETIME - now).total_seconds()), 1)
@@ -136,6 +134,13 @@ def send(
         raise rate_limited(wait)
     token = secrets.token_urlsafe(32)
     code = totp.new_six()
+    if suppressed:
+        # An unconfirmed address that is blocked or another account's (§2.11.4): stored values
+        # that are no MAC of anything sent, so no link or code exists that could match, while
+        # the session reads `mail: sent` as for a mail that went out.
+        token_mac, code_mac = secrets.token_hex(32), secrets.token_hex(32)
+    else:
+        token_mac, code_mac = _token_mac(key, row.id_hash, token), _code_mac(key, row.id_hash, code)
     stored = conn.execute(
         update(t.human_session)
         .where(t.human_session.c.id_hash == row.id_hash)
@@ -145,8 +150,8 @@ def send(
             t.human_session.c.mail_sent < PER_SESSION if row.state == "second_factor" else true()
         )
         .values(
-            mail_token_mac=_token_mac(key, row.id_hash, token) if with_link else None,
-            mail_code_mac=_code_mac(key, row.id_hash, code),
+            mail_token_mac=token_mac if with_link else None,
+            mail_code_mac=code_mac,
             mail_sent=t.human_session.c.mail_sent + 1,
             mail_sent_at=now,
         )
@@ -154,6 +159,8 @@ def send(
     if stored.rowcount != 1:
         raise rate_limited(left)
     BY_HUMAN.hit(row.human_id)  # after the update: the loser of a race has sent nothing
+    if suppressed:
+        return "sent"  # the same answer, and the same buckets spent (§2.11.4)
     human = conn.execute(select(t.human).where(t.human.c.id == row.human_id)).one()
     language = text_language(conn, row.human_id)
     link = (
@@ -173,12 +180,28 @@ def send(
     outbox.enqueue(
         conn,
         kind="second_factor",  # a late code is useless: over its budget it is dropped, not held
-        to=address.address,
+        to=to,
         human_id=row.human_id,
         subject=catalog.section("factor", language)["subject"],
         body=body,
     )
     return "sent"
+
+
+def _target(conn: Connection, human_id: str) -> tuple[str, bool]:
+    """Where the mail goes and whether it is held back: the verified address; else, for an
+    unconfirmed account (§2.11.4, §2.8.8), its unconfirmed address, checked at this moment and
+    held back when it is blocked or another account's verified address. Without either,
+    `address_unverified`, an `address_taken` that voided the unconfirmed address included."""
+    from maity_hub import unconfirmed
+
+    address = verified_row(conn, human_id)
+    if address is not None:
+        return str(address.address), False
+    target = unconfirmed.factor_target(conn, human_id)
+    if target is None:
+        raise ApiError(409, "address_unverified", "the account has no verified address")
+    return target
 
 
 def check(
@@ -270,11 +293,18 @@ def check_confirmation(conn: Connection, hub: Settings, row: Any, nonce: str, co
 
 def address_hint(conn: Connection, human_id: str) -> str | None:
     """The verified address as the second step may show it: its first character and its domain
-    (§2.8.7). None without one."""
+    (§2.8.7); for an unconfirmed account its unconfirmed address (§2.8.2). None without one."""
+    from maity_hub import unconfirmed
+
     row = verified_row(conn, human_id)
-    if row is None:
-        return None
-    local, _, domain = str(row.address).rpartition("@")
+    if row is not None:
+        shown = str(row.address)
+    else:
+        target = unconfirmed.factor_target(conn, human_id)
+        if target is None:
+            return None
+        shown = target[0]
+    local, _, domain = shown.rpartition("@")
     return f"{local[:1]}***@{domain}"
 
 
