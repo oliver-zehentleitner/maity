@@ -310,6 +310,11 @@ def _link(identity: providers.Identity, flow: Any, request: Request) -> Response
 
     def run() -> identities.LinkOutcome:
         with engine.begin() as conn:
+            # The flow first, locked: a provider turned off while it answered, perhaps on again
+            # since, deleted the consumed flow, and the link is made no more than a session or a
+            # draft would be (§2.11.1).
+            if not _still_on(conn, request, flow):
+                return "dead"
             return identities.link(
                 conn,
                 session_hash=flow.session_hash,

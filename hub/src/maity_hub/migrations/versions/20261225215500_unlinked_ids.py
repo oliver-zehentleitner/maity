@@ -9,7 +9,7 @@ Empty, no backfill: no identity was unlinked before linking and unlinking landed
 drops the table.
 
 Revision ID: 20261225215500_unlinked_ids
-Revises: 20261223120000_note_confirm
+Revises: 20261227120000_unconfirmed_end
 Create Date: 2026-12-25
 """
 
@@ -20,7 +20,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261225215500_unlinked_ids"
-down_revision: str | None = "20261223120000_note_confirm"
+down_revision: str | None = "20261227120000_unconfirmed_end"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

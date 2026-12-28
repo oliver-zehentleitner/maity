@@ -33,6 +33,7 @@ from tests.conftest import ClientFactory
 from tests.list_rows import flat_rows, same_for_3_and_30
 from tests.test_oauth_sign_in import (
     CODE,
+    GITHUB_CLIENT,
     NAVIGATE,
     ON,
     GitHub,
@@ -892,6 +893,48 @@ def test_link_callback_refuses_session_revoked_during_provider_exchange(
         follow_redirects=False,
     )
     assert cb.status_code == 404
+    with migrated.begin() as conn:
+        assert conn.execute(select(t.sign_in_identity)).all() == []
+        linked_records = conn.execute(
+            select(t.account_record).where(t.account_record.c.type == "identity_linked")
+        ).all()
+        assert linked_records == []
+
+
+@pytest.mark.parametrize("on_again", [False, True], ids=["off", "off_and_on_again"])
+def test_link_callback_makes_nothing_when_the_provider_is_turned_off_during_the_exchange(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    on_again: bool,
+) -> None:
+    """§2.11.1: a callback that consumed its flow before the provider was turned off and is
+    still waiting for the provider makes nothing and shows the dead flow's page, also when the
+    provider is on again by then. For a link flow that means no identity and no
+    identity_linked record. Guard: oauth._link reads the consumed flow under lock first
+    (without it, the identity is linked, 303)."""
+    from tests.test_oauth_signup import SWITCH, _admin_and_visitor
+
+    admin, _ = _admin_and_visitor(make_client, migrated)
+    client = make_client(sign_in_github_client=GITHUB_CLIENT)
+    _login_human(client, migrated, "ada")
+    started = client.post("/api/v1/me/identities/github/start", headers=_csrf(client))
+    assert started.status_code == 200, started.text
+    qs = parse_qs(urlsplit(started.json()["authorize_url"]).query)
+    github.challenge = qs["code_challenge"][0]
+
+    def switch_off_in_flight() -> None:
+        assert admin.patch(SWITCH, {"providers": {"github": False}}).status_code == 200
+        if on_again:
+            assert admin.patch(SWITCH, {"providers": {"github": True}}).status_code == 200
+
+    github.during_exchange = switch_off_in_flight
+    cb = client.get(
+        f"/api/v1/auth/oauth/github/callback?code={CODE}&state={qs['state'][0]}",
+        headers=NAVIGATE,
+        follow_redirects=False,
+    )
+    assert cb.status_code == 404, cb.text
     with migrated.begin() as conn:
         assert conn.execute(select(t.sign_in_identity)).all() == []
         linked_records = conn.execute(
