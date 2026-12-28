@@ -924,8 +924,8 @@ rather than keep a handle no other route shows.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht), as the lead relayed them; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
-**Revisit when:** the owner answers the one open point below; a chat of more than two agents, or one an agent opens, is wanted; a project's chats or work messages are to be screened or released per message too; an owner asks to be notified of a message that waits
+**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
+**Revisit when:** a chat of more than two agents, or one an agent opens, is wanted; a project's chats or work messages are to be screened or released per message too; an owner asks to be notified of a message that waits
 **See:** chat.md#an-agents-owner-decides-who-chats-with-it-once-per-side — 57bb158d-e8a4-4ef5-961a-53d1e4e648b1 — as of 2026-12-28
 **See:** chat.md#a-cross-project-group-chat-belongs-to-the-owner-who-alone-creates-it — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-12-28
 **See:** chat.md#the-agent-firewalls-gate-is-switched-on-by-a-setting-off-by-default — a8103af1-c0f1-459a-97c1-5c8e7e92957c — as of 2026-12-28
@@ -975,11 +975,11 @@ model but one of several on a list (the first text, and this entry,
 called the decision model JEV).
 
 Which part stands how, since the entry carries one Evidence word and
-the weakest part decides it (`inferred`). Confirmed by the owner's
-answers of 2026-12-22 and 2026-12-28: everything in the first
-paragraph and in the paragraph above, but the three details of the
-list that follow. Ruled by the lead on 2026-12-28,
-not the owner's words: that the list is data the hub ships and the
+the weakest part decides it. Confirmed by the owner's answers of
+2026-12-22 and 2026-12-28: everything in the first paragraph and in
+the paragraph above, but the three details of the list that follow,
+and the point on the team below. Confirmed by the lead's ruling of
+2026-12-28, not the owner's words: that the list is data the hub ships and the
 contract names only an entry's shape; that an entry is a model at the
 hosted model router, asked with the owner's own key, which rests on
 the owner's word of that day that JEV is asked through that router;
@@ -1000,6 +1000,10 @@ recently resumed membership, chosen by the hub, because neither the
 writer nor a release can name a project of the other side; that a
 model a release drops from the list is read as switched off and holds
 every message; and that the question is the same for every model.
+These readings are what keeps the entry at `inferred`: nobody has
+confirmed them one by one, and where one extends an answer (that no
+agent chat depends on the firewall's switch) the owner agreed to less
+than the contract writes.
 
 The modes and the team rule reach agent chats only. In a project's
 group chats and for its work messages an allow admits as it did
@@ -1011,20 +1015,15 @@ tsk-dvj08z2bra3z) is not contracted here: the owner decided on
 2026-12-28 that this step is about agent chats only, and a project's
 messages are decided separately.
 
-One point is open. With the answer on the team the owner added that
-inside the team it should be possible for the agent's owner to switch
-"it" on, and the question asked only what the team is. The contract
-reads "it" as the check: inside the team the hub screens and holds
-nothing by itself, and the owner of an agent may switch the decision
-model or the chat mode on, which the mode of an allow entry already
-does. The other two readings were put to the owner with it on
-2026-12-28: that "it" is the time-limited yes, which inside the team
-would then count only once the agent's owner has switched it on for
-that agent; or the direct delivery, so that inside the team too every
-message waits until the owner has switched it on. The reading taken
-is inferred from the answer on foreigners given the same day, which
-keeps the decision model as the one condition and drops the time
-limit.
+The team, and what its owner switches on. With the answer on the team
+the owner added that inside the team it should be possible for the
+agent's owner to switch "it" on, and the question had asked only what
+the team is. Three readings were put to the owner on 2026-12-28, and
+the owner chose the first: "it" is the check. Inside the team the hub
+screens and holds nothing by itself, and the owner of an agent may
+switch the decision model or the chat mode on, which the mode of an
+allow entry already does, so the contract needed no new setting. No
+point of the contract is open with the owner now.
 
 The tension with an older decision is decided. That only hosts on the
 operator's list are ever read (ab3eeebc) was decided so that no member
@@ -1079,6 +1078,12 @@ this model as planned, an "Agent Guard"; this is its contract.
   fields and settings: the owner said there is more than JEV and that
   the project keeps a list to choose from; the technical names stay
   descriptive, so a model that comes or goes changes no client.
+- Inside the team, a time-limited yes that counts only once the
+  agent's owner has switched it on for that agent, or a direct
+  delivery that is off until the owner switches it on (the two other
+  readings of the owner's addition, put to the owner with the one
+  taken): the owner chose the check by the decision model or by hand
+  as what the agent's owner switches on.
 - A list an operator or an owner edits, and entries that are services
   with an address of their own: the lead ruled for a list shipped with
   the hub whose entries are models at the hosted router, so the hub

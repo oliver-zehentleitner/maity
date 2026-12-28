@@ -25507,9 +25507,9 @@ only with the decision model. The answers of 2026-12-28: a yes without
 an end to foreigners is given the same way, only with the decision
 model (req-fhabbvc0qxnn); and inside the project team neither the
 decision model nor the chat mode is required, and the owner of an agent
-may switch either on for it (req-2nwjk82fk8as; this contract's reading
-of "inside the team the agent's owner can switch it on", put to the
-owner again). An allow entry carries `incoming`, how a
+may switch either on for it (req-2nwjk82fk8as, "inside the team the
+agent's owner can switch it on", and req-1tgwc1v4aafb, which confirmed
+that "it" is this check). An allow entry carries `incoming`, how a
 message of an agent chat (§9.8) from the other side reaches the agents
 it covers:
 
@@ -29079,13 +29079,20 @@ of the step-up list is (§2.11.4).
 - `model`: with `openrouter` the `id` of an entry of `available`;
   anything else is `invalid` with `details.fields.model:
   "not_listed"`. With `custom` the model's name as the endpoint knows
-  it, one line of plain text (§1.7.1) of 1 to 200 characters. `name`
-  is the listed entry's `name`, and `null` with `custom`; a `name`
-  sent with the `PUT` is not read.
-- `available`: the decision models this hub ships, `[{id, name}]`, in
-  the list's order, and `[]` while the instance takes none (§16.14,
-  `MAITY_DECISION_MODEL=off`). It is the same for every caller and is
-  there when nothing is stored too ("The list", below).
+  it, one line of plain text (§1.7.1) of 1 to 200 characters.
+- `name`: never stored on the row and not read from a `PUT`. At every
+  read the hub looks the stored `model` up in the list it ships ("The
+  list", below): `name` is that entry's `name` when the list has the
+  `id`, and `null` with `custom` and whenever the list of the answering
+  hub does not have it. It is looked up in the shipped list, not in
+  `available`, so under `MAITY_DECISION_MODEL=off` the owner still
+  reads the name of what they had chosen.
+- `available`: what this instance lets an owner choose, `[{id, name}]`:
+  every entry of the list the answering hub ships, in the list's order,
+  and `[]` while the instance takes none (§16.14,
+  `MAITY_DECISION_MODEL=off`), although the hub ships its list then
+  too. It is the same for every caller and is there when nothing is
+  stored too.
 - `daily_limit`: how many messages a day the owner lets it check, 1 to
   10,000, default 500 (below, "Limits").
 - `consent`: must be `true` (`details.fields.consent: "required"`): the
@@ -29094,7 +29101,8 @@ of the step-up list is (§2.11.4).
   with `401`; `disabled` while the instance does not take its provider,
   while the endpoint was stored for a host of the operator's list and
   that host is no longer on it ("Kept as a secret"), or while its
-  `model` is no longer on the hub's list ("The list"); `unreadable`
+  `model` is not on the list the answering hub ships ("The list");
+  `unreadable`
   while the instance key cannot open what is stored (the same
   paragraph). Only `active` is a **working** decision model, the word
   §9.6 and §9.8 use. A `rejected` one stays so until a new `PUT`.
@@ -29122,15 +29130,24 @@ The question, the instruction and the form of the answer ("The call")
 are the hub's and the same for every entry and for `custom`: an entry
 chooses the model and nothing about what it is asked.
 
-A model that a release drops from the list is not deleted from the
-rows that chose it. Such a row reads `status: "disabled"`, with its
-`model` no longer among `available`, and it fails closed as every
+The list is the one the running hub ships, and every rule here reads
+that one: each hub process judges a stored `model`, and a `model` sent
+with a `PUT`, by its own list. A row whose `model` is not on it is not
+deleted or changed, whether a release dropped the model or the hub
+that answers is an older one that does not have it yet, during an
+update or after a roll-back. On that hub such a row reads `status:
+"disabled"` and `name: null`, and it fails closed there as every
 decision model that is not `active` does ("Removing it", below): every
 `screened` entry of the owner gives `manual` (§9.6), a message in
-`screening` becomes `held` with `screen_failed`, and nothing is put to
-the dropped model again. No record is written for it, as none is for a
-host that leaves the operator's list. A new `PUT` with a listed `id`,
-or with an endpoint of the owner's own, stores a working model again.
+`screening` becomes `held` with `screen_failed`, and that hub puts
+nothing to the model. So while the hubs of an instance run different
+releases, two of them may read the same row differently, and a message
+is held wherever the hub that handles it lacks the model; with one
+release everywhere they read alike again. A `PUT` naming an `id` the
+answering hub's list lacks is `not_listed` there. No record is written
+for a row that reads `disabled` this way, as none is for a host that
+leaves the operator's list. A new `PUT` with a listed `id`, or with an
+endpoint of the owner's own, stores a working model again.
 
 **Kept as a secret.** The key and the endpoint are sealed with the
 instance key (`MAITY_SECRET_KEY`) as the other stored secrets are
