@@ -76,8 +76,8 @@ NOT_LISTS = {
     "/me/cross-chats/{}": "one chat",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
     "/me/forge/credentials/{}": (
-        "one credential; `scopes`, `repositories` (at most 50), `warnings`, `assignments`, "
-        "`defaults`: its own"
+        "one credential; `scopes`, `repositories` (at most 50), `warnings`: its own; "
+        "`assignments` (at most 20 per agent), `defaults` (at most 200): the ones that name it"
     ),
     "/me/notification-settings": "a setting; `kinds`: the catalog",
     "/me/public-note": "one text",
@@ -85,7 +85,7 @@ NOT_LISTS = {
     "/openapi.json": "the schema",
     "/orgs/{}": "one org",
     "/projects/{}/{}": "one project; `aliases`: its own",
-    "/projects/{}/{}/attachments/usage": "the caller's share; `by_human`: one grouped read",
+    "/projects/{}/{}/attachments/usage": "the caller's share; `by_human`, `names`: one read each",
     "/projects/{}/{}/attachments/{}": "one attachment",
     "/projects/{}/{}/attachments/{}/content": "a file",
     "/projects/{}/{}/banner": "a picture",

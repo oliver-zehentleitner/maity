@@ -1615,6 +1615,7 @@ def _all_redecided(
     status: str,
     class_: str | None,
     asked_by: str | None,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     """The rows of `GET /requests`' page in full, by id, those still listed: `source` maps
     each id to the index in `listings` of the listing its key came from, None for the
@@ -1628,7 +1629,9 @@ def _all_redecided(
     by_source: dict[int | None, list[str]] = {}
     for row_id, n in source.items():
         by_source.setdefault(n, []).append(row_id)
-    personal = _personal_where(caller, status=status, class_=class_, asked_by=asked_by)
+    personal = _personal_where(
+        caller, status=status, class_=class_, asked_by=asked_by, project_id=project_id
+    )
     each = [
         and_(r.id.in_(ids), *(personal if n is None else listings[n][0].where))
         for n, ids in by_source.items()
@@ -1657,6 +1660,7 @@ def _personal_keys(
     class_: str | None,
     asked_by: str | None,
     to: str,
+    project_id: str | None = None,
 ) -> list[Any]:
     """`_personal_inbox` paged: the keys (`_key_columns`) of the first `limit + 1` personal
     requests in the caller's inbox after `after`, in `order`. They are read in order, a batch
@@ -1670,7 +1674,9 @@ def _personal_keys(
     if to not in ("me", "all"):
         return []  # addressed to the caller, never to a member, role or the owner
     r = t.request.c
-    where = _personal_where(caller, status=status, class_=class_, asked_by=asked_by)
+    where = _personal_where(
+        caller, status=status, class_=class_, asked_by=asked_by, project_id=project_id
+    )
     keys = _key_columns(order)
     decided_by = [*keys, r.to_human, r.proposal]
     query = select(*decided_by).select_from(order.source).where(*where)
@@ -1687,16 +1693,24 @@ def _personal_keys(
 
 
 def _personal_where(
-    caller: Caller, *, status: str, class_: str | None, asked_by: str | None = None
+    caller: Caller,
+    *,
+    status: str,
+    class_: str | None,
+    asked_by: str | None = None,
+    project_id: str | None = None,
 ) -> list[Any]:
     """The personal inbox's filters in SQL: addressed to the caller, or a cross-owner
     `reports_to` request they asked as an owner outside the project (§7), as `_personal_inbox`
-    reads them; then `status`, `class` and the asker (`_personal_asker`)."""
+    reads them; then `status`, `class`, the asker (`_personal_asker`) and the project
+    `GET /requests?project=` names (`list_all_requests`)."""
     r = t.request.c
     where: list[Any] = [
         r.personal.is_(True),
         (r.to_human == caller.human_id) | (r.asked_by_human == caller.human_id),
     ]
+    if project_id is not None:
+        where.append(r.project_id == project_id)
     if status != "all":
         where.append(r.status.in_([s for s in status.split(",") if s]))
     if class_ is not None:
@@ -1747,6 +1761,8 @@ def _all_page(
     sort: str,
     limit: int,
     cursor: str | None,
+    personal: bool | None = None,
+    project_id: str | None = None,
 ) -> dict[str, Any]:
     """`GET /requests`: `_page(_sorted(_all_entries(…)))` with the database ordering and
     limiting. Each membership's listing gives its first page plus one after the cursor
@@ -1754,9 +1770,15 @@ def _all_page(
     page plus one are the page's keys, and only those rows are read in full and decided again
     (`_all_redecided`). The cursor is built from the last row the page keeps; a page that keeps
     none reads on, all streams merged again past its keys, as `_project_page` does. A project
-    whose `to` is no address there is left out, as before (`_all_entries`)."""
+    whose `to` is no address there is left out, as before (`_all_entries`).
+
+    `personal` and `project_id` (§7, `GET /requests?personal=&project=`) leave streams out
+    before anything is read: `personal=true` reads no membership's listing (a listing never
+    holds a personal request), `personal=false` not the personal inbox, and `project_id` reads
+    only that project's listing and its personal requests (`_personal_where`). So a project's
+    personal inbox costs the same however many other projects the human is in."""
     listings: list[tuple[_Listing, dict[str, Any]]] = []
-    for project in _member_projects(conn, caller):
+    for project in [] if personal is True else _member_projects(conn, caller, project_id):
         full_name = namespace.full_name(conn, project)
         mine = membership(conn, caller, full_name)
         if not mine.may("project:read"):
@@ -1786,10 +1808,20 @@ def _all_page(
             [(row, n) for row in _listing_keys(conn, listing, order, at, limit)]
             for n, (listing, _extra) in enumerate(listings)
         ]
-        personal = _personal_keys(
-            conn, caller, order, at, limit, status=status, class_=class_, asked_by=asked_by, to=to
-        )
-        streams.append([(row, None) for row in personal])
+        if personal is not False:
+            own = _personal_keys(
+                conn,
+                caller,
+                order,
+                at,
+                limit,
+                status=status,
+                class_=class_,
+                asked_by=asked_by,
+                to=to,
+                project_id=project_id,
+            )
+            streams.append([(row, None) for row in own])
         merged = heapq.merge(
             *streams, key=lambda kept: order.key(kept[0]), reverse=order.descending
         )
@@ -1804,7 +1836,9 @@ def _all_page(
         if not page:
             return {"items": [], "next_cursor": None}
         source = {row.id: n for row, n in page}
-        decided = _all_redecided(conn, caller, listings, source, status, class_, asked_by)
+        decided = _all_redecided(
+            conn, caller, listings, source, status, class_, asked_by, project_id
+        )
         shown = [(row, n) for row, n in page if row.id in decided]
         if shown:
             # More may follow the last row kept: keys past the page, or rows left out after it,
@@ -1987,11 +2021,43 @@ def list_all_requests(
     scope: Literal["all"] | None = None,
     limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
     cursor: str | None = None,
+    personal: bool | None = None,
+    project: str | None = None,
 ) -> JSONResponse:
-    """The cross-project inbox (§7): every membership of the human, `project` inline."""
+    """The cross-project inbox (§7): every membership of the human, `project` inline.
+    `personal` keeps only personal requests (`true`) or only the others (`false`); `project`
+    (`<owner>/<slug>`, its current name or an alias) only the requests of that project. A
+    name of no project, or of one the caller cannot see, lists nothing, the same answer as a
+    project with nothing in this inbox, so the filter tells nobody which projects exist."""
     _check_sort(sort)
     _check_status(status)
+    if cursor is not None:
+        # Read before the project is resolved: a name of no project answers before
+        # `_all_page` reads the cursor, so a bad cursor checked only there would be refused
+        # for a project that exists and listed as empty for one that does not, telling
+        # private names apart (the review of PR 2872).
+        _cursor_key(cursor, sort)
+    # The free-text filters reach SQL as bound text, after the name is resolved; a NUL, which
+    # PostgreSQL cannot bind, failed there for a project that exists and never for a name of
+    # none (the second review of PR 2872). Refused before, as a soul text with one is
+    # (`memory.check_soul_text`). `status`, `sort` and `project` are checked against their
+    # sets or shape above and below; `scope` and the numbers by their types.
+    unbindable = {
+        name: "control_character"
+        for name, value in (("class", class_), ("asked_by", asked_by), ("to", to))
+        if value is not None and not paging.bindable(value)
+    }
+    if unbindable:
+        raise invalid(unbindable, "a filter holds no NUL or lone surrogate")
+    if project is not None and namespace.FULL_NAME.fullmatch(project) is None:
+        raise invalid({"project": "malformed"})
     with read_transaction(engine_of(request)) as conn:
+        project_id: str | None = None
+        if project is not None:
+            named = namespace.resolve(conn, project)
+            if named is None:
+                return JSONResponse({"items": [], "next_cursor": None})
+            project_id = named.id
         return JSONResponse(
             _all_page(
                 conn,
@@ -2003,19 +2069,23 @@ def list_all_requests(
                 sort=sort,
                 limit=limit,
                 cursor=cursor,
+                personal=personal,
+                project_id=project_id,
             )
         )
 
 
-def _member_projects(conn: Connection, caller: Caller) -> list[Any]:
-    """The projects of the human's active memberships, for `GET /requests`."""
-    return list(
-        conn.execute(
-            select(t.project)
-            .join(t.membership, t.membership.c.project_id == t.project.c.id)
-            .where(t.membership.c.human_id == caller.human_id, t.membership.c.active.is_(True))
-        ).all()
+def _member_projects(conn: Connection, caller: Caller, project_id: str | None = None) -> list[Any]:
+    """The projects of the human's active memberships, for `GET /requests`; with
+    `project_id`, that one alone if the human is a member there."""
+    query = (
+        select(t.project)
+        .join(t.membership, t.membership.c.project_id == t.project.c.id)
+        .where(t.membership.c.human_id == caller.human_id, t.membership.c.active.is_(True))
     )
+    if project_id is not None:
+        query = query.where(t.project.c.id == project_id)
+    return list(conn.execute(query).all())
 
 
 def _all_entries(

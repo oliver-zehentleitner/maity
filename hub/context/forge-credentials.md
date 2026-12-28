@@ -154,6 +154,60 @@ account, restricted to the repository (the first plan's recommendation
 for question 2), and GitHub App tokens later. The owner did not want
 the hub to choose.
 
+## The daily check asks the forge only about active credentials; a rejected or expired one is never sent again
+
+**Id:** 2fde477d-c6a7-48c2-9490-ded0e5c51620
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the assignments' build, tsk-jba3579ve828 P1a part 2 (hub/src/maity_hub/forge_recheck.py), 2026-12-25; contract `docs/api.md` §11.8, "The check"
+**Revisit when:** a forge can turn a refused token valid again (a suspended account restored), or owners ask the hub to notice that by itself
+**See:** forge-credentials.md#every-write-that-can-change-which-credential-an-agent-acts-with-needs-the-step-up-removals-included — 4b9f2a02-5460-4cb9-a71b-8589677e2673 — as of 2026-12-25
+
+The contract says every "live" credential is checked again once a day
+and that a `rejected` one stays so until its token is replaced. The
+check picks only credentials stored `active`, oldest check first; an
+expiry already passed is set to `expired` without a forge call. Its
+answer lands only if the credential still holds the token it asked
+about (the token's generation is unchanged), so a token the owner
+replaced meanwhile is not marked by the old one's answer.
+
+**Reason:** a token the forge has refused or that has run out cannot
+come back without its owner replacing it, which checks it anew; sending
+it again only shows a dead secret to the forge every day. Since the
+first match decides, a status that changed by itself would also change
+an agent's identity without its owner.
+
+**Rejected alternative:** checking every credential whatever its
+status, and setting a refused one back to `active` when the forge
+accepts it: an agent's write access would return with no write of its
+owner and no step-up.
+
+## A credential or profile deleted takes its assignments and defaults without a record per entry
+
+**Id:** 0d6085ea-f16c-4bf5-93fd-f099ac5098a5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the assignments' build, tsk-jba3579ve828 P1a part 2 (hub/src/maity_hub/forge_identity.py `forget_credential`, `forget_agent`, `forget_human`), 2026-12-25; contract `docs/api.md` §11.8, "Events and records"
+**Revisit when:** an owner needs the notification list to say which agents lost a credential with its deletion
+
+The contract names `assigned` and `unassigned` records for the changes
+of a set and `credential_deleted` for a deletion, but not what a
+deletion writes for the assignments it takes. The owner's `PUT`s write
+one record per entry that came or went; a credential's deletion writes
+only `credential_deleted`, a profile's deletion and the account's none
+for the entries they take. `forge_identity_changed` still goes to each
+project where an agent's identity changed.
+
+**Reason:** the deletion is one act of the owner and already one
+security item; one more per assignment would bury it under items that
+say the same, and after an account's deletion nobody reads them.
+
+**Rejected alternative:** an `unassigned` record per entry taken: as
+many security notifications as the credential had uses, for a single
+step-up.
+
 ## "Merge only the approved head" is the existing `policy.head_approvals`, not a new setting
 
 **Id:** 94a63a78-717b-4efa-a298-452c6c3af4d5

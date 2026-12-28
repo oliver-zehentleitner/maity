@@ -300,7 +300,10 @@ def engine(database_url: str, request: pytest.FixtureRequest) -> Iterator[Engine
     head with no rows. On a server database that second state is kept from one test to the
     next and only emptied, because replaying every revision per test is what made the suite
     take an hour; a test that needs no schema gets it downgraded."""
-    engine = make_engine(database_url)
+    # The same ceiling as the default (16 + 16), but only two connections kept: on a server
+    # database the pytest workers share its slots, and a burst no longer leaves 16 idle ones
+    # per worker (tsk-2qbwrvxk8wfy, context/process.md). SQLite takes no pool options.
+    engine = make_engine(database_url, pool_size=2, max_overflow=30)
     on_server = engine.dialect.name != "sqlite"
     keeps_schema = on_server and bool({"migrated", "client"} & set(request.fixturenames))
     if keeps_schema:

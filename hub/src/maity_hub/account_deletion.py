@@ -34,6 +34,7 @@ from maity_hub import (
     chat_access_history,
     clock,
     contacts,
+    forge_identity,
     forge_project_tokens,
     invitations,
     namespace,
@@ -740,7 +741,9 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     )
     conn.execute(delete(t.forge_link_state).where(t.forge_link_state.c.human_id == human_id))
     conn.execute(delete(t.forge_token).where(t.forge_token.c.human_id == human_id))
-    # The forge write credentials with their tokens (§11.8), no record: the account goes.
+    # The forge write credentials with their tokens, their assignments and the defaults
+    # (§11.8), no record: the account goes. The assignments and defaults first, which name them.
+    forge_identity.forget_human(conn, human_id)
     conn.execute(delete(t.forge_credential).where(t.forge_credential.c.human_id == human_id))
     conn.execute(delete(t.forge_link).where(t.forge_link.c.human_id == human_id))
     if hub.github_app is not None:  # an installation's cached token, as an unlink drops it
