@@ -149,9 +149,9 @@ secrets, forge tokens, webhook secrets, a stored SMTP password) is sealed
 with the instance's key, `MAITY_SECRET_KEY`; the same key seals the
 verifiers of agent and runner credentials when the operator switches that
 on. The k3s setup for one machine ships a nightly backup of the database
-and the attachment files, encrypted and signed, whose restore steps refuse
-a backup with no valid signature; plain Python, Docker Compose and the Helm
-chart ship no backup. The table, and what is stored as it is:
+and the attachment files, encrypted and, when the signing key is set,
+signed, whose restore steps refuse a backup with no valid signature; plain
+Python, Docker Compose and the Helm chart ship no backup. The table, and what is stored as it is:
 [What the hub stores of each secret](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
 the backup steps: [Backups](docs/install/README.md#backups).
 

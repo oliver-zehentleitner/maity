@@ -160,8 +160,8 @@ guardada) está sellado con la clave de la instancia, `MAITY_SECRET_KEY`; la
 misma clave sella los verificadores de las credenciales de agentes y runners
 cuando el operador lo activa. La instalación de k3s para una sola máquina trae
 una copia de seguridad nocturna de la base de datos y de los archivos adjuntos,
-cifrada y firmada, y sus pasos de restauración rechazan una copia sin firma
-válida; Python solo, Docker Compose y el chart de Helm no traen ninguna copia
+cifrada y, cuando la clave de firma está configurada, firmada, y sus pasos de
+restauración rechazan una copia sin firma válida; Python solo, Docker Compose y el chart de Helm no traen ninguna copia
 de seguridad. La tabla, y lo que se guarda tal cual:
 [Qué guarda el hub de cada secreto](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
 los pasos de las copias de seguridad: [Copias de seguridad](docs/install/README.md#backups).

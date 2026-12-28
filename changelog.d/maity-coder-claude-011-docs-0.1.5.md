@@ -10,8 +10,8 @@
   the install guide say how passwords, tokens and backups are protected:
   what is hashed, what `MAITY_SECRET_KEY` seals and what the hub refuses
   without it, what is stored as it is, that the k3s setup ships an
-  encrypted, signed backup, and that plain Python, Docker Compose and the
-  Helm chart ship none.
+  encrypted backup, signed when the signing key is set, and that plain
+  Python, Docker Compose and the Helm chart ship none.
 
 ### Changed
 

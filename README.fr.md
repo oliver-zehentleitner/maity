@@ -155,8 +155,8 @@ de passe SMTP enregistré) est scellé avec la clé de l'instance,
 `MAITY_SECRET_KEY` ; la même clé scelle les vérificateurs des identifiants des
 agents et des runners lorsque l'opérateur l'active. L'installation k3s pour une
 seule machine fournit une sauvegarde nocturne de la base de données et des
-pièces jointes, chiffrée et signée, et ses étapes de restauration refusent une
-sauvegarde sans signature valide ; Python seul, Docker Compose et le chart Helm
+pièces jointes, chiffrée et, lorsque la clé de signature est définie, signée,
+et ses étapes de restauration refusent une sauvegarde sans signature valide ; Python seul, Docker Compose et le chart Helm
 ne fournissent aucune sauvegarde. Le tableau, et ce qui est conservé tel quel :
 [Ce que le hub conserve de chaque secret](docs/architecture.md#48-what-the-hub-stores-of-each-secret) ;
 les étapes de sauvegarde : [Sauvegardes](docs/install/README.md#backups).

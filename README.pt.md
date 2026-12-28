@@ -157,8 +157,8 @@ segredos de webhook, uma senha SMTP salva) é selado com a chave da instância,
 `MAITY_SECRET_KEY`; a mesma chave sela os verificadores das credenciais de
 agentes e runners quando o operador ativa isso. A instalação k3s para uma
 única máquina traz um backup noturno do banco de dados e dos anexos,
-criptografado e assinado, e seus passos de restauração recusam um backup sem
-assinatura válida; Python puro, Docker Compose e o chart Helm não trazem
+criptografado e, quando a chave de assinatura está configurada, assinado, e
+seus passos de restauração recusam um backup sem assinatura válida; Python puro, Docker Compose e o chart Helm não trazem
 nenhum backup. A tabela, e o que é guardado como está:
 [O que o hub guarda de cada segredo](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
 os passos de backup: [Backups](docs/install/README.md#backups).

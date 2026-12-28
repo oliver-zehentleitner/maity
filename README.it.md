@@ -158,8 +158,8 @@ segreti dei webhook, una password SMTP salvata) è sigillato con la chiave
 dell'istanza, `MAITY_SECRET_KEY`; la stessa chiave sigilla i verificatori
 delle credenziali di agenti e runner quando l'operatore lo attiva.
 L'installazione k3s per una sola macchina include un backup notturno del
-database e degli allegati, cifrato e firmato, e i suoi passaggi di ripristino
-rifiutano un backup senza firma valida; Python da solo, Docker Compose e il
+database e degli allegati, cifrato e, quando la chiave di firma è impostata,
+firmato, e i suoi passaggi di ripristino rifiutano un backup senza firma valida; Python da solo, Docker Compose e il
 chart Helm non includono alcun backup. La tabella, e ciò che è conservato così
 com'è:
 [Che cosa conserva l'hub di ogni segreto](docs/architecture.md#48-what-the-hub-stores-of-each-secret);

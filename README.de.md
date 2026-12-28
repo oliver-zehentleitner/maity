@@ -161,9 +161,9 @@ Forge-Tokens, Webhook-Geheimnisse, ein gespeichertes SMTP-Passwort), ist mit
 dem Schlüssel der Instanz versiegelt, `MAITY_SECRET_KEY`; derselbe Schlüssel
 versiegelt die Verifier der Credentials von Agenten und Runnern, wenn der
 Betreiber das einschaltet. Das k3s-Setup für einen einzelnen Rechner bringt
-ein nächtliches Backup der Datenbank und der Anhänge mit, verschlüsselt und
-signiert, und seine Schritte zur Wiederherstellung lehnen ein Backup ohne
-gültige Signatur ab; reines Python, Docker Compose und das Helm-Chart bringen
+ein nächtliches Backup der Datenbank und der Anhänge mit, verschlüsselt und,
+wenn der Signaturschlüssel gesetzt ist, signiert, und seine Schritte zur
+Wiederherstellung lehnen ein Backup ohne gültige Signatur ab; reines Python, Docker Compose und das Helm-Chart bringen
 kein Backup mit. Die Tabelle, und was unverändert gespeichert wird:
 [Was der Hub von jedem Geheimnis speichert](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
 die Schritte für Backups: [Backups](docs/install/README.md#backups).
