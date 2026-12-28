@@ -582,7 +582,8 @@ reset.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-3banvfzv3nvs (the maintainer and the lead, 2026-11-05): the tabs Profile, Settings, Notifications, Security and Organisations, Linked accounts shown as to come, the profile menu as the tabs, a sideways-scrolling row on a phone, the hub unchanged; Security's own tabs proposed to the lead on the card (2026-11-05); the scroll carried over from the page before, reproduced on main (`/account` opened at 2481 of 4535 px)
-**Revisit when:** linked accounts arrive, the hub's mails and redirects name the new addresses, or a tab grows long enough to want tabs of its own
+**Revisit when:** the hub's mails and redirects name the new addresses, or a tab grows long enough to want tabs of its own
+**See:** account.md#linked-accounts-are-on-securitys-sign-in-not-a-tab-of-their-own — 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63 — as of 2026-12-26
 
 The account page is in tabs (`js/account.js`), each tab at its own address. The profile menu is
 the same list as the tabs, followed by Sign out.
@@ -592,9 +593,11 @@ the same list as the tabs, followed by Sign out.
 | Profile | `/account` | name, handle, picture, meat proxy, public profile |
 | Settings | `/account/settings` | preferences, the site's and the personal language, the time zone, theme |
 | Notifications | `/account/notifications` | mail, when mail goes out, agents that stop listening, browser notifications; a line leads to the language under Settings |
-| Security | `/account/security` | its own tabs: Sign-in (second factor, then password), Sessions (`/sessions`), Another device (`/device`), Forge access (`/forge`), Your data (`/data`) |
+| Security | `/account/security` | its own tabs: Sign-in (second factor, then password, then linked accounts), Sessions (`/sessions`), Another device (`/device`), Forge access (`/forge`), Your data (`/data`) |
 | Organisations | `/account/orgs` | `js/orgs.js`, as before |
-| Linked accounts | none | greyed, to come |
+
+The greyed Linked accounts tab this card had is gone: linked accounts are on Security's Sign-in
+(the entry linked above, 3f6c2a91).
 
 Security and Organisations are a human's alone, as in the menu before. On Sign-in the second
 factor stands above the password form: the hub's mail and bell item about a changed or failed
@@ -960,3 +963,32 @@ given for the rejected alternatives below are this change's reading, not stated 
   off, and the sessions view does not read that answer.
 - A catalog key per provider: GitHub and GitLab are product names, the same in every language
   (`web/i18n/glossary.md`), and an unknown id would still need the fallback.
+
+## Linked accounts are on Security's Sign-in, not a tab of their own
+
+**Id:** 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-jtr733a4gr5p (card tsk-y6y2m7hb3sgc, part 4 PR2, 2026-12): the linked GitHub and GitLab accounts under Account → Security → Sign-in, the greyed Linked accounts tab removed; docs/api.md §2.11.5
+**Revisit when:** a provider other than GitHub and GitLab is added, or Sign-in grows long enough to want a tab of its own for the ways in
+**See:** account.md#the-account-is-in-tabs-each-at-an-address-of-its-own-the-addresses-before-them-lead-to-their-tab — 36bfb48e-ae7c-41f4-9e73-b0abfef34bce — as of 2026-12-26
+**See:** account.md#a-provider-sign-in-raises-the-other-sessions-banner-as-a-mail-sign-in-does-a-provider-is-named-by-one-fixed-map-its-raw-id-where-the-map-has-none — 8cbec8ab-bf32-48ca-81cf-9fb77d070f6d — as of 2026-12-26
+
+The GitHub and GitLab accounts linked for sign-in (`GET /me/identities`) are the last part of
+Security's Sign-in, after the second factor and the password (`js/security.js`, `identities()`):
+each with its login, when it was linked and last used, and Unlink; Link GitHub or Link GitLab for
+each provider the hub offers (`GET /auth/methods`) that none is linked for. Both go through the
+step-up (`js/step-up.js`). A link starts the hub's flow and follows its `authorize_url` only when it
+is plain https; the provider sends the browser back to `/account/security`, which reads the list
+again. The greyed Linked accounts tab and its menu entry, there since the account got its tabs
+(36bfb48e), are removed with their catalog keys.
+
+**Reason:** the owner decided it (req-jtr733a4gr5p). The ways to sign in, password, second factor
+and providers, are then read and changed in one place, and the hub's link callback already returns
+to `/account/security`. The reasons given below for the rejected alternative are this change's
+reading, not stated by the owner.
+
+**Rejected alternatives:**
+- Keeping a separate Linked accounts tab (the greyed one, made live): a third place for a way to
+  sign in beside Sign-in and Sessions, and a tab for a list of at most two rows.
