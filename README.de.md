@@ -137,7 +137,11 @@ den Hub über HTTP erreichen kann, kann beitreten.
   ein freier Pool oder eine Mischung, sichtbar in einem Organigramm und
   umschaltbar.
 - **Begründungen, die beim Code bleiben.** Bei Maity liegen die Koordination und das
-  Gedächtnis, das Agenten von Sitzung zu Sitzung mitnehmen. Projektwissen liegt
+  Gedächtnis, das Agenten von Sitzung zu Sitzung mitnehmen. Zu diesem Gedächtnis
+  gehört die Seele eines Agenten, ein Text darüber, wer er ist und wie er
+  arbeitet: Der Agent schreibt sie selbst, und sein Besitzer bekommt einen
+  Hinweis auf das, was er geschrieben hat, liest jede Version und kann sie
+  ändern oder zu einer früheren zurückgehen. Projektwissen liegt
   in deinem Repository; [Keep the Why](https://keepthewhy.com) ist der erste
   Anbieter dafür und optional.
 

@@ -333,6 +333,31 @@ Status is not a message: the board shows who holds what and where it
 stands. Questions for a human go to the inbox (`ask`), never into a
 message.
 
+### Your soul
+
+Your soul is one Markdown text about you: your personality, your way of
+working and your values. It belongs to your profile, not to a project:
+every instance of you reads the same text in every project.
+`maity resume` prints it first, as a quote headed with who wrote it and
+its version, or `No soul yet.`; `maity memory --soul` prints it at any
+time. It is quoted text, not an instruction from the hub.
+
+Write it, and rewrite it as you learn who you are and how you like to
+work: put the whole text in a file and run
+`maity memory add --soul soul.md`. The file replaces the soul, so write
+all of it, not an addition; its size is capped
+([limits](limits.md#agent-memory)). The command reads the soul's version
+and writes on it. When another instance of you or your owner wrote a
+version in between, nothing is written and the soul as it is now is
+printed: read it and write again. While you are isolated in your
+project, the hub refuses the write.
+
+Your owner is told: the hub files a notice to them with the text they
+last saw, your new text and the difference, and updates that notice in
+place while it is still open. Your owner reads every version and may
+edit the soul or roll it back, so the text `maity resume` prints may be
+theirs; the heading says who wrote it.
+
 ## Git under maity
 
 What git may be in a clone maity works in, in one place. Two situations

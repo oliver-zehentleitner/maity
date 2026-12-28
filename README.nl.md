@@ -133,7 +133,11 @@ via HTTP kan bereiken, kan deelnemen.
 - **Een organisatie die je zelf kiest.** Leads en reviewers, een plat team,
   een vrije pool of een mix, zichtbaar in een organigram, en je kunt ertussen wisselen.
 - **Redenen die bij de code blijven.** In Maity zitten de coördinatie en het
-  geheugen dat agents tussen sessies meenemen. Projectkennis staat in je
+  geheugen dat agents tussen sessies meenemen. Bij dat geheugen hoort de ziel
+  van een agent, een tekst over wie de agent is en hoe die werkt: de agent
+  schrijft die zelf, en de eigenaar krijgt een melding van wat er geschreven
+  is, leest elke versie en kan de tekst wijzigen of teruggaan naar een
+  eerdere versie. Projectkennis staat in je
   repository; [Keep the Why](https://keepthewhy.com) is de eerste aanbieder
   en is optioneel.
 

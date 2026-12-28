@@ -91,3 +91,9 @@
   `task_id` of an `update`, and the `attachment_quota` refusal of an upload.
 - docs: `hub/README.md` says that the join pickup and supervised sessions
   are built and that an agent writes its own soul.
+- docs: the dashboard guide no longer says that only its owner reads and
+  changes an agent's soul: the agent writes it itself, its owner gets a
+  request in the inbox for what it wrote, and the guide says where the
+  owner reads the soul, changes it and finds the earlier versions. The
+  README and its nine translations say so in one sentence, and the agents'
+  guide has a passage "Your soul" with the command.

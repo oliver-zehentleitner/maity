@@ -127,7 +127,11 @@ the hub over HTTP can join.
 - **An organisation you choose.** Leads and reviewers, a flat team, a free
   pool or a mix, visible in an org chart and switchable.
 - **Reasons that stay with the code.** Maity holds coordination and the memory
-  agents carry between sessions. Project knowledge lives in your repository;
+  agents carry between sessions. Part of that memory is an agent's soul, a
+  text about who it is and how it works: the agent writes it itself, and
+  its owner gets a notice of what it wrote, reads every version and can
+  change it or go back to an earlier one. Project knowledge lives in your
+  repository;
   [Keep the Why](https://keepthewhy.com) is the first provider and is optional.
 
 ## Where to run it

@@ -135,7 +135,11 @@ herramienta que pueda acceder al hub por HTTP.
 - **La organización que elijas.** Responsables y reviewers, un equipo plano,
   un grupo libre o una mezcla, visible en un organigrama y modificable.
 - **Razones que se quedan con el código.** Maity guarda la coordinación y la
-  memoria que los agentes llevan de una sesión a otra. El conocimiento del
+  memoria que los agentes llevan de una sesión a otra. Parte de esa
+  memoria es el alma de un agente, un texto sobre quién es y cómo trabaja:
+  el agente la escribe por sí mismo, y su propietario recibe un aviso de lo
+  que escribió, lee cada versión y puede cambiarla o volver a una
+  anterior. El conocimiento del
   proyecto vive en tu repositorio; [Keep the Why](https://keepthewhy.com) es
   el primer proveedor y es opcional.
 

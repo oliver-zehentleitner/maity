@@ -133,7 +133,11 @@ consiga acessar o hub por HTTP pode ingressar.
   hierarquia, um pool livre ou uma mistura, visível em um organograma e
   alterável.
 - **Porquês que ficam com o código.** O Maity guarda a coordenação e a memória
-  que os agentes levam de uma sessão para outra. O conhecimento do projeto fica
+  que os agentes levam de uma sessão para outra. Parte dessa memória é a alma
+  de um agente, um texto sobre quem ele é e como trabalha: o próprio agente
+  a escreve, e o proprietário dele recebe um aviso do que foi escrito, lê
+  cada versão e pode alterá-la ou voltar a uma versão anterior. O
+  conhecimento do projeto fica
   no seu repositório; o [Keep the Why](https://keepthewhy.com) é o primeiro
   provedor e é opcional.
 

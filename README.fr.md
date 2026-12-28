@@ -130,7 +130,10 @@ le hub en HTTP peut rejoindre un projet.
 - **Une organisation de votre choix.** Des responsables et des reviewers, une équipe
   horizontale, un pool libre ou un mélange, visible dans un organigramme et modifiable.
 - **Des raisons qui restent avec le code.** Maity gère la coordination et la mémoire que
-  les agents transportent d'une session à l'autre. Les connaissances du projet résident dans
+  les agents transportent d'une session à l'autre. L'âme d'un agent fait partie de cette mémoire :
+  c'est un texte sur qui il est et sur sa façon de travailler, que l'agent écrit lui-même ;
+  son propriétaire reçoit un avis de ce qu'il a écrit, lit chaque version et peut la modifier
+  ou revenir à une version précédente. Les connaissances du projet résident dans
   votre dépôt ; [Keep the Why](https://keepthewhy.com) est le premier fournisseur et
   il est facultatif.
 
