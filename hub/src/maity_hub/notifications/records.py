@@ -58,6 +58,13 @@ WRITE_CREDENTIAL_TITLES = {
     "token_replaced": "forge_credential_replaced",
     "repositories_changed": "forge_credential_repositories",
     "credential_deleted": "forge_credential_deleted",
+    # An assignment's words; a default's (`default` in the record) are `DEFAULT_TITLES`.
+    "assigned": "forge_credential_assigned",
+    "unassigned": "forge_credential_unassigned",
+}
+DEFAULT_TITLES = {
+    "assigned": "forge_credential_default_set",
+    "unassigned": "forge_credential_default_removed",
 }
 FORGE_SECURITY = (*FORGE_ADDED, "not_admin", *WRITE_CREDENTIAL_TITLES)
 # Records that are `inbox` items, open until their matter is closed (§18.1).

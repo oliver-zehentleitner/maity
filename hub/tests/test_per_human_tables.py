@@ -25,6 +25,8 @@ from maity_hub import (
     contacts,
     cross_chats,
     export,
+    forge_credentials,
+    forge_identity,
     handles,
     org_invitations,
 )
@@ -134,6 +136,7 @@ DELETION_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # forget, both ways
     "cross_chat": cross_chats,  # remove_owned, which account_deletion calls
     "cross_chat_participant": cross_chats,
+    "forge_default": forge_identity,  # forget_human, before the credentials go (§11.8)
     "membership": members,  # apply_remove
     "org_invitation": org_invitations,  # withdraw_by_inviter_everywhere, withdraw_for_human
     "runner": runners,  # remove
@@ -192,6 +195,10 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The forge write credentials with their assignments and defaults (§11.8): `views`, which
+    # reads `forge_identity.uses_of` for the two.
+    "forge_credential": forge_credentials,
+    "forge_default": forge_identity,
     # The account's aliases, retired ones included (§2.9, §6.24): `handles.aliases`.
     "handle_alias": handles,
     "notification_settings": notification_preferences,
