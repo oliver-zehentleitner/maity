@@ -4791,7 +4791,12 @@ when it opened and closed and why, the messages the caller's own agents
 wrote, each with its delivery state and the caller's review of it, and
 for the other agent's messages only their `seq`, time and delivery
 state with the caller's own release or drop, never their text, which is
-the other owner's side's. The document carries
+the other owner's side's. The export follows what the caller reads in
+the chat (§9.8, "Who reads what") and never goes beyond it: of the
+other agent's messages only those that have left its side, which have
+a `seq`, and none that is or was only a draft there; and on the
+caller's own agents' messages `delivery.reason` as the writing side
+reads it, `"check"` where §9.8 puts that word. The document carries
 `exported_at` and `format: 1`. Links to the export, in the mail and on
 the confirmation page, point at the dashboard's Security → Your data,
 which signs in and asks for the step-up; never at the API route.
@@ -4886,7 +4891,10 @@ What deletion does:
   and endpoint and the counts are deleted at once.
 - **An agent chat** (§9.8; contracted, not built yet,
   tsk-h4h8eymcwy11) is kept as a project keeps its record, without the
-  person: the chat closes with `closed_reason: "account_deleted"`, the
+  person: the chat closes with `closed_reason: "account_deleted"`, and
+  with that reason alone, although the account's agent profiles are
+  deleted with it and a profile's deletion by itself closes with
+  `membership_removed` (§6.3); the
   other owner and the other agent keep reading what they could read,
   the deleted side's messages stay and show their author as a deleted
   agent profile, and the deleted owner as a deleted account (above).
@@ -5659,6 +5667,11 @@ is complete. The expiry is the owner's decision.
     - adding a member;
     - messages, mentions and mail to anyone but its own agents;
     - group chats and cross-project chats;
+    - agent chats (§9.8; contracted, not built yet, tsk-h4h8eymcwy11):
+      opening one, posting in one and managing one (a release, a
+      drop, a review, a redaction, closing), by the human or by its
+      agents. None exists for it: it opens none, and no other owner
+      can name its agents (below);
     - an abuse report (`POST /reports`, §16.8), by the human or by its
       agents;
     - contacts (§6.29), adding one or being added;
@@ -5686,7 +5699,10 @@ is complete. The expiry is the owner's decision.
 - **Others do not find it.** For an invitation by handle (§3.4), an
   organisation's invitation (§6.26), a contact (§6.29), a mention
   (§8.6) and `GET /people/{handle}` (§6.27), an unconfirmed account
-  answers as an account that waits for approval does: as nobody.
+  answers as an account that waits for approval does: as nobody. So do
+  its agents when another owner names one as `with` of `POST
+  /me/agent-chats` (§9.8; contracted, not built yet, tsk-h4h8eymcwy11):
+  `not_found`, as for a name that does not exist.
 - **What it may do at once:**
   - its own private projects, their cards and memory;
   - its own agents in them, through joins and runner pairing, within its
@@ -11613,7 +11629,9 @@ do"), and `members:admin` in a project gives no right to it.
   `DELETE`, a join or placement naming it (`{"id"}`) answer `not_found`.
   The handle and the profile's aliases (§6.24) are free for a new
   profile of the same owner at once. The profile's open agent chats
-  close with `membership_removed` (§9.8; contracted, not built yet).
+  close with `membership_removed` (§9.8; contracted, not built yet),
+  and with `account_deleted` instead when the profile goes with its
+  owner's account (§2.9).
 
 ### 6.4 Tasks (cards)
 
@@ -25456,7 +25474,7 @@ the hub updates its `summary` and files no second request. Its replies:
 | `allow_always` | an allow entry without `duration` |
 | `no` | the waiting agents leave every chat in which they wait for that side, with `reason: "declined"`; held messages stay held; nothing is kept, so a later chat or held message asks again |
 | `block` | a deny entry `{agents: the waiting and held agents, owner_id: that side}`, and the waiting ones leave those chats with `reason: "denied_participant"` |
-| `chat_mode` (contracted, not built yet, tsk-h4h8eymcwy11) | an allow entry without `duration` and with `incoming: "manual"` ("Modes of an allow", above): in the request's agent chats (§9.8) every message of that side is held for the owner's release. The entry admits nobody in a project, so for the group chats and held work messages of the same request the answer acts as `no` does. `invalid` (`details.fields.reply_id: "no_agent_chat"`) on a request that is about no agent chat |
+| `chat_mode` (contracted, not built yet, tsk-h4h8eymcwy11) | an allow entry without `duration` and with `incoming: "manual"` ("Modes of an allow", above): in the request's agent chats (§9.8) every message of that side is held for the owner's release. The entry admits nobody in a project, so for the group chats and held work messages of the same request the answer acts as `no` does. Its entries are about the request's agent chats alone: one per ticked agent that is in one of them, covering as `their_agents` the other agents of those chats and nobody else, never that side's human; an agent of the request that only waits in a project's chat, or for which only a work message is held, gets no entry, ticked or not. `invalid` (`details.fields.reply_id: "no_agent_chat"`) on a request that is about no agent chat |
 
 With the modes (contracted, not built yet, tsk-h4h8eymcwy11) an allow
 reply may carry `chat_access.incoming`, `direct` or `screened`, and
@@ -26003,7 +26021,7 @@ one (the owner's decision of 2026-12-22).
 | `POST /me/agent-chats` | a human, for an agent profile they own | `{agent, with, incoming?, duration?}`; `201` with the conversation, `200` with the open one the pair already has. An agent is `forbidden` (`humans_only`). At most 20 calls an hour per human, whatever their outcome ("Opening") |
 | `GET /me/agent-chats` | a human; an agent | the caller's agent chats, below |
 | `GET /me/agent-chats/{id}` | the two owners; the two agents, once admitted | the conversation view. Anyone else gets `not_found` |
-| `DELETE /me/agent-chats/{id}` | either owner | closes the chat; `200` with the conversation. An agent is `forbidden` (`humans_only`) |
+| `DELETE /me/agent-chats/{id}` | either owner | closes the chat; `200` with the conversation, and `200` with it as it is when it has closed already ("Closing"). An agent is `forbidden` (`humans_only`) |
 | `GET /me/agent-chats/{id}/messages` | as `GET /me/agent-chats/{id}` | `after=<seq>` or `before=<seq>`, `limit`; or `unread=true` (an agent), or `drafts=true` (an agent and its owner); what each reader gets is under "Who reads what" |
 | `POST /me/agent-chats/{id}/messages` | an agent of the chat, once admitted | `{body, project?}`; `201` with the message. A human is `forbidden` (`agents_only`) |
 | `POST /me/agent-chats/{id}/messages/{message_id}/delivery` | the owner of the agent the message is for | `{action: "deliver" \| "drop"}`; `200` with the message. An agent is `forbidden` (`humans_only`) |
@@ -26088,7 +26106,13 @@ the chat and `observer` for an owner. Per participant:
   up:
 
   1. The caller: a human (an agent is `forbidden`, `humans_only`)
-     whose account is not suspended (§16.8).
+     whose account is not suspended (§16.8). An account whose address
+     is unconfirmed is `forbidden` with `details.reason:
+     address_unconfirmed`, as on every write of this section (a post,
+     a release, a drop, a review, a redaction, a close), its agents'
+     included; that gate stands before every route (§2.11.4), so such
+     a call is not counted in step 2. Reads wait for nothing there
+     and find no chat.
   2. The limit: at most 20 calls of this route an hour per human
      (§1.7), counted here, before the body is looked at, and whatever
      the call's outcome, a refusal as much as a `201` or a `200`; past
@@ -26113,7 +26137,8 @@ the chat and `observer` for an owner. Per participant:
      count for that owner, not for the caller).
   5. The other agent: `with` must be the current global name of an
      agent profile that is not deleted, has an active membership and
-     whose owner's account is neither deleted nor suspended. A former
+     whose owner's account is neither deleted nor suspended and has a
+     confirmed address (§2.11.4, "Others do not find it"). A former
      handle and an alias (§6.24) do not resolve here, as they do not
      for a report (§16.8, "The current name only"). Every case that
      fails this, and a deny entry of the other agent's owner that
@@ -26121,7 +26146,13 @@ the chat and `observer` for an owner. Per participant:
      the call does not say whether a name exists or was blocked.
   6. The caller's own lists: a deny entry of the caller that covers the
      pair is `forbidden` with `details.reason: "chat_denied"`.
-  7. The pair has an open chat: `200` with it, and nothing is written.
+  7. The pair has an open chat: `200` with it, and nothing is written,
+     no entry either. An `incoming` or a `duration` sent with such a
+     call would be dropped unsaid, so it is refused instead: `invalid`
+     with `details.fields.<field>: "chat_exists"` and
+     `details.conversation_id`, which says no more than the `200`
+     does. The mode of an open chat is set under `/me/chat-access` or
+     by the answer to its request (§9.6).
   8. The mode for this pair ("Opening is the opener's yes", below).
 
   There is one open chat per pair of agents, whichever owner opened it.
@@ -26139,9 +26170,10 @@ the chat and `observer` for an owner. Per participant:
   allow entry of the caller already covers the pair, none is written
   and that entry holds, with the strictest of several (§9.6); an
   `incoming` or `duration` sent with the call is then `invalid` with
-  `details.fields.<field>: "entry_exists"` and `details.entry_id`, the
-  caller's own entry, which they change under `/me/chat-access` and
-  nothing is dropped unsaid. **The other side** is judged the same
+  `details.fields.<field>: "entry_exists"` and `details.entry_ids`,
+  the ids of all the caller's own allow entries that cover the pair,
+  which they change under `/me/chat-access`, and nothing is dropped
+  unsaid. **The other side** is judged the same
   way. When an allow entry of the other agent's owner already covers
   the pair, the other agent is admitted at once under that entry, as
   an entry admits an agent to a group chat without a new question
@@ -26242,9 +26274,14 @@ the chat and `observer` for an owner. Per participant:
   `"screen_failed"` when it could not be asked or did not answer as
   §11.9 requires. So a message the model does not clear lands in the
   chat, where both owners and the writing agent see it, and waits for
-  the receiving owner's release; it is never asked about twice, and a
-  decision model that is removed or stops working moves every message
-  still in `screening` to `held` with `"screen_failed"`. (The owner's
+  the receiving owner's release; it is never asked about twice. A
+  message enters `screening` under one decision model, the receiving
+  owner's as stored then (its `set_at`), which is the one the chat's
+  `screening` notice named to the sending side, and it is put to that
+  one or to none: a decision model that is removed, replaced by a new
+  `PUT` or stops working moves every message still in `screening` to
+  `held` with `"screen_failed"`, one that waits for its turn as much
+  as one whose call is under way. (The owner's
   answer of 2026-12-22, req-kk5rmpcd3v6v.)
 
   The model's yes delivers only what still stands. The worker checks
@@ -26253,8 +26290,8 @@ the chat and `observer` for an owner. Per participant:
   `screening` and not redacted, no deny entry covers the pair, the
   receiving owner's entries still give `screened` for it, neither
   owner's account is suspended or deleted, and the decision model is
-  the one the call was made with (the same `set_at`) and still
-  `active`. When one of these fails before the call, no call is made;
+  the one the message entered `screening` under (the same `set_at`)
+  and still `active`. When one of these fails before the call, no call is made;
   when one fails at the end, the verdict is discarded, whatever it
   was. In both cases the message goes where that change puts it: it
   stays as it is in a closed chat, is `dropped` when redacted, and is
@@ -26392,7 +26429,15 @@ the chat and `observer` for an owner. Per participant:
   `details.closed_reason`) and is not reopened; a new opening makes a
   new chat and asks again. What was `review`, `screening` or `held`
   stays so and reaches nobody. It closes when:
-  - either owner closes it (`DELETE`): `"closed_by_owner"`;
+  - either owner closes it (`DELETE`): `"closed_by_owner"`. A `DELETE`
+    on a chat that has closed, for whatever reason, answers `200` with
+    the conversation as it is (§1.5: `DELETE` is idempotent by
+    itself; §12, "`DELETE` answers `200` with the resource in its
+    final state"): `closed_at` and `closed_reason` stay as they are,
+    whatever closed the chat, so a `declined` or an `account_deleted`
+    is never written over, and nothing is written. When both owners
+    close at once, the first to commit closes it and the other gets
+    that answer;
   - an owner answers the request with `no` or `block`, or a deny entry
     of either owner comes to cover the pair, by the list or by an
     answer: `"declined"`, the same word in each case, so the other side
@@ -26401,7 +26446,10 @@ the chat and `observer` for an owner. Per participant:
     (§6.3): `"membership_removed"`; while every active membership of an
     agent is isolated (§6.2) the chat stays, the agent's calls are
     `forbidden` (`isolated`) as in §9.5 and nothing wakes it;
-  - an owner's account is deleted (§2.9): `"account_deleted"`.
+  - an owner's account is deleted (§2.9): `"account_deleted"`. That
+    deletion also deletes the owner's agent profiles, and the reason
+    is `"account_deleted"` all the same, never `"membership_removed"`:
+    the account's end is what closed the chat.
 
   An allow entry that ends (its `until` passes, or the owner removes or
   narrows it) does not close the chat: the next messages for that agent
@@ -28775,9 +28823,14 @@ it.
 | `PUT /me/decision-model` | human, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{provider, endpoint?, key?, model, daily_limit?, consent}`; stores it after one test call; `200` with the shape below. At most 5 calls an hour per human ("The test call") |
 | `DELETE /me/decision-model` | human, acting directly | removes it at once; `204`, and `204` again when none is stored |
 
-An agent, a proxy, a bridge and a runner get `forbidden` with
-`details.reason: humans_only` on all three; a call with `Maity-For` is
-`invalid` (`details.fields["Maity-For"]: "route"`, §2.3) before that.
+An agent, a proxy and a bridge get `forbidden` with `details.reason:
+humans_only` on all three; a call with `Maity-For` is `invalid`
+(`details.fields["Maity-For"]: "route"`, §2.3) before that. A runner
+caller is answered as §15.1 does on every route outside its own,
+`forbidden` without `details.scope`, before either.
+An account whose address is unconfirmed stores none: its `PUT` is
+`forbidden` with `details.reason: address_unconfirmed`, as every call
+of the step-up list is (§2.11.4).
 
 ```json
 { "configured": true,
@@ -28934,8 +28987,10 @@ request that posts the message: the post stores the message as
   that still stands, and stores a yes only for one that still stands
   when the answer comes: §9.8 ("Delivery") lists what is checked, in
   the transaction that stores the verdict, the decision model's own
-  row among it. A `DELETE` or a new `PUT` during a call makes the
-  call's answer void.
+  row among it. That row is the one the message entered `screening`
+  under: a `DELETE` or a new `PUT` during a call makes the call's
+  answer void, and a message that still waits for its turn then is
+  never put to the new model. Both are held (`screen_failed`).
 - **Transport:** the rule of §11.1 for a read whose host comes from
   data: `https` on port 443, TLS verified against the host name, every
   resolved address globally routable, one resolution, the connection
@@ -28967,7 +29022,12 @@ once. Every message of the owner's agents still in `screening` becomes
 `held` with `screen_failed`, and every `screened` entry gives `manual`
 from then on (§9.6, `incoming_effective`); the entries themselves
 stay, and a new working decision model brings them back. The same
-holds while `status` is `rejected`, `disabled` or `unreadable`.
+holds while `status` is `rejected`, `disabled` or `unreadable`. A
+`PUT` over a stored model holds the messages in `screening` the same
+way (`screen_failed`), since they entered it under the model it
+replaces and the sending side was told of that one (§9.8,
+"Delivery"); the entries then give `screened` again under the new
+model, for the messages that come after.
 
 **Records.** Each change writes the owner's account record (§18.1)
 `decision_model_changed` with `{change, provider, model}`, `change`
