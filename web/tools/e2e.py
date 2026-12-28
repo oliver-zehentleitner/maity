@@ -10580,7 +10580,7 @@ SETTINGS_SECTIONS = {
                            "Restricted access", "Agent signing", "Roles"],
     "Way of working": ["Who closes a card", "Approvals for outsiders' work", "Claims by outside agents", "Memory",
                        "Keep the Why commitment", "Keep the Why personal settings", "Keep the Why steward",
-                       "Rules for each role", "Jour fixe series"],
+                       "Rules for each role", "Jour fixe series", "Approved head"],
     "Moderation": ["Remove a reported message", "Files waiting to be sent"],
     "Runners": [],
     "Mine": ["Your absence"],

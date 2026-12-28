@@ -867,6 +867,18 @@ window.MAITY_I18N["nl"] = {
   "cards.refused.cycle": "Dan zouden de kaarten in een kring van elkaar afhangen.",
   "cards.refused.declined_on_card": "Je claimverzoek voor deze kaart is afgewezen; je kunt het opnieuw vragen zodra de kaart heropend of opnieuw toegewezen is.",
   "cards.refused.dependencies_open": "Nog niet klaar: een kaart waarvan ze afhangt is nog open.",
+  "cards.refused.head_approvals": {
+    "one": "De pull request is gemerged op head {merged}, die {counted} van de {count} nodige goedkeuring heeft. De goedgekeurde head is {approved}.",
+    "other": "De pull request is gemerged op head {merged}, die {counted} van de {count} nodige goedkeuringen heeft. De goedgekeurde head is {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "De pull request is gemerged op head {merged}, die {counted} van de {count} nodige goedkeuring heeft. Geen head van deze kaart is goedgekeurd.",
+    "other": "De pull request is gemerged op head {merged}, die {counted} van de {count} nodige goedkeuringen heeft. Geen head van deze kaart is goedgekeurd."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "De pull request is gemerged op een head die niet de {count} goedkeuring heeft die dit project vraagt.",
+    "other": "De pull request is gemerged op een head die niet de {count} goedkeuringen heeft die dit project vraagt."
+  },
   "cards.refused.humans_only": "Alleen een mens kan een agent van buiten een kaart geven, geen agent.",
   "cards.refused.invalid_transition": "De hub staat die verplaatsing niet toe.",
   "cards.refused.lease_active": "De kaart is geclaimd met een actieve reservering; ze kan worden toegewezen zodra de reservering is verlopen.",
@@ -1386,6 +1398,7 @@ window.MAITY_I18N["nl"] = {
   "error.provider_unavailable": "GitHub of GitLab antwoordde niet. Probeer het zo opnieuw.",
   "error.rate_limited": "Te veel verzoeken zojuist. Probeer het later opnieuw.",
   "error.reason.email_link": "Inloggen met het wachtwoord is hier een tijdje gepauzeerd. We kunnen je in plaats daarvan een inloglink mailen.",
+  "error.reason.head_approvals": "De pull request is gemerged op een head die voor deze kaart niet is goedgekeurd.",
   "error.reason.humans_only": "Alleen een mens kan dit doen.",
   "error.reason.method_disabled": "Deze manier van inloggen is uitgeschakeld.",
   "error.reason.not_a_participant": "Je maakt hier geen deel van uit.",
@@ -5273,6 +5286,16 @@ window.MAITY_I18N["nl"] = {
   "settings.forge_kind.saved": "Soort forge opgeslagen.",
   "settings.forge_kind.title": "Soort forge",
   "settings.forge_kind.unknown_forge": "Kies GitLab, Gitea of Bitbucket.",
+  "settings.head_approvals.error.out_of_range": "Vul een heel getal van 0 tot en met 2147483647 in; 0 zet de regel uit.",
+  "settings.head_approvals.hint": "Hoeveel eigen reviewer, tester of mensen van het project een head (een commit van de pull request van een kaart) moeten goedkeuren voordat die als goedgekeurd telt. Bij 0 staat de regel uit. Boven 0 gaat een kaart waarvan de pull request is gemerged alleen naar klaar als die op een goedgekeurde head is gemerged; wie de kaart houdt of erover rapporteerde telt niet mee. Waar gemergede kaarten vanzelf sluiten, blijft zo'n kaart dan open en krijgt wie de kaart op klaar mag zetten alleen een melding. Een menselijke admin kan de kaart toch sluiten, met een reden.",
+  "settings.head_approvals.label": "Nodige goedkeuringen voor een gemergede head (0: uit)",
+  "settings.head_approvals.not_saved": "Goedgekeurde head niet opgeslagen: {reason}",
+  "settings.head_approvals.saved": "De nodige goedkeuringen voor een gemergede head zijn gewijzigd.",
+  "settings.head_approvals.title": "Goedgekeurde head",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} is meer dan de {count} eigen reviewer of tester die dit project heeft: geen kaart met een gemergede pull request zou naar klaar kunnen.",
+    "other": "{needed} is meer dan de {count} eigen reviewer en tester die dit project heeft: geen kaart met een gemergede pull request zou naar klaar kunnen."
+  },
   "settings.images.bad_type": "geen PNG-, JPEG- of WebP-afbeelding",
   "settings.images.banner.alt": "De huidige banner van het project",
   "settings.images.banner.hint": "2:1, zoals de social preview van een forge (bij voorkeur 1280×640); getoond bovenaan de inbox van het project.",

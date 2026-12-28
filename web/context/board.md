@@ -566,6 +566,28 @@ The project's Settings offer every `done_authority` of §6.1 to a human admin, w
 
 **Rejected alternatives:** a dialog on drop that asks which signature: a second way to do what the menu does. A separate Sign button on every card: the card already has one menu for what can be done with it. Settings only through a preset: the rule would not be settable where it is read.
 
+## Done stays offered under `head_approvals`; a refused move is said from the refusal's details, in the board's own sentences
+
+**Id:** 8b87d887-b12f-4726-aeca-74753512448c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner decision on the card, 2026-12-27 (tsk-mnkb8rrg6a6a, part 3: Done stays offered, the refusal said in words from its details, three sentences); docs/api.md §6.4 (`policy.head_approvals`, the refusal's `details`), §2.3 "Approved head"; `web/js/board-edit.js` `said`
+**Revisit when:** the hub exposes the moves a caller may make, or a card's read carries its approved head
+**See:** board.md#cards-move-by-a-move-menu-and-by-dragging-only-where-the-hubs-transition-table-allows-nothing-is-drag-only — c285771a-0b3a-4867-b66b-a1c7faa837de — as of 2026-12-27
+**See:** rendering.md#a-refusal-is-translated-by-code-in-apierror-in-english-the-hubs-message-stays — 8b52e0d4-1f7a-4c69-b3d8-60a7c9e1f24d — as of 2026-12-27
+
+Where a project asks for approved heads, the board offers **Move to Done** as before and does not work out whether the hub will take the move. When the hub refuses it (`forbidden`, `details.reason: head_approvals`), the status line says so from the details: the merged head and the approved one, each shortened to 7 characters, and the approvals counted of those needed. Without an approved head (`approved_head: null`) the second sentence says the card has none. The reduced refusal, which carries `needed` alone and leaves the other keys out, has a sentence with that number only. Without a whole `needed` the hub's own words stand.
+
+Confirmed by the owner's decision: that Done stays offered and that the refusal is said from its details in these three forms. Read by the page's author, hence `inferred`: that the sentences are the board's own catalog texts in every language, English included, rather than the general words for the reason. The general words (`error.reason.head_approvals`) exist too, for every other place the refusal can surface.
+
+**Reason:** the page does not hold what the hub counts (review results by head, who reported, the head the forge saw merged at that moment), so a prediction would be wrong in both directions; and the hub's English message names no head, while the details do, which is what the reader needs in order to act.
+
+**Rejected alternatives:**
+- Hiding or disabling Done when the page thinks the head is not approved: a copy of the hub's rule from data the page does not have.
+- The hub's message as it is: it says that the head is not approved, not which head or how many approvals are missing.
+- Showing the full 40 characters: the forge and the card's report show heads short, and the line is read, not copied.
+
 ## Before a way into the restricted-access set, the page says who will read, and no more than it knows
 
 **Id:** c6ad8006-f67b-4cfe-a383-7141ca7dfb8b

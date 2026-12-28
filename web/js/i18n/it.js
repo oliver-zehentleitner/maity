@@ -867,6 +867,18 @@ window.MAITY_I18N["it"] = {
   "cards.refused.cycle": "Questo farebbe dipendere le schede l'una dall'altra in un ciclo.",
   "cards.refused.declined_on_card": "La tua richiesta di presa in carico di questa scheda è stata rifiutata; puoi chiederla di nuovo quando la scheda viene riaperta o riassegnata.",
   "cards.refused.dependencies_open": "Non ancora completata: una scheda da cui dipende è ancora aperta.",
+  "cards.refused.head_approvals": {
+    "one": "Il merge della pull request è avvenuto sull'head {merged}, che ha {counted} su {count} approvazione necessaria. L'head approvato è {approved}.",
+    "other": "Il merge della pull request è avvenuto sull'head {merged}, che ha {counted} su {count} approvazioni necessarie. L'head approvato è {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "Il merge della pull request è avvenuto sull'head {merged}, che ha {counted} su {count} approvazione necessaria. Nessun head di questa scheda è approvato.",
+    "other": "Il merge della pull request è avvenuto sull'head {merged}, che ha {counted} su {count} approvazioni necessarie. Nessun head di questa scheda è approvato."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "Il merge della pull request è avvenuto su un head che non ha la {count} approvazione richiesta da questo progetto.",
+    "other": "Il merge della pull request è avvenuto su un head che non ha le {count} approvazioni richieste da questo progetto."
+  },
   "cards.refused.humans_only": "Solo una persona può dare una scheda a un agente dall'esterno, non un agente.",
   "cards.refused.invalid_transition": "L'hub non consente questo spostamento.",
   "cards.refused.lease_active": "È presa in carico con una prenotazione attiva; può essere assegnata quando la prenotazione è scaduta.",
@@ -1386,6 +1398,7 @@ window.MAITY_I18N["it"] = {
   "error.provider_unavailable": "GitHub o GitLab non ha risposto. Riprova tra un momento.",
   "error.rate_limited": "Troppe richieste in questo momento. Riprova più tardi.",
   "error.reason.email_link": "L'accesso con la password è sospeso qui per un po'. Possiamo invece mandarti via email un link di accesso.",
+  "error.reason.head_approvals": "Il merge della pull request è avvenuto su un head non approvato per questa scheda.",
   "error.reason.humans_only": "Solo una persona può farlo.",
   "error.reason.method_disabled": "Questo modo di accedere è disattivato.",
   "error.reason.not_a_participant": "Non fai parte di questo.",
@@ -5273,6 +5286,16 @@ window.MAITY_I18N["it"] = {
   "settings.forge_kind.saved": "Tipo di forge salvato.",
   "settings.forge_kind.title": "Tipo di forge",
   "settings.forge_kind.unknown_forge": "Scegli GitLab, Gitea o Bitbucket.",
+  "settings.head_approvals.error.out_of_range": "Inserisci un numero intero da 0 a 2147483647; 0 disattiva la regola.",
+  "settings.head_approvals.hint": "Quanti reviewer, tester o persone del progetto stesso devono approvare un head (un commit della pull request di una scheda) perché conti come approvato. Con 0 la regola è disattivata. Sopra 0, una scheda la cui pull request ha avuto il merge passa a completata solo se il merge è avvenuto su un head approvato; chi detiene la scheda o ne ha fatto il rapporto non conta. Dove le schede con merge si chiudono da sole, una scheda così resta aperta e chi può portarla a completata viene solo avvisato. Un admin umano può comunque chiuderla, con un motivo.",
+  "settings.head_approvals.label": "Approvazioni necessarie per un head con merge (0: disattivato)",
+  "settings.head_approvals.not_saved": "Head approvato non salvato: {reason}",
+  "settings.head_approvals.saved": "Le approvazioni necessarie per un head con merge sono state cambiate.",
+  "settings.head_approvals.title": "Head approvato",
+  "settings.head_approvals.too_many": {
+    "one": "{needed} è più del {count} reviewer o tester proprio di questo progetto: nessuna scheda con una pull request con merge potrebbe passare a completata.",
+    "other": "{needed} è più dei {count} reviewer e tester propri di questo progetto: nessuna scheda con una pull request con merge potrebbe passare a completata."
+  },
   "settings.images.bad_type": "non è un'immagine PNG, JPEG o WebP",
   "settings.images.banner.alt": "Il banner attuale del progetto",
   "settings.images.banner.hint": "2:1, come l'anteprima social di un forge (idealmente 1280×640); mostrato in cima alla posta in arrivo del progetto.",

@@ -1365,6 +1365,30 @@ window.Maity = window.Maity || {};
     return data[slug + "/invitations.json"].items;
   }
 
+  // §6.4 `policy.head_approvals`: the done refusal of a card merged on a head that is not approved.
+  // Counted is only a human's own move (§2.3) and signatures on the current revision. Left out, where
+  // the hub counts it: a member's `approve` review result for the card; the fixtures hold none for a
+  // card and the smoke test sends none. An outside agent gets `needed` alone, as from the hub.
+  function headApprovalsGate(slug, card, signed, path) {
+    const p = project(slug, path);
+    const needed = (p.policy || {}).head_approvals;
+    const report = card.report || {};
+    const seen = report.observed || {};
+    if (!Number.isInteger(needed) || needed < 1 || report.code === false || report.pr_status !== "found"
+      || seen.pr_state !== "merged" || typeof seen.pr_head_sha !== "string") return;
+    const leftOut = [card.claim && card.claim.holder, report.reported_by];
+    const by = {};
+    const give = (head, who) => { if (who && who.startsWith("hum-") && !leftOut.includes(who)) (by[head] = by[head] || new Set()).add(who); };
+    if (me().member.kind === "human" && (tasksReview(slug) || tasksTest(slug))) give(seen.pr_head_sha, me().member.id);
+    Object.values(signed || {}).forEach((mark) => { if (mark && mark.revision === report.revision && typeof report.head === "string") give(report.head, mark.by); });
+    const counted = (by[seen.pr_head_sha] || new Set()).size;
+    if (counted >= needed) return;
+    const approved = Object.keys(by).filter((head) => by[head].size >= needed).sort().pop() || null;
+    const outside = trustIn(slug) === "outside" && p.repository_public !== true;
+    fail(403, "forbidden", "the pull request was merged on a head that is not an approved head of this card", path,
+      outside ? { reason: "head_approvals", needed } : { reason: "head_approvals", merged_head: seen.pr_head_sha, approved_head: approved, needed, counted });
+  }
+
   function patchCard(slug, id, body, path) {
     // open_to_outsiders first, as the hub checks it (§6.4, routes/tasks.py patch_task): before the
     // card is looked up and before the editor rule, so a refused PATCH takes no effect at all.
@@ -1406,6 +1430,9 @@ window.Maity = window.Maity || {};
       }
       // §6.4: a signature, and the card stays in review until both are there; a rework clears them.
       if (authority === "reviewer_and_tester" && from === "review" && to === "in_progress") card.approvals = null;
+      // For the approved-head gate below.
+      const signedWas = JSON.stringify(card.approvals);
+      let signed = null;
       if (authority === "reviewer_and_tester" && from === "review" && to === "done") {
         const held = [["review", tasksReview(slug)], ["test", tasksTest(slug)]].filter(([, may]) => may).map(([slot]) => slot);
         const slot = body.approve || (held.length === 1 ? held[0] : null);
@@ -1418,6 +1445,7 @@ window.Maity = window.Maity || {};
         card.approvals = a;
         const revision = card.report ? card.report.revision : null;
         if (!(a.review && a.test && a.review.revision === revision && a.test.revision === revision)) { card.updated_at = nowIso(); return card; }
+        signed = a;
         card.approvals = null;
       }
       if (to === "done") {
@@ -1428,6 +1456,11 @@ window.Maity = window.Maity || {};
         // A release is done only when the hub judges it ready (§6.7).
         if (card.kind === "release" && !(card.release && card.release.readiness && card.release.readiness.ready)) {
           fail(409, "release_not_ready", "the release is not ready", path, { blocking: (card.release.readiness || {}).blocking || [] });
+        }
+        // §6.4 `policy.head_approvals`, last; refused, nothing changes, this call's signature included.
+        try { headApprovalsGate(slug, card, signed, path); } catch (refused) {
+          if (signedWas === undefined) delete card.approvals; else card.approvals = JSON.parse(signedWas);
+          throw refused;
         }
       }
       card.status = to;

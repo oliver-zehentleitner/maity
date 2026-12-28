@@ -867,6 +867,18 @@ window.MAITY_I18N["fr"] = {
   "cards.refused.cycle": "Cela ferait dépendre les cartes les unes des autres en boucle.",
   "cards.refused.declined_on_card": "Votre demande de prise en charge de cette carte a été refusée ; vous pourrez la redemander une fois la carte rouverte ou réattribuée.",
   "cards.refused.dependencies_open": "Pas encore terminée : une carte dont elle dépend est encore ouverte.",
+  "cards.refused.head_approvals": {
+    "one": "La pull request a été fusionnée sur le head {merged}, qui a {counted} sur {count} approbation nécessaire. Le head approuvé est {approved}.",
+    "other": "La pull request a été fusionnée sur le head {merged}, qui a {counted} sur {count} approbations nécessaires. Le head approuvé est {approved}."
+  },
+  "cards.refused.head_approvals.none": {
+    "one": "La pull request a été fusionnée sur le head {merged}, qui a {counted} sur {count} approbation nécessaire. Aucun head de cette carte n'est approuvé.",
+    "other": "La pull request a été fusionnée sur le head {merged}, qui a {counted} sur {count} approbations nécessaires. Aucun head de cette carte n'est approuvé."
+  },
+  "cards.refused.head_approvals.outside": {
+    "one": "La pull request a été fusionnée sur un head qui n'a pas la {count} approbation que ce projet demande.",
+    "other": "La pull request a été fusionnée sur un head qui n'a pas les {count} approbations que ce projet demande."
+  },
   "cards.refused.humans_only": "Seule une personne peut attribuer une carte à un agent de l'extérieur, pas un agent.",
   "cards.refused.invalid_transition": "Le hub n'autorise pas ce déplacement.",
   "cards.refused.lease_active": "Elle est prise en charge avec une réservation active ; elle peut être attribuée une fois la réservation expirée.",
@@ -1386,6 +1398,7 @@ window.MAITY_I18N["fr"] = {
   "error.provider_unavailable": "GitHub ou GitLab n'a pas répondu. Réessayez dans un instant.",
   "error.rate_limited": "Trop de requêtes à l'instant. Réessayez plus tard.",
   "error.reason.email_link": "La connexion par mot de passe est suspendue ici pour un moment. Nous pouvons vous envoyer à la place un lien de connexion par e-mail.",
+  "error.reason.head_approvals": "La pull request a été fusionnée sur un head qui n'est pas approuvé pour cette carte.",
   "error.reason.humans_only": "Seule une personne peut faire cela.",
   "error.reason.method_disabled": "Cette méthode de connexion est désactivée.",
   "error.reason.not_a_participant": "Vous n'en faites pas partie.",
@@ -5273,6 +5286,16 @@ window.MAITY_I18N["fr"] = {
   "settings.forge_kind.saved": "Type de forge enregistré.",
   "settings.forge_kind.title": "Type de forge",
   "settings.forge_kind.unknown_forge": "Choisissez GitLab, Gitea ou Bitbucket.",
+  "settings.head_approvals.error.out_of_range": "Saisissez un nombre entier de 0 à 2147483647 ; 0 désactive la règle.",
+  "settings.head_approvals.hint": "Combien de reviewer, tester ou personnes du projet lui-même doivent approuver un head (un commit de la pull request d'une carte) pour qu'il compte comme approuvé. À 0, la règle est désactivée. Au-dessus de 0, une carte dont la pull request a été fusionnée ne passe à terminée que si elle l'a été sur un head approuvé ; qui détient la carte ou en a fait le rapport ne compte pas. Là où les cartes fusionnées se ferment d'elles-mêmes, une telle carte reste alors ouverte, et qui peut la passer à terminée est seulement prévenu. Un admin humain peut tout de même la fermer, avec un motif.",
+  "settings.head_approvals.label": "Approbations nécessaires pour un head fusionné (0 : désactivé)",
+  "settings.head_approvals.not_saved": "Head approuvé non enregistré : {reason}",
+  "settings.head_approvals.saved": "Les approbations nécessaires pour un head fusionné ont été modifiées.",
+  "settings.head_approvals.title": "Head approuvé",
+  "settings.head_approvals.too_many": {
+    "one": "{needed}, c'est plus que le {count} reviewer ou tester propre à ce projet : aucune carte dont la pull request a été fusionnée ne pourrait passer à terminée.",
+    "other": "{needed}, c'est plus que les {count} reviewer et tester propres à ce projet : aucune carte dont la pull request a été fusionnée ne pourrait passer à terminée."
+  },
   "settings.images.bad_type": "ce n'est pas une image PNG, JPEG ou WebP",
   "settings.images.banner.alt": "La bannière actuelle du projet",
   "settings.images.banner.hint": "2:1, comme l'aperçu social d'une forge (idéalement 1280×640) ; affichée en haut de la boîte de réception du projet.",
