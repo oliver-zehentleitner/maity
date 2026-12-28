@@ -3,6 +3,14 @@
     "en": "40697f043ff178bb",
     "text": "b48c3a8aed027d8d"
   },
+  "address_confirmation.reminder": {
+    "en": "22932529162d463e",
+    "text": "56802ca3ccaafebb"
+  },
+  "address_confirmation.reminder_subject": {
+    "en": "df2e6a7ae11e3950",
+    "text": "981396c6f913e31e"
+  },
   "address_confirmation.subject": {
     "en": "014f0bfcc0649e56",
     "text": "78a4807847e9dbef"

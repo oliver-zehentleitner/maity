@@ -174,6 +174,8 @@
   "register_page.title": "Crea il tuo account Maity",
   "address_confirmation.subject": "[Maity] Conferma il tuo indirizzo",
   "address_confirmation.mail": "Su {url} è stato creato un account Maity con questo indirizzo.\n\nConfermalo nel browser in cui hai effettuato l'accesso a quell'account: {link}\n\nOppure inserisci lì questo codice: {code}\n\nIl link e il codice sono validi fino a {until}.\n\nSe non hai creato un account Maity, ignora questa email.\n",
+  "address_confirmation.reminder_subject": "[Maity] Conferma il tuo indirizzo entro 24 ore",
+  "address_confirmation.reminder": "Su {url} è stato creato un account Maity con questo indirizzo, e l'indirizzo non è ancora confermato.\n\nConfermalo entro {deadline}. Se l'indirizzo non è confermato entro allora, l'account e tutto ciò che contiene vengono eliminati.\n\nConfermalo nel browser in cui hai effettuato l'accesso a quell'account: {link}\n\nOppure inserisci lì questo codice: {code}\n\nSe non hai creato un account Maity, ignora questa email.\n",
   "registration_mail.approved": "Il tuo account Maity su {url} è stato approvato.\n\nAccedi: {login}\n",
   "registration_mail.approved_subject": "[Maity] Il tuo account Maity è stato approvato",
   "registration_mail.confirm": "Qualcuno ha chiesto di creare un account Maity con questo indirizzo su {url}.\n\nConferma il tuo indirizzo e scegli il tuo nome: {link}\n\nIl link è valido per 24 ore.\n\nRichiesto: {time}, da {browser} su {os}, indirizzo {ip}.\n\nSe non l'hai chiesto tu, ignora questa email; nessun account viene creato senza il link e la password scelta con esso.\n",

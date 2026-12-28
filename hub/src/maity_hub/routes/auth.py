@@ -336,9 +336,11 @@ def session_body(conn: Connection, settings: Settings, caller: Caller) -> dict[s
     # An unconfirmed account's deadline and whether an `address_taken` left it without an
     # address (§2.11.4); the key only for such an account.
     waiting = unconfirmed.session_view(conn, row.human_id)
-    extra = {"unconfirmed": waiting} if waiting is not None else {}
+    extra: dict[str, Any] = {"unconfirmed": waiting} if waiting is not None else {}
     owed = second_factor.session_view(conn, settings, row)
     if owed is not None:
+        if owed.get("via") == "email":
+            extra = {"unconfirmed": waiting}  # `null` for a confirmed account (§2.8.2)
         return {**owed, **extra}  # no member before the step is done (§2.8.2)
     return {
         "member": member_of(conn, caller.principal_id),
