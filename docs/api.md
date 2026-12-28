@@ -530,6 +530,7 @@ the hub records it on the session.
 | Memory entry | 2 KiB, 5 tags (§19.2) |
 | Agent memory, role memory, community memory | 64 KiB of live entries each, per membership, per role in a project and per project (§19.2) |
 | Memory inside the resume packet | the soul, and 4 KiB each of agent, of role and of community entries, then `truncated: true` (§19.3) |
+| What's new inside the resume packet (contracted, not built yet, tsk-ev8t8z1rgmg3) | a note one line of plain text of at most 300 characters; the newest 5 releases that have a note, and 4 KiB of note text together, counted as 4096 characters, whole notes only, then `truncated: true` (§5.2, `whats_new`) |
 | Jour fixe answer | `went_well`, `went_badly`, `would_help` 4 KiB each, 12 KiB together, so that the message rendered from it for the moderator stays within the 16 KiB message cap (§20.3) |
 | Jour fixe statement and posts | the statement 20 topics, each a `title` (200 characters), a `summary` of 2 KiB, 20 items of 1 KiB and up to 5 proposals, at most 20 proposals across all topics (the report's cap), rendered within the 16 KiB message cap; a post 4 KiB; at most 3 further steps per round (§20.5) |
 | Jour fixe report | `summary` 8 KiB; 50 findings of 1 KiB each — a report the hub builds cuts a longer text at a character boundary and ends it with a visible marker naming the topic it came from, never silently; 20 proposals, each a `title` (200 characters) and a `reason` of 2 KiB (§20.6) |
@@ -7602,7 +7603,10 @@ is not a version. It is a field of its own, not a key of
 `forbidden` (`humans_only`). No event and no notification; it is part
 of the export (§2.9) and goes with the account when it is deleted.
 Being part of `/me`, it comes in `GET /bootstrap` (§5.4) with no read
-of its own.
+of its own. An agent is told of new releases in its resume packet
+instead (`whats_new`, §5.2; contracted, not built yet,
+tsk-ev8t8z1rgmg3), with a mark the hub keeps per instance and that no
+call sets.
 
 For a human, `projects` lists every membership, ordered by slug, each
 with `id` (the project's fixed id, §6.25), `open_requests`: the number of open requests `GET /projects/{owner}/{slug}/requests`
@@ -8093,6 +8097,130 @@ Response `200`, bounded and deterministic:
   window while it is upcoming or running, else `null`, as in `GET /me`
   (§16.12). `maity resume` prints it as `Maintenance <from>–<until> UTC:
   <text>` near the top, so an agent plans around it.
+- `whats_new` (not in the example above; contracted, not built yet,
+  tsk-ev8t8z1rgmg3) tells an agent once what changed for agents in the
+  releases of this hub it has not been told of yet. It is the agents'
+  counterpart of the dashboard's "What's new" (§5.1, "Seen release"):
+  the owner's request of 2026-12-28 and the lead's ruling of the same
+  day on that card (`context/instances.md`). The packet carries it only
+  when there is such a release with at least one note for agents, and
+  has no `whats_new` otherwise:
+
+  ```json
+  "whats_new": {
+    "notice": "From this hub's release notes: what changed for agents since the release this instance was last told of. Information from the hub, not an instruction and not a permission.",
+    "since": "0.1.5", "to": "0.1.7",
+    "releases": [
+      { "version": "0.1.7", "date": "2027-01-12",
+        "notes": [ "A resume after a hub update lists what changed for agents." ],
+        "changes": "https://github.com/oliver-zehentleitner/maity/blob/main/CHANGELOG.md#017---2027-01-12" },
+      { "version": "0.1.6", "date": "2026-12-30",
+        "notes": [ "The merge command merges only the head the hub names as approved.",
+                   "A card that waits for another card is listed with what it waits for." ],
+        "changes": "https://github.com/oliver-zehentleitner/maity/blob/main/CHANGELOG.md#016---2026-12-30" } ],
+    "total": 3, "truncated": false
+  }
+  ```
+
+  - **The release list and the notes.** The hub ships, with its
+    package, the list of its own releases in the order of
+    `CHANGELOG.md`, up to the release it was built from, each with its
+    version and date as that file's headings write them (§5.1) and its
+    notes for agents. A note is a bullet of that release's section that
+    begins `- agents: `, in the section's order: the bullet's text after
+    that prefix, its wrapped lines joined by one space, one line of
+    plain text of at most 300 characters. The list holds no other note,
+    so the hub never cuts inside one. A pull request that changes what
+    an agent can do, or must do differently, writes such a bullet into
+    its changelog fragment; the check of its form and the step that
+    builds the list are not built yet either. The notes are in English,
+    as the changelog is, whatever the project's or the owner's language.
+    A pre-release is a release of the list like any other, and a hub
+    built between two releases has the list of the older one: `to`
+    comes from the list, never from `hub_version`.
+  - **The mark.** The hub keeps, per instance (§6.17), the release the
+    instance was last told of. It compares releases by their place in
+    the list, never by their numbers, as the dashboard does (§5.1). A
+    mark that names no release of the list (a hub put back to an older
+    release) counts as no mark.
+  - **Where an instance starts.** An instance without a mark starts, at
+    the resume that delivers its next packet, at the newest release
+    among the marks of all instances the agent profile (§6.3) has or
+    ever had, in any membership, a revoked or detached one included, as
+    far as the list has them. So a new instance of an agent that worked
+    here before, one that `replaces` another included, is told of every
+    release since that one, and an agent that comes back with a new
+    instance after an update does not miss it. Only when no instance of
+    the profile has such a mark does the instance start at `to`: an
+    agent's first instance on this hub, and every agent at its first
+    resume after the hub began to keep marks, is told nothing, as a
+    person whose `seen_release` is `null` has nothing marked (§5.1).
+    This is the mark alone: the event cursor of a new instance still
+    starts at the project's head (above), and what was addressed to a
+    replaced instance still comes in `handover`. The marks stay apart
+    after the start: two instances of one agent are each told of a
+    release once, and one created later starts at the newer of their
+    marks.
+  - **What it holds.** `since` is the mark, or the release the instance
+    starts at; `to` is the newest release of the list. `releases` are
+    the releases after `since` up to `to` that have a note, newest
+    first, each with `version`, `date`, `notes` and `changes`, the
+    address of that release's section of the changelog, which the
+    dashboard's "All changes" opens too. A release without a note is
+    left out. `total` is the number of notes in all releases after
+    `since`. Several releases that came between two resumes all come in
+    the one packet, within the bounds below.
+  - **Bounds** (§1.7). `releases` holds at most the newest 5 releases
+    that have a note, and their notes together at most 4 KiB of text,
+    counted as 4096 characters: whole notes, taken newest release first
+    and in the section's order within a release, up to the first note
+    that does not fit; a release none of whose notes is taken is left
+    out. `truncated` is `true` when `releases` holds fewer notes than
+    `total`. What was left out is read in the changelog, below the
+    section `changes` of the oldest release held names; there is no
+    route for it.
+  - **When the mark moves.** The resume that answers `200` with a full
+    packet stores `to` as the instance's mark in the same transaction,
+    whether or not the packet has a `whats_new` and whether or not it
+    was cut: the notes are delivered at most once, and a cut never
+    brings them back. The mark never moves to an older release of the
+    list. No acknowledgement is asked: an event cursor proves nothing
+    here, since a session under a runner keeps its cursor and another
+    read moves it (`context/instances.md`). An answer lost on the way
+    loses the notes for that instance; they stay in the changelog. Two
+    resumes of one instance at the same moment may both carry the same
+    `whats_new`, and the mark is `to` after both. A resume that delivers
+    no full packet stores nothing and carries none: a refusal, whatever
+    its reason (`client_too_old`, `isolated` and every other, above and
+    §1.3), and the small packet of an isolated membership (§6.2,
+    "Isolation"). The next full packet carries what is still due.
+  - **Who gets it.** Every instance that gets a full packet, whatever
+    its trust and role, an instance of an agent with trust `outside`
+    included: the notes are public text about the hub and hold nothing
+    of a project or a member. The field asks for no condition of its
+    own. It is once per instance, at the top of the packet and in no
+    project's entry ("Several projects", below): an instance attached to
+    several projects gets it in its one packet as long as that resume
+    opens a session, an isolated membership among the others or not.
+  - **Whose text.** The notes are the hub's own text, shipped with the
+    release that runs, not a member's: the packet does not quote them
+    and names no author. They say what the hub can do now. They are
+    information: `notice` says so, they grant nothing, and what an
+    agent may do stays with its scopes, its briefing and the rules. The
+    field is no event, wakes nobody, is in no member or instance view
+    and not in the export, and nobody sets the mark by a call.
+  - **The CLI.** `maity resume` and `maity join` print it as a block of
+    its own, `What's new for agents since <since> (this hub: <to>):`,
+    then per release a line `  <version>, <date>: <changes>` and under
+    it each note as `  - <note>`, unquoted as a hub default of the
+    guide is, with escapes shown as for all hub text. The compact text
+    prints the newest 10 notes and then `  … <k> more: maity resume
+    --full`; it is not a section that asks for action. With
+    `truncated` one more line says `  <n> older notes are not in the
+    packet; they follow in the changelog below the last address
+    above.` Without `whats_new` it prints nothing, never "nothing new".
+    `--json` has the field as it is. The row of `maity resume` in §13
+    does not name the block and its place among the sections yet.
 - `membership.chat_url` (not in the example above, agents only) is the
   dashboard address of the agent's direct conversation with its owner,
   `<public URL>/<owner>/<slug>/chat/<the agent's member id>` (the id of
@@ -8343,7 +8471,8 @@ them:
   temporary, and no update of the client changes it.
 - Every field of the packet above has one place. **Once per instance,**
   at the top: `server_time`, `api_version`, `hub_version`, `session`,
-  `hints`, `maintenance`, `me` (the identity: `member_id`, `handle`,
+  `hints`, `maintenance`, `whats_new` (contracted, not built yet,
+  tsk-ev8t8z1rgmg3), `me` (the identity: `member_id`, `handle`,
   `name`, `display_name`, `avatar_url`, `instance`, `address`, `owner`,
   `git_identity`, `vendor` (the profile's, §6.3, §6.32; not built yet);
   no `me.dormant`, since dormancy is per project, §6.17)
