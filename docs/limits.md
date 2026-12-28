@@ -219,6 +219,15 @@ How to read an entry:
 - **Code:** `hub/src/maity_hub/unconfirmed_purge.py`, `REMIND_BEFORE`, `sweep`; `hub/src/maity_hub/registration_accounts.py`, `INTERVAL`.
 - **Contract:** §2.11.4.
 
+### Confirmation link kept across a sign-in with a provider
+
+- **Rule:** when the link of a confirmation mail is opened signed out and the person signs in with GitHub or GitLab from the login page it led to, the browser tab keeps the link's token for at most this long and uses it once. After that the page that confirms the address asks for the code from the mail instead. A sign-in with the password does not need it, and signing out removes it.
+- **Value:** 15 minutes.
+- **Change:** fixed.
+- **Why:** a sign-in at the provider leaves the page that held the token. The token is kept in the tab, not in a cookie or in storage that outlives the tab, so that it is not sent to the hub with every request and does not stay after the tab is closed (`web/context/account.md`). The value itself has no recorded reason.
+- **Code:** `web/js/unconfirmed.js`, `STORED_FOR`.
+- **Contract:** not in the contract (a rule of the dashboard).
+
 ### Linking a sign-in provider
 
 - **Rule:** a person starts the linking of a sign-in provider to their account at most the first number of times in the window. The flow that a start opens must come back from the provider within the second value and is used once; a sign-in through a provider has a flow of the same life. An account holds at most the third number of identities of each provider, and one account at a provider is linked to at most one account here. The return from the provider counts among [the attempts from one source address](#attempts-from-one-source-address). A link can be started only where the operator has switched a provider on; a new instance has every provider off.

@@ -44,19 +44,25 @@
   `/register/provider`, under `allowlist` and `closed` through a
   registration by mail, under `open` with an account that is limited
   until its address is confirmed and deleted if it is not confirmed by
-  its deadline; the dashboard has no page for that confirmation yet;
+  its deadline; the address is confirmed in the dashboard, by the banner
+  on every page of such an account or by the mail's link;
   linked identities are listed, linked and unlinked under the account's
   Security, Sign-in, and the account's export lists them. The dashboard
   guide describes **Linked accounts** there and no longer lists a greyed
-  menu entry, "Getting started" describes the sign-up from GitHub or
-  GitLab, and "Bring your project" no longer lists signing in with a
+  menu entry, and has a section on an account whose address is not
+  confirmed yet: the banner, the link's page, what waits, the deadline
+  and the immediate deletion. "Getting started" describes the sign-up
+  from GitHub or GitLab and what follows it on a hub where anyone may
+  register, and "Bring your project" no longer lists signing in with a
   GitHub account as not there yet;
   the limits page has the rate and the life of a link to a provider,
   the life of a sign-up draft and the rate of its read,
   the times and counts of confirming such an account's address, the rate
-  of confirmation calls from one source address, the reminder and the end
-  of an account whose address was not confirmed, and that the hour's count
-  of new accounts keeps a deleted account's place.
+  of confirmation calls from one source address, how long a browser tab
+  keeps a confirmation link across a sign-in with a provider, the
+  reminder and the end of an account whose address was not confirmed,
+  and that the hour's count of new accounts keeps a deleted account's
+  place.
 
 - docs: `SECURITY.md` says which versions are supported: only the latest
   release; security fixes go to `main` and into the next release.

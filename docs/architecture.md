@@ -453,11 +453,23 @@ the provider. What follows the form depends on the registration mode:
   the mailed code of the sign-up's second step also confirms the
   address.
 
-The dashboard cannot confirm such an address yet: it has no page for
-the link or the code of the confirmation mail and shows nothing about
-an unconfirmed address. Under `open`, an account made this way is
-therefore confirmed only where mail is the second factor, or through
-the API; otherwise it is deleted at its deadline.
+Such an address is confirmed in the dashboard
+([the dashboard guide](humans.md#an-account-whose-address-is-not-confirmed-yet)).
+Every page of an unconfirmed account shows a banner with the address
+and the deadline. The banner takes the code of the confirmation mail,
+sends the mail again, or sends it to another address. The mail's link
+opens the dashboard's page `/account/confirm-address` with its token in
+the fragment, which no browser sends to a server; the page posts the
+token from a session of that account. Opened signed out, the page leads
+to the login page and confirms after the sign-in. A sign-in with a
+provider leaves the page, so the browser tab keeps the token for it,
+for [a short time](limits.md#confirmation-link-kept-across-a-sign-in-with-a-provider);
+the hub does not store it. A write that waits for the confirmation is
+refused, and the dashboard says "Please confirm your address first."
+Where mail is the second factor, the second step of such an account's
+sign-in also offers another address or the account's deletion, each
+with the password. An unconfirmed account that deletes itself is
+deleted at once, without a confirmation mail.
 
 Linking a provider to an existing account, the list of the linked
 identities and unlinking one (`docs/api.md` §2.11.5) are on the
