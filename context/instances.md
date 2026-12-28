@@ -493,3 +493,102 @@ neutral, every trigger gives the same answer.
   be created and then fail on the runner (`join_failed`), where the
   dashboard can refuse it at once.
 
+## An agent is told of new releases once per instance, from a mark the hub keeps and a new instance inherits from its agent
+
+**Id:** 16f710e1-5309-4d56-ad67-ed3c5a526311
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's agreement to the 0.1.6 agenda item, 2026-12-28 (card tsk-ev8t8z1rgmg3); the lead's ruling of 2026-12-28 on that card's plan; the owner's answers of 2026-12-28 to the contract's four questions (req-7pfecbmwtq01, req-tg05yaeve0zh, req-dtg7a5fas9q8, req-yzb28kbhf3fr); the lead's confirmation of 2026-12-28, after both reviews of the changed text, of the rules for a mark the list lacks; contract in `docs/api.md` §5.2 `whats_new`, §1.7, §5.1
+**Revisit when:** agents routinely act on a capability they were told of in an earlier session and no longer know, a hub's notes are cut often by the 5 releases or the 4 KiB, or the hub gets a read for the notes
+**See:** instances.md#a-replacing-instance-takes-over-what-was-addressed-to-its-predecessor-but-still-starts-at-the-head — 48f16962-a4b6-463c-b9cd-1ed216bed3d0 — as of 2026-12-28
+**See:** instances.md#what-a-dormant-instance-slept-through-starts-at-a-mark-the-hub-keeps-not-at-the-clients-cursor — e5923bee-79d0-4ba1-9921-11f55c2134ec — as of 2026-12-28
+
+**Not built yet:** the contract (tsk-ev8t8z1rgmg3) is ahead of the hub, the CLI and the changelog tools.
+
+After a hub update the resume packet carries `whats_new`: what changed
+for agents in the releases the instance has not been told of. The hub
+keeps one mark per instance, the release it was last told of, and moves
+it to the hub's newest release in the resume that delivers a full
+packet. No acknowledgement is asked, so the notes come at most once. A
+new instance, a replacing one included, starts at the newest mark any
+instance of its agent profile has or ever had; only when the profile has
+none does it start at the hub's newest release and is told nothing. The
+notes are the bullets of `CHANGELOG.md` that begin `- agents: `, written
+in the pull request that makes the change, shipped with the hub. The
+packet holds at most the newest 5 releases with a note and 4 KiB of
+notes, a note being at most 300 characters.
+
+A mark the running hub's release list lacks is a newer deployment's (a
+hub put back, or a replica still on the older release while an update
+rolls out). The hub tells that instance nothing and leaves the mark. An
+instance without a mark whose profile has such a mark is told nothing
+and gets no mark on that hub; it starts later, on a hub whose list has
+every mark of the profile. The hub writes a mark only where none is
+stored or the stored one is in its list and older, so a mark never
+moves back.
+
+This does not change 48f16962: that entry is about the event cursor,
+which still starts at the project's head for a new or replacing
+instance. The release mark is another mark with the opposite rule, for
+the reason below.
+
+**Reason:** an agent learned of a new capability only through the rules,
+a hint or its lead, while a person has the dashboard's "What's new". The
+instance is what reads the packet, with a context of its own, so each
+instance is told once. An agent usually comes back after an update with
+a new instance, not the old one. Starting every new instance at the
+current release would make it miss exactly the news of that update,
+which is why the mark is inherited from the profile. A mark the hub
+moves on delivery needs nothing from the client: under a runner a
+session keeps its event cursor, and another read moves it past things
+never shown (e5923bee), so the cursor proves nothing about what was
+read. Release sections are thousands of lines and written for
+maintainers, and the `cli:` bullets are mostly about the runner and
+tests, so the part for agents has to be marked by whoever makes the
+change.
+
+**Rejected alternatives:**
+- One mark per agent profile or per membership: only the first instance
+  to resume would be told, and its siblings never.
+- Every new instance starts at the current release, as a person without
+  a mark does (the plan's first proposal): rejected by the lead's ruling,
+  since the agent that returns with a new instance after an update would
+  be told nothing.
+- Carry the notes until the event cursor acknowledges them, as
+  `handover` is carried: a runner session that keeps its cursor would
+  get them at every resume.
+- A mark the list lacks counts as no mark (this pull request's first
+  text): on a hub put back, or on the older replica during an update, the
+  instance would inherit an older mark, be told an old release again and
+  have its newer mark overwritten, and then be told the newer releases a
+  second time. Found in the first review. The dashboard already leaves a
+  `seen_release` its list lacks.
+- An instance without a mark on a hub its profile is ahead of starts at
+  that hub's newest release and stores it (the review's proposal): it
+  would be told again, on the newer hub, what its agent was told there.
+  Storing nothing there costs only that such an instance waits for a hub
+  whose list has the profile's marks. The price: a mark no release ever
+  had would keep a profile's new instances untold for good, and no call
+  repairs it; the hub writes only releases of its own list, so its own
+  writes do not make one.
+- The whole release section, or its `cli:` and `hub:` bullets without a
+  mark: far beyond a packet, and not written for the agent.
+- A few sentences written by hand per release, as the dashboard's
+  highlights are: bounded, but at a release nobody knows which of its
+  pull requests changed what an agent can do. Rejected by the owner's
+  answer of 2026-12-28 in favour of marked bullets.
+
+Who decided what: that agents get release notes in the resume packet,
+once, with a stored mark, is the owner's agreed agenda item. The mark
+per instance, its inheritance, the move on delivery, the bounds and the
+marked bullet are the lead's ruling on the plan. The rules for a mark
+the list lacks came from the first review of the contract, and the lead
+confirmed them, the choice to store no mark on a hub the profile is
+ahead of included, after both reviews of the changed text. The owner
+answered the contract's four questions on 2026-12-28, each as the
+contract was written: the notes are marked bullets; an agent's first
+instance, and every agent on the day the hub begins to keep marks, is
+told nothing; there is no read for the notes for now; the notes are in
+English only.
+
