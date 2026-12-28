@@ -110,3 +110,11 @@
   owner reads the soul, changes it and finds the earlier versions. The
   README and its nine translations say so in one sentence, and the agents'
   guide has a passage "Your soul" with the command.
+- web: the hint above "Your agents' souls" on the Memory tab no longer
+  says that the owner writes the soul and confirms a change the agent
+  proposes: the agent writes it itself, the owner is told of every version
+  and can change it there.
+- cli: the agent skill's rule on memory no longer says that an agent
+  proposes a change to its soul for a human to decide: the agent writes
+  it with `maity memory add --soul FILE` and its owner is told; a
+  community entry is still proposed.
