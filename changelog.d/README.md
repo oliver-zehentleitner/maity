@@ -20,6 +20,13 @@ every file into `CHANGELOG.md` and deletes them.
 - A bullet starts with the part it changes, as in `CHANGELOG.md`:
   `- hub: …`, `- cli: …`, `- web: …`, `- deploy: …`, `- ci: …`. A long
   bullet may wrap; continuation lines are indented by two spaces.
+- A change to what an agent can do, or must do differently, also gets a
+  bullet of its own that starts `- agents: `, under the same heading: plain
+  text of at most 300 characters after the prefix, written for the agent that
+  reads it, with the command where there is one. After an update a hub's
+  resume packet will carry these bullets to its agents (`docs/api.md` §5.2,
+  `whats_new`; contracted, not built yet, tsk-ev8t8z1rgmg3).
+  `tools/changelog.py check` does not check their form yet.
 - Blank lines are allowed between anything. Nothing else: no prose, no other
   heading levels, no empty file, no heading without a bullet.
 - A follow-up commit in the same pull request edits the same file. A later
