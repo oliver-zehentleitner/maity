@@ -533,6 +533,13 @@ def shift(conn: Connection, starts_at: datetime, ends_at: datetime) -> None:
             conn.execute(update(t.jour_fixe_round).where(rounds.id == found.id).values(steps=steps))
     _shift_held_changes(conn, starts_at, ends_at, length)
     _shift_outages(conn, starts_at, ends_at, length)
+    # A duty's times (§21.2): a pending occurrence's `due_at` and `next_remind_at`, and the
+    # duty's `next_due_at`, so a due time inside the window opens right after it, with no
+    # `missed_slots` for the window.
+    occurrence = t.duty_occurrence.c
+    move(t.duty_occurrence, occurrence.due_at, occurrence.state == "pending")
+    move(t.duty_occurrence, occurrence.next_remind_at, occurrence.state == "pending")
+    move(t.duty, t.duty.c.next_due_at, t.duty.c.enabled.is_(True))
 
 
 def _shift_outages(

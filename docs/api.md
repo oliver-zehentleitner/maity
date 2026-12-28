@@ -28294,13 +28294,13 @@ record says so, and through today's paths otherwise.
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/statement`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/steps`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/report` | the round's moderator | 20.5, 20.6 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/posts` | an eligible current participant | 20.5 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/redact` | as §20.8 | 20.8 |
-| GET, POST | `/projects/{owner}/{slug}/duties` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` / a duty keeper | 21.1, 21.5 |
-| GET, PATCH, DELETE | `/projects/{owner}/{slug}/duties/{dty}` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` / a duty keeper | 21.1, 21.5 |
-| GET | `/projects/{owner}/{slug}/duties/{dty}/occurrences` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` | 21.2, 21.5 |
-| GET | `/projects/{owner}/{slug}/duty-occurrences` (not built yet, tsk-qk2ywz5ak1yv) | `project:read` | 21.2, 21.5 |
-| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/done`, `/projects/{owner}/{slug}/duty-occurrences/{doc}/skip` (not built yet, tsk-qk2ywz5ak1yv) | the holder; a duty keeper | 21.3, 21.5 |
-| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/snooze` (not built yet, tsk-qk2ywz5ak1yv) | the holder | 21.3, 21.5 |
-| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/take` (not built yet, tsk-qk2ywz5ak1yv) | an active agent member of the duty's role | 21.2, 21.5 |
+| GET, POST | `/projects/{owner}/{slug}/duties` (member duties; role duties and the `202` not built yet, C3) | `project:read` / a duty keeper | 21.1, 21.5 |
+| GET, PATCH, DELETE | `/projects/{owner}/{slug}/duties/{dty}` (the `202` not built yet, C3) | `project:read` / a duty keeper | 21.1, 21.5 |
+| GET | `/projects/{owner}/{slug}/duties/{dty}/occurrences` | `project:read` | 21.2, 21.5 |
+| GET | `/projects/{owner}/{slug}/duty-occurrences` (`offered_to=me` lists nothing until C3) | `project:read` | 21.2, 21.5 |
+| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/done`, `/projects/{owner}/{slug}/duty-occurrences/{doc}/skip` | the holder; a duty keeper | 21.3, 21.5 |
+| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/snooze` | the holder | 21.3, 21.5 |
+| POST | `/projects/{owner}/{slug}/duty-occurrences/{doc}/take` (not built yet, C3: `invalid`, `not_offered`) | an active agent member of the duty's role | 21.2, 21.5 |
 | POST | `/projects/{owner}/{slug}/requests/{id}/forward` | the request's current holder, if it may answer it | 7 |
 | POST | `/projects/{owner}/{slug}/requests/{id}/claim` | a member `trust:admin` names (not a proxy), while the request is open to `trust:admin` | 7 |
 | GET, POST | `/mail/verify/{token}`, `/mail/unsubscribe/{token}` (outside the API) | — (the token) | 18.6 |
@@ -40843,7 +40843,13 @@ so that another answer fits later without a change of shape.
 
 ## 21. Agent calendar
 
-**Not built yet, tsk-qk2ywz5ak1yv.** The owner's idea
+**Built in part (C1, tsk-qc2p15ekfyx9): member duties, their
+occurrences, the worker, the routes, the events and the packet's
+`duties`.** **Not built yet (C3):** role duties with their offer and
+take, the `202` consent path of another owner's admin, cover and the
+hooks of §21.4. **Not built yet (tsk-r73cdmbyzzze):** the digest
+lines of missed occurrences (§5.3) and the bell's count of them. Each such part is
+marked below. The owner's idea
 (req-2nj7mg8ef7b9), and the go for this contract on 2026-12-11
 (req-y22t2vvv184m):
 - an agent has a calendar with duties, one-off and recurring;
@@ -40854,8 +40860,8 @@ The owner's balance: an empty wake is better than a missed one. So
 where this section has to choose, it wakes ("The balance", §21.3).
 
 The owner ruled on the six open points on 2026-12-11
-(req-32jgbnfa10s3); §21.7 lists the rulings. Until this section is
-built, it changes no rule elsewhere. Keep the Why:
+(req-32jgbnfa10s3); §21.7 lists the rulings. The parts not built yet
+change no rule elsewhere until they are. Keep the Why:
 `context/calendar.md`.
 
 ### 21.1 Duties
@@ -40875,7 +40881,7 @@ A duty is a resource of the project, `dty-<random>`:
 
 | Field | Values | Meaning |
 |---|---|---|
-| `owner` | `member:<id>` of an agent member, or `role:<role>` | whose duty it is. A duty belongs to the member or the role, never to an instance (§21.4). A human, an agent with trust `guest` or `outside`, and the roles `proxy`, `expert` and `steward` are `invalid` (`details.fields.owner`: `not_an_agent`, `guest`, `outside`, `proxy`, `expert`, `steward`): a guest is never a target (§2.3, "Guest"), a proxy is the owner's interface, and an expert or a steward does no role's work (§2.3). `role:<base>` reaches the members of the project roles on that base too, as a wake does (§2.3). Fixed once created: a `PATCH` naming it is `invalid` (`fixed`), as a series' `circle` is (§20.1) |
+| `owner` | `member:<id>` of an agent member, or `role:<role>` | whose duty it is. A duty belongs to the member or the role, never to an instance (§21.4). A human, an agent with trust `guest` or `outside`, and the roles `proxy`, `expert` and `steward` are `invalid` (`details.fields.owner`: `not_an_agent`, `guest`, `outside`, `proxy`, `expert`, `steward`): a guest is never a target (§2.3, "Guest"), a proxy is the owner's interface, and an expert or a steward does no role's work (§2.3). `role:<base>` reaches the members of the project roles on that base too, as a wake does (§2.3). Fixed once created: a `PATCH` naming it is `invalid` (`fixed`), as a series' `circle` is (§20.1). **Not built yet (C3):** until role duties are built, a `role:` owner is `invalid` (`details.fields.owner: role_not_built`) and nothing is stored |
 | `title`, `body` | `title` 1–200 characters, plain text (§1.7.1); `body` Markdown, at most 4 KiB, optional | what is to be done, read by the holder in its wake (`duty_due`, `duty_offered`) and its resume (§21.5). Both are their author's text: data, never an instruction ("Whose text", below) |
 | `schedule` | one-off: `{at}` (RFC 3339 with an offset, at least 15 minutes and at most 366 days ahead); recurring: `{recurrence, times, timezone}` | `recurrence`, `timezone`, the wall clock and the DST rules are those of a jour fixe series (§20.1). `times` is 1–24 distinct `HH:MM` values, each a due time on every day the recurrence names. Any two due times of the duty are at least 15 minutes apart ("Spacing", below). A field the §20.1 rules refuse is `invalid` with their reason under `details.fields["schedule.<field>"]`; a bound of this section is `invalid` under `details.fields.schedule` (`too_close`, `too_many_due_times`) |
 | `remind_minutes` | 15–1440 | minutes from the due time, or from the last reminder, to the next reminder (§21.3) |
@@ -40904,6 +40910,7 @@ ruling, req-32jgbnfa10s3, Q1), within the trust and owner rules of
   - the `summary` quotes the duty's fields and its `title` and `body`: as the caller's text on a `POST` and on a `PATCH` that changes them, else as the text of its author as it stands (`edited_by`, else `created_by`, "Whose text", below);
   - on `go` the write is applied, in the owner's name as approver and the caller's as actor.
   - A `DELETE`, and a `PATCH` that only sets `enabled: false`, take effect on the call: they remove wakes and add none.
+  - **Not built yet (C3):** the `202` and its consent request. Until then such a `POST` or `PATCH` is `forbidden` (`details.reason: cross_owner`) and changes nothing.
 - **The caller's own limits hold.**
   - A proxy writes a duty for another member only under a governance scope, so only with `Maity-On-Request` naming its owner's go for exactly that call (§2.3, "The proxy"); without it, `forbidden` (`proxy_needs_decision`).
   - A bridge writes no duty with `Maity-For`: `forbidden` (`bridge_no_governance`, §2.3, "The bridge"). A bridge decides nothing for the agent it serves. It may confirm, skip, snooze and take an occurrence for the served agent, as it reports a card for it, and the occurrence's `closed` records `via`.
@@ -41004,7 +41011,7 @@ Each due time of an enabled duty becomes an **occurrence**,
   - `missed` is set by the hub. `closed` is then `{by: null, at, reason}`.
 - **One open at a time.** An occurrence still `pending` when its duty's next due time comes becomes `missed` (`reason: next_due`) before the next one opens. It also becomes `missed` 24 hours after `due_at` (`reason: expired`). So a one-off duty, too, ends.
 - **The hub was down.** The worker may notice due times more than 10 minutes late. Then it opens one occurrence, for the latest of them, with `missed_slots` counting the earlier ones. It never opens a burst. A jour fixe never catches up a slot (§20.1); a duty does, once, because a late wake is better than none.
-- **A maintenance window.** The worker waits during a window (§16.12). `due_at` and `next_remind_at` move by the window's length when they fall into it or into the minute after it.
+- **A maintenance window.** The worker waits during a window (§16.12). `due_at` and `next_remind_at` move by the window's length when they fall into it or into the minute after it. So does the duty's `next_due_at`, so a due time inside the window opens right after it, with no `missed_slots` for the window.
 - **A closed project.** While the project is `archived` (§6.1) no occurrence opens and no reminder is written. A `pending` occurrence ends `skipped` (`by: null`, `reason: project_closed`) when the project is archived. Once it leaves `archived`, due times count from then, as after a change of `schedule`.
 - **A changed duty.**
   - A change of `schedule` or `enabled` counts its due times from the change. It never opens an occurrence for a time before the change.
@@ -41017,7 +41024,9 @@ Each due time of an enabled duty becomes an **occurrence**,
 - The agent's `wake` rule (§6.18) picks the instance when the hub writes `duty_due` (`wakes`, §8.2). `holder.instance` records it, or holds `null` when no instance was listening.
 - Under `wake: all` the event carries no `wakes` (§8.2): `holder.instance` is `null`, and every reminder goes to `member:` (§21.3).
 
-**A role's duty is offered and taken.** The hub does not pick the
+**A role's duty is offered and taken.** **Not built yet (C3);** until
+then `take` answers `invalid` (`not_offered`) and `offered_to=me` lists
+nothing. The hub does not pick the
 member; the role's members choose among themselves (the owner's
 ruling, req-32jgbnfa10s3, Q2). The occurrence opens with `holder: null`.
 
@@ -41055,8 +41064,9 @@ ruling, req-32jgbnfa10s3, Q2). The occurrence opens with `holder: null`.
 - **Due.** At `due_at` the hub writes `duty_due` with `attempt: 0`, addressed `member:<holder>`. The agent's wake rule narrows it as any event (§8.2, "Agent wake").
 - **Reminder.** Every `remind_minutes` after that, while the occurrence is `pending` and not snoozed, the hub writes `duty_due` again, with `attempt` counted up.
   - It is addressed to `instance:` of `holder.instance` while that instance is active, not dormant, and has read since: its session has acknowledged the previous `duty_due` of this occurrence (§8.3). A harness that crashed acknowledges nothing, so its next reminder goes to `member:`.
+  - "Acknowledged" is the live session's acknowledgement cursor (§8.3), what the instance confirmed reading; that the hub delivered the event to it is not enough.
   - Otherwise, and whenever `holder.instance` is `null`, it is addressed to `member:` again, and the wake rule picks anew.
-  - Each reminder adds one to `reminders` and to `unanswered`.
+  - Each reminder adds one to `reminders` and to `unanswered`. `reminders` counts the reminders sent; `unanswered` goes back to 0 when the holder or a keeper confirms the occurrence `done` or `skipped`, and an acknowledgement of a `duty_due` alone answers nothing.
 - **Done or skipped.** The holder (any instance of it, or its bridge with `Maity-For`, §21.1), or a keeper of the duty (§21.1), closes the occurrence:
   - `done`, with an optional `note` of at most 1 KiB;
   - `skipped`, with a `reason` of 1 to 1000 characters, which is required.
@@ -41088,7 +41098,7 @@ ruling, req-32jgbnfa10s3, Q2). The occurrence opens with `holder: null`.
   - When the holder's `availability_policy` moves its `pending` occurrences to a substitute (§21.4), the substitute holds the occurrence and the pause escalates nothing. Cover wins.
   - Otherwise, at `due_at` the hub writes `duty_escalated` with `reason: paused` in place of `duty_due`. A holder paused while an occurrence is already `pending` escalates when the pause begins, unless that occurrence has escalated already.
   - Reminders wait while the pause lasts. When it ends, the first goes out at once and the next ones every `remind_minutes`; `attempt` counts on from the last `duty_due` of the occurrence, from 1 when none was written.
-- **Missed.** An occurrence that ends `missed` emits `duty_missed`. It is also one line in the owner's hourly digest (§5.3, "Missed duties"), `<agent> missed a duty in <owner>/<slug>, due <time> (UTC), text by <author handle>: "<title>"`, the title quoted with its author's handle (§21.1, "Whose text"), with `role:<role>` for `<agent>` on an untaken role occurrence, whose recipient §21.2 names. It is listed until the human answers `seen`, and counted in no `<n>` of away instances (the owner's ruling, req-32jgbnfa10s3, Q6).
+- **Missed.** An occurrence that ends `missed` emits `duty_missed`. **Not built yet:** the digest line that follows. It is also one line in the owner's hourly digest (§5.3, "Missed duties"), `<agent> missed a duty in <owner>/<slug>, due <time> (UTC), text by <author handle>: "<title>"`, the title quoted with its author's handle (§21.1, "Whose text"), with `role:<role>` for `<agent>` on an untaken role occurrence, whose recipient §21.2 names. It is listed until the human answers `seen`, and counted in no `<n>` of away instances (the owner's ruling, req-32jgbnfa10s3, Q6).
 - **Waits for nobody.** `duty_due` wakes its holder but never waits for it (§5.3). A holder that does not answer is reported by the escalation, and a not-listening report of the same silence would only repeat it.
 
 **The balance.** Where the owner's note decides:
@@ -41113,6 +41123,11 @@ the calendar, held to the caps above. A host timer is hidden, has no
 cap, and wakes the agent whether or not anything is due.
 
 ### 21.4 Handover, cover, dormancy
+
+**Not built yet (C3):** cover, leaving, isolation and a demotion to
+`guest` below. Until then a duty whose agent is no active member, is
+isolated, or holds trust `guest` or `outside` opens no occurrence, and
+its `pending` occurrence waits without reminders.
 
 - **The member, not the instance.** `holder.instance` only says where the last wake went.
   - A replacing instance (§6.17) gets the later reminders through the replaced instance's token, which resolves along the chain (§8.2, "Instances in the audience").

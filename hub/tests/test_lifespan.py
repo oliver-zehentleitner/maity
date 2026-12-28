@@ -37,6 +37,7 @@ from maity_hub import (
 )
 from maity_hub.auth import known_sources
 from maity_hub.config import Settings
+from maity_hub.duties import worker as duties
 from maity_hub.jourfixe import worker as jour_fixe
 from maity_hub.mail import outbox
 from maity_hub.notifications import mailer
@@ -58,6 +59,7 @@ STARTS = [
     "org_invitations",
     "handle_invitations",
     "jour_fixe",
+    "duties",
     "takeovers",
     "mail",
     "sweeper",
@@ -79,6 +81,7 @@ STOPS = [
     "sweeper",
     "mail",
     "takeovers",
+    "duties",
     "jour_fixe",
     "reports",
     "sources",
@@ -109,6 +112,7 @@ CLASSES: dict[str, type] = {
     "org_invitations": org_invitations.Worker,
     "handle_invitations": invitations.Worker,
     "jour_fixe": jour_fixe.Worker,
+    "duties": duties.Worker,
     "takeovers": takeovers.Worker,
     "mail": outbox.Worker,
     "sweeper": attachments.Worker,
