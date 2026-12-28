@@ -19,6 +19,7 @@ from sqlalchemy import Engine, String, insert, select, update
 from maity_hub import (
     account_deletion,
     clock,
+    events,
     registration_accounts,
     shared_counts,
     unconfirmed,
@@ -28,6 +29,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, password_limits, password_resets, passwords
 from maity_hub.db import metadata
+from maity_hub.errors import ApiError
 from maity_hub.ids import new_id
 from maity_hub.mail import address as addresses
 from maity_hub.routes import password_reset
@@ -473,9 +475,37 @@ def test_an_open_report_blocks_and_a_closed_one_keeps_a_tombstone(
     assert kept.account_id == ada.id
     assert stone.deleted_at is not None and stone.handle != "adalove"
     assert stone.display_name == "Deleted account"
-    assert traces(migrated, ada.id) <= KEPT | {"human", "abuse_report"}
+    assert traces(migrated, ada.id) <= KEPT | {"human", "account_lock", "abuse_report"}
     assert handle_free(migrated, "adalove")
     factory.human(migrated, "adalove")
+
+
+def test_a_tombstone_keeps_its_account_lock_and_later_locks_are_refused(
+    make_client: ClientFactory, migrated: Engine, github: GitHub, maintainer: str
+) -> None:
+    """The tombstone keeps the human's `account_lock` row (every human has one, `write_guard`): a
+    later guarded transaction of that human is refused as an ended session, and a later end of
+    the account finds it gone. Guard: the kept `account_lock` in `unconfirmed_purge.end` (without
+    it both meet `AccountLockMissing`)."""
+    ada = full(make_client, migrated, github)
+    report_id = report(migrated, ada.id, maintainer)
+    past_deadline(migrated, ada.id)
+    assert sweep(migrated) == {"blocked": 1}
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.abuse_report).where(t.abuse_report.c.id == report_id).values(status="resolved")
+        )
+    assert sweep(migrated) == {"tombstone": 1}
+    with migrated.begin() as conn:
+        kept = conn.execute(
+            select(t.account_lock).where(t.account_lock.c.human_id == ada.id)
+        ).first()
+    assert kept is not None
+    with pytest.raises(ApiError) as refused, migrated.begin() as conn:
+        write_guard.hold(conn, ada.id)
+    assert (refused.value.status, refused.value.code) == (401, "unauthenticated")
+    with events.transaction(migrated) as conn:
+        assert unconfirmed_purge.end(conn, SETTINGS, ada.id) == "gone"
 
 
 def test_a_moderation_hold_blocks_the_purge(
@@ -651,6 +681,16 @@ def test_its_own_deletion_takes_the_account_lock_exclusively_first(
     the exclusive one's statement comes first. Guard: `write_guard.own_lock_first` in
     `routes.me._delete_unconfirmed`."""
     ada = reauthenticated(make_client, migrated, github)
+    taken = lock_takes(monkeypatch)
+    answer = ada.post("/me/deletion", {"confirm": "adalove"})
+    assert (answer.status_code, answer.json()) == (200, {"deleted": True}), answer.text
+    assert_exclusive_first(taken, ada.id)
+
+
+def lock_takes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, str, bool]]:
+    """Every take of an `account_lock` row from now on, as (transaction, human, shared), each
+    recorded once its statement has run. SQLite drops the lock clause, so the guard is told that
+    `lock_row`'s read of `account_lock` locks, as it does on PostgreSQL and MariaDB."""
     # The transaction object itself, kept alive, so that no later one can reuse its id.
     taken: list[tuple[Any, str, bool]] = []
     real, really_locking = write_guard.lock_row, write_guard.locking
@@ -666,11 +706,15 @@ def test_its_own_deletion_takes_the_account_lock_exclusively_first(
 
     monkeypatch.setattr(write_guard, "lock_row", recorded)
     monkeypatch.setattr(write_guard, "locking", locking)
-    answer = ada.post("/me/deletion", {"confirm": "adalove"})
-    assert (answer.status_code, answer.json()) == (200, {"deleted": True}), answer.text
-    exclusive = [txn for txn, human_id, shared in taken if human_id == ada.id and not shared]
+    return taken
+
+
+def assert_exclusive_first(taken: list[tuple[Any, str, bool]], human_id: str) -> None:
+    """One transaction took the human's `account_lock` exclusively, and its first take of that
+    row was the exclusive one, with no shared take in it."""
+    exclusive = [txn for txn, whose, shared in taken if whose == human_id and not shared]
     assert exclusive and all(txn is exclusive[0] for txn in exclusive), taken
-    own = [shared for txn, human_id, shared in taken if txn is exclusive[0] and human_id == ada.id]
+    own = [shared for txn, whose, shared in taken if txn is exclusive[0] and whose == human_id]
     assert own[0] is False and True not in own, own
 
 
@@ -964,3 +1008,26 @@ def test_a_rejection_during_a_hold_is_refused(
         ).scalar()
     assert status == "pending"
     assert account(migrated, human_id) is not None
+
+
+def test_an_admin_s_rejection_of_its_own_account_takes_the_lock_exclusively_first(
+    make_client: ClientFactory,
+    migrated: Engine,
+    github: GitHub,
+    maintainer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The instance admin naming its own account answers as for any account that is not
+    pending, and the transaction's first take of its `account_lock` is the exclusive one, with
+    no shared take before it (`write_guard`'s one order). Guard: `write_guard.own_lock_first` in
+    `reject_registration` for the caller's own account."""
+    _, admin = pending_unconfirmed(make_client, migrated, github)
+    taken = lock_takes(monkeypatch)
+    answer = admin.post(f"/admin/registrations/{maintainer}/reject", {"reason": "not us"})
+    assert answer.status_code in (404, 409), answer.text
+    assert answer.json()["error"]["code"] in ("not_found", "invalid_transition")
+    assert_exclusive_first(taken, maintainer)
+    assert account(migrated, maintainer) is None  # nothing of an unconfirmed end
+    with migrated.begin() as conn:
+        me = conn.execute(select(t.human).where(t.human.c.id == maintainer)).one()
+    assert me.deleted_at is None
