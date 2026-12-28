@@ -38,15 +38,19 @@
   and **Rules for each role**, the switches for the built-in quality
   items.
 - docs: the hub's settings table and the architecture page say how far
-  sign-in with GitHub or GitLab goes: it is off by default, a linked
-  identity signs in, and signing up with a provider is built in the hub
-  for every registration mode, under `open` with an account that is
-  limited until its address is confirmed and deleted if it is not
-  confirmed by its deadline; linking a provider to an existing account,
-  listing the linked identities and unlinking one are built in the hub,
-  and the account's export lists the identities; the dashboard has no
-  page for the sign-up, for the confirmation or for linking yet, so
-  nobody can sign up with a provider or link one through the dashboard;
+  sign-in with GitHub or GitLab goes: it is off by default and the
+  dashboard has no switch for it; with a provider on, a linked identity
+  signs in, a new person signs up on the dashboard's page
+  `/register/provider`, under `allowlist` and `closed` through a
+  registration by mail, under `open` with an account that is limited
+  until its address is confirmed and deleted if it is not confirmed by
+  its deadline; the dashboard has no page for that confirmation yet;
+  linked identities are listed, linked and unlinked under the account's
+  Security, Sign-in, and the account's export lists them. The dashboard
+  guide describes **Linked accounts** there and no longer lists a greyed
+  menu entry, "Getting started" describes the sign-up from GitHub or
+  GitLab, and "Bring your project" no longer lists signing in with a
+  GitHub account as not there yet;
   the limits page has the rate and the life of a link to a provider,
   the life of a sign-up draft and the rate of its read,
   the times and counts of confirming such an account's address, the rate

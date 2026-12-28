@@ -27,6 +27,10 @@ You give an address and a password, and the hub mails you a link. The link's pag
 
 Mistyped the password when you asked, or the link has expired? The account does not exist yet, so there is no password to reset. The link's page offers **Register again** instead: it opens the sign-up form. After a wrong password your address is already filled in; from an expired or used link, which no longer says whose it was, enter your address again. Ask once more, and the link in the newest mail replaces the earlier one.
 
+Where the hub's operator has switched on signing in with GitHub or GitLab (it is off by default), the sign-in page also shows **Sign in with GitHub** or **Sign in with GitLab**. If no account here uses your GitHub or GitLab account yet, you come to the page **Create your account with GitHub** (or GitLab). It shows the address your provider reported, which you cannot change there, suggests a handle where your login fits the rule above, and asks for your display name, a password, typed twice, and, where the hub has terms, their box. **Create account** has the hub mail you a link: follow it and enter the password you just chose to finish your account. The page works once and for a short time ([Sign-up draft of a sign-in provider](limits.md#sign-up-draft-of-a-sign-in-provider)); after that it says so and leads back to the sign-in page. If your address already has an account, the page tells you to sign in as usual and link the provider under **Security**, **Sign-in** ([Security](humans.md#security)).
+
+On a hub where anyone may register, the account is made at once instead, and its address still has to be confirmed. The dashboard cannot do that yet, unless the hub mails you a code as a second step of the sign-up, which also confirms the address. An account whose address stays unconfirmed is deleted at [its deadline](limits.md#confirming-the-address-of-an-account-made-through-a-sign-in-provider) with everything it made. Until the dashboard has that page, create your account with your address and a password on such a hub, and link GitHub or GitLab afterwards.
+
 ## Create a project
 
 1. In the header's **+** menu, choose **Project**.

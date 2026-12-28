@@ -422,15 +422,29 @@ the same session (§2.1, §2.6):
   when mail is configured and the human has not switched it off.
 
 Sign-in with a github.com or gitlab.com account (§2.11) is off by
-default, and nobody can sign up with it or link it to an account
-through the dashboard yet. The hub signs in an identity that is linked
-to an account, and the login page offers a provider the operator
-switched on. An identity is linked by signing up with it, or by linking
-it to an existing account through the API (below). The hub's side of the
-sign-up is built for every registration mode:
+default. The operator switches a provider on in the hub's environment
+or through the API; the dashboard's instance administration has no
+switch for it ([`hub/README.md`](../hub/README.md), at
+`MAITY_SIGN_IN_GITHUB`). With a provider on, the login page offers it,
+and the hub signs in an identity that is linked to an account. An
+identity is linked by signing up with it, or by linking it to an
+existing account (below).
 
-- under `allowlist`, and under `closed` for an invited address, it ends
-  in a registration by mail that links the identity;
+Signing up needs complete mail. The return from the provider sends a
+new person to the dashboard's sign-up page, `/register/provider`. The
+page names the provider and the login, shows the address the provider
+reported, which cannot be changed there, and asks for a handle, a
+display name, a password and, where the hub has terms, their
+acceptance. The draft behind the page is used once and
+[lasts a short time](limits.md#sign-up-draft-of-a-sign-in-provider);
+after that the page leads back to the login page. A person whose
+address already has an account is told to sign in as usual and link
+the provider. What follows the form depends on the registration mode:
+
+- under `allowlist`, and under `closed` for an invited address, the hub
+  mails a registration link, and the account made from it has the
+  identity linked. The page says "Check your mail" for every address
+  alike;
 - under `open` the account is made at once and held to a short list of
   writes until its address is confirmed (§2.11.4). An account whose
   address is not confirmed by
@@ -439,19 +453,18 @@ sign-up is built for every registration mode:
   the mailed code of the sign-up's second step also confirms the
   address.
 
-The dashboard has no page for the sign-up. The return from the provider
-sends a new person to `/register/provider`, where the dashboard shows
-its ordinary registration page, which does not complete the sign-up;
-and it has no page for the confirmation link and shows nothing about an
-unconfirmed address.
+The dashboard cannot confirm such an address yet: it has no page for
+the link or the code of the confirmation mail and shows nothing about
+an unconfirmed address. Under `open`, an account made this way is
+therefore confirmed only where mail is the second factor, or through
+the API; otherwise it is deleted at its deadline.
 
-Linking a provider to an existing account, listing the linked
-identities and unlinking one are built in the hub (`docs/api.md`
-§2.11.5) and have no page in the dashboard either: **Linked accounts**
-in the account menu is greyed out, and nothing in the dashboard calls
-these routes. The hub's pages that tell a person to link a provider
-under their account's sign-in settings therefore lead to no control
-yet. Through the API:
+Linking a provider to an existing account, the list of the linked
+identities and unlinking one (`docs/api.md` §2.11.5) are on the
+account's **Security** page, under **Sign-in**, **Linked accounts**
+([the dashboard guide](humans.md#security)). The hub's pages that tell
+a person to link a provider call this place "Account → Sign-in". The
+hub holds a link and an unlinking to these rules:
 
 - starting a link needs a provider that is switched on, a session in
   good standing, the password given again shortly before (an account
@@ -464,7 +477,7 @@ yet. Through the API:
   identity that is linked to another account is refused, and so is a
   second identity of a provider the account has linked already. After a
   link the browser is sent to the account's **Security** page, which
-  does not show the identity;
+  lists the identity;
 - unlinking needs a session in good standing and step-up, removes only
   the link and ends no session. An account without a password cannot
   unlink its last identity;
