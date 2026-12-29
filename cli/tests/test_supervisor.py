@@ -1977,15 +1977,13 @@ def _waits_for_its_login(sup: Any) -> None:
     sup.update([placement(harness="codex")])
 
 
-def test_a_tool_waiting_for_its_login_is_reported_with_a_detail_the_hub_does_not_take_today(
+def test_a_tool_waiting_for_its_login_is_reported_as_harness_missing_with_login_needed(
     world: Any,
 ) -> None:
-    """tsk-2amevk951g7h, the behaviour as it is, not as it should be. The start gate hands the
-    probe's reason on as the report's detail, and for a tool that waits for its login that
-    reason is `login_needed`: a code of the capacity report (`harnesses[].reason`, §15.3), not
-    of §15.7's detail table, which names `binary_not_found` and `version_failed` only with
-    `harness_missing`. Nothing between the gate and the POST maps or drops it. The assertions on
-    `login_needed` and on the hub's rule are to flip with the fix."""
+    """The start gate hands the probe's reason on as the report's detail, and for a tool that
+    waits for its login that reason is `login_needed`: the code of the capacity report
+    (`harnesses[].reason`, §15.3) and a detail of `harness_missing` in §15.7's table. Nothing
+    between the gate and the POST maps or drops it, and the hub's rule takes the pair."""
     sup, _, reports, _, _ = world
     _waits_for_its_login(sup)
     assert sup._refusal(placement(harness="codex"), sup.targets["local"]) == (
@@ -1995,19 +1993,19 @@ def test_a_tool_waiting_for_its_login_is_reported_with_a_detail_the_hub_does_not
     assert states(reports) == [("failed", "harness_missing", "login_needed")]
     ok = _hub_detail_rule()
     if ok is not None:  # the hub's real closed list, where its package can be imported
-        assert ok("harness_missing", "binary_not_found")
-        assert not ok("harness_missing", "login_needed")  # the defect: the hub refuses the body
+        assert ok("harness_missing", "login_needed")
+        assert not ok("harness_refused", "login_needed")  # with `harness_missing` only
 
 
-def test_a_tool_waiting_for_its_login_ends_as_harness_missing_without_a_detail_today(
+def test_a_hub_from_before_login_needed_stores_the_report_without_the_detail(
     world: Any,
 ) -> None:
-    """tsk-2amevk951g7h, what follows the refusal today: the hub answers `invalid` for the
-    detail alone, and the runner sends the report once more with `detail: null` and the same
-    `seq` (`_send`, made for a hub older than a detail code). So the placement does not stall
-    and nothing is retried every tick, but each such start costs a refused call and a log
-    line, and the hub stores `failed` / `harness_missing` with no detail: the owner reads that
-    the harness is not installed, of a tool that is installed and waits for its login."""
+    """A hub from before `login_needed` was a detail of `harness_missing` answers `invalid`
+    for the detail alone, and the runner sends the report once more with `detail: null` and
+    the same `seq` (`_send`). So the placement does not stall and nothing is retried every
+    tick; each such start costs a refused call and a log line, and that hub stores `failed` /
+    `harness_missing` with no detail, which its owner reads as a harness that is not
+    installed. The hub here is a fake that refuses every detail, not the hub's rule."""
     sup, _, _, _, logs = world
     hub_ = Refusing()
     sup.client = hub_
@@ -4005,10 +4003,11 @@ def test_the_older_host_refusal_report_satisfies_the_hub_detail_contract(
 ) -> None:
     """The actual status body the supervisor POSTs for the too-old-host refusal must satisfy
     the hub's closed detail-code contract (docs/api.md §15.7). An out-of-contract detail would
-    make the hub answer `invalid`, and the runner would then re-send the rejected report every
-    tick (the refusal never recorded) -- so this guards that path, not a copied list. Where the
-    hub package is importable, the body's `detail` is run through the hub's REAL closed list;
-    where it is not, the body must carry the §15.7 code or no detail at all."""
+    make the hub answer `invalid`, and the runner would then send the report once more without
+    its detail (`_send`), so the hub would record the refusal with no detail -- so this guards
+    that path, not a copied list. Where the hub package is importable, the body's `detail` is
+    run through the hub's REAL closed list; where it is not, the body must carry the §15.7
+    code or no detail at all."""
     sup, _, reports, _, _ = world
     recorded(sup.cfg)
     sup.targets["local"].sandbox["codex"] = True
@@ -4026,6 +4025,60 @@ def test_the_older_host_refusal_report_satisfies_the_hub_detail_contract(
     if ok is not None:  # run the real body through the hub's real closed list
         assert ok(body["reason"], body["detail"])  # the hub takes the refusal with its detail
         assert not ok("harness_missing", body["detail"])  # and only with harness_refused
+
+
+# The details of `harness_missing` in docs/api.md §15.7, for where the hub's own list cannot
+# be imported (`_hub_detail_rule`): a copy, which the guard below holds the runner's code to.
+HARNESS_MISSING_DETAILS = {"binary_not_found", "version_failed", "login_needed"}
+
+
+def _probe_reasons() -> set[str]:
+    """Every reason the runner's code gives a `capabilities.Probe`, read from the source of the
+    whole `maity_runner` package: the third argument, or `reason=`, of each `Probe(...)` call.
+    `None` is an available harness. A reason that is no literal fails here, since this reader
+    could not tell its values; a reason set another way (`dataclasses.replace`) it does not
+    see."""
+    import ast
+
+    found: set[str] = set()
+    for path in sorted(Path(supervisor.__file__).parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if name != "Probe":
+                continue
+            given = [k.value for k in node.keywords if k.arg == "reason"]
+            reason = node.args[2] if len(node.args) > 2 else given[0] if given else None
+            where = f"{path.name}:{node.lineno}"
+            assert isinstance(reason, ast.Constant), f"{where}: a Probe without a literal reason"
+            if reason.value is not None:
+                assert isinstance(reason.value, str), where
+                found.add(reason.value)
+    return found
+
+
+def test_every_reason_the_start_gate_hands_on_is_a_detail_the_hub_takes(world: Any) -> None:
+    """The start gate reports a harness that is not available as `harness_missing` with the
+    probe's reason as the detail, whatever that reason is (`_refusal`). So every reason the
+    runner's code gives a probe has to be a detail the hub takes with `harness_missing`
+    (docs/api.md §15.7): one it does not know is refused and stored without it, as
+    `login_needed` was (tsk-2amevk951g7h). The reasons are read from the code, so a new one
+    fails here until the hub's list has it: against the hub's real list where its package can
+    be imported, against the copy above where it cannot."""
+    sup, _, _, _, _ = world
+    reasons = _probe_reasons()
+    assert reasons >= {"binary_not_found", "login_needed"}  # the reader reads the code
+    for reason in sorted(reasons):
+        sup.probes["codex"] = capabilities.Probe(None, None, reason)
+        gate = sup._refusal(placement(harness="codex"), sup.targets["local"])
+        assert gate == ("harness_missing", reason)
+    ok = _hub_detail_rule()
+    if ok is None:
+        assert reasons <= HARNESS_MISSING_DETAILS
+    else:
+        assert [r for r in sorted(reasons) if not ok("harness_missing", r)] == []
 
 
 def test_claude_code_is_not_told_what_codex_starts_without(world: Any) -> None:
