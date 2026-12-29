@@ -129,9 +129,11 @@ def _shape(body: Any) -> tuple[str, str, str, dict[str, Any]]:
         if field not in body:
             raise invalid({field: "missing"})
     agent, named = body["agent"], body["with"]
-    if not isinstance(agent, str) or not agent:
+    # No id holds a NUL or a lone surrogate, and no driver binds one as text: refused as any
+    # other value that is no id, before a query sees it.
+    if not paging.id_shaped(agent):
         raise invalid({"agent": "format"}, "agent is the id of a profile of yours")
-    if not isinstance(named, str) or NAME.match(named) is None:
+    if not isinstance(named, str) or NAME.fullmatch(named) is None:
         raise invalid({"with": "format"}, "with is <owner>/<agent-handle>")
     sent = {field: body[field] for field in SETS_A_MODE if field in body}
     if "incoming" in sent and (

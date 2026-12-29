@@ -4,6 +4,7 @@ an entry, an account's end, and every path on which an agent's last membership e
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -16,6 +17,7 @@ from maity_hub import tables as t
 from maity_hub.config import Settings
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import listening
 from tests.test_chat_access import allow, deny, profile
 from tests.test_chat_request import answer, requests, the_request
 
@@ -198,7 +200,9 @@ def test_an_opening_admits_the_openers_agent_and_asks_the_other_owner(
     # The other owner is asked, whether the agent firewall is switched on or off.
     assert chat_gate.ON is settings.agent_firewall
     request = the_request(migrated, ben.id)
-    assert request.proposal == {"kind": "chat_access", "side": anna.id, "held": []}
+    # Filed with the switch off it says so: it is about the agent chats alone (`OFF`).
+    filed = {} if settings.agent_firewall else {"off": "filed"}
+    assert request.proposal == {"kind": "chat_access", "side": anna.id, "held": [], **filed}
     assert view["id"] in request.summary and requests(migrated, anna.id) == []
     theirs_view = shown(ben, view["id"])
     assert theirs_view["access"] == "observer"
@@ -277,7 +281,7 @@ def test_a_team_pair_opens_direct_and_a_foreign_pair_never_does(
     assert refused["details"]["fields"] == {"incoming": "needs_decision_model"}
     screened = error(opening(anna, mine, theirs, incoming="screened"), 400)
     assert screened["details"]["fields"] == {"incoming": "needs_decision_model"}
-    assert items(anna) == [i for i in items(anna) if i["id"] == team["id"]]
+    assert [i["id"] for i in items(anna)] == [team["id"]]  # neither refusal opened a chat
     timed = opened(anna, mine, theirs, incoming="manual", duration="day")
     assert timed["participants"][0]["incoming"] == "manual"
     entries = anna.get("/me/chat-access").json()["allow"]
@@ -293,14 +297,86 @@ def test_the_shape_of_the_body(anna: flow.Human, mine: Bot, theirs: Bot, migrate
         return found
 
     good = {"agent": mine.id, "with": theirs.name}
-    for name in ("ben", "ben/", "/x", "Ben/x", "ben/x/y", "@ben/x", 7, None):
+    for name in ("ben", "ben/", "/x", "Ben/x", "ben/x/y", "@ben/x", "ben/x\n", 7, None):
         assert refused({**good, "with": name}) == {"with": "format"}
+    for agent in ("", 7, None, [mine.id], "agt-" + "x" * 60):  # no id, or longer than one
+        assert refused({**good, "agent": agent}) == {"agent": "format"}
     assert refused({"agent": mine.id}) == {"with": "missing"}
     assert refused({"with": theirs.name}) == {"agent": "missing"}
     assert refused({**good, "incoming": "open"}) == {"incoming": "format"}
     assert refused({**good, "duration": "month"}) == {"duration": "format"}
     assert refused({**good, "chat_mode": "direct"}) == {"chat_mode": "extra_forbidden"}
     assert count(migrated, t.agent_chat) == 0 and count(migrated, t.chat_access) == 0
+
+
+def bound(engine: Engine, call: Any) -> tuple[Any, list[Any]]:
+    """What `call` answers, and every value its statements bind."""
+    values: list[Any] = []
+
+    def heard(_conn: Any, _cursor: Any, _statement: str, parameters: Any, *_: Any) -> None:
+        rows = parameters if isinstance(parameters, list) else [parameters]
+        for row in rows:
+            values.extend(row.values() if isinstance(row, dict) else row or ())
+
+    with listening(engine, heard):
+        answer = call()
+    return answer, values
+
+
+# A NUL and a lone surrogate, as a JSON body carries them. No database stores either as text
+# (PostgreSQL refuses a NUL, no driver encodes a lone surrogate), so a value with one must be
+# refused before a statement binds it; SQLite alone would take the NUL and find nothing.
+UNBINDABLE = {"nul": "\\u0000", "lone-surrogate": "\\ud800"}
+
+
+@pytest.mark.parametrize("bad", UNBINDABLE.values(), ids=list(UNBINDABLE))
+@pytest.mark.parametrize("field", ["agent", "with", "incoming", "duration", "a key"])
+def test_a_text_no_database_takes_is_refused_in_each_field_of_the_body(
+    anna: flow.Human, mine: Bot, theirs: Bot, migrated: Engine, field: str, bad: str
+) -> None:
+    body = {"agent": mine.id, "with": theirs.name, "incoming": "manual", "duration": "day"}
+    if field == "a key":
+        text = json.dumps({**body, "more?": 1}).replace("?", bad)
+    else:
+        text = json.dumps({**body, field: body[field] + "?"}).replace("?", bad)
+    assert bad in text
+    refused, values = bound(migrated, lambda: anna.raw("POST", "/me/agent-chats", text.encode()))
+    fields = error(refused, 400)["details"]["fields"]
+    if field == "a key":
+        assert list(fields.values()) == ["extra_forbidden"]
+    else:
+        assert fields == {field: "format"}
+    decoded = json.loads(f'"{bad}"')
+    assert not [v for v in values if isinstance(v, str) and decoded in v]
+    assert count(migrated, t.agent_chat) == 0 and count(migrated, t.chat_access) == 0
+
+
+def test_a_chat_id_with_a_nul_names_no_chat_and_reaches_no_statement(
+    anna: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
+) -> None:
+    """`%00` in the path is a NUL in the id. It is answered as any id that names no chat, by
+    each route that takes one and for each kind of caller, and no statement binds it."""
+    view = opened(anna, mine, theirs)
+    path = f"/me/agent-chats/{view['id']}%00"
+    calls = [
+        lambda: anna.get(path),
+        lambda: mine.get(path),
+        lambda: anna.delete(path),
+    ]
+    for call in calls:
+        answer, values = bound(migrated, call)
+        assert error(answer, 404)["code"] == "not_found"
+        assert not [v for v in values if isinstance(v, str) and "\x00" in v]
+    assert stored(migrated, view["id"]).is_open is True
+
+
+def test_a_body_nested_too_deep_for_the_parser_is_invalid(
+    anna: flow.Human, migrated: Engine
+) -> None:
+    deep = b"[" * 20_000 + b"]" * 20_000  # under the body's 64 KiB, far over the parser's depth
+    refused = anna.raw("POST", "/me/agent-chats", deep)
+    assert error(refused, 400)["details"]["fields"] == {"body": "json_invalid"}
+    assert count(migrated, t.agent_chat) == 0
 
 
 def test_the_callers_own_side_is_checked_before_the_other_agent_is_looked_up(

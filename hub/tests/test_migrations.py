@@ -4232,7 +4232,12 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
     project_id = factory.project(engine, "p", owner_id=a)
     one = factory.agent(engine, project_id, a, with_session=False).agent_id
     two = factory.agent(engine, project_id, b, with_session=False).agent_id
+    # A third profile, for a row that must not meet the open chat of the pair above: each
+    # refused row below breaks the one rule it is named for and no other, since a database
+    # that finds two broken rules names whichever it checks first.
+    spare = factory.agent(engine, project_id, b, with_session=False).agent_id
     low, high = sorted([one, two])
+    other_pair = dict(zip(("low_agent_id", "high_agent_id"), sorted([one, spare]), strict=True))
     before_columns = [c for c in t.agent_profile.c if c.name != "agent_chat_outgoing"]
     with engine.connect() as conn:
         kept = conn.execute(select(*before_columns).order_by(t.agent_profile.c.id)).all()
@@ -4285,9 +4290,12 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
         )
         refused(
             "ck_agent_chat_is_open_true_or_null",
-            insert(t.agent_chat).values(chat("ach-false", is_open=False, closed_at=now)),
+            insert(t.agent_chat).values(chat("ach-false", is_open=False)),
         )
-        for values in (chat("ach-both", closed_at=now), chat("ach-timeless", is_open=None)):
+        for values in (
+            chat("ach-both", closed_at=now, **other_pair),
+            chat("ach-timeless", is_open=None),
+        ):
             refused("ck_agent_chat_open_or_closed", insert(t.agent_chat).values(values))
         with engine.begin() as conn:
             for agent_id, owner, slot in ((one, a, 0), (two, b, 1)):
@@ -4322,7 +4330,10 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
             .values(slot=2),
         )
         shapes = {
-            "ck_agent_chat_message_state": message("amsg-x", "sent", 9),
+            # A state that is none of the six fits no branch of the seq's rule either, with a
+            # seq or without, so this row breaks two rules whatever it holds, and the engines
+            # differ in which they name (PostgreSQL the seq's): either name is the refusal.
+            "ck_agent_chat_message_(state|seq_shape)": message("amsg-x", "sent", 9),
             "ck_agent_chat_message_two_agents": {
                 **message("amsg-x", "delivered", 9),
                 "recipient_id": one,
@@ -4339,5 +4350,5 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
         assert there() == set() and "agent_chat_outgoing" not in columns()
         with engine.connect() as conn:  # the profiles outlive the column
             ids = conn.exec_driver_sql("SELECT id FROM agent_profile ORDER BY id").scalars().all()
-        assert ids == sorted([one, two])
+        assert ids == sorted([one, two, spare])
     migrate(engine)

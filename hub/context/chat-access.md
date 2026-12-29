@@ -232,8 +232,8 @@ missing adds a revision and says so.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.6 "The switch" and "The request" and §9.8 "Opening"; written while building the slice, 2026-12-29
-**Revisit when:** the switch is removed, or a request comes to say which of its subjects is an agent chat
+**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.6 "The switch" and "The request" and §9.8 "Opening"; written while building the slice, 2026-12-29; two reviews of the slice's pull request, 2026-12-29
+**Revisit when:** the switch is removed, or a request comes to list its subjects itself instead of reading who waits
 
 §9.6 says an agent chat does not depend on `MAITY_AGENT_FIREWALL`: its
 request is filed and answered with the switch on or off. The same
@@ -241,18 +241,54 @@ section says that with the switch off no request of a project's group
 chats is filed, updated or withdrawn. Both go through one request per
 owner and side. `chat_request.sync` therefore runs with the switch off
 too, but only for a side an agent waits for in an agent chat: it files
-or refreshes that request, and withdraws a request only when no agent
-chat, no stored waiting mark of a project chat and no held message
+or refreshes that request, and withdraws a request only when nothing
 supports it. `chat_gate.recheck` judges the owner's agent chats before
 its own return for the switch.
+
+With the switch off the request's proposal carries `off`, which says
+how the request and the agent chats met:
+
+- `filed`: the request was filed while the switch was off, so for an
+  agent chat. The stored waiting marks of project chats are no subjects
+  of it: not in its summary, not among the agents the inbox ticks, not
+  in what its answer writes. When its agent chats are gone it is
+  withdrawn, whatever marks are stored.
+- `joined`: the request was open from a time the switch was on, and an
+  agent chat came to wait for the same side. Its summary names the chat
+  beside what it named before. When that chat is gone the summary is
+  written once more without it, the key is taken out, and the request
+  is frozen again while a mark or a held message supports it.
+
+The first write with the switch on takes the key out: there every
+request is about all that waits.
 
 **Reason:** the request of a pair is one row, by the contract, so an
 agent chat's waiting cannot have a request of its own beside the one a
 project chat filed while the switch was on. The stored marks are what
 that older request was filed from; leaving a request alone while they
 support it keeps "stays as it is until it is switched on again" true.
+A mark stored without a request (left by 0.1.0a6, or after a no given
+while off) is read as no one waiting everywhere else, so a request
+filed beside it must not ask the owner about it either. Whether a mark
+belongs to a request cannot be read from the marks, which are the same
+rows in both cases; it has to be kept on the request.
+
+**What is confirmed and what is inferred:** that both cases must be
+told apart is a finding of two reviews of the slice, 2026-12-29, and
+the order to fix it came with them. The key and its two values are this
+slice's choice of how, made while fixing it.
 
 **Rejected alternatives:**
+- Reading the stored marks for every request while the switch is off,
+  as the slice first did: a request filed for an agent chat then listed
+  a group chat's agent, ticked by default, and stayed open after the
+  agent chat closed because the mark still supported it.
+- Leaving the marks out only when the request is filed: the next sync
+  found the request open and wrote them back in.
+- Writing a from-before request again on every sync with the switch
+  off, so that a closed agent chat drops out of its text: it would also
+  rewrite what the text says of the project chats, which the switch is
+  meant to freeze.
 - A second request kind for agent chats: two requests to one owner
   about one side, and the answer's entries would have to be merged.
 - Letting `sync` act fully with the switch off: it would withdraw or

@@ -20,7 +20,9 @@
   answered with that chat.
 - hub: the request to an owner for a waiting agent is filed, answered and
   withdrawn for an agent chat whether `MAITY_AGENT_FIREWALL` is on or off. For
-  a project's group chats the switch acts as before.
+  a project's group chats the switch acts as before: a request filed while it
+  is off names the agent chats alone, and one still open from a time it was
+  on names an agent chat only while that chat is open.
 - hub: a migration adds the tables of the agent chats and the column
   `agent_profile.agent_chat_outgoing`, default `direct`; run
   `maity-hub migrate` as after every upgrade. Nothing is filled.

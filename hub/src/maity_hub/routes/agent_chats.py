@@ -38,7 +38,9 @@ def _reader(caller: Caller) -> tuple[str, bool]:
 
 
 def _shown(conn: Connection, chat_id: str, reader_id: str, *, human: bool) -> dict[str, Any]:
-    chat = agent_chats.find(conn, chat_id)
+    # An id no driver binds as text (a NUL from `%00`) names no chat: answered here, not by
+    # the database's refusal of the query.
+    chat = agent_chats.find(conn, chat_id) if paging.id_shaped(chat_id) else None
     shown = None if chat is None else agent_chats.view(conn, chat, reader_id, human=human)
     if shown is None:
         raise not_found()  # no such chat, or not this reader's: the same answer
@@ -51,7 +53,7 @@ def _body(request: Request) -> Any:
     raw: bytes = request.scope["state"].get("body", b"")
     try:
         return json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # no JSON, or nested too deep for the parser
         raise invalid({"body": "json_invalid"}, "the body is JSON") from None
 
 
@@ -104,7 +106,10 @@ def close_chat(chat_id: str, request: Request, caller: AnyCaller) -> JSONRespons
 
     def work() -> dict[str, Any]:  # run again after a transient deadlock: closing twice is once
         with events.transaction(engine_of(request)) as conn:
-            if agent_chats.close_by_owner(conn, me, chat_id) is None:
+            if (
+                not paging.id_shaped(chat_id)
+                or agent_chats.close_by_owner(conn, me, chat_id) is None
+            ):
                 raise not_found()
             return _shown(conn, chat_id, me, human=True)
 
