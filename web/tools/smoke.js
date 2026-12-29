@@ -34872,9 +34872,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     };
     const imModel = await imSaid({ incoming: "needs_decision_model" });
     const imForProject = await imSaid({ incoming: "not_for_project" });
+    const imFormat = await imSaid({ incoming: "format" });
     expect(imModel === "Not saved: Screened needs a decision model of yours, which cannot be set up yet: choose Direct or Manual."
-      && imForProject === "Not saved: A project entry covers no agent chat: it has no mode to choose.",
-      "chat access mode: a refused mode is said in words, each refusal its own " + JSON.stringify([imModel, imForProject]));
+      && imForProject === "Not saved: A project entry covers no agent chat: it has no mode to choose."
+      && imFormat === "Not saved: Choose Direct, Manual or Screened.",
+      "chat access mode: a refused mode is said in words, each refusal its own " + JSON.stringify([imModel, imForProject, imFormat]));
     win.Maity.api.post = imPost; win.Maity.api.patch = imPatch;
     for (const e of imMade.concat([imDirect])) await imDel("/me/chat-access/allow/" + e.id);
     imMembers.splice(imMembers.findIndex((x) => x.id === "hum-anna"), 1);
