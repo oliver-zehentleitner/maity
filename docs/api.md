@@ -31438,7 +31438,7 @@ placement as `reported`; the history is the `placement_reported` events.
 | `harness_refused` | `failed` | harness, mode or model not allowed by the runner's configuration |
 | `repository_refused` | `failed` | the project's repository is not in the runner's allowlist |
 | `project_refused` | `failed` | the project is not in the runner's allowlist |
-| `harness_missing` | `failed` | the binary or image is not there or does not run |
+| `harness_missing` | `failed` | the binary or image is not there or does not run, or the tool is there and waits for its owner's login (`detail: login_needed`) |
 | `clone_failed` | `failed` | `git clone` failed; `exit_code` from git |
 | `workspace_in_use` | `failed` | the clone path exists and cannot be this agent's: not recorded for it, another origin, held by another process, or not a plain clone; this agent's clone of the other layout is set aside instead (§15.5; not built yet, tsk-9f69y1hr1m6z: today it is `workspace_in_use` too) |
 | `join_failed` | `failed` | the pickup or the agent-side join failed; `detail` holds the hub's error code, for a `403 forbidden` its `details.reason` when that has the code form, otherwise `forbidden` (below) |
@@ -31459,6 +31459,7 @@ placement as `reported`; the history is the `placement_reported` events.
 | `detail` | With |
 |---|---|
 | `binary_not_found`, `version_failed` | `harness_missing` |
+| `login_needed` | `harness_missing`: the runner installed the tool, and it waits for its owner's login on the machine (§15.16); the code of `harnesses[].reason` in the capacity report (§15.3), for a start that came while the tool is not offered |
 | `credential_missing` | `join_failed`: a credential was expected (`credential_id` set) and the file is not there |
 | `network`, or the hub's error code: `code_invalid`, `expired`, `not_found`, `rate_limited`, `insecure_transport`, `instance_quota`, `pickup_not_allowed`, `pickup_used`, a `forbidden`'s reason such as `member_join_limit`, `member_agents_max` or `project_not_allowed` (§3.1, §6.3), and any other | `join_failed` |
 | `origin_mismatch`, `other_agent`, `workspace_unrecorded`, `locked_by_process` | `workspace_in_use` |
@@ -34557,8 +34558,11 @@ update = "daily"    # maity itself; default "never"
   tool. A tool that needs a login after its install reports
   `login_needed` and is not offered to placements (`available: false`,
   `reason: login_needed`, §15.3) until its owner has logged in on the
-  machine. The runner asks the tool once a minute whether it is logged
-  in, and offers it again as soon as it is.
+  machine. A placement that is already there and is started again
+  meanwhile (a restart, `desired: running`, the runner's own restart)
+  ends as `failed` with `reason: harness_missing` and
+  `detail: login_needed` (§15.7). The runner asks the tool once a minute
+  whether it is logged in, and offers it again as soon as it is.
 - **Where.** On the runner's local target. On an `ssh` target the
   runner only reports what it finds there, and manages nothing (the
   owner's answer to req-vpcfh15h247c, event 119538). Not yet in the

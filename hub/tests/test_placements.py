@@ -257,16 +257,14 @@ def test_what_the_runner_does_not_offer_is_refused(
         assert response.json()["error"]["details"]["offered"][0]["id"] == "claude-code"
 
 
-def test_a_restart_on_a_tool_waiting_for_its_login_ends_as_harness_missing_today(
+def test_a_restart_on_a_tool_waiting_for_its_login_is_reported_with_login_needed(
     setup: Setup,
 ) -> None:
-    """tsk-2amevk951g7h, the behaviour as it is. A harness advertised as `available: false`
-    with `reason: login_needed` (§15.3) is not offered to a new spec, but a restart of a
-    placement that is already there checks no offer, so its new generation reaches the
-    runner's start gate. The report that gate sends, `harness_missing` with the detail
-    `login_needed`, is refused for its detail and stores nothing; the runner's second report,
-    the same `seq` with `detail: null`, is taken. The owner then reads `harness_missing` and
-    nothing of a login. The refusal is to flip with the fix."""
+    """A harness advertised as `available: false` with `reason: login_needed` (§15.3) is not
+    offered to a new spec, but a restart of a placement that is already there checks no offer,
+    so its new generation reaches the runner's start gate. The report that gate sends,
+    `harness_missing` with the detail `login_needed` (§15.7, §15.16), is taken and stored, and
+    the owner's notice names the login."""
     body = placed(setup)
     report(setup, body, 1)
     waiting = {**CAPABILITIES["harnesses"][0], "available": False, "reason": "login_needed"}
@@ -278,23 +276,19 @@ def test_a_restart_on_a_tool_waiting_for_its_login_ends_as_harness_missing_today
     restarted = setup.owner.post(f"{one}/restart", {})
     assert restarted.status_code == 200, restarted.text
     assert restarted.json()["generation"] == body["generation"] + 1
-    failed = {"state": "failed", "reason": "harness_missing"}
-    refused = report(setup, restarted.json(), 2, **failed, detail="login_needed")
-    assert (refused.status_code, error(refused)) == (400, "invalid")
-    assert refused.json()["error"]["details"] == {"fields": {"detail": "unknown"}}
-    assert get(setup, body["id"])["reported"]["state"] == "running"  # nothing stored
-    taken = report(setup, restarted.json(), 2, **failed, detail=None)
+    failed = {"state": "failed", "reason": "harness_missing", "detail": "login_needed"}
+    taken = report(setup, restarted.json(), 2, **failed)
     assert taken.status_code == 200, taken.text
     reported = get(setup, body["id"])["reported"]
     assert (reported["state"], reported["reason"], reported["detail"]) == (
         "failed",
         "harness_missing",
-        None,
+        "login_needed",
     )
     items = setup.owner.get("/requests", params={"status": "all"}).json()["items"]
     [notice] = [r for r in items if r["filed_by"] == "hub"]
     assert notice["title"].endswith(" stopped: harness_missing")
-    assert " reported failed (harness_missing) at " in notice["summary"]
+    assert " reported failed (harness_missing, login_needed) at " in notice["summary"]
 
 
 def advertise_efforts(s: Setup, efforts: list[str]) -> None:

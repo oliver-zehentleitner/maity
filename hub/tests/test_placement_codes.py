@@ -164,17 +164,16 @@ def test_a_harness_refused_detail_goes_with_harness_refused_only(detail: str) ->
     assert refused.value.details == {"fields": {"detail": "not_with_reason"}}
 
 
-def test_login_needed_is_no_detail_of_harness_missing_today() -> None:
-    """tsk-2amevk951g7h, the behaviour as it is: `login_needed` is a reason of the capacity
-    report (`harnesses[].reason`, §15.3) and no code of §15.7's detail table, so a placement
-    report carrying it is refused for its detail. The runner's start gate sends exactly that
-    for a tool that waits for its login (cli/tests/test_supervisor.py, same card). To flip,
-    or to go, with the fix."""
-    assert "login_needed" not in pl.DETAILS and "login_needed" not in DETAILS
+def test_login_needed_is_a_detail_of_harness_missing() -> None:
+    """`login_needed`, the capacity report's reason for a tool that waits for its owner's login
+    (`harnesses[].reason`, §15.3), is also a detail of `harness_missing` (§15.7): the runner's
+    start gate hands the reason on for a placement started meanwhile (§15.16;
+    cli/tests/test_supervisor.py). With `harness_missing` only."""
+    assert pl.DETAILS["login_needed"] == DETAILS["login_needed"] == ("reason", "harness_missing")
+    _check_codes(_report("failed", "harness_missing", "login_needed"))
     with pytest.raises(ApiError) as refused:
-        _check_codes(_report("failed", "harness_missing", "login_needed"))
-    assert refused.value.details == {"fields": {"detail": "unknown"}}
-    _check_codes(_report("failed", "harness_missing", None))  # what the runner then sends
+        _check_codes(_report("failed", "harness_refused", "login_needed"))
+    assert refused.value.details == {"fields": {"detail": "not_with_reason"}}
 
 
 def test_harness_refused_without_a_detail_is_taken() -> None:
