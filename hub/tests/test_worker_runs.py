@@ -196,7 +196,7 @@ SWEEPS = {
         5,
     ),
     "commitment": ("commitment", "maity-commitment", "the commitment sweep failed", True, False, 5),
-    "duties.worker": ("duties", "maity-duties", "the duty sweep failed", True, False, 5),
+    "duties.worker": ("duties", "maity-duties", "the duty sweep failed", True, True, 5),
     "idempotency": (
         "idempotency",
         "maity-idempotency",

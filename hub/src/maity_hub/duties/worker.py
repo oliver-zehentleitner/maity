@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import Connection, Engine, and_, insert, not_, or_, select, update
 
 from maity_hub import clock, events, worker_runs
 from maity_hub import tables as t
@@ -26,14 +26,59 @@ from maity_hub.scopes import OUTSIDE
 log = logging.getLogger(__name__)
 INTERVAL = 30.0  # seconds; tests set it out of reach and call `sweep` themselves
 GATE = timedelta(minutes=15)  # between two wakes of an agent's own duties (§21.1)
+PROJECTS_MAX = 200  # projects one pass handles; the rest are due again on the next
 
 
-def sweep(engine: Engine) -> None:
-    with events.transaction(engine) as conn:
-        d, o = t.duty.c, t.duty_occurrence.c
-        ids = set(conn.execute(select(d.project_id).where(d.enabled.is_(True))).scalars())
-        ids |= set(conn.execute(select(o.project_id).where(o.state == "pending")).scalars())
-    for project_id in sorted(ids):
+def due_projects(conn: Connection, now: datetime) -> list[str]:
+    """The projects with work due now, as the takeover sweep reads its own (`takeovers.
+    due_projects`): a duty whose next due time came, and a pending occurrence whose due wake,
+    reminder or expiry came, that a closed project ends, or whose holder a human paused and
+    the pause has not been acted on yet. A project with nothing due is not locked."""
+    d, o, m, p = t.duty.c, t.duty_occurrence.c, t.membership.c, t.project.c
+    pending = o.state == "pending"
+    human_paused = and_(
+        m.paused_since.is_not(None), or_(m.paused_by.is_(None), m.paused_by != m.agent_id)
+    )
+    held = t.duty_occurrence.join(t.membership, m.id == o.holder_member_id)
+    found: set[str] = set()
+    for query in (
+        select(d.project_id).where(
+            d.enabled.is_(True), d.next_due_at.is_not(None), d.next_due_at <= now
+        ),
+        select(o.project_id).where(pending, o.due_at <= now - occurrences.EXPIRY),
+        # A wake or reminder due; a snoozed one waits (`next_remind_at` ahead), and so does a
+        # paused holder's after the pause was acted on, until the pause ends.
+        select(o.project_id)
+        .select_from(held)
+        .where(
+            pending,
+            or_(o.next_remind_at.is_(None), o.next_remind_at <= now),
+            not_(human_paused),
+        ),
+        select(o.project_id)
+        .select_from(held)
+        .where(
+            pending,
+            human_paused,
+            or_(o.escalated_at.is_(None), o.next_remind_at.is_(None), o.next_remind_at > now),
+        ),
+        select(o.project_id)
+        .join(t.project, p.id == o.project_id)
+        .where(pending, p.state.in_(CLOSED_STATES)),
+    ):
+        found |= set(conn.execute(query.distinct()).scalars())
+    return sorted(found)
+
+
+def sweep(engine: Engine, stop: worker_runs.Stopping | None = None) -> None:
+    """One pass over the projects with work due, at most `PROJECTS_MAX`, one transaction each;
+    `stop` (the claim) is asked between two, so a stopping worker or one whose pass another
+    pod took ends there, and the projects left wait for the next pass."""
+    with engine.connect() as conn:
+        ids = due_projects(conn, clock.now())
+    for project_id in ids[:PROJECTS_MAX]:
+        if stop is not None and stop.is_set():
+            break
         try:
             with events.transaction(engine) as conn:
                 handle(conn, project_id)
@@ -132,9 +177,10 @@ def _open(conn: Connection, duty: Any, now: datetime) -> None:
         o = t.duty_occurrence.c
         exists = conn.execute(select(o.id).where(o.duty_id == duty.id, o.due_at == due_at)).first()
         if exists is None:
+            occurrence_id = new_id("duty_occurrence")
             conn.execute(
                 insert(t.duty_occurrence).values(
-                    id=new_id("duty_occurrence"),
+                    id=occurrence_id,
                     project_id=duty.project_id,
                     duty_id=duty.id,
                     due_at=due_at,
@@ -143,6 +189,11 @@ def _open(conn: Connection, duty: Any, now: datetime) -> None:
                     **occurrences.first_due_values(now),
                 )
             )
+            if due_at + occurrences.EXPIRY <= now:
+                # Even the latest due time is past its 24 hours: the catch-up is recorded as
+                # `missed` (`expired`) at once, and wakes and escalates nobody (§21.2).
+                row = conn.execute(select(t.duty_occurrence).where(o.id == occurrence_id)).one()
+                occurrences.end_by_hub(conn, row, duty, "missed", "expired")
     _advance(conn, duty, now)
     if sched.is_one_off(duty.schedule):
         duties.disable_by_hub(conn, duty)
@@ -201,16 +252,22 @@ def _remind(conn: Connection, project_id: str, now: datetime) -> None:
             continue
         if occurrences.paused(holder):
             # In place of `duty_due`, or when the pause began while pending: once (§21.3).
+            # Reminders wait while the pause lasts, and the first goes out at once when it
+            # ends: a reminder still ahead, or a snooze, is brought to now.
             if not row.due_done:
-                conn.execute(
-                    update(t.duty_occurrence)
-                    .where(o.id == row.id)
-                    .values(due_done=True, next_remind_at=row.due_at)
-                )
+                values: dict[str, Any] = {"due_done": True, "next_remind_at": row.due_at}
+            elif row.next_remind_at is None or row.next_remind_at > now:
+                values = {"next_remind_at": now}
+            else:
+                values = {}
+            if values:
+                conn.execute(update(t.duty_occurrence).where(o.id == row.id).values(**values))
             if row.escalated_at is None:
                 occurrences.escalate(conn, row, duty, "paused")
-            continue  # reminders wait while the pause lasts
-        if row.due_done and (row.next_remind_at is None or row.next_remind_at > now):
+            continue
+        if row.next_remind_at is not None and row.next_remind_at > now:
+            continue  # the next reminder, or a snooze of a wake the gate still holds
+        if row.due_done and row.next_remind_at is None:
             continue
         if not gate.allows(duty, holder):
             continue
@@ -227,10 +284,11 @@ class Worker(worker_runs.SweepWorker):
     claim_name, thread_name, logger = "duties", "maity-duties", log
     failed = "the duty sweep failed"
     skip_in_window = True
+    pass_stop = True
 
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
         super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval  # read now: tests set it
 
     def step(self, held: worker_runs.Claim) -> None:
-        sweep(self.engine)
+        sweep(self.engine, held)

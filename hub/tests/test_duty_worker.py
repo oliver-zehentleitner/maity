@@ -294,6 +294,115 @@ def test_a_paused_holder_escalates_in_place_of_the_due_wake(
     assert first.payload["attempt"] == 1
 
 
+def test_the_first_reminder_after_a_pause_goes_out_at_once(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    # Its `duty_due` came before the pause: the reminder then due waits for no old time.
+    create(owner, body(agent.id, now, remind_minutes=120))
+    at(now, DUE, migrated)
+    assert len(kinds(migrated, "duty_due")) == 1
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == agent.id)
+            .values(paused_since=now[0], paused_by=owner.id)
+        )
+    at(now, timedelta(minutes=10), migrated)
+    [escalated] = kinds(migrated, "duty_escalated")
+    assert escalated.payload["reason"] == "paused"
+    at(now, timedelta(minutes=10), migrated)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == agent.id)
+            .values(paused_since=None, paused_by=None)
+        )
+    at(now, timedelta(minutes=1), migrated)  # long before the old reminder, 120 minutes on
+    reminder = kinds(migrated, "duty_due")[-1]
+    assert reminder.payload["attempt"] == 1
+
+
+def test_an_expired_catch_up_is_missed_at_once_and_wakes_nobody(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    due = now[0] + timedelta(hours=2)
+    create(owner, body(agent.id, now, schedule={"at": clock.rfc3339(due)}))
+    at(now, timedelta(hours=2 + 25), migrated)  # the hub was down past the expiry
+    [row] = occurrences(migrated)
+    assert (row.state, row.closed["reason"]) == ("missed", "expired")
+    assert kinds(migrated, "duty_due") == []
+    assert kinds(migrated, "duty_escalated") == []
+    [missed] = kinds(migrated, "duty_missed")
+    assert missed.payload["reason"] == "expired"
+
+
+def test_a_snooze_of_a_gated_wake_holds(
+    agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    create(agent, body(agent.id, now))
+    row = member_row(migrated, agent.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            t.duty_wake.insert().values(
+                project_id=row.project_id,
+                membership_id=row.id,
+                last_at=now[0] + DUE - timedelta(minutes=5),
+            )
+        )
+    at(now, DUE, migrated)
+    [held] = occurrences(migrated)
+    assert held.due_done is False
+    snoozed = agent.post(f"{BASE}/duty-occurrences/{held.id}/snooze", {"minutes": 60})
+    assert snoozed.status_code == 200, snoozed.text
+    at(now, timedelta(minutes=15), migrated)  # the gate is open, the snooze is not over
+    assert kinds(migrated, "duty_due") == []
+    at(now, timedelta(minutes=45), migrated)
+    [due] = kinds(migrated, "duty_due")
+    assert due.payload["attempt"] == 0
+
+
+def test_a_window_never_moves_a_pending_due_time_onto_the_next(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    start = now[0]
+    times = [(start + DUE).strftime("%H:%M"), (start + 2 * DUE).strftime("%H:%M")]
+    schedule = {"recurrence": {"freq": "daily"}, "times": times, "timezone": "UTC"}
+    create(owner, body(agent.id, now, schedule=schedule, remind_minutes=1440))
+    at(now, DUE, migrated)
+    with migrated.begin() as conn:  # an hour-long window that ended the minute before it
+        maintenance.shift(conn, start, start + DUE)
+    at(now, DUE, migrated)
+    first, second = occurrences(migrated)
+    assert (first.due_at, first.state) == (start + DUE, "missed")
+    assert first.closed["reason"] == "next_due"
+    assert (second.due_at, second.state) == (start + 2 * DUE, "pending")
+
+
+def test_the_sweep_locks_only_projects_with_due_work(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    create(owner, body(agent.id, now))
+    with migrated.connect() as conn:
+        assert worker.due_projects(conn, now[0]) == []
+        assert len(worker.due_projects(conn, now[0] + DUE)) == 1
+    at(now, DUE, migrated)
+    with migrated.connect() as conn:
+        assert worker.due_projects(conn, now[0]) == []  # woken; the reminder is 30 min on
+        assert len(worker.due_projects(conn, now[0] + timedelta(minutes=30))) == 1
+
+
+def test_a_stopping_sweep_handles_no_further_project(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    create(owner, body(agent.id, now))
+    now[0] += DUE
+    stopped = SimpleNamespace(is_set=lambda: True)
+    worker.sweep(migrated, stopped)
+    assert occurrences(migrated) == []
+    worker.sweep(migrated, SimpleNamespace(is_set=lambda: False))
+    assert len(occurrences(migrated)) == 1
+
+
 def test_an_agents_own_duties_wait_for_the_15_minute_gate(
     agent: flow.Agent, migrated: Engine, now: list[datetime]
 ) -> None:
