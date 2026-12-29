@@ -104,7 +104,7 @@ def waits_for(
     waits for nobody: the duty's own escalation reports a holder that does not answer (§21.3)."""
     if row.kind in NEVER_WAITS:
         return False
-    dormant =credential.dormant_since is not None  # only its own token counts (§6.17)
+    dormant = credential.dormant_since is not None  # only its own token counts (§6.17)
     if events.wakes(
         row,
         member,

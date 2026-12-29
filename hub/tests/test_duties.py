@@ -308,7 +308,9 @@ def test_a_patch_that_keeps_the_schedule_is_spaced_from_the_duty_s_own_anchor(
 ) -> None:
     # Two biweekly own duties five minutes apart on alternate weeks never meet; a later edit
     # of another field of the first counts its weeks from its own anchor, not from the edit.
-    weekday = sched.jf.WEEKDAYS[(now[0] + timedelta(days=2)).weekday()]
+    from maity_hub.jourfixe.schedule import WEEKDAYS
+
+    weekday = WEEKDAYS[(now[0] + timedelta(days=2)).weekday()]
 
     def biweekly(at: str) -> dict[str, Any]:
         rule = {"freq": "weekly", "interval": 2, "weekdays": [weekday]}

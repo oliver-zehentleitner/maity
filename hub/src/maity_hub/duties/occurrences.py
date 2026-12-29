@@ -2,8 +2,8 @@
 holder, a keeper or the hub, the snooze, and the escalation with its owner's inbox request.
 
 `unanswered` goes back to 0 when the holder or a keeper closes the occurrence (`done`,
-`skipped`), never when the hub ends it; a snooze leaves it as it is (§21.3, "Snooze"); an acknowledgement of a `duty_due`
-alone answers nothing."""
+`skipped`), never when the hub ends it; a snooze leaves it as it is (§21.3, "Snooze"); an
+acknowledgement of a `duty_due` alone answers nothing."""
 
 from __future__ import annotations
 
