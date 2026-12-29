@@ -353,6 +353,16 @@ def test_an_escalation_wakes_its_target_never_the_holder() -> None:
     assert wakes(row, _reader("agt-holder"), "agt-holder") is False
 
 
+def test_an_escalation_to_a_human_wakes_nobody_its_request_tells_them() -> None:
+    row = _event(
+        "duty_escalated",
+        ["member:agt-holder", "member:hum-owner"],
+        {"holder": {"member_id": "agt-holder", "instance": None}},
+    )
+    human = SimpleNamespace(**{**vars(_reader("hum-owner")), "agent_id": None})
+    assert wakes(row, human, "hum-owner") is False
+
+
 @pytest.mark.parametrize("kind", ["duty_done", "duty_skipped", "duty_missed", "duty_changed"])
 def test_a_duty_end_or_change_wakes_nobody(kind: str) -> None:
     row = _event(kind, ["member:agt-holder"], {})

@@ -1793,9 +1793,14 @@ def wakes(
         return chosen is None or instance is None or instance in chosen
     if row.kind == "duty_escalated":
         # It wakes its one target, of a team the instances its wake rule chose; the holder
-        # reads it in its `member:` and is not woken by it (§21.3, §8.2).
+        # reads it in its `member:` and is not woken by it (§21.3, §8.2). A human target is
+        # told by the inbox request the escalation files, never woken by the event itself.
         holder = ((row.payload or {}).get("holder") or {}).get("member_id")
-        if principal == holder or f"member:{principal}" not in (row.audience or []):
+        if (
+            membership.agent_id is None
+            or principal == holder
+            or f"member:{principal}" not in (row.audience or [])
+        ):
             return False
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
