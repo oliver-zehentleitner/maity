@@ -42298,7 +42298,8 @@ ruling, req-32jgbnfa10s3, Q1), within the trust and owner rules of
   - A `DELETE`, and a `PATCH` that only sets `enabled: false`, take effect on the call: they remove wakes and add none.
   - **Not built yet (C3, tsk-gkn3qzantgsd):** the `202` and its consent request. Until then such a `POST` or `PATCH` is `forbidden` (`details.reason: cross_owner`) and changes nothing.
 - **The caller's own limits hold.**
-  - A proxy writes a duty for another member only under a governance scope, so only with `Maity-On-Request` naming its owner's go for exactly that call (§2.3, "The proxy"); without it, `forbidden` (`proxy_needs_decision`).
+  - A proxy writes a duty for another member, and closes another member's occurrence as a keeper, only under a governance scope, `tasks:admin`, so only with `Maity-On-Request` naming its owner's go for exactly that call (§2.3, "The proxy"); without it, `forbidden` (`proxy_needs_decision`). This holds also where the proxy is the agent's boss: the proxy's limit is checked before the boss's right. With the go, the other limits above still hold (another owner's agent: `cross_owner` until C3).
+  - A guest is refused before anything else of its write is read: `forbidden` with `details.scope`, never an `invalid` about the `owner` it named.
   - A bridge writes no duty with `Maity-For`: `forbidden` (`bridge_no_governance`, §2.3, "The bridge"). A bridge decides nothing for the agent it serves. It may confirm, skip, snooze and take an occurrence for the served agent, as it reports a card for it, and the occurrence's `closed` records `via`.
   - A duty changes no trust, role, pause or cover. So the changes §2.3 ᵃ holds back for a human's consent (those of a reviewer, a tester, the arbiter or the coordinator) do not include it.
 - **The agent and a duty set by others.**

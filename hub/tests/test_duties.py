@@ -361,6 +361,93 @@ def test_another_owners_admin_is_refused_until_c3_but_may_delete(
     assert delete(admin, duty["id"], {"reason": "gone"}).status_code == 200
 
 
+def _proxy(make_client: ClientFactory, migrated: Engine, owner: flow.Human) -> Any:
+    from tests.test_proxy_go import Proxy
+
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    made = factory.agent(migrated, project_id, owner.id, "proxy", instance="prx1")
+    return Proxy(make_client(), made)
+
+
+def _unrounded(now: list[datetime]) -> None:
+    """A signed call stamped before the process started is skew (§2.2): the proxy signs with
+    the clock, so the fixture's minute is not rounded down here."""
+    now[0] = datetime.now(UTC)
+
+
+def test_a_proxy_keeps_another_members_duty_only_with_its_owners_go(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # §21.1, "The caller's own limits hold": `tasks:admin`, opened by a go for this call.
+    import json
+
+    from tests.test_proxy_go import _go
+
+    _unrounded(now)
+    proxy = _proxy(make_client, migrated, owner)
+    text = json.dumps(body(agent.id, now))
+    refused = proxy.call("POST", f"{BASE}/duties", text)
+    assert refused.status_code == 403, refused.text
+    details = refused.json()["error"]["details"]
+    assert (details["reason"], details["on_request"]) == ("proxy_needs_decision", "missing")
+    go = _go(owner, proxy, method="POST", path=f"{BASE}/duties", query=None, body=text)
+    made = proxy.call("POST", f"{BASE}/duties", text, on_request=go)
+    assert made.status_code == 201, made.text
+    assert made.json()["created_by"] == proxy.agent.agent_id
+    # Its occurrence too: a proxy closes it as a keeper only with a go.
+    from maity_hub.duties import worker
+
+    now[0] += timedelta(minutes=61)
+    worker.sweep(migrated)
+    [item] = owner.get(f"{BASE}/duty-occurrences").json()["items"]
+    skip = json.dumps({"reason": "not today"})
+    path = f"{BASE}/duty-occurrences/{item['id']}/skip"
+    closed = proxy.call("POST", path, skip)
+    assert closed.status_code == 403, closed.text
+    assert reason_of(closed) == "proxy_needs_decision"
+    go = _go(owner, proxy, method="POST", path=path, query=None, body=skip)
+    assert proxy.call("POST", path, skip, on_request=go).status_code == 200
+
+
+def test_a_proxy_that_is_the_agents_boss_still_needs_a_go(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    import json
+
+    _unrounded(now)
+    proxy = _proxy(make_client, migrated, owner)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == agent.id)
+            .values(reports_to=proxy.agent.membership_id)
+        )
+    refused = proxy.call("POST", f"{BASE}/duties", json.dumps(body(agent.id, now)))
+    assert refused.status_code == 403, refused.text
+    assert reason_of(refused) == "proxy_needs_decision"
+
+
+def test_a_guest_is_refused_before_its_owner_is_read(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent.id).values(trust="guest")
+        )
+    refused = create(agent, body(agent.id, now))
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["scope"] == "tasks:write"
+
+
 def test_a_setter_names_only_an_escalation_target_it_may_already_wake(
     owner: flow.Human,
     make_client: ClientFactory,

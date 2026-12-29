@@ -31,6 +31,9 @@ SELF_ENABLED_MAX, SELF_PER_DAY_MAX = 20, 48  # an agent's own duties (§21.1)
 BODY_BYTES = 4096
 REASON_MAX = 1000
 NO_OWNER_ROLES = ("proxy", "expert", "steward")
+# A proxy keeps another member's duty only under a governance scope its owner's go opens (§21.1,
+# §2.3 "The proxy"); `members:admin` is a human's alone, so no go would ever open it.
+PROXY_SCOPE = "tasks:admin"
 FIELDS = (
     "title",
     "body",
@@ -150,26 +153,38 @@ def resolve_owner(conn: Connection, project_id: str, value: Any) -> Any:
     return row
 
 
-def keeper(conn: Connection, mine: Membership, target: Any, *, removing: bool = False) -> Keeper:
-    """Whether the caller keeps duties of `target` (§21.1): `self` for the agent's own,
-    `others` for one set by others; else `forbidden`. `removing`: a `DELETE` or a `PATCH`
-    that only disables, which another owner's admin makes on the call."""
+def may_keep_any(mine: Membership) -> None:
+    """What refuses the caller whatever the duty (§21.1): a bridge (`bridge_no_governance`)
+    and a guest (`forbidden` with `details.scope`). Checked before the `owner` is read, so a
+    guest's write is `403`, never an `invalid` about the owner it named."""
     if mine.bridged:
         mine.require("members:admin")  # `bridge_no_governance`: a bridge keeps no duty
     if mine.trust == "guest":
         raise forbidden("tasks:write")
+
+
+def keeper(conn: Connection, mine: Membership, target: Any, *, removing: bool = False) -> Keeper:
+    """Whether the caller keeps duties of `target` (§21.1): `self` for the agent's own,
+    `others` for one set by others; else `forbidden`. `removing`: a `DELETE` or a `PATCH`
+    that only disables, which another owner's admin makes on the call.
+
+    A proxy's limit comes first, before the boss's right: it keeps another member's duty only
+    under `PROXY_SCOPE`, with its owner's go for exactly this call (`proxy_needs_decision`
+    without one, §21.1 "The caller's own limits hold"), also where it is the agent's boss."""
+    may_keep_any(mine)
     if mine.kind == "agent" and mine.id == target.id:
         return "self"
     target_owner = agent_owners.human_behind(conn, target)
     caller_owner = agent_owners.human_behind(conn, mine.row)
     same_owner = caller_owner is not None and caller_owner == target_owner
-    if target.reports_to == mine.id and (same_owner or bool(target.line_consent)):
-        return "others"  # the boss of the same owner, or one with `line_consent`
+    boss = target.reports_to == mine.id and (same_owner or bool(target.line_consent))
     if mine.role_base == "proxy":
-        mine.require("members:admin")  # only with the owner's go for this call (§2.3)
-        if same_owner or removing:
+        mine.require(PROXY_SCOPE)  # spends the go; a failed call leaves it unused
+        if boss or same_owner or removing:
             return "others"
         raise cross_owner()
+    if boss:
+        return "others"  # the boss of the same owner, or one with `line_consent`
     if mine.kind == "human":
         if mine.principal_id == target_owner:
             return "others"  # the owner, a member here
@@ -399,6 +414,7 @@ def create(
     conn: Connection, project: Any, mine: Membership, fields: dict[str, Any], actor: Actor
 ) -> Any:
     """`POST …/duties` (§21.1)."""
+    may_keep_any(mine)
     reason_of(fields.get("reason"))
     unknown = set(fields) - {*FIELDS, "owner", "reason"}
     if unknown:
