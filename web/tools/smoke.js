@@ -11131,6 +11131,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "placements: the finding's cause, seen and signals; its log closed and as text; none without log, a null finding or an empty log; an unknown cause as its code "
         + JSON.stringify({ withLog, noLog, none, unknownCode }));
   }
+  // A detail that changes what its reason says (§15.7, tsk-2amevk951g7h): `harness_missing` with
+  // `login_needed` reads as a harness that is installed and waits for its login, not as "not
+  // installed", and without the code beside it; any other detail stays the reason's words and its code.
+  {
+    const dtGetAll = win.Maity.api.getAll;
+    const dtOf = { "plc-0001": "login_needed", "plc-0003": "binary_not_found" };
+    win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/placements"
+      ? dtGetAll(p).then((r) => ({ ...r, items: r.items.map((x) => (Object.hasOwn(dtOf, x.id)
+        ? { ...x, reported_current: true, reported: { ...(x.reported || {}), state: "failed", reason: "harness_missing", detail: dtOf[x.id], since: "2026-10-22T13:00:00Z" } } : x)) }))
+      : dtGetAll(p));
+    const dtShow = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); };
+    await dtShow();
+    const waits = [plFacts("plc-0001").includes("failed: the harness is installed on the runner and waits for its login as the runner's user · "),
+      !plFacts("plc-0001").includes("not installed"), !plFacts("plc-0001").includes("login_needed"),
+      plRow("plc-0001").querySelector(".placement-state").classList.contains("pill-bad")];
+    const missing = [plFacts("plc-0003").includes("failed: the harness is not installed on the runner · binary_not_found · ")];
+    win.Maity.api.getAll = dtGetAll;
+    await dtShow();
+    expect([...waits, ...missing].every(Boolean),
+      "placements: harness_missing with login_needed says the harness waits for its login; another detail keeps the reason's words and its code "
+        + JSON.stringify({ waits, missing, facts: [plFacts("plc-0001"), plFacts("plc-0003")] }));
+  }
   // Which instance a placement runs (§15.5 `instance`, tsk-m8rpxpnyg0zd): `handle#id` as the board
   // names it, the clone beside the harness, and "no instance yet" before the first pickup. Two
   // placements of one agent on one runner are told apart by both.

@@ -4245,6 +4245,7 @@ window.MAITY_I18N["it"] = {
   "placements.reason.crash_loop": "crash loop",
   "placements.reason.evicted": "espulsa",
   "placements.reason.harness_missing": "l'harness non è installato sul runner",
+  "placements.reason.harness_missing.login_needed": "l'harness è installato sul runner e attende il suo accesso come utente del runner",
   "placements.reason.harness_refused": "la configurazione del runner non consente questo harness, questa modalità o questo modello",
   "placements.reason.hung": "non rispondeva più",
   "placements.reason.image_pull": "non è stato possibile scaricare l'immagine",
