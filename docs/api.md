@@ -26833,7 +26833,8 @@ for a public repository of the operator's own namespaces only — is
 what the project can observe. The hub caches an observation for
 `max_age` seconds (default 60, `0` forces a fresh read) and never writes
 to the forge. The write credentials owners give their own agents
-(§11.8; contracted, not built yet) are stored only to be handed to the
+(§11.8; partly built: the hub stores them, the handing to a runner is
+not built yet) are stored only to be handed to the
 runner of an active placement of those agents, which pushes and merges
 with them; the hub never calls the forge to write with them itself. A ref the forge does not have is stored by this call only
 when the project's own reads (a report, the release, a card link) have

@@ -11,3 +11,10 @@
   the outsiders' review and test roles and the block as not built; of the
   outsiders' routes only the own quota is missing. Every other mark in
   §5 and §6 still holds and stays.
+- docs: the status marks in the other sections of `docs/api.md` were read
+  against the code: §1 to §4, §7, §8, §9 (without §9.6 and §9.8), §10,
+  §11 (without §11.9), the endpoint index (§12) and the CLI mapping
+  (§13). The opening of §11 no longer says that the forge write
+  credentials of §11.8 are not built: the hub stores them, and only the
+  handing to a runner is missing. Every other mark there still holds and
+  stays.
