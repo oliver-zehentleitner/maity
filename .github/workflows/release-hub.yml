@@ -112,3 +112,39 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # The GitHub release of the tag, once the package is on PyPI. Its text is
+  # docs/upgrade/<version>.release.md where the tag has that file, as it is;
+  # otherwise tools/release_notes.py makes it from the tag's changelog, What's
+  # new and upgrade page. A final version is marked latest, a pre-release is not.
+  # A release that exists already is left as it is, so a re-run changes nothing.
+  github-release:
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh release create
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "release $TAG exists, left as it is"
+            exit 0
+          fi
+          python3 tools/release_notes.py hub "$version" --ref HEAD > "$RUNNER_TEMP/notes.md"
+          title="$(python3 tools/release_notes.py hub "$version" --part title)"
+          read -r -a flags <<< "$(python3 tools/release_notes.py hub "$version" --part flags)"
+          gh release create "$TAG" --verify-tag --title "$title" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

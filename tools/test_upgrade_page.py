@@ -319,6 +319,12 @@ class Listing(unittest.TestCase):
         self.assertIn("docs/upgrade/README.md does not link 0.1.0a9.md", found)
         self.assertIn('add the list line "- [0.1.0a9](0.1.0a9.md)" to docs/upgrade/README.md', found)
 
+    def test_a_release_body_needs_no_list_line(self):
+        with Tree() as root:
+            body = root / "docs" / "upgrade" / "0.1.0a9.release.md"
+            body.write_text("maity hub 0.1.0a9\n", encoding="utf-8")
+            self.assertEqual(u.unlisted(root), [])
+
     def refused(self, readme):
         with Tree(readme=readme) as root:
             (found,) = u.unlisted(root)

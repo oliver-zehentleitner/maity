@@ -1,0 +1,89 @@
+name: release-backfill
+
+# A one-off: the GitHub releases of the tags pushed before release-hub.yml and
+# release-cli.yml made one per tag. Started by hand only; with dry_run (the
+# default) it prints each text and creates nothing. Each release's text comes
+# from tools/release_notes.py, read at its tag; the tags go oldest first, a
+# release that exists already is left as it is, and none is marked latest, so
+# the latest release stays the one it was. This file is removed once the
+# owner has run it.
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Tags, oldest first, separated by spaces"
+        type: string
+        default: >-
+          v0.1.1 v0.1.2 v0.1.3 v0.1.4
+          cli-v0.1.0a4 cli-v0.1.0a5 cli-v0.1.0a6 cli-v0.1.0a7 cli-v0.1.0a8
+          cli-v0.1.0a9 cli-v0.1.0a10 cli-v0.1.0a11 cli-v0.1.0a12 cli-v0.1.0a13
+          cli-v0.1.0a14 cli-v0.1.0a15 cli-v0.1.0a16 cli-v0.1.0a17 cli-v0.1.0a18
+          cli-v0.1.0a19 cli-v0.1.0a20
+          cli-v0.1.0 cli-v0.1.1 cli-v0.1.2 cli-v0.1.3
+      dry_run:
+        description: "Print the texts only; create no release"
+        type: boolean
+        default: true
+
+# Nothing by default; the job asks for what it needs.
+permissions: {}
+
+concurrency:
+  group: release-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # gh release create
+    steps:
+      # The whole history and every tag: each text is read at its own tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Create the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAGS: ${{ inputs.tags }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          latest_before="$(gh release view --json tagName --jq .tagName 2> /dev/null || true)"
+          echo "latest release now: ${latest_before:-none}"
+          for tag in $TAGS; do
+            case "$tag" in
+              cli-v*) kind=cli; version="${tag#cli-v}" ;;
+              v*) kind=hub; version="${tag#v}" ;;
+              *) echo "::error::$tag is neither v* nor cli-v*"; exit 1 ;;
+            esac
+            if ! git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+              echo "::error::no tag $tag"
+              exit 1
+            fi
+            if gh release view "$tag" > /dev/null 2>&1; then
+              echo "release $tag exists, left as it is"
+              continue
+            fi
+            notes="$RUNNER_TEMP/$tag.md"
+            python3 tools/release_notes.py "$kind" "$version" --ref "$tag" > "$notes"
+            title="$(python3 tools/release_notes.py "$kind" "$version" --part title)"
+            read -r -a flags <<< "$(python3 tools/release_notes.py "$kind" "$version" --part flags --backfill)"
+            echo "::group::$tag: $title ${flags[*]}"
+            cat "$notes"
+            echo "::endgroup::"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "dry run: $tag not created"
+              continue
+            fi
+            gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes" "${flags[@]}"
+          done
+          latest_after="$(gh release view --json tagName --jq .tagName 2> /dev/null || true)"
+          echo "latest release now: ${latest_after:-none}"
+          if [ "$latest_after" != "$latest_before" ]; then
+            echo "::error::the latest release moved from ${latest_before:-none} to ${latest_after:-none}"
+            exit 1
+          fi

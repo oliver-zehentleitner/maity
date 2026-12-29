@@ -133,3 +133,37 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # The GitHub release of the tag, once both packages are on PyPI. Its text,
+  # from tools/release_notes.py: the changelog's CLI and runner entries since
+  # the previous cli-v* tag (hence the full history), and the PyPI lines. A CLI
+  # release is never marked latest: that mark stays with the hub's release.
+  # A release that exists already is left as it is, so a re-run changes nothing.
+  github-release:
+    needs: [publish-runner]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh release create
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#cli-v}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "release $TAG exists, left as it is"
+            exit 0
+          fi
+          python3 tools/release_notes.py cli "$version" --ref HEAD > "$RUNNER_TEMP/notes.md"
+          title="$(python3 tools/release_notes.py cli "$version" --part title)"
+          read -r -a flags <<< "$(python3 tools/release_notes.py cli "$version" --part flags)"
+          gh release create "$TAG" --verify-tag --title "$title" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
