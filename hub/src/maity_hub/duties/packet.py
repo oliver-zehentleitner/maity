@@ -12,8 +12,9 @@ from sqlalchemy import Connection, select
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.access import Membership
-from maity_hub.duties import duties, occurrences
+from maity_hub.duties import occurrences
 from maity_hub.duties import schedule as sched
+from maity_hub.policy import CLOSED_STATES
 from maity_hub.scopes import OUTSIDE
 
 DUE_MAX = OFFERED_MAX = 20
@@ -46,9 +47,15 @@ def _due(conn: Connection, mine: Membership) -> list[dict[str, Any]]:
         .order_by(o.due_at, o.id)
         .limit(DUE_MAX)
     ).all()
+    loaded = {
+        duty.id: duty
+        for duty in conn.execute(
+            select(t.duty).where(t.duty.c.id.in_({row.duty_id for row in rows}))
+        ).all()
+    }  # one read for the page, as the occurrence list reads its duties
     items = []
     for row in rows:
-        duty = duties.load(conn, row.duty_id)
+        duty = loaded.get(row.duty_id)
         items.append(
             {
                 "occurrence": row.id,
@@ -68,15 +75,23 @@ def _due(conn: Connection, mine: Membership) -> list[dict[str, Any]]:
 
 
 def _next(conn: Connection, mine: Membership) -> list[dict[str, Any]]:
+    """The next `NEXT_MAX` due times. A duty's later times all come after its `next_due_at`,
+    so they are among the duties with the `NEXT_MAX` earliest ones: only those are read, and
+    only theirs computed."""
+    if mine.project.state in CLOSED_STATES:
+        return []  # nothing opens while the project is closed (§21.2)
     d = t.duty.c
     found: list[tuple[datetime, str, Any]] = []
     for duty in conn.execute(
-        select(t.duty).where(
+        select(t.duty)
+        .where(
             d.project_id == mine.project.id,
             d.owner_member_id == mine.id,
             d.enabled.is_(True),
             d.next_due_at.is_not(None),
         )
+        .order_by(d.next_due_at, d.id)
+        .limit(NEXT_MAX)
     ).all():
         times = [duty.next_due_at]
         if not sched.is_one_off(duty.schedule):
@@ -96,6 +111,8 @@ def _next(conn: Connection, mine: Membership) -> list[dict[str, Any]]:
 
 
 def block(conn: Connection, mine: Membership) -> dict[str, list[Any]]:
-    if mine.trust == OUTSIDE or mine.kind != "agent":
+    """Empty for an agent with trust `outside` or `guest`: neither holds a duty (§21.1), and a
+    guest lowered since keeps its rows until C3's hook ends them."""
+    if mine.trust in (OUTSIDE, "guest") or mine.kind != "agent":
         return empty()
     return {"due": _due(conn, mine), "offered": [], "next": _next(conn, mine)}

@@ -70,6 +70,34 @@ def test_the_packet_lists_the_due_occurrence_and_the_next_due_times(
     assert shown["offered"] == []
 
 
-def test_an_outside_agent_reads_three_empty_lists() -> None:
-    outside = SimpleNamespace(trust="outside", kind="agent")
-    assert packet.block(None, outside) == {"due": [], "offered": [], "next": []}  # type: ignore[arg-type]
+@pytest.mark.parametrize("trust", ["outside", "guest"])
+def test_an_outside_or_guest_agent_reads_three_empty_lists(trust: str) -> None:
+    reader = SimpleNamespace(trust=trust, kind="agent")
+    assert packet.block(None, reader) == {"due": [], "offered": [], "next": []}  # type: ignore[arg-type]
+
+
+def test_next_merges_the_earliest_due_times_of_several_duties(
+    owner: flow.Human, agent: flow.Agent, now: list[datetime]
+) -> None:
+    start = now[0]
+    for minutes in (90, 60, 120, 150):
+        at = (start + timedelta(minutes=minutes)).strftime("%H:%M")
+        schedule = {"recurrence": {"freq": "daily"}, "times": [at], "timezone": "UTC"}
+        assert create(owner, body(agent.id, now, schedule=schedule)).status_code == 201
+    upcoming = duties_of(agent)["next"]
+    assert [entry["due_at"] for entry in upcoming] == [
+        clock.rfc3339(start + timedelta(minutes=m)) for m in (60, 90, 120)
+    ]
+
+
+def test_a_closed_project_lists_no_next_due_time(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    from sqlalchemy import update
+
+    from maity_hub import tables as t
+
+    create(owner, body(agent.id, now))
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(state="archived"))
+    assert duties_of(agent)["next"] == []

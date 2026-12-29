@@ -42574,7 +42574,7 @@ the CLI needs no duty id.
 - `next` lists the next 3 due times of the member's own duties and of the role duties it may be offered, as `{duty_id, title, created_by, edited_by, due_at}`;
 - `created_by` and `edited_by` name the author of the `title` and `body` (§21.1, "Whose text");
 - a `body` in the packet is cut at 1 KiB, with `body_truncated: true`; the duty's `GET` has it whole;
-- all three are empty without duties, and for an agent with trust `outside` (§21.1);
+- all three are empty without duties, and for an agent with trust `outside` or `guest` (§21.1); `next` is empty while the project is `archived`, as nothing opens then (§21.2);
 - an instance in several projects reads them per project.
 
 **The CLI** (§13). **Not built yet (C2, tsk-zat7czmjgt0b):** every
