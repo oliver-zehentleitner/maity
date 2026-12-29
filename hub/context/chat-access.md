@@ -464,3 +464,65 @@ of the two, and it is run again (`db.retrying`, through
 `idempotency.run` and the routes of the lists). With both rows locked,
 every opening would take the other owner's row, not only one that files
 a request.
+
+## Until `chat_mode` exists, an allow reply about a foreign pair's agent chat alone writes `manual`
+
+**Id:** 4f8c2a34-58bc-4532-a629-5b687f45b55e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's ruling in the project's messages, 2026-12-29, on a reviewer's note on the pull request of card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); docs/api.md §9.6 "The request" and "In a project nothing changes", §9.8 "Not built yet"; three readings of this slice's own, written while building the ruling, 2026-12-29, and not ruled
+**See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-29
+**Revisit when:** the slice that builds `chat_mode` and the refusal of an allow reply for a foreign pair (H3, card tsk-vqrqfrcb741m) is built, or one of the three readings below is ruled on
+
+An allow reply (`allow_always`, `allow_day`, `allow_hour`) writes one
+allow entry per ticked agent (`chat_request._allow`). The entry is
+`direct`, as before, except for an agent that the request asks about
+for agent chats alone, one of them with an agent it is a foreign pair
+with at the answer: that entry is written with `incoming: "manual"`
+(`chat_request._for_a_foreign_agent_chat_alone`). "For agent chats
+alone" means the agent waits in no chat of a project for the request's
+side and no work message is held for it on the request. An agent that
+does wait in a project's chat, or has a work message held, gets
+`direct`, as a reply about a project gave it before the agent chats
+existed.
+
+**Reason:** an owner who says yes to an agent chat with a foreign agent
+has said nothing about that agent in a project. A `direct` entry counts
+in a project as soon as the switch is on, so the yes would have admitted
+the agent in the project's group chats and for work messages too. A
+`manual` entry is read as no entry in a project (See), and inside an
+agent chat a foreign pair gets `manual` from a `direct` entry anyway, so
+the agent chat itself loses nothing by it.
+
+**What is confirmed and what is inferred:** the decision in its
+smallest form, and its reason, are the lead's ruling: no reply for a
+foreign pair's agent chat alone leaves a `direct` entry. Three readings
+are this slice's own and were not ruled, which is why the entry says
+`inferred`:
+
+- The rule is applied per ticked agent, since a reply writes one entry
+  per agent. The contract's sentence on replies that are "taken as
+  today" speaks of the request. In a request with one agent that waits
+  in a project's chat and one asked about for a foreign agent chat
+  alone, the first gets `direct` and the second `manual`.
+- An agent asked about for several agent chats, one with a team agent
+  and one with a foreign agent of the same side, gets its one entry as
+  `manual`: one foreign chat is enough. The stricter mode is the one
+  that admits nobody further than the owner said; the owner can change
+  the entry in the lists.
+- The reach sent with the answer (`their_agents`, `their_human`) and the
+  reply's time are written as sent and do not change the mode.
+
+**Rejected alternatives:**
+- `direct` for every allow reply, which the first form of this slice
+  wrote: lighter, and what a reply about a project always did, but it
+  makes the yes to an agent chat a yes in the project as well.
+- Refusing every allow reply for a foreign pair now, as §9.6 has it
+  once `chat_mode` exists: without `chat_mode` such an owner would have
+  no reply that admits the agent and would have to write the entry in
+  the lists by hand; the refusal comes with the reply that replaces it.
+
+**Not decided here:** what `chat_mode` writes and which replies are
+then refused; that is the later slice's, by the contract's row for
+`chat_mode`.

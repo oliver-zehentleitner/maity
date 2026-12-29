@@ -7,14 +7,17 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, func, insert, select, update
 
-from maity_hub import account_deletion, agent_chats, chat_gate, clock, events
+from maity_hub import account_deletion, agent_chats, chat_gate, clock, events, idempotency
 from maity_hub import tables as t
+from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
+from maity_hub.routes import agent_chats as agent_chat_routes
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import listening
@@ -372,13 +375,34 @@ def test_a_chat_id_with_a_nul_names_no_chat_and_reaches_no_statement(
     assert stored(migrated, view["id"]).is_open is True
 
 
-def test_a_body_nested_too_deep_for_the_parser_is_invalid(
+def test_a_body_the_parser_gives_up_on_for_its_depth_is_invalid(
+    anna: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The parser's RecursionError is answered as a body that is no JSON. Whether a given
+    depth raises it is the interpreter's matter (Python 3.12 and 3.13 do at 20,000 arrays,
+    3.14 parses them), so the parser is made to raise here and the branch holds on each."""
+
+    def too_deep(raw: bytes) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(agent_chat_routes, "json", SimpleNamespace(loads=too_deep))
+    refused = anna.raw("POST", "/me/agent-chats", b"{}")
+    assert error(refused, 400)["details"]["fields"] == {"body": "json_invalid"}
+    assert count(migrated, t.agent_chat) == 0 and count(migrated, t.chat_access) == 0
+
+
+def test_a_deeply_nested_body_is_refused_and_writes_nothing(
     anna: flow.Human, migrated: Engine
 ) -> None:
-    deep = b"[" * 20_000 + b"]" * 20_000  # under the body's 64 KiB, far over the parser's depth
+    """The real body, with the interpreter's own parser: refused with 400 either as no JSON
+    (the parser gave up) or as no object (it parsed the arrays), never a 500, nothing stored."""
+    deep = b"[" * 20_000 + b"]" * 20_000  # under the body's 64 KiB
     refused = anna.raw("POST", "/me/agent-chats", deep)
-    assert error(refused, 400)["details"]["fields"] == {"body": "json_invalid"}
-    assert count(migrated, t.agent_chat) == 0
+    assert error(refused, 400)["details"]["fields"] in (
+        {"body": "json_invalid"},
+        {"body": "format"},
+    )
+    assert count(migrated, t.agent_chat) == 0 and count(migrated, t.chat_access) == 0
 
 
 def test_the_callers_own_side_is_checked_before_the_other_agent_is_looked_up(
@@ -635,6 +659,50 @@ def test_the_calls_are_counted_before_the_body_and_a_repeat_counts_none(
     for body_ in ({"with": 7}, {"agent": mine.id, "with": "nobody/nothing"}, body):
         limited = anna.post("/me/agent-chats", body_)
         assert limited.status_code == 429 and limited.headers["retry-after"]
+
+
+def test_a_repeat_of_an_opening_passes_the_chats_read_and_shows_the_chat_as_it_is_now(
+    anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
+) -> None:
+    """§1.5: a repeat with the stored key is answered only to a caller who reads the chat now,
+    as its GET decides, and with the chat as it is now, never with the view of the opening:
+    closed since, it reads closed; gone, the repeat is `not_found` and opens nothing."""
+    key = {"X-CSRF-Token": anna.csrf, "Idempotency-Key": "agent-chat-opening-0002"}
+    body = {"agent": mine.id, "with": theirs.name}
+
+    def send() -> Any:
+        return anna.client.post("/api/v1/me/agent-chats", json=body, headers=key)
+
+    first = send()
+    assert first.status_code == 201 and first.json()["closed_at"] is None
+    chat_id = first.json()["id"]
+    may_see = idempotency.LOADERS["agent_chat"].may_see
+
+    def human(human_id: str) -> Caller:
+        return Caller(kind="human", via="cookie", human_id=human_id)
+
+    def agent(agent_id: str) -> Caller:
+        return Caller(kind="agent", via="bearer", agent_id=agent_id)
+
+    with migrated.connect() as conn:
+        assert may_see(conn, chat_id, human(anna.id)) and may_see(conn, chat_id, human(ben.id))
+        assert may_see(conn, chat_id, agent(mine.id))
+        assert not may_see(conn, chat_id, agent(theirs.id))  # it waits: it reads nothing
+        assert not may_see(conn, chat_id, human(mine.id))  # an agent's id is no human's
+        assert not may_see(conn, chat_id, human("hum-somebodyelse"))
+        assert not may_see(conn, chat_id, agent("agt-somebodyelse"))
+        assert not may_see(conn, chat_id, Caller(kind="runner", via="signed"))
+        assert not may_see(conn, "ach-nosuchchat000", human(anna.id))
+    assert ben.delete(f"/me/agent-chats/{chat_id}").status_code == 200
+    again = send()
+    assert again.status_code == 201 and again.headers["Idempotent-Replayed"] == "true"
+    assert again.json()["id"] == chat_id and again.json()["closed_at"] is not None
+    assert again.json()["closed_reason"] == stored(migrated, chat_id).closed_reason
+    with migrated.begin() as conn:  # the chat is gone, as after both accounts' deletion
+        conn.execute(t.agent_chat_participant.delete())
+        conn.execute(t.agent_chat.delete())
+    assert error(send(), 404)["code"] == "not_found"
+    assert count(migrated, t.agent_chat) == 0
 
 
 # The other owner's answer ----------------------------------------------------------------------
