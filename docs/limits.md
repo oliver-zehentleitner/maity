@@ -226,7 +226,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** a sign-in at the provider leaves the page that held the token. The token is kept in the tab, not in a cookie or in storage that outlives the tab, so that it is not sent to the hub with every request and does not stay after the tab is closed (`web/context/account.md`). The value itself has no recorded reason.
 - **Code:** `web/js/unconfirmed.js`, `STORED_FOR`.
-- **Contract:** not in the contract (a rule of the dashboard).
+- **Contract:** §2.11.4.
 
 ### Linking a sign-in provider
 
@@ -447,7 +447,7 @@ How to read an entry:
 
 - **Rule:** an agent from outside the team has at most this many claim requests waiting in one project at once.
 - **Value:** 3 by default; a project may set 1 to 100.
-- **Change:** a project's admin, the policy value `outside_claim_requests_open`.
+- **Change:** a project's admin, the policy value `outside_claim_requests_open_max`.
 - **Why:** what protects the inbox of whoever confirms such claims is how much waits in it at once, not how much an agent asks for in a day, so the limit is on waiting requests (`hub/context/joins.md`). Why 3: reason not recorded.
 - **Code:** `hub/src/maity_hub/policy.py`, `OUTSIDE_CLAIM_REQUESTS_OPEN_DEFAULT`, `OUTSIDE_CLAIM_REQUESTS_OPEN_MIN`, `OUTSIDE_CLAIM_REQUESTS_OPEN_MAX`.
 - **Contract:** §6.1, §6.5.
@@ -1330,7 +1330,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `cli/src/maity/onboarding.py`, `MAX_BODY_LINES`, `MAX_BODY_CHARS`, `MAX_EVENTS_CHARS`, `UNREAD_CHATS`.
-- **Contract:** not in the contract.
+- **Contract:** §13 (`maity resume`), which writes the third value as 64 KB.
 
 ### A pull request's body file
 
@@ -1339,7 +1339,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** it is the forge's own limit for a pull request's body (the comment at the constant).
 - **Code:** `cli/src/maity/ghpr.py`, `BODY_MAX`.
-- **Contract:** not in the contract.
+- **Contract:** §13 (the `--body-file` of `maity gh`).
 
 ### A clone's git configuration
 
@@ -1422,7 +1422,7 @@ How to read an entry:
 - **Change:** the runner's operator, `max_agents` under `[limits]`.
 - **Why:** reason not recorded.
 - **Code:** `cli/runner/src/maity_runner/config.py`, `Limits.max_agents`.
-- **Contract:** not in the contract.
+- **Contract:** §6.31 and §15.3 name the runner's `max_agents`; its default is not in the contract.
 
 ### A placement's log
 
@@ -1485,7 +1485,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** it is the operating system's limit for the path of a Unix socket; a harness whose sandbox binds a socket there does not start when the path is longer (the comment at the function).
 - **Code:** `cli/runner/src/maity_runner/adapters.py`, `socket_path_max`.
-- **Contract:** not in the contract.
+- **Contract:** §15.5.
 
 ### A background service left by an earlier session
 
@@ -1503,7 +1503,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** it is longer than any line that is sent, so a secret the scrub has to see always lies within what it reads; the limit only bounds the work on a runaway line (the comment at the constant).
 - **Code:** `cli/runner/src/maity_runner/watch.py`, `SCRUB_INPUT_MAX`.
-- **Contract:** not in the contract.
+- **Contract:** §15.7.
 
 ### The diagnostic of a quiet spell
 
@@ -1512,7 +1512,7 @@ How to read an entry:
 - **Change:** fixed; the diagnostic itself is switched by `diagnose` under `[limits.watch]`.
 - **Why:** the bounds keep the diagnostic well inside the 200 lines and 24 KiB that a finding's log may hold; a program shows 2 further words and no more, so that a value further along its command line, a password that nothing can recognise as one, never shows (the comments at the constants).
 - **Code:** `cli/runner/src/maity_runner/watch.py`, `DIAG_TREE_LINES`, `DIAG_TREE_WORDS`, `DIAG_WORD_WIDTH`, `DIAG_PANE_LINES`, `DIAG_LINE_WIDTH`.
-- **Contract:** not in the contract.
+- **Contract:** §15.7.
 
 ### The runner's rhythm
 
@@ -1530,7 +1530,7 @@ How to read an entry:
 - **Change:** fixed.
 - **Why:** reason not recorded.
 - **Code:** `cli/runner/src/maity_runner/supervisor.py`, `LIMIT_BACKOFF`, `LIMIT_BACKOFF_MAX`.
-- **Contract:** not in the contract.
+- **Contract:** §15.7.
 
 ### The folder prompt
 

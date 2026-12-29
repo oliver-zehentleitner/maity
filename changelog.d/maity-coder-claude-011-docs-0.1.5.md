@@ -86,6 +86,14 @@
   list of outside reviewers changes (§6.1), and what a moderation hold
   and a removal do to an agent's public note that waits for its owner
   (§16.8).
+- docs: the limits page names the policy value for an outside agent's
+  waiting claim requests by its name, `outside_claim_requests_open_max`,
+  and eight of its entries that said "not in the contract" name the
+  contract's sections that state their values or name their setting; the
+  dashboard guide says that unlinking a GitHub or GitLab account asks for
+  the second factor and not for the password, and that deleting an
+  account whose address is not confirmed asks for the password and, where
+  the hub asks for one, a second-factor code.
 - docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
   notifications of a linked and an unlinked sign-in provider, and §2.11.7
   names every sign-in rate limit that is built.
