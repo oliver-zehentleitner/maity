@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, maintenance
+from maity_hub import clock, maintenance, not_listening
 from maity_hub import tables as t
 from maity_hub.duties import worker
 from maity_hub.events import wakes
@@ -86,6 +86,22 @@ def test_due_opens_one_occurrence_and_wakes_the_holder(
     assert len(kinds(migrated, "duty_due")) == 1
     shown = agent.get(f"{BASE}/duties/{duty['id']}").json()
     assert shown["next_due_at"] == clock.rfc3339(start + DUE + timedelta(days=1))
+
+
+def test_a_duty_due_wakes_the_holder_but_waits_for_nobody(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    # §21.3, "Waits for nobody": the escalation reports a silent holder, not-listening never.
+    create(owner, body(agent.id, now))
+    at(now, DUE, migrated)
+    [due] = kinds(migrated, "duty_due")
+    row = member_row(migrated, agent.id)
+    assert wakes(due, row, agent.id) is True
+    credential = SimpleNamespace(dormant_since=None, instance=None, id=None)
+    assert not_listening.waits_for(due, row, agent.id, credential) is False
+    session = SimpleNamespace(acknowledged_seq=due.seq - 1)
+    with migrated.connect() as conn:
+        assert not_listening.oldest_waiting(conn, session, row, credential) is None
 
 
 def test_a_reminder_goes_to_the_instance_only_once_it_read(
