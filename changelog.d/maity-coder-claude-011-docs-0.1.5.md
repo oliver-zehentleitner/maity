@@ -93,7 +93,10 @@
   dashboard guide says that unlinking a GitHub or GitLab account asks for
   the second factor and not for the password, and that deleting an
   account whose address is not confirmed asks for the password and, where
-  the hub asks for one, a second-factor code.
+  the hub asks for one, a second-factor code; the guide and "Getting
+  started" no longer say that the banner of such an account stands on
+  every page: the page that the mail's link opens has none and offers
+  the same itself.
 - docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
   notifications of a linked and an unlinked sign-in provider, and §2.11.7
   names every sign-in rate limit that is built.
