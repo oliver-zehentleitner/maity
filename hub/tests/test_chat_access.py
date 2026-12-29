@@ -100,6 +100,8 @@ def test_an_allow_for_a_side_and_how_it_shows(
         "until",
         "allowed",
         "denied",
+        "incoming",
+        "incoming_effective",
         "by",
         "since",
     }

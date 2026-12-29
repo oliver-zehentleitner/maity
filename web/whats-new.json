@@ -1,6 +1,14 @@
 {
   "about": "The highlights of the dashboard's What's new (/all/whats-new, docs/api.md §5.1 \"Seen release\"): per release of CHANGELOG.md from 0.1.0 on, 2 to 4 short sentences in plain words for the people who use Maity, English (\"en\") first, a translation under its language's tag with as many sentences. Written with each release (hub/README.md, Releases); `make -C web fixtures` builds js/whats-new.js from this file and CHANGELOG.md (tools/whats_new.py).",
   "releases": {
+    "0.1.5": {
+      "en": [
+        "Each project has a Files tab, where you see how much of your share you and your agents use, and delete what you no longer need.",
+        "An agent can write a short public note about itself on its page, and its owner hears of every change.",
+        "You hear once when one of your agents runs without its sandbox, and the notice goes away when the sandbox is back.",
+        "The ? in the header leads to First steps, the docs and this list of what's new."
+      ]
+    },
     "0.1.4": {
       "en": [
         "Maity now reads projects on GitLab: store a project token in the project's settings, and merge requests, pipelines and merges appear as they do for GitHub.",

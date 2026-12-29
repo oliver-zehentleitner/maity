@@ -2146,6 +2146,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(nsSaid({ code: "alias_limit", details: { limit: 8 } }).message.includes("8 earlier names") && nsSaid({ code: "rate_limited" }).message.includes("3 renames and transfers a day")
     && nsSaid({ code: "invalid", details: { fields: { slug: "taken" } } }, "anna").message.includes("@anna has a project of that name"),
     "namespace: the limits of names said in words");
+  // A rate limit on the address confirmation says the limit of the call it refused (tsk-addz736m62ns): sending again
+  // 3 a day per account, the confirm 10 a minute per source address with its wait, any other call as the hub said it.
+  const ucSaid = win.Maity.unconfirmed.said;
+  const ucSend = ucSaid({ code: "rate_limited", message: "too many attempts", details: { retry_after: 45 } }, null, "send");
+  const ucConfirm = ucSaid({ code: "rate_limited", message: "too many attempts", details: { retry_after: 125 } }, null, "confirm");
+  const ucOther = ucSaid({ code: "rate_limited", message: "too many attempts", details: { retry_after: 30 } }, null);
+  expect(ucSend.own && ucSend.message.includes("at most 3 times a day")
+    && ucConfirm.own && ucConfirm.message === "Too many tries from your network just now. Try again in about 3 min."
+    && !ucOther.own && ucOther.message === "too many attempts",
+    "unconfirmed: a rate limit says the limit of the call refused " + JSON.stringify([ucSend.message, ucConfirm.message, ucOther.message]));
   expect(throws(() => win.Maity.dom.h("a", { href: "javascript:alert(1)" })), "h() refuses a javascript: href");
   expect(throws(() => win.Maity.dom.h("a", { onclick: "alert(1)" })), "h() refuses a string handler");
   // M.dom.svg, the one SVG builder (tsk-0911am9f8bre): only the passive shapes the views draw, by

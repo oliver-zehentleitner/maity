@@ -169,13 +169,20 @@ def _names_agent(entry: Any, entries: _Entries, agent_id: str) -> bool:
     return bool(entry.agents_all) or agent_id in entries.own[entry.id]
 
 
-def _allows(entry: Any, entries: _Entries, party: Party, project_id: str, now: Any) -> bool:
+def _allows(entry: Any, entries: _Entries, party: Party, project_id: str | None, now: Any) -> bool:
+    """Whether the allow entry covers `party`, met in `project_id` or, with None, in no project
+    (an agent chat, §9.8). With no project only a side's entry can cover: a `project` entry
+    names a project and never matches None. In a project an entry with `incoming: "manual"`
+    covers nobody and counts as no entry (§9.6, "In a project nothing changes"): the chat mode
+    is a mode of the agent chat alone. With no project it covers the pair as any other."""
     if entry.kind != chat_access.ALLOW:
         return False
     if entry.until is not None and entry.until <= now:
         return False  # an allow entry whose `until` has passed covers nothing
     if entry.project_id is not None:
-        return bool(entry.project_id == project_id)
+        return project_id is not None and bool(entry.project_id == project_id)
+    if project_id is not None and entry.incoming == chat_access.MANUAL:
+        return False
     if entry.owner_id != party.side:
         return False
     if party.kind == "human":
@@ -185,14 +192,22 @@ def _allows(entry: Any, entries: _Entries, party: Party, project_id: str, now: A
     return entry.their_agents == chat_access.LIST and party.member_id in entries.theirs[entry.id]
 
 
-def _denies(entry: Any, party: Party, project_id: str) -> bool:
+def _denies(entry: Any, party: Party, project_id: str | None) -> bool:
+    """Whether the deny entry names `party`, its side, or the project it is met in. Each
+    subject is compared only where the entry has it: an entry that names no project never
+    matches a judgement made with no project (`project_id` None), and one that names a
+    project never matches there either."""
     if entry.kind != chat_access.DENY:
         return False
     return bool(
-        entry.owner_id == party.side
+        (entry.owner_id is not None and entry.owner_id == party.side)
         or (entry.subject_human_id is not None and entry.subject_human_id == party.member_id)
         or (entry.subject_agent_id is not None and entry.subject_agent_id == party.member_id)
-        or entry.project_id == project_id
+        or (
+            entry.project_id is not None
+            and project_id is not None
+            and entry.project_id == project_id
+        )
     )
 
 
@@ -201,9 +216,10 @@ def judge(
     owner: str,
     met: list[Party],
     entries: _Entries,
-    project_id: str,
+    project_id: str | None,
 ) -> Verdict:
-    """The verdict on one agent of `owner` meeting `met` in a chat of `project_id`."""
+    """The verdict on one agent of `owner` meeting `met` in a chat of `project_id`, or, with
+    None, in no project: there only the entries that name a side, a human or an agent count."""
     others = [p for p in met if p.side != owner]
     if not others:
         return Verdict(None, False)

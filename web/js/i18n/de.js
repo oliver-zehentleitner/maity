@@ -6199,6 +6199,7 @@ window.MAITY_I18N["de"] = {
   "unconfirmed.refused.past": "Die Frist zum Bestätigen dieser Adresse ist abgelaufen.",
   "unconfirmed.refused.rate": "Die Mail lässt sich höchstens 3-mal am Tag senden. Versuche es später noch einmal.",
   "unconfirmed.refused.taken": "Diese Adresse gehört jetzt zu einem anderen Konto. Gib eine andere ein.",
+  "unconfirmed.refused.tries": "Gerade eben zu viele Versuche aus deinem Netz. Versuche es in etwa {minutes} Min. noch einmal.",
   "unconfirmed.send_again": "Mail noch einmal senden",
   "unconfirmed.sending": "Wird gesendet …",
   "unconfirmed.sent": "Eine neue Mail ist an {address} unterwegs; der frühere Link und Code gelten nicht mehr.",

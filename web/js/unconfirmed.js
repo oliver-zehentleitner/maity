@@ -131,8 +131,10 @@ window.Maity = window.Maity || {};
   }
 
   // The hub's refusals of the confirm, of sending again and of the deletion, each a sentence of
-  // its own (§2.11.4); any other refusal as it came.
-  function said(err, waiting) {
+  // its own (§2.11.4); any other refusal as it came. call: "send" or "confirm", the call refused,
+  // since a `rate_limited` names no limit: sending again is 3 a day per account, the confirm 10 a
+  // minute per source address (§2.11.7), its wait in Retry-After; the deletion's as it came.
+  function said(err, waiting, call) {
     const fields = M.dom.invalidFields(err) || {};
     const reason = err && err.details && err.details.reason;
     const own = (message) => ({ message, own: true });
@@ -147,12 +149,15 @@ window.Maity = window.Maity || {};
       const past = waiting && waiting.deadline && Date.parse(waiting.deadline) <= M.api.now();
       return own(past ? M.t("unconfirmed.refused.past") : M.t("unconfirmed.refused.gone"));
     }
-    if (err && err.code === "rate_limited") return own(M.t("unconfirmed.refused.rate"));
+    if (err && err.code === "rate_limited" && call === "send") return own(M.t("unconfirmed.refused.rate"));
+    if (err && err.code === "rate_limited" && call === "confirm") {
+      return own(M.t("unconfirmed.refused.tries", { minutes: M.secondFactor.minutes(err.details && err.details.retry_after) }));
+    }
     return err;
   }
   // The refusal as one line: its own sentence, or the hub's words in `sentence` ("Not sent: …").
-  function told(err, waiting, sentence) {
-    const s = said(err, waiting);
+  function told(err, waiting, sentence, call) {
+    const s = said(err, waiting, call);
     return s.own ? s.message : M.reasonIn(sentence, s.message);
   }
 
@@ -199,7 +204,7 @@ window.Maity = window.Maity || {};
           await M.api.post("/me/address-confirmation/confirm", { code: code.input.value.replace(/\s+/g, "") });
         } catch (err) {
           status.done();
-          error.textContent = said(err, now).message;
+          error.textContent = said(err, now, "confirm").message;
           if (err.details && err.details.reason === "address_taken") { keep(Object.assign({}, now, { address: null })); draw(); }
           code.input.value = "";
           code.input.focus();
@@ -226,7 +231,7 @@ window.Maity = window.Maity || {};
       try {
         answer = await M.api.post("/me/address-confirmation", address ? { address } : {});
       } catch (err) {
-        if (error) { status.done(); error.textContent = said(err, now).message; } else status.fail("", { message: told(err, now, M.t("unconfirmed.not_sent")) });
+        if (error) { status.done(); error.textContent = said(err, now, "send").message; } else status.fail("", { message: told(err, now, M.t("unconfirmed.not_sent"), "send") });
         return;
       }
       keep((answer && answer.address_confirmation) || Object.assign({}, now, address ? { address } : null));
@@ -292,7 +297,7 @@ window.Maity = window.Maity || {};
     try {
       await M.api.post("/me/address-confirmation/confirm", { token });
     } catch (err) {
-      append(box, h("p", { class: "send-status failed", role: "status" }, told(err, waiting, M.t("unconfirmed.not_confirmed"))));
+      append(box, h("p", { class: "send-status failed", role: "status" }, told(err, waiting, M.t("unconfirmed.not_confirmed"), "confirm")));
       if (err.details && err.details.reason === "address_confirmed") { ctx.me.address_confirmation = null; append(box, toDashboard()); return; }
       if (err.details && err.details.reason === "address_taken") ctx.me.address_confirmation = Object.assign({}, waiting, { address: null });
       rest();
@@ -323,7 +328,7 @@ window.Maity = window.Maity || {};
         await M.api.post("/me/address-confirmation/confirm", { code: code.input.value.replace(/\s+/g, "") });
       } catch (err) {
         if (err.details && err.details.reason === "address_confirmed") { ok(true); return; }
-        error.textContent = said(err, null).message;
+        error.textContent = said(err, null, "confirm").message;
         code.input.value = "";
         code.input.focus();
         return;
@@ -337,7 +342,7 @@ window.Maity = window.Maity || {};
     status.busy(M.t("unconfirmed.confirming"));
     return M.api.post("/me/address-confirmation/confirm", { token }).then(() => ok(false), (err) => {
       if (err.details && err.details.reason === "address_confirmed") { ok(true); return; }
-      status.fail("", { message: told(err, null, M.t("unconfirmed.not_confirmed")) });
+      status.fail("", { message: told(err, null, M.t("unconfirmed.not_confirmed"), "confirm") });
       rest(null);
     });
   }
@@ -367,7 +372,7 @@ window.Maity = window.Maity || {};
       } catch (err) {
         replaceStatus.done();
         error.textContent = err.code === "rate_limited" && err.details && err.details.retry_after
-          ? M.t("sf.rate_limited", { minutes: M.secondFactor.minutes(err.details.retry_after) }) : said(err, null).message;
+          ? M.t("sf.rate_limited", { minutes: M.secondFactor.minutes(err.details.retry_after) }) : said(err, null, "send").message;
         password.input.value = "";
         return;
       }
@@ -442,7 +447,7 @@ window.Maity = window.Maity || {};
       const status = M.statusLine();
       append(box, status.el);
       status.busy(M.t("unconfirmed.confirming"));
-      M.api.post("/me/address-confirmation/confirm", { token }).then(done, (err) => status.fail("", { message: told(err, waiting, M.t("unconfirmed.not_confirmed")) }));
+      M.api.post("/me/address-confirmation/confirm", { token }).then(done, (err) => status.fail("", { message: told(err, waiting, M.t("unconfirmed.not_confirmed"), "confirm") }));
     } else if (isLink()) M.route.go("/account/pending", { replace: true, quiet: true });
     return box;
   }

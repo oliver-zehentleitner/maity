@@ -6199,6 +6199,7 @@ window.MAITY_I18N["fr"] = {
   "unconfirmed.refused.past": "Le délai pour confirmer cette adresse est dépassé.",
   "unconfirmed.refused.rate": "L'e-mail peut être envoyé au plus 3 fois par jour. Réessayez plus tard.",
   "unconfirmed.refused.taken": "Cette adresse appartient désormais à un autre compte. Saisissez-en une autre.",
+  "unconfirmed.refused.tries": "Trop d'essais depuis votre réseau à l'instant. Réessayez dans environ {minutes} min.",
   "unconfirmed.send_again": "Renvoyer l'e-mail",
   "unconfirmed.sending": "Envoi…",
   "unconfirmed.sent": "Un nouvel e-mail est en route vers {address} ; le lien et le code précédents ne fonctionnent plus.",

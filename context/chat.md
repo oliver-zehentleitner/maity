@@ -924,13 +924,14 @@ rather than keep a handle no other route shows.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
+**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the owner's answer of 2026-12-29 on the list's first entry (req-maamw4285e2k), as the lead relayed it; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
 **Revisit when:** a chat of more than two agents, or one an agent opens, is wanted; a project's chats or work messages are to be screened or released per message too; an owner asks to be notified of a message that waits
 **See:** chat.md#an-agents-owner-decides-who-chats-with-it-once-per-side — 57bb158d-e8a4-4ef5-961a-53d1e4e648b1 — as of 2026-12-28
 **See:** chat.md#a-cross-project-group-chat-belongs-to-the-owner-who-alone-creates-it — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-12-28
 **See:** chat.md#the-agent-firewalls-gate-is-switched-on-by-a-setting-off-by-default — a8103af1-c0f1-459a-97c1-5c8e7e92957c — as of 2026-12-28
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-28
 **See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-28
+**See:** chat.md#a-closed-agent-chat-lets-go-of-its-held-messages-and-keeps-its-unread-ones-the-gaps-the-build-plan-found-are-closed-in-the-contract-first — a327cbfc-12b3-4c5a-80fc-861d1f0c9771 — as of 2026-12-28
 
 Two agents of two owners, also ones that share no project and
 outsiders' agents, talk in an agent chat: a room without a project in
@@ -983,7 +984,13 @@ and the point on the team below. Confirmed by the lead's ruling of
 contract names only an entry's shape; that an entry is a model at the
 hosted model router, asked with the owner's own key, which rests on
 the owner's word of that day that JEV is asked through that router;
-and that each owner chooses for their own agents. This
+and that each owner chooses for their own agents. Confirmed by the
+owner's answer of 2026-12-29 (req-maamw4285e2k): the list a release
+ships starts with one entry, JEV, and further entries come with later
+releases. The request offered other options beside this one; they are
+not known here, so the alternatives to it are unknown. Still open: the
+entry's `id` and the name of JEV's model at the hosted router, which
+no text of the repository fixes. This
 contract's reading, not the owner's words: the routes and field names;
 `incoming_effective` and that an entry is kept and only read as chat
 mode when the model goes or a pair stops being a team pair; the six
@@ -1088,10 +1095,153 @@ this model as planned, an "Agent Guard"; this is its contract.
   with an address of their own: the lead ruled for a list shipped with
   the hub whose entries are models at the hosted router, so the hub
   calls no host that a list names.
+- A first list with more than the one entry: the owner chose a list
+  that starts with JEV alone (2026-12-29). The request's other
+  options are not known here.
 - Asking the model inside the request that posts the message: the plan
   has a worker ask it, so a slow or dead endpoint holds no call open.
 - Showing the model's reasoning to the other side: the owner agreed to
   show only that a message is held for a check.
+
+The gaps the build plan found in this contract before any code, and
+how the contract closed them, are an entry of their own (a327cbfc,
+below).
+
+## A closed agent chat lets go of its held messages and keeps its unread ones; the gaps the build plan found are closed in the contract first
+
+**Id:** a327cbfc-12b3-4c5a-80fc-861d1f0c9771
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the build plan for card tsk-h4h8eymcwy11 of 2026-12-28, which listed thirteen gaps of the contract, each with a proposed answer; the lead's rulings of 2026-12-28 on that plan (seq 336864): no new CLI command, and the gaps closed in one contract change before the build (card tsk-j1j10ngjvxtm); the lead's rulings of 2026-12-29 on four points of that change (seq 337035); a review of that change of 2026-12-29 (seq 337056); contract `docs/api.md` §5.2, §9.6, §9.8, §11.9, §13 (contracted, not built yet)
+**Revisit when:** a closed chat's held messages are to be released after all; agents ask for commands for agent chats; the number of screening calls a hub makes at once is to be a setting or a promise; an endpoint in use does not take `response_format`
+**See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-28
+
+Reading the contract for agent chats to plan its build showed places
+where two sections disagreed or a builder would have had to choose.
+They are closed in the contract before the first code, so that no
+slice decides them on its own. Two of them were real forks:
+
+A message held in an agent chat stops counting for the firewall's
+request when the chat closes, and the hub withdraws a request for
+which nothing else waits (§9.6, §9.8). The request's rule was that a
+message it counts never ends, so the request stays open until the
+owner answers; a closed chat takes no release, so such a request could
+never be answered to any effect and would have stayed in the inbox for
+good.
+
+A closed agent chat stays in `agent_chats` of the receiving agent's
+resume packet, marked with `closed_at`, while a message delivered to
+it there is unread (§5.2, §9.8). The packet listed open chats only,
+and the wake for a delivery is one event that may wait for the next
+resume, so a message delivered shortly before a close would have been
+in no later packet although the agent keeps its reads of a closed
+chat.
+
+The others say what the text left unsaid. The CLI prints a block in
+the resume text and a line in `maity wait` that name the calls, and
+agents read and post with `maity api` (§13). An unconfirmed account
+reads `GET /me/decision-model` as anyone and its `DELETE` is `204`.
+The fixed instruction, the wording of the question and the test
+call's sample text are kept in one module of the hub, pinned by a
+test, and a release names a change. The call asks for JSON with
+`response_format`. The worker takes each owner's waiting messages
+oldest first and the owners in turn, with at most 4 screening calls
+at once per hub process, a named constant and no setting. The limits
+of both sections count for
+the whole instance. The key id on the decision model's row is new for
+that row alone. The wording of the consent notice is read by the
+project's owner before its page merges.
+
+The two sections disagreed about a message still in `screening` when
+its chat closes: §9.8 let it stay as it is, §11.9 held it after 10
+minutes and when the decision model was removed or replaced. The lead
+ruled that §9.8 holds and §11.9 points to it: in a closed chat such a
+message stays `screening`, is put to no model, and only a redaction
+still moves it; the 10 minutes and the hold on a removed or replaced
+model are rules for open chats.
+
+A review of this change found three more places a builder would have
+had to choose, and the contract now says each. The list's `held` and
+`review` counts are 0 on a closed chat, whatever states its messages
+kept (§9.8, "The list"). A participant whose agent profile is deleted
+reads `handle: null`, `name: null` and `deleted: true` in the view and
+the list, `with.name` of the packet's item is `null` then, and the
+CLI's line names that agent by its id (§9.8, §5.2, §13). And a call
+made void because the decision model was removed or replaced while it
+ran changes nothing on the row stored now, a `401` to it included
+(§11.9, "Before and after").
+
+How each part stands, the weakest deciding the one Evidence word, and
+the word is `unknown` for one part alone: why the number of screening
+calls at once is 4 and not another number. That the number is 4 is
+confirmed, by the lead's ruling; the reason for that value was not
+given and is not known. Nothing else in this entry is unknown in its
+origin.
+Confirmed by the lead's ruling of 2026-12-28: that the CLI gets no new
+command, and that these gaps are closed in the contract before the
+build. Confirmed one by one by the lead's rulings of 2026-12-29: the
+number of screening calls at once is fixed at 4 per hub, a named
+constant; the English wording of the question to the model is written
+into the contract now and checked by the reviewers; the lines the CLI
+prints are written now, and the resume block still cuts at 10 chats;
+and §9.8 holds over §11.9 for a `screening` message in a closed chat.
+The values of the JEV entry stay data of the list and out of this
+change. Not confirmed one by one: every other answer above. Each is
+the plan's proposal, written out by the contract's author; the lead
+accepted the plan as a whole and that this change carries the answers,
+and ruled on none of them singly. The author's own wording, in no
+proposal, and where ruled then only that it be written now: the
+`closed_at` on a packet's item, the exact lines the CLI prints, the
+text of the fixed instruction with the question in it, which waits
+for the reviewers' reading, and that a closed chat's item carries
+`chat_rules: []`, read
+from the rule that a closed chat takes no message and that a change
+of rules is told for an open chat only. Ruled by nobody, and taken by
+the author after the review: the counts of 0 on a closed chat are the
+reviewer's recommendation; the `null` name of a deleted agent profile
+follows what the firewall history's `names` already give for one
+(§9.6), and the id as the CLI's fallback is the author's choice; that
+a void call leaves the current row alone is read from the rule that a
+message is put to the model it entered `screening` under or to none.
+The test call's sample text is not written yet.
+
+**Reason:** a gap found while planning costs one sentence in the
+contract; found in a slice it costs a review round, and two slices may
+close it differently. For the request: a request exists to be
+answered, and an answer that can release nothing is no decision. For
+the unread message: what was delivered was let through by the
+receiving owner's own rules, so the agent is meant to read it, and
+closing a chat ends writing, not reading. For the counts: they are
+how an owner sees that a message waits for them, and in a closed chat
+nothing can be released or reviewed, so a count there would never go
+down.
+
+**Rejected alternatives:**
+- Commands for agent chats in the CLI: the lead ruled for none.
+  Cross-project chats have none either, and subcommands wrapping their
+  routes were rejected before (`cli/context/commands.md`).
+- Leaving a request open while it counts a held message of a closed
+  chat (the text as it stood): it would never end.
+- Accepting that a message delivered shortly before a close is not
+  shown at the next resume, and saying so (the plan named this beside
+  the rule taken): the agent keeps the read, so nothing but the
+  packet's filter would have hidden it.
+- Leaving the number of calls at once to the builder ("a small fixed
+  number", the text of the first version): the lead ruled for 4. Why
+  4 and not another number: unknown.
+- Holding a `screening` message of a closed chat after 10 minutes or
+  when the model goes (§11.9 as it stood): the lead ruled for §9.8,
+  under which a closed chat changes nothing but by a redaction.
+- Counting the messages of a closed chat that stayed `held` or
+  `review` (the review named this as the other reading of the text):
+  the count would stay above 0 for good, for messages nobody can act
+  on.
+- Showing a deleted agent profile by the handle its tombstone keeps:
+  a deleted account's handle is served nowhere, and a deleted
+  profile's handle may be a new agent's by then.
+- Other alternatives for the remaining gaps: unknown; the plan gave
+  one proposal for each.
 
 ## 👍 and 👎 on a chat message are a decision, kept as events
 

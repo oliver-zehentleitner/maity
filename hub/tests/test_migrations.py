@@ -3904,6 +3904,112 @@ def test_history_override_reads_null_on_an_entry_from_before_it_and_its_downgrad
     migrate(engine)
 
 
+def test_allow_incoming_reads_direct_on_every_entry_from_before_it_and_they_admit_as_before(
+    engine: Engine,
+) -> None:
+    """20261229050000 (§9.6, "Modes of an allow"): every entry stored before the revision, a
+    side's allow, a project's allow and a deny, reads `direct` and keeps its other columns, and
+    the gate judges with them as it did; an insert that names no `incoming` stores `direct`;
+    the check takes the three values only; the downgrade drops the column, a `manual` set
+    since included, and the upgrade adds it again at `direct`."""
+    from sqlalchemy import delete, insert, inspect, select, update
+    from sqlalchemy.exc import DBAPIError
+
+    from maity_hub import chat_gate, clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261229050000_allow_incoming"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("chat_access")}
+
+    assert "incoming" not in columns()
+    a, b = factory.human(engine, "a"), factory.human(engine, "b")
+    project_id = factory.project(engine, "p", owner_id=a)
+    other_project = factory.project(engine, "q", owner_id=a)
+    agent = factory.agent(engine, project_id, a, with_session=False).agent_id
+    now = clock.now()
+    shared = {"human_id": a, "agents_all": True, "by": a, "since": now}
+    old = [
+        {"id": "cha-side", "kind": "allow", "owner_id": b, "their_agents": "all",
+         "their_human": True, "allowed": "web", **shared},
+        {"id": "cha-project", "kind": "allow", "project_id": project_id, **shared},
+        {"id": "cha-deny", "kind": "deny", "project_id": other_project, **shared},
+    ]  # fmt: skip
+    before_columns = [c for c in t.chat_access.c if c.name != "incoming"]
+    with engine.begin() as conn:
+        for values in old:  # an insert names only the columns it gives: none is `incoming`
+            conn.execute(insert(t.chat_access).values(**values))
+        kept = conn.execute(select(*before_columns).order_by(t.chat_access.c.id)).all()
+
+    human, stranger = chat_gate.Party(b, "human", b), chat_gate.Party("hum-x", "human", "hum-x")
+
+    def verdicts() -> list[tuple[list[str] | None, bool]]:
+        with engine.connect() as conn:
+            entries = chat_gate._entries(conn, [a])[a]
+        return [
+            (v.waiting_for, v.denied)
+            for v in (
+                chat_gate.judge(agent, a, [human], entries, "prj-elsewhere"),  # the side's allow
+                chat_gate.judge(agent, a, [stranger], entries, project_id),  # the project's
+                chat_gate.judge(agent, a, [stranger], entries, "prj-elsewhere"),  # neither
+                chat_gate.judge(agent, a, [human], entries, other_project),  # the deny
+            )
+        ]
+
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            modes = conn.execute(
+                select(t.chat_access.c.id, t.chat_access.c.incoming).order_by(t.chat_access.c.id)
+            ).all()
+            again = conn.execute(select(*before_columns).order_by(t.chat_access.c.id)).all()
+        assert [tuple(m) for m in modes] == [
+            ("cha-deny", "direct"),
+            ("cha-project", "direct"),
+            ("cha-side", "direct"),
+        ]
+        assert [tuple(r) for r in again] == [tuple(r) for r in kept]  # nothing else changed
+        # Admitted by the side's entry, admitted by the project's, waiting without one, and
+        # stopped by the deny: what the same entries gave before the revision.
+        assert verdicts() == [([], False), ([], False), (["hum-x"], False), (None, True)]
+        with engine.begin() as conn:  # code that names no `incoming` stores the default
+            conn.execute(
+                insert(t.chat_access).values(
+                    id="cha-new", kind="allow", owner_id=b, their_agents="all",
+                    their_human=False, **shared,
+                )  # fmt: skip
+            )
+            stored = conn.execute(
+                select(t.chat_access.c.incoming).where(t.chat_access.c.id == "cha-new")
+            ).scalar_one()
+            assert stored == "direct"
+            conn.execute(delete(t.chat_access).where(t.chat_access.c.id == "cha-new"))
+        with pytest.raises(DBAPIError), engine.begin() as conn:
+            conn.execute(
+                update(t.chat_access)
+                .where(t.chat_access.c.id == "cha-side")
+                .values(incoming="open")
+            )
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.chat_access)
+                .where(t.chat_access.c.id == "cha-side")
+                .values(incoming="manual")
+            )
+        assert verdicts()[0] == ([b], False)  # `manual` admits nobody in a project
+        downgrade(engine, _before(engine, rev))
+        assert "incoming" not in columns()
+        with engine.connect() as conn:  # the entries outlive the column
+            ids = conn.exec_driver_sql("SELECT id FROM chat_access ORDER BY id").scalars().all()
+        assert ids == ["cha-deny", "cha-project", "cha-side"]
+    migrate(engine)
+
+
 def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column(
     migrated: Engine,
 ) -> None:

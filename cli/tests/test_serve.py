@@ -601,8 +601,19 @@ def test_an_error_inside_the_service_lock_is_not_read_as_a_second_service(
         pass
 
 
-def open_fds() -> int:
-    return len(os.listdir("/proc/self/fd"))
+def open_files_under(root: Path) -> set[str]:
+    """The files this process holds open under `root`. Only these: the fake hub's thread opens
+    and closes sockets of its own meanwhile, so a count of every fd is flaky (tsk-c4jvdzz4nd7v)."""
+    prefix = str(root.resolve()) + os.sep
+    held = set()
+    for fd in os.listdir("/proc/self/fd"):
+        try:
+            target = os.readlink(f"/proc/self/fd/{fd}")
+        except OSError:  # closed while we looked
+            continue
+        if target.startswith(prefix):
+            held.add(target)
+    return held
 
 
 @pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError])
@@ -619,11 +630,11 @@ def test_serve_lets_its_lock_go_on_any_error_while_opening_the_service(
         raise error("while probing")
 
     monkeypatch.setattr(serve, "open_service", open_service)
-    before = open_fds() if os.path.isdir("/proc/self/fd") else None
+    before = open_files_under(tmp_path) if os.path.isdir("/proc/self/fd") else None
     with pytest.raises(error, match="while probing"):
         serve.serve(path)
     if before is not None:
-        assert open_fds() == before
+        assert open_files_under(tmp_path) - before == set()
     with serve.one_service(tmp_path / "st"):
         pass
 
