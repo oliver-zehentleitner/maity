@@ -15719,6 +15719,10 @@
     "en": "5accc646666f68cd",
     "text": "eb5ef40e8ac3164f"
   },
+  "placements.reason.harness_missing.login_needed": {
+    "en": "e38fc0c04a7ea53e",
+    "text": "fe0c49b7acd828e0"
+  },
   "placements.reason.harness_refused": {
     "en": "528ecbceeb039333",
     "text": "83a2843d58558e60"

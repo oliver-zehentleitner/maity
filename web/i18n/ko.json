@@ -4051,6 +4051,7 @@
   "placements.reason.crash_loop": "충돌 반복",
   "placements.reason.evicted": "퇴출됨",
   "placements.reason.harness_missing": "러너에 harness가 설치되어 있지 않아요",
+  "placements.reason.harness_missing.login_needed": "harness가 러너에 설치되어 있고, 러너의 사용자로 로그인하기를 기다리고 있어요. 로그인한 뒤 “다시 시작”으로 이 배치를 다시 시작하세요",
   "placements.reason.harness_refused": "러너의 설정이 이 harness, 모드, 모델을 허용하지 않아요",
   "placements.reason.hung": "응답 없음",
   "placements.reason.image_pull": "이미지를 가져오지 못했어요",

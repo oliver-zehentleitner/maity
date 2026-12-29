@@ -4258,6 +4258,7 @@ window.MAITY_I18N["nl"] = {
   "placements.reason.crash_loop": "crashloop",
   "placements.reason.evicted": "verdrongen",
   "placements.reason.harness_missing": "de harness is niet geïnstalleerd op de runner",
+  "placements.reason.harness_missing.login_needed": "de harness is geïnstalleerd op de runner en wacht op zijn login als gebruiker van de runner; na de login moet deze plaatsing opnieuw worden gestart met ‘Opnieuw starten’",
   "placements.reason.harness_refused": "de configuratie van de runner staat deze harness, modus of dit model niet toe",
   "placements.reason.hung": "reageerde niet meer",
   "placements.reason.image_pull": "de image kon niet worden opgehaald",
