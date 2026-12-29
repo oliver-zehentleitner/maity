@@ -181,6 +181,31 @@ def test_every_write_needs_a_reason(
             {"schedule.recurrence.freq": "unknown"},
         ),
         ({"at": "2020-01-01T00:00:00Z"}, {"schedule.at": "out_of_range"}),
+        ({"at": "20991201T120000Z"}, {"schedule.at": "format"}),
+        ({"at": "2099-12-01 12:00:00+00:00"}, {"schedule.at": "format"}),
+        (
+            {"recurrence": {"freq": "daily", "note": "x"}, "times": ["07:30"], "timezone": "UTC"},
+            {"schedule.recurrence.note": "unknown"},
+        ),
+        (
+            {
+                "recurrence": {"freq": "weekly", "weekdays": ["mon", "mon"]},
+                "times": ["07:30"],
+                "timezone": "UTC",
+            },
+            {"schedule.recurrence.weekdays": "not_distinct"},
+        ),
+        (
+            {
+                "recurrence": {
+                    "freq": "monthly",
+                    "month_weekday": {"ordinal": 1, "weekday": "mon", "pad": "x" * 100},
+                },
+                "times": ["07:30"],
+                "timezone": "UTC",
+            },
+            {"schedule.recurrence.month_weekday": "invalid"},
+        ),
     ],
 )
 def test_a_schedule_is_checked(
@@ -245,6 +270,58 @@ def test_two_times_a_dst_gap_moves_onto_one_instant_are_one() -> None:
     start = datetime(2027, 3, 27, 12, 0, tzinfo=UTC)
     found = sched.due_between(schedule, start, start + timedelta(days=1), start)
     assert found == [datetime(2027, 3, 28, 1, 0, tzinfo=UTC)]
+
+
+@pytest.mark.parametrize("times", [["08:00", "18:00"], ["18:00", "08:00"]])
+def test_a_weekly_interval_counts_from_the_earliest_of_all_times(times: list[str]) -> None:
+    # Biweekly on Monday and Wednesday, set on Wednesday 2027-01-06 at 12:00: that day's 18:00
+    # is the first due time, whatever the order of `times`, and its week is the counted one.
+    schedule = {
+        "recurrence": {"freq": "weekly", "interval": 2, "weekdays": ["mon", "wed"]},
+        "times": times,
+        "timezone": "UTC",
+    }
+    set_at = datetime(2027, 1, 6, 12, 0, tzinfo=UTC)
+    found = sched.due_between(schedule, set_at, set_at + timedelta(days=14), set_at)
+    assert found == [
+        datetime(2027, 1, 6, 18, 0, tzinfo=UTC),
+        datetime(2027, 1, 18, 8, 0, tzinfo=UTC),
+        datetime(2027, 1, 18, 18, 0, tzinfo=UTC),
+        datetime(2027, 1, 20, 8, 0, tzinfo=UTC),
+    ]
+
+
+def test_two_own_duties_on_one_instant_are_too_close(
+    agent: flow.Agent, now: list[datetime]
+) -> None:
+    schedule = {"recurrence": {"freq": "daily"}, "times": ["10:00"], "timezone": "UTC"}
+    first = create(agent, body(agent.id, now, schedule=schedule))
+    assert first.status_code == 201, first.text
+    same = create(agent, body(agent.id, now, schedule=schedule))
+    assert same.status_code == 400, same.text
+    assert fields_of(same) == {"schedule": "too_close"}
+
+
+def test_a_patch_that_keeps_the_schedule_is_spaced_from_the_duty_s_own_anchor(
+    agent: flow.Agent, now: list[datetime]
+) -> None:
+    # Two biweekly own duties five minutes apart on alternate weeks never meet; a later edit
+    # of another field of the first counts its weeks from its own anchor, not from the edit.
+    weekday = sched.jf.WEEKDAYS[(now[0] + timedelta(days=2)).weekday()]
+
+    def biweekly(at: str) -> dict[str, Any]:
+        rule = {"freq": "weekly", "interval": 2, "weekdays": [weekday]}
+        return {"recurrence": rule, "times": [at], "timezone": "UTC"}
+
+    first = create(agent, body(agent.id, now, schedule=biweekly("10:00")))
+    assert first.status_code == 201, first.text
+    now[0] += timedelta(days=7)
+    other = create(agent, body(agent.id, now, schedule=biweekly("10:05")))
+    assert other.status_code == 201, other.text
+    edit = agent.patch(
+        f"{BASE}/duties/{first.json()['id']}", {"remind_minutes": 45, "reason": "slower"}
+    )
+    assert edit.status_code == 200, edit.text
 
 
 def test_an_agents_own_duties_are_bounded(agent: flow.Agent, now: list[datetime]) -> None:

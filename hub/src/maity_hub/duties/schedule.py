@@ -12,8 +12,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from maity_hub import clock
+from maity_hub import clock, jcs
 from maity_hub.jourfixe import schedule as jf
+from maity_hub.models import RFC3339, in_utc
 
 SPACING = timedelta(minutes=15)  # between any two due times (§21.1)
 HORIZON = timedelta(days=366)  # how far spacing and a one-off `at` look ahead
@@ -21,6 +22,7 @@ AT_SOONEST = timedelta(minutes=15)
 TIMES_MAX = 24
 KEYS_ONE_OFF = frozenset({"at"})
 KEYS_RECURRING = frozenset({"recurrence", "times", "timezone"})
+RECURRENCE_KEYS = frozenset({"freq", "interval", "weekdays", "month_day", "month_weekday"})
 
 
 def _policy(schedule: dict[str, Any], at: str) -> dict[str, Any]:
@@ -42,28 +44,63 @@ def one_off_at(schedule: dict[str, Any]) -> datetime:
     return clock.parse_rfc3339(str(schedule["at"])).astimezone(UTC)
 
 
+def _unknown(where: str, keys: set[Any]) -> dict[str, str]:
+    """The first unknown key under `where`, named when it is plain text; a key a database or
+    an answer could not carry (a NUL, a lone surrogate) is named by `where` alone."""
+    key = sorted(str(k) for k in keys)[0]
+    if "\x00" in key or jcs.has_lone_surrogate(key):
+        return {where: "unknown"}
+    return {f"{where}.{key}": "unknown"}
+
+
+def _one_off_errors(value: Any, now: datetime) -> dict[str, str]:
+    """`at` in strict RFC 3339 with its offset (§21.1), not any form `fromisoformat` reads."""
+    if not isinstance(value, str) or not RFC3339.fullmatch(value):
+        return {"schedule.at": "format"}
+    try:
+        at = in_utc(clock.parse_rfc3339(value))
+    except ValueError:
+        return {"schedule.at": "format"}
+    if at is None or not now + AT_SOONEST <= at <= now + HORIZON:
+        return {"schedule.at": "out_of_range"}
+    return {}
+
+
+def _recurrence_strict(rule: Any) -> dict[str, str]:
+    """What the §20.1 rules let through but a duty keeps verbatim (§21.1): a key they do not
+    name, a weekday named twice, an extra key in `month_weekday`."""
+    if not isinstance(rule, dict):
+        return {}
+    unknown = set(rule) - RECURRENCE_KEYS
+    if unknown:
+        return _unknown("schedule.recurrence", unknown)
+    weekdays = rule.get("weekdays")
+    if (
+        isinstance(weekdays, list)
+        and all(isinstance(d, str) for d in weekdays)
+        and len(set(weekdays)) != len(weekdays)
+    ):
+        return {"schedule.recurrence.weekdays": "not_distinct"}
+    nth = rule.get("month_weekday")
+    if isinstance(nth, dict) and set(nth) != {"ordinal", "weekday"}:
+        return {"schedule.recurrence.month_weekday": "invalid"}
+    return {}
+
+
 def errors(schedule: Any, now: datetime) -> dict[str, str]:
     """`details.fields` for an invalid schedule: a field the §20.1 rules refuse under
-    `schedule.<field>`, a bound of §21.1 under `schedule`."""
+    `schedule.<field>`, a bound of §21.1 under `schedule`. A schedule that passes holds no key
+    and no repeat of its own, so it is stored as sent."""
     if not isinstance(schedule, dict):
         return {"schedule": "not_an_object"}
     keys = set(schedule)
     if "at" in keys:
         if keys != KEYS_ONE_OFF:
             return {"schedule": "one_of"}
-        value = schedule["at"]
-        try:
-            at = clock.parse_rfc3339(value) if isinstance(value, str) else None
-        except ValueError:
-            at = None
-        if at is None or at.tzinfo is None:
-            return {"schedule.at": "format"}
-        if not now + AT_SOONEST <= at <= now + HORIZON:
-            return {"schedule.at": "out_of_range"}
-        return {}
+        return _one_off_errors(schedule["at"], now)
     unknown = keys - KEYS_RECURRING
     if unknown:
-        return {f"schedule.{sorted(unknown)[0]}": "unknown"}
+        return _unknown("schedule", unknown)
     found: dict[str, str] = {}
     times = schedule.get("times")
     if not isinstance(times, list) or not times:
@@ -78,19 +115,28 @@ def errors(schedule: Any, now: datetime) -> dict[str, str]:
     # stand in for the parts a duty does not have, so only its own fields can be named.
     for name, reason in jf.errors(_policy(schedule, "00:00"), "schedule.").items():
         found.setdefault(name, reason)
+    if not found:
+        found.update(_recurrence_strict(schedule.get("recurrence")))
     return found
 
 
 def anchor_date(schedule: dict[str, Any], anchor: datetime) -> date:
-    """The day a weekly `interval` counts from: the first due day after the schedule was set,
-    in its zone, as a jour fixe series counts (`jourfixe.rounds.anchor_date`)."""
+    """The day a weekly `interval` counts from: the day of the earliest due time of any of
+    its `times` after the schedule was set, in its zone, as a jour fixe series counts from its
+    first slot (`jourfixe.rounds.anchor_date`). Only a weekly `interval` above 1 reads it, so
+    every other schedule takes the anchor's day and computes nothing."""
     if is_one_off(schedule):
         return anchor.date()
     rule = schedule["recurrence"]
-    weekly_once = {**_policy(schedule, schedule["times"][0]), "recurrence": {**rule, "interval": 1}}
-    first = jf.next_slot(weekly_once, anchor, anchor.date())
+    if rule.get("freq") != "weekly" or int(rule.get("interval", 1)) <= 1:
+        return anchor.date()
+    weekly_once = {**rule, "interval": 1}
+    firsts: list[datetime] = []
+    for at in schedule["times"]:  # every weekday comes within 8 days
+        policy = {**_policy(schedule, at), "recurrence": weekly_once}
+        firsts += jf.slots_between(policy, anchor, anchor + timedelta(days=8), anchor.date())[:1]
     zone = ZoneInfo(schedule["timezone"])
-    return (first or anchor).astimezone(zone).date()
+    return (min(firsts) if firsts else anchor).astimezone(zone).date()
 
 
 def due_between(
@@ -125,6 +171,8 @@ def per_day(schedule: dict[str, Any]) -> int:
 
 
 def too_close(instants: list[datetime]) -> bool:
-    """Whether two of these due times, sorted and each once, are less than 15 minutes apart."""
-    ordered = sorted(set(instants))
+    """Whether two of these due times are less than 15 minutes apart. Each duty's own list
+    (`due_between`) holds an instant once: two of its times a DST gap moved together are one.
+    Two duties' times on one instant are two, and too close (§21.1, "Spacing")."""
+    ordered = sorted(instants)
     return any(b - a < SPACING for a, b in zip(ordered, ordered[1:], strict=False))

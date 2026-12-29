@@ -336,8 +336,10 @@ def check_bounds(
     enabled: bool,
     self_set: bool,
     now: datetime,
+    anchor: datetime,
 ) -> None:
-    """The counts and the spacing of §21.1 for the duty as it would stand."""
+    """The counts and the spacing of §21.1 for the duty as it would stand; `anchor` is the one
+    it would count from: `now` for a new duty, a new schedule or an enable, else its own."""
     d = t.duty.c
     if duty_id is None:
         mine = conn.execute(
@@ -350,7 +352,7 @@ def check_bounds(
             raise invalid({"owner": "too_many"})
     if not enabled:
         return
-    own = _instants(schedule, now, now)
+    own = _instants(schedule, anchor, now)
     if sched.too_close(own):
         raise invalid({"schedule": "too_close"})
     if not self_set:
@@ -443,7 +445,7 @@ def create(
     self_set = kind == "self"
     values.update(checked(conn, project.id, target, fields, now, None if self_set else mine))
     check_bounds(
-        conn, project.id, target, None, values["schedule"], values["enabled"], self_set, now
+        conn, project.id, target, None, values["schedule"], values["enabled"], self_set, now, now
     )
     duty_id = new_id("duty")
     conn.execute(
@@ -513,8 +515,12 @@ def update_duty(
         found = sched.errors(schedule, now)  # enabled again: its `at` must be ahead again
         if found:
             raise invalid(found)
-    check_bounds(conn, project.id, target, row.id, schedule, enabled, bool(row.self_set), now)
-    if "schedule" in values or enabling:
+    restarts = "schedule" in values or enabling
+    anchor = now if restarts else row.anchor
+    check_bounds(
+        conn, project.id, target, row.id, schedule, enabled, bool(row.self_set), now, anchor
+    )
+    if restarts:
         # Counted from the change: no due time before it opens (§21.2).
         values.update(anchor=now, last_slot=now, next_due_at=_next_due(schedule, now, now))
     if not enabled:
