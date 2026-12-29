@@ -327,6 +327,35 @@ class Helpers(unittest.TestCase):
             argv = [kind, version, "--part", "flags"] + (["--backfill"] if backfill else [])
             self.assertEqual(run(argv, None), (0, expected + "\n"), argv)
 
+    def test_only_a_higher_final_hub_release_takes_the_latest_mark(self):
+        cases = {
+            "v0.1.5": "--latest=false",  # lower: a late or repeated run of 0.1.4
+            "v0.1.4": "--latest=false",  # equal
+            "v0.1.3": "--latest",  # higher
+            "v0.1.10": "--latest=false",  # by version, not by string: 0.1.10 is higher
+            "v0.1.4a1": "--latest",  # 0.1.4 is higher than its pre-release
+            "": "--latest",  # no release yet
+            "cli-v0.1.9": "--latest",  # not a hub tag
+        }
+        for now, expected in cases.items():
+            argv = ["hub", "0.1.4", "--part", "flags", "--latest-now", now]
+            self.assertEqual(run(argv, None), (0, expected + "\n"), now)
+
+    def test_relative_links_in_cli_bullets_become_absolute_at_the_tag(self):
+        tree = cli_tree()
+        tree.trees["cli-v0.1.0a4"]["changelog.d/y.md"] = (
+            "### Added\n\n- cli: see [the runner page](docs/runners.md#upgrading),"
+            " [here](./cli/README.md), [a site](https://example.org/x) and [above](#top).\n"
+        )
+        _, out = run(["cli", "0.1.0a4"], tree)
+        (line,) = [x for x in out.splitlines() if "the runner page" in x]
+        self.assertEqual(
+            line,
+            f"- cli: see [the runner page]({BLOB}/cli-v0.1.0a4/docs/runners.md#upgrading),"
+            f" [here]({BLOB}/cli-v0.1.0a4/cli/README.md), [a site](https://example.org/x)"
+            " and [above](#top).",
+        )
+
     def test_title(self):
         self.assertEqual(run(["hub", "0.1.5", "--part", "title"], None), (0, "maity hub 0.1.5\n"))
         self.assertEqual(run(["cli", "0.1.3", "--part", "title"], None), (0, "maity CLI 0.1.3\n"))

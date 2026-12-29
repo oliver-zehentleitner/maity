@@ -152,7 +152,17 @@ jobs:
           python3 tools/release_notes.py hub "$version" --ref HEAD --repo "$GITHUB_REPOSITORY" \
             > "$RUNNER_TEMP/notes.md"
           title="$(python3 tools/release_notes.py hub "$version" --part title)"
-          flags_line="$(python3 tools/release_notes.py hub "$version" --part flags)"
+          # The release marked latest now: an older version run late or again leaves it.
+          if latest_now="$(gh release view --json tagName --jq .tagName 2>&1)"; then
+            :
+          else
+            case "$latest_now" in
+              *"release not found"*) latest_now="" ;;
+              *) echo "::error::reading the latest release: $latest_now"; exit 1 ;;
+            esac
+          fi
+          flags_line="$(python3 tools/release_notes.py hub "$version" --part flags \
+            --latest-now "$latest_now")"
           read -r -a flags <<< "$flags_line"
           if [ "${#flags[@]}" -eq 0 ]; then
             echo "::error::no release flags for $TAG"

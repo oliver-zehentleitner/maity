@@ -4,9 +4,11 @@
     python3 tools/release_notes.py hub <version> [--ref REF] [--part notes|title|flags]
     python3 tools/release_notes.py cli <version> [--ref REF] [--part notes|title|flags]
 
-Every file is read from git at the tag (`v<version>` or `cli-v<version>`, or
+The files are read from git at the tag (`v<version>` or `cli-v<version>`, or
 --ref), so it runs the same in the tag's own checkout and in a checkout of main
-that has fetched the tags.
+that has fetched the tags. One exception: web/whats-new.json is read at HEAD
+when the tag's copy lacks the version (or the file), as a later checkout may
+hold the lines of an older release.
 
 The hub: when `docs/upgrade/<version>.release.md` exists at the tag, it is the
 release's text, printed unchanged; the lead writes it at the release fold
@@ -25,14 +27,15 @@ release's text, printed unchanged; the lead writes it at the release fold
 The CLI: the changelog bullets for the CLI or the runner (`cli:`, `runner:`,
 `hub, cli:` ...) that are in CHANGELOG.md or changelog.d/ at this tag and were
 not at the previous cli-v* tag, then PyPI for `maity` and, where the tag has
-it, the runner package, then the link to CHANGELOG.md.
+it, the runner package, then the link to CHANGELOG.md. A bullet's relative
+links are made absolute at the tag.
 
 A part whose source is missing at the tag is left out.
 
 --part title prints the release's title; --part flags prints the options for
 `gh release create`: a pre-release (a, b, rc) is marked so and never latest, a
-CLI release is never latest, a final hub release is latest. With --backfill no
-release is latest.
+CLI release is never latest, a final hub release is latest only when it is
+higher than the hub tag --latest-now names (or there is none). With --backfill no release is latest.
 """
 
 from __future__ import annotations
@@ -55,7 +58,9 @@ BOLD = re.compile(r"- \*\*(?P<text>.+?)\*\*")
 PULLS = re.compile(r"merged since (?P<since>\S+): (?P<count>\d+) pull requests")
 MIGRATIONS = re.compile(r"\b(?:has (?P<count>\d+|one) migrations?\b|(?P<none>No migration)\b)")
 CHART = re.compile(r"The chart goes to (?P<chart>\d+\.\d+\.\d+)")
-NEWEST_CLI = re.compile(r"names CLI (?P<cli>\d+\.\d+\.\d+\S*?) as the newest")
+# A link target that is neither a URL with a scheme nor an anchor of the page itself.
+RELATIVE_LINK = re.compile(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^)\s]+)\)")
+NEWEST_CLI =re.compile(r"names CLI (?P<cli>\d+\.\d+\.\d+\S*?) as the newest")
 
 
 class Git:
@@ -239,6 +244,18 @@ def blob(repo: str, tag: str, path: str) -> str:
     return f"https://github.com/{repo}/blob/{tag}/{path}"
 
 
+def absolute_links(text: str, repo: str, tag: str) -> str:
+    """Markdown links relative to CHANGELOG.md (the repository root) made absolute at the tag.
+
+    A release page is not in the repository, so a relative link there leads nowhere.
+    """
+
+    def absolute(found: re.Match[str]) -> str:
+        return "](" + blob(repo, tag, found.group(1).removeprefix("./")) + ")"
+
+    return RELATIVE_LINK.sub(absolute, text)
+
+
 def changelog_line(source, ref: str, repo: str, tag: str, version: str | None) -> list[str]:
     text = source.read(ref, "CHANGELOG.md")
     if text is None:
@@ -313,7 +330,7 @@ def cli_notes(source, version: str, ref: str, repo: str) -> str:
     out = [head, ""]
     out += ["## What's new", ""]
     if new:
-        out += [f"- {b}" for b in new]
+        out += [f"- {absolute_links(b, repo, tag)}" for b in new]
     else:
         out.append(f"No change for the CLI or the runner in the changelog{since}.")
     out += ["", "## Get it", ""]
@@ -331,13 +348,27 @@ def cli_notes(source, version: str, ref: str, repo: str) -> str:
     return "\n".join(out).rstrip("\n") + "\n"
 
 
-def flags(kind: str, version: str, backfill: bool) -> list[str]:
+def flags(kind: str, version: str, backfill: bool, latest_now: str = "") -> list[str]:
+    """The options for `gh release create`.
+
+    latest_now is the tag of the release marked latest now ("" for none): a
+    final hub version is marked latest only when it is higher than that one,
+    so a job that runs late, or again, does not move the mark back.
+    """
     out = ["--prerelease"] if is_prerelease(version) else []
-    if backfill or kind == "cli" or is_prerelease(version):
+    if backfill or kind == "cli" or is_prerelease(version) or not_higher(version, latest_now):
         out.append("--latest=false")
     else:
         out.append("--latest")
     return out
+
+
+def not_higher(version: str, latest_now: str) -> bool:
+    """True when latest_now is a hub tag of this version or a higher one, compared as versions."""
+    if not latest_now.startswith("v"):
+        return False
+    now = version_key(latest_now[1:])
+    return now is not None and version_key(version) <= now
 
 
 def main(argv: list[str] | None = None, source=None) -> int:
@@ -348,6 +379,11 @@ def main(argv: list[str] | None = None, source=None) -> int:
     parser.add_argument("--part", choices=["notes", "title", "flags"], default="notes")
     parser.add_argument("--backfill", action="store_true", help="no release is marked latest")
     parser.add_argument("--repo", default=REPO, help=f"owner/name for the links (default {REPO})")
+    parser.add_argument(
+        "--latest-now",
+        default="",
+        help="the tag of the release marked latest now; only a higher final hub version is marked",
+    )
     args = parser.parse_args(argv)
     if version_key(args.version) is None:
         print(f"version {args.version!r} is not like 0.1.5 or 0.1.0a4", file=sys.stderr)
@@ -356,7 +392,7 @@ def main(argv: list[str] | None = None, source=None) -> int:
         print(title(args.kind, args.version))
         return 0
     if args.part == "flags":
-        print(" ".join(flags(args.kind, args.version, args.backfill)))
+        print(" ".join(flags(args.kind, args.version, args.backfill, args.latest_now)))
         return 0
     source = source or Git()
     ref = args.ref or tag_of(args.kind, args.version)

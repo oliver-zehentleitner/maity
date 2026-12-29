@@ -414,6 +414,57 @@ stated; that inferred part is why the entry's Evidence is `inferred`.
 switching to betas or release candidates. No reason beyond the decision
 was stated for rejecting them.
 
+## Every `v*` and `cli-v*` tag gets a GitHub release; a written release text wins over a generated one, and only a higher final hub version takes "latest"
+
+**Id:** c9e41394-4baf-4a15-8143-ec06a8aa9a40
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-y8z78nqhrttb, its approved plan and the lead's rulings on it, 2026-12-29, including those on the review findings of pull request #2915; `tools/release_notes.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `release-backfill.yml`, `hub/README.md` § Releases
+**Revisit when:** the CLI and the hub share one version or one tag, or the backfill has run and its workflow is removed
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-29
+**See:** process.md#every-hub-release-ships-an-upgrade-page-and-the-release-is-refused-without-it — eb6ffcd4-28b0-4413-bc51-db3ead6cefb5 — as of 2026-12-29
+
+After the PyPI upload, `release-hub.yml` and `release-cli.yml` create the
+tag's GitHub release. Four rules decide what it looks like:
+
+- **The text.** A hub release whose tag holds
+  `docs/upgrade/<version>.release.md` gets that file as it is; the lead
+  writes it at the release fold. Without the file, `tools/release_notes.py`
+  makes a frame from the tag's sources (changelog section, What's new,
+  upgrade page) and leaves out any part it cannot derive, such as a count
+  the upgrade page does not name. What's new is the one source read
+  outside the tag: when the tag's `web/whats-new.json` lacks the version,
+  the checkout's copy is read. A CLI release lists the changelog's CLI and
+  runner bullets that are new since the previous `cli-v*` tag.
+- **Latest.** Only a final hub version is marked latest, and only when it
+  is higher, compared as versions, than the release marked latest now (or
+  there is none). A pre-release and every CLI release are never marked.
+- **Existing releases.** A release that exists already is left as it is,
+  the hand-made v0.1.5 included; a re-run of a job changes nothing.
+- **The backfill.** The tags pushed before this change get their releases
+  from a one-off `workflow_dispatch` workflow, dry run by default, which
+  marks none latest. It covers 25 tags: v0.1.1 to v0.1.4, cli-v0.1.0a4 to
+  a20, and cli-v0.1.0 to cli-v0.1.3; not v0.1.0 and not the hub's
+  pre-releases. The workflow is removed after the owner has run it.
+
+**Reason:** a release text written by hand says what cannot be derived
+from the repository's files, so it wins where it exists; the earlier tags
+have no such file, so the generated frame is needed beside it. If GitHub
+picked latest itself by date, a later CLI tag would take it from the hub.
+A job for an older hub version that runs late, or again, would otherwise
+move the mark back from a newer release (found in the review of this
+change). A workflow run needs no one's login on a machine and leaves a log
+of what it created. The scope of the backfill and the removal of its
+workflow are the lead's rulings; no reason beyond them was stated.
+
+**Rejected alternatives:**
+- Generated text only: a hand-written text cannot be derived.
+- A written file per release only: the backfill's tags have none.
+- Letting GitHub choose latest by date: a later CLI tag would take it.
+- A local script for the backfill: it needs the owner's login and leaves
+  no log.
+
 ## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
 
 **Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
