@@ -177,7 +177,8 @@ ENTRIES: tuple[Entry, ...] = (
     # agents
     Entry("MAITY_AGENT_FIREWALL", "agents", "off"),
     # the decision model (§11.9): which an owner may have, the operator's private hosts, and
-    # the probability from which a model of the decisions form says yes
+    # the probability from which a model of the decisions form says yes for an owner who set no
+    # threshold of their own
     Entry("MAITY_DECISION_MODEL", "agents", "any"),
     Entry("MAITY_DECISION_MODEL_HOSTS", "agents"),
     Entry("MAITY_DECISION_MODEL_THRESHOLD", "agents", "0.9"),

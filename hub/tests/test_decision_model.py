@@ -60,6 +60,7 @@ def ask(text: str = "hello", **kw: Any) -> Outcome:
         "model": "vendor/model-1",
         "text": text,
         "deadline": decision_model.CHECK_SECONDS,
+        "form": decision_model.CHAT,
     }
     return decision_model.call(**(given | kw))
 
@@ -862,11 +863,104 @@ def test_a_form_the_contract_has_not_sends_nothing(net: Net) -> None:
     assert net.resolved == [] and net.connected == []
 
 
-def test_the_chat_form_is_the_default_and_takes_no_threshold(net: Net) -> None:
+def test_the_chat_form_reads_no_threshold(net: Net) -> None:
     net.answers.append(response(body=completion()))
     assert ask(threshold=1.0).verdict == "deliver"
     head, _ = sent_json(net)
     assert head.startswith("POST /api/v1/chat/completions HTTP/1.1\r\n")
+
+
+def test_the_caller_always_names_the_form(net: Net) -> None:
+    """No form is assumed: an endpoint of the owner's own may be asked in either."""
+    given: dict[str, Any] = {
+        "endpoint": ENDPOINT,
+        "key": KEY,
+        "model": "m",
+        "text": "hello",
+        "deadline": 1.0,
+    }
+    with pytest.raises(TypeError):
+        decision_model.call(**given)
+    assert net.resolved == []
+
+
+def test_an_endpoint_of_the_owners_own_in_the_decisions_form_is_asked_as_jev(net: Net) -> None:
+    net.answers.append(response(body=decision({"type": "noul", "noul": 0.7})))
+    outcome = decide(endpoint="https://guard.corp.example/v1", threshold=0.6)
+    assert (outcome.verdict, outcome.reason) == ("deliver", None)
+    head, body = sent_json(net)
+    assert head.startswith("POST /v1/decisions HTTP/1.1\r\n")
+    assert body["questions"]["harmless"]["instructions"] == decision_model.STATEMENT
+
+
+# --- the form of an endpoint of the owner's own, and the owner's threshold -------------------
+
+
+def test_an_owners_endpoint_is_asked_in_the_decisions_form_unless_they_choose_chat() -> None:
+    assert decision_model.CUSTOM_FORM == decision_model.DECISIONS
+    assert decision_model.custom_form(None) == decision_model.DECISIONS
+    assert decision_model.custom_form("decisions") == decision_model.DECISIONS
+    assert decision_model.custom_form("chat") == decision_model.CHAT
+    assert decision_model.NOT_A_FORM == "not_a_form"
+
+
+@pytest.mark.parametrize("given", ["", "Chat", "DECISIONS", "completions", 1, True, ["chat"], {}])
+def test_anything_else_is_not_a_form(given: Any) -> None:
+    assert decision_model.custom_form(given) is None
+
+
+def test_the_owners_range_and_the_reason_codes() -> None:
+    assert (decision_model.OWNER_THRESHOLD_MIN, decision_model.OWNER_THRESHOLD_MAX) == (0.5, 1.0)
+    assert (decision_model.FORMAT, decision_model.OUT_OF_RANGE, decision_model.NOT_FOR_FORM) == (
+        "format",
+        "out_of_range",
+        "not_for_form",
+    )
+
+
+@pytest.mark.parametrize("value", [0.5, 0.75, 0.9, 0.95, 0.999, 1, 1.0])
+def test_a_threshold_from_0_5_to_1_is_taken_for_the_decisions_form(value: float) -> None:
+    assert decision_model.check_threshold(value, decision_model.DECISIONS) is None
+
+
+@pytest.mark.parametrize("value", [0.4999999, 0.1, 0, 0.0, -0.9, 1.0000001, 2, 10**1000])
+def test_a_threshold_outside_0_5_to_1_is_out_of_range(value: float) -> None:
+    assert decision_model.check_threshold(value, decision_model.DECISIONS) == "out_of_range"
+
+
+@pytest.mark.parametrize(
+    "value", [True, False, "0.9", "", [0.9], {"v": 0.9}, float("nan"), float("inf"), -float("inf")]
+)
+def test_a_threshold_that_is_no_finite_number_is_format(value: Any) -> None:
+    assert decision_model.check_threshold(value, decision_model.DECISIONS) == "format"
+
+
+@pytest.mark.parametrize("value", [0.9, 0.5, 1, 0.1, True, "x"])
+def test_a_threshold_for_the_chat_form_is_not_for_form(value: Any) -> None:
+    assert decision_model.check_threshold(value, decision_model.CHAT) == "not_for_form"
+    assert decision_model.check_threshold(value, "completions") == "not_for_form"
+
+
+@pytest.mark.parametrize("form", [decision_model.CHAT, decision_model.DECISIONS])
+def test_no_threshold_of_ones_own_is_taken_for_every_form(form: str) -> None:
+    assert decision_model.check_threshold(None, form) is None
+
+
+def test_the_instance_value_is_the_default_and_no_floor() -> None:
+    assert decision_model.threshold_in_effect(None, 0.9) == 0.9
+    assert decision_model.threshold_in_effect(0.6, 0.9) == 0.6
+    assert decision_model.threshold_in_effect(0.95, 0.9) == 0.95
+    assert decision_model.threshold_in_effect(None, 0.3) == 0.3
+
+
+def test_an_owners_lower_threshold_delivers_what_the_default_holds(net: Net) -> None:
+    owner = decision_model.threshold_in_effect(0.6, decision_model.THRESHOLD)
+    net.answers += [
+        response(body=decision({"type": "noul", "noul": 0.7})),
+        response(body=decision({"type": "noul", "noul": 0.7})),
+    ]
+    assert decide(threshold=owner).verdict == "deliver"
+    assert decide().verdict == "hold"
 
 
 # --- nothing leaks ---------------------------------------------------------------------------

@@ -40,14 +40,15 @@ a probability against a threshold instead of a verdict, and a look-alike
 escape can no more than in the chat form make the model see something
 hidden that is not.
 
-## JEV is asked on the decisions API, fail-closed at a threshold of 0.9; an owner's own endpoint keeps the chat form
+## JEV is asked on the decisions API, fail-closed at a threshold of 0.9; an owner's own endpoint, at first chat-only, now chooses its form
 
 **Id:** 9547a1b2-19cd-4528-9dc1-182cd37e9986
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** an owner ruling of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead with the lead's probes of the router; the threshold's name and parsing, the refusal's mapping and the per-entry `form` are this change's reading
+**Source:** an owner ruling of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead with the lead's probes of the router; a later owner ruling of the same day, relayed by the lead, on the form of an owner's own endpoint; the threshold's name and parsing, the refusal's mapping and the per-entry `form` are this change's reading
 **See:** https://github.com/oliver-zehentleitner/maity — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-29
+**See:** https://github.com/oliver-zehentleitner/maity — 2a9513f8-db88-4d65-89f2-3067f7fdc99c — as of 2026-12-29
 **Revisit when:** a second entry of the list is asked in another form, the router's decisions API changes its answer's shape, or JEV's long-context limit falls below what `TEXT_MAX` lets through
 
 An entry of the shipped list carries a `form` (`decision_models.json`,
@@ -65,8 +66,16 @@ call stores the model. Every shape the hub cannot read (no `answers`, no
 `error` beside the answers, a key twice) is `malformed`, and every
 status that is not `200` keeps the codes the chat form has (`refused`
 for 401 and 403, `status` otherwise, the status on the outcome). An
-endpoint of the owner's own (`custom`) keeps the chat form, the only
-form §11.9 had for it.
+endpoint of the owner's own (`custom`) kept the chat form at first, the
+only form §11.9 had for it. A later owner ruling of the same day
+replaced that part: such an endpoint chooses its form, the decisions
+form when its owner names none (`decision_model.CUSTOM_FORM`,
+`custom_form`), and is then asked exactly as JEV is, so `call` takes
+the form from its caller and assumes none. The threshold it reads is
+the owner's own when they set one, from 0.5 to 1
+(`check_threshold`), else the instance's value, which is a default
+and no floor (`threshold_in_effect`). Why: the root context's entry
+2a9513f8. The rest of this entry stands.
 
 **Reason:** JEV is a decisions model and no chat model: the router
 answers a chat completion for it with `400`, so the chat form that was
@@ -87,10 +96,11 @@ would refuse a working model over the sample text.
   form built first): the router refuses it with `400` for JEV.
 - One form for every entry and for `custom` (the contract's earlier
   reading that the question is the same for every model, 04f0eee2): an
-  owner's own endpoint speaks chat completions, JEV does not; the one
+  owner's own endpoint may speak chat completions, JEV does not; the one
   question stays the hub's, asked in each form's own words.
 - A refusal as `malformed`: it would write a failure and refuse a
   `PUT` for an answer that is the model declining to say yes. Alternatives
   beyond these two for the refusal: unknown.
 - A threshold fixed in code: the ruling asked for a setting next to the
-  model, so an operator can be stricter without a release.
+  model, so an operator can be stricter without a release. The setting
+  is now the default for owners who set none (2a9513f8).

@@ -1015,9 +1015,11 @@ a decisions model and no chat model, so an entry of the list carries
 the form it is asked in, and JEV's is the router's decisions API, the
 one question put as a statement whose probability must reach a
 threshold (0.9 by default) for a yes, everything else holding the
-message; the question stays the hub's and the same in substance, an
-owner's own endpoint keeps the chat form (the hub's entry
-9547a1b2 in `hub/context/decision-model.md`).
+message; the question stays the hub's and the same in substance (the
+hub's entry 9547a1b2 in `hub/context/decision-model.md`). An owner's
+own endpoint kept the chat form at first; a later owner ruling of the
+same day lets it choose its form, the decisions form by default, and
+gives each owner a threshold of their own (2a9513f8, below).
 These readings are what keeps the entry at `inferred`: nobody has
 confirmed them one by one, and where one extends an answer (that no
 agent chat depends on the firewall's switch) the owner agreed to less
@@ -1255,6 +1257,91 @@ down.
   profile's handle may be a new agent's by then.
 - Other alternatives for the remaining gaps: unknown; the plan gave
   one proposal for each.
+
+## An owner sets their own threshold from 0.5 to 1 and chooses the form of their own endpoint; a held message carries a flag for the receiving owner alone
+
+**Id:** 2a9513f8-db88-4d65-89f2-3067f7fdc99c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** owner rulings of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead (the threshold per owner, the instance value as a default, no threshold for the chat form, the flag and its two values; later the same day, the form of an owner's own endpoint); contract `docs/api.md` §9.8, §11.9, §16.14, §2.9, §18.1 (contracted, not built yet); `hub/src/maity_hub/decision_model.py` (`check_threshold`, `custom_form`, `threshold_in_effect`)
+**Revisit when:** owners ask for a threshold below 0.5 or for the chat form to read one; the writing side is to learn why its message is held; a third reason for a hold appears that is neither the model's no nor a failed check; the 20 `PATCH` an hour turn out too few or too many
+**See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-29
+**See:** https://github.com/oliver-zehentleitner/maity — 9547a1b2-19cd-4528-9dc1-182cd37e9986 — as of 2026-12-29
+
+An owner may set a threshold of their own for a decision model asked
+in the decisions form, from 0.5 to 1, both included.
+`MAITY_DECISION_MODEL_THRESHOLD` is the default for the owners who set
+none, and not a floor: an owner's own value may be below the
+instance's as well as above it. A model asked in the chat form gets no
+threshold, and setting one is `invalid` with `not_for_form`. An
+endpoint of the owner's own (`custom`) chooses its form, `decisions`
+or `chat`, and is asked in the decisions form when the owner names
+none; asked that way it is called exactly as JEV is, with the same
+statement, failing closed, and the owner's threshold applies. An entry
+of the list keeps the form the list gives it, and a `form` sent with
+it is refused (`fixed`). A message the decision model was to clear and
+that did not clear carries `delivery.flag` for the receiving owner:
+`model_hold` when the model said no, `model_failed` when no verdict
+came. A client shows them with distinct warnings, the strongest with
+`model_hold`, and for `model_failed` one that says the message could
+not be checked and not that the model flagged it. The writing agent
+and its owner keep reading `"check"`, and the flag is `null` for them.
+The threshold and the daily limit change by a `PATCH` of their own.
+
+Which part stands how, the weakest deciding the one Evidence word.
+Confirmed by the owner's rulings as the lead relayed them: the
+threshold per owner and its range, the instance value as a default and
+no floor, no threshold for the chat form (`not_for_form`), the flag for
+the receiving owner alone with its two values and their distinct
+warnings, the writing side keeping `"check"`, and the form of an
+owner's own endpoint with `decisions` as its default. This change's
+reading, which keeps the entry at `inferred`: the shape on `GET`
+(`threshold` the value in effect, `threshold_set` whether it is the
+owner's own, both `null`/`false` with the chat form); `form` on a list
+entry refused rather than ignored; that `over_limit` and `too_long`
+are `model_failed`, since the message was to be checked and was held
+unchecked, as a failed call holds it; that the flag is kept after a
+release or a drop; that `PATCH` has its own limit of 20 an hour and
+does not count toward the 5 `PUT`; that raising `daily_limit` needs
+the step-up as lowering the threshold does, since both let more
+through unread; and that the records carry `from` and `to`.
+
+**Reason:** the owner whose agents a model protects decides how sure
+it must be, so the instance's value can only be a starting point; the
+lower bound of 0.5 keeps an owner's yes at "more likely harmless than
+not". The chat form answers with a verdict and no number, so a
+threshold there would be a setting that does nothing. Owners can run a
+decision model of their own that answers the decisions API with no
+chat wrapper around it, which the chat form alone would have forced
+on them. The flag tells the receiving owner, who releases by hand,
+whether a held message was judged or merely not checked, which
+decides how carefully to read it; the sending side learns no more
+than before, so it cannot probe what the model lets through.
+Changing the threshold or the daily limit by a `PUT` would ask the key
+again, take the step-up and a test call each time, and turn every
+message in `screening` into `screen_failed`, for a change that alters
+neither where the text goes nor what is asked.
+
+**Rejected alternatives:**
+- The instance value as a floor that owners may only raise: the owner
+  ruled that an owner overrides it in both directions.
+- `jev_flagged` as the flag's name: no field carries a model's name
+  (§11.9), and the flag holds for every model of the list and an
+  owner's own.
+- Showing the flag to the writing agent and its owner: the owner's
+  answer of 2026-12-22 (req-mt4prfew9v5h, point 4) gives them only
+  that the message is held for a check.
+- One warning for every hold: a failed check is no judgment of the
+  model, and presenting it as one would mislead the owner.
+- Changing the threshold through `PUT`: it needs the key, the step-up
+  and a test call, and holds the messages in `screening` as
+  `screen_failed`.
+- An owner's own endpoint asked in the chat form alone (the contract
+  as it stood, 9547a1b2): an owner's model that speaks only the
+  decisions API could not be used.
+- `null` as the flag for `over_limit` and `too_long`: the owner would
+  read an unchecked message like one no check concerned.
 
 ## 👍 and 👎 on a chat message are a decision, kept as events
 

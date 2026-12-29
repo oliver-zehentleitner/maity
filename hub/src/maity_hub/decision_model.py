@@ -8,9 +8,13 @@ logs what that paragraph allows from the `Outcome`. `call` never raises: every r
 the endpoint, the message's text or what the endpoint answered.
 
 The call has two forms (§11.9, "The form"): `CHAT`, the instruction and a JSON verdict from
-`{endpoint}/chat/completions`, for an endpoint of the owner's own; and `DECISIONS`, the one
-question as a statement and the probability that it is true from `{endpoint}/decisions`, for
-an entry of the list whose `form` says so (JEV), yes from `THRESHOLD` on.
+`{endpoint}/chat/completions`; and `DECISIONS`, the one question as a statement and the
+probability that it is true from `{endpoint}/decisions`, yes from the threshold in effect on.
+An entry of the list is asked in the form its `form` names (JEV: `DECISIONS`); an endpoint of
+the owner's own in the form the owner chose for it, `DECISIONS` unless they chose `CHAT`
+(`custom_form`). Only the decisions form reads a threshold: the owner's own, in
+`OWNER_THRESHOLD_MIN` to `OWNER_THRESHOLD_MAX` (`check_threshold`), else the instance's
+default (`threshold_in_effect`).
 
 The call goes through `outbound.read` (§11.1) with the differences §11.9 names: `POST`, no
 redirect, the deadline the caller gives (`CHECK_SECONDS` for a check, `TEST_CALL_SECONDS` for
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 import secrets
 import time
@@ -87,8 +92,12 @@ TEST_CALL_SECONDS = 10.0  # the test call of a `PUT`, the whole call
 # to a slower long-context mode. Only a text made mostly of hidden characters gets past
 # that as `escape` writes it (up to 10 characters each, `\u{10fffd}`): slower, not refused.
 TEXT_MAX = 4000
-# The noul from which the decisions form answers yes (`MAITY_DECISION_MODEL_THRESHOLD`).
+# The noul from which the decisions form answers yes for an owner who set no threshold of their
+# own: the default of `MAITY_DECISION_MODEL_THRESHOLD`, a default and no floor.
 THRESHOLD = 0.9
+# What an owner may set as their own threshold (`check_threshold`), both ends included.
+OWNER_THRESHOLD_MIN = 0.5
+OWNER_THRESHOLD_MAX = 1.0
 ENDPOINT_MAX = 300  # characters of an endpoint as an owner writes it
 KEY_MAX = 500
 MAX_TOKENS = 200
@@ -104,6 +113,12 @@ STATUS = "status"  # any other answer that is not 200, a redirect included
 MALFORMED = "malformed"  # too large, or no verdict (no answer of the decisions form)
 TOO_LONG = "too_long"  # the text is over TEXT_MAX code points and was not sent
 NOT_AN_ENDPOINT = "not_an_endpoint"  # what `check_endpoint` refuses (`details.fields.endpoint`)
+NOT_A_FORM = "not_a_form"  # what `custom_form` refuses (`details.fields.form`)
+# What `check_threshold` gives (`details.fields.threshold`): not a number, a bool, not finite;
+# outside OWNER_THRESHOLD_MIN to OWNER_THRESHOLD_MAX; a threshold for a model of the chat form.
+FORMAT = "format"
+OUT_OF_RANGE = "out_of_range"
+NOT_FOR_FORM = "not_for_form"
 
 DELIVER = "deliver"
 HOLD = "hold"
@@ -115,6 +130,48 @@ CHAT = "chat"  # `POST {endpoint}/chat/completions`, the instruction and a verdi
 DECISIONS = "decisions"  # `POST {endpoint}/decisions`, the statement and a noul
 FORMS = (CHAT, DECISIONS)
 QUESTION_KEY = "harmless"  # the one question's name in `questions` and `answers`
+# The form of an endpoint of the owner's own when the owner names none: a model they host may
+# answer the decisions API with no chat wrapper around it.
+CUSTOM_FORM = DECISIONS
+
+
+def custom_form(value: object) -> str | None:
+    """The form an endpoint of the owner's own is asked in, as `form` of a `PUT` gives it:
+    `CUSTOM_FORM` when it is left out (None), `CHAT` or `DECISIONS` as written, and None for
+    anything else (`NOT_A_FORM`). An entry of the list takes its form from the list."""
+    if value is None:
+        return CUSTOM_FORM
+    return value if isinstance(value, str) and value in FORMS else None
+
+
+# --- the owner's threshold (§11.9, `threshold`) ----------------------------------------------
+
+
+def check_threshold(value: object, form: str) -> str | None:
+    """None when `value` is a threshold an owner may set for a model asked in `form`, else the
+    reason code for `details.fields.threshold`. None (`null`, no threshold of their own) is
+    taken for every form. Any other value is `NOT_FOR_FORM` unless `form` is `DECISIONS`, the
+    only form that reads one; then `FORMAT` for what is no JSON number (a bool included) or is
+    not finite, and `OUT_OF_RANGE` outside `OWNER_THRESHOLD_MIN` to `OWNER_THRESHOLD_MAX`."""
+    if value is None:
+        return None
+    if form != DECISIONS:
+        return NOT_FOR_FORM
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return FORMAT
+    if isinstance(value, float) and not math.isfinite(value):
+        return FORMAT
+    # Compared and not converted: an integer of a thousand digits, which no float holds, is
+    # simply above the range.
+    if not OWNER_THRESHOLD_MIN <= value <= OWNER_THRESHOLD_MAX:
+        return OUT_OF_RANGE
+    return None
+
+
+def threshold_in_effect(own: float | None, default: float) -> float:
+    """The threshold a call of the decisions form reads: the owner's own when they set one,
+    else `default`, the instance's `MAITY_DECISION_MODEL_THRESHOLD`, which is no floor."""
+    return default if own is None else own
 
 
 # --- the endpoint as text (§11.9, `endpoint`) ------------------------------------------------
@@ -384,8 +441,8 @@ def call(
     model: str,
     text: str,
     deadline: float,
+    form: str,
     operator_hosts: Collection[str] = (),
-    form: str = CHAT,
     threshold: float = THRESHOLD,
 ) -> Outcome:
     """Puts `text` to the model behind `endpoint` once and returns the `Outcome`; never raises.
@@ -394,9 +451,10 @@ def call(
     `operator_hosts`: `MAITY_DECISION_MODEL_HOSTS` as the caller reads it (empty unless the
     instance runs `any`); an endpoint on one of them may be on a private, shared or unique local
     address, never on loopback, unspecified, link-local or multicast. A text over `TEXT_MAX`
-    code points is not sent (`TOO_LONG`). `form`: `CHAT` for an endpoint of the owner's own,
-    the `form` of the list's entry for one of it (`DECISIONS` for JEV). `threshold`:
-    `MAITY_DECISION_MODEL_THRESHOLD`, read by the decisions form alone (`parse_decision`)."""
+    code points is not sent (`TOO_LONG`). `form`, which the caller always names: the `form` of
+    the list's entry (`DECISIONS` for JEV), or for an endpoint of the owner's own the form
+    stored for it (`custom_form`). `threshold`: the one in effect (`threshold_in_effect`), read
+    by the decisions form alone (`parse_decision`)."""
     started = time.monotonic()
 
     def outcome(

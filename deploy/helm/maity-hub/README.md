@@ -310,14 +310,15 @@ extraEnv:
 
 The decision model's three settings (`MAITY_DECISION_MODEL`, default `any`,
 `MAITY_DECISION_MODEL_HOSTS`, default empty, and
-`MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`) have no value of their own
+`MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`, the default for the owners
+who set no threshold of their own and not a floor) have no value of their own
 here either; what each does is in
 [`hub/README.md`](../../../hub/README.md#configuration):
 
 ```yaml
 extraEnv:
   - {name: MAITY_DECISION_MODEL, value: openrouter}
-  # a stricter yes from JEV than the default 0.9:
+  # a stricter default yes than 0.9, for owners who set no threshold of their own:
   # - {name: MAITY_DECISION_MODEL_THRESHOLD, value: "0.95"}
   # or, under `any`, a model on the operator's own network:
   # - {name: MAITY_DECISION_MODEL_HOSTS, value: "model.corp.example"}

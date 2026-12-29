@@ -43,7 +43,8 @@ DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
 
 # MAITY_DECISION_MODEL (§16.14): `any`, the default, is the router and an owner's own endpoint.
 DECISION_MODELS = ("off", "openrouter", "any")
-# MAITY_DECISION_MODEL_THRESHOLD (§16.14), decision_model.THRESHOLD.
+# MAITY_DECISION_MODEL_THRESHOLD (§16.14), decision_model.THRESHOLD: the default for owners who
+# set no threshold of their own (§11.9), not a floor.
 DECISION_MODEL_THRESHOLD = 0.9
 
 
@@ -246,7 +247,8 @@ class Settings:
     # owners may have their agents' incoming messages checked by. MAITY_DECISION_MODEL_HOSTS:
     # the hosts an owner's endpoint may be called on at a private, shared or unique local
     # address, read only under `any` and empty otherwise. MAITY_DECISION_MODEL_THRESHOLD: the
-    # probability from which a model of the decisions form (JEV) says a message is harmless.
+    # probability from which a model of the decisions form (JEV) says a message is harmless,
+    # for the owners who set no threshold of their own: a default, no floor.
     decision_model: str = "any"
     decision_model_hosts: tuple[str, ...] = ()
     decision_model_threshold: float = DECISION_MODEL_THRESHOLD

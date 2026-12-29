@@ -18,8 +18,27 @@
   statement that the message is harmless, and a yes only for a probability
   at or above the threshold; a lower one or a refusal holds the message.
   Also added: the check of an owner's endpoint, the fixed instruction with
-  which such an endpoint is asked through `chat/completions`, the test call's
+  which a model of the chat form is asked through `chat/completions`, the test call's
   sample text, and the call itself. The call sends only `https` on port 443, follows
   no redirect, takes 20 seconds for a check and 10 for the test call, reads
   at most 64 KiB, and gives a verdict or one of `unreachable`, `refused`,
   `status` and `malformed`.
+- hub: the owner's own threshold and the form of an owner's own endpoint, in
+  the library, with no route yet (`docs/api.md` §11.9): an owner may set a
+  threshold from 0.5 to 1 for a model of the decisions form, refused as
+  `format`, `out_of_range` or, with the chat form, `not_for_form`;
+  `MAITY_DECISION_MODEL_THRESHOLD` is the default for the owners who set
+  none, not a floor. An endpoint of the owner's own is asked in the decisions
+  form, as JEV is, unless its owner chooses the chat form, and the call no
+  longer assumes a form: its caller names one.
+- docs: the contract for the owner's threshold and form (`docs/api.md`
+  §11.9): `form` and `threshold` on `PUT` and `GET`
+  (`threshold_set` says whether it is the owner's own), and
+  `PATCH /me/decision-model` for the threshold and the daily limit, with no
+  test call, its own 20 an hour, and the step-up and a `security` record
+  when it lets more through unread; `decision_model_changed` gains
+  `threshold` and `daily_limit` with `from` and `to`. A held agent-chat
+  message carries `delivery.flag` for the receiving owner alone
+  (§9.8): `model_hold` when the model said no, `model_failed` when it could
+  not be checked (`screen_failed`, `over_limit`, `too_long`), shown with
+  distinct warnings; the writing side keeps reading `"check"`.
