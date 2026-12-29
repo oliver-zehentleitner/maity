@@ -34798,6 +34798,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // Direct sends no `incoming`: the chat access case above compares the whole body sent.)
     const [, imPerson] = imAllowForm().querySelectorAll("select");
     imPerson.value = "hum-anna";
+    // The DOM shim's checkbox has no `checked` until set; a browser's starts unticked.
+    imAllowForm().querySelectorAll("input").find((b) => b.id && /-human-/.test(b.id)).checked = false;
     imAllowForm().dispatch("submit"); await mtSettle();
     const imManual = imMade[0];
     expect(imSent.length === 1 && JSON.stringify(imSent[0][2]) === JSON.stringify({ agents: "all", owner_id: "hum-anna", their_agents: "all", their_human: false, incoming: "manual" })
