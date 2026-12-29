@@ -323,8 +323,8 @@ than keeping a second place that knows which part of the check reads which file.
 **Id:** 16d04e7e-9f72-4960-94d2-2ddad38b2266
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** card tsk-fcnaxbdmgzhr (the plan and the project lead's ruling on it, 2026-12-29); `.github/workflows/ci.yml` (the `changes` job), `tools/test_workflows.py`
+**Evidence:** confirmed
+**Source:** card tsk-fcnaxbdmgzhr (the plan, the project lead's ruling on it and the lead's second ruling that `hub-dist` stays, all 2026-12-29); `.github/workflows/ci.yml` (the `changes` job), `tools/test_workflows.py`
 **Revisit when:** a hub test, script or build step reads a file under `hub/context/`, a test that only PostgreSQL runs reads one of the two exempt README files, the hub's sdist stops carrying `hub/context/`, or a regression reaches main that a job skipped by this rule would have caught
 **See:** process.md#a-pull-request-runs-only-the-suites-its-changes-can-affect-main-still-runs-everything — 06b11a79-65dc-4364-b6ca-bd36927ae829 — as of 2026-12-29
 
@@ -355,9 +355,9 @@ no database server and runs in `hub-sqlite`, and by the wheel's metadata; `hub/l
 
 `hub-dist` stays for a context file because the sdist it builds is made from everything under `hub/` (the build
 backend's default; `hub/pyproject.toml` narrows only the wheel), so a context file is in what PyPI gets. The lead's
-ruling was for every hub job; keeping `hub-dist` is the implementing change's narrower reading of it, a hosted job of a
-few minutes, and is the inferred part of this entry. That the sdist carries the directory was read from the backend's
-documented default, not from a build.
+first ruling was for every hub job; the implementing change kept `hub-dist`, and the lead confirmed that on the same day:
+it is a hosted job, cheap, and the sdist carries the context files. In the implementing change that the sdist carries the
+directory was read from the backend's documented default, not from a build.
 
 **Rejected alternatives:**
 - Shards that start and do nothing: the service container starts before any step, they would still queue for a database
