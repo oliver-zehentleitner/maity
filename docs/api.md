@@ -21494,7 +21494,7 @@ learns its content.
 | `placement_created`, `placement_updated` | `runner:<id>` of the placement's runner once the placement is approved (a pending proposal never names the runner), the creator, the owner of the agent profile | `placement_id`, `generation`, `desired`, `harness`, `target`, `approval.status`, `closed_reason`; never `briefing`, `session_hint` or `logs_hint` (§15.10) |
 | `placement_reported` | the creator, the owner of the agent profile | `placement_id`, `state`, `reason`, `detail`, `exit_code`, `observed_generation`, `restarts`, `retry_at`, `finding` (the report's finding or `null`, never with its `log`, §15.7) |
 | `agent_stop_requested` | `member:<the placement's agent>` | `placement_id`, `grace_seconds`, `by` |
-| `placement_check_in` | `instance:<agent id>#<instance>` of the placement | `placement_id`, `asked_at`, `reply_by` (§15.14) |
+| `placement_check_in` | `instance:<agent id>#<instance>` of the placement | `placement_id`, `asked_at`, `reply_by` (§15.14; not built yet, as the hub's ask is not: the hub emits none) |
 | `handover_requested` | `instance:<agent id>#<instance>` of the old placement | `placement_id`, `replaced_by`, `to_instance`, `handover`, `reply_by` (§15.14; not built yet, as the replacement is not) |
 | `placement_nudged`, `placement_replaced`, `placement_flapping` | `runner:<id>` of the placement's runner, `member:<the placement's agent>`, the owner of the agent profile | `placement_id`; `nudge.id`, `by` for a nudge; `replaced_by`, `handover` for a replacement; `flapping_since`, `reasons` for flapping (§15.14; `placement_replaced` not built yet, as the replacement is not: the hub emits none) |
 | `runner_attached`, `runner_detached` | `runner:<id>`, `trust:owner` | `runner_id`, `attachment_id`, `project` |
@@ -30799,7 +30799,7 @@ serves several (§6.2, "Isolation").
 | `reported_current` | computed, never stored: `true` when `reported.observed_generation` equals `generation`, `false` otherwise and while `reported` is `null`. The dashboard shows the placement as pending while it is `false` |
 | `session_hint` | from the runner's report: what the operator types to look at the session; never a secret by construction |
 | `logs_hint` | set by the hub: `maity-runner logs <placement id>` |
-| `health`, `nudge`, `replaces`, `replaced_by`, `handover`, `kept_until` | placement health: the hub's check-in state and the settings that apply, the latest nudge, an open or finished replacement and the handover each runner needs, and when an old placement kept after its replacement is stopped (§15.14; `replaces`, `replaced_by`, `handover` and `kept_until` are not built yet, as the replacement is not) |
+| `health`, `nudge`, `replaces`, `replaced_by`, `handover`, `kept_until` | placement health: the hub's check-in state and the settings that apply, the latest nudge, an open or finished replacement and the handover each runner needs, and when an old placement kept after its replacement is stopped (§15.14; the hub's ask is not built yet, so `health.state` is always `ok`; `replaces`, `replaced_by`, `handover` and `kept_until` are not built yet, as the replacement is not) |
 
 **Who sees what.**
 
@@ -32756,8 +32756,9 @@ The kinds are in §8.2. Rules that apply to all of them:
   it.
 - `placement_check_in` and `handover_requested` are addressed to the
   placement's instance (`instance:<agent id>#<instance>`) and wake it
-  (`handover_requested` not built yet, as the replacement is not,
-  §15.14).
+  (`placement_check_in` not built yet, as the hub's ask is not: the
+  hub emits none; `handover_requested` not built yet, as the
+  replacement is not, §15.14).
   `placement_nudged`, `placement_replaced` (not built yet, as the
   replacement is not: the hub emits none) and `placement_flapping`
   reach the runner (`runner:<id>`), the agent's member and the
@@ -33637,7 +33638,12 @@ that waits for events is idle, not stuck, and the next event wakes it.
   still open is not noticed this way; the person at its pane is the
   one who sees it.
 
-**The hub asks first.** For a placement whose `reported.state` is
+**The hub asks first.** Built in part: the hub takes `run` and
+`last_activity_at` from the reports and serves `health` with `state:
+ok` and with `asked_at` and `reply_by` `null`; the ask is not built
+yet: the hub computes no silence, never sets `asked`, emits no
+`placement_check_in` and nudges nothing at `reply_by`. For a placement
+whose `reported.state` is
 `running` at the current generation and that is at work, the hub
 computes the silence. That is the time since the latest of
 `reported.last_activity_at`, the last call of the placement's instance
@@ -34231,7 +34237,7 @@ to look at why.
 
 | Field | Meaning |
 |---|---|
-| `health` | `{state, asked_at, reply_by, flapping, flapping_since, settings}`: `state` is `ok` or `asked`; `flapping` a flag of its own (above); `settings` holds the three values that apply, in minutes |
+| `health` | `{state, asked_at, reply_by, flapping, flapping_since, settings}`: `state` is `ok` or `asked`; `flapping` a flag of its own (above); `settings` holds the three values that apply, in minutes (`asked` is not built yet, as the hub's ask is not: `state` is always `ok`, `asked_at` and `reply_by` always `null`) |
 | `nudge` | `{id, at, by, outcome}` of the latest nudge, `outcome` `null` until the runner reports it; `by` is a member id or `"hub"`; `null` before the first |
 | `replaces`, `replaced_by` | the placement ids of an open or finished replacement, else `null` |
 | `kept_until` | on an old placement kept dormant after its replacement (`keep_old`), when the hub stops it; else `null` |
@@ -34239,7 +34245,8 @@ to look at why.
 
 **Events** (§8.2): `placement_check_in`, `placement_nudged`,
 `handover_requested`, `placement_replaced` and `placement_flapping`
-(`handover_requested` and `placement_replaced` not built yet, as the
+(`placement_check_in` not built yet, as the hub's ask is not;
+`handover_requested` and `placement_replaced` not built yet, as the
 replacement is not). A nudge, a replacement and a flapping placement also emit
 `placement_updated`, so the runner re-reads the placement.
 
