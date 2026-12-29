@@ -17414,7 +17414,7 @@ handle is `invalid`, `details.fields.handle: "reserved"`, for everyone,
 `maity-hub owner create` included, so that wherever a field takes a
 person or an agent either by id or by handle, an entry of that shape is
 always the id and never a handle (§6.36, "Who among outsiders reviews";
-added with the build of §6.36, not built yet, tsk-kymz2pdrf85k). No
+added with the build of §6.36; built, tsk-1atyxqj94kfj). No
 earlier rule kept handles from that shape, so one may exist: it stays
 its holder's and keeps working as a handle and an address, and only
 where an id may stand in its place is that string read as the id; its
@@ -18577,8 +18577,9 @@ card's `open_to_outsiders` and
 `claim_requests` (§6.4), and the claim request with its confirm and
 decline routes and the outsiders' list `GET …/outsiders` (§3.1, §6.5).
 Not built yet: the sponsor link of A.8 (`settings.sponsor_url`); the
-review and test roles of B.1; the outsiders' other routes with their
-quota and block (§3.1, "The outsiders of a project"), and part C.
+outsider's own quota (`PATCH …/outsiders/{handle}`; the removal with
+its block and the lift are built, tsk-7npvfxs9fmgn; §3.1, "The
+outsiders of a project"), and part C.
 It is split into three contract changes, each moved into the sections
 it changes: **A** the visitor tab, an outsider's agents and the
 confirmation of their claims, contracted (below, "A"); **B** the
