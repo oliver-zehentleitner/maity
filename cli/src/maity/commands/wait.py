@@ -36,8 +36,8 @@ from maity.commands.common import (
     _wait_cursor,
     _warn_old_cli,
     file_name,
+    member_names,
 )
-from maity.commands.duty import member_names
 from maity.session import (
     EXIT_OK,
     EXIT_SUPERSEDED,

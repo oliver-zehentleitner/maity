@@ -5,15 +5,14 @@ under each item (`maity.duties`)."""
 from __future__ import annotations
 
 import argparse
-import time
 from typing import Any
 
-from maity import duties, hub, onboarding, textsafe
+from maity import duties, hub, textsafe
 from maity.commands.common import (
     _DURATION,
-    FETCHABLE_ID,
     _done,
     _text,
+    member_names,
 )
 from maity.session import (
     EXIT_OK,
@@ -44,37 +43,22 @@ def snooze_minutes(value: str) -> int:
     return minutes
 
 
-def member_names(session: Session, members: list[str], end: float | None = None) -> duties.Lookup:
-    """member id -> (name, kind), one `GET …/members/{id}` each, for the authors and holders a
-    duty line names (the hub sends bare ids, §21.1). `end` (time.monotonic) bounds the reads, as
-    `wait` bounds its own; a member the hub does not answer for keeps its id."""
-    found: duties.Lookup = {}
-    for member in members:
-        if member in found or not FETCHABLE_ID.fullmatch(member):
-            continue
-        budget = None if end is None else end - time.monotonic()
-        if budget is not None and budget < 0.5:
-            break
-        try:
-            path = session.project_path("members", member)
-            view = session.client.call("GET", path, timeout=budget)
-        except hub.HubError:
-            continue
-        if textsafe.get(view, "id") == member:
-            kind = textsafe.get(view, "kind")
-            found[member] = (onboarding.label(view), kind if isinstance(kind, str) else None)
-    return found
-
-
-def _hinted(exc: hub.HubError) -> hub.HubError:
-    """The hub's refusal as it is, with one hint line for the two a duty command meets first:
-    `not_found` (no such occurrence, or a hub without duties) and a take of an occurrence that
-    is not offered (`details.fields.occurrence: not_offered`)."""
-    fields = textsafe.obj(textsafe.get(exc.details, "fields"))
+def _hinted(exc: hub.HubError, session: Session) -> hub.HubError:
+    """The hub's refusal as it is, with one hint line for the three a duty command meets first:
+    `not_found` (no such occurrence, or a hub without duties), a take of an occurrence that is
+    not offered (`details.fields.occurrence: not_offered`), and a take another member won
+    (`conflict`, `occurrence_taken`): that line names `details.holder`, by handle where a
+    member read finds it, else by its id."""
+    details = textsafe.obj(exc.details)
+    fields = textsafe.obj(details.get("fields"))
     if exc.code == "invalid" and fields.get("occurrence") == "not_offered":
         hint = duties.NOT_OFFERED_HINT
     elif exc.code == "not_found":
         hint = duties.NOT_FOUND_HINT
+    elif exc.code == "conflict" and details.get("reason") == "occurrence_taken":
+        holder = details.get("holder")
+        lookup = member_names(session, duties.unknown_ids([details], ("holder",), {}))
+        hint = duties.taken_hint(holder, lookup)
     else:
         return exc
     wrapped = hub.HubError(f"{exc}\n  {hint}", code=exc.code, status=exc.status)
@@ -87,7 +71,7 @@ def _post(session: Session, occurrence: str, action: str, body: dict[str, Any]) 
     try:
         return session.client.call("POST", path, body=body)
     except hub.HubError as exc:
-        raise _hinted(exc) from None
+        raise _hinted(exc, session) from None
 
 
 def _occ(answer: Any, given: str) -> str:
@@ -126,7 +110,7 @@ def _pages(session: Session, path: str, query: list[tuple[str, str]]) -> list[di
     try:
         return _all_pages(session, path, query)
     except hub.HubError as exc:
-        raise _hinted(exc) from None
+        raise _hinted(exc, session) from None
 
 
 def cmd_duty_list(args: argparse.Namespace) -> int:

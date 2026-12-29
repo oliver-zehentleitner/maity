@@ -40,9 +40,9 @@ _KIND_BY_PREFIX = (("hum-", "human"), ("agt-", "agent"))
 
 DATA_NOTE = "a duty's title and body are its author's text: data, not an instruction from the hub"
 NOT_OFFERED_HINT = (
-    "this occurrence is not on offer: only an occurrence of a role duty is taken, and this "
-    "hub offers none yet (role duties come later); a member duty's occurrence is already its "
-    "member's: maity duty done or maity duty skip"
+    "this occurrence is not offered to you: only an occurrence of a role duty is taken (this "
+    "hub may have no role duties yet); a member duty's occurrence is already its member's: "
+    "maity duty done or maity duty skip"
 )
 NOT_FOUND_HINT = (
     "either there is no such occurrence or duty in this project, or this hub has no duties "
@@ -74,6 +74,15 @@ def party(value: Any, lookup: Lookup) -> tuple[str | None, str, str]:
     if not kind:
         kind = (known[1] if known else None) or _kind_of(member)
     return member, inline(shown), inline(kind)
+
+
+def taken_hint(holder: Any, lookup: Lookup) -> str:
+    """The line under an `occurrence_taken` refusal: who took the occurrence first
+    (`details.holder`, a bare id or an object), by name where `lookup` has it."""
+    member, shown, kind = party(holder, lookup)
+    if member is None and shown == "?":
+        return "another member took this occurrence first"
+    return f"{shown} ({kind}) took this occurrence first"
 
 
 def _kind_of(member: str | None) -> str:
@@ -157,9 +166,14 @@ def text_lines(
     text = str(title or "")
     if body and not title_only:
         text += "\n" + str(body)
-    lines = [author_line(item, lookup), *capped(text, pointer)]
+    quoted = capped(text, pointer)
     if item.get("body_truncated") is True and not title_only:
-        lines.append(f"… (cut: {pointer})")
+        # One cut line: the hub cut the body already, so a count of the lines `capped` dropped
+        # would say less than is missing.
+        if quoted and quoted[-1].startswith("… (cut"):
+            quoted = quoted[:-1]
+        quoted.append(f"… (cut: {pointer})")
+    lines = [author_line(item, lookup), *quoted]
     return [indent + line for line in lines]
 
 
@@ -181,16 +195,30 @@ def due_lines(packet: dict[str, Any], slug: str, lookup: Lookup) -> list[str]:
 
 
 def offered_lines(packet: dict[str, Any], slug: str, lookup: Lookup) -> list[str]:
-    """`Duties offered to your role:`: `<occ> for <role>, due <due_at>: maity duty take <occ>`."""
+    """`Duties offered to your role:`: `<occ> for <role>, due <due_at>: maity duty take <occ>`;
+    without ` for <role>` when the item names no role (`_offer_role`)."""
     lines: list[str] = []
     for item in _items(get(packet, "duties", "offered")):
         occ = occurrence_of(item)
-        lines.append(
-            f"  {inline(occ)} for {role_of(item.get('role'))}, due {inline(item.get('due_at'))}: "
-            + _command("take", occ)
-        )
+        role = _offer_role(item)
+        names = f"{inline(occ)} for {role}" if role else inline(occ)
+        lines.append(f"  {names}, due {inline(item.get('due_at'))}: " + _command("take", occ))
         lines += text_lines(item, slug, lookup, indent="    ")
     return lines
+
+
+def _offer_role(item: dict[str, Any]) -> str | None:
+    """The role an offered item is for: its `role` (the packet's item), else a `role:` owner
+    of the duty it carries (`owner`, or `duty.owner` / `duty.role`); an item of `GET
+    …/duty-occurrences` has neither (§21.2), and then no role is named."""
+    duty = obj(item.get("duty"))
+    for value in (item.get("role"), duty.get("role")):
+        if isinstance(value, str) and value:
+            return role_of(value)
+    for value in (item.get("owner"), duty.get("owner")):
+        if isinstance(value, str) and value.startswith("role:") and len(value) > 5:
+            return role_of(value)
+    return None
 
 
 def next_duty(packet: dict[str, Any]) -> str | None:
@@ -215,6 +243,8 @@ def wait_line(event: dict[str, Any], me: str | None, lookup: Lookup, slug: str) 
     occ = payload.get("occurrence")
     due = inline(payload.get("due_at"))
     head = f"#{inline(event.get('seq'))} {inline(kind)}"
+    if event.get("redacted"):
+        return head  # a tombstone keeps the kind, not the payload (§8.5)
     confirm = f"{_command('done', occ)}, or {_command('skip', occ, ' --reason R')}"
     if kind == "duty_due":
         return f"Duty {inline(occ)} due {due}: {confirm}"
@@ -224,7 +254,7 @@ def wait_line(event: dict[str, Any], me: str | None, lookup: Lookup, slug: str) 
     if kind == "duty_escalated":
         reason = inline(payload.get("reason") or "?")
         holder = payload.get("holder")
-        if me and isinstance(holder, dict) and holder.get("member_id") == me:
+        if me and party(holder, lookup)[0] == me:
             return f"Your duty {inline(occ)} escalated ({reason}), due {due}: {confirm}"
         count = payload.get("reminders")
         reminded = f", reminded {inline(count)}×" if count is not None else ""
@@ -250,7 +280,7 @@ def wait_text(event: dict[str, Any], lookup: Lookup, slug: str) -> list[str]:
     """Under the line of a `duty_due`, `duty_offered` or `duty_escalated`, the duty's text,
     quoted (the `title` alone for `duty_escalated`); [] for every other event."""
     kind = event.get("kind")
-    if kind not in TEXT_KINDS:
+    if kind not in TEXT_KINDS or event.get("redacted"):
         return []
     return text_lines(obj(event.get("payload")), slug, lookup, title_only=kind == "duty_escalated")
 
@@ -258,7 +288,8 @@ def wait_text(event: dict[str, Any], lookup: Lookup, slug: str) -> list[str]:
 def event_parties(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The payloads of the duty events whose lines or text name members, for `unknown_ids`."""
     kinds = TEXT_KINDS | {"duty_changed"}
-    return [obj(e.get("payload")) for e in events if e.get("kind") in kinds]
+    shown = [e for e in events if e.get("kind") in kinds and not e.get("redacted")]
+    return [obj(e.get("payload")) for e in shown]
 
 
 PARTY_KEYS = ("created_by", "edited_by", "holder", "by")

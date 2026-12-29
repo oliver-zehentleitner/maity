@@ -411,3 +411,93 @@ def test_list_says_so_when_there_is_nothing_and_json_keeps_the_answers(
     assert cli.main(["duty", "list", "--all", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"due": [], "offered": [], "duties": []}
     assert [s.query for s in fake.signed() if s.path == f"{BASE}/duties"][-1] == ""
+
+
+# --- review round 1 --------------------------------------------------------------------------
+
+
+def test_list_says_on_stderr_that_others_text_is_data_and_the_actions_do_not(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # `duty list` prints duties other members wrote, as text or JSON: the shared note follows
+    # it as it follows every other read of such text (cli._OTHERS_TEXT_HANDLERS).
+    _list_routes(fake, [], [], [])
+    for argv in (["duty", "list"], ["duty", "list", "--json"], ["duty", "list", "--all"]):
+        assert cli.main(argv) == 0
+        assert capsys.readouterr().err.count(cli.OTHERS_TEXT_NOTE) == 1
+    for action in ("done", "skip", "snooze", "take"):
+        fake.routes[("POST", f"{OCC}/doc-9c2x/{action}")] = lambda _: (200, _occurrence())
+    for argv in (
+        ["duty", "done", "doc-9c2x"],
+        ["duty", "skip", "doc-9c2x", "--reason", "no CI ran"],
+        ["duty", "snooze", "doc-9c2x"],
+        ["duty", "take", "doc-9c2x"],
+    ):
+        assert cli.main(argv) == 0
+        assert cli.OTHERS_TEXT_NOTE not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("holder", "named"),
+    [
+        ("agt-b", "agent-b (agent)"),  # a bare id, read by handle
+        ({"member_id": "agt-b", "instance": "wqe2"}, "agent-b (agent)"),
+        ({"member_id": "agt-zz9", "instance": None}, "agt-zz9 (agent)"),  # no read: the id
+        (None, "another member"),
+    ],
+)
+def test_a_take_another_member_won_names_the_holder(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    holder: Any,
+    named: str,
+) -> None:
+    _list_routes(fake, [], [], [])
+    error = {"error": {"code": "conflict", "message": "taken",
+                       "details": {"reason": "occurrence_taken", "holder": holder}}}  # fmt: skip
+    fake.routes[("POST", f"{OCC}/doc-77aa/take")] = lambda _: (409, error)
+    assert cli.main(["duty", "take", "doc-77aa"]) == 1
+    err = capsys.readouterr().err
+    assert "reason: occurrence_taken" in err
+    assert f"  {named} took this occurrence first" in err.splitlines()
+
+
+def test_a_cut_body_that_is_also_long_gets_one_cut_line() -> None:
+    body = "\n".join(f"line {n}" for n in range(60))
+    item = {**DUE, "body": body, "body_truncated": True}
+    lines = duties.text_lines(item, SLUG, {})
+    cuts = [line for line in lines if line.lstrip().startswith("… (cut")]
+    assert cuts == ["  … (cut: GET /projects/oliver/maity/duties/dty-4m8q)"]
+    assert lines[-1] == cuts[0]
+
+
+def test_the_holder_copy_of_an_escalation_is_told_apart_by_a_bare_id_too() -> None:
+    escalated = _event(7, "duty_escalated", occurrence="doc-9c2x", duty_id="dty-4m8q",
+                       title="T", due_at="2026-12-14T06:30:00Z", reason="unanswered",
+                       reminders=3, holder="agt-b")  # fmt: skip
+    assert _line(escalated).startswith("Your duty doc-9c2x escalated (unanswered)")
+    assert _line(escalated, me="hum-1").endswith(", held by agt-b")
+
+
+def test_a_redacted_duty_event_gets_the_bare_line() -> None:
+    # A tombstone keeps the kind and drops the payload (§8.5): no claim of an escalation to
+    # the reader, no redactor named as the author of a change, no text under it.
+    for seq, kind in ((33, "duty_escalated"), (34, "duty_changed"), (35, "duty_due")):
+        tomb = {**_event(seq, kind, by="hum-1"), "redacted": True}
+        assert _line(tomb, me="hum-1") == f"#{seq} {kind}"
+        assert duties.wait_text(tomb, {}, SLUG) == []
+        assert duties.event_parties([tomb]) == []
+
+
+def test_an_offered_item_without_a_role_names_none() -> None:
+    bare = {k: v for k, v in OFFERED.items() if k != "role"}
+    assert duties.offered_lines({"duties": {"offered": [bare]}}, SLUG, {})[0] == (
+        "  doc-77aa, due 2026-12-14T08:00:00Z: maity duty take doc-77aa"
+    )
+    owned = {**bare, "duty": {"owner": "role:reviewer"}}
+    assert duties.offered_lines({"duties": {"offered": [owned]}}, SLUG, {})[0] == (
+        "  doc-77aa for reviewer, due 2026-12-14T08:00:00Z: maity duty take doc-77aa"
+    )
+    member_owned = {**bare, "owner": "member:agt-b"}
+    assert " for " not in duties.offered_lines({"duties": {"offered": [member_owned]}}, SLUG, {})[0]
