@@ -504,7 +504,7 @@ the hub records it on the session.
 | Participants of a cross-project group chat | 12, the owner included (§9.5) |
 | Open cross-project group chats per owner | 200 (§9.5) |
 | Agent chats (§9.8; not built yet, tsk-h4h8eymcwy11) | 200 open ones per owner that the owner opened, a count beside the cross-project chats' (`conversation_quota`); 20 `POST /me/agent-chats` an hour per human, every call counted whatever its outcome; 30 posts in 10 minutes per agent profile and chat, all its instances together, a limit of the route itself that does not wait for "Messages per member"; past either `rate_limited` with `Retry-After`, nothing stored; 20 messages of one agent in one chat that are not final (`held_limit`); a review's `feedback` 2,000 code points |
-| An owner's decision model (§11.9; not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. 20 `PATCH /me/decision-model` an hour per human, counted apart from the `PUT`, past it `rate_limited` with `Retry-After`. The test call has 10 seconds. An owner's `threshold` 0.5 to 1, for the decisions form only (`not_for_form` with the chat form); without one the instance's `MAITY_DECISION_MODEL_THRESHOLD` (§16.14). Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; at most 4 screening calls at once per hub process, a constant of the hub and no setting; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 with an endpoint of the owner's own |
+| An owner's decision model (§11.9; not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. 20 `PATCH /me/decision-model` an hour per human, counted apart from the `PUT`, past it `rate_limited` with `Retry-After`. The test call has 10 seconds. An owner's `threshold` 0.5 to 1, for the decisions form only (`not_for_form` with the chat form); without one the instance's `MAITY_DECISION_MODEL_THRESHOLD` (§16.14), in the same 0.5 to 1. Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; at most 4 screening calls at once per hub process, a constant of the hub and no setting; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 with an endpoint of the owner's own |
 | `GET /admin/users` | `limit`, maximum 200; `q` 1–64 characters (§16) |
 | Ticker item `text` | 280 code points; `url` 2048 characters (§17.1) |
 | Manual ticker posts | 20 per membership per hour, of them 5 with `to: all` (§17.6) |
@@ -29219,7 +29219,8 @@ for nothing when it would not.
 - `threshold`: the owner's own threshold for the decisions form, a JSON
   number from 0.5 to 1, both included (the owner's ruling of
   2026-12-29). Optional; left out or `null`, the instance's value
-  applies (§16.14, `MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`),
+  applies (§16.14, `MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`,
+  bounded to the same 0.5 to 1 by the lead's ruling of 2026-12-29),
   which is a default for the owners who set none and no floor: an
   owner may set a lower one than the instance's as much as a higher
   one. A value that is no number, `true` and `false` among them, is
@@ -38633,12 +38634,15 @@ decision model of their own may use it; the answer of 2026-12-28
 - `MAITY_DECISION_MODEL_THRESHOLD` is the probability from which a
   model of the decisions form, an entry of the list or an owner's own
   endpoint, says yes (§11.9, "The form"): a decimal
-  number above 0 and at most 1, in the digits `0` to `9` with at most
-  one `.` (`0.9`, `.95`, `1`), default `0.9` (the owner's ruling of
-  2026-12-29). It is the default for the owners who set no threshold
-  of their own, and no floor: an owner may set one from 0.5 to 1,
-  lower or higher than this (§11.9, `threshold`; the owner's ruling of
-  2026-12-29), and theirs is what their calls read. For the others a
+  number from 0.5 to 1, both included, in the digits `0` to `9` with
+  at most one `.` (`0.9`, `.95`, `1`), default `0.9` (the owner's
+  ruling of 2026-12-29). It is the default for the owners who set no
+  threshold of their own, and no floor: an owner may set one from the
+  same 0.5 to 1, lower or higher than this (§11.9, `threshold`; the
+  owner's ruling of 2026-12-29), and theirs is what their calls read.
+  The instance's value has the owner's range so that the owners who
+  set nothing never get a looser bar than any of them could choose
+  (the lead's ruling of 2026-12-29). For the others a
   message is delivered only when the model's `noul` is at least this
   number. It is read whatever `MAITY_DECISION_MODEL`
   says; any other value, a sign, an exponent, `nan` or `inf` among

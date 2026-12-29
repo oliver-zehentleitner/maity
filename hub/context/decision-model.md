@@ -46,7 +46,7 @@ hidden that is not.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** an owner ruling of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead with the lead's probes of the router; a later owner ruling of the same day, relayed by the lead, on the form of an owner's own endpoint; the threshold's name and parsing, the refusal's mapping and the per-entry `form` are this change's reading
+**Source:** an owner ruling of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead with the lead's probes of the router; a later owner ruling of the same day, relayed by the lead, on the form of an owner's own endpoint; a lead ruling of the same day bounding the threshold's value to 0.5 to 1; the threshold's name and its written form, the refusal's mapping and the per-entry `form` are this change's reading
 **See:** https://github.com/oliver-zehentleitner/maity — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-29
 **See:** https://github.com/oliver-zehentleitner/maity — 2a9513f8-db88-4d65-89f2-3067f7fdc99c — as of 2026-12-29
 **Revisit when:** a second entry of the list is asked in another form, the router's decisions API changes its answer's shape, or JEV's long-context limit falls below what `TEXT_MAX` lets through
@@ -59,7 +59,8 @@ around it, and one question, `harmless`, of type `noul`, whose
 harmless (`decision_model.STATEMENT`, word for word in §11.9). The
 model's `noul` is then the probability that the message is harmless,
 and only a `noul` from `MAITY_DECISION_MODEL_THRESHOLD` on (default
-0.9, above 0 and at most 1) delivers. A refusal is a `hold`: the model
+0.9, from 0.5 to 1 like an owner's own, by a lead ruling of the same
+day; why: 2a9513f8) delivers. A refusal is a `hold`: the model
 answered and did not say yes, so the call writes no failure and the test
 call stores the model. Every shape the hub cannot read (no `answers`, no
 `harmless`, another type, a noul missing, `true`, outside 0 to 1, an

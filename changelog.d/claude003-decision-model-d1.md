@@ -5,8 +5,8 @@
   (`off`, `openrouter` or `any`, default `any`),
   `MAITY_DECISION_MODEL_HOSTS`, the hosts an owner's endpoint may be called on
   at a private address, and `MAITY_DECISION_MODEL_THRESHOLD`, the probability
-  from which JEV's answer delivers a message (a decimal number above 0 and at
-  most 1, default `0.9`). A bad `MAITY_DECISION_MODEL` or
+  from which JEV's answer delivers a message (a decimal number from 0.5 to 1,
+  the range of an owner's own threshold, default `0.9`). A bad `MAITY_DECISION_MODEL` or
   `MAITY_DECISION_MODEL_THRESHOLD` stops the start; a bad
   `MAITY_DECISION_MODEL_HOSTS` stops it under `any`, and is not read
   otherwise. All three are read and shown in the settings list but have no

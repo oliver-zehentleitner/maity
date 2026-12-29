@@ -95,7 +95,8 @@ TEXT_MAX = 4000
 # The noul from which the decisions form answers yes for an owner who set no threshold of their
 # own: the default of `MAITY_DECISION_MODEL_THRESHOLD`, a default and no floor.
 THRESHOLD = 0.9
-# What an owner may set as their own threshold (`check_threshold`), both ends included.
+# What an owner may set as their own threshold (`check_threshold`), both ends included, and
+# what `MAITY_DECISION_MODEL_THRESHOLD` may be (`config.parse_decision_model_threshold`).
 OWNER_THRESHOLD_MIN = 0.5
 OWNER_THRESHOLD_MAX = 1.0
 ENDPOINT_MAX = 300  # characters of an endpoint as an owner writes it

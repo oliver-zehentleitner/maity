@@ -828,10 +828,10 @@ unique local address too, never on loopback, link-local or multicast. The hub
 needs outgoing `https` for these calls. JEV, the first model of the list, is
 asked how likely the message is harmless, and so is an owner's own endpoint
 unless its owner chose the chat form; such an answer delivers only from
-`MAITY_DECISION_MODEL_THRESHOLD` on (default `0.9`, a decimal number above 0
-and at most 1; a lower answer, a refusal or an answer the hub cannot read
-holds the message for its owner). That value is the default for the owners
-who set no threshold of their own, not a floor: an owner may choose one from
+`MAITY_DECISION_MODEL_THRESHOLD` on (default `0.9`, a decimal number from 0.5
+to 1; a lower answer, a refusal or an answer the hub cannot read holds the
+message for its owner). That value is the default for the owners who set no
+threshold of their own, not a floor: an owner may choose one from the same
 0.5 to 1. Set all three alike on every hub process.
 In this release the three settings are read and shown in the settings list,
 but nothing calls a decision model yet: the agent chats that use it come in a

@@ -248,7 +248,7 @@ class Settings:
     # the hosts an owner's endpoint may be called on at a private, shared or unique local
     # address, read only under `any` and empty otherwise. MAITY_DECISION_MODEL_THRESHOLD: the
     # probability from which a model of the decisions form (JEV) says a message is harmless,
-    # for the owners who set no threshold of their own: a default, no floor.
+    # for the owners who set no threshold of their own: a default from 0.5 to 1, no floor.
     decision_model: str = "any"
     decision_model_hosts: tuple[str, ...] = ()
     decision_model_threshold: float = DECISION_MODEL_THRESHOLD
@@ -944,17 +944,22 @@ _PROBABILITY = re.compile(r"[0-9]*\.?[0-9]+")
 
 
 def parse_decision_model_threshold(value: str) -> float:
-    """`MAITY_DECISION_MODEL_THRESHOLD` (§16.14): a decimal number above 0 and at most 1,
-    written in the digits `0` to `9` and at most one `.` (`0.9`, `.95`, `1`), spaces around it
-    ignored. Unset or empty: `DECISION_MODEL_THRESHOLD`. Anything else stops the start, a sign,
-    an exponent, `nan` and `inf` among it; read whatever `MAITY_DECISION_MODEL` is."""
+    """`MAITY_DECISION_MODEL_THRESHOLD` (§16.14): a decimal number from 0.5 to 1, both
+    included, the range of an owner's own threshold (`decision_model.OWNER_THRESHOLD_MIN` to
+    `OWNER_THRESHOLD_MAX`), written in the digits `0` to `9` and at most one `.` (`0.9`, `.95`,
+    `1`), spaces around it ignored. Unset or empty: `DECISION_MODEL_THRESHOLD`. Anything else
+    stops the start, a sign, an exponent, `nan` and `inf` among it; read whatever
+    `MAITY_DECISION_MODEL` is."""
+    from maity_hub import decision_model
+
     text = value.strip()
     if not text:
         return DECISION_MODEL_THRESHOLD
     number = float(text) if text.isascii() and _PROBABILITY.fullmatch(text) else None
-    if number is None or not 0 < number <= 1:
+    low, high = decision_model.OWNER_THRESHOLD_MIN, decision_model.OWNER_THRESHOLD_MAX
+    if number is None or not low <= number <= high:
         raise ConfigError(
-            "MAITY_DECISION_MODEL_THRESHOLD must be a decimal number above 0 and at most 1"
+            f"MAITY_DECISION_MODEL_THRESHOLD must be a decimal number from {low:g} to {high:g}"
         )
     return number
 

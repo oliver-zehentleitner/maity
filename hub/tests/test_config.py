@@ -254,28 +254,34 @@ def test_the_decision_model_hosts_are_lower_case_dns_names_named_once() -> None:
         Settings.from_env({"MAITY_DECISION_MODEL": "any", "MAITY_DECISION_MODEL_HOSTS": "x y"})
 
 
-def test_the_decision_model_threshold_is_0_9_by_default_and_above_0_to_1() -> None:
+def test_the_decision_model_threshold_is_0_9_by_default_and_0_5_to_1() -> None:
     """MAITY_DECISION_MODEL_THRESHOLD (§16.14, §11.9 "The form"): 0.9 when unset or empty, a
-    decimal number above 0 and at most 1 in plain digits, read in every mode, else the start
-    stops."""
+    decimal number from 0.5 to 1 in plain digits, the range of an owner's own threshold (the
+    lead's ruling of 2026-12-29), read in every mode, else the start stops."""
     from maity_hub import decision_model
 
     name = "MAITY_DECISION_MODEL_THRESHOLD"
     assert Settings.from_env({}).decision_model_threshold == 0.9
     assert config.DECISION_MODEL_THRESHOLD == decision_model.THRESHOLD == 0.9
+    assert (decision_model.OWNER_THRESHOLD_MIN, decision_model.OWNER_THRESHOLD_MAX) == (0.5, 1)
     for empty in ("", "  "):
         assert Settings.from_env({name: empty}).decision_model_threshold == 0.9
     for given, value in (
         ("0.9", 0.9),
         (" 0.95 ", 0.95),
+        ("0.5", 0.5),
         (".5", 0.5),
+        ("0.50", 0.5),
         ("1", 1.0),
         ("1.0", 1.0),
-        ("0.0001", 0.0001),
         ("0.99999", 0.99999),
     ):
         assert Settings.from_env({name: given}).decision_model_threshold == value, given
     for bad in (
+        "0.49",
+        "0.49999",
+        "0.3",
+        "0.0001",
         "0",
         "0.0",
         "1.01",
