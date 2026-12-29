@@ -129,10 +129,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # drop_table alone: the tables take their indexes along. On MariaDB ix_duty_project_owner and
+    # ix_duty_occurrence_holder are the indexes the foreign keys on project_id use, and an index a
+    # foreign key needs cannot be dropped on its own (error 1553; hub/context/persistence.md).
     op.drop_table("duty_wake")
-    op.drop_index("ix_duty_occurrence_holder", table_name="duty_occurrence")
-    op.drop_index("ix_duty_occurrence_state_remind", table_name="duty_occurrence")
     op.drop_table("duty_occurrence")
-    op.drop_index("ix_duty_project_owner", table_name="duty")
-    op.drop_index("ix_duty_next_due_at", table_name="duty")
     op.drop_table("duty")
