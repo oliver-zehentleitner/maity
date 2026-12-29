@@ -236,23 +236,35 @@ def _states(state: str | None) -> list[str] | None:
 
 
 def _occurrence_page(
-    conn: Connection, mine: Membership, query: Any, bound: str, limit: int, cursor: str | None
+    conn: Connection,
+    mine: Membership,
+    query: Any,
+    bound: str,
+    limit: int,
+    cursor: str | None,
+    with_text: bool,
 ) -> dict[str, Any]:
+    """A page of occurrences; `with_text` adds the duty's text and authors, which only the
+    project's list carries (§21.2, "Its duty's text"): one duty's list has them in the duty."""
     c = t.duty_occurrence.c
     if cursor is not None:
         after_at, after_id = paging.uncursor(cursor, bound)
         query = query.where(or_(c.due_at < after_at, and_(c.due_at == after_at, c.id < after_id)))
     rows = conn.execute(query.order_by(c.due_at.desc(), c.id.desc()).limit(limit + 1)).all()
     page = rows[:limit]
-    found = {
-        row.id: row
-        for row in conn.execute(
-            select(t.duty).where(t.duty.c.id.in_({r.duty_id for r in page}))
-        ).all()
-    }
     holders = principal_ids(conn, [row.holder_member_id for row in page])
+    if with_text:
+        found = {
+            row.id: row
+            for row in conn.execute(
+                select(t.duty).where(t.duty.c.id.in_({r.duty_id for r in page}))
+            ).all()
+        }
+        items = [occurrences.item(conn, row, found.get(row.duty_id), holders) for row in page]
+    else:
+        items = [occurrences.view(conn, row, holders) for row in page]
     return {
-        "items": [occurrences.item(conn, row, found.get(row.duty_id), holders) for row in page],
+        "items": items,
         "next_cursor": (
             paging.cursor(page[-1].due_at, page[-1].id, bound) if len(rows) > limit else None
         ),
@@ -280,7 +292,7 @@ def duty_occurrences(
         if wanted is not None:
             query = query.where(c.state.in_(wanted))
         bound = paging.scope(duty=row.id, state=state)
-        return JSONResponse(_occurrence_page(conn, mine, query, bound, limit, cursor))
+        return JSONResponse(_occurrence_page(conn, mine, query, bound, limit, cursor, False))
 
 
 @router.get("/projects/{owner}/{slug}/duty-occurrences")
@@ -315,7 +327,7 @@ def list_occurrences(
         if duty is not None:
             query = query.where(c.duty_id == duty)
         bound = paging.scope(holder=holder, state=state, duty=duty)
-        return JSONResponse(_occurrence_page(conn, mine, query, bound, limit, cursor))
+        return JSONResponse(_occurrence_page(conn, mine, query, bound, limit, cursor, True))
 
 
 def _occurrence_action(
@@ -335,9 +347,11 @@ def _occurrence_action(
 
 @router.post("/projects/{owner}/{slug}/duty-occurrences/{occurrence_id}/done")
 def done(
-    slug: str, occurrence_id: str, body: DoneIn, request: Request, caller: AnyCaller
+    slug: str, occurrence_id: str, request: Request, caller: AnyCaller, body: DoneIn | None = None
 ) -> JSONResponse:
-    if body.note is not None and not isinstance(body.note, str):
+    """`{note?}`: the body itself is optional (§21.5)."""
+    note = body.note if body is not None else None
+    if note is not None and not isinstance(note, str):
         raise invalid({"note": "not_a_string"})
     return _occurrence_action(
         request,
@@ -345,7 +359,7 @@ def done(
         slug,
         occurrence_id,
         lambda conn, mine, row: occurrences.confirm(
-            conn, mine, row, "done", body.note, caller.actor(mine.id)
+            conn, mine, row, "done", note, caller.actor(mine.id)
         ),
     )
 
@@ -367,14 +381,20 @@ def skip(
 
 @router.post("/projects/{owner}/{slug}/duty-occurrences/{occurrence_id}/snooze")
 def snooze(
-    slug: str, occurrence_id: str, body: SnoozeIn, request: Request, caller: AnyCaller
+    slug: str,
+    occurrence_id: str,
+    request: Request,
+    caller: AnyCaller,
+    body: SnoozeIn | None = None,
 ) -> JSONResponse:
+    """`{minutes?}`: the body itself is optional (§21.5)."""
+    minutes = body.minutes if body is not None else None
     return _occurrence_action(
         request,
         caller,
         slug,
         occurrence_id,
-        lambda conn, mine, row: occurrences.snooze(conn, mine, row, body.minutes),
+        lambda conn, mine, row: occurrences.snooze(conn, mine, row, minutes),
     )
 
 

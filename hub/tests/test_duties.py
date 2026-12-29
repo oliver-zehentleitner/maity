@@ -99,6 +99,7 @@ def test_the_owner_sets_a_duty_for_its_agent(
     changed = kinds(migrated, "duty_changed")
     assert [e.payload["change"] for e in changed] == ["created"]
     assert changed[0].payload["by"] == owner.id
+    assert changed[0].payload["reason"] == "a test duty"  # kept in the event (§21.1, "Writes")
     assert f"member:{agent.id}" in changed[0].audience
     assert agent.get(f"{BASE}/duties/{duty['id']}").json() == duty
     listed = agent.get(f"{BASE}/duties", params={"owner": "member:me"}).json()

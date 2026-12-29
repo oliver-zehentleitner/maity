@@ -135,7 +135,10 @@ def test_unanswered_reminders_escalate_once_and_done_withdraws_the_request(
 ) -> None:
     create(owner, body(agent.id, now, escalate_after=1, remind_minutes=15))
     at(now, DUE, migrated)
+    assert kinds(migrated, "duty_due")[-1].payload["escalate_at_attempt"] == 1
     at(now, timedelta(minutes=15), migrated)
+    reminder = kinds(migrated, "duty_due")[-1]
+    assert (reminder.payload["attempt"], reminder.payload["escalate_at_attempt"]) == (1, 1)
     [escalated] = kinds(migrated, "duty_escalated")
     assert escalated.payload["reason"] == "unanswered"
     assert f"member:{agent.id}" in escalated.audience
@@ -201,10 +204,51 @@ def test_a_one_off_duty_opens_once_disables_itself_and_expires(
     assert shown["enabled"] is False and shown["next_due_at"] is None
     disabled = kinds(migrated, "duty_changed")[-1]
     assert (disabled.payload["change"], disabled.payload["by"]) == ("disabled", None)
+    assert (disabled.payload["fields"], disabled.payload["reason"]) == ([], None)
     at(now, timedelta(hours=24), migrated)
     [row] = occurrences(migrated)
     assert row.state == "missed"
     assert row.closed["reason"] == "expired"
+
+
+def test_the_hubs_end_keeps_the_unanswered_count(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    # §21.3: only a confirmation sets `unanswered` back to 0.
+    create(owner, body(agent.id, now, remind_minutes=15, escalate_after=10))
+    at(now, DUE, migrated)
+    at(now, timedelta(minutes=15), migrated)
+    at(now, timedelta(minutes=15), migrated)
+    at(now, timedelta(hours=24), migrated)
+    first = occurrences(migrated)[0]
+    assert (first.state, first.closed["reason"]) == ("missed", "expired")
+    assert first.unanswered == 2
+
+
+def test_one_duty_s_occurrence_list_carries_no_text_the_project_s_does(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    duty = create(owner, body(agent.id, now)).json()
+    at(now, DUE, migrated)
+    [one] = owner.get(f"{BASE}/duties/{duty['id']}/occurrences").json()["items"]
+    assert not {"title", "body", "created_by", "edited_by"} & set(one)
+    [listed] = owner.get(f"{BASE}/duty-occurrences").json()["items"]
+    assert listed["title"] == duty["title"]
+    assert {k: v for k, v in listed.items() if k in one} == one
+
+
+def test_done_and_snooze_take_no_body(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
+) -> None:
+    create(owner, body(agent.id, now))
+    at(now, DUE, migrated)
+    [row] = occurrences(migrated)
+    snoozed = agent.post(f"{BASE}/duty-occurrences/{row.id}/snooze")
+    assert snoozed.status_code == 200, snoozed.text
+    assert snoozed.json()["snoozes"] == 1
+    done = agent.post(f"{BASE}/duty-occurrences/{row.id}/done")
+    assert done.status_code == 200, done.text
+    assert done.json()["closed"]["note"] is None
 
 
 def test_a_maintenance_window_moves_the_due_time_past_it(

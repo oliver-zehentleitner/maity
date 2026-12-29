@@ -2,7 +2,7 @@
 holder, a keeper or the hub, the snooze, and the escalation with its owner's inbox request.
 
 `unanswered` goes back to 0 when the holder or a keeper closes the occurrence (`done`,
-`skipped`); a snooze leaves it as it is (§21.3, "Snooze"); an acknowledgement of a `duty_due`
+`skipped`), never when the hub ends it; a snooze leaves it as it is (§21.3, "Snooze"); an acknowledgement of a `duty_due`
 alone answers nothing."""
 
 from __future__ import annotations
@@ -164,14 +164,18 @@ def _close(
     row: Any,
     state: str,
     closed: dict[str, Any],
+    *,
+    answered: bool,
 ) -> Any:
     """The conditional update that closes a `pending` occurrence; `occurrence_closed` when
-    another close came first."""
+    another close came first. Only a confirmation (`answered`) sets `unanswered` back to 0
+    (§21.3): an end by the hub keeps the count that led to it."""
     c = t.duty_occurrence.c
+    values: dict[str, Any] = {"state": state, "closed": closed, "next_remind_at": None}
+    if answered:
+        values["unanswered"] = 0
     done = conn.execute(
-        update(t.duty_occurrence)
-        .where(c.id == row.id, c.state == "pending")
-        .values(state=state, closed=closed, next_remind_at=None, unanswered=0)
+        update(t.duty_occurrence).where(c.id == row.id, c.state == "pending").values(**values)
     ).rowcount
     if done != 1:
         raise closed_conflict()
@@ -195,9 +199,8 @@ def _payload(row: Any, duty: Any | None) -> dict[str, Any]:
 def end_by_hub(conn: Connection, row: Any, duty: Any | None, state: str, reason: str) -> None:
     """`skipped` or `missed` by the hub (§21.2): `closed` `{by: null, at, reason}`."""
     try:
-        fresh = _close(
-            conn, row, state, {"by": None, "at": clock.rfc3339(clock.now()), "reason": reason}
-        )
+        closed = {"by": None, "at": clock.rfc3339(clock.now()), "reason": reason}
+        fresh = _close(conn, row, state, closed, answered=False)
     except ApiError:
         return  # closed by a confirmation in between
     payload = _payload(fresh, duty)
@@ -259,7 +262,7 @@ def confirm(
         closed["reason"] = duties.reason_of(text)
     if actor.bridge is not None:
         closed["via"] = actor.bridge.get("bridge_id")
-    fresh = _close(conn, row, state, closed)
+    fresh = _close(conn, row, state, closed, answered=True)
     payload = _payload(fresh, duty)
     payload["by"] = mine.principal_id
     payload["note" if state == "done" else "reason"] = closed.get("note", closed.get("reason"))
@@ -504,8 +507,10 @@ def write_due(conn: Connection, row: Any, duty: Any, attempt: int, now: datetime
     )
     token = instances.token(member_id(holder), row.holder_instance if to_instance else None)
     unanswered = row.unanswered + (1 if attempt > 0 else 0)
+    # The attempt whose reminder escalates: this one when it brings `unanswered` to
+    # `escalate_after` (the worker escalates right after it), else the one that will.
     remaining = duty.escalate_after - unanswered
-    escalate_at = None if row.escalated_at is not None else attempt + max(remaining, 1)
+    escalate_at = None if row.escalated_at is not None else attempt + max(remaining, 0)
     text = text_of(duty)
     written = events.emit_row(
         conn,

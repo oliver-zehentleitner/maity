@@ -401,8 +401,12 @@ def announce(
     by: str | None,
     fields: list[str],
     actor: Actor | None,
+    reason: str | None,
     audience: list[str] | None = None,
 ) -> None:
+    """`duty_changed` (§21.5). The write's `reason` is kept here, in the event, as
+    `policy_changed` keeps a policy change's: the duty has no history of its own. `null` for a
+    change by the hub."""
     events.emit(
         conn,
         row.project_id,
@@ -415,6 +419,7 @@ def announce(
             "fields": fields,
             "edited_by": row.edited_by,
             "version": row.version,
+            "reason": reason,
         },
         actor=actor,
         subject=("duty", row.id),
@@ -429,7 +434,7 @@ def create(
 ) -> Any:
     """`POST …/duties` (§21.1)."""
     may_keep_any(mine)
-    reason_of(fields.get("reason"))
+    reason = reason_of(fields.get("reason"))
     unknown = set(fields) - {*FIELDS, "owner", "reason"}
     if unknown:
         raise invalid({sorted(unknown)[0]: "unknown"})
@@ -465,7 +470,7 @@ def create(
         )
     )
     row = find(conn, project.id, duty_id)
-    announce(conn, row, "created", mine.principal_id, [], actor)
+    announce(conn, row, "created", mine.principal_id, [], actor, reason)
     return row
 
 
@@ -487,7 +492,7 @@ def update_duty(
     actor: Actor,
 ) -> Any:
     """`PATCH …/duties/{dty}` (§21.1): the fields it names."""
-    reason_of(fields.get("reason"))
+    reason = reason_of(fields.get("reason"))
     given = {k: v for k, v in fields.items() if k not in ("reason", "base_version")}
     if "owner" in given:
         raise invalid({"owner": "fixed"})
@@ -530,7 +535,7 @@ def update_duty(
     values.update(updated_at=now, version=row.version + 1)
     conn.execute(update(t.duty).where(t.duty.c.id == row.id).values(**values))
     row = find(conn, project.id, row.id)
-    announce(conn, row, "updated", mine.principal_id, sorted(given), actor)
+    announce(conn, row, "updated", mine.principal_id, sorted(given), actor, reason)
     return row
 
 
@@ -546,7 +551,7 @@ def delete_duty(
     occurrence ends `skipped` (`duty_deleted`); the row goes, the occurrences keep its id."""
     from maity_hub.duties import occurrences
 
-    reason_of(fields.get("reason"))
+    reason = reason_of(fields.get("reason"))
     target = member_row(conn, row.owner_member_id)
     kind = keeper(conn, mine, target, removing=True)
     if kind == "self" and not row.self_set:
@@ -557,7 +562,7 @@ def delete_duty(
     for pending in occurrences.pending_of(conn, row.id):
         occurrences.end_by_hub(conn, pending, row, "skipped", "duty_deleted")
     conn.execute(delete(t.duty).where(t.duty.c.id == row.id))
-    announce(conn, row, "deleted", mine.principal_id, [], actor, audience=audience)
+    announce(conn, row, "deleted", mine.principal_id, [], actor, reason, audience=audience)
     return shown
 
 
@@ -569,4 +574,4 @@ def disable_by_hub(conn: Connection, row: Any) -> None:
         .values(enabled=False, next_due_at=None, updated_at=clock.now(), version=row.version + 1)
     )
     fresh = conn.execute(select(t.duty).where(t.duty.c.id == row.id)).one()
-    announce(conn, fresh, "disabled", None, ["enabled"], None)
+    announce(conn, fresh, "disabled", None, [], None, None)  # `fields`: a PATCH's only

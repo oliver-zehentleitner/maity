@@ -326,8 +326,9 @@ Within C1, the lead settled what the contract left open:
 **Status:** active
 **Evidence:** confirmed
 **Verification:** corroborated — the lead's ruling on the C1 report (card tsk-qc2p15ekfyx9, 2026-12-28) names `docs/api.md` §21.3 the rule and its own earlier answer 5 wrong; the hub builds §21.3
-**Source:** the lead's ruling on the C1 report, 2026-12-28; the lead's answer 5 to the C1 plan; contract `docs/api.md` §21.3; the entry 3b1e960e-bae3-476e-a032-45872fc5f049 of this file
+**Source:** the lead's ruling on the C1 report, 2026-12-28; the lead's answer 5 to the C1 plan; contract `docs/api.md` §21.3
 **Revisit when:** holders routinely snooze into an escalation they meant to put off
+**See:** calendar.md#an-unconfirmed-duty-is-reminded-escalated-within-the-agents-owner-and-recorded-never-dropped-in-silence — 3b1e960e-bae3-476e-a032-45872fc5f049 — as of 2026-12-29
 
 The contract and the lead's answer 5 to the C1 plan disagreed: the answer reset
 `unanswered` on any action of the holder, a snooze included; §21.3 keeps it. The lead
@@ -340,3 +341,29 @@ snooze past the escalation without anyone being told.
 
 **Rejected alternative:** resetting `unanswered` on a snooze too, as the answer 5 had it:
 withdrawn by the lead in favour of §21.3.
+
+## A duty write's reason is kept in its duty_changed event, as a policy change's is
+
+**Id:** 15c3b584-d2ac-43fe-b9fc-de02950d9b9b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the review of PR #2903 (P3, "the required write reason is discarded") and the lead's order on it, 2026-12-29: store the reason where the project already keeps one, else settle in the contract that it is not kept; `hub/src/maity_hub/routes/projects.py` (`policy_changed` carries `reason`), `hub/src/maity_hub/placements.py` (`placement_created`, `placement_updated` carry it), a card note's edit (`edited.reason`); contract `docs/api.md` §21.1 ("Writes"), §21.5
+**Revisit when:** duties get a history of their own, or a reader needs the reasons of a duty without reading its events
+
+§21.1 requires a `reason` on every duty write but named no place for it, and C1 checked
+it and dropped it. Now `duty_changed` carries it as `reason`: the caller's text for a
+`POST`, `PATCH` or `DELETE`, `null` for a change by the hub (a one-off duty disabled when
+its occurrence opens). It is the author's text, named by `by` (§21.1, "Whose text").
+
+**Reason:** the project keeps a write's reason where the write is told: `policy_changed`
+and the placement events carry theirs, and a duty has no history table of its own. The
+event already reaches the owner, the creator and the agent's human, the readers a reason
+is for. A reason the hub demands and then throws away tells the writer it matters when it
+does not.
+
+**Rejected alternatives:**
+- A `reason` column on the duty: it would keep only the last one, while each event keeps
+  its own.
+- Settling in the contract that the reason is not kept: it would ask for a text nobody
+  can read again, unlike every other required reason of the project.
