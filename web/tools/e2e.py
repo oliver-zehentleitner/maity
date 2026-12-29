@@ -2815,8 +2815,28 @@ def turn_on(page: Page, code: str) -> None:
 
 
 def enrolment_page(run: Run, browser) -> None:
+    run.step("must enrol: the confirmation link's sign-in reaches its page first, then the setup")
+    # The address confirmation's link opened signed out (§2.11.4), in a session that must enrol
+    # (§2.8.5): the hub answers the password with no next, so the page goes on to the link itself,
+    # its token held in the page, never in a request line; the link's page leads to the setup.
+    token = "e2e-enrol-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    urls: list[str] = []
+    page.on("request", lambda request: urls.append(request.url))
+    page.goto(run.base + "/account/confirm-address#" + token)
+    expect(page.locator("#login-email")).to_be_visible()
+    fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+    page.wait_for_url(run.base + "/account/confirm-address")
+    link_page = page.locator("main section.confirm-address")
+    expect(link_page.get_by_role("heading", name="Confirm your address", exact=True)).to_be_visible()
+    expect(page.locator(".security-enrol")).to_have_count(0)
+    assert "#" not in page.url, page.url
+    assert page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')") is None
+    leaked = [u for u in urls if token in u]
+    assert not leaked, leaked
+    # The button comes once the hub has answered the token's confirm.
+    link_page.get_by_role("button", name="Set up two-factor sign-in", exact=True).click()
     run.step("must enrol: the setup is the page, the codes download, then the dashboard")
-    context, page = signed_in_page(run, browser)
     expect(page.get_by_role("heading", name="Set up two-factor sign-in", exact=True)).to_be_visible()
     run.a11y(page, "must enrol: the setup")
     secret = set_up_factor(page)
@@ -2838,6 +2858,9 @@ def enrolment_page(run: Run, browser) -> None:
     expect(page.locator(".security-code-list li")).to_have_count(10)
     page.get_by_role("button", name="I have saved them", exact=True).click()
     expect(page.locator("section.security")).to_contain_text("New recovery codes are in place")
+    # The owner's address is confirmed: what this hub answers the link's confirm is drawn on its
+    # page and is not this round's to check.
+    run.problems = [p for p in run.problems if "/me/address-confirmation/confirm answered" not in p]
     no_problems(run, "must enrol")
     context.close()
 
@@ -3901,6 +3924,43 @@ def provider_link_round(run: Run, browser, work: Path, artifacts: Path) -> None:
                 pass
         stop_hub(hub)
         run.base = first_base
+
+
+@ROUNDS.step(2920)
+def confirm_address_link_round(run: Run, browser) -> None:
+    """The address confirmation's link opened signed out (§2.11.4, req-jtr733a4gr5p (2);
+    tsk-y6y2m7hb3sgc, part 4 PR3): /account/confirm-address#<token> goes to the login page with the
+    link's path as next and says why; the token stays in the fragment, never in a request line, not
+    even in next. Signed in, the page comes back to the link with the fragment gone. The owner's
+    address is confirmed, so the page says so and posts nothing: the round needs no unconfirmed
+    account, which only a sign-up from a provider makes."""
+    run.step("the address confirmation's link signed out: login, the token kept, back after the sign-in")
+    token = "e2e-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    try:
+        urls: list[str] = []
+        page.on("request", lambda request: urls.append(request.url))
+        page.goto(run.base + "/account/confirm-address#" + token)
+        expect(page.locator("#login-email")).to_be_visible()
+        page.wait_for_url(re.compile(r"/login\?next=%2Faccount%2Fconfirm-address#"))
+        expect(page.locator("main")).to_contain_text(
+            "Sign in to confirm your address. The link from your mail is kept and used once you are signed in."
+        )
+        run.a11y(page, "the login page for the address confirmation's link")
+        # The run's first hub: the scenario's change_password ran before every round.
+        fill_sign_in(page, OWNER_EMAIL, OWNER_CHANGED_PASSWORD)
+        page.wait_for_url(run.base + "/account/confirm-address")
+        expect(page.locator("main")).to_contain_text("Your address is confirmed already. There is nothing more to do here.")
+        assert "#" not in page.url, page.url
+        # Only a provider's sign-in stores the token for its round trip (lead's ruling, seq 330888); the
+        # password's keeps it in the page, and nothing stays in the tab.
+        stored = page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')")
+        assert stored is None, stored
+        leaked = [u for u in urls if token in u]
+        assert not leaked, leaked
+        no_problems(run, "the address confirmation's link")
+    finally:
+        context.close()
 
 
 # Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,

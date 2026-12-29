@@ -8,6 +8,10 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const REASONS = {
+    // §2.11.4: a write an unconfirmed account waits with, wherever the page makes it. In every
+    // language, English too: the owner's words (req-jtr733a4gr5p, (3)), where the hub's English
+    // only names what waits. Only on `forbidden`: the 409 of an approval (§16.4) is the admin's.
+    address_unconfirmed: (d, code) => (code === "forbidden" ? M.t("error.reason.address_unconfirmed") : undefined),
     email_link: () => M.tOwn("error.reason.email_link"),
     // §6.4: the kind alone; the board says the heads and the count itself (js/board-edit.js).
     head_approvals: () => M.tOwn("error.reason.head_approvals"),
@@ -138,7 +142,7 @@ window.Maity = window.Maity || {};
 
   M.errorWords = (code, details, message) => {
     const reason = details && details.reason;
-    const said = (Object.hasOwn(REASONS, reason || "") && REASONS[reason](details))
+    const said = (Object.hasOwn(REASONS, reason || "") && REASONS[reason](details, code))
       // A refusal whose reason has no words yet keeps the reason, in brackets, rather than
       // the bare "no rights".
       || (code === "forbidden" && reason && M.tOwn("error.forbidden.reason", { reason }))

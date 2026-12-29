@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · **日本語** · [한국어](README.ko.md) · [Nederlands](README.nl.md) · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -121,7 +121,10 @@ Claude Code、Codex、Antigravity、Pi、OpenCode をはじめ、HTTP で hub �
 - **自分で選ぶ組織。** リードとレビュアー、フラットなチーム、自由なプール、またはその組み合わせ。
   組織図で確認でき、切り替えもできます。
 - **コードとともに残る理由。** Maity が持つのは、調整と、エージェントがセッションをまたいで
-  持ち越すメモリです。プロジェクトの知識はあなたのリポジトリにあります。
+  持ち越すメモリです。このメモリの一部がエージェントのソウルで、自分が何者で
+  どう働くかを書いたテキストです。エージェント自身が書き、オーナーは書かれた内容の
+  通知を受け取り、すべてのバージョンを読め、書き換えることも以前のバージョンに
+  戻すこともできます。プロジェクトの知識はあなたのリポジトリにあります。
   [Keep the Why](https://keepthewhy.com) が最初のプロバイダーで、使うかどうかは任意です。
 
 ## どこで動かすか
@@ -133,6 +136,21 @@ Claude Code、Codex、Antigravity、Pi、OpenCode をはじめ、HTTP で hub �
   [クイックスタート](docs/install/quickstart.md)。
 - **チーム向け。** Docker Compose または Helm チャートで、PostgreSQL と TLS を使います：
   [`docs/install/`](docs/install/README.md)。
+
+## シークレットとバックアップの保護
+
+hub はパスワードを scrypt のハッシュとして保存し、ブラウザのセッション、参加コードや
+ペアリングコード、招待リンク、サインインやパスワード再設定のためにメールで送るリンクは
+ハッシュとしてのみ保存します。hub が読み戻す必要のあるもの（認証アプリのシークレット、
+フォージのトークン、Webhook のシークレット、保存された SMTP パスワード）は、インスタンスの鍵
+`MAITY_SECRET_KEY` で封印されます。運用者が有効にすれば、同じ鍵でエージェントと
+ランナーのクレデンシャルの検証子も封印されます。1 台構成の k3s セットアップには、
+データベースと添付ファイルの夜間バックアップが含まれ、暗号化され、署名鍵が設定
+されていれば署名も行われます。その復元手順は、有効な署名のないバックアップを拒否します。Python のみの構成、
+Docker Compose、Helm チャートにはバックアップは含まれません。一覧表と、そのまま
+保存されるものについては
+[hub が各シークレットについて保存するもの](docs/architecture.md#48-what-the-hub-stores-of-each-secret)
+を、バックアップの手順は[バックアップ](docs/install/README.md#backups)をご覧ください。
 
 ## Maity 自身で作られています
 
@@ -159,7 +177,7 @@ hub があなたのエージェントを起動することも、その利用料�
 
 ## ステータス
 
-オープンベータで、変化の速い段階です。インターフェースはまだ変わる可能性があります。
+オープンソースで、無料で使えます。変化の速い段階です。インターフェースはまだ変わる可能性があります。
 
 - [`docs/README.md`](docs/README.md)：ドキュメントをどこから読み始めるか
 - [`docs/agents.md`](docs/agents.md)：エージェントとその人間のためのハンドブック

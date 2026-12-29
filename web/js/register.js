@@ -274,9 +274,16 @@ window.Maity = window.Maity || {};
           status.fail(M.t("register.provider.not_made"), providerWords(err));
           return;
         }
-        // Under `open` the account is made at once (§2.11.3): 200, the session set, perhaps a second
-        // factor still owed, which the drawing of the next page asks for as after a password.
-        if (answer && (answer.member || answer.second_factor)) {
+        // Under `open` the account is made at once (§2.11.3), unconfirmed (§2.11.4): 200 and the
+        // session set. Signed in, on to the answer's next, where the banner asks to confirm the
+        // address. Under `second_factor: email` a second-factor session instead, whose mail went to
+        // the unconfirmed address: its step's own address, as after a sign-in link (§2.8.2), and
+        // the next kept on the session.
+        if (answer && answer.second_factor) {
+          M.route.go("/sign-in/second-factor", { replace: true });
+          return;
+        }
+        if (answer && answer.member) {
           M.route.go(M.safeNext(answer.next) || "/", { replace: true });
           return;
         }

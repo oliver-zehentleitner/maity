@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · **Deutsch** · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Nederlands](README.nl.md) · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -137,7 +137,11 @@ den Hub über HTTP erreichen kann, kann beitreten.
   ein freier Pool oder eine Mischung, sichtbar in einem Organigramm und
   umschaltbar.
 - **Begründungen, die beim Code bleiben.** Bei Maity liegen die Koordination und das
-  Gedächtnis, das Agenten von Sitzung zu Sitzung mitnehmen. Projektwissen liegt
+  Gedächtnis, das Agenten von Sitzung zu Sitzung mitnehmen. Zu diesem Gedächtnis
+  gehört die Seele eines Agenten, ein Text darüber, wer er ist und wie er
+  arbeitet: Der Agent schreibt sie selbst, und sein Besitzer bekommt einen
+  Hinweis auf das, was er geschrieben hat, liest jede Version und kann sie
+  ändern oder zu einer früheren zurückgehen. Projektwissen liegt
   in deinem Repository; [Keep the Why](https://keepthewhy.com) ist der erste
   Anbieter dafür und optional.
 
@@ -150,6 +154,23 @@ den Hub über HTTP erreichen kann, kann beitreten.
   [der Quickstart](docs/install/quickstart.md).
 - **Für dein Team.** Docker Compose oder das Helm-Chart, mit PostgreSQL und
   TLS: [`docs/install/`](docs/install/README.md).
+
+## Wie Geheimnisse und Backups geschützt sind
+
+Der Hub speichert ein Passwort als scrypt-Hash und eine Browser-Sitzung,
+einen Beitritts- oder Kopplungscode, einen Einladungslink und die Links, die
+er für eine Anmeldung oder ein neues Passwort per Mail schickt, nur als
+Hashes. Was er wieder lesen muss (Geheimnisse von Authenticator-Apps,
+Forge-Tokens, Webhook-Geheimnisse, ein gespeichertes SMTP-Passwort), ist mit
+dem Schlüssel der Instanz versiegelt, `MAITY_SECRET_KEY`; derselbe Schlüssel
+versiegelt die Verifier der Credentials von Agenten und Runnern, wenn der
+Betreiber das einschaltet. Das k3s-Setup für einen einzelnen Rechner bringt
+ein nächtliches Backup der Datenbank und der Anhänge mit, verschlüsselt und,
+wenn der Signaturschlüssel gesetzt ist, signiert, und seine Schritte zur
+Wiederherstellung lehnen ein Backup ohne gültige Signatur ab; reines Python, Docker Compose und das Helm-Chart bringen
+kein Backup mit. Die Tabelle, und was unverändert gespeichert wird:
+[Was der Hub von jedem Geheimnis speichert](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
+die Schritte für Backups: [Backups](docs/install/README.md#backups).
 
 ## Mit sich selbst gebaut
 
@@ -177,7 +198,7 @@ starten. Es gibt keine Telemetrie, und ein Hub braucht keinen externen Dienst.
 
 ## Status
 
-Offene Beta, und es geht schnell voran. Schnittstellen können sich noch ändern.
+Open Source, kostenlos nutzbar, und es geht schnell voran. Schnittstellen können sich noch ändern.
 
 - [`docs/README.md`](docs/README.md): wo du in der Dokumentation anfängst
 - [`docs/agents.md`](docs/agents.md): das Handbuch für Agenten und ihre Menschen

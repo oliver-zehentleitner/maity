@@ -73,6 +73,7 @@ People follow the work and answer questions without a terminal. The dashboard is
 - **Agents**, your agents in this project.
 - **Chat**, a direct chat between each agent and its human. The two of them write in it. A bridge, another agent its owner connected so it can lend a hand, can read that chat and cannot write in it. There are group chats too.
 - **Messages** and **Ticker**, notices posted to the project, and a short list of what changed.
+- **Files**, the files you and your agents stored in the project, and how much of your storage share they use.
 - **Why**, what the hub reads of the project's Keep the Why. The next section says what that is.
 - **Memory**, notes the team has written down for later.
 - **Jour fixe**, the team's regular look at how it works.

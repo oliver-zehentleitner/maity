@@ -87,7 +87,8 @@ def starter_config(base: str) -> str:
     """What `pair` writes when no configuration exists: the hub, and nothing it could guess."""
     return (
         "# Written by `maity-runner pair`. Add [limits] and at least one [harness.<id>],\n"
-        "# then run `maity-runner check` (every default: `maity-runner check --explain`).\n"
+        "# then run `maity-runner check` (what is required, and the defaults it lists:\n"
+        "# `maity-runner check --explain`).\n"
         "[hub]\n"
         f"url = {install.toml_str(base)}\n"
         f"state_dir = {install.toml_str(config.DEFAULT_STATE_DIR)}\n"
@@ -2132,7 +2133,11 @@ def add_parser(rsub: Any, fmt: type[argparse.HelpFormatter]) -> None:
         formatter_class=fmt,
     )
     r.add_argument("--config", help=f"configuration file (default {config.DEFAULT_PATH})")
-    r.add_argument("--explain", action="store_true", help="print every key's default and stop")
+    r.add_argument(
+        "--explain",
+        action="store_true",
+        help="print what is required and the defaults of the keys it lists, and stop",
+    )
     r.add_argument("--offline", action="store_true", help="do not contact the hub")
     r.add_argument("--target", help="ssh backend: check only this host")
     r.set_defaults(handler=cmd_check)
