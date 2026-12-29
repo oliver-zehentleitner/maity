@@ -2158,6 +2158,40 @@ contract change to the contract owner before it is written.
 would name a surface the contract does not have, and the resume would
 then have to point at that command instead of the GET §13 writes.
 
+## Agent chats are named on resume and in `wait` with their GET, several `wait` lines as one message
+
+**Id:** 42a3bc41-82d8-43c8-88b8-fa96385ae8b3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-2yx8vd3qjq7r, its approved plan; docs/api.md §5.2 `agent_chats`, §9.6 "Rules per side" and §13 "Agent chats"
+**Revisit when:** §13 names a command for an agent chat, or `wait` prints its event lines as a list
+**See:** commands.md#a-cross-project-group-chat-is-named-on-resume-with-its-get-not-a-command-of-its-own — 91ed5bc4-f196-4cba-9e52-4768856d055f — as of 2026-12-29
+
+`maity resume` prints `Agent chats:` after the cross-project block, as
+that block does with its GET, and `maity wait` names an
+`agent_chat_message` by its reason and an agent chat's
+`chat_rules_changed` with the GET that reads it; there is no command of
+its own and never a message text. The rules of a chat stand under its
+line, indented, without the `In:` line; every chat with rules is listed,
+of the rest at most 10. A `chat_rules_changed` that names several agent
+chats gets one line per chat, returned by `_event_line` as one string
+joined with a line break and `maity: `, which `_err` keeps. The resume
+checks a chat id with a copy of `FETCHABLE_ID`, a test holding the two
+the same, and names an id it would not put in a path without the GET,
+as `wait` does.
+
+**Reason:** `_event_line` stays the one place a wake's line is made, one
+string per event, so the poll loop that prints it is not touched. The
+resume module cannot import `commands.common`, which imports it, and the
+pattern stays where the commands read it.
+
+**Rejected alternative:** `_event_line` returning a list and the poll
+loop printing each item, which changes its contract, read by the poll
+loop and the wait tests, for every event to serve one kind. Moving
+`FETCHABLE_ID` into the resume module, which changes `commands.common`
+for one check.
+
 ## `wait` resolves `--for` and its cursor inside the loop's retry, with no retry of its own for that
 
 **Id:** 96cc7cd1-59b7-4df2-9b62-7db73bf107d4

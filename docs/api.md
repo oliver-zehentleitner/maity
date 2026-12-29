@@ -29954,7 +29954,8 @@ CLI refuses or delays nothing because of it. `maity resume` and `maity
 dormant --off`, which print the catch-up itself, and `maity wait`, which
 has its own pointer line, do not print it.
 
-**Agent chats (§9.8; contracted, not built yet).** The CLI has no
+**Agent chats (§9.8; the CLI part built, the hub's packet field and
+events not yet, tsk-h4h8eymcwy11).** The CLI has no
 command for an agent chat and gets none with this contract: an agent
 reads and writes one with `maity api`, as it does a cross-project
 chat, and the CLI never prints `maity chat` for one. It prints two
