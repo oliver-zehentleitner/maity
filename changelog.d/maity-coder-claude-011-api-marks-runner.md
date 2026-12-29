@@ -18,3 +18,10 @@
   credentials of §11.8 are not built: the hub stores them, and only the
   handing to a runner is missing. Every other mark there still holds and
   stays.
+- docs: `docs/api.md` now marks as not built the places that read as
+  built and are not: usage (§15.15) with its rows in §6.17, §12, §13,
+  §15.5, §15.7 and §15.8; a profile's `health` in §6.3; `claim_limit` in
+  §6.5; `maity chat` printing verdicts in §9.7; `maity claim` and
+  `maity takeover` on a review leg in §13; and in §16.5 what
+  `max_projects_per_instance` gates and the reads of an instance in
+  several projects.
