@@ -42367,6 +42367,7 @@ The lead decided these bounds, and the 15-minute floor for every duty,
 on 2026-12-11, within the owner's ruling on Q1.
 
 **Writes.**
+- A NUL or a lone surrogate in `body`, `owner`, `escalate_to`, a `reason` or a done `note` is `invalid` with `control_character` under that field, as a `head_override` is (§6.4, "The override"), and nothing is stored; `title` is plain text (§1.7.1).
 - Every write needs a `reason`, trimmed, 1 to 1000 characters (`invalid`, `details.fields.reason`). It emits `duty_changed` (§21.5) and bumps `version`.
 - A `PATCH` names the fields it changes. A `PATCH` or `DELETE` may carry `base_version`; one that is not the duty's `version` is `conflict` with `details.current_version` and `details.base_version`, and nothing changes.
 - From an agent each `POST` and `PATCH` carries `Idempotency-Key` (§1.5).

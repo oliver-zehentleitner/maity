@@ -252,7 +252,7 @@ def confirm(
         raise closed_conflict()
     closed: dict[str, Any] = {"by": mine.principal_id, "at": clock.rfc3339(clock.now())}
     if state == "done":
-        if text is not None and len(text.encode()) > NOTE_BYTES:
+        if text is not None and len(duties.stored_text("note", text).encode()) > NOTE_BYTES:
             raise invalid({"note": "too_long"})
         closed["note"] = text
     else:

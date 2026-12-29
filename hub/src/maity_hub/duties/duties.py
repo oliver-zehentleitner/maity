@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from sqlalchemy import Connection, delete, func, insert, select, update
 
-from maity_hub import agent_owners, chat_gate, clock, events
+from maity_hub import agent_owners, chat_gate, clock, events, jcs
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.duties import schedule as sched
@@ -62,6 +62,16 @@ def cross_owner() -> ApiError:
         "a duty for another owner's agent needs that owner's consent, not built yet",
         {"reason": "cross_owner"},
     )
+
+
+def stored_text(name: str, value: str) -> str:
+    """A text the hub stores or compares as sent: a NUL, which PostgreSQL refuses, and a lone
+    surrogate, which is no UTF-8, are `control_character` under `name`, as
+    `approved_head.override_reason` refuses them. The request models take every field as
+    `Any`, so pydantic's own check of a surrogate does not run on them."""
+    if "\x00" in value or jcs.has_lone_surrogate(value):
+        raise invalid({name: "control_character"})
+    return value
 
 
 def conflict(current: int, base: int) -> ApiError:
@@ -135,6 +145,7 @@ def resolve_owner(conn: Connection, project_id: str, value: Any) -> Any:
     """The agent membership an `owner` names (§21.1); `invalid` under `owner` otherwise."""
     if not isinstance(value, str) or not value:
         raise invalid({"owner": "required"})
+    stored_text("owner", value)
     if value.startswith("role:"):
         raise invalid({"owner": "role_not_built"}, "a role's duty is not built yet")
     if not value.startswith("member:"):
@@ -207,7 +218,7 @@ def reason_of(value: Any) -> str:
     text = value.strip() if isinstance(value, str) else ""
     if not 1 <= len(text) <= REASON_MAX:
         raise invalid({"reason": "required" if not text else "too_long"})
-    return text
+    return stored_text("reason", text)
 
 
 def _title(value: Any) -> str:
@@ -225,6 +236,7 @@ def _body(value: Any) -> str | None:
         return None
     if not isinstance(value, str):
         raise invalid({"body": "not_a_string"})
+    stored_text("body", value)
     if len(value.encode()) > BODY_BYTES:
         raise invalid({"body": "too_long"})
     return value
@@ -248,7 +260,7 @@ def check_escalate_to(
         return None
     if not isinstance(value, str):
         raise invalid({"escalate_to": "format"})
-    row = active_member(conn, project_id, value)
+    row = active_member(conn, project_id, stored_text("escalate_to", value))
     if row is None:
         raise invalid({"escalate_to": "not_a_member"})
     if row.id == target.id:

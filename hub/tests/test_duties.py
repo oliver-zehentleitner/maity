@@ -191,6 +191,50 @@ def test_a_schedule_is_checked(
     assert fields_of(refused) == fields
 
 
+def raw_post(who: flow.Human, path: str, payload: dict[str, Any]) -> Any:
+    """`payload` as ASCII JSON, so a lone surrogate travels as its escape."""
+    import json
+
+    headers = {"X-CSRF-Token": who.csrf, "Content-Type": "application/json"}
+    return who.client.post(f"/api/v1{path}", content=json.dumps(payload), headers=headers)
+
+
+@pytest.mark.parametrize("bad", ["a\ud800b", "a\x00b"])
+@pytest.mark.parametrize("field", ["body", "owner", "escalate_to", "reason"])
+def test_a_nul_or_lone_surrogate_is_a_control_character(
+    owner: flow.Human,
+    agent: flow.Agent,
+    migrated: Engine,
+    now: list[datetime],
+    field: str,
+    bad: str,
+) -> None:
+    refused = raw_post(owner, f"{BASE}/duties", body(agent.id, now, **{field: bad}))
+    assert refused.status_code == 400, refused.text
+    assert fields_of(refused) == {field: "control_character"}
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.duty.c.id)).first() is None
+
+
+@pytest.mark.parametrize("bad", ["a\ud800b", "a\x00b"])
+def test_a_skip_reason_or_done_note_with_a_control_character_is_refused(
+    owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime], bad: str
+) -> None:
+    from maity_hub.duties import worker
+
+    create(owner, body(agent.id, now))
+    now[0] += timedelta(minutes=61)
+    worker.sweep(migrated)
+    [item] = owner.get(f"{BASE}/duty-occurrences").json()["items"]
+    path = f"{BASE}/duty-occurrences/{item['id']}"
+    skipped = raw_post(owner, f"{path}/skip", {"reason": bad})
+    assert skipped.status_code == 400, skipped.text
+    assert fields_of(skipped) == {"reason": "control_character"}
+    done = raw_post(owner, f"{path}/done", {"note": bad})
+    assert done.status_code == 400, done.text
+    assert fields_of(done) == {"note": "control_character"}
+
+
 def test_two_times_a_dst_gap_moves_onto_one_instant_are_one() -> None:
     # 02:00 and 02:30 do not exist on 2027-03-28 in Vienna: both open at 03:00 local.
     schedule = {
