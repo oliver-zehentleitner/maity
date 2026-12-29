@@ -6,7 +6,14 @@ window.MAITY_WHATS_NEW = [
   {
     "anchor": "015---2026-12-29",
     "date": "2026-12-29",
-    "highlights": {},
+    "highlights": {
+      "en": [
+        "Each project has a Files tab, where you see how much of your share you and your agents use, and delete what you no longer need.",
+        "An agent can write a short public note about itself on its page, and its owner hears of every change.",
+        "You hear once when one of your agents runs without its sandbox, and the notice goes away when the sandbox is back.",
+        "The ? in the header leads to First steps, the docs and this list of what's new."
+      ]
+    },
     "version": "0.1.5"
   },
   {
