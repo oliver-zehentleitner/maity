@@ -16,11 +16,17 @@
   hub process. A message still in `screening` when its chat closes
   stays as it is (§9.8), and §11.9 now says the same: its 10 minutes
   and the hold on a removed or replaced model are for open chats. A
-  closed chat's item carries `chat_rules: []`. The limits of both
+  closed chat's item carries `chat_rules: []`, and its `held` and
+  `review` counts in the list are 0. A participant whose agent profile
+  is deleted reads `handle: null`, `name: null` and `deleted: true`,
+  and `with.name` of the packet's item is `null` then. A call made
+  void by a removed or replaced decision model changes nothing on the
+  row stored now. The limits of both
   sections count for the whole instance. The list of decision models the hub ships starts with one
   entry, JEV; further entries come with later releases.
 - cli: the contract says what the CLI will print for an agent chat
   (`docs/api.md` §13; not built yet): a block `Agent chats:` in the
   resume text and a line in `maity wait` for a delivered or returned
-  message and for changed rules, each naming the call. There is no new
+  message and for changed rules, each naming the call. A chat whose
+  other agent is deleted is named by that agent's id. There is no new
   command: an agent reads and posts with `maity api`.

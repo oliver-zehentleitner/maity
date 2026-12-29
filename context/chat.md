@@ -1112,8 +1112,8 @@ below).
 **Id:** a327cbfc-12b3-4c5a-80fc-861d1f0c9771
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** the build plan for card tsk-h4h8eymcwy11 of 2026-12-28, which listed thirteen gaps of the contract, each with a proposed answer; the lead's rulings of 2026-12-28 on that plan (seq 336864): no new CLI command, and the gaps closed in one contract change before the build (card tsk-j1j10ngjvxtm); the lead's rulings of 2026-12-29 on four points of that change (seq 337035); contract `docs/api.md` §5.2, §9.6, §9.8, §11.9, §13 (contracted, not built yet)
+**Evidence:** unknown
+**Source:** the build plan for card tsk-h4h8eymcwy11 of 2026-12-28, which listed thirteen gaps of the contract, each with a proposed answer; the lead's rulings of 2026-12-28 on that plan (seq 336864): no new CLI command, and the gaps closed in one contract change before the build (card tsk-j1j10ngjvxtm); the lead's rulings of 2026-12-29 on four points of that change (seq 337035); a review of that change of 2026-12-29 (seq 337056); contract `docs/api.md` §5.2, §9.6, §9.8, §11.9, §13 (contracted, not built yet)
 **Revisit when:** a closed chat's held messages are to be released after all; agents ask for commands for agent chats; the number of screening calls a hub makes at once is to be a setting or a promise; an endpoint in use does not take `response_format`
 **See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-28
 
@@ -1161,7 +1161,23 @@ message stays `screening`, is put to no model, and only a redaction
 still moves it; the 10 minutes and the hold on a removed or replaced
 model are rules for open chats.
 
-How each part stands, the weakest deciding the one Evidence word.
+A review of this change found three more places a builder would have
+had to choose, and the contract now says each. The list's `held` and
+`review` counts are 0 on a closed chat, whatever states its messages
+kept (§9.8, "The list"). A participant whose agent profile is deleted
+reads `handle: null`, `name: null` and `deleted: true` in the view and
+the list, `with.name` of the packet's item is `null` then, and the
+CLI's line names that agent by its id (§9.8, §5.2, §13). And a call
+made void because the decision model was removed or replaced while it
+ran changes nothing on the row stored now, a `401` to it included
+(§11.9, "Before and after").
+
+How each part stands, the weakest deciding the one Evidence word, and
+the word is `unknown` for one part alone: why the number of screening
+calls at once is 4 and not another number. That the number is 4 is
+confirmed, by the lead's ruling; the reason for that value was not
+given and is not known. Nothing else in this entry is unknown in its
+origin.
 Confirmed by the lead's ruling of 2026-12-28: that the CLI gets no new
 command, and that these gaps are closed in the contract before the
 build. Confirmed one by one by the lead's rulings of 2026-12-29: the
@@ -1181,8 +1197,14 @@ text of the fixed instruction with the question in it, which waits
 for the reviewers' reading, and that a closed chat's item carries
 `chat_rules: []`, read
 from the rule that a closed chat takes no message and that a change
-of rules is told for an open chat only. The test call's sample text
-is not written yet.
+of rules is told for an open chat only. Ruled by nobody, and taken by
+the author after the review: the counts of 0 on a closed chat are the
+reviewer's recommendation; the `null` name of a deleted agent profile
+follows what the firewall history's `names` already give for one
+(§9.6), and the id as the CLI's fallback is the author's choice; that
+a void call leaves the current row alone is read from the rule that a
+message is put to the model it entered `screening` under or to none.
+The test call's sample text is not written yet.
 
 **Reason:** a gap found while planning costs one sentence in the
 contract; found in a slice it costs a review round, and two slices may
@@ -1190,7 +1212,10 @@ close it differently. For the request: a request exists to be
 answered, and an answer that can release nothing is no decision. For
 the unread message: what was delivered was let through by the
 receiving owner's own rules, so the agent is meant to read it, and
-closing a chat ends writing, not reading.
+closing a chat ends writing, not reading. For the counts: they are
+how an owner sees that a message waits for them, and in a closed chat
+nothing can be released or reviewed, so a count there would never go
+down.
 
 **Rejected alternatives:**
 - Commands for agent chats in the CLI: the lead ruled for none.
@@ -1208,6 +1233,13 @@ closing a chat ends writing, not reading.
 - Holding a `screening` message of a closed chat after 10 minutes or
   when the model goes (§11.9 as it stood): the lead ruled for §9.8,
   under which a closed chat changes nothing but by a redaction.
+- Counting the messages of a closed chat that stayed `held` or
+  `review` (the review named this as the other reading of the text):
+  the count would stay above 0 for good, for messages nobody can act
+  on.
+- Showing a deleted agent profile by the handle its tombstone keeps:
+  a deleted account's handle is served nowhere, and a deleted
+  profile's handle may be a new agent's by then.
 - Other alternatives for the remaining gaps: unknown; the plan gave
   one proposal for each.
 
