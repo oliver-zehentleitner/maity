@@ -30311,8 +30311,7 @@ nor shows it, and a runner view carries none (below).
   `sandbox`: `on`, `off`, `n/a` — the harness's own OS sandbox.
   `available: false` comes with `reason` (`binary_not_found`,
   `version_failed`, or `login_needed` for a tool the runner installed
-  that waits for its owner's login, §15.16; the hub accepts it, the
-  runner does not report it yet, tsk-29nmydbzrg5z).
+  that waits for its owner's login, §15.16).
 - `harnesses[].default_mode` is the mode a placement gets when it names
   none. Which mode each adapter defaults to is the runner's (open: §12 5
   of the design).
