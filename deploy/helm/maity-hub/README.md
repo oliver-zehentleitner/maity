@@ -308,6 +308,31 @@ extraEnv:
   - {name: MAITY_AGENT_FIREWALL, value: "on"}
 ```
 
+The decision model's three settings (`MAITY_DECISION_MODEL`, default `any`,
+`MAITY_DECISION_MODEL_HOSTS`, default empty, and
+`MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`, the default for the owners
+who set no threshold of their own and not a floor) have no value of their own
+here either; what each does is in
+[`hub/README.md`](../../../hub/README.md#configuration):
+
+```yaml
+extraEnv:
+  - {name: MAITY_DECISION_MODEL, value: openrouter}
+  # a stricter default yes than 0.9, for owners who set no threshold of their own:
+  # - {name: MAITY_DECISION_MODEL_THRESHOLD, value: "0.95"}
+  # or, under `any`, a model on the operator's own network:
+  # - {name: MAITY_DECISION_MODEL_HOSTS, value: "model.corp.example"}
+```
+
+A decision model is called with `https` on port 443, the hosted router or an
+owner's endpoint: with `networkPolicy.egress.enabled`, keep
+`networkPolicy.egress.https` on, or every check fails as `unreachable` and the
+messages it would check are held for their owners.
+
+In this release the three settings are read and shown in the settings list,
+but nothing calls a decision model yet; the agent chats that use it come in a
+later change.
+
 ## GitLab
 
 The chart has no value of its own for the operator's read list either.

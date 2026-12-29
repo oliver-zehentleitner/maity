@@ -44,7 +44,7 @@ refuses multicast explicitly.
 
 **Id:** e809e062-2935-4436-9141-482f077848f5
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** docs/api.md §11.1 and §17.4.1 (the owner's decisions of 2026-12-10 and 2026-12-11, contract card tsk-44qnhjh9nsdm); implementation card tsk-g415v56kvkyw, 2026-12-11
 **See:** outbound.md#reads-whose-host-comes-from-data-connect-to-the-address-that-was-checked — a196b7db-8af0-4863-8852-031d4dbb35f8 — as of 2026-12-11
@@ -186,3 +186,33 @@ the hub has no reason to override.
 - Setting `OP_NO_TLSv1 | OP_NO_TLSv1_1` as well: Python warns of them as
   deprecated on every read, and the warnings filter that could silence
   that is process-wide, not safe across the reading threads.
+
+## A host is marked as the operator's when any of its addresses needs the list
+
+**Id:** 0b084684-b568-4a3d-afe5-28245442d117
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead's ruling on card tsk-ga3pda67rq2x, 2026-12-29; docs/api.md §11.9 (the test call, `status: disabled`)
+**See:** https://github.com/oliver-zehentleitner/maity — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-29
+**Revisit when:** §11.9 says which address the test call's note is about, or `outbound.read` comes to connect to another address than the first one resolved
+
+`outbound.read` sets `Answer.operator_network` when any address the host
+resolved to fails `routable()` and so passed only `operator_reachable`,
+not only when the address it connected to (the first one) does.
+`decision_model.call` hands the flag on in its `Outcome`; by §11.9 the
+test call records it, and such a stored row is `status: disabled` while
+its host is not on `MAITY_DECISION_MODEL_HOSTS` (the store is not built
+in D1). The contract says "an address that only the list allows" and
+leaves open which one.
+
+**Reason:** `read` refuses the whole read (`address_refused`) when any
+resolved address fails the rule in force, so without the list a host
+with one private address beside public ones is not read at all: it does
+depend on the list. With the flag, a stored model whose host leaves the
+list is disabled rather than silently called on.
+
+**Rejected alternative:** only the address the connection used: a host
+that resolves to public and private addresses could go unflagged, so
+taking it off the list would not disable it, and which address comes
+first can change between resolutions.
