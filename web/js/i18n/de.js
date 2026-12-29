@@ -4245,6 +4245,7 @@ window.MAITY_I18N["de"] = {
   "placements.reason.crash_loop": "Absturzschleife",
   "placements.reason.evicted": "verdrängt",
   "placements.reason.harness_missing": "das Harness ist auf dem Runner nicht installiert",
+  "placements.reason.harness_missing.login_needed": "das Harness ist auf dem Runner installiert und wartet auf seine Anmeldung als Benutzer des Runners; nach der Anmeldung diese Platzierung mit „Neu starten“ neu starten",
   "placements.reason.harness_refused": "die Konfiguration des Runners erlaubt dieses Harness, diesen Modus oder dieses Modell nicht",
   "placements.reason.hung": "reagierte nicht mehr",
   "placements.reason.image_pull": "das Image konnte nicht geladen werden",

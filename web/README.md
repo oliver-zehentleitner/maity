@@ -662,7 +662,9 @@ too.
    for every member who reads the project: one row per
    active placement — the agent, the runner (and target), harness, model
    and mode, what is wanted (`desired`), what the runner last reported
-   (state and reason in words, a crash loop with its count, a retry time,
+   (state and reason in words, a detail as its code, except
+   `harness_missing` with `login_needed`, whose words say that the harness
+   is installed and waits for its login; a crash loop with its count, a retry time,
    since when; "waiting for the runner to act on generation N" while the
    report is older than the placement), the generation and the last
    report's time. When the current report carries the runner's finding
