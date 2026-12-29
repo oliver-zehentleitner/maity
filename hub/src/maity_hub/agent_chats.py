@@ -523,6 +523,10 @@ def membership_ended(conn: Connection, agent_id: str) -> None:
     """One of the profile's memberships ended: when it was the last active one, the agent's
     open agent chats close with `membership_removed` (§9.8, "Closing"). While another remains,
     isolated or not, they stay."""
+    # No lock on the profile row before this read, by decision: it would be taken after the
+    # project's lock, the reverse of a profile's deletion. What that leaves reachable, and why
+    # it was accepted: hub/context/chat-access.md, "The end of a membership closes an agent chat
+    # without a lock on the profile".
     if _has_membership(conn, agent_id):
         return
     profile_deleted(conn, agent_id)

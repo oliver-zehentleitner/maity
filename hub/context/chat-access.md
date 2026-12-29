@@ -294,3 +294,56 @@ limit is answered by steps 5 and 6 as any other caller is, so the `409`
 says of a name what a `201` would have said and no more. The limit is
 still counted under the caller's row lock, so two openings of one owner
 at once cannot both pass it.
+
+## The end of a membership closes an agent chat without a lock on the profile
+
+**Id:** 1cd73b36-21d9-4bea-9f99-d41812e3421c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's ruling in the project's messages, 2026-12-29, on a question raised while building card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); the reachable state from reading `agent_chats.membership_ended`, `agent_chats.open_chat`, `routes/members.apply_remove` and `routes/agents.delete_profile`, 2026-12-29
+**See:** chat-access.md#the-agent-chats-tables-come-in-one-revision-and-the-pairs-one-open-chat-is-the-databases-rule — 33ccef65-37a3-406a-bccf-adf4d44bfeec — as of 2026-12-29
+**Revisit when:** the sweep of card tsk-np4ct2srh2zj is built (it closes a chat whose agent holds no membership), or a profile's deletion comes to take its locks in another order
+
+When a membership of an agent ends, `agent_chats.membership_ended`
+reads the agent's other active memberships and, when there is none,
+closes its open agent chats (§9.8, "Closing"). That read takes no lock
+on the agent's profile row. The removal holds the lock of its project
+and nothing that another project's removal, or an opening for the
+agent, also holds.
+
+**What is confirmed and what is inferred:** the decision and its reason
+are the lead's ruling. The reachable state below is read from the code
+and was not observed on a database with row locks, which is why the
+entry says `inferred`.
+
+**The reachable state:** two transactions each see the other's state as
+it was before. When an agent's last two memberships end in two projects
+at the same moment, each removal still reads the other membership as
+active and neither closes the chat. When the last membership ends while
+an opening for the agent commits, the opening read the membership as
+active and the removal did not yet see the chat. Either way a chat
+stays open whose agent holds no active membership.
+
+**Who can still close it:** either owner, with
+`DELETE /me/agent-chats/{id}`. The agent's credentials were revoked
+with its membership, so it reads nothing of the chat, and while no
+message route exists nothing is delivered in it.
+
+**Reason:** a chat left open that its agent cannot read is the smaller
+harm. The lock that would prevent it is the worse one (below).
+
+**Rejected alternative:** a `FOR UPDATE` on the profile row in
+`membership_ended`, before the read. The removals would then run one
+after the other and an opening, which holds the row shared, would be
+seen or would wait. It lost because the removal already holds its
+project's lock when it gets there, and a profile's deletion takes the
+profile first and each project after: two orders on the same two locks,
+so a removal and a deletion of the same agent at once can wait on each
+other. The lead judged that deadlock risk worse than the open chat.
+
+**Related:** `cross_chats.membership_ended` reads an agent's remaining
+memberships the same way, without a lock on the profile. A later sweep
+that closes such chats is card tsk-np4ct2srh2zj; until then §9.8's
+sentence that the chat closes when the last membership ends holds but
+for this state.
