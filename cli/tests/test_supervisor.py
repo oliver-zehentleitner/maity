@@ -1969,6 +1969,59 @@ def test_a_detail_refusal_met_by_an_outage_is_resent_without_the_detail(
     assert taken == [{**failed[0], "detail": None}]
 
 
+def _waits_for_its_login(sup: Any) -> None:
+    """A tool the runner installed and that waits for its owner's login, as the keeper leaves
+    it in the probes it shares with the start gate (`Keeper.refresh`; test_runner_keeper's
+    `test_a_tool_without_a_login_is_not_offered`): its path and version, reason `login_needed`."""
+    sup.probes["codex"] = capabilities.Probe("/srv/tools/codex/codex", "1.0.0", "login_needed")
+    sup.update([placement(harness="codex")])
+
+
+def test_a_tool_waiting_for_its_login_is_reported_with_a_detail_the_hub_does_not_take_today(
+    world: Any,
+) -> None:
+    """tsk-2amevk951g7h, the behaviour as it is, not as it should be. The start gate hands the
+    probe's reason on as the report's detail, and for a tool that waits for its login that
+    reason is `login_needed`: a code of the capacity report (`harnesses[].reason`, §15.3), not
+    of §15.7's detail table, which names `binary_not_found` and `version_failed` only with
+    `harness_missing`. Nothing between the gate and the POST maps or drops it. The assertions on
+    `login_needed` and on the hub's rule are to flip with the fix."""
+    sup, _, reports, _, _ = world
+    _waits_for_its_login(sup)
+    assert sup._refusal(placement(harness="codex"), sup.targets["local"]) == (
+        "harness_missing", "login_needed",
+    )  # fmt: skip
+    sup.tick()
+    assert states(reports) == [("failed", "harness_missing", "login_needed")]
+    ok = _hub_detail_rule()
+    if ok is not None:  # the hub's real closed list, where its package can be imported
+        assert ok("harness_missing", "binary_not_found")
+        assert not ok("harness_missing", "login_needed")  # the defect: the hub refuses the body
+
+
+def test_a_tool_waiting_for_its_login_ends_as_harness_missing_without_a_detail_today(
+    world: Any,
+) -> None:
+    """tsk-2amevk951g7h, what follows the refusal today: the hub answers `invalid` for the
+    detail alone, and the runner sends the report once more with `detail: null` and the same
+    `seq` (`_send`, made for a hub older than a detail code). So the placement does not stall
+    and nothing is retried every tick, but each such start costs a refused call and a log
+    line, and the hub stores `failed` / `harness_missing` with no detail: the owner reads that
+    the harness is not installed, of a tool that is installed and waits for its login."""
+    sup, _, _, _, logs = world
+    hub_ = Refusing()
+    sup.client = hub_
+    _waits_for_its_login(sup)
+    for _ in range(5):
+        sup.tick()
+    assert [(b["reason"], b["detail"]) for b in hub_.refused] == [
+        ("harness_missing", "login_needed")
+    ]
+    assert hub_.sent == [("plc-0003", {**hub_.refused[0], "detail": None})]  # once, the same seq
+    assert sup.records["plc-0003"].pending is None
+    assert sum("refused for its detail 'login_needed'" in line for line in logs) == 1
+
+
 @pytest.mark.parametrize(
     "fields",
     [
