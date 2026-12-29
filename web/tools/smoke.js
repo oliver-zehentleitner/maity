@@ -25405,6 +25405,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const acStates = [acState("Which branch"), acState("fix-login"), acState("the token"), acState("wait for the tests"), acState("open at once")];
     expect(JSON.stringify(acStates) === JSON.stringify(["delivered", "held: waits for you to release it", "held: held for a check", "being checked", "not delivered"]),
       "agent chats: each message shows its delivery, the receiving owner's reason in full and the writing side's as a check " + JSON.stringify(acStates));
+    {
+      // The seq and the state apart, as a direct chat's delivery is (review of #2911, 1): " · " between, outside .msg-state.
+      const li = acMsgs().find((x) => text(x).includes("Which branch"));
+      const meta = li && li.querySelector(".meta") ? text(li.querySelector(".meta")) : "";
+      expect(/\d · delivered$/.test(meta), "agent chats: a message's seq and its state stand apart, with a separator " + JSON.stringify(meta));
+    }
     expect(acPane() && !acPane().querySelector("form.compose") && !byId("chat-text") && text(acPane()).includes("Only the two agents write here. You read along.")
       && !acPane().querySelectorAll("button").some((b) => /Release|Drop|Remove|Review/.test(text(b))),
       "agent chats: an owner reads along, with no composer and no release, drop, review or removal");
@@ -25434,9 +25440,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     for (const [id, words] of [["ach-0003", "Closed by an owner."], ["ach-0004", "Closed: an owner said no to this chat."],
       ["ach-0005", "Closed: an agent is no longer a member of any project."], ["ach-0006", "Closed: an owner's account was deleted."]]) {
       await acOpen("#/chats/agents/" + id);
-      acClosed.push(!!acPane() && text(acPane().querySelector(".agent-chat-closed")) === words && !acPane().querySelector("button.agent-chat-close"));
+      acClosed.push(!!acPane() && text(acPane().querySelector(".agent-chat-closed")) === words && !acPane().querySelector("button.agent-chat-close")
+        // A closed chat waits for no one (review of #2911, 4): ach-0004's agent was never let in.
+        && !acPane().querySelector(".agent-chat-waiting"));
     }
-    expect(acClosed.every(Boolean), "agent chats: each closed reason in words, and no Close on a closed chat " + JSON.stringify(acClosed));
+    expect(acClosed.every(Boolean) && !text(acRow("ach-0004")).includes("not in yet"),
+      "agent chats: each closed reason in words, no Close and no waiting agent on a closed chat " + JSON.stringify(acClosed));
     await acOpen("#/chats/agents/ach-none");
     expect(text(main).includes("No such agent chat, or you do not read it."), "agent chats: a chat one does not read is said as missing");
 
@@ -25501,12 +25510,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     btn(acPane(), "Close chat").click(); for (let k = 0; k < 4; k++) await tick();
     const acKept = !acCalls.some((c) => c[0] === "DELETE");
     win.confirm = () => { acAsked++; return true; };
-    btn(acPane(), "Close chat").click(); for (let k = 0; k < 10; k++) await tick();
+    // Held out while it is answered: a second press sends nothing (review of #2911, 5).
+    let acLet = null;
+    const acDelNow = win.Maity.api.del;
+    win.Maity.api.del = (p) => { acCalls.push(["DELETE", p]); return new Promise((ok) => { acLet = ok; }).then(() => acDel(p)); };
+    const acCloseBtn = btn(acPane(), "Close chat");
+    acCloseBtn.click(); for (let k = 0; k < 2; k++) await tick();
+    const acOff = acCloseBtn.disabled;
+    acCloseBtn.click(); for (let k = 0; k < 2; k++) await tick();
+    if (acLet) acLet();
+    for (let k = 0; k < 10; k++) await tick();
+    win.Maity.api.del = acDelNow;
     win.confirm = acConfirm;
-    expect(acKept && acAsked === 2 && acCalls.filter((c) => c[0] === "DELETE").map((c) => c[1]).join() === "/me/agent-chats/ach-0001"
+    expect(acKept && acOff && acAsked === 2 && acCalls.filter((c) => c[0] === "DELETE").map((c) => c[1]).join() === "/me/agent-chats/ach-0001"
       && text(main).includes("The chat is closed.") && acPane() && text(acPane().querySelector(".agent-chat-closed")) === "Closed by an owner."
       && !acPane().querySelector("button.agent-chat-close"),
-      "agent chats: Close asks first, then closes the chat, and the page says so");
+      "agent chats: Close asks first, is off while it is answered, then closes the chat, and the page says so " + JSON.stringify([acKept, acOff, acAsked]));
+    // A closed chat counts nothing held or to review (§9.8, "The list"; review of #2911, 3), in its row and its head.
+    expect(!text(acRow("ach-0001")).includes("held for you") && !text(acPane()).includes("Waiting for you"),
+      "agent chats: a closed chat says nothing is held for the reader " + JSON.stringify([text(acRow("ach-0001")), text(acPane()).slice(0, 200)]));
     expect(acCalls.every((c) => c[1] === "/me/agent-chats" || /^\/me\/agent-chats\/ach-[^/]+$/.test(c[1]) && c[0] === "DELETE"),
       "agent chats: the page calls no route but the opening and the close " + JSON.stringify(acCalls.map((c) => c[0] + " " + c[1])));
     win.Maity.api.post = acPost;

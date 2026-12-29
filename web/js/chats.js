@@ -117,7 +117,8 @@ window.Maity = window.Maity || {};
           const extra = [M.t("chats.agents_label")];
           if (item.held) extra.push(M.t("chats.agents_held", { count: item.held }));
           if (item.review) extra.push(M.t("chats.agents_review", { count: item.review }));
-          if (ps.some((p) => p.waiting)) extra.push(M.t("chats.agents_waiting"));
+          // A closed chat waits for no one: its reason says why it ended.
+          if (!item.closed_at && ps.some((p) => p.waiting)) extra.push(M.t("chats.agents_waiting"));
           if (item.closed_at) extra.push(M.agentChat.closedWords(item.closed_reason));
           append(who, extra.map((x) => [" · ", h("span", { class: "conv-agents" }, x)]));
         }

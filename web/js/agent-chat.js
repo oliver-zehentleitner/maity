@@ -219,7 +219,8 @@ window.Maity = window.Maity || {};
       return (member && member.display_name) || who;
     };
     ctx.projectsOf = () => [];
-    const item = list.agentItem ? list.agentItem(id) : null;
+    // The list's row, read at each draw of the head: Chats reads the list after every round.
+    const itemNow = () => (list.agentItem ? list.agentItem(id) : null);
     const closed = () => !!view.closed_at;
 
     const section = h("section", { class: "chat-pane agent-chat", "aria-label": M.t("agentchat.pane", { title: titleOf(ctx, view) }) });
@@ -278,27 +279,36 @@ window.Maity = window.Maity || {};
       return h("li", { class: "agent-chat-person" + (p.waiting ? " waiting" : ""), "data-member": p.member_id },
         h("strong", null, M.dom.isolated(name)), yours ? h("span", { class: "muted" }, " · " + M.t("agentchat.yours")) : null,
         h("p", { class: "agent-chat-mode" }, M.t("agentchat.incoming_line", { mode })),
-        p.waiting ? h("p", { class: "agent-chat-waiting" }, yours ? M.t("agentchat.waiting_yours") : M.t("agentchat.waiting_theirs")) : null,
+        // A closed chat waits for no one: its reason says why it ended.
+        p.waiting && !closed() ? h("p", { class: "agent-chat-waiting" }, yours ? M.t("agentchat.waiting_yours") : M.t("agentchat.waiting_theirs")) : null,
         s ? h("p", { class: "agent-chat-screening" }, M.t("agentchat.screening_notice", {
           model: M.dom.bareName(s.name || s.model || ""), provider: M.dom.bareName(s.provider || "") })) : null);
     }
     function closeButton() {
       if (closed()) return null;
-      return h("button", { type: "button", class: "danger agent-chat-close", onclick: async () => {
-        if (!window.confirm(M.t("agentchat.close_confirm"))) return;
+      const button = h("button", { type: "button", class: "danger agent-chat-close", onclick: async () => {
+        // One close at a time: the button is off while its call is out.
+        if (button.disabled || !window.confirm(M.t("agentchat.close_confirm"))) return;
+        button.disabled = true;
         status.busy(M.t("agentchat.closing"));
         try {
           await M.api.del(base);
         } catch (err) {
+          button.disabled = false;
+          if (ctx.stale && ctx.stale()) return;
           status.fail(M.t("agentchat.close_failed"), said(err));
           return;
         }
+        // Another chat opened meanwhile: its page is not drawn anew for this one's answer.
+        if (ctx.stale && ctx.stale()) return;
         if (M.noteOnce) M.noteOnce(M.t("agentchat.closed_done"));
         ctx.refresh();
       } }, M.t("agentchat.close"));
+      return button;
     }
     const head = h("div", { class: "group-head agent-chat-head" });
     function drawHead() {
+      const item = closed() ? null : itemNow();
       append(clear(heading), M.dom.isolated(titleOf(ctx, view)));
       section.setAttribute("aria-label", M.t("agentchat.pane", { title: titleOf(ctx, view) }));
       append(clear(head),

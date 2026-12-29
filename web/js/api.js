@@ -3050,11 +3050,13 @@ window.Maity = window.Maity || {};
     const shown = c.items.filter((row) => agentChatReadable(c, row));
     const last = shown.length ? shown[shown.length - 1] : null;
     const mine = (id) => c.participants.some((p) => p.member_id === id && p.owner_id === reader);
+    // A closed chat counts 0 of both, whatever states its messages kept (§9.8, "The list").
+    const count = (pick) => (c.closed_at ? 0 : c.items.filter(pick).length);
     return Object.assign(view, {
       last_message_at: last ? last.sent_at : null,
       unread: me().member.kind === "human" ? null : 0,
-      held: me().member.kind === "human" ? c.items.filter((row) => mine(row.to) && (row.delivery || {}).state === "held").length : undefined,
-      review: me().member.kind === "human" ? c.items.filter((row) => mine(row.from) && (row.delivery || {}).state === "review").length : undefined,
+      held: me().member.kind === "human" ? count((row) => mine(row.to) && (row.delivery || {}).state === "held") : undefined,
+      review: me().member.kind === "human" ? count((row) => mine(row.from) && (row.delivery || {}).state === "review") : undefined,
     });
   }
   // §9.8, "Opening": the checks in the contract's order (with #2909's: the pair's open chat before the
@@ -3536,6 +3538,8 @@ window.Maity = window.Maity || {};
   // What waits for the confirmation (§2.11.4, "What waits"), as far as the fixture hub has it.
   function unconfirmedWaits(method, path, body) {
     if (method === "POST" && /^\/(orgs|reports|contacts|me\/agent-chats)$/.test(path)) return true;
+    // Every write on an agent chat waits too, the close included (§9.8, #2909).
+    if (method === "DELETE" && /^\/me\/agent-chats\/[^/]+$/.test(path)) return true;
     if (method === "POST" && /^\/projects\/[^/]+\/[^/]+\/(invitations|members)$/.test(path)) return true;
     if (method !== "GET" && /^\/me\/identities(\/|$)/.test(path)) return true;
     const b = body || {};

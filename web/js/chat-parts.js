@@ -260,7 +260,8 @@ window.Maity = window.Maity || {};
     // One's own message sent to one instance says which (§9.1 to_instance).
     const meta = h("span", { class: "meta" }, grouped || own ? null
       : [M.dom.memberRef(ctx, msg.from, { instance: msg.from_instance }), projectsOf(ctx, sender), " · "],
-    own && msg.to_instance ? [h("span", { class: "msg-to" }, M.tn("chat.to_instance", { who: M.dom.memberRef(ctx, msg.to, { instance: msg.to_instance }) })), " · "] : null, when, " · ", seq, state);
+    // A direct chat's delivery carries its own " · "; a kind's own state gets it here, outside its span.
+    own && msg.to_instance ? [h("span", { class: "msg-to" }, M.tn("chat.to_instance", { who: M.dom.memberRef(ctx, msg.to, { instance: msg.to_instance }) })), " · "] : null, when, " · ", seq, o.stateOf ? " · " : null, state);
     if (state && !o.stateOf && !msg.delivered_at) pending.set(msg.seq, (fresh) => { state.textContent = delivery(fresh); });
     // A removed message reads body null (§9); who and why only where known
     // (this page's own removal, or the event_redacted that said so).
