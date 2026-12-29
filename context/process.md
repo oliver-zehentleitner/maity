@@ -420,7 +420,7 @@ was stated for rejecting them.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-y8z78nqhrttb, its approved plan and the lead's rulings on it, 2026-12-29, including those on the review findings of pull request #2915 and the lead's ruling of 2026-12-29 that gives the reasons for the backfill's scope and the removal of its workflow; `tools/release_notes.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `release-backfill.yml`, `hub/README.md` § Releases
+**Source:** card tsk-y8z78nqhrttb, its approved plan and the lead's rulings on it, 2026-12-29, including those on the review findings of pull request #2915 and the lead's rulings of 2026-12-29 that give the reasons for the backfill's scope, the removal of its workflow and a pre-release never being latest; `tools/release_notes.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `release-backfill.yml`, `hub/README.md` § Releases
 **Revisit when:** the CLI and the hub share one version or one tag, or the backfill has run and its workflow is removed
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-29
 **See:** process.md#every-hub-release-ships-an-upgrade-page-and-the-release-is-refused-without-it — eb6ffcd4-28b0-4413-bc51-db3ead6cefb5 — as of 2026-12-29
@@ -452,6 +452,8 @@ tag's GitHub release. Four rules decide what it looks like:
 from the repository's files, so it wins where it exists; the earlier tags
 have no such file, so the generated frame is needed beside it. If GitHub
 picked latest itself by date, a later CLI tag would take it from the hub.
+A pre-release is never marked latest because latest is what an operator
+installs by default, and a pre-release is not meant for production.
 A job for an older hub version that runs late, or again, would otherwise
 move the mark back from a newer release (found in the review of this
 change). An existing release is never touched, so a re-run of a job, or
