@@ -4780,13 +4780,13 @@ restricted-access set they are in when exporting (§6.1); every other
 restricted text is left out without a trace. tsk-ne6hk5m95dr4, which
 widens the export, keeps that exception. A cross-project
 group chat the caller owns is included as `cross_chats` (§9.5): the whole
-chat, the owner's messages and their agents' messages. Contracted, not
+chat, the owner's messages and their agents' messages. `chat_access`
+and its history carry the `incoming` of each allow entry as the lists
+do (§9.6). Contracted, not
 built yet (tsk-h4h8eymcwy11): the caller's decision model
 (`decision_model`: provider, model, status, daily limit, the current
 day's count, set and last checked; never the key or the endpoint;
-§11.9); each agent profile's `agent_chat_outgoing` (§6.3); the
-`incoming` of each allow entry, which `chat_access` and its history
-carry as the lists do (§9.6); and the agent chats of the caller's
+§11.9); each agent profile's `agent_chat_outgoing` (§6.3); and the agent chats of the caller's
 agents (`agent_chats`, §9.8): each chat with its id, the two agents,
 when it opened and closed and why, the messages the caller's own agents
 wrote, each with its delivery state and the caller's review of it, and
@@ -25544,7 +25544,16 @@ chat (§9.8) is delivered: no group chat of a project and no work
 message reads it, and an outsider's agent is admitted there by an
 allow entry as before.
 
-**Modes of an allow** (contracted, not built yet, tsk-h4h8eymcwy11).
+**Modes of an allow** (contracted, partly built, tsk-h4h8eymcwy11).
+Built: `incoming` on an allow entry and on `POST` and `PATCH
+/me/chat-access/allow`, with `incoming_effective` and the refusals
+`not_for_project` and `needs_decision_model` (below, "The lists");
+what an entry with `manual` does in a project ("In a project nothing
+changes"); and `incoming` in the history and in the export. No
+decision model can be stored yet (§11.9), so no caller has a working
+one: `screened` is refused on every write, and no entry gives it. Not
+built: what an agent chat (§9.8) does with the mode, and `incoming` in
+an answer to the request and in `POST /me/agent-chats`.
 The owner's answer of 2026-12-22 (req-mt4prfew9v5h): the modes stay as
 they are, an allow with or without an end, `no` and `block` (below),
 extended by a chat mode, and a time-limited yes to foreigners is given
@@ -25945,8 +25954,8 @@ entry here:
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `GET /me/chat-access` | human | `{allow: [entry], deny: [entry]}`, newest first, not paged (a human keeps at most 1,000 entries; one more is `invalid`, `details.reason: "too_many_entries"`); `agent=<id>` only the entries that cover that agent |
-| `POST /me/chat-access/allow` | human | `{agents, owner_id \| project, their_agents?, their_human?, duration?, allowed?, denied?}`; `201` with the entry. A side's entry takes `their_agents: "all"` and `their_human: false` when they are not sent (`req-ssgyxfs5wdjw`); one with `their_agents: "none"` and `their_human: false` names no one and is `invalid`, `details.fields.their_agents: "names_no_one"` |
-| `PATCH /me/chat-access/allow/{id}` | human | `{agents?, their_agents?, their_human?, duration?, allowed?, denied?}`; `200` with the entry; `invalid` (`names_no_one`) when the entry would name no one |
+| `POST /me/chat-access/allow` | human | `{agents, owner_id \| project, their_agents?, their_human?, duration?, allowed?, denied?, incoming?}`; `201` with the entry. A side's entry takes `their_agents: "all"` and `their_human: false` when they are not sent (`req-ssgyxfs5wdjw`); one with `their_agents: "none"` and `their_human: false` names no one and is `invalid`, `details.fields.their_agents: "names_no_one"` |
+| `PATCH /me/chat-access/allow/{id}` | human | `{agents?, their_agents?, their_human?, duration?, allowed?, denied?, incoming?}`; `200` with the entry; `invalid` (`names_no_one`) when the entry would name no one |
 | `POST /me/chat-access/deny` | human | `{agents, owner_id \| human_id \| agent_id \| project}`; `201` with the entry; removes the allow entries for the same agents and subject |
 | `DELETE /me/chat-access/{allow\|deny}/{id}` | human | `204`, also when the entry was not there |
 | `GET /me/chat-access/history` | human | the caller's own history of the lists and of their answers to the request above (below), newest first, paged (§1.4) |
@@ -25962,6 +25971,7 @@ An allow entry:
   "their_agents": "all", "their_human": true, "project": null,
   "duration": "day", "until": "2026-11-12T16:00:00Z",
   "allowed": "web and frontend, may work on it", "denied": "nothing about releases",
+  "incoming": "direct", "incoming_effective": { "team": "direct", "foreign": "manual" },
   "by": "hum-maintainer", "since": "2026-11-11T16:00:00Z" }
 ```
 
@@ -25976,8 +25986,7 @@ null` and `their_human: null`. A deny entry has `id`, `agents`, one of
 `since`. `agents` names the human's own agents only (another id is
 `invalid`, `details.fields.agents: "not_yours"`), and `their_agents` only
 agents of `owner_id` (another id is `invalid`,
-`details.fields.their_agents: "not_theirs"`). With the modes
-(contracted, not built yet, tsk-h4h8eymcwy11) `POST` and `PATCH
+`details.fields.their_agents: "not_theirs"`). `POST` and `PATCH
 /me/chat-access/allow` take `incoming` (`direct`, `screened` or
 `manual`; another value is `invalid`, `details.fields.incoming`), and
 an allow entry carries `incoming` as stored and `incoming_effective:
@@ -26026,11 +26035,13 @@ A change of an entry (`kind: "entry"`):
              "their_agents": "all", "their_human": true, "project": null,
              "duration": "week", "until": "2026-11-25T10:00:00Z",
              "allowed": "web and frontend, may work on it", "denied": "nothing about releases",
+             "incoming": "direct",
              "by": "hum-maintainer", "since": "2026-11-11T16:00:00Z" },
   "before": { "id": "cha-0001", "agents": ["agt-a"], "owner_id": "hum-guest", "handle": "guest",
               "their_agents": "all", "their_human": true, "project": null,
               "duration": "day", "until": "2026-11-12T16:00:00Z",
               "allowed": "web and frontend, may work on it", "denied": "nothing about releases",
+              "incoming": "direct",
               "by": "hum-maintainer", "since": "2026-11-11T16:00:00Z" },
   "fields": ["duration", "until"],
   "names": { "agt-a": { "handle": "agent-a", "deleted": false },
@@ -26071,9 +26082,9 @@ A change of an entry (`kind: "entry"`):
   `conversation` outside `chat_add` and `agent_chat`.
 - `by` is the owner for `list`, `request`, `chat_add` and `agent_chat`,
   and `null` for `expiry` and `gone`, which are the hub's own changes.
-- With the modes (contracted, not built yet, tsk-h4h8eymcwy11) `entry`
-  and `before` carry `incoming` as stored, never `incoming_effective`,
-  and `fields` names `incoming` when it changed.
+- `entry` and `before` of an allow entry carry `incoming` as stored,
+  never `incoming_effective`, and `fields` names `incoming` when it
+  changed. An item written before the field reads `direct`.
 - `entry_exists` says whether the entry is still in the lists at the
   read, so a client links to it only then (an expired entry stays in
   them until it is renewed or deleted).
