@@ -15,8 +15,10 @@ window.Maity = window.Maity || {};
   // The opening's optional fields as the hub takes them (§9.8, "Opening", step 3).
   const INCOMING = ["direct", "screened", "manual"];
   const DURATIONS = ["hour", "day", "week"];
-  // <owner>/<agent-handle>: checked here first, so that a mistyped name costs none of the 20 calls an hour.
-  const GLOBAL_NAME = /^[^/\s]+\/[^/\s]+$/;
+  // <owner>/<agent-handle>: checked here first, as the hub checks it (#2909: lower-case letters, digits
+  // and hyphens, each part starting with a letter or digit, at most 64), so that a mistyped name costs
+  // none of the 20 calls an hour.
+  const GLOBAL_NAME = /^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/;
 
   // Each refusal in words. `naming`: the call names the other agent (the opening), so a 404 is that
   // name, said in one sentence whatever the cause, never whether the name exists (§9.8, step 5); on
@@ -48,9 +50,11 @@ window.Maity = window.Maity || {};
     return ps.map(nameOf).join(" · ");
   }
 
-  // Where a message stands, as this reader gets it (§9.8, "Delivery" and "Who reads what"): the
-  // receiving owner reads the reason in full, the writing side reads "check" in its place. A word the
-  // page does not know is shown as the hub wrote it.
+  // Where a message stands, as this reader gets it (§9.8, "Delivery" and "Who reads what"). Only the
+  // receiving owner reads why a message is held: the reasons are about that owner's lists and that
+  // owner's release. The writing side reads "check" for every one of them, the hub's manual and
+  // no_entry included (lead's ruling on #2911), and a closed chat's held message says only that it is
+  // held: a closed chat takes no release. A word the page does not know is shown as the hub wrote it.
   const STATES = {
     get review() { return M.t("agentchat.state.review"); },
     get returned() { return M.t("agentchat.state.returned"); },
@@ -68,18 +72,22 @@ window.Maity = window.Maity || {};
     get suspended() { return M.t("agentchat.reason.suspended"); },
     get check() { return M.t("agentchat.reason.check"); },
   };
-  function stateWords(msg) {
+  // side: { receiving } true where the message is for the reader's own agent; { closed } on a closed chat.
+  function stateWords(msg, side) {
+    const s = side || { receiving: true, closed: false };
     const d = msg.delivery || {};
     if (d.state === "held") {
-      const why = d.reason && Object.hasOwn(REASONS, d.reason) ? REASONS[d.reason] : d.reason || null;
-      return why ? M.t("agentchat.state.held_because", { reason: why }) : M.t("agentchat.state.held");
+      if (s.closed || !d.reason) return M.t("agentchat.state.held");
+      const reason = s.receiving ? d.reason : "check";
+      const why = Object.hasOwn(REASONS, reason) ? REASONS[reason] : reason;
+      return M.t("agentchat.state.held_because", { reason: why });
     }
     if (d.state && Object.hasOwn(STATES, d.state)) return STATES[d.state];
     return d.state ? String(d.state) : "";
   }
-  function stateOf(msg) {
+  function stateSpan(msg, side) {
     const d = msg.delivery || {};
-    return h("span", { class: "agent-state " + (d.state ? "state-" + String(d.state).replace(/[^a-z_]/g, "") : "") }, stateWords(msg));
+    return h("span", { class: "agent-state " + (d.state ? "state-" + String(d.state).replace(/[^a-z_]/g, "") : "") }, stateWords(msg, side));
   }
 
   // What happens to a message for an agent now (§9.8, `incoming`).
@@ -226,51 +234,73 @@ window.Maity = window.Maity || {};
     const section = h("section", { class: "chat-pane agent-chat", "aria-label": M.t("agentchat.pane", { title: titleOf(ctx, view) }) });
     append(holder, section);
     const heading = h("h2", { class: "group-title", tabindex: "-1" }, M.dom.isolated(titleOf(ctx, view)));
+    // The status lines: the pane's once it is drawn, the page's own where the hub serves no messages yet.
+    let status = M.statusLine();
+    let pollStatus = status;
+    // Whose side a message is on: it is for the reader's own agent, or it was written by it.
+    const side = (msg) => {
+      const to = view.participants.find((p) => p.member_id === msg.to);
+      return { receiving: !!to && to.owner_id === ctx.me.id, closed: closed() };
+    };
+    const stateOf = (msg) => stateSpan(msg, side(msg));
+
+    // No feed (§9.8: nothing of the chat wakes an owner): Chats drives the chat. It is read again
+    // first, its head drawn in place; a change of closed draws the page anew.
+    async function readAgain() {
+      let again;
+      try {
+        again = await M.api.get(base);
+      } catch (err) {
+        if (ctx.stale && ctx.stale()) return false;
+        if (err.status === 404) pollStatus.fail(M.t("group.gone"), { message: M.t("agentchat.missing") });
+        else pollStatus.fail(M.t("group.fetch_failed"), err);
+        return false;
+      }
+      if (ctx.stale && ctx.stale()) return false;
+      if (!!again.closed_at !== closed()) { ctx.refresh(); return false; }
+      view = again;
+      ctx.memberById = indexMembers(view);
+      drawHead();
+      return true;
+    }
 
     // An owner reads along and writes nothing (§9.8): no composer, never a Remove here (W2b).
-    const pane = await M.conversationPane(ctx, {
-      path, kind: "agents", id, list, newest: null, unread: 0, isTheirs: () => false, heading,
-      fit: null, listByCaller: true, mayRedact: false, canDeleteFile: () => false, verdictPath: null,
-      stateOf,
-      empty: (earlier) => [h("p", null, earlier === null ? M.t("agentchat.empty") : M.t("group.empty.nothing_new")),
-        h("p", { class: "muted" }, earlier === null ? M.t("agentchat.empty_hint") : M.t("group.empty.nothing_new_hint"))],
-      words: {
-        earlier: M.t("group.earlier.show"), earlierFailed: M.t("group.earlier.failed"), newFailed: M.t("group.fetch_failed"),
-        againFailed: M.t("group.fetch_failed"), removeAsk: M.t("group.redact.ask"),
-        removeBusy: M.t("group.redact.busy"), removeDone: M.t("group.redact.done"), removeFailed: M.t("group.redact.failed"),
-      },
-      readonly: h("p", { class: "muted group-readonly" }, closed() ? closedWords(view.closed_reason) : M.t("agentchat.readonly")),
-      compose: null,
-      // No feed (§9.8: nothing of the chat wakes an owner): Chats drives the pane. The chat is read
-      // again first; a change of closed draws the page anew.
-      onPull: async () => {
-        let again;
-        try {
-          again = await M.api.get(base);
-        } catch (err) {
-          if (ctx.stale && ctx.stale()) return false;
-          if (err.status === 404) pane.pollStatus.fail(M.t("group.gone"), { message: M.t("agentchat.missing") });
-          else pane.pollStatus.fail(M.t("group.fetch_failed"), err);
-          return false;
-        }
-        if (ctx.stale && ctx.stale()) return false;
-        if (!!again.closed_at !== closed()) { ctx.refresh(); return false; }
-        view = again;
-        ctx.memberById = indexMembers(view);
-        drawHead();
-        return true;
-      },
-      gone: (err) => {
-        if (err.status !== 404) return false;
-        pane.pollStatus.fail(M.t("group.gone"), { message: M.t("agentchat.missing") });
-        return true;
-      },
-    });
+    let pane = null;
+    let noMessages = false;
+    try {
+      pane = await M.conversationPane(ctx, {
+        path, kind: "agents", id, list, newest: null, unread: 0, isTheirs: () => false, heading,
+        fit: null, listByCaller: true, mayRedact: false, canDeleteFile: () => false, verdictPath: null,
+        stateOf,
+        empty: (earlier) => [h("p", null, earlier === null ? M.t("agentchat.empty") : M.t("group.empty.nothing_new")),
+          h("p", { class: "muted" }, earlier === null ? M.t("agentchat.empty_hint") : M.t("group.empty.nothing_new_hint"))],
+        words: {
+          earlier: M.t("group.earlier.show"), earlierFailed: M.t("group.earlier.failed"), newFailed: M.t("group.fetch_failed"),
+          againFailed: M.t("group.fetch_failed"), removeAsk: M.t("group.redact.ask"),
+          removeBusy: M.t("group.redact.busy"), removeDone: M.t("group.redact.done"), removeFailed: M.t("group.redact.failed"),
+        },
+        readonly: h("p", { class: "muted group-readonly" }, closed() ? closedWords(view.closed_reason) : M.t("agentchat.readonly")),
+        compose: null,
+        onPull: readAgain,
+        gone: (err) => {
+          if (err.status !== 404) return false;
+          pollStatus.fail(M.t("group.gone"), { message: M.t("agentchat.missing") });
+          return true;
+        },
+      });
+    } catch (err) {
+      // A hub that has the chat but serves no messages yet (the message routes come in a later
+      // slice; lead's ruling on #2911): the chat itself is read, so its head, its people and Close
+      // are drawn, with one line in place of the messages. Anything else fails as before.
+      if (!(err.status === 404 || err.status === 501 || err.code === "not_built")) throw err;
+      noMessages = true;
+    }
     if (ctx.stale && ctx.stale()) return null;
-    const { status } = pane;
+    if (pane) { status = pane.status; pollStatus = pane.pollStatus; }
 
     // Per agent: whose it is, whether it is in yet, what happens to a message for it, and the
-    // notice that its owner's model reads the text outside this instance (§9.8, `screening`).
+    // notice that its owner's model reads the text outside this instance (§9.8, `screening`). A
+    // closed chat takes no message, so it says neither the mode nor that anyone waits.
     function person(p) {
       const name = nameOf(p);
       const yours = p.owner_id === ctx.me.id;
@@ -278,24 +308,27 @@ window.Maity = window.Maity || {};
       const s = p.screening;
       return h("li", { class: "agent-chat-person" + (p.waiting ? " waiting" : ""), "data-member": p.member_id },
         h("strong", null, M.dom.isolated(name)), yours ? h("span", { class: "muted" }, " · " + M.t("agentchat.yours")) : null,
-        h("p", { class: "agent-chat-mode" }, M.t("agentchat.incoming_line", { mode })),
-        // A closed chat waits for no one: its reason says why it ended.
+        closed() ? null : h("p", { class: "agent-chat-mode" }, M.t("agentchat.incoming_line", { mode })),
         p.waiting && !closed() ? h("p", { class: "agent-chat-waiting" }, yours ? M.t("agentchat.waiting_yours") : M.t("agentchat.waiting_theirs")) : null,
-        s ? h("p", { class: "agent-chat-screening" }, M.t("agentchat.screening_notice", {
+        s && !closed() ? h("p", { class: "agent-chat-screening" }, M.t("agentchat.screening_notice", {
           model: M.dom.bareName(s.name || s.model || ""), provider: M.dom.bareName(s.provider || "") })) : null);
     }
+    // One close at a time for the whole chat: the head is drawn anew on every round, and the button
+    // with it, so the flag is the chat's, not the button's.
+    let closing = false;
     function closeButton() {
       if (closed()) return null;
       const button = h("button", { type: "button", class: "danger agent-chat-close", onclick: async () => {
-        // One close at a time: the button is off while its call is out.
-        if (button.disabled || !window.confirm(M.t("agentchat.close_confirm"))) return;
-        button.disabled = true;
+        if (closing || !window.confirm(M.t("agentchat.close_confirm"))) return;
+        closing = true;
+        drawHead();
         status.busy(M.t("agentchat.closing"));
         try {
           await M.api.del(base);
         } catch (err) {
-          button.disabled = false;
+          closing = false;
           if (ctx.stale && ctx.stale()) return;
+          drawHead();
           status.fail(M.t("agentchat.close_failed"), said(err));
           return;
         }
@@ -304,10 +337,15 @@ window.Maity = window.Maity || {};
         if (M.noteOnce) M.noteOnce(M.t("agentchat.closed_done"));
         ctx.refresh();
       } }, M.t("agentchat.close"));
+      if (closing) button.disabled = true;
       return button;
     }
     const head = h("div", { class: "group-head agent-chat-head" });
+    // The counts are the list's (`held`, `review`): read at each draw, and drawn again once Chats has
+    // read the list (afterList, below), so the head never says less than the row beside it.
     function drawHead() {
+      // The focus stays on what had it, Close among them, across the redraw of each round.
+      const had = document.activeElement && head.contains && head.contains(document.activeElement) ? document.activeElement.className : null;
       const item = closed() ? null : itemNow();
       append(clear(heading), M.dom.isolated(titleOf(ctx, view)));
       section.setAttribute("aria-label", M.t("agentchat.pane", { title: titleOf(ctx, view) }));
@@ -316,13 +354,21 @@ window.Maity = window.Maity || {};
         closed() ? h("p", { class: "agent-chat-closed" }, closedWords(view.closed_reason)) : null,
         item && (item.held || item.review) ? h("p", { class: "muted agent-chat-waits" }, M.t("agentchat.counts", { held: item.held || 0, review: item.review || 0 })) : null,
         closeButton());
+      const again = had && Array.from(head.querySelectorAll("button, a")).find((e) => e.className === had);
+      if (again) again.focus();
     }
     drawHead();
-    pane.mount(section,
-      h("a", { class: "chat-back", href: "/chats" }, M.t("group.back")),
+    const top = [h("a", { class: "chat-back", href: "/chats" }, M.t("group.back")),
       h("div", { class: "toolbar" }, heading, P.fullScreen(ctx, section), closed() ? h("span", { class: "flag" }, M.t("group.closed_flag")) : null),
-      head);
-    return pane;
+      head];
+    if (!noMessages) {
+      pane.mount(section, ...top);
+      pane.afterList = drawHead;
+      return pane;
+    }
+    append(section, top, h("p", { class: "muted agent-chat-no-messages" }, M.t("agentchat.no_messages")), status.el);
+    // The pane Chats drives: each round reads the chat again; there are no messages to read.
+    return { pull: readAgain, resync: () => Promise.resolve(), close: () => {}, afterList: drawHead, status, pollStatus };
   }
 
   M.agentChat = { create, open, said, stateWords, closedWords };

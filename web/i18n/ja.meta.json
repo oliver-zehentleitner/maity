@@ -492,8 +492,8 @@
     "text": "b00b3b8ae42adbb9"
   },
   "agentchat.incoming.none": {
-    "en": "1f7d13810af500b9",
-    "text": "6481c9b2debec6e1"
+    "en": "7e31bde7fb3193ca",
+    "text": "bb2b4d064eb3e3b0"
   },
   "agentchat.incoming.screened": {
     "en": "7dd478d2dd6ed2d2",
@@ -583,6 +583,10 @@
     "en": "3972f19111c0601c",
     "text": "3972f19111c0601c"
   },
+  "agentchat.no_messages": {
+    "en": "51113e2bc1927482",
+    "text": "701bfc60e8b82746"
+  },
   "agentchat.pane": {
     "en": "599ffdf4162744cc",
     "text": "e4d9c0e0be749fb2"
@@ -604,8 +608,8 @@
     "text": "5249e93fe4e6540d"
   },
   "agentchat.reason.no_entry": {
-    "en": "3e454cce25cb247e",
-    "text": "92f97ab87c78b662"
+    "en": "88fab3e30896e291",
+    "text": "621b3c3457d6593a"
   },
   "agentchat.reason.over_limit": {
     "en": "40719c900cd65a9c",

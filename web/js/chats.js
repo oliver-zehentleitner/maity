@@ -318,6 +318,7 @@ window.Maity = window.Maity || {};
         await onScreen.pull();
       }
       await list.refresh();
+      if (onScreen && pane === onScreen && onScreen.afterList) onScreen.afterList();
       // The open chat of a project one is no member of left the hub's list (the agent gone, its trust
       // changed): the page is drawn anew, which says so, rather than keeping its pane (review A2831).
       if (!disposed && open && open.slug && pctxs[open.slug] && pctxs[open.slug].outsider && !list.knows(open)) ctx.refresh();
@@ -385,6 +386,8 @@ window.Maity = window.Maity || {};
         drawn: (p) => { drawn = p && typeof p.pull === "function" && typeof p.resync === "function" && typeof p.close === "function" ? p : null; if (drawn && closed) drawn.close(); },
         pull: () => (drawn && !closed ? drawn.pull() : Promise.resolve()),
         resync: () => (drawn && !closed ? drawn.resync() : Promise.resolve()),
+        // What a pane draws from the list (an agent chat's counts), once the round has read it.
+        afterList: () => { if (drawn && !closed && typeof drawn.afterList === "function") drawn.afterList(); },
         close: () => { closed = true; timers.forEach((t) => window.clearInterval(t)); if (drawn) drawn.close(); },
       };
     };

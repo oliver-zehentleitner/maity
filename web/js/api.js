@@ -3073,7 +3073,8 @@ window.Maity = window.Maity || {};
     }
     store.openings.push(Date.now());
     const name = typeof body.with === "string" ? body.with : "";
-    if (!/^[^/\s]+\/[^/\s]+$/.test(name)) fail(400, "invalid", "with: format", path, { fields: { with: "format" } });
+    // The form H2 takes (#2909): lower-case letters, digits and hyphens, each part from a letter or digit, at most 64.
+    if (!/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/.test(name)) fail(400, "invalid", "with: format", path, { fields: { with: "format" } });
     if (body.incoming != null && !["direct", "screened", "manual"].includes(body.incoming)) fail(400, "invalid", "incoming", path, { fields: { incoming: "invalid" } });
     if (body.duration != null && !["hour", "day", "week"].includes(body.duration)) fail(400, "invalid", "duration", path, { fields: { duration: "invalid" } });
     const agent = profileOf(body.agent);

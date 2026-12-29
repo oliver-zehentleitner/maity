@@ -1047,6 +1047,42 @@ window.MAITY_FIXTURES = {
             "sent_at": "2026-12-22T15:35:00Z",
             "seq": 6,
             "to": "agt-a"
+          },
+          {
+            "body": "Shall we pair on the review?",
+            "delivery": {
+              "at": "2026-12-22T15:37:00Z",
+              "by": null,
+              "reason": "manual",
+              "state": "held"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0007",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:37:00Z",
+            "seq": 7,
+            "to": "agt-gx"
+          },
+          {
+            "body": "Any news on the release date?",
+            "delivery": {
+              "at": "2026-12-22T15:38:00Z",
+              "by": null,
+              "reason": "no_entry",
+              "state": "held"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0008",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:38:00Z",
+            "seq": 8,
+            "to": "agt-gx"
           }
         ],
         "participants": [
