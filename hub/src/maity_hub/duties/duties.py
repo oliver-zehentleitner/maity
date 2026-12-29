@@ -278,16 +278,36 @@ def check_escalate_to(
             "a duty escalates within the agent's owner only",
             {"reason": "escalate_cross_owner"},
         )
-    if setter is not None and row.agent_id is not None:
-        _, held = chat_gate.gate(conn, project_id, setter, [f"member:{row.agent_id}"])
-        if held:
-            raise ApiError(
-                403,
-                "forbidden",
-                "a duty escalates only to a member its setter may already wake",
-                {"reason": "escalate_not_admitted"},
-            )
+    if setter is not None:
+        _admitted(conn, project_id, setter, row)
     return member_id(row)
+
+
+def _admitted(conn: Connection, project_id: str, setter: Membership, row: Any) -> None:
+    """An agent target the setter may already wake: judged as a work message of the setter's to
+    it (§9.6). A human target is never held."""
+    if row.agent_id is None:
+        return
+    _, held = chat_gate.gate(conn, project_id, setter, [f"member:{row.agent_id}"])
+    if held:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a duty escalates only to a member its setter may already wake",
+            {"reason": "escalate_not_admitted"},
+        )
+
+
+def check_kept_escalate_to(
+    conn: Connection, project_id: str, stored: str | None, setter: Membership
+) -> None:
+    """A keeper's edit that leaves a named `escalate_to` in place: the target is still one the
+    setter may wake (§21.1, "Escalation targets"), as the escalation carries the edit to it."""
+    if stored is None:
+        return
+    row = active_member(conn, project_id, stored)
+    if row is not None:
+        _admitted(conn, project_id, setter, row)
 
 
 def checked(
@@ -514,6 +534,10 @@ def update_duty(
     # The setter is whoever writes now: a keeper's edit of the agent's own duty is checked as a
     # duty set by others (§21.1, "Escalation targets"), only the agent's own write is not.
     values = checked(conn, project.id, target, given, now, None if kind == "self" else mine)
+    if kind != "self" and not removing and "escalate_to" not in given:
+        # The kept target is judged as one this keeper names (§21.1): a disable-only write and
+        # `DELETE` reach nobody, and a write that clears or replaces it is checked above.
+        check_kept_escalate_to(conn, project.id, row.escalate_to, mine)
     schedule = values.get("schedule", row.schedule)
     enabled = values.get("enabled", bool(row.enabled))
     if enabling and "schedule" not in values and sched.is_one_off(schedule):

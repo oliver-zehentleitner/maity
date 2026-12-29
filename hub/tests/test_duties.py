@@ -621,6 +621,71 @@ def test_a_setter_names_only_an_escalation_target_it_may_already_wake(
     assert reason_of(again) == "escalate_not_admitted"
 
 
+def test_a_keeper_does_not_edit_a_duty_whose_kept_target_it_may_not_wake(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # §21.1, "Escalation targets": a keeper's PATCH that leaves a named agent target in place is
+    # judged as if it named it, as the escalation carries the keeper's edit to that target.
+    friend = flow.human(make_client, migrated, "friend")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "member", human_id=friend.id)
+    lent = factory.agent(migrated, project_id, friend.id)
+    peer = factory.agent(migrated, project_id, friend.id)
+    boss = flow.agent(make_client, owner)
+    with migrated.begin() as conn:
+        boss_row = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == boss.id)
+        ).scalar_one()
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == lent.membership_id)
+            .values(reports_to=boss_row, line_consent=True)
+        )
+    itself = flow.Agent(make_client(), lent.value, lent.credential_id, lent.agent_id, lent.instance)
+    own = create(itself, body(lent.agent_id, now, escalate_to=peer.agent_id))
+    assert own.status_code == 201, own.text
+    path = f"{BASE}/duties/{own.json()['id']}"
+    later = {"recurrence": {"freq": "daily"}, "times": [hhmm(now[0] + timedelta(hours=2))]}
+    for edit in (
+        {"title": "Rewritten", "body": "Wake the peer", "reason": "edit"},
+        {"schedule": {**later, "timezone": "UTC"}, "reason": "edit"},
+        {"title": "Rewritten", "body": None, "schedule": {**later, "timezone": "UTC"},
+         "reason": "edit"},
+        {"remind_minutes": 30, "reason": "edit"},
+    ):  # fmt: skip
+        held = boss.patch(path, edit)
+        assert held.status_code == 403, held.text
+        assert reason_of(held) == "escalate_not_admitted"
+    assert boss.get(path).json()["title"] == "Read the overnight CI failures"
+    # A disable-only write reaches nobody; an enable again keeps the target and is held.
+    off = boss.patch(path, {"enabled": False, "reason": "off"})
+    assert off.status_code == 200, off.text
+    on = boss.patch(path, {"enabled": True, "reason": "on"})
+    assert on.status_code == 403, on.text
+    assert reason_of(on) == "escalate_not_admitted"
+    # Clearing the target in the same write passes, and then the edit stands.
+    cleared = boss.patch(
+        path, {"title": "Rewritten", "body": None, "escalate_to": None, "reason": "reset"}
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["escalate_to"] == "reports_to"
+    # The agent's human owner, who may wake the peer, edits a duty that names it.
+    named = create(friend, body(lent.agent_id, now, escalate_to=peer.agent_id))
+    assert named.status_code == 201, named.text
+    by_friend = friend.patch(
+        f"{BASE}/duties/{named.json()['id']}",
+        {"title": "Mine", "body": None, "reason": "edit"},
+    )
+    assert by_friend.status_code == 200, by_friend.text
+    # DELETE stays open to the keeper.
+    gone = delete(boss, named.json()["id"], {"reason": "gone"})
+    assert gone.status_code == 200, gone.text
+
+
 def test_an_archived_project_takes_no_new_duty(
     owner: flow.Human, agent: flow.Agent, migrated: Engine, now: list[datetime]
 ) -> None:
