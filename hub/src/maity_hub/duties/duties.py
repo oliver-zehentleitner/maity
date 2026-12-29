@@ -492,7 +492,9 @@ def update_duty(
     if project.state == "archived" and (enabling or "schedule" in given):
         raise project_closed(project.state)
     now = clock.now()
-    values = checked(conn, project.id, target, given, now, None if row.self_set else mine)
+    # The setter is whoever writes now: a keeper's edit of the agent's own duty is checked as a
+    # duty set by others (§21.1, "Escalation targets"), only the agent's own write is not.
+    values = checked(conn, project.id, target, given, now, None if kind == "self" else mine)
     schedule = values.get("schedule", row.schedule)
     enabled = values.get("enabled", bool(row.enabled))
     if enabling and "schedule" not in values and sched.is_one_off(schedule):

@@ -489,6 +489,12 @@ def test_a_setter_names_only_an_escalation_target_it_may_already_wake(
     itself = flow.Agent(make_client(), lent.value, lent.credential_id, lent.agent_id, lent.instance)
     own = create(itself, body(lent.agent_id, now, escalate_to=peer.agent_id))
     assert own.status_code == 201, own.text
+    # A keeper's edit of that self-managed duty is the keeper's write: checked as its own.
+    path = f"{BASE}/duties/{own.json()['id']}"
+    assert boss.patch(path, {"escalate_to": None, "reason": "reset"}).status_code == 200
+    again = boss.patch(path, {"escalate_to": peer.agent_id, "reason": "to the peer"})
+    assert again.status_code == 403, again.text
+    assert reason_of(again) == "escalate_not_admitted"
 
 
 def test_an_archived_project_takes_no_new_duty(
