@@ -36,6 +36,7 @@ API = Path(__file__).resolve().parents[2] / "docs" / "api.md"
 ENDPOINT = "https://model.example/api/v1"
 KEY = "sk-test-KEY-4f1e9a"
 PRIVATE = ipaddress.ip_address("10.0.0.7")
+THRESHOLD = decision_model.THRESHOLD
 
 
 @pytest.fixture
@@ -418,6 +419,16 @@ def test_a_private_address_is_called_only_for_a_listed_host(net: Net) -> None:
     assert net.connected == [("model.example", PRIVATE)]
 
 
+@pytest.mark.parametrize(("status", "reason"), [(401, REFUSED), (500, STATUS)])
+def test_an_answer_that_is_not_200_from_the_operators_network_says_so(
+    net: Net, status: int, reason: str
+) -> None:
+    net.addresses["model.example"] = [PRIVATE]
+    net.answers.append(response(status, completion()))
+    outcome = ask(operator_hosts=("model.example",))
+    assert (outcome.reason, outcome.status, outcome.operator_network) == (reason, status, True)
+
+
 def test_a_public_address_needs_no_list(net: Net) -> None:
     net.answers.append(response(body=completion()))
     outcome = ask(operator_hosts=("model.example",))
@@ -675,7 +686,9 @@ def decision(harmless: Any = None, **outer: Any) -> bytes:
 
 
 def decide(text: str = "hello", **kw: Any) -> Outcome:
-    return ask(text, form=decision_model.DECISIONS, **kw)
+    """A call of the decisions form, at the instance's default threshold unless `kw` names
+    one, as a caller passes `threshold_in_effect` for an owner who set none."""
+    return ask(text, **({"form": decision_model.DECISIONS, "threshold": THRESHOLD} | kw))
 
 
 def test_the_decisions_request_is_the_contracts_form(net: Net) -> None:
@@ -750,11 +763,60 @@ def test_a_noul_is_a_yes_from_the_threshold_on(
 
 
 def test_the_default_threshold_is_0_9(net: Net) -> None:
+    assert decision_model.THRESHOLD == 0.9
     net.answers += [
         response(body=decision({"type": "noul", "noul": 0.9})),
         response(body=decision({"type": "noul", "noul": 0.89})),
     ]
     assert (decide().verdict, decide().verdict) == ("deliver", "hold")
+
+
+BAD_THRESHOLDS = [
+    None,
+    False,
+    True,
+    0.0,
+    0,
+    0.2,
+    0.4999999,
+    -0.5,
+    -float("inf"),
+    float("nan"),
+    float("inf"),
+    1.1,
+    "0.9",
+]
+
+
+@pytest.mark.parametrize("threshold", BAD_THRESHOLDS)
+def test_a_threshold_outside_the_owners_range_reads_no_answer(threshold: Any) -> None:
+    """Fails closed, and never raises: not even a noul of 1 or a refusal is read against it."""
+    answers = [{"type": "noul", "noul": 1}, {"type": "noul", "noul": 0.0}, {"type": "refusal"}]
+    for harmless in answers:
+        assert decision_model.parse_decision(decision(harmless), threshold) is None
+
+
+@pytest.mark.parametrize("threshold", BAD_THRESHOLDS)
+def test_a_threshold_outside_the_owners_range_sends_nothing(net: Net, threshold: Any) -> None:
+    net.answers.append(response(body=decision({"type": "noul", "noul": 1})))
+    outcome = decide(threshold=threshold)
+    assert (outcome.verdict, outcome.reason, outcome.status) == (None, UNREACHABLE, None)
+    assert net.resolved == [] and net.connected == []
+
+
+def test_the_decisions_form_has_no_threshold_of_its_own(net: Net) -> None:
+    """A caller who leaves the threshold out sends nothing, rather than reading 0.9 for an owner
+    who may have chosen another."""
+    net.answers.append(response(body=decision({"type": "noul", "noul": 1})))
+    outcome = ask(form=decision_model.DECISIONS)
+    assert (outcome.verdict, outcome.reason) == (None, UNREACHABLE)
+    assert net.resolved == [] and net.connected == []
+
+
+@pytest.mark.parametrize("threshold", [0.5, 1, 1.0])
+def test_the_ends_of_the_owners_range_are_read(threshold: float) -> None:
+    body = decision({"type": "noul", "noul": 1})
+    assert decision_model.parse_decision(body, threshold) == "deliver"
 
 
 def test_a_refusal_is_a_hold_and_no_failure(net: Net) -> None:
@@ -870,6 +932,15 @@ def test_the_chat_form_reads_no_threshold(net: Net) -> None:
     assert head.startswith("POST /api/v1/chat/completions HTTP/1.1\r\n")
 
 
+@pytest.mark.parametrize("threshold", [None, 0.0, float("nan"), False, "x"])
+def test_the_chat_form_ignores_whatever_threshold_it_is_given(net: Net, threshold: Any) -> None:
+    """The chat form's verdict is the model's own and no threshold changes it, so a caller may
+    pass the one in effect for every form."""
+    net.answers += [response(body=completion()), response(body=completion('{"verdict": "hold"}'))]
+    first, second = ask(threshold=threshold), ask(threshold=threshold)
+    assert (first.verdict, second.verdict) == ("deliver", "hold")
+
+
 def test_the_caller_always_names_the_form(net: Net) -> None:
     """No form is assumed: an endpoint of the owner's own may be asked in either."""
     given: dict[str, Any] = {
@@ -950,7 +1021,8 @@ def test_the_instance_value_is_the_default_and_no_floor() -> None:
     assert decision_model.threshold_in_effect(None, 0.9) == 0.9
     assert decision_model.threshold_in_effect(0.6, 0.9) == 0.6
     assert decision_model.threshold_in_effect(0.95, 0.9) == 0.95
-    assert decision_model.threshold_in_effect(None, 0.3) == 0.3
+    assert decision_model.threshold_in_effect(None, 0.8) == 0.8
+    assert decision_model.threshold_in_effect(0.6, 0.8) == 0.6
 
 
 def test_an_owners_lower_threshold_delivers_what_the_default_holds(net: Net) -> None:

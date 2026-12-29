@@ -357,14 +357,24 @@ def parse_verdict(body: bytes) -> str | None:
     return value if isinstance(value, str) and value in VERDICTS else None
 
 
-def parse_decision(body: bytes, threshold: float) -> str | None:
+def _threshold_taken(threshold: object) -> bool:
+    """A threshold a call of the decisions form may read: a number `check_threshold` takes for
+    that form, and not None, which there means nobody worked out the one in effect."""
+    return threshold is not None and check_threshold(threshold, DECISIONS) is None
+
+
+def parse_decision(body: bytes, threshold: float | None) -> str | None:
     """`deliver` or `hold` from a 200 answer's body of the decisions form, or None when it is
     no answer. It fails closed: `deliver` only for `answers.harmless` of `type: "noul"` whose
     `noul` is a number from 0 to 1 and at least `threshold`; a lower noul, and the model's
     refusal (`type: "refusal"`), are `hold`, an answer that is not a yes. None for anything
     else: no object, an `error` beside or instead of the answers, no `answers` object, no
     `harmless` in it, another type, a noul missing, not a number (`true` is none), not finite
-    or outside 0 to 1, a key given twice anywhere. Other keys are read past."""
+    or outside 0 to 1, a key given twice anywhere. Other keys are read past. None as well,
+    whatever the body, for a `threshold` that is None or that `check_threshold` refuses for the
+    decisions form: no threshold below the owner's range, or no number, lets a noul through."""
+    if threshold is None or not _threshold_taken(threshold):
+        return None
     try:
         answer = _json(body)
     except (ValueError, RecursionError):
@@ -444,7 +454,7 @@ def call(
     deadline: float,
     form: str,
     operator_hosts: Collection[str] = (),
-    threshold: float = THRESHOLD,
+    threshold: float | None = None,
 ) -> Outcome:
     """Puts `text` to the model behind `endpoint` once and returns the `Outcome`; never raises.
 
@@ -455,7 +465,10 @@ def call(
     code points is not sent (`TOO_LONG`). `form`, which the caller always names: the `form` of
     the list's entry (`DECISIONS` for JEV), or for an endpoint of the owner's own the form
     stored for it (`custom_form`). `threshold`: the one in effect (`threshold_in_effect`), read
-    by the decisions form alone (`parse_decision`)."""
+    by the decisions form alone (`parse_decision`). It has no default: for the decisions form a
+    threshold left out (None), or one `check_threshold` refuses, sends nothing and is
+    `UNREACHABLE`, so that a stored threshold passed as it is, null, never falls back to a
+    value the owner did not choose. The chat form never reads it, whatever it is."""
     started = time.monotonic()
 
     def outcome(
@@ -471,6 +484,8 @@ def call(
             return outcome(None, UNREACHABLE)  # nothing is sent to what §11.9 would not store
         if form not in FORMS:
             return outcome(None, UNREACHABLE)  # no caller's slip sends a form §11.9 has not
+        if form == DECISIONS and not _threshold_taken(threshold):
+            return outcome(None, UNREACHABLE)  # nor a question no answer could be read against
         host = urllib.parse.urlsplit(checked).hostname or ""
         if form == DECISIONS:
             url, body = f"{checked}/decisions", decisions_body(model, text)
@@ -496,7 +511,7 @@ def call(
         status = answer.status
         by_status = _by_status(status)
         if by_status is not None:
-            return outcome(None, by_status, status=status)
+            return outcome(None, by_status, answer.operator_network, status)
         if form == DECISIONS:
             verdict = parse_decision(answer.body, threshold)
         else:

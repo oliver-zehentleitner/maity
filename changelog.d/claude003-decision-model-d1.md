@@ -30,7 +30,9 @@
   `MAITY_DECISION_MODEL_THRESHOLD` is the default for the owners who set
   none, not a floor. An endpoint of the owner's own is asked in the decisions
   form, as JEV is, unless its owner chooses the chat form, and the call no
-  longer assumes a form: its caller names one.
+  longer assumes a form: its caller names one and, for the decisions form,
+  the threshold in effect; without one, or with one outside 0.5 to 1, the
+  call sends nothing and reads no answer as a yes.
 - docs: the contract for the owner's threshold and form (`docs/api.md`
   §11.9): `form` and `threshold` on `PUT` and `GET`
   (`threshold_set` says whether it is the owner's own), and

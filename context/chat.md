@@ -1263,8 +1263,8 @@ down.
 **Id:** 2a9513f8-db88-4d65-89f2-3067f7fdc99c
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** owner rulings of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead (the threshold per owner, the instance value as a default, no threshold for the chat form, the flag and its two values; later the same day, the form of an owner's own endpoint); a lead ruling of 2026-12-29 on the same card (the instance value bounded to 0.5 to 1, and the acceptance as rulings of the step-up and `security` record when `daily_limit` goes up, the `PATCH` reason codes `put_only`, `unknown` and `empty`, `not_found` when nothing is stored, and the 20 `PATCH` an hour); contract `docs/api.md` §9.8, §11.9, §16.14, §2.9, §18.1 (contracted, not built yet); `hub/src/maity_hub/decision_model.py` (`check_threshold`, `custom_form`, `threshold_in_effect`)
+**Evidence:** confirmed
+**Source:** owner rulings of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead (the threshold per owner, the instance value as a default, no threshold for the chat form, the flag and its two values; later the same day, the form of an owner's own endpoint); a lead ruling of 2026-12-29 on the same card (the instance value bounded to 0.5 to 1, and the acceptance as rulings of the step-up and `security` record when `daily_limit` goes up, the `PATCH` reason codes `put_only`, `unknown` and `empty`, `not_found` when nothing is stored, and the 20 `PATCH` an hour); a further lead ruling of 2026-12-29 on the same card (the shape on `GET`, a `form` on a list entry refused, `over_limit` and `too_long` as `model_failed`, the flag kept after a release or a drop, the `PATCH` limit counted apart from the 5 `PUT`, and `from` and `to` on the records); contract `docs/api.md` §9.8, §11.9, §16.14, §2.9, §18.1 (contracted, not built yet); `hub/src/maity_hub/decision_model.py` (`check_threshold`, `custom_form`, `threshold_in_effect`)
 **Revisit when:** owners ask for a threshold below 0.5 or for the chat form to read one; the writing side is to learn why its message is held; a third reason for a hold appears that is neither the model's no nor a failed check; the 20 `PATCH` an hour turn out too few or too many
 **See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-29
 **See:** https://github.com/oliver-zehentleitner/maity — 9547a1b2-19cd-4528-9dc1-182cd37e9986 — as of 2026-12-29
@@ -1290,28 +1290,27 @@ not be checked and not that the model flagged it. The writing agent
 and its owner keep reading `"check"`, and the flag is `null` for them.
 The threshold and the daily limit change by a `PATCH` of their own.
 
-Which part stands how, the weakest deciding the one Evidence word.
-Confirmed by the owner's rulings as the lead relayed them: the
+Where each part was confirmed. By the owner's rulings as the lead relayed them: the
 threshold per owner and its range, the instance value as a default and
 no floor, no threshold for the chat form (`not_for_form`), the flag for
 the receiving owner alone with its two values and their distinct
 warnings, the writing side keeping `"check"`, and the form of an
-owner's own endpoint with `decisions` as its default. Confirmed by the
-lead's ruling of 2026-12-29: the instance value bounded to 0.5 to 1,
+owner's own endpoint with `decisions` as its default. By the lead's
+ruling of 2026-12-29: the instance value bounded to 0.5 to 1,
 and, first read by this change and then accepted by the lead, that
 raising `daily_limit` needs the step-up and writes a `security` record
 as lowering the threshold does, since both let more through unread;
 the `PATCH` reason codes `put_only`, `unknown` and `empty`; `not_found`
 for a `PATCH` when nothing is stored; and the `PATCH` limit of 20 an
-hour. Still this change's reading, accepted at most implicitly, which
-keeps the entry at `inferred`: the shape on `GET` (`threshold` the
-value in effect, `threshold_set` whether it is the owner's own, both
-`null`/`false` with the chat form); `form` on a list entry refused
-rather than ignored; that `over_limit` and `too_long` are
-`model_failed`, since the message was to be checked and was held
-unchecked, as a failed call holds it; that the flag is kept after a
-release or a drop; that the `PATCH` limit is counted apart from the 5
-`PUT`; and that the records carry `from` and `to`.
+hour. By a further lead ruling of 2026-12-29, what this change first
+proposed: the shape on `GET` (`threshold` the value in effect,
+`threshold_set` whether it is the owner's own, both `null`/`false`
+with the chat form); `form` on a list entry refused rather than
+ignored; that `over_limit` and `too_long` are `model_failed`, since
+the message was to be checked and was held unchecked, as a failed call
+holds it; that the flag is kept after a release or a drop; that the
+`PATCH` limit is counted apart from the 5 `PUT`; and that the records
+carry `from` and `to`.
 
 **Reason:** the owner whose agents a model protects decides how sure
 it must be, so the instance's value can only be a starting point; the
