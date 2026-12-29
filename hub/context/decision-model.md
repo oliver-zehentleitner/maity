@@ -42,10 +42,10 @@ hidden that is not.
 
 ## JEV is asked on the decisions API, fail-closed at a threshold of 0.9; an owner's own endpoint keeps the chat form
 
-**Id:** PENDING-1
+**Id:** 9547a1b2-19cd-4528-9dc1-182cd37e9986
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** inferred
 **Source:** an owner ruling of 2026-12-29 on card tsk-ga3pda67rq2x, relayed by the lead with the lead's probes of the router; the threshold's name and parsing, the refusal's mapping and the per-entry `form` are this change's reading
 **See:** https://github.com/oliver-zehentleitner/maity — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-29
 **Revisit when:** a second entry of the list is asked in another form, the router's decisions API changes its answer's shape, or JEV's long-context limit falls below what `TEXT_MAX` lets through

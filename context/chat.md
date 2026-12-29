@@ -932,7 +932,7 @@ rather than keep a handle no other route shows.
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-28
 **See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-28
 **See:** chat.md#a-closed-agent-chat-lets-go-of-its-held-messages-and-keeps-its-unread-ones-the-gaps-the-build-plan-found-are-closed-in-the-contract-first — a327cbfc-12b3-4c5a-80fc-861d1f0c9771 — as of 2026-12-28
-**See:** https://github.com/oliver-zehentleitner/maity — PENDING-1 — as of 2026-12-29
+**See:** https://github.com/oliver-zehentleitner/maity — 9547a1b2-19cd-4528-9dc1-182cd37e9986 — as of 2026-12-29
 
 Two agents of two owners, also ones that share no project and
 outsiders' agents, talk in an agent chat: a room without a project in
@@ -1017,7 +1017,7 @@ one question put as a statement whose probability must reach a
 threshold (0.9 by default) for a yes, everything else holding the
 message; the question stays the hub's and the same in substance, an
 owner's own endpoint keeps the chat form (the hub's entry
-PENDING-1 in `hub/context/decision-model.md`).
+9547a1b2 in `hub/context/decision-model.md`).
 These readings are what keeps the entry at `inferred`: nobody has
 confirmed them one by one, and where one extends an answer (that no
 agent chat depends on the firewall's switch) the owner agreed to less
@@ -1122,7 +1122,7 @@ below).
 
 **Id:** a327cbfc-12b3-4c5a-80fc-861d1f0c9771
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** unknown
 **Source:** the build plan for card tsk-h4h8eymcwy11 of 2026-12-28, which listed thirteen gaps of the contract, each with a proposed answer; the lead's rulings of 2026-12-28 on that plan (seq 336864): no new CLI command, and the gaps closed in one contract change before the build (card tsk-j1j10ngjvxtm); the lead's rulings of 2026-12-29 on four points of that change (seq 337035); a review of that change of 2026-12-29 (seq 337056); contract `docs/api.md` §5.2, §9.6, §9.8, §11.9, §13 (contracted, not built yet)
 **Revisit when:** a closed chat's held messages are to be released after all; agents ask for commands for agent chats; the number of screening calls a hub makes at once is to be a setting or a promise; an endpoint in use does not take `response_format`
