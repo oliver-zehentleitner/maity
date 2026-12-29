@@ -5,7 +5,9 @@ keys are refused, like unknown fields in the API, so a typo fails at `check` ins
 silently meaning a default. Keys left out take the defaults below; `~` is expanded in paths.
 What a runner may do at all — projects, repositories, harnesses, how many agents — is this
 file, and the hub cannot widen it. `maity-runner check --explain` lists what is required and
-the defaults of the keys it names; a grant's keys and a tool's `models` are not among them.
+the defaults of the keys it names; of a grant's keys it names `push_key` and
+`forge_token_file` only (not `allow`, `network`, `pull_requests`, `lead` or `python_tools`),
+and a tool's `models` is not among them.
 """
 
 from __future__ import annotations
