@@ -137,14 +137,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+        # Each $(...) is a plain assignment, so a failing command stops the step (bash -e);
+        # only "release not found" counts as no release, any other error of gh stops it.
         run: |
           version="${TAG#v}"
-          if gh release view "$TAG" > /dev/null 2>&1; then
+          if seen="$(gh release view "$TAG" --json tagName 2>&1)"; then
             echo "release $TAG exists, left as it is"
             exit 0
           fi
-          python3 tools/release_notes.py hub "$version" --ref HEAD > "$RUNNER_TEMP/notes.md"
+          case "$seen" in
+            *"release not found"*) ;;
+            *) echo "::error::gh release view $TAG: $seen"; exit 1 ;;
+          esac
+          python3 tools/release_notes.py hub "$version" --ref HEAD --repo "$GITHUB_REPOSITORY" \
+            > "$RUNNER_TEMP/notes.md"
           title="$(python3 tools/release_notes.py hub "$version" --part title)"
-          read -r -a flags <<< "$(python3 tools/release_notes.py hub "$version" --part flags)"
+          flags_line="$(python3 tools/release_notes.py hub "$version" --part flags)"
+          read -r -a flags <<< "$flags_line"
+          if [ "${#flags[@]}" -eq 0 ]; then
+            echo "::error::no release flags for $TAG"
+            exit 1
+          fi
           gh release create "$TAG" --verify-tag --title "$title" \
             --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

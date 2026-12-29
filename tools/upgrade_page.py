@@ -260,13 +260,22 @@ def links(text: str) -> set[str]:
     return names
 
 
-def unlisted(root: Path) -> list[str]:
-    """The version pages in docs/upgrade/ that docs/upgrade/README.md does not link.
+def version_pages(folder: Path) -> list[Path]:
+    """The version pages in a docs/upgrade/ folder, by name.
 
-    A release's GitHub release body, <version>.release.md, is no version page:
-    tools/release_notes.py publishes it as the release's text, and the README
-    does not list it.
+    README.md is none, and neither is a release's GitHub release body,
+    <version>.release.md: tools/release_notes.py publishes it as the release's
+    text, it has no upgrade sections, and the README does not list it.
     """
+    return [
+        page
+        for page in sorted(folder.glob("*.md"))
+        if page.name != "README.md" and not page.name.endswith(".release.md")
+    ]
+
+
+def unlisted(root: Path) -> list[str]:
+    """The version pages in docs/upgrade/ that docs/upgrade/README.md does not link."""
     folder = root / "docs" / "upgrade"
     readme = folder / "README.md"
     text = readme.read_text(encoding="utf-8-sig") if readme.is_file() else ""
@@ -277,10 +286,8 @@ def unlisted(root: Path) -> list[str]:
     return [
         f"docs/upgrade/README.md does not link {page.name}: add the list line"
         f' "- [{page.stem}]({page.name})" to docs/upgrade/README.md (only such a line counts)'
-        for page in sorted(folder.glob("*.md"))
-        if page.name != "README.md"
-        and not page.name.endswith(".release.md")
-        and page.name not in linked
+        for page in version_pages(folder)
+        if page.name not in linked
     ]
 
 
