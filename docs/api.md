@@ -3879,7 +3879,7 @@ that controls a mailbox can register an account for that address on an
 access to an existing human's, and `approval: operator` (§2.7.5) is the
 operator's answer where it matters.
 
-**Signing up with GitHub or GitLab** is §2.11 (not built yet). It
+**Signing up with GitHub or GitLab** is §2.11. It
 keeps the modes, the allowlist on the provider's verified address,
 approval and terms of this section, and the hub verifies that address
 with its own mail. Under `allowlist`, and under `closed` with an
@@ -6116,8 +6116,9 @@ standing (§2.11.3) is the hub's answer to it.
 
 #### 2.11.9 Part 2: the decided points
 
-**Decided 2026-12-25 (req-rn5403w6k9na); built in part 2a but for points
-6 and 7 and the `open` parts of the others** (card tsk-wycwxdrk1y0q). The owner took all nine points that were open in
+**Decided 2026-12-25 (req-rn5403w6k9na); built, in part 2a but for points
+6 and 7 and the `open` parts of the others, which parts 2b-i and 2b-ii
+built** (card tsk-wycwxdrk1y0q; §2.11). The owner took all nine points that were open in
 part 2 as this contract proposed them (`context/sign-in.md`). Each now
 stands in the section that it changes:
 
@@ -10322,7 +10323,7 @@ reader, and when `old` and `new` differ on either list, also in a
 `PATCH` that changes a list along with another key, the `reason` goes
 only to a human with `project:admin` and is `null` for every other
 reader; a list sent unchanged beside another key withholds no `reason`
-(§6.36, "Who reads the lists"; not built yet). This
+(§6.36, "Who reads the lists"). This
 table is the one list of policy fields; `docs/architecture.md` refers to
 it.
 
@@ -36366,7 +36367,7 @@ report with `action` and `at`.
   redacted as §9.5 (no project event; the owner moderates that room), a card is cancelled, a
   profile's avatar and display name are reset (an agent's upload and
   motif dropped, so its generated picture shows, and its public note
-  cleared, §6.3; not built yet: its pending text cleared and an open
+  cleared, §6.3, with its pending text cleared and an open
   note request withdrawn with `reason: moderation`), a project is archived
   (§6.1), each with the report's note as the reason. The ordinary rules
   of who may redact or cancel do not apply to this one change; history
@@ -36438,7 +36439,7 @@ and so does `suspend` on an organisation (above):
 read it. While a hold stands, ordinary writes cannot undo it: making a
 hidden project or profile public again, restoring a reset avatar (an
 upload or a motif) or display name, writing a removed agent's public
-note again (`PUT /me/public-note`, §6.3; and, not built yet, a `go` on a
+note again (`PUT /me/public-note`, §6.3; and a `go` on a
 note request), reopening the archived project answer `forbidden`
 (`details.reason: moderation_hold`). A status change of a card the hold
 cancelled answers the same: §6.4 has no way out of `cancelled`, and the
@@ -38578,10 +38579,10 @@ supervised agent per push is a model run each.
 
 #### 17.4.1 GitLab: the webhook, the merge scan and the probe
 
-**Adopted, not built yet** (card tsk-44qnhjh9nsdm; the owner's decisions
+**Built**, in the steps the paragraphs below record (card
+tsk-44qnhjh9nsdm; the owner's decisions
 of 2026-12-10 and 2026-12-11, req-1kx309pnzhp7 and req-z5b2qett03g7,
-`context/integrations.md`). Until it is built, a project on GitLab
-gets links only, as §6.1, §6.13 and §11 say today. Once built, a GitLab
+`context/integrations.md`). A GitLab
 project gets what a GitHub project gets: merges in the ticker, its merge
 requests read by the probe, and "PR merged" and the closing of §6.6 on
 its cards. Built so far (card tsk-en7hs4w9cjs1): which projects are read
@@ -40182,7 +40183,7 @@ device; the browser's own permission is per browser and is not stored.
   registration (§2.7.1) all take. Exactly one of them wins an address.
   Each write that makes an address verified also voids that address
   where it is another account's unconfirmed address (§2.11.4, "What
-  voids it"; not built yet).
+  voids it").
   A verification link for an address that another account verified
   meanwhile is the page that says the link no longer works (§18.6,
   never why), and it changes nothing; a pending address that another
@@ -40236,7 +40237,7 @@ device; the browser's own permission is per browser and is not stored.
   `none`, `pending` (an address, never verified), `verified`,
   `disabled` (§18.7). A `pending` address reserves nothing: only a
   verified one is claimed (§2.7.1). The address of an unconfirmed
-  account made through a sign-in provider (§2.11.4; not built yet) is
+  account made through a sign-in provider (§2.11.4) is
   `pending` too, and is confirmed only from that account's own session,
   never by the verification link of §18.6 alone. Setting the address again,
   also the same one,

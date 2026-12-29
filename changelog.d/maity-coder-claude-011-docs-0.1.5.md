@@ -79,6 +79,13 @@
   `/register/provider` and on the page that confirms an address,
   `/account/confirm-address`, and §2.11.5 names the place of the linked
   accounts as the dashboard has it, Your account, Security, Sign-in.
+- docs: `docs/api.md` no longer marks as not built what is built: the
+  reads of a GitLab project (§17.4.1), the sign-up with GitHub or GitLab
+  and unconfirmed accounts where §2.7.1, §2.11.9 and §18.4 speak of them,
+  the reason of a `policy_changed` kept from readers of counts when a
+  list of outside reviewers changes (§6.1), and what a moderation hold
+  and a removal do to an agent's public note that waits for its owner
+  (§16.8).
 - docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
   notifications of a linked and an unlinked sign-in provider, and §2.11.7
   names every sign-in rate limit that is built.
