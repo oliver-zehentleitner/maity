@@ -5886,6 +5886,7 @@
   "unconfirmed.refused.past": "确认此地址的期限已过。",
   "unconfirmed.refused.rate": "邮件每天最多可发送 3 次。请稍后再试。",
   "unconfirmed.refused.taken": "此地址现在属于另一个账户。请输入另一个地址。",
+  "unconfirmed.refused.tries": "你的网络刚才尝试次数过多。请在大约 {minutes} 分钟后再试。",
   "unconfirmed.send_again": "重新发送邮件",
   "unconfirmed.sending": "正在发送…",
   "unconfirmed.sent": "一封新邮件正在发往 {address}；之前的链接和验证码已失效。",

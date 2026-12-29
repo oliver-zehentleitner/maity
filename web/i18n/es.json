@@ -6038,6 +6038,7 @@
   "unconfirmed.refused.past": "El plazo para confirmar esta dirección ha pasado.",
   "unconfirmed.refused.rate": "El correo se puede enviar como máximo 3 veces al día. Inténtalo más tarde.",
   "unconfirmed.refused.taken": "Esta dirección ahora pertenece a otra cuenta. Introduce otra.",
+  "unconfirmed.refused.tries": "Demasiados intentos desde tu red ahora mismo. Inténtalo de nuevo en unos {minutes} min.",
   "unconfirmed.send_again": "Enviar el correo de nuevo",
   "unconfirmed.sending": "Enviando…",
   "unconfirmed.sent": "Un nuevo correo va de camino a {address}; el enlace y el código anteriores ya no funcionan.",

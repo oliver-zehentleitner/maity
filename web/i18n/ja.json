@@ -5886,6 +5886,7 @@
   "unconfirmed.refused.past": "このアドレスを確認する期限が過ぎました。",
   "unconfirmed.refused.rate": "メールは1日に最大3回まで送れます。後でもう一度お試しください。",
   "unconfirmed.refused.taken": "このアドレスは現在、別のアカウントのものです。別のアドレスを入力してください。",
+  "unconfirmed.refused.tries": "お使いのネットワークからの試行が多すぎます。約 {minutes} 分後にもう一度お試しください。",
   "unconfirmed.send_again": "メールをもう一度送る",
   "unconfirmed.sending": "送信中…",
   "unconfirmed.sent": "新しいメールを {address} に送っています。以前のリンクとコードはもう使えません。",

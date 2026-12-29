@@ -6047,6 +6047,7 @@ window.MAITY_I18N["ko"] = {
   "unconfirmed.refused.past": "이 주소를 확인할 기한이 지났습니다.",
   "unconfirmed.refused.rate": "메일은 하루에 최대 3번까지 보낼 수 있습니다. 나중에 다시 시도하세요.",
   "unconfirmed.refused.taken": "이 주소는 이제 다른 계정의 주소입니다. 다른 주소를 입력하세요.",
+  "unconfirmed.refused.tries": "지금 사용 중인 네트워크에서 시도가 너무 많습니다. 약 {minutes}분 후에 다시 시도하세요.",
   "unconfirmed.send_again": "메일 다시 보내기",
   "unconfirmed.sending": "보내는 중…",
   "unconfirmed.sent": "새 메일을 {address}(으)로 보내고 있습니다. 이전 링크와 코드는 더 이상 작동하지 않습니다.",
