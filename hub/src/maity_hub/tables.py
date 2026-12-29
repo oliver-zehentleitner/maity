@@ -2679,6 +2679,11 @@ chat_access = Table(
     # When the hub saw `until` pass and let the agents it admitted wait again (§9.6); a
     # `PATCH` that sends `duration` clears it.
     Column("lapsed_at", UtcDateTime),
+    # An allow entry's mode (§9.6, "Modes of an allow"): direct, screened, manual. `direct` is
+    # what an entry stored before the column reads as, and what an insert that names none
+    # stores. Read for an agent chat (§9.8); in a project only `manual` matters, which admits
+    # nobody there (`chat_gate._allows`). A deny entry carries the default, unread.
+    Column("incoming", String(8), nullable=False, server_default="direct"),
     Index("ix_chat_access_human", "human_id", "kind", "since"),
     Index("ix_chat_access_until", "kind", "lapsed_at", "until"),
     Index("ix_chat_access_owner", "owner_id"),
@@ -2697,6 +2702,7 @@ chat_access = Table(
         "kind = 'deny' OR (subject_human_id IS NULL AND subject_agent_id IS NULL)",
         name="allow_subject",
     ),
+    CheckConstraint("incoming IN ('direct', 'screened', 'manual')", name="incoming"),
     **MYSQL_TABLE,
 )
 

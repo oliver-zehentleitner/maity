@@ -38,6 +38,7 @@ class AllowIn(Strict):
     duration: Any = None
     allowed: Any = None
     denied: Any = None
+    incoming: Any = None
 
 
 class AllowPatch(Strict):
@@ -47,6 +48,7 @@ class AllowPatch(Strict):
     duration: Any = None
     allowed: Any = None
     denied: Any = None
+    incoming: Any = None
 
 
 class DenyIn(Strict):
