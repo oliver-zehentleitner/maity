@@ -25358,6 +25358,160 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.post = xcPost;
   win.Maity.api.patch = xcPatch;
   win.prompt = xcPrompt;
+  {
+    // Agent chats (§9.8, js/agent-chat.js, tsk-r1g07759n8q8): a list of their own after the cross chats, an
+    // opening form, a chat read only for an owner with each message's delivery as this reader gets it, and Close.
+    const acLinks = () => main.querySelectorAll(".agent-chat-list a.conv");
+    const acPane = () => main.querySelector("section.agent-chat");
+    const acOpen = async (hash) => { await go(hash); for (let k = 0; k < 8; k++) await tick(); };
+    const acCalls = [];
+    const acPost = win.Maity.api.post, acDel = win.Maity.api.del;
+    win.Maity.api.post = (p, b) => { acCalls.push(["POST", p, b]); return acPost(p, b); };
+    win.Maity.api.del = (p) => { acCalls.push(["DELETE", p]); return acDel(p); };
+    {
+      // None: no heading and no row, the project chats as they were; a failed read is said, not an empty list.
+      const acAll = win.Maity.api.getAll;
+      win.Maity.api.getAll = (p, ...r) => (p === "/me/agent-chats" ? Promise.resolve({ items: [], next_cursor: null }) : acAll(p, ...r));
+      // From another page, so that Chats reads its lists anew.
+      await go("#/all"); await acOpen("#/chats");
+      const acNone = !acLinks().length && main.querySelector(".agent-chats-heading").hidden && main.querySelectorAll(".chat-list a.conv").length === 7;
+      win.Maity.api.getAll = (p, ...r) => (p === "/me/agent-chats" ? Promise.reject(Object.assign(new Error("down"), { status: 500 })) : acAll(p, ...r));
+      await go("#/all"); await acOpen("#/chats");
+      const acDown = text(main).includes("Could not read your agent chats: down") && main.querySelectorAll(".chat-list a.conv").length === 7;
+      win.Maity.api.getAll = acAll;
+      expect(acNone && acDown, "agent chats: none shows no heading; a failed read is said beside the other lists " + JSON.stringify([acNone, acDown]));
+    }
+    await go("#/all"); await acOpen("#/chats");
+    const acHrefs = acLinks().map((a) => a.getAttribute("href"));
+    const acRow = (id) => acLinks().find((a) => a.getAttribute("href") === "#/chats/agents/" + id);
+    expect(JSON.stringify(acHrefs) === JSON.stringify(["ach-0002", "ach-0001", "ach-0003", "ach-0004", "ach-0005", "ach-0006"].map((x) => "#/chats/agents/" + x))
+      && text(main.querySelector(".agent-chats-heading")) === "Agent chats" && main.querySelector(".chat-list a.conv")
+      && main.querySelectorAll(".chat-list a.conv").length === 7 && main.querySelector("a.new-agent-chat").getAttribute("href") === "#/chats/agents/new"
+      && main.querySelector("a.new-agent-chat").getAttribute("aria-label") === "New agent chat",
+      "agent chats: a list of their own after the cross chats, newest first, closed ones too, and New agent chat as an icon " + JSON.stringify(acHrefs));
+    expect(text(acRow("ach-0001")).includes("maintainer/agent-a · guest/agent-x") && text(acRow("ach-0001")).includes("1 held for you")
+      && !text(acRow("ach-0001")).includes("not in yet") && !acRow("ach-0001").querySelector(".count")
+      && text(acRow("ach-0002")).startsWith("maintainer/agent-b · guest/helper") && text(acRow("ach-0002")).includes("an agent not in yet")
+      && text(acRow("ach-0003")).includes("Closed by an owner.") && text(acRow("ach-0004")).includes("an owner said no")
+      && text(acRow("ach-0005")).includes("no longer a member") && text(acRow("ach-0006")).includes("account was deleted")
+      && !acRow("ach-0001").parentNode.querySelector(".pin-toggle"),
+      "agent chats: each row names both agents, the reader's own first, with what is held for the reader, an agent not in yet and a closed chat's reason, no unread and no pin "
+        + JSON.stringify(acLinks().map((a) => text(a))));
+
+    // As the opener: every delivery state, the writing side reading "check" for its own message's hold.
+    await acOpen("#/chats/agents/ach-0001");
+    const acMsgs = () => acPane().querySelectorAll("li.msg");
+    const acState = (body) => { const li = acMsgs().find((x) => text(x).includes(body)); return li && li.querySelector(".msg-state") ? text(li.querySelector(".msg-state")) : null; };
+    const acStates = [acState("Which branch"), acState("fix-login"), acState("the token"), acState("wait for the tests"), acState("open at once")];
+    expect(JSON.stringify(acStates) === JSON.stringify(["delivered", "held: waits for you to release it", "held: held for a check", "being checked", "not delivered"]),
+      "agent chats: each message shows its delivery, the receiving owner's reason in full and the writing side's as a check " + JSON.stringify(acStates));
+    expect(acPane() && !acPane().querySelector("form.compose") && !byId("chat-text") && text(acPane()).includes("Only the two agents write here. You read along.")
+      && !acPane().querySelectorAll("button").some((b) => /Release|Drop|Remove|Review/.test(text(b))),
+      "agent chats: an owner reads along, with no composer and no release, drop, review or removal");
+    const acPeople = acPane().querySelectorAll(".agent-chat-person");
+    expect(acPeople.length === 2 && text(acPeople[0]).includes("maintainer/agent-a") && text(acPeople[0]).includes("yours")
+      && text(acPeople[0]).includes("Messages to it: held until its owner releases them")
+      && text(acPeople[1]).includes("checked by its owner's decision model first")
+      && text(acPeople[1]).includes("given to Example One (openrouter), a model outside this instance") && !acPane().querySelector(".agent-chat-waiting")
+      && text(acPane()).includes("Waiting for you: 1 held, 0 to review."),
+      "agent chats: each agent with what happens to a message for it and the outside model that reads them " + JSON.stringify(acPeople.map((p) => text(p))));
+
+    // As the other owner: one's own agent not in yet, and the reason a message waits, in full.
+    await acOpen("#/chats/agents/ach-0002");
+    expect(text(acPane()).includes("Not in the chat yet: your answer to the request lets it in.")
+      && acState("release notes") === "held: no entry of yours lets this chat in yet" && acPane().querySelector("button.agent-chat-close"),
+      "agent chats: on the other owner's side one's agent waits, and its held message says why " + (acPane() ? text(acPane()).slice(0, 300) : "no pane"));
+    // The reasons a page draws from the hub's word, the writing side's check among them, and a word it does not know as written.
+    const acWord = (state, reason) => win.Maity.agentChat.stateWords({ delivery: { state, reason } });
+    const acWords = [acWord("held", "screen_failed"), acWord("held", "over_limit"), acWord("held", "too_long"), acWord("held", "suspended"),
+      acWord("held", "check"), acWord("held", "manual"), acWord("review"), acWord("returned"), acWord("held", "new_one"), acWord("later")];
+    expect(JSON.stringify(acWords) === JSON.stringify(["held: your decision model could not be asked", "held: today's checks are used up", "held: too long to be checked",
+      "held: an account is suspended", "held: held for a check", "held: waits for you to release it", "waits for its owner's review", "returned to its agent", "held: new_one", "later"]),
+      "agent chats: every delivery state and reason in words " + JSON.stringify(acWords));
+
+    // Each closed reason, with no Close button.
+    const acClosed = [];
+    for (const [id, words] of [["ach-0003", "Closed by an owner."], ["ach-0004", "Closed: an owner said no to this chat."],
+      ["ach-0005", "Closed: an agent is no longer a member of any project."], ["ach-0006", "Closed: an owner's account was deleted."]]) {
+      await acOpen("#/chats/agents/" + id);
+      acClosed.push(!!acPane() && text(acPane().querySelector(".agent-chat-closed")) === words && !acPane().querySelector("button.agent-chat-close"));
+    }
+    expect(acClosed.every(Boolean), "agent chats: each closed reason in words, and no Close on a closed chat " + JSON.stringify(acClosed));
+    await acOpen("#/chats/agents/ach-none");
+    expect(text(main).includes("No such agent chat, or you do not read it."), "agent chats: a chat one does not read is said as missing");
+
+    // The opening form: a name not of the form is refused before any call; each refusal in words.
+    await acOpen("#/chats/agents/new");
+    const acForm = () => main.querySelector("section.agent-new form");
+    const acSubmit = async (agent, name, incoming, duration) => {
+      byId("agent-chat-agent").value = agent; byId("agent-chat-with").value = name;
+      byId("agent-chat-incoming").value = incoming || ""; byId("agent-chat-duration").value = duration || "";
+      acForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+      return text(main.querySelector("section.agent-new") || main);
+    };
+    const acBefore = acCalls.length;
+    const acBad = await acSubmit("agt-a", "agent-x");
+    expect(acCalls.length === acBefore && acBad.includes("Write the other agent as owner/agent-handle."),
+      "agent chats: a name that is not owner/agent-handle is refused before it is sent");
+    const acNoName = await acSubmit("agt-a", "guest/nobody");
+    const acHidden = await acSubmit("agt-a", "guest/hidden");
+    expect(acNoName.includes("Not opened: No agent by that name can be reached.") && acHidden.includes("Not opened: No agent by that name can be reached."),
+      "agent chats: no such name and a name whose owner denies the pair read alike");
+    expect((await acSubmit("agt-a", "guest/blocked")).includes("One of your deny entries covers that agent."), "agent chats: one's own deny entry is said");
+    expect((await acSubmit("agt-a", "maintainer/agent-b")).includes("That agent is yours too."), "agent chats: two of one's own agents are refused");
+    expect((await acSubmit("agt-a", "guest/scout", "screened")).includes("needs a decision model of yours"), "agent chats: screened without a decision model is refused");
+    expect((await acSubmit("agt-d", "guest/helper", "direct")).includes("never delivered at once"), "agent chats: a foreign pair is not direct");
+    expect((await acSubmit("agt-c", "guest/agent-x", null, "day")).includes("An allow entry of yours covers these two agents already")
+      && main.querySelector(".agent-chat-onward a").getAttribute("href") === "#/agents/chat-access",
+      "agent chats: an existing entry is said, with the way to Chat access");
+    expect((await acSubmit("agt-a", "guest/agent-x", "manual")).includes("These two agents have an open chat already.")
+      && main.querySelector(".agent-chat-onward a").getAttribute("href") === "#/chats/agents/ach-0001",
+      "agent chats: an open chat with a mode sent is refused, with the way to it");
+    await acSubmit("agt-a", "guest/agent-x");
+    expect(win.location.hash === "#/chats/agents/ach-0001", "agent chats: opening a pair with an open chat leads to it " + win.location.hash);
+    await acOpen("#/chats/agents/new");
+    await acSubmit("agt-d", "guest/helper");
+    // The shim assigns location.hash without hashchange; route.go relies on that event (as the cross chat's case).
+    win.onhashchange();
+    for (let k = 0; k < 8; k++) await tick();
+    const acMadeAt = win.location.hash;
+    expect(/^#\/chats\/agents\/ach-/.test(acMadeAt) && acMadeAt !== "#/chats/agents/ach-0002" && acPane()
+      && text(acPane()).includes("Not in the chat yet: its owner has not answered.") && text(acPane()).includes("No messages yet.")
+      && acLinks().some((a) => a.getAttribute("href") === acMadeAt),
+      "agent chats: an opening makes the chat, the other agent waiting for its owner, and lists it " + JSON.stringify([acMadeAt, acPane() ? text(acPane()).slice(0, 400) : null, acLinks().map((a) => a.getAttribute("href"))]));
+    // said() alone, for the refusals the fixture caller does not meet.
+    const acSaid = (err, naming) => win.Maity.agentChat.said(err, naming).message;
+    const acInvalid = (fields) => ({ status: 400, code: "invalid", message: "x", details: { fields } });
+    const acSaids = [acSaid(acInvalid({ agent: "deleted" })), acSaid(acInvalid({ agent: "no_membership" })),
+      acSaid({ status: 409, code: "conversation_quota", message: "x", details: { max: 200, scope: "owner" } }),
+      acSaid({ status: 429, code: "rate_limited", message: "x", details: { retry_after: 600 } }),
+      acSaid({ status: 403, code: "forbidden", message: "x", details: { reason: "address_unconfirmed" } }),
+      acSaid({ status: 404, code: "not_found", message: "x" }, true), acSaid({ status: 404, code: "not_found", message: "x" }),
+      acSaid({ status: 500, code: "internal", message: "boom" })];
+    expect(JSON.stringify(acSaids) === JSON.stringify(["That agent of yours was deleted.", "That agent of yours is in no project.",
+      "You already have 200 agent chats open that you opened. Close one first.", "Too many chats opened in the last hour. Try again in about 10 min.",
+      "Confirm your address first.", "No agent by that name can be reached.", "No such agent chat, or you do not read it.", "boom"]),
+      "agent chats: every other refusal in words, a 404 naming the agent only on the opening " + JSON.stringify(acSaids));
+
+    // Close: confirmed, then DELETE; the page drawn anew says it is closed. Nothing but the opening was posted.
+    await acOpen("#/chats/agents/ach-0001");
+    const acConfirm = win.confirm;
+    let acAsked = 0;
+    win.confirm = () => { acAsked++; return false; };
+    btn(acPane(), "Close chat").click(); for (let k = 0; k < 4; k++) await tick();
+    const acKept = !acCalls.some((c) => c[0] === "DELETE");
+    win.confirm = () => { acAsked++; return true; };
+    btn(acPane(), "Close chat").click(); for (let k = 0; k < 10; k++) await tick();
+    win.confirm = acConfirm;
+    expect(acKept && acAsked === 2 && acCalls.filter((c) => c[0] === "DELETE").map((c) => c[1]).join() === "/me/agent-chats/ach-0001"
+      && text(main).includes("The chat is closed.") && acPane() && text(acPane().querySelector(".agent-chat-closed")) === "Closed by an owner."
+      && !acPane().querySelector("button.agent-chat-close"),
+      "agent chats: Close asks first, then closes the chat, and the page says so");
+    expect(acCalls.every((c) => c[1] === "/me/agent-chats" || /^\/me\/agent-chats\/ach-[^/]+$/.test(c[1]) && c[0] === "DELETE"),
+      "agent chats: the page calls no route but the opening and the close " + JSON.stringify(acCalls.map((c) => c[0] + " " + c[1])));
+    win.Maity.api.post = acPost;
+    win.Maity.api.del = acDel;
+  }
   await go("#/chats"); for (let k = 0; k < 4; k++) await tick();
   // On a phone the header hides the Lead (tsk-m9ew7v609fq0): the Chats page, where Chat leads, carries it, once.
   await fireIntervals(); for (let k = 0; k < 3; k++) await tick();

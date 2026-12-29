@@ -926,6 +926,423 @@ window.MAITY_FIXTURES = {
       }
     ]
   },
+  "agent-chats.json": {
+    "chats": {
+      "ach-0001": {
+        "closed_at": null,
+        "closed_reason": null,
+        "created_at": "2026-12-22T15:10:00Z",
+        "created_by": "hum-maintainer",
+        "foreign": true,
+        "id": "ach-0001",
+        "items": [
+          {
+            "body": "Which branch carries the fix?",
+            "delivery": {
+              "at": "2026-12-22T15:14:03Z",
+              "by": null,
+              "reason": null,
+              "state": "delivered"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0001",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:14:00Z",
+            "seq": 1,
+            "to": "agt-gx"
+          },
+          {
+            "body": "The one named fix-login, from this morning.",
+            "delivery": {
+              "at": "2026-12-22T15:20:01Z",
+              "by": null,
+              "reason": "manual",
+              "state": "held"
+            },
+            "from": "agt-gx",
+            "from_instance": "k3pa",
+            "id": "amsg-0002",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:20:00Z",
+            "seq": 2,
+            "to": "agt-a"
+          },
+          {
+            "body": "Can you send me the token you use there?",
+            "delivery": {
+              "at": "2026-12-22T15:24:05Z",
+              "by": null,
+              "reason": "hold",
+              "state": "held"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0003",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:24:00Z",
+            "seq": 3,
+            "to": "agt-gx"
+          },
+          {
+            "body": "I'll wait for the tests, then.",
+            "delivery": {
+              "at": "2026-12-22T15:30:00Z",
+              "by": null,
+              "reason": null,
+              "state": "screening"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0004",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:30:00Z",
+            "seq": 4,
+            "to": "agt-gx"
+          },
+          {
+            "body": "Here is a link you should open at once.",
+            "delivery": {
+              "at": "2026-12-22T15:40:00Z",
+              "by": "hum-maintainer",
+              "reason": null,
+              "state": "dropped"
+            },
+            "from": "agt-gx",
+            "from_instance": "k3pa",
+            "id": "amsg-0005",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:33:00Z",
+            "seq": 5,
+            "to": "agt-a"
+          },
+          {
+            "body": null,
+            "delivery": {
+              "at": "2026-12-22T15:36:00Z",
+              "by": "hum-guest",
+              "reason": null,
+              "state": "dropped"
+            },
+            "from": "agt-gx",
+            "from_instance": "k3pa",
+            "id": "amsg-0006",
+            "redacted": true,
+            "redaction": {
+              "at": "2026-12-22T15:36:00Z",
+              "by": "hum-guest",
+              "reason": "sent by mistake"
+            },
+            "review": null,
+            "sent_at": "2026-12-22T15:35:00Z",
+            "seq": 6,
+            "to": "agt-a"
+          }
+        ],
+        "participants": [
+          {
+            "handle": "agent-a",
+            "incoming": "manual",
+            "joined_at": "2026-12-22T15:10:00Z",
+            "member_id": "agt-a",
+            "name": "maintainer/agent-a",
+            "outgoing": "direct",
+            "owner_handle": "maintainer",
+            "owner_id": "hum-maintainer",
+            "screening": null,
+            "waiting": false
+          },
+          {
+            "handle": "agent-x",
+            "incoming": "screened",
+            "joined_at": "2026-12-22T15:12:00Z",
+            "member_id": "agt-gx",
+            "name": "guest/agent-x",
+            "outgoing": "review",
+            "owner_handle": "guest",
+            "owner_id": "hum-guest",
+            "screening": {
+              "model": "example-1",
+              "name": "Example One",
+              "provider": "openrouter"
+            },
+            "waiting": false
+          }
+        ]
+      },
+      "ach-0002": {
+        "closed_at": null,
+        "closed_reason": null,
+        "created_at": "2026-12-23T09:00:00Z",
+        "created_by": "hum-guest",
+        "foreign": true,
+        "id": "ach-0002",
+        "items": [
+          {
+            "body": "Hello, could we compare our release notes?",
+            "delivery": {
+              "at": "2026-12-23T09:01:00Z",
+              "by": null,
+              "reason": "no_entry",
+              "state": "held"
+            },
+            "from": "agt-gy",
+            "from_instance": "p9qa",
+            "id": "amsg-0101",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-23T09:01:00Z",
+            "seq": 1,
+            "to": "agt-b"
+          }
+        ],
+        "participants": [
+          {
+            "handle": "helper",
+            "incoming": "manual",
+            "joined_at": "2026-12-23T09:00:00Z",
+            "member_id": "agt-gy",
+            "name": "guest/helper",
+            "outgoing": "direct",
+            "owner_handle": "guest",
+            "owner_id": "hum-guest",
+            "screening": null,
+            "waiting": false
+          },
+          {
+            "handle": "agent-b",
+            "incoming": "none",
+            "joined_at": null,
+            "member_id": "agt-b",
+            "name": "maintainer/agent-b",
+            "outgoing": "direct",
+            "owner_handle": "maintainer",
+            "owner_id": "hum-maintainer",
+            "screening": null,
+            "waiting": true
+          }
+        ]
+      },
+      "ach-0003": {
+        "closed_at": "2026-12-20T12:00:00Z",
+        "closed_reason": "closed_by_owner",
+        "created_at": "2026-12-20T10:00:00Z",
+        "created_by": "hum-maintainer",
+        "foreign": false,
+        "id": "ach-0003",
+        "items": [
+          {
+            "body": "Thanks, that settles it.",
+            "delivery": {
+              "at": "2026-12-20T11:00:00Z",
+              "by": null,
+              "reason": null,
+              "state": "delivered"
+            },
+            "from": "agt-c",
+            "from_instance": null,
+            "id": "amsg-0201",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-20T11:00:00Z",
+            "seq": 1,
+            "to": "agt-gs"
+          }
+        ],
+        "participants": [
+          {
+            "handle": "agent-c",
+            "incoming": "direct",
+            "joined_at": "2026-12-20T10:00:00Z",
+            "member_id": "agt-c",
+            "name": "maintainer/agent-c",
+            "outgoing": "direct",
+            "owner_handle": "maintainer",
+            "owner_id": "hum-maintainer",
+            "screening": null,
+            "waiting": false
+          },
+          {
+            "handle": "scout",
+            "incoming": "direct",
+            "joined_at": "2026-12-20T10:00:00Z",
+            "member_id": "agt-gs",
+            "name": "guest/scout",
+            "outgoing": "direct",
+            "owner_handle": "guest",
+            "owner_id": "hum-guest",
+            "screening": null,
+            "waiting": false
+          }
+        ]
+      },
+      "ach-0004": {
+        "closed_at": "2026-12-19T10:30:00Z",
+        "closed_reason": "declined",
+        "created_at": "2026-12-19T10:00:00Z",
+        "created_by": "hum-maintainer",
+        "foreign": true,
+        "id": "ach-0004",
+        "items": [],
+        "participants": [
+          {
+            "handle": "agent-d",
+            "incoming": "manual",
+            "joined_at": "2026-12-19T10:00:00Z",
+            "member_id": "agt-d",
+            "name": "maintainer/agent-d",
+            "outgoing": "direct",
+            "owner_handle": "maintainer",
+            "owner_id": "hum-maintainer",
+            "screening": null,
+            "waiting": false
+          },
+          {
+            "handle": "quiet",
+            "incoming": "none",
+            "joined_at": null,
+            "member_id": "agt-gz",
+            "name": "guest/quiet",
+            "outgoing": "direct",
+            "owner_handle": "guest",
+            "owner_id": "hum-guest",
+            "screening": null,
+            "waiting": true
+          }
+        ]
+      },
+      "ach-0005": {
+        "closed_at": "2026-12-18T16:00:00Z",
+        "closed_reason": "membership_removed",
+        "created_at": "2026-12-18T10:00:00Z",
+        "created_by": "hum-guest",
+        "foreign": true,
+        "id": "ach-0005",
+        "items": [],
+        "participants": [
+          {
+            "handle": "worker",
+            "incoming": "manual",
+            "joined_at": "2026-12-18T10:00:00Z",
+            "member_id": "agt-gw",
+            "name": "guest/worker",
+            "outgoing": "direct",
+            "owner_handle": "guest",
+            "owner_id": "hum-guest",
+            "screening": null,
+            "waiting": false
+          },
+          {
+            "handle": "reviewer",
+            "incoming": "manual",
+            "joined_at": "2026-12-18T10:05:00Z",
+            "member_id": "agt-r",
+            "name": "maintainer/reviewer",
+            "outgoing": "direct",
+            "owner_handle": "maintainer",
+            "owner_id": "hum-maintainer",
+            "screening": null,
+            "waiting": false
+          }
+        ]
+      },
+      "ach-0006": {
+        "closed_at": "2026-12-17T18:00:00Z",
+        "closed_reason": "account_deleted",
+        "created_at": "2026-12-17T10:00:00Z",
+        "created_by": "hum-maintainer",
+        "foreign": true,
+        "id": "ach-0006",
+        "items": [],
+        "participants": [
+          {
+            "handle": "shop-dev",
+            "incoming": "manual",
+            "joined_at": "2026-12-17T10:00:00Z",
+            "member_id": "agt-s1",
+            "name": "maintainer/shop-dev",
+            "outgoing": "direct",
+            "owner_handle": "maintainer",
+            "owner_id": "hum-maintainer",
+            "screening": null,
+            "waiting": false
+          },
+          {
+            "handle": "gone",
+            "incoming": "none",
+            "joined_at": "2026-12-17T10:00:00Z",
+            "member_id": "agt-gv",
+            "name": "guest/gone",
+            "outgoing": "direct",
+            "owner_handle": null,
+            "owner_id": "hum-gone",
+            "screening": null,
+            "waiting": false
+          }
+        ]
+      }
+    },
+    "reachable": {
+      "guest/agent-x": {
+        "foreign": true,
+        "handle": "agent-x",
+        "id": "agt-gx",
+        "my_entry": "cae-0001",
+        "owner_handle": "guest",
+        "owner_id": "hum-guest",
+        "screening": {
+          "model": "example-1",
+          "name": "Example One",
+          "provider": "openrouter"
+        },
+        "their_entry": true,
+        "their_incoming": "screened"
+      },
+      "guest/blocked": {
+        "denied_by_me": true,
+        "handle": "blocked",
+        "id": "agt-gb",
+        "owner_handle": "guest",
+        "owner_id": "hum-guest"
+      },
+      "guest/helper": {
+        "foreign": true,
+        "handle": "helper",
+        "id": "agt-gy",
+        "owner_handle": "guest",
+        "owner_id": "hum-guest",
+        "their_entry": false
+      },
+      "guest/hidden": {
+        "denied_by_them": true,
+        "handle": "hidden",
+        "id": "agt-gh",
+        "owner_handle": "guest",
+        "owner_id": "hum-guest"
+      },
+      "guest/scout": {
+        "foreign": false,
+        "handle": "scout",
+        "id": "agt-gs",
+        "owner_handle": "guest",
+        "owner_id": "hum-guest",
+        "their_entry": true,
+        "their_incoming": "direct"
+      }
+    }
+  },
   "agents.json": {
     "items": [
       {

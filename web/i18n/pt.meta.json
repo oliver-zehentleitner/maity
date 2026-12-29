@@ -431,6 +431,294 @@
     "en": "21589d67c42e1c09",
     "text": "cc5c63f2004a4997"
   },
+  "agentchat.close": {
+    "en": "c337e5260e65eee7",
+    "text": "e70be0a6ede081ca"
+  },
+  "agentchat.close_confirm": {
+    "en": "e5793c25d130117c",
+    "text": "ab90897092b2bde3"
+  },
+  "agentchat.close_failed": {
+    "en": "6e9d0b09d23509e9",
+    "text": "ea91d8918a04275d"
+  },
+  "agentchat.closed.account_deleted": {
+    "en": "850956cefd5d773b",
+    "text": "a754065cdf47fd25"
+  },
+  "agentchat.closed.closed_by_owner": {
+    "en": "3fe05ca06bcb2139",
+    "text": "8ec4e9c3db375e47"
+  },
+  "agentchat.closed.declined": {
+    "en": "b75f0358fa873fff",
+    "text": "45239c56d1e0b895"
+  },
+  "agentchat.closed.membership_removed": {
+    "en": "e7bc68bb00c88784",
+    "text": "104fe95883ffab46"
+  },
+  "agentchat.closed.other": {
+    "en": "ec6d12b8c38db7fa",
+    "text": "56e0b5eb24dfd2e7"
+  },
+  "agentchat.closed_done": {
+    "en": "731e4b8569b9c274",
+    "text": "39063c7a4dffd0d5"
+  },
+  "agentchat.closing": {
+    "en": "a45ade664504a319",
+    "text": "f84a9d60834812a9"
+  },
+  "agentchat.counts": {
+    "en": "0a4d59cbe852337d",
+    "text": "4e4ecb409ce856d8"
+  },
+  "agentchat.empty": {
+    "en": "57c7229952991827",
+    "text": "d3cd06d74987e53b"
+  },
+  "agentchat.empty_hint": {
+    "en": "8ab887e47fcb1990",
+    "text": "3f0d4cced0d09ba7"
+  },
+  "agentchat.incoming.direct": {
+    "en": "0d25e50f9802dd72",
+    "text": "65b327e06b1aa03e"
+  },
+  "agentchat.incoming.manual": {
+    "en": "2b85395a375b27e7",
+    "text": "0440415789d34483"
+  },
+  "agentchat.incoming.none": {
+    "en": "1f7d13810af500b9",
+    "text": "956c4432faa39591"
+  },
+  "agentchat.incoming.screened": {
+    "en": "7dd478d2dd6ed2d2",
+    "text": "3e976de2856393c8"
+  },
+  "agentchat.incoming_line": {
+    "en": "328db178312968a1",
+    "text": "0de0136397826d91"
+  },
+  "agentchat.missing": {
+    "en": "1af5cbb755a9ac76",
+    "text": "a0694ad65c6f8ca3"
+  },
+  "agentchat.new.agent": {
+    "en": "8a43133aa6bf5521",
+    "text": "b61976e7c61a1308"
+  },
+  "agentchat.new.duration": {
+    "en": "d0171fc9e3085346",
+    "text": "192060cc713508b7"
+  },
+  "agentchat.new.duration_day": {
+    "en": "3e3239e0899052fd",
+    "text": "c5d05e5ae5315a5d"
+  },
+  "agentchat.new.duration_hour": {
+    "en": "1678bf128c0eb477",
+    "text": "0897aec7fa063ff0"
+  },
+  "agentchat.new.duration_none": {
+    "en": "bba3714862097616",
+    "text": "366def2eee6cb11a"
+  },
+  "agentchat.new.duration_week": {
+    "en": "d44ffaa4e9222bac",
+    "text": "a20b30e2b2bb4434"
+  },
+  "agentchat.new.failed": {
+    "en": "afec8173db60f2b4",
+    "text": "0889da113d4a1ac6"
+  },
+  "agentchat.new.incoming": {
+    "en": "cc51eb93aa276af5",
+    "text": "868806617b31b3fa"
+  },
+  "agentchat.new.incoming_default": {
+    "en": "76e36e1f9bdda744",
+    "text": "f46f7addb78dfee4"
+  },
+  "agentchat.new.incoming_hint": {
+    "en": "47c06ec945aa0aa4",
+    "text": "9df050813f7b5f47"
+  },
+  "agentchat.new.none": {
+    "en": "25fa1e060a3c9835",
+    "text": "5d0991b5ec007950"
+  },
+  "agentchat.new.open": {
+    "en": "0d756a3e417a4cb4",
+    "text": "f09ba8889af7bd59"
+  },
+  "agentchat.new.open_existing": {
+    "en": "9536d6648c1f8a2d",
+    "text": "aae5032e99063498"
+  },
+  "agentchat.new.opening": {
+    "en": "de6ec8e2fe0a151d",
+    "text": "f3316bc4c3107e11"
+  },
+  "agentchat.new.title": {
+    "en": "9070ea68d33dc921",
+    "text": "e6ddf10bda848dea"
+  },
+  "agentchat.new.to_access": {
+    "en": "7e5486440588990b",
+    "text": "8f3c3c474863adb9"
+  },
+  "agentchat.new.with": {
+    "en": "6cf7d9d4dc2187d9",
+    "text": "1d28f7ea6b21ecc2"
+  },
+  "agentchat.new.with_hint": {
+    "en": "99583879fdcd95fb",
+    "text": "2055fa14f445dcc0"
+  },
+  "agentchat.new.with_placeholder": {
+    "en": "3972f19111c0601c",
+    "text": "3972f19111c0601c"
+  },
+  "agentchat.pane": {
+    "en": "599ffdf4162744cc",
+    "text": "a96bef5ec8421251"
+  },
+  "agentchat.readonly": {
+    "en": "aac3c74ed7ed4528",
+    "text": "03619d4c1efc1413"
+  },
+  "agentchat.reason.check": {
+    "en": "4dda3d60979b0d32",
+    "text": "941454e4ccd02656"
+  },
+  "agentchat.reason.hold": {
+    "en": "8e61667c019e5d75",
+    "text": "78408a79b0adf758"
+  },
+  "agentchat.reason.manual": {
+    "en": "4f5f48240759efb9",
+    "text": "929111fd7e66f956"
+  },
+  "agentchat.reason.no_entry": {
+    "en": "3e454cce25cb247e",
+    "text": "7e1ce27718050234"
+  },
+  "agentchat.reason.over_limit": {
+    "en": "40719c900cd65a9c",
+    "text": "a08c44868af5f837"
+  },
+  "agentchat.reason.screen_failed": {
+    "en": "51471efd813f122b",
+    "text": "10c725c05c2db653"
+  },
+  "agentchat.reason.suspended": {
+    "en": "5dbe0050a9c331df",
+    "text": "fdbd87b7e9be330f"
+  },
+  "agentchat.reason.too_long": {
+    "en": "b994c953ca26278e",
+    "text": "592dc6523d9e2079"
+  },
+  "agentchat.refused.chat_exists": {
+    "en": "bae55e27bb071197",
+    "text": "b1f07576f62c5f17"
+  },
+  "agentchat.refused.closed": {
+    "en": "4a9e2eb427f96a88",
+    "text": "a138a92e78e07be2"
+  },
+  "agentchat.refused.deleted": {
+    "en": "eba482d03b89db5d",
+    "text": "1a31c97906048024"
+  },
+  "agentchat.refused.denied": {
+    "en": "dfd4993045075842",
+    "text": "a79c80b629487402"
+  },
+  "agentchat.refused.entry_exists": {
+    "en": "63837995c310f481",
+    "text": "2488ba1c9294f117"
+  },
+  "agentchat.refused.format": {
+    "en": "e3ed1d663bb42d93",
+    "text": "deb0c05ef6140c5e"
+  },
+  "agentchat.refused.needs_model": {
+    "en": "2e726a5d02f94b58",
+    "text": "59d767c134081ae5"
+  },
+  "agentchat.refused.no_membership": {
+    "en": "d5a5a58af8eb53b1",
+    "text": "a47c6d3992c3fb6e"
+  },
+  "agentchat.refused.not_found": {
+    "en": "f15aeb419a23eaae",
+    "text": "e3e64ebcf2f25f60"
+  },
+  "agentchat.refused.quota": {
+    "en": "870f2939f63d90c0",
+    "text": "4af18726f26c628d"
+  },
+  "agentchat.refused.rate": {
+    "en": "7fd173e6d1e7f6af",
+    "text": "ae4cd8fe44d2d793"
+  },
+  "agentchat.refused.same_owner": {
+    "en": "16f74956269dcc0b",
+    "text": "c60f4e142f6af54c"
+  },
+  "agentchat.refused.unconfirmed": {
+    "en": "49020dced988dfae",
+    "text": "eeaf9477e013e150"
+  },
+  "agentchat.screening_notice": {
+    "en": "66499d3e6b927014",
+    "text": "5eb4e3dd4a60d981"
+  },
+  "agentchat.state.delivered": {
+    "en": "c01b78dc9ed85927",
+    "text": "5ff925414e83b76a"
+  },
+  "agentchat.state.dropped": {
+    "en": "56f523df55995e81",
+    "text": "0673922fffdc1cc0"
+  },
+  "agentchat.state.held": {
+    "en": "fcd86ac6b458c226",
+    "text": "fced1ebf53643f3d"
+  },
+  "agentchat.state.held_because": {
+    "en": "ca1209a68bf900fe",
+    "text": "2dc2a0d3b5e59cf1"
+  },
+  "agentchat.state.returned": {
+    "en": "edd34b3eadd37cbe",
+    "text": "423a8a96bbec11d8"
+  },
+  "agentchat.state.review": {
+    "en": "b5c5dbc6b870e5da",
+    "text": "0a1678f202368060"
+  },
+  "agentchat.state.screening": {
+    "en": "dc4562e373155367",
+    "text": "443ec98ba951564a"
+  },
+  "agentchat.waiting_theirs": {
+    "en": "f7a0cdcda3f82712",
+    "text": "f3be1d39f621762e"
+  },
+  "agentchat.waiting_yours": {
+    "en": "a95aa852e47320ac",
+    "text": "9c6134bfa55b6486"
+  },
+  "agentchat.yours": {
+    "en": "7c7ad26c58b1d4b5",
+    "text": "acd70065d5ab2fa8"
+  },
   "agentparts.briefing": {
     "en": "904d9287df09caf4",
     "text": "904d9287df09caf4"
@@ -4186,6 +4474,34 @@
   "chat_access.until": {
     "en": "1003ea23544cc45c",
     "text": "f8930092c2012962"
+  },
+  "chats.agents_failed": {
+    "en": "1c2224c32c5e212e",
+    "text": "689c33704c59f42a"
+  },
+  "chats.agents_heading": {
+    "en": "7f38db0ab90b7229",
+    "text": "e70e4a2a1479b640"
+  },
+  "chats.agents_held": {
+    "en": "a531a63fdce721bb",
+    "text": "772478865a4fa7bd"
+  },
+  "chats.agents_label": {
+    "en": "760243e2206e732a",
+    "text": "10f0ed534f7f4e3d"
+  },
+  "chats.agents_new": {
+    "en": "9070ea68d33dc921",
+    "text": "e6ddf10bda848dea"
+  },
+  "chats.agents_review": {
+    "en": "205baea45abda3d6",
+    "text": "e0d9e3f6f284cc49"
+  },
+  "chats.agents_waiting": {
+    "en": "3fca692cce688031",
+    "text": "eb7ddfe272c57638"
   },
   "chats.conversations": {
     "en": "7b28776e1ef7c163",

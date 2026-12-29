@@ -250,14 +250,18 @@ window.Maity = window.Maity || {};
     // drawn by the stylesheet (.msg-seq::before) and is not part of the selection.
     const when = h("span", { class: "when" }, formatTime(msg.sent_at));
     const seq = h("span", { class: "msg-seq" }, String(msg.seq));
-    const state = own && !o.group ? h("span", { class: "msg-state" }, delivery(msg)) : null;
+    // A kind with a state of its own per message (an agent chat's delivery, §9.8) draws it here, and
+    // draws it again in place when a resync reads the message anew (o.stateDraws).
+    const state = o.stateOf ? h("span", { class: "msg-state" }, o.stateOf(msg))
+      : own && !o.group ? h("span", { class: "msg-state" }, delivery(msg)) : null;
+    if (o.stateOf && o.stateDraws) o.stateDraws.set(msg.seq, (fresh) => { append(clear(state), o.stateOf(fresh)); });
     const sender = ctx.memberById ? ctx.memberById[msg.from] : null;
     // An agent's message names its instance (from_instance, §9, §6.17).
     // One's own message sent to one instance says which (§9.1 to_instance).
     const meta = h("span", { class: "meta" }, grouped || own ? null
       : [M.dom.memberRef(ctx, msg.from, { instance: msg.from_instance }), projectsOf(ctx, sender), " · "],
     own && msg.to_instance ? [h("span", { class: "msg-to" }, M.tn("chat.to_instance", { who: M.dom.memberRef(ctx, msg.to, { instance: msg.to_instance }) })), " · "] : null, when, " · ", seq, state);
-    if (state && !msg.delivered_at) pending.set(msg.seq, (fresh) => { state.textContent = delivery(fresh); });
+    if (state && !o.stateOf && !msg.delivered_at) pending.set(msg.seq, (fresh) => { state.textContent = delivery(fresh); });
     // A removed message reads body null (§9); who and why only where known
     // (this page's own removal, or the event_redacted that said so).
     const removed = isRemoved(msg);
