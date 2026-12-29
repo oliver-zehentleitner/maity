@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
-from sqlalchemy.exc import IntegrityError
 
 from maity_hub import chat_access, chat_gate, clock
 from maity_hub import tables as t
@@ -20,6 +19,9 @@ from tests.test_chat_access_history import items
 from tests.test_chat_gate import create, item, other_human, updates, view
 from tests.test_chat_request import requests
 from tests.test_chat_rules import changes
+from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
+from tests.test_work_gate import human as member
+from tests.test_work_gate import send
 
 MANUAL_BOTH = {"team": "manual", "foreign": "manual"}
 
@@ -203,11 +205,32 @@ def test_the_column_takes_the_three_values_only(
 ) -> None:
     mine = profile(migrated, anna.id, "anna-a")
     made = allow(anna, agents=[mine], owner_id=ben.id).json()
-    with pytest.raises(IntegrityError), migrated.begin() as conn:
+    with pytest.raises(CHECK_FAILED, match="ck_chat_access_incoming"), migrated.begin() as conn:
         conn.execute(
             update(t.chat_access).where(t.chat_access.c.id == made["id"]).values(incoming="open")
         )
     assert stored(migrated, made["id"]) == "direct"
+
+
+def test_what_the_entry_gives_is_read_only_on_both_writes(
+    anna: flow.Human, ben: flow.Human, migrated: Engine
+) -> None:
+    """`incoming_effective` is computed at the read (§9.6): a write that names it is refused
+    as every unknown field is (§1.1), whatever it says, and nothing of the write is kept."""
+    mine = profile(migrated, anna.id, "anna-a")
+    given = {"team": "direct", "foreign": "direct"}
+    refused = allow(anna, agents=[mine], owner_id=ben.id, incoming_effective=given)
+    assert fields(refused) == {"fields": {"incoming_effective": "extra_forbidden"}}
+    assert refused.json()["error"]["code"] == "invalid"
+    assert count(migrated) == 0
+    made = allow(anna, agents=[mine], owner_id=ben.id, incoming="manual").json()
+    for value in (given, MANUAL_BOTH, None):  # what it gives now is refused as well
+        refused = patch(anna, made["id"], incoming="direct", incoming_effective=value)
+        assert fields(refused) == {"fields": {"incoming_effective": "extra_forbidden"}}
+        assert refused.json()["error"]["code"] == "invalid"
+    [entry] = listed(anna)["allow"]
+    assert entry == made  # the `incoming` sent beside it is not stored either
+    assert [i["change"] for i in items(anna)] == ["created"]
 
 
 # --- in a project: `manual` admits nobody ---------------------------------------------------
@@ -289,6 +312,30 @@ def test_a_manual_entry_beside_a_direct_one_takes_nothing_away_in_a_project(
     allow(other, agents="all", owner_id=owner.id, their_human=True, incoming="manual")
     chat = create(owner, theirs.id).json()
     assert item(chat, theirs.id)["waiting_for"] == []
+
+
+def test_a_manual_entry_still_holds_a_work_message_in_a_project(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The gate of the free work messages (`chat_gate.hold`) judges with the same entries: a
+    `manual` entry alone admits no author in a project, and the same entry at `direct` does."""
+    other = member(make_client, migrated, "other", "admin")
+    writer = member(make_client, migrated, "writer", "member")
+    theirs = flow.agent(make_client, other)
+    made = allow(other, agents=[theirs.id], owner_id=writer.id, their_human=True, incoming="manual")
+    assert made.status_code == 201, made.text
+    held = send(writer, theirs.id)
+    assert held["payload"]["held"] == [theirs.id]
+    with migrated.connect() as conn:
+        audience = conn.execute(
+            select(t.event.c.audience).where(t.event.c.seq == held["seq"])
+        ).scalar_one()
+    assert f"held:{theirs.id}" in audience and f"member:{theirs.id}" not in audience
+    # Only the mode made the difference: at `direct` the next one passes, at `manual` none.
+    assert patch(other, made.json()["id"], incoming="direct").status_code == 200
+    assert send(writer, theirs.id, "blocker")["payload"]["held"] == []
+    assert patch(other, made.json()["id"], incoming="manual").status_code == 200
+    assert send(writer, theirs.id, "handover")["payload"]["held"] == [theirs.id]
 
 
 # --- the history, the export, a replay -----------------------------------------------------

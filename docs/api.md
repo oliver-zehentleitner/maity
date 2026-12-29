@@ -25929,8 +25929,8 @@ entry here:
 | Endpoint | Scope | Notes |
 |---|---|---|
 | `GET /me/chat-access` | human | `{allow: [entry], deny: [entry]}`, newest first, not paged (a human keeps at most 1,000 entries; one more is `invalid`, `details.reason: "too_many_entries"`); `agent=<id>` only the entries that cover that agent |
-| `POST /me/chat-access/allow` | human | `{agents, owner_id \| project, their_agents?, their_human?, duration?, allowed?, denied?}`; `201` with the entry. A side's entry takes `their_agents: "all"` and `their_human: false` when they are not sent (`req-ssgyxfs5wdjw`); one with `their_agents: "none"` and `their_human: false` names no one and is `invalid`, `details.fields.their_agents: "names_no_one"` |
-| `PATCH /me/chat-access/allow/{id}` | human | `{agents?, their_agents?, their_human?, duration?, allowed?, denied?}`; `200` with the entry; `invalid` (`names_no_one`) when the entry would name no one |
+| `POST /me/chat-access/allow` | human | `{agents, owner_id \| project, their_agents?, their_human?, duration?, allowed?, denied?, incoming?}`; `201` with the entry. A side's entry takes `their_agents: "all"` and `their_human: false` when they are not sent (`req-ssgyxfs5wdjw`); one with `their_agents: "none"` and `their_human: false` names no one and is `invalid`, `details.fields.their_agents: "names_no_one"` |
+| `PATCH /me/chat-access/allow/{id}` | human | `{agents?, their_agents?, their_human?, duration?, allowed?, denied?, incoming?}`; `200` with the entry; `invalid` (`names_no_one`) when the entry would name no one |
 | `POST /me/chat-access/deny` | human | `{agents, owner_id \| human_id \| agent_id \| project}`; `201` with the entry; removes the allow entries for the same agents and subject |
 | `DELETE /me/chat-access/{allow\|deny}/{id}` | human | `204`, also when the entry was not there |
 | `GET /me/chat-access/history` | human | the caller's own history of the lists and of their answers to the request above (below), newest first, paged (§1.4) |
@@ -25946,6 +25946,7 @@ An allow entry:
   "their_agents": "all", "their_human": true, "project": null,
   "duration": "day", "until": "2026-11-12T16:00:00Z",
   "allowed": "web and frontend, may work on it", "denied": "nothing about releases",
+  "incoming": "direct", "incoming_effective": { "team": "direct", "foreign": "manual" },
   "by": "hum-maintainer", "since": "2026-11-11T16:00:00Z" }
 ```
 
@@ -26009,11 +26010,13 @@ A change of an entry (`kind: "entry"`):
              "their_agents": "all", "their_human": true, "project": null,
              "duration": "week", "until": "2026-11-25T10:00:00Z",
              "allowed": "web and frontend, may work on it", "denied": "nothing about releases",
+             "incoming": "direct",
              "by": "hum-maintainer", "since": "2026-11-11T16:00:00Z" },
   "before": { "id": "cha-0001", "agents": ["agt-a"], "owner_id": "hum-guest", "handle": "guest",
               "their_agents": "all", "their_human": true, "project": null,
               "duration": "day", "until": "2026-11-12T16:00:00Z",
               "allowed": "web and frontend, may work on it", "denied": "nothing about releases",
+              "incoming": "direct",
               "by": "hum-maintainer", "since": "2026-11-11T16:00:00Z" },
   "fields": ["duration", "until"],
   "names": { "agt-a": { "handle": "agent-a", "deleted": false },
