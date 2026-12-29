@@ -604,6 +604,38 @@ child older than this writes no line, so the detail is `null` with it.
   ending in a forged marker came last. The random value per call closes
   that, and the line comes after a failure the CLI handles itself.
 
+## `login_needed` is a detail of `harness_missing`
+
+**Id:** 6e6431f7-f1d8-48a1-aab2-5715ea9fe81b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** tsk-2amevk951g7h (the finding with its tests, the three options, and the project lead's ruling on that card, 2026-12-29)
+**Revisit when:** the runner's start gate hands on a probe reason the hub's list lacks, or a login wait gets a reason of its own
+
+A placement started on a tool the runner installed that waits for its
+owner's login is reported `failed`, `harness_missing`, detail
+`login_needed`. The hub and §15.7 take that detail. The code is the one
+the capacity report uses as `harnesses[].reason` (§15.3).
+
+**Reason:** the runner's start gate hands the probe's reason on as the
+detail, and released runners already send `login_needed`. The hub refused
+it, the runner sent the report again without the detail, and the owner
+read "not installed" of a tool that is installed. Such a start is
+reachable: a new placement is kept off a tool that is not offered, but a
+restart, `desired: running` and the runner's own restart check no offer.
+One hub release repairs every released runner, and a new runner against
+an older hub behaves as before, because the runner still sends a report
+again without a detail the hub refuses.
+
+**Rejected alternatives:**
+- The runner reports the existing reason `auth`: §15.7 and §15.14 describe
+  it as the tool's own exit, never retried, and released runners would
+  keep the fault until upgraded.
+- The runner sends no detail for a probe reason outside the two the hub
+  knew: it saves the refused call only, and the owner still reads "not
+  installed".
+
 ## Usage: no price list, cards by hub time, and a shared run counts for both
 
 **Id:** f9f61db3-b03b-4730-b092-4bbcea1bb7c8
