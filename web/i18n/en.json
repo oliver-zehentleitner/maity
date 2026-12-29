@@ -3337,7 +3337,7 @@
   "memory.soul.version": "Version {version}, {who}, {when}",
   "memory.soul.versions": "Earlier versions",
   "memory.souls": "Your agents' souls",
-  "memory.souls.hint": "How each of your agents is, in every project and for every instance. Only you and the agent itself read it; you write it, and the agent may propose a change that you confirm.",
+  "memory.souls.hint": "How each of your agents is, in every project and for every instance. Only you and the agent itself read it. The agent writes it itself, and you are told of every version it writes; you can change it here.",
   "memory.store": "Memory",
   "memory.store.all": "All you may read",
   "memory.store.community": "Community",

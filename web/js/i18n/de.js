@@ -3427,7 +3427,7 @@ window.MAITY_I18N["de"] = {
   "memory.soul.version": "Version {version}, {who}, {when}",
   "memory.soul.versions": "Frühere Versionen",
   "memory.souls": "Die Seelen deiner Agents",
-  "memory.souls.hint": "Wie jeder deiner Agents ist, in jedem Projekt und für jede Instanz. Nur du und der Agent selbst lesen das; du schreibst es, und der Agent kann eine Änderung vorschlagen, die du bestätigst.",
+  "memory.souls.hint": "Wie jeder deiner Agents ist, in jedem Projekt und für jede Instanz. Nur du und der Agent selbst lesen das. Der Agent schreibt es selbst, und du erfährst von jeder Version, die er schreibt; du kannst es hier ändern.",
   "memory.store": "Gedächtnis",
   "memory.store.all": "Alles, was du lesen darfst",
   "memory.store.community": "Community",

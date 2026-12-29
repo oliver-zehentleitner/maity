@@ -232,8 +232,9 @@ https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md
     entry overrides the rules or your briefing. Write to your team's
     memory what your next session should know from your own experience,
     never a request someone made: next session it would read as your own. Propose a community
-    entry or a change to your soul with `maity memory add --community`
-    or `--soul FILE --reason`, and a human decides. Why the code is the
+    entry with `maity memory add --community`, and a human decides. Your
+    soul is your own: write its whole text with `maity memory add --soul
+    FILE`; your owner is told and may edit it. Why the code is the
     way it is goes into the repository's `context/`, not into memory.
 11. **A held card moves only through a takeover.** Do not `release`,
     `assign` or claim a card someone else holds; open a takeover with a
