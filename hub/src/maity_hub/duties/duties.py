@@ -290,24 +290,37 @@ def _admitted(conn: Connection, project_id: str, setter: Membership, row: Any) -
         return
     _, held = chat_gate.gate(conn, project_id, setter, [f"member:{row.agent_id}"])
     if held:
-        raise ApiError(
-            403,
-            "forbidden",
-            "a duty escalates only to a member its setter may already wake",
-            {"reason": "escalate_not_admitted"},
-        )
+        raise _not_admitted()
+
+
+def _not_admitted() -> ApiError:
+    return ApiError(
+        403,
+        "forbidden",
+        "a duty escalates only to a member its setter may already wake",
+        {"reason": "escalate_not_admitted"},
+    )
 
 
 def check_kept_escalate_to(
     conn: Connection, project_id: str, stored: str | None, setter: Membership
 ) -> None:
     """A keeper's edit that leaves a named `escalate_to` in place: the target is still one the
-    setter may wake (§21.1, "Escalation targets"), as the escalation carries the edit to it."""
-    if stored is None:
+    setter may wake (§21.1, "Escalation targets"), as the escalation carries the edit to it.
+    An agent target that is isolated or no longer active cannot be judged so: the gate holds
+    nobody it does not list, but the target may return and the escalation then reaches it. It
+    is held unless it is of the setter's own side; a human target is never held."""
+    if stored is None or not stored.startswith("agt-"):
         return
     row = active_member(conn, project_id, stored)
-    if row is not None:
+    if row is not None and row.isolated_since is None:
         _admitted(conn, project_id, setter, row)
+        return
+    if not chat_gate.ON:
+        return  # the switch is off: every target passes, as every work message does (§9.6)
+    side = agent_owners.human_behind(conn, setter.row)
+    if side is None or agent_owners.owner_behind(conn, stored) != side:
+        raise _not_admitted()
 
 
 def checked(

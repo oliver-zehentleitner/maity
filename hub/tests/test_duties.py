@@ -621,14 +621,12 @@ def test_a_setter_names_only_an_escalation_target_it_may_already_wake(
     assert reason_of(again) == "escalate_not_admitted"
 
 
-def test_a_keeper_does_not_edit_a_duty_whose_kept_target_it_may_not_wake(
-    owner: flow.Human,
-    make_client: ClientFactory,
-    migrated: Engine,
-    now: list[datetime],
-) -> None:
-    # §21.1, "Escalation targets": a keeper's PATCH that leaves a named agent target in place is
-    # judged as if it named it, as the escalation carries the keeper's edit to that target.
+def kept_target(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> tuple[flow.Human, flow.Agent, Any, Any, str]:
+    """A friend's agent (lent) with a self-managed duty naming the friend's other agent (the
+    peer), and a boss of the owner's over it: the friend, the boss, lent, the peer and the
+    duty's path."""
     friend = flow.human(make_client, migrated, "friend")
     with migrated.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
@@ -648,7 +646,18 @@ def test_a_keeper_does_not_edit_a_duty_whose_kept_target_it_may_not_wake(
     itself = flow.Agent(make_client(), lent.value, lent.credential_id, lent.agent_id, lent.instance)
     own = create(itself, body(lent.agent_id, now, escalate_to=peer.agent_id))
     assert own.status_code == 201, own.text
-    path = f"{BASE}/duties/{own.json()['id']}"
+    return friend, boss, lent, peer, f"{BASE}/duties/{own.json()['id']}"
+
+
+def test_a_keeper_does_not_edit_a_duty_whose_kept_target_it_may_not_wake(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # §21.1, "Escalation targets": a keeper's PATCH that leaves a named agent target in place is
+    # judged as if it named it, as the escalation carries the keeper's edit to that target.
+    friend, boss, lent, peer, path = kept_target(owner, make_client, migrated, now)
     later = {"recurrence": {"freq": "daily"}, "times": [hhmm(now[0] + timedelta(hours=2))]}
     for edit in (
         {"title": "Rewritten", "body": "Wake the peer", "reason": "edit"},
@@ -683,6 +692,53 @@ def test_a_keeper_does_not_edit_a_duty_whose_kept_target_it_may_not_wake(
     assert by_friend.status_code == 200, by_friend.text
     # DELETE stays open to the keeper.
     gone = delete(boss, named.json()["id"], {"reason": "gone"})
+    assert gone.status_code == 200, gone.text
+
+
+REWRITE = {"title": "Rewritten", "body": "Wake the peer", "reason": "edit"}
+
+
+def test_a_keeper_does_not_edit_a_duty_whose_kept_target_is_isolated(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # §21.1, "Escalation targets": the gate lists no isolated member, so it would hold nobody;
+    # the isolation ends and the escalation then carries the edit to the target.
+    friend, boss, _, peer, path = kept_target(owner, make_client, migrated, now)
+    isolated = owner.post(f"{BASE}/members/{peer.agent_id}/isolate", {"reason": "a probe"})
+    assert isolated.status_code == 200, isolated.text
+    held = boss.patch(path, REWRITE)
+    assert held.status_code == 403, held.text
+    assert reason_of(held) == "escalate_not_admitted"
+    assert boss.get(path).json()["title"] == "Read the overnight CI failures"
+    # The agent's human owner, of the target's own side, still edits it.
+    by_friend = friend.patch(path, {"title": "Mine", "body": None, "reason": "edit"})
+    assert by_friend.status_code == 200, by_friend.text
+    off = boss.patch(path, {"enabled": False, "reason": "off"})
+    assert off.status_code == 200, off.text
+    cleared = boss.patch(path, {**REWRITE, "escalate_to": None})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["escalate_to"] == "reports_to"
+
+
+def test_a_keeper_does_not_edit_a_duty_whose_kept_target_has_left(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # §21.1, "Escalation targets": a member that left is no active member to judge, yet it may
+    # join again under the same id, and the escalation then carries the edit to it.
+    _, boss, _, peer, path = kept_target(owner, make_client, migrated, now)
+    assert owner.delete(f"{BASE}/members/{peer.agent_id}").status_code == 200
+    held = boss.patch(path, REWRITE)
+    assert held.status_code == 403, held.text
+    assert reason_of(held) == "escalate_not_admitted"
+    off = boss.patch(path, {"enabled": False, "reason": "off"})
+    assert off.status_code == 200, off.text
+    gone = delete(boss, path.rsplit("/", 1)[1], {"reason": "gone"})
     assert gone.status_code == 200, gone.text
 
 
