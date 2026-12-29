@@ -25,3 +25,9 @@
   `maity takeover` on a review leg in §13; and in §16.5 what
   `max_projects_per_instance` gates and the reads of an instance in
   several projects.
+- docs: `docs/api.md` marks the remaining such places: usage where §1.3,
+  §1.5, §15.1 and §15.8 name it; the owner's `agent_health` in §5 and in
+  the settings of §15.14, which are built in part (the defaults are
+  served with every placement); and the dashboard's part of §6.36, built
+  in part (`outside_roles`, `own_approvals` and `own_agents` have their
+  controls, the Management tab and the `review_*` fields have none).
