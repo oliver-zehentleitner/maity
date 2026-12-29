@@ -4038,7 +4038,7 @@
   "placements.reason.crash_loop": "崩溃循环",
   "placements.reason.evicted": "已被驱逐",
   "placements.reason.harness_missing": "运行器上未安装 harness",
-  "placements.reason.harness_missing.login_needed": "harness 已安装在运行器上，正在等待以运行器用户身份登录",
+  "placements.reason.harness_missing.login_needed": "harness 已安装在运行器上，正在等待以运行器用户身份登录；登录后，请用“重启”重启此部署",
   "placements.reason.harness_refused": "运行器的配置不允许此 harness、模式或模型",
   "placements.reason.hung": "无响应",
   "placements.reason.image_pull": "无法拉取镜像",

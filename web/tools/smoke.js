@@ -11133,7 +11133,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   // A detail that changes what its reason says (§15.7, tsk-2amevk951g7h): `harness_missing` with
   // `login_needed` reads as a harness that is installed and waits for its login, not as "not
-  // installed", and without the code beside it; any other detail stays the reason's words and its code.
+  // installed", and without the code beside it, and says that the placement is restarted after the
+  // login, by the Restart button's label; any other detail stays the reason's words and its code.
   {
     const dtGetAll = win.Maity.api.getAll;
     const dtOf = { "plc-0001": "login_needed", "plc-0003": "binary_not_found" };
@@ -11143,7 +11144,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       : dtGetAll(p));
     const dtShow = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); };
     await dtShow();
-    const waits = [plFacts("plc-0001").includes("failed: the harness is installed on the runner and waits for its login as the runner's user · "),
+    const waits = [plFacts("plc-0001").includes("failed: the harness is installed on the runner and waits for its login as the runner's user; after the login, restart this placement with “Restart” · "),
       !plFacts("plc-0001").includes("not installed"), !plFacts("plc-0001").includes("login_needed"),
       plRow("plc-0001").querySelector(".placement-state").classList.contains("pill-bad")];
     const missing = [plFacts("plc-0003").includes("failed: the harness is not installed on the runner · binary_not_found · ")];

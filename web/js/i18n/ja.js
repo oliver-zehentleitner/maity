@@ -4137,7 +4137,7 @@ window.MAITY_I18N["ja"] = {
   "placements.reason.crash_loop": "クラッシュループ",
   "placements.reason.evicted": "退去させられました",
   "placements.reason.harness_missing": "ランナーに harness がインストールされていません",
-  "placements.reason.harness_missing.login_needed": "harness はランナーにインストールされており、ランナーのユーザーとしてのログインを待っています",
+  "placements.reason.harness_missing.login_needed": "harness はランナーにインストールされており、ランナーのユーザーとしてのログインを待っています。ログイン後、「再起動」でこの配置を再起動してください",
   "placements.reason.harness_refused": "ランナーの設定が、この harness、モード、モデルを許可していません",
   "placements.reason.hung": "応答が停止",
   "placements.reason.image_pull": "イメージを取得できませんでした",

@@ -14,5 +14,10 @@
   `harness_missing`, whose row now also covers a tool that is there and waits
   for its login, and §15.16 says how a placement started meanwhile ends.
 - web: Managed agents shows such a placement as "failed: the harness is
-  installed on the runner and waits for its login as the runner's user", in all
-  ten languages, in place of "not installed" and the code.
+  installed on the runner and waits for its login as the runner's user; after
+  the login, restart this placement with “Restart”", in all ten languages, in
+  place of "not installed" and the code.
+- Such a placement does not start by itself once the owner has logged in: it
+  has to be restarted, with **Restart** under Managed agents or
+  `maity placement restart`. The dashboard's text, `docs/api.md` §15.7 and
+  §15.16 and `docs/runners.md` now say so.

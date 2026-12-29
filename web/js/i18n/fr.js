@@ -4245,7 +4245,7 @@ window.MAITY_I18N["fr"] = {
   "placements.reason.crash_loop": "boucle de plantages",
   "placements.reason.evicted": "évincé",
   "placements.reason.harness_missing": "le harness n'est pas installé sur le runner",
-  "placements.reason.harness_missing.login_needed": "le harness est installé sur le runner et attend sa connexion en tant qu'utilisateur du runner",
+  "placements.reason.harness_missing.login_needed": "le harness est installé sur le runner et attend sa connexion en tant qu'utilisateur du runner ; après la connexion, ce placement est à redémarrer avec « Redémarrer »",
   "placements.reason.harness_refused": "la configuration du runner n'autorise pas ce harness, ce mode ou ce modèle",
   "placements.reason.hung": "ne répondait plus",
   "placements.reason.image_pull": "l'image n'a pas pu être téléchargée",

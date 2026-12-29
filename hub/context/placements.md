@@ -618,6 +618,13 @@ owner's login is reported `failed`, `harness_missing`, detail
 `login_needed`. The hub and §15.7 take that detail. The code is the one
 the capacity report uses as `harnesses[].reason` (§15.3).
 
+Such a placement does not start by itself once the owner has logged in:
+the runner steps no `failed` record again, and the login changes the
+capacity report only. §15.7, §15.16 and the dashboard's text for this
+detail therefore say that it has to be restarted after the login. Having
+the runner start it again when it sees the login was considered and is
+deferred, not rejected (tsk-fa11k9zd7d36).
+
 **Reason:** the runner's start gate hands the probe's reason on as the
 detail, and released runners already send `login_needed`. The hub refused
 it, the runner sent the report again without the detail, and the owner

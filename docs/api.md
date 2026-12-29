@@ -31459,7 +31459,7 @@ placement as `reported`; the history is the `placement_reported` events.
 | `detail` | With |
 |---|---|
 | `binary_not_found`, `version_failed` | `harness_missing` |
-| `login_needed` | `harness_missing`: the runner installed the tool, and it waits for its owner's login on the machine (§15.16); the code of `harnesses[].reason` in the capacity report (§15.3), for a start that came while the tool is not offered |
+| `login_needed` | `harness_missing`: the runner installed the tool, and it waits for its owner's login on the machine (§15.16); the code of `harnesses[].reason` in the capacity report (§15.3), for a start that came while the tool is not offered; after the login the placement is restarted (§15.16) |
 | `credential_missing` | `join_failed`: a credential was expected (`credential_id` set) and the file is not there |
 | `network`, or the hub's error code: `code_invalid`, `expired`, `not_found`, `rate_limited`, `insecure_transport`, `instance_quota`, `pickup_not_allowed`, `pickup_used`, a `forbidden`'s reason such as `member_join_limit`, `member_agents_max` or `project_not_allowed` (§3.1, §6.3), and any other | `join_failed` |
 | `origin_mismatch`, `other_agent`, `workspace_unrecorded`, `locked_by_process` | `workspace_in_use` |
@@ -34561,8 +34561,13 @@ update = "daily"    # maity itself; default "never"
   machine. A placement that is already there and is started again
   meanwhile (a restart, `desired: running`, the runner's own restart)
   ends as `failed` with `reason: harness_missing` and
-  `detail: login_needed` (§15.7). The runner asks the tool once a minute
-  whether it is logged in, and offers it again as soon as it is.
+  `detail: login_needed` (§15.7). Such a placement does not start by
+  itself once the owner has logged in: the login changes the capacity
+  report only, and the runner does not start a `failed` placement again
+  by itself (§15.7). It is restarted (`POST …/placements/{id}/restart`,
+  §15.6; `maity placement restart`, §13), and its outage ends with its
+  next report of `state: running` (§15.7). The runner asks the tool once
+  a minute whether it is logged in, and offers it again as soon as it is.
 - **Where.** On the runner's local target. On an `ssh` target the
   runner only reports what it finds there, and manages nothing (the
   owner's answer to req-vpcfh15h247c, event 119538). Not yet in the
