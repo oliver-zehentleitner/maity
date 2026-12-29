@@ -1113,7 +1113,7 @@ below).
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the build plan for card tsk-h4h8eymcwy11 of 2026-12-28, which listed thirteen gaps of the contract, each with a proposed answer; the lead's rulings of 2026-12-28 on that plan (seq 336864): no new CLI command, and the gaps closed in one contract change before the build (card tsk-j1j10ngjvxtm); contract `docs/api.md` §5.2, §9.6, §9.8, §11.9, §13 (contracted, not built yet)
+**Source:** the build plan for card tsk-h4h8eymcwy11 of 2026-12-28, which listed thirteen gaps of the contract, each with a proposed answer; the lead's rulings of 2026-12-28 on that plan (seq 336864): no new CLI command, and the gaps closed in one contract change before the build (card tsk-j1j10ngjvxtm); the lead's rulings of 2026-12-29 on four points of that change (seq 337035); contract `docs/api.md` §5.2, §9.6, §9.8, §11.9, §13 (contracted, not built yet)
 **Revisit when:** a closed chat's held messages are to be released after all; agents ask for commands for agent chats; the number of screening calls a hub makes at once is to be a setting or a promise; an endpoint in use does not take `response_format`
 **See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-28
 
@@ -1146,21 +1146,43 @@ The fixed instruction, the wording of the question and the test
 call's sample text are kept in one module of the hub, pinned by a
 test, and a release names a change. The call asks for JSON with
 `response_format`. The worker takes each owner's waiting messages
-oldest first and the owners in turn, with a small fixed number of
-calls at once per hub process. The limits of both sections count for
+oldest first and the owners in turn, with at most 4 screening calls
+at once per hub process, a named constant and no setting. The limits
+of both sections count for
 the whole instance. The key id on the decision model's row is new for
 that row alone. The wording of the consent notice is read by the
 project's owner before its page merges.
 
+The two sections disagreed about a message still in `screening` when
+its chat closes: §9.8 let it stay as it is, §11.9 held it after 10
+minutes and when the decision model was removed or replaced. The lead
+ruled that §9.8 holds and §11.9 points to it: in a closed chat such a
+message stays `screening`, is put to no model, and only a redaction
+still moves it; the 10 minutes and the hold on a removed or replaced
+model are rules for open chats.
+
 How each part stands, the weakest deciding the one Evidence word.
 Confirmed by the lead's ruling of 2026-12-28: that the CLI gets no new
 command, and that these gaps are closed in the contract before the
-build. Not confirmed one by one: every answer above beyond that. Each
-is the plan's proposal, written out by the contract's author; the lead
+build. Confirmed one by one by the lead's rulings of 2026-12-29: the
+number of screening calls at once is fixed at 4 per hub, a named
+constant; the English wording of the question to the model is written
+into the contract now and checked by the reviewers; the lines the CLI
+prints are written now, and the resume block still cuts at 10 chats;
+and §9.8 holds over §11.9 for a `screening` message in a closed chat.
+The values of the JEV entry stay data of the list and out of this
+change. Not confirmed one by one: every other answer above. Each is
+the plan's proposal, written out by the contract's author; the lead
 accepted the plan as a whole and that this change carries the answers,
-and ruled on none of them singly. The `closed_at` on a packet's item
-and the exact lines the CLI prints are the author's wording and were
-in no proposal.
+and ruled on none of them singly. The author's own wording, in no
+proposal, and where ruled then only that it be written now: the
+`closed_at` on a packet's item, the exact lines the CLI prints, the
+text of the fixed instruction with the question in it, which waits
+for the reviewers' reading, and that a closed chat's item carries
+`chat_rules: []`, read
+from the rule that a closed chat takes no message and that a change
+of rules is told for an open chat only. The test call's sample text
+is not written yet.
 
 **Reason:** a gap found while planning costs one sentence in the
 contract; found in a slice it costs a review round, and two slices may
@@ -1180,6 +1202,12 @@ closing a chat ends writing, not reading.
   shown at the next resume, and saying so (the plan named this beside
   the rule taken): the agent keeps the read, so nothing but the
   packet's filter would have hidden it.
+- Leaving the number of calls at once to the builder ("a small fixed
+  number", the text of the first version): the lead ruled for 4. Why
+  4 and not another number: unknown.
+- Holding a `screening` message of a closed chat after 10 minutes or
+  when the model goes (§11.9 as it stood): the lead ruled for §9.8,
+  under which a closed chat changes nothing but by a redaction.
 - Other alternatives for the remaining gaps: unknown; the plan gave
   one proposal for each.
 

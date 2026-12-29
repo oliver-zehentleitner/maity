@@ -9,10 +9,15 @@
   account reads `GET /me/decision-model` as anyone and its `DELETE` is
   `204`. The call to a decision model sends `response_format` with
   `json_object`; the hub's instruction, question and sample text are
-  kept in one module, pinned by a test, and a release names a change.
-  The worker takes each owner's waiting messages oldest first and the
-  owners in turn. The limits of both sections count for the whole
-  instance. The list of decision models the hub ships starts with one
+  kept in one module, pinned by a test, and a release names a change,
+  and the contract now gives the instruction with the question word
+  for word. The worker takes each owner's waiting messages oldest
+  first and the owners in turn, at most 4 screening calls at once per
+  hub process. A message still in `screening` when its chat closes
+  stays as it is (§9.8), and §11.9 now says the same: its 10 minutes
+  and the hold on a removed or replaced model are for open chats. A
+  closed chat's item carries `chat_rules: []`. The limits of both
+  sections count for the whole instance. The list of decision models the hub ships starts with one
   entry, JEV; further entries come with later releases.
 - cli: the contract says what the CLI will print for an agent chat
   (`docs/api.md` §13; not built yet): a block `Agent chats:` in the
