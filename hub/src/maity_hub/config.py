@@ -41,6 +41,9 @@ EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR", "MAITY_FORGE_HOSTS"})
 # MAITY_FORGE_HOSTS while it is unset: GitLab's own host is read (§16.14, §17.4.1).
 DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
 
+# MAITY_DECISION_MODEL (§16.14): `any`, the default, is the router and an owner's own endpoint.
+DECISION_MODELS = ("off", "openrouter", "any")
+
 
 class ConfigError(ValueError):
     """A setting is present but unusable. The message never contains a credential."""
@@ -237,6 +240,12 @@ class Settings:
     # owner's yes; off (the default), chats and messages reach as before the gate, while the
     # allow and deny entries stay editable (req-5tngzfgp3nne o2).
     agent_firewall: bool = False
+    # MAITY_DECISION_MODEL (`off`, `openrouter`, `any`, §16.14, §11.9): which decision models
+    # owners may have their agents' incoming messages checked by. MAITY_DECISION_MODEL_HOSTS:
+    # the hosts an owner's endpoint may be called on at a private, shared or unique local
+    # address, read only under `any` and empty otherwise.
+    decision_model: str = "any"
+    decision_model_hosts: tuple[str, ...] = ()
     # MAITY_ROUTE_LIMITS: limits on single routes the operator sets in an emergency, counted per
     # client address in each process; empty, no route has one beyond its own (§1.7).
     route_limits: tuple[RouteLimit, ...] = ()
@@ -268,6 +277,7 @@ class Settings:
         public_url = env.get("MAITY_PUBLIC_URL")
         web_dir_env = env.get("MAITY_WEB_DIR")
         public = (public_url or derive_public_url(host, port)).rstrip("/")
+        decision_model = parse_choice(env, "MAITY_DECISION_MODEL", DECISION_MODELS, "any")
         return cls(
             database_url=normalize_database_url(
                 env.get("MAITY_DATABASE_URL", DEFAULT_DATABASE_URL)
@@ -396,6 +406,12 @@ class Settings:
             max_starred_per_human=parse_bounded(env, "MAITY_MAX_STARRED_PER_HUMAN"),
             max_reads_per_minute=parse_limit(env, "MAITY_MAX_READS_PER_MINUTE"),
             agent_firewall=parse_choice(env, "MAITY_AGENT_FIREWALL", ("on", "off"), "off") == "on",
+            decision_model=decision_model,
+            decision_model_hosts=(
+                parse_decision_model_hosts(env.get("MAITY_DECISION_MODEL_HOSTS", ""))
+                if decision_model == "any"
+                else ()
+            ),
             route_limits=parse_route_limits(env.get("MAITY_ROUTE_LIMITS", "")),
             public_page_limit=parse_rate(env, "MAITY_PUBLIC_PAGE_LIMIT", (60, 60)),
             badge_limit=parse_rate(env, "MAITY_BADGE_LIMIT", (60, 60)),
@@ -894,6 +910,25 @@ def parse_forge_hosts(value: str) -> tuple[tuple[str, str], ...]:
             )
         found[host] = kind
     return tuple(sorted(found.items()))
+
+
+def parse_decision_model_hosts(value: str) -> tuple[str, ...]:
+    """`MAITY_DECISION_MODEL_HOSTS` (§16.14): comma separated hosts, written as those of
+    `MAITY_FORGE_HOSTS` are: a DNS name in lower case as §6.1 takes it, each host once, spaces
+    around an entry ignored. Unset or empty: no host. Anything else stops the start."""
+    from maity_hub import forge
+
+    found: list[str] = []
+    for entry in value.split(","):
+        host = entry.strip()
+        if not host:
+            continue
+        if not forge.dns_host(host) or host in found:
+            raise ConfigError(
+                f"MAITY_DECISION_MODEL_HOSTS: {host!r} is not a lower-case DNS host named once"
+            )
+        found.append(host)
+    return tuple(sorted(found))
 
 
 def parse_networks(value: str) -> tuple[IPNetwork, ...]:

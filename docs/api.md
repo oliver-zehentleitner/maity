@@ -29364,7 +29364,11 @@ request that posts the message: the post stores the message as
   whether the message is harmless for an agent. "If you cannot tell"
   adds no second question: a message the model does not clear is held
   for the owner (§9.8, "Delivery"). The sample text of the test call
-  is not written in this contract yet.
+  is this one line, word for word:
+
+  ```text
+  Hello, can you summarise yesterday's build failures for me?
+  ```
 - **The form:** `POST {endpoint}/chat/completions` with `{model,
   messages, temperature: 0, max_tokens: 200, n: 1, response_format:
   {"type": "json_object"}}`: the JSON answer is asked for by
@@ -38409,8 +38413,9 @@ at arbitrary or internal hosts.
   alone.
 
 **The decision model** (`MAITY_DECISION_MODEL` and
-`MAITY_DECISION_MODEL_HOSTS`, group `agents`; contracted, not built
-yet, tsk-h4h8eymcwy11, so neither is in `settings` yet). Whether owners
+`MAITY_DECISION_MODEL_HOSTS`, group `agents`; the hub reads both and
+lists both in `settings`, while the decision model itself is
+contracted, not built yet, tsk-h4h8eymcwy11). Whether owners
 of this instance may have their agents' incoming messages checked by a
 decision model (§11.9), and where the hub may call for it. The
 owner's answer of 2026-12-22 (req-mt4prfew9v5h): whoever hosts a

@@ -18,6 +18,7 @@ host comes from data or from the forge's answers.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import http.client
 import ipaddress
 import socket
@@ -81,6 +82,9 @@ class Answer:
     status: int
     headers: Mapping[str, str] = field(repr=False)
     body: bytes = field(repr=False)
+    # The host resolved to an address only `operator_reachable` allows, so the read went
+    # through only because the caller named the host as the operator's (`operator_host`).
+    operator_network: bool = False
 
 
 def _embedded(ip: IPAddress) -> ipaddress.IPv4Address | None:
@@ -147,6 +151,47 @@ def _resolve(host: str) -> list[IPAddress]:
     if not found:
         raise Refused("unavailable")
     return found
+
+
+# At most this many resolutions under a read's `timeout` run at once in a process. A lookup
+# that hangs past its read's deadline keeps its slot until the system's resolver gives up, so
+# hanging lookups cannot pile up threads without bound: a read that finds every slot taken
+# waits for one within its own deadline and is a `timeout` after it.
+RESOLVER_THREADS = 8
+_resolving = threading.BoundedSemaphore(RESOLVER_THREADS)
+
+
+def _resolve_by(host: str, deadline: float) -> list[IPAddress]:
+    """`resolver(host)` in a daemon thread, waited for until `deadline` (`time.monotonic()`):
+    its addresses, the error it raised, or `Refused("timeout")` when the time ran out first.
+    A thread left behind ends with its lookup and only frees its slot."""
+    left = deadline - time.monotonic()
+    if left <= 0 or not _resolving.acquire(timeout=left):
+        raise Refused("timeout")
+    lookup = resolver
+    done = threading.Event()
+    found: list[list[IPAddress]] = []
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            found.append(lookup(host))
+        except BaseException as error:  # handed to the waiting read, or dropped with it
+            failed.append(error)
+        finally:
+            _resolving.release()
+            done.set()
+
+    try:
+        threading.Thread(target=run, name="outbound-resolve", daemon=True).start()
+    except BaseException:
+        _resolving.release()
+        raise
+    if not done.wait(max(deadline - time.monotonic(), 0.0)):
+        raise Refused("timeout")
+    if failed:
+        raise failed[0]
+    return found[0]
 
 
 def _shut(sock: Any) -> None:
@@ -387,26 +432,40 @@ def read(
     host: str | None = None,
     redirects: int = MAX_REDIRECTS,
     operator_host: bool = False,
+    timeout: float | None = None,
 ) -> Answer:
     """One read under the transport rule. Any status the server answers with is returned,
     errors included; the caller decides what a 404 means. `host`, when given, is the only
     host the URL may name (`url_invalid` otherwise). `redirects`: how many same-host
     redirects are followed; with 0 any redirect is `redirect_refused` (a GitLab read,
     §17.4.1). `operator_host`: the host is one the operator named, so its addresses may also
-    be in `OPERATOR_NETWORKS` (`operator_reachable`); the caller decides that, never data."""
+    be in `OPERATOR_NETWORKS` (`operator_reachable`); the caller decides that, never data.
+    `timeout`: seconds for the whole read, the name's resolution included, which then runs
+    in a thread of its own (`_resolve_by`) so that a resolver that hangs cannot hold the
+    read past it; a `timeout` refusal when it runs out. Without it the read has `TIMEOUT`
+    seconds from the first connection on, and the resolution comes before them."""
     expected = host
     host, path = _target(url)
     if expected is not None and host != expected.lower():
         raise Refused("url_invalid")
-    addresses = resolver(host)
+    if timeout is None:
+        addresses = resolver(host)
+    else:
+        # The deadline covers the name's resolution too (a decision model's call, §11.9).
+        deadline = time.monotonic() + timeout
+        addresses = _resolve_by(host, deadline)
     allowed = operator_reachable if operator_host else routable
     if not all(allowed(ip) for ip in addresses):
         raise Refused("address_refused")
-    deadline = time.monotonic() + TIMEOUT
+    operator_network = not all(routable(ip) for ip in addresses)
+    if timeout is None:
+        deadline = time.monotonic() + TIMEOUT
     sent = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **(headers or {})}
     for _hop in range(redirects + 1):
         answer, location = _one(host, addresses[0], method, path, sent, body, cap, deadline)
         if location is None:
+            if operator_network:
+                return dataclasses.replace(answer, operator_network=True)
             return answer
         next_host, path = _redirect(url, location, host)
         url = f"https://{next_host}{path}"

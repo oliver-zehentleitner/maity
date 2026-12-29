@@ -308,6 +308,23 @@ extraEnv:
   - {name: MAITY_AGENT_FIREWALL, value: "on"}
 ```
 
+The decision model's two settings (`MAITY_DECISION_MODEL`, default `any`, and
+`MAITY_DECISION_MODEL_HOSTS`, default empty) have no value of their own here
+either; what each does is in
+[`hub/README.md`](../../../hub/README.md#configuration):
+
+```yaml
+extraEnv:
+  - {name: MAITY_DECISION_MODEL, value: openrouter}
+  # or, under `any`, a model on the operator's own network:
+  # - {name: MAITY_DECISION_MODEL_HOSTS, value: "model.corp.example"}
+```
+
+A decision model is called with `https` on port 443, the hosted router or an
+owner's endpoint: with `networkPolicy.egress.enabled`, keep
+`networkPolicy.egress.https` on, or every check fails as `unreachable` and the
+messages it would check are held for their owners.
+
 ## GitLab
 
 The chart has no value of its own for the operator's read list either.

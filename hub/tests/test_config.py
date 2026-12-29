@@ -208,6 +208,52 @@ def test_on_runner_revoke_takes_the_instance_rules() -> None:
         Settings.from_env({"MAITY_ON_RUNNER_REVOKE": "inherit"})
 
 
+def test_the_decision_model_is_any_by_default_and_one_of_three() -> None:
+    """MAITY_DECISION_MODEL (§16.14): `any` when unset, `off`, `openrouter` or `any`, else
+    the hub does not start."""
+    assert Settings.from_env({}).decision_model == "any"
+    assert Settings.from_env({"MAITY_DECISION_MODEL": " "}).decision_model == "any"
+    for mode in ("off", "openrouter", "any"):
+        assert Settings.from_env({"MAITY_DECISION_MODEL": f" {mode} "}).decision_model == mode
+    for bad in ("custom", "on", "ANY", "openrouter,any"):
+        with pytest.raises(ConfigError) as refused:
+            Settings.from_env({"MAITY_DECISION_MODEL": bad})
+        assert str(refused.value).startswith(
+            "MAITY_DECISION_MODEL must be one of off, openrouter, any"
+        )
+
+
+def test_the_decision_model_hosts_are_lower_case_dns_names_named_once() -> None:
+    """MAITY_DECISION_MODEL_HOSTS (§16.14): empty by default, comma separated hosts written as
+    MAITY_FORGE_HOSTS writes them, read only under `any`."""
+    assert Settings.from_env({}).decision_model_hosts == ()
+    assert Settings.from_env({"MAITY_DECISION_MODEL_HOSTS": ""}).decision_model_hosts == ()
+    hosts = {"MAITY_DECISION_MODEL_HOSTS": " model.corp.example , llm.lab.example,"}
+    assert Settings.from_env(hosts).decision_model_hosts == (
+        "llm.lab.example",
+        "model.corp.example",
+    )
+    for bad in (
+        "Model.corp.example",
+        "model.corp.example:443",
+        "https://model.corp.example",
+        "10.0.0.1",
+        "localhost",
+        "model",
+        "model.corp.example=gitlab",
+        "model.corp.example,model.corp.example",
+        "müller.example",
+    ):
+        with pytest.raises(ConfigError, match="^MAITY_DECISION_MODEL_HOSTS: "):
+            Settings.from_env({"MAITY_DECISION_MODEL_HOSTS": bad})
+    # Read only under `any`: under the two others the list is neither used nor parsed.
+    for mode in ("off", "openrouter"):
+        env = {"MAITY_DECISION_MODEL": mode, "MAITY_DECISION_MODEL_HOSTS": "Not a host"}
+        assert Settings.from_env(env).decision_model_hosts == ()
+    with pytest.raises(ConfigError, match="^MAITY_DECISION_MODEL_HOSTS: "):
+        Settings.from_env({"MAITY_DECISION_MODEL": "any", "MAITY_DECISION_MODEL_HOSTS": "x y"})
+
+
 def test_sealed_verifiers_only_is_off_by_default_and_needs_sealing() -> None:
     """MAITY_SEALED_VERIFIERS_ONLY (§2.2): off by default, also with sealing on; on, it needs
     sealing on, or every new join would write a plain row and be refused at once."""
