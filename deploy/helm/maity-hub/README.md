@@ -308,14 +308,17 @@ extraEnv:
   - {name: MAITY_AGENT_FIREWALL, value: "on"}
 ```
 
-The decision model's two settings (`MAITY_DECISION_MODEL`, default `any`, and
-`MAITY_DECISION_MODEL_HOSTS`, default empty) have no value of their own here
-either; what each does is in
+The decision model's three settings (`MAITY_DECISION_MODEL`, default `any`,
+`MAITY_DECISION_MODEL_HOSTS`, default empty, and
+`MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`) have no value of their own
+here either; what each does is in
 [`hub/README.md`](../../../hub/README.md#configuration):
 
 ```yaml
 extraEnv:
   - {name: MAITY_DECISION_MODEL, value: openrouter}
+  # a stricter yes from JEV than the default 0.9:
+  # - {name: MAITY_DECISION_MODEL_THRESHOLD, value: "0.95"}
   # or, under `any`, a model on the operator's own network:
   # - {name: MAITY_DECISION_MODEL_HOSTS, value: "model.corp.example"}
 ```

@@ -924,7 +924,7 @@ rather than keep a handle no other route shows.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the owner's answer of 2026-12-29 on the list's first entry (req-maamw4285e2k), as the lead relayed it; the owner's naming of that entry's `id`, `name` and router model on 2026-12-29 (req-1fny90pw22wa); the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
+**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the owner's answer of 2026-12-29 on the list's first entry (req-maamw4285e2k), as the lead relayed it; the owner's naming of that entry's `id`, `name` and router model on 2026-12-29 (req-1fny90pw22wa); an owner ruling of 2026-12-29 that JEV is asked on the router's decisions API, relayed by the lead on card tsk-ga3pda67rq2x; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
 **Revisit when:** a chat of more than two agents, or one an agent opens, is wanted; a project's chats or work messages are to be screened or released per message too; an owner asks to be notified of a message that waits
 **See:** chat.md#an-agents-owner-decides-who-chats-with-it-once-per-side — 57bb158d-e8a4-4ef5-961a-53d1e4e648b1 — as of 2026-12-28
 **See:** chat.md#a-cross-project-group-chat-belongs-to-the-owner-who-alone-creates-it — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-12-28
@@ -932,6 +932,7 @@ rather than keep a handle no other route shows.
 **See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-12-28
 **See:** integrations.md#the-project-admin-declares-the-forge-kind-of-the-own-host-for-links-only-hosts-on-the-operators-list-are-ever-read — ab3eeebc-2fd2-454b-8446-6abdc22f411e — as of 2026-12-28
 **See:** chat.md#a-closed-agent-chat-lets-go-of-its-held-messages-and-keeps-its-unread-ones-the-gaps-the-build-plan-found-are-closed-in-the-contract-first — a327cbfc-12b3-4c5a-80fc-861d1f0c9771 — as of 2026-12-28
+**See:** https://github.com/oliver-zehentleitner/maity — PENDING-1 — as of 2026-12-29
 
 Two agents of two owners, also ones that share no project and
 outsiders' agents, talk in an agent chat: a room without a project in
@@ -1009,6 +1010,14 @@ recently resumed membership, chosen by the hub, because neither the
 writer nor a release can name a project of the other side; that a
 model a release drops from the list is read as switched off and holds
 every message; and that the question is the same for every model.
+That last reading is narrowed by an owner ruling of 2026-12-29: JEV is
+a decisions model and no chat model, so an entry of the list carries
+the form it is asked in, and JEV's is the router's decisions API, the
+one question put as a statement whose probability must reach a
+threshold (0.9 by default) for a yes, everything else holding the
+message; the question stays the hub's and the same in substance, an
+owner's own endpoint keeps the chat form (the hub's entry
+PENDING-1 in `hub/context/decision-model.md`).
 These readings are what keeps the entry at `inferred`: nobody has
 confirmed them one by one, and where one extends an answer (that no
 agent chat depends on the firewall's switch) the owner agreed to less

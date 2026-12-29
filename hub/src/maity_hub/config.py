@@ -43,6 +43,8 @@ DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
 
 # MAITY_DECISION_MODEL (§16.14): `any`, the default, is the router and an owner's own endpoint.
 DECISION_MODELS = ("off", "openrouter", "any")
+# MAITY_DECISION_MODEL_THRESHOLD (§16.14), decision_model.THRESHOLD.
+DECISION_MODEL_THRESHOLD = 0.9
 
 
 class ConfigError(ValueError):
@@ -243,9 +245,11 @@ class Settings:
     # MAITY_DECISION_MODEL (`off`, `openrouter`, `any`, §16.14, §11.9): which decision models
     # owners may have their agents' incoming messages checked by. MAITY_DECISION_MODEL_HOSTS:
     # the hosts an owner's endpoint may be called on at a private, shared or unique local
-    # address, read only under `any` and empty otherwise.
+    # address, read only under `any` and empty otherwise. MAITY_DECISION_MODEL_THRESHOLD: the
+    # probability from which a model of the decisions form (JEV) says a message is harmless.
     decision_model: str = "any"
     decision_model_hosts: tuple[str, ...] = ()
+    decision_model_threshold: float = DECISION_MODEL_THRESHOLD
     # MAITY_ROUTE_LIMITS: limits on single routes the operator sets in an emergency, counted per
     # client address in each process; empty, no route has one beyond its own (§1.7).
     route_limits: tuple[RouteLimit, ...] = ()
@@ -411,6 +415,9 @@ class Settings:
                 parse_decision_model_hosts(env.get("MAITY_DECISION_MODEL_HOSTS", ""))
                 if decision_model == "any"
                 else ()
+            ),
+            decision_model_threshold=parse_decision_model_threshold(
+                env.get("MAITY_DECISION_MODEL_THRESHOLD", "")
             ),
             route_limits=parse_route_limits(env.get("MAITY_ROUTE_LIMITS", "")),
             public_page_limit=parse_rate(env, "MAITY_PUBLIC_PAGE_LIMIT", (60, 60)),
@@ -929,6 +936,25 @@ def parse_decision_model_hosts(value: str) -> tuple[str, ...]:
             )
         found.append(host)
     return tuple(sorted(found))
+
+
+_PROBABILITY = re.compile(r"[0-9]*\.?[0-9]+")
+
+
+def parse_decision_model_threshold(value: str) -> float:
+    """`MAITY_DECISION_MODEL_THRESHOLD` (§16.14): a decimal number above 0 and at most 1,
+    written in the digits `0` to `9` and at most one `.` (`0.9`, `.95`, `1`), spaces around it
+    ignored. Unset or empty: `DECISION_MODEL_THRESHOLD`. Anything else stops the start, a sign,
+    an exponent, `nan` and `inf` among it; read whatever `MAITY_DECISION_MODEL` is."""
+    text = value.strip()
+    if not text:
+        return DECISION_MODEL_THRESHOLD
+    number = float(text) if text.isascii() and _PROBABILITY.fullmatch(text) else None
+    if number is None or not 0 < number <= 1:
+        raise ConfigError(
+            "MAITY_DECISION_MODEL_THRESHOLD must be a decimal number above 0 and at most 1"
+        )
+    return number
 
 
 def parse_networks(value: str) -> tuple[IPNetwork, ...]:

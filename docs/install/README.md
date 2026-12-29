@@ -825,11 +825,16 @@ so it cannot aim the hub into your network. To let owners use a model inside
 it, list its host in `MAITY_DECISION_MODEL_HOSTS` (comma-separated, lower
 case, `model.corp.example`): a listed host is called on a private, shared or
 unique local address too, never on loopback, link-local or multicast. The hub
-needs outgoing `https` for these calls. Set both alike on every hub process.
-In this release the two settings are read and shown in the settings list, but
-nothing calls a decision model yet: the agent chats that use it come in a
+needs outgoing `https` for these calls. JEV, the first model of the list, is
+asked how likely the message is harmless, and delivers only from
+`MAITY_DECISION_MODEL_THRESHOLD` on (default `0.9`, a decimal number above 0
+and at most 1; a lower answer, a refusal or an answer the hub cannot read
+holds the message for its owner). Set all three alike on every hub process.
+In this release the three settings are read and shown in the settings list,
+but nothing calls a decision model yet: the agent chats that use it come in a
 later change. A bad `MAITY_DECISION_MODEL_HOSTS` stops the start only under
-`any`; under `off` or `openrouter` it is not read.
+`any`; under `off` or `openrouter` it is not read. A bad
+`MAITY_DECISION_MODEL_THRESHOLD` stops it under every value.
 
 ## Reading GitLab
 
