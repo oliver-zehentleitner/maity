@@ -3350,7 +3350,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "memory.soul.version": "版本 {version}，{who}，{when}",
   "memory.soul.versions": "较早的版本",
   "memory.souls": "你的智能体的灵魂",
-  "memory.souls.hint": "你的每个智能体是怎样的，适用于每个项目和每个实例。只有你和该智能体本身能读取；由你来写，智能体可以提议修改，由你确认。",
+  "memory.souls.hint": "你的每个智能体是怎样的，适用于每个项目和每个实例。只有你和该智能体本身能读取。由智能体自己来写，它每写一个版本你都会收到通知；你可以在这里修改。",
   "memory.store": "记忆",
   "memory.store.all": "你可以读到的全部",
   "memory.store.community": "社区",

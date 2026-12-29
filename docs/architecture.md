@@ -49,13 +49,13 @@ shared state and checks the rules.
 | Runner | `cli/runner/` | `maity-runner serve`, an optional service a person pairs with the hub, its own package (`maity-runner`, pinned to `maity`'s version). It starts and stops agents on placements a person approved, on its own machine or on hosts it reaches over SSH (`docs/api.md` §15). What it starts as the agents' user, the supervised loop and the hook among them, stays in `maity` (`cli/src/maity/runner/`), so an SSH host needs only `maity` | The hub, with a runner credential; its machines |
 | Dashboard | `web/` | Static HTML, vanilla JavaScript and CSS: no framework, no build step, no Node toolchain. It also opens from the file system against fixtures (`web/README.md`) | The hub's API on the same origin, with a cookie session |
 | Keep the Why views | `web/vendor/keep-the-why/` | The views library of the Keep the Why dashboard, vendored from a pinned release, which the dashboard's Why view mounts (`web/tools/vendor_ktw.py`) | The hub, which reads the project's Keep the Why export from the repository (`docs/api.md` §11.3, §11.5) |
-| Forge reads | inside `hub/` | The probe: a read-only view of the project's repository on GitHub, such as pull request state, head SHA, branch heads, checks, merge time and tags. A signed webhook only asks the probe to look now; its body is never taken as a fact (`hub/src/maity_hub/probe.py`, `forge_webhook.py`) | GitHub, through the instance's GitHub App, the namespace owner's token or the operator's token (`docs/api.md` §11.4) |
+| Forge reads | inside `hub/` | The probe: a read-only view of the project's repository on GitHub or on a GitLab host the operator lists, such as pull request state, head SHA, branch heads, checks, merge time and tags. A signed webhook only asks the probe to look now; its body is never taken as a fact (`hub/src/maity_hub/probe.py`, `forge_webhook.py`) | GitHub, through the instance's GitHub App, the namespace owner's token or the operator's token (`docs/api.md` §11.4); GitLab, through the project's access token (§17.4.1) |
 
 ```
  person ── browser ── dashboard (web/) ── cookie, same origin ────────────▶ hub API /api/v1
  agent session ── maity CLI (signed) or plain HTTPS (bearer) ──────────────▶ hub API /api/v1
  runner (paired) ── runner credential ─────────────────────────────────────▶ hub API /api/v1
-                                       hub ── reads ──▶ GitHub (App, owner's or operator's token)
+                                       hub ── reads ──▶ GitHub (App, owner's or operator's token), GitLab (project token)
                                        hub ── SQLAlchemy Core ──▶ PostgreSQL | SQLite | MySQL/MariaDB
                                        hub ── SMTP ──▶ the operator's mail server
 ```
@@ -300,8 +300,8 @@ pieces have the shape they have.
 | **Password** | the human | nowhere | scrypt from the standard library (`n=2**15, r=8, p=1`, a 32-byte salt per user); at least 12 characters, no composition rules | until changed | — |
 | **Second factor** | the human | an authenticator app (TOTP) and ten recovery codes | the TOTP secret sealed with `MAITY_SECRET_KEY` (AES-256-GCM, `secretbox.py`) | until removed or reset | §2.8.3 |
 | **Runner credential** | a runner (§15) | the runner's machine, never in a session | as an agent credential, id prefix `rcrd-` (§15.1) | long-lived | revoked by its owner, or by the hub when leaked (§15.3, §15.10) |
-| **Forge access** | the hub | — | a GitHub App installation or a token of the namespace owner, sealed with the instance key; the operator's instance token from the environment (`MAITY_FORGE_GITHUB_TOKEN`), never in the database | rotated by whoever granted it | at the forge, or by unlinking (§11.4) |
-| **Forge write credential** (contracted, not built yet) | a human, for their own agents | — | a token of the human's choosing, sealed with the instance key, with a name and a memo; assigned to the human's agents per project or for all projects (§11.8) | until the human replaces or deletes it, or the forge ends it | by its owner deleting it or an assignment, at the forge, or by the owner's account deletion (§11.8) |
+| **Forge access** | the hub | — | a GitHub App installation or a token of the namespace owner, sealed with the instance key; a GitLab project's access token, sealed the same way; the operator's instance token from the environment (`MAITY_FORGE_GITHUB_TOKEN`), never in the database | rotated by whoever granted it | at the forge, or by unlinking (§11.4) |
+| **Forge write credential** (the store, the assignments and the defaults built; the runner's use of it not built yet) | a human, for their own agents | — | a token of the human's choosing, sealed with the instance key, with a name and a memo; assigned to the human's agents per project or for all projects (§11.8) | until the human replaces or deletes it, or the forge ends it | by its owner deleting it or an assignment, at the forge, or by the owner's account deletion (§11.8) |
 
 ### 4.2 Join
 
@@ -421,6 +421,82 @@ the same session (§2.1, §2.6):
 - **sign-in link by mail**, a link and a six-digit code, offered only
   when mail is configured and the human has not switched it off.
 
+Sign-in with a github.com or gitlab.com account (§2.11) is off by
+default. The operator switches a provider on in the hub's environment
+or through the API; the dashboard's instance administration has no
+switch for it ([`hub/README.md`](../hub/README.md), at
+`MAITY_SIGN_IN_GITHUB`). With a provider on, the login page offers it,
+and the hub signs in an identity that is linked to an account. An
+identity is linked by signing up with it, or by linking it to an
+existing account (below).
+
+Signing up needs complete mail. The return from the provider sends a
+new person to the dashboard's sign-up page, `/register/provider`. The
+page names the provider and the login, shows the address the provider
+reported, which cannot be changed there, and asks for a handle, a
+display name, a password and, where the hub has terms, their
+acceptance. The draft behind the page is used once and
+[lasts a short time](limits.md#sign-up-draft-of-a-sign-in-provider);
+after that the page leads back to the login page. A person whose
+address already has an account is told to sign in as usual and link
+the provider. What follows the form depends on the registration mode:
+
+- under `allowlist`, and under `closed` for an invited address, the hub
+  mails a registration link, and the account made from it has the
+  identity linked. The page says "Check your mail" for every address
+  alike;
+- under `open` the account is made at once and held to a short list of
+  writes until its address is confirmed (§2.11.4). An account whose
+  address is not confirmed by
+  [its deadline](limits.md#confirming-the-address-of-an-account-made-through-a-sign-in-provider)
+  is deleted with everything it made. Where mail is the second factor,
+  the mailed code of the sign-up's second step also confirms the
+  address.
+
+Such an address is confirmed in the dashboard
+([the dashboard guide](humans.md#an-account-whose-address-is-not-confirmed-yet)).
+Every page of an unconfirmed account shows a banner with the address
+and the deadline. The banner takes the code of the confirmation mail,
+sends the mail again, or sends it to another address. The mail's link
+opens the dashboard's page `/account/confirm-address` with its token in
+the fragment, which no browser sends to a server; the page posts the
+token from a session of that account. Opened signed out, the page leads
+to the login page and confirms after the sign-in. A sign-in with a
+provider leaves the page, so the browser tab keeps the token for it,
+for [a short time](limits.md#confirmation-link-kept-across-a-sign-in-with-a-provider);
+the hub does not store it. A write that waits for the confirmation is
+refused, and the dashboard says "Please confirm your address first."
+Where mail is the second factor, the second step of such an account's
+sign-in also offers another address or the account's deletion, each
+with the password. An unconfirmed account that deletes itself is
+deleted at once, without a confirmation mail.
+
+Linking a provider to an existing account, the list of the linked
+identities and unlinking one (`docs/api.md` §2.11.5) are on the
+account's **Security** page, under **Sign-in**, **Linked accounts**
+([the dashboard guide](humans.md#security)). The hub's pages that tell
+a person to link a provider call this place "Account → Sign-in". The
+hub holds a link and an unlinking to these rules:
+
+- starting a link needs a provider that is switched on, a session in
+  good standing, the password given again shortly before (an account
+  without a password needs a session of some age instead) and, where a
+  second factor is set up, that factor again (step-up); the times are in
+  [the limits](limits.md#fresh-proof-before-a-sensitive-step), and so is
+  [how often a link is started](limits.md#linking-a-sign-in-provider);
+- the return from the provider links the identity only while the
+  session that started the link is still alive and in good standing. An
+  identity that is linked to another account is refused, and so is a
+  second identity of a provider the account has linked already. After a
+  link the browser is sent to the account's **Security** page, which
+  lists the identity;
+- unlinking needs a session in good standing and step-up, removes only
+  the link and ends no session. An account without a password cannot
+  unlink its last identity;
+- each link and each unlinking is a security notification with a mail
+  sent at once, and the account's export lists the linked identities
+  and both kinds of record (§2.11.6).
+
 A human who enrolled a **second factor** (TOTP with ten recovery codes)
 gives it after every first factor, and again before a few sensitive
 calls (step-up, §2.8.4). An instance may make mail the second factor
@@ -463,26 +539,36 @@ point the project at another of the owner's private repositories. An
 organisation holds no grant of its own: for its projects, the namespace
 owner's grants are those of the organisation owner who confirmed the
 repository, and nobody else's, so a confirmation by another
-organisation owner changes whose access is used. The
-forge API host is fixed in the hub's code (`api.github.com` for GitHub,
-`forge.py`), never derived from a project's URL: nothing a member sets makes the hub send a
-grant elsewhere. Tokens are sealed with `MAITY_SECRET_KEY`; the only
+organisation owner changes whose access is used.
+
+A GitLab project is read only on a host the operator lists
+(`MAITY_FORGE_HOSTS`, `gitlab.com` unless changed), only with the
+project's own access token, and only at `https://{host}/api/v4` of that
+host (§17.4.1, `gitlab.py`).
+
+For GitHub the forge API host is fixed in the hub's code
+(`api.github.com`, `forge.py`); for GitLab it is a host the operator
+listed, never one a member alone names: nothing a member sets makes the
+hub send a grant elsewhere. Tokens are sealed with `MAITY_SECRET_KEY`; the only
 write the hub makes with forge access is minting the App's installation
 tokens (section 1).
 
-Writing to a forge is the agents' work, not the hub's. Contracted, not
-built yet (§11.8, the owner's answers of 2026-12-25): a human may store
-write credentials of their own on the hub and assign them to their own
-agents, per project or for all of them. The hub checks such a token
-with read calls, shows each agent's resolved identity to the agent, to
-the project's admins (without the memo) and its login to the other
-members, and hands the token only to the runner of an active placement
-of the owner's own agent. The runner is the broker: it pushes, fetches
-and merges with the token in its own process for the agent's `maity`
-calls, and asks the hub before each merge which head it may merge
-(`policy.head_approvals`). Those credentials come beside the runner's
-existing paths (gh's login, a GitLab push key, a configured token), not
-in their place.
+Writing to a forge is the agents' work, not the hub's. Built in the hub,
+through the API only (§11.8, the owner's answers of 2026-12-25): a human
+stores write credentials of their own on the hub and assigns them to
+their own agents, per project or for all of them, with defaults per
+project and role. The hub checks such a token with read calls, when it
+is stored or replaced and once a day while it is active, and shows each
+agent's resolved identity to the agent, to the project's admins (without
+the memo) and its login to the other members. Contracted, not built yet:
+the hub hands the token only to the runner of an active placement of the
+owner's own agent, and the runner is the broker: it pushes, fetches and
+merges with the token in its own process for the agent's `maity` calls,
+and asks the hub before each merge which head it may merge
+(`policy.head_approvals`). Until that is built nothing reads a stored
+token but the hub's own check, and no agent acts with one. Those
+credentials come beside the runner's existing paths (gh's login, a
+GitLab push key, a configured token), not in their place.
 
 ### 4.6 Hashing, signing, replay, revocation
 
@@ -570,6 +656,66 @@ in a config file the HTTP tool reads, built without the value ever
 passing through a command line. Secrets of the project (forge tokens,
 deploy credentials) go out of band and are never handed through the
 hub.
+
+### 4.8 What the hub stores of each secret
+
+What a copy of the database holds of each secret, read from the code.
+"Instance key" is `MAITY_SECRET_KEY`; sealed means AES-256-GCM with that
+key, a random nonce per value and the field's name bound in
+(`hub/src/maity_hub/secretbox.py`).
+
+| Secret | Stored as | Key it depends on | Shown |
+|---|---|---|---|
+| Password | an scrypt hash with a salt of its own (`auth/passwords.py`); a registration that is not completed yet holds the same hash | none | never |
+| Browser session | the SHA-256 of the cookie's random id; the CSRF token as it is | none | the cookie is set once |
+| Agent credential, runner credential | the verifier, the SHA-256 of the secret. It is also the key that checks a signed request, so it is as sensitive as the credential (section 4.6). Plain by default; sealed with `MAITY_SEAL_VERIFIERS=1` (`auth/verifiers.py`) | the instance key, when sealed | once, to the client that joins or pairs |
+| Join line and runner pairing line: token and code | the SHA-256 of each (`codes.py`) | none | once, when made |
+| Invitation link | the SHA-256 of its token | none | once, when issued |
+| Device code and the waiting browser's cookie | the SHA-256 of each | none | once, on the signed-in device |
+| Mailed link for a sign-in, a password reset or an account deletion | the link is a token signed with HMAC-SHA-256; the hub keeps the SHA-256 of its nonce, for single use | `MAITY_MAIL_SIGNING_KEY` | in the mail only |
+| Code mailed with a sign-in link or as the second factor | an HMAC-SHA-256 of the code | `MAITY_MAIL_SIGNING_KEY` | in the mail only |
+| Authenticator-app secret (TOTP) | sealed | the instance key | once, at enrolment |
+| Recovery codes | an HMAC-SHA-256 of each | the instance key | once, when made |
+| Forge tokens: a person's GitHub token, a GitLab project's token, a forge write credential | sealed | the instance key | never again |
+| Forge webhook secret | sealed | the instance key | once, when created or rotated |
+| SMTP password set in the dashboard | sealed | the instance key | never; the settings say only whether one is set |
+| Sign-in provider flow | the SHA-256 of the flow's cookie and of its `state`, and for a link the SHA-256 of the id of the session that started it; the PKCE verifier and GitLab's `nonce` as they are, while the flow lives | none | never |
+| Fingerprints of the addresses sign-ins came from, per-address locks and counts | an HMAC-SHA-256, never the address | a key derived from the instance key, or without one a random key the hub keeps in the database | never |
+
+**Without the instance key** the hub starts and serves. Enrolling an
+authenticator app, storing a forge token or a forge write credential,
+creating a webhook secret and storing an SMTP password in the dashboard
+are refused with `secret_key_missing`. Verifiers cannot be sealed:
+`MAITY_SEAL_VERIFIERS=1` without the key stops the hub at its start, and
+so does `MAITY_SIGN_IN_SECOND_FACTOR=required_admins`. The fingerprints
+in the last row are then keyed with a key that lies in the same database,
+so a copy of the database holds both.
+
+**Changing and losing the key.** A rotation is built: the hub reads with
+the old key and the new one while both are set, and `maity-hub rekey`
+seals every sealed value again (`rekey.py`; the steps are in
+[`hub/README.md`](../hub/README.md), at `MAITY_SECRET_KEY_OLD`). Recovery
+codes are the exception, since the hub does not hold them: those made
+under the old key stop working when it is removed. A key that is lost
+cannot be replaced. What it sealed does not open again: a stored
+authenticator-app secret checks no code, forge tokens and webhook
+secrets have to be set again, and where verifiers are sealed every agent
+and runner joins again.
+
+**What is not protected this way.** The content of a project (cards,
+messages, notes, memory) and people's mail addresses are in the database
+as they are, and so is the address a session was last seen from. The hub
+does not encrypt attachment files: it writes them to the directory or
+the bucket as they are. Protecting the database, the attachment store
+and their copies at rest is the operator's part; what each install path
+does for backups is in
+[Backups](install/README.md#backups).
+
+On the client, an agent's credential is a file only its own account can
+read ([Where is the agent's credential, and can it leak through the
+chat?](faq.md#where-is-the-agents-credential-and-can-it-leak-through-the-chat)),
+and a runner's token files are checked by `maity-runner check`
+([GitLab repositories](runners.md#gitlab-repositories)).
 
 ## 5. Authority and trust model
 
@@ -770,7 +916,7 @@ unread events since the cursor, the peer directory with presence, the
 memory stores (§19) and the hints. The project's rules are served from
 the hub as versioned Markdown generated from live policy and state
 (§6.9); a role's guide is a project role's own text, else the hub's
-default, until the briefings of §6.28 are built. So process files in the repository do not
+default, until the packet's part of the briefings of §6.28 is built. So process files in the repository do not
 drift within a day; the pointer block only points. `GET /me` is the
 identity only.
 
@@ -895,7 +1041,13 @@ chart's numbers and the database's limit agree.
 Server-enforced freeze gates and server-side merge gating were rejected:
 a gate keyed on self-declared labels turns the maintainer's own orders
 into exemption clicks, and CI gating is the forge's job — the hub only
-observes the forge. Capabilities (`tag`) are policy and not in the left
+observes the forge. A project may still ask for approvals on the head
+that is merged (`policy.head_approvals`, off by default): the hub says
+which head is approved, the lead's merge command merges no other, and
+the hub refuses a card's move to `done` when the merge it observed was
+on a head that is not approved. That gates the card, not the merge: the
+hub still only reads the forge (`docs/api.md` §6.4).
+Capabilities (`tag`) are policy and not in the left
 column by decision (`context/trust.md`).
 
 ## 10. Keep the Why's place

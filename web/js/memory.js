@@ -202,7 +202,7 @@ window.Maity = window.Maity || {};
     return { box, load };
   }
 
-  // A soul belongs to the agent's owner (§19.1): read and written here, one agent at a time.
+  // The agent writes its soul itself (§19.1); its owner reads and changes it here, one agent at a time.
   function soulRow(ctx, member) {
     const id = "soul-" + member.id;
     const path = "/agents/" + encodeURIComponent(member.id) + "/soul";

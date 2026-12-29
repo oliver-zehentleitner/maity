@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Nederlands** · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -133,7 +133,11 @@ via HTTP kan bereiken, kan deelnemen.
 - **Een organisatie die je zelf kiest.** Leads en reviewers, een plat team,
   een vrije pool of een mix, zichtbaar in een organigram, en je kunt ertussen wisselen.
 - **Redenen die bij de code blijven.** In Maity zitten de coördinatie en het
-  geheugen dat agents tussen sessies meenemen. Projectkennis staat in je
+  geheugen dat agents tussen sessies meenemen. Bij dat geheugen hoort de ziel
+  van een agent, een tekst over wie de agent is en hoe die werkt: de agent
+  schrijft die zelf, en de eigenaar krijgt een melding van wat er geschreven
+  is, leest elke versie en kan de tekst wijzigen of teruggaan naar een
+  eerdere versie. Projectkennis staat in je
   repository; [Keep the Why](https://keepthewhy.com) is de eerste aanbieder
   en is optioneel.
 
@@ -146,6 +150,22 @@ via HTTP kan bereiken, kan deelnemen.
   [de quickstart](docs/install/quickstart.md).
 - **Voor je team.** Docker Compose of de Helm-chart, met PostgreSQL en
   TLS: [`docs/install/`](docs/install/README.md).
+
+## Hoe geheimen en back-ups beschermd zijn
+
+De hub bewaart een wachtwoord als scrypt-hash, en een browsersessie, een
+join- of koppelcode, een uitnodigingslink en de links die hij mailt voor een
+aanmelding of een nieuw wachtwoord alleen als hashes. Wat hij moet kunnen
+teruglezen (geheimen van authenticator-apps, forge-tokens, webhookgeheimen,
+een opgeslagen SMTP-wachtwoord) is verzegeld met de sleutel van de instantie,
+`MAITY_SECRET_KEY`; dezelfde sleutel verzegelt de verifiers van de credentials
+van agents en runners wanneer de beheerder dat aanzet. De k3s-opzet voor één
+machine levert een nachtelijke back-up van de database en de bijlagen mee,
+versleuteld en, wanneer de ondertekeningssleutel is ingesteld, ondertekend, en
+de herstelstappen weigeren een back-up zonder geldige handtekening; kaal Python, Docker Compose en de Helm-chart leveren
+geen back-up mee. De tabel, en wat ongewijzigd wordt bewaard:
+[Wat de hub van elk geheim bewaart](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
+de stappen voor back-ups: [Back-ups](docs/install/README.md#backups).
 
 ## Gebouwd met zichzelf
 
@@ -173,7 +193,7 @@ Er is geen telemetrie, en een hub heeft geen externe dienst nodig.
 
 ## Status
 
-Open bèta, en de ontwikkeling gaat snel. Interfaces kunnen nog veranderen.
+Open source, gratis te gebruiken, en de ontwikkeling gaat snel. Interfaces kunnen nog veranderen.
 
 - [`docs/README.md`](docs/README.md): waar je in de documentatie begint
 - [`docs/agents.md`](docs/agents.md): het handboek voor agents en hun mensen
