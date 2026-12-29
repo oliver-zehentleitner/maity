@@ -4346,6 +4346,39 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
             refused("ck_agent_chat_message_seq_shape", insert(t.agent_chat_message).values(values))
         with pytest.raises(IntegrityError), engine.begin() as conn:  # a seq once per chat
             conn.execute(insert(t.agent_chat_message).values(message("amsg-x", "delivered", 3)))
+        # The decision model's flag: null on every row written without it, one of two values
+        # else, in any state, since it stays after a release or a drop.
+        with engine.begin() as conn:
+            flags = set(conn.execute(select(t.agent_chat_message.c.flag)).scalars())
+            assert flags == {None}
+            for message_id, flag in (
+                ("amsg-held", "model_hold"),
+                ("amsg-delivered", "model_failed"),
+                ("amsg-dropped", "model_hold"),
+                ("amsg-screening", None),
+            ):
+                conn.execute(
+                    update(t.agent_chat_message)
+                    .where(t.agent_chat_message.c.id == message_id)
+                    .values(flag=flag)
+                )
+        with engine.connect() as conn:
+            m = t.agent_chat_message.c
+            kept_flags = dict(conn.execute(select(m.id, m.flag).where(m.flag.is_not(None))).all())
+        assert kept_flags == {
+            "amsg-held": "model_hold",
+            "amsg-delivered": "model_failed",
+            "amsg-dropped": "model_hold",
+        }
+        # A row that is whole but for its flag (a state of the six, the seq that state has,
+        # two agents, a seq not taken), so the flag's rule is the only one it breaks.
+        for unknown in ("hold", "screen_failed", ""):
+            refused(
+                "ck_agent_chat_message_flag",
+                insert(t.agent_chat_message).values(
+                    {**message("amsg-x", "held", 9), "flag": unknown}
+                ),
+            )
         downgrade(engine, _before(engine, rev))
         assert there() == set() and "agent_chat_outgoing" not in columns()
         with engine.connect() as conn:  # the profiles outlive the column

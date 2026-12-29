@@ -10,7 +10,9 @@ resume packet, the export, screening by a decision model) need no revision of th
   owner's first (`slot` 0); `admitted_at` null while the agent waits for its owner's yes.
 - `agent_chat_message`: a message with its delivery state, one of six; `seq` is null until the
   message leaves its author's side; the columns of the review, of the redaction and of the
-  decision model (since when it waits, the `set_at` it entered `screening` under, the claim).
+  decision model (since when it waits, the `set_at` it entered `screening` under, the claim),
+  and `flag`, what the model's verdict left on it: `model_hold`, `model_failed` or NULL.
+  Nothing writes `flag` yet.
 - `agent_chat_read`: an agent's read mark.
 - `agent_profile.agent_chat_outgoing`: `direct` or `review`, not null, default `direct`, which
   every profile stored before reads as.
@@ -51,6 +53,7 @@ SEQ = (
     " OR state = 'dropped'"
     " OR (state IN ('screening', 'held', 'delivered') AND seq IS NOT NULL)"
 )
+FLAG = "flag IS NULL OR flag IN ('model_hold', 'model_failed')"
 OPEN_OR_CLOSED = (
     "(is_open IS NOT NULL AND closed_at IS NULL) OR (is_open IS NULL AND closed_at IS NOT NULL)"
 )
@@ -137,6 +140,7 @@ def upgrade() -> None:
         sa.Column("sent_at", TIMESTAMP, nullable=False),
         sa.Column("state", sa.String(length=16), nullable=False),
         sa.Column("reason", sa.String(length=16), nullable=True),
+        sa.Column("flag", sa.String(length=16), nullable=True),
         _id("delivery_by", nullable=True),
         sa.Column("delivery_at", TIMESTAMP, nullable=False),
         sa.Column("delivered_at", TIMESTAMP, nullable=True),
@@ -154,6 +158,7 @@ def upgrade() -> None:
         sa.Column("redaction", JSON_VALUE, nullable=True),
         sa.CheckConstraint(STATES, name=op.f("ck_agent_chat_message_state")),
         sa.CheckConstraint(SEQ, name=op.f("ck_agent_chat_message_seq_shape")),
+        sa.CheckConstraint(FLAG, name=op.f("ck_agent_chat_message_flag")),
         sa.CheckConstraint(
             "author_id <> recipient_id", name=op.f("ck_agent_chat_message_two_agents")
         ),

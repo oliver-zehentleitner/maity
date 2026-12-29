@@ -82,6 +82,7 @@ AGENT_CHAT_SEQ = (
     " OR state = 'dropped'"
     " OR (state IN ('screening', 'held', 'delivered') AND seq IS NOT NULL)"
 )
+AGENT_CHAT_FLAG = "flag IS NULL OR flag IN ('model_hold', 'model_failed')"
 # A namespace owner is a human or an organisation: one of the two foreign keys, and
 # `owner_id` the same id (docs/api.md §6.25, §6.26).
 OWNER_SHAPE = (
@@ -2913,7 +2914,10 @@ agent_chat_participant = Table(
 # the hub) and `delivery_at` when. `delivered_at` orders what the receiving agent has not read
 # (`read_at` null). The `screening_*` columns are the decision model's (§11.9): since when the
 # message waits, the `set_at` of the model it entered `screening` under, and the claim of the
-# hub that asks. `reviewed` says it was posted under its owner's review; `review_*` is the
+# hub that asks. `flag` is what the decision model's verdict left on the message, `model_hold`
+# or `model_failed`, null without one; it stays when the owner releases or drops the message,
+# so it is kept and not read from `state` and `reason`. The screening slice writes it; nothing
+# does yet. `reviewed` says it was posted under its owner's review; `review_*` is the
 # owner's decision. Redaction keeps the row: `body` null, `redaction` the tombstone.
 agent_chat_message = Table(
     "agent_chat_message",
@@ -2928,6 +2932,7 @@ agent_chat_message = Table(
     Column("sent_at", UtcDateTime, nullable=False),
     Column("state", String(16), nullable=False),
     Column("reason", String(16)),
+    Column("flag", String(16)),
     _ref("delivery_by", "human.id"),
     Column("delivery_at", UtcDateTime, nullable=False),
     Column("delivered_at", UtcDateTime),
@@ -2950,6 +2955,7 @@ agent_chat_message = Table(
     Index("ix_agent_chat_message_screening", "state", "screening_since"),
     CheckConstraint(AGENT_CHAT_STATES, name="state"),
     CheckConstraint(AGENT_CHAT_SEQ, name="seq_shape"),
+    CheckConstraint(AGENT_CHAT_FLAG, name="flag"),
     CheckConstraint("author_id <> recipient_id", name="two_agents"),
     **MYSQL_TABLE,
 )

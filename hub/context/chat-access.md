@@ -181,7 +181,7 @@ stored before the field is; the stored item is not rewritten.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.8, and the build plan's order of 2026-12-29 that the first slice with tables creates all of them; written while building the slice, 2026-12-29
+**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.8, and the build plan's order of 2026-12-29 that the first slice with tables creates all of them; written while building the slice, 2026-12-29; the lead's ruling in the project's messages on the column `flag`, 2026-12-29
 **See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-29
 **Revisit when:** a later part of §9.8 (messages, review, the decision model's screening, the export) needs a column these tables lack, or an agent chat comes to hold more than two agents
 
@@ -193,7 +193,14 @@ writes no message. The pair is stored in the order of the two ids
 or NULL under a unique constraint over the three. The two agents are
 rows of their own with the owner each had at the opening and a `slot`;
 `admitted_at` NULL is "waits". A message's `seq` is nullable and a check
-ties it to the delivery state.
+ties it to the delivery state. `agent_chat_message.flag` (`model_hold`,
+`model_failed` or NULL, under a check) is there for the decision model's
+verdict, by the lead's ruling of 2026-12-29: it stays after a release or
+a drop, so it is a column and not read from the state and the reason;
+the screening slice writes it, this slice does not. It was missing from
+the first form of the revision and was added to it in place, the
+revision being on no main branch and in no release then. That ruling is
+confirmed; the rest of this entry stands as inferred.
 
 **Reason:** six more slices build on these tables, several at the same
 time and by different authors. With one revision they add code and no
