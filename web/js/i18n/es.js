@@ -4245,6 +4245,7 @@ window.MAITY_I18N["es"] = {
   "placements.reason.crash_loop": "bucle de fallos",
   "placements.reason.evicted": "desalojado",
   "placements.reason.harness_missing": "el harness no está instalado en el runner",
+  "placements.reason.harness_missing.login_needed": "el harness está instalado en el runner y espera su inicio de sesión como el usuario del runner; después del inicio de sesión hay que reiniciar esta ubicación con «Reiniciar»",
   "placements.reason.harness_refused": "la configuración del runner no permite este harness, modo o modelo",
   "placements.reason.hung": "dejó de responder",
   "placements.reason.image_pull": "no se pudo descargar la imagen",

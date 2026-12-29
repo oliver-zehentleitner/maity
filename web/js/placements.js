@@ -62,6 +62,12 @@ window.Maity = window.Maity || {};
     adopted: () => M.t("placements.reason.adopted"),
     orphaned: () => M.t("placements.reason.orphaned"),
   };
+  // A detail that changes what its reason says (§15.7), as "reason/detail": `harness_missing` reads
+  // "not installed", which a tool that is installed and waits for its login (§15.16) is not. Its
+  // words stand in place of the reason's and of the code; any other detail is shown as its code.
+  const DETAILS = {
+    "harness_missing/login_needed": () => M.t("placements.reason.harness_missing.login_needed"),
+  };
   // The causes of a runner's finding (§15.7); a code the web has no words for is shown as it comes.
   const CAUSES = {
     harness_exited: () => M.t("placements.finding.cause.harness_exited"),
@@ -117,7 +123,9 @@ window.Maity = window.Maity || {};
         ? M.t("placements.waiting.last", { generation: String(p.generation), last: stateWords(r.state) })
         : M.t("placements.waiting", { generation: String(p.generation) }), change);
     }
-    const why = r.reason ? (Object.hasOwn(REASONS, r.reason) ? REASONS[r.reason]() : r.reason) : null;
+    const detailed = typeof r.reason === "string" && typeof r.detail === "string" && Object.hasOwn(DETAILS, r.reason + "/" + r.detail)
+      ? DETAILS[r.reason + "/" + r.detail]() : null;
+    const why = detailed || (r.reason ? (Object.hasOwn(REASONS, r.reason) ? REASONS[r.reason]() : r.reason) : null);
     const loop = r.reason === "crash_loop" && r.crash_count
       ? M.t("placements.crash_loop", { count: r.crash_count, min: Math.round((r.crash_window_seconds || 0) / 60) }) : null;
     const bad = ["failed"].includes(r.state) || r.reason === "crash_loop";
@@ -126,7 +134,7 @@ window.Maity = window.Maity || {};
     const tone = bad ? "pill-bad" : r.state === "running" ? "pill-ok" : "pill-idle";
     return h("span", { class: "placement-state pill " + tone + " state-" + r.state + (bad ? " flag-inline" : "") },
       why ? (loop ? M.t("placements.state_why_loop", { state: stateWords(r.state), why, loop }) : M.t("placements.state_why", { state: stateWords(r.state), why })) : stateWords(r.state),
-      r.detail ? " · " + r.detail : "",
+      r.detail && !detailed ? " · " + r.detail : "",
       r.retry_at ? [" · ", M.t("placements.again", { when: formatTime(r.retry_at) })] : "",
       " · ", M.t("placements.since", { ago: formatAgo(r.since, M.api.now()) }), change);
   }
