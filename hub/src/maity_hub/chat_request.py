@@ -676,9 +676,28 @@ def _their_agents(conn: Connection, request: Any, agent: str) -> list[str]:
     return [a for a in found if a in live]
 
 
+def _for_a_foreign_agent_chat_alone(conn: Connection, request: Any, agent: str) -> bool:
+    """Whether the request asks about `agent` for agent chats alone (no chat of a project in
+    which it waits for the side, no message held for it) and one of those chats is with an
+    agent it is a foreign pair with now (§9.6, "Team and foreign"). The entry of an allow
+    reply is then `manual`: it admits in the agent chat, where the hub delivers nothing under
+    `direct` to a foreign pair anyway, and counts as no entry in a project, so the yes to an
+    agent chat is no yes to that agent in a project's chats or for its work messages."""
+    from maity_hub import chat_gate
+
+    owner, side = request.to_human, request.proposal["side"]
+    if _marked(conn, owner, request.proposal).get(side, {}).get(agent):
+        return False
+    if any(agent in h["agents"] for h in request.proposal.get("held", [])):
+        return False
+    chats = _agent_chats(conn, owner).get(side, {}).get(agent, [])
+    return any(not chat_gate.team_pair(conn, agent, c.other_id) for c in chats)
+
+
 def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) -> list[str]:
     """The entries of an allow reply, one per ticked agent with something to admit it for;
-    their ids."""
+    their ids. Each is `direct`, as an entry is that names no mode, but the one for an agent
+    the request asks about for a foreign pair's agent chat alone, which is `manual`."""
     owner, side = request.to_human, request.proposal["side"]
     mine = agents_of(conn, request)
     ticked = body.get("agents", mine)
@@ -716,6 +735,8 @@ def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) 
             "their_human": human,
             "duration": DURATION[reply_id],
         }
+        if _for_a_foreign_agent_chat_alone(conn, request, agent):
+            entry["incoming"] = chat_access.MANUAL
         for field in ("allowed", "denied"):
             if field in body:
                 entry[field] = body[field]

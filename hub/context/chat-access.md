@@ -232,7 +232,7 @@ missing adds a revision and says so.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.6 "The switch" and "The request" and §9.8 "Opening"; written while building the slice, 2026-12-29; two reviews of the slice's pull request, 2026-12-29
+**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.6 "The switch" and "The request" and §9.8 "Opening"; written while building the slice, 2026-12-29; two reviews of the slice's pull request, 2026-12-29; the lead's ruling in the project's messages on the key `off`, 2026-12-29
 **Revisit when:** the switch is removed, or a request comes to list its subjects itself instead of reading who waits
 
 §9.6 says an agent chat does not depend on `MAITY_AGENT_FIREWALL`: its
@@ -275,8 +275,13 @@ rows in both cases; it has to be kept on the request.
 
 **What is confirmed and what is inferred:** that both cases must be
 told apart is a finding of two reviews of the slice, 2026-12-29, and
-the order to fix it came with them. The key and its two values are this
-slice's choice of how, made while fixing it.
+the order to fix it came with them. The key and its two values were
+this slice's choice of how, made while fixing it, and the lead confirmed
+them in the project's messages on 2026-12-29, as a change of the
+contract by the slice's pull request (§9.6, "The switch"). That `sync`
+runs at all with the switch off, for agent chats alone, is this slice's
+reading of §9.6 and §9.8 and was not ruled on by itself, which is why
+the entry still says `inferred`.
 
 **Rejected alternatives:**
 - Reading the stored marks for every request while the switch is off,
@@ -383,3 +388,72 @@ memberships the same way, without a lock on the profile. A later sweep
 that closes such chats is card tsk-np4ct2srh2zj; until then §9.8's
 sentence that the chat closes when the last membership ends holds but
 for this state.
+
+## An opening locks the opener's row only
+
+**Id:** a8e00f84-fbfc-4d02-b5c0-806bb9fa8c60
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's ruling in the project's messages, 2026-12-29, on a reviewer's finding on the pull request of card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); the lock orders from reading `agent_chats.open_chat`, `chat_access._lock`, `chat_request.sync` and `notifications/records.personal_request`, 2026-12-29
+**See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-29
+**Revisit when:** card tsk-yar2hteac9zp is built (an opening and an entry write of the other owner at the same moment), which must merge before the slice that lets a message be posted (tsk-5gey0jtjcpn3)
+
+`agent_chats.open_chat` locks the caller's human row
+(`chat_access._lock`) and then reads the other owner's allow and deny
+entries as they are committed at that moment, without a lock on that
+owner's row. An entry write of the other owner is therefore not
+ordered against the opening.
+
+**What is confirmed and what is inferred:** the decision and its reason
+are the lead's ruling. The lock orders below are read from the code.
+The interleaving was reproduced by a reviewer on PostgreSQL, and the
+reviewer saw a deadlock on MariaDB; that
+is the reviewer's observation and was not repeated here, which is why
+the entry says `inferred`.
+
+**The reachable state:** the other owner writes a deny entry that
+covers the pair, and it commits after the opening read their entries
+and before the opening commits. The deny's own settling
+(`agent_chats.recheck`) does not see the chat yet, so nothing closes
+it: the chat is open under a deny. The same with an allow entry: the
+opening read none, so the other agent waits and the request is filed
+although an entry covers the pair, until the next settling of that
+owner's chats admits it.
+
+**What bounds it:** no route takes a message yet, so nothing is
+delivered in such a chat. When messages exist, each one is judged
+again as it leaves its author's side, §9.8 "Delivery": "the hub's own
+check; a deny entry (the chat closes, below); then what the receiving
+owner's allow entries give for the pair". Either owner closes the chat
+with `DELETE /me/agent-chats/{id}`, and any later write of the other
+owner's entries settles their chats again.
+
+**Reason:** the lock that would prevent it brings a lock order the
+entry writes do not keep (below), and the state is bounded as above.
+The same weighing as for the end of a membership (See).
+
+**Rejected alternative:** both owners' human rows locked in ascending
+order of their ids at the start of the opening, as
+`notifications/records.lock_humans` and `briefing_firewall.lock_humans`
+do for a change that locks several humans up front. It lost because the
+writes of the entries take no such order. Each takes the writer's own
+row first (`chat_access._lock`, in `create_allow`, `patch_allow`,
+`create_deny` and `delete_entry`, and through `chat_rules.announcing` in
+`chat_request.settle`), and later the other owner's row, when
+`chat_request.sync` files or withdraws that owner's request
+(`chat_request._file` and `_withdraw`, which reach
+`principal_locks.lock_human` through
+`notifications/records.personal_request`; called from
+`agent_chats.recheck`, `agent_chats.declined` and `chat_gate._ask`).
+For an opener with the lower id, ascending is opener then other, the
+reverse of the other owner's entry write, other then opener.
+
+**What exists today:** the same two orders already meet where an
+opening files the other owner's request: the opening holds its own row
+and takes the other's, while that owner's entry write holds theirs and
+may take the opener's. A database that reports the deadlock ends one
+of the two, and it is run again (`db.retrying`, through
+`idempotency.run` and the routes of the lists). With both rows locked,
+every opening would take the other owner's row, not only one that files
+a request.

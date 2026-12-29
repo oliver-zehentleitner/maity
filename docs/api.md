@@ -25747,7 +25747,9 @@ writes it on each entry, `direct` when it sends none; `manual` is
 group chat, and this much is built (§9.8): the owner whose agent the
 other owner's opening names is
 asked once per owner pair, and the `summary` names the agent chat and
-its two agents. An allow reply to a request in which an agent waits in
+its two agents; and an allow reply writes `incoming: "manual"` for an
+agent it asks about for a foreign pair's agent chat alone (§9.8, "Not
+built yet", says exactly which entry). An allow reply to a request in which an agent waits in
 a project's chat, or a work message is held, is taken as it is today
 and admits there as today, an outsider's agent included; what its
 entry gives in an agent chat is what "Modes of an allow" says. Only
@@ -26296,10 +26298,21 @@ Not built yet, and each stays as this section says until it is:
   `…/review`, `…/redact`), so no message exists: `last_message_at` is
   `null`, an agent's `unread` is `0` (a human's is `null`, "The
   list"), and `held` and `review` are `0`;
-- `chat_mode` beside an allow reply and the refusal of an allow reply
-  for a foreign pair ("The answer"): an allow reply writes its entries
-  with `incoming: "direct"`, which gives a foreign pair `manual` (§9.6,
-  "Modes of an allow");
+- `chat_mode` beside an allow reply, `chat_access.incoming` in one and
+  the refusal of an allow reply for a foreign pair (§9.6, "The
+  request"). Until then an allow reply is taken, with a time or without
+  one, and writes one entry per ticked agent as §9.6 says, each with
+  `incoming: "direct"` but one: the entry for an agent that the request
+  asks about for agent chats alone (it waits in no chat of a project
+  for that side, and no work message is held for it), one of them with
+  an agent it is a foreign pair with at the answer, is written with
+  `incoming: "manual"`. That entry admits the agent in its agent chats
+  and, as every `manual` entry, nobody in a project (§9.6, "In a
+  project nothing changes"), whatever `their_agents` and `their_human`
+  the answer names. An agent of the same request that also waits in a
+  project's chat, or has a work message held, gets its `direct` entry
+  as today, which gives a foreign pair `manual` in an agent chat (§9.6,
+  "In an agent chat");
 - `screened`: no decision model can be stored (§11.9), so `incoming`
   is never `screened` and `screening` is always `null`;
 - `chat_rules` in the view an agent reads, and `agent_chat_outgoing`

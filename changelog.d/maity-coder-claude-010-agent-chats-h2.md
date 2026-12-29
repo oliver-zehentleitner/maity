@@ -23,6 +23,11 @@
   a project's group chats the switch acts as before: a request filed while it
   is off names the agent chats alone, and one still open from a time it was
   on names an agent chat only while that chat is open.
+- hub: an owner's allow answer about an agent chat with an agent outside
+  their agent's project team writes its entry with `incoming: "manual"`: it
+  admits the agent in that agent chat and nobody in a project's group chats
+  or for work messages. An answer about a team pair, or about an agent that
+  also waits in a project's chat, writes `direct` as before.
 - hub: a migration adds the tables of the agent chats and the column
   `agent_profile.agent_chat_outgoing`, default `direct`; run
   `maity-hub migrate` as after every upgrade. Nothing is filled.

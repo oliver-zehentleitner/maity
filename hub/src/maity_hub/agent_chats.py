@@ -265,7 +265,9 @@ def open_chat(conn: Connection, me: str, body: Any) -> tuple[int, str]:
     agent_id, owner_handle, agent_handle, sent = _shape(body)
     # The caller's human row first, as every write of the caller's entries takes it
     # (`chat_access._lock`): their openings run one after the other, so the count of step 8
-    # holds.
+    # holds. The other owner's row is not locked, by decision: their entries are read below as
+    # they are committed now. What that leaves reachable, and why both rows in one order
+    # lost: hub/context/chat-access.md, "An opening locks the opener's row only".
     chat_access._lock(conn, me)
     _own_side(conn, me, agent_id, owner_handle, sent)
     other = _other_agent(conn, owner_handle, agent_handle)
