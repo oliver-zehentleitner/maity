@@ -21,6 +21,7 @@ import contextlib
 import dataclasses
 import http.client
 import ipaddress
+import math
 import socket
 import ssl
 import threading
@@ -443,7 +444,12 @@ def read(
     `timeout`: seconds for the whole read, the name's resolution included, which then runs
     in a thread of its own (`_resolve_by`) so that a resolver that hangs cannot hold the
     read past it; a `timeout` refusal when it runs out. Without it the read has `TIMEOUT`
-    seconds from the first connection on, and the resolution comes before them."""
+    seconds from the first connection on, and the resolution comes before them. A `timeout`
+    that is not a finite number (NaN, an infinity) is a `timeout` refusal before anything
+    starts: NaN would pass every `<= 0` test and infinity would disable the deadline, and
+    either overflows the watch's timer."""
+    if timeout is not None and not math.isfinite(timeout):
+        raise Refused("timeout")
     expected = host
     host, path = _target(url)
     if expected is not None and host != expected.lower():

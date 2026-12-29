@@ -44,7 +44,7 @@ refuses multicast explicitly.
 
 **Id:** e809e062-2935-4436-9141-482f077848f5
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** docs/api.md §11.1 and §17.4.1 (the owner's decisions of 2026-12-10 and 2026-12-11, contract card tsk-44qnhjh9nsdm); implementation card tsk-g415v56kvkyw, 2026-12-11
 **See:** outbound.md#reads-whose-host-comes-from-data-connect-to-the-address-that-was-checked — a196b7db-8af0-4863-8852-031d4dbb35f8 — as of 2026-12-11

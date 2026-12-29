@@ -862,3 +862,17 @@ def test_the_answer_says_when_it_needed_the_operators_list(net: Net) -> None:
     assert (private.status, private.body, private.operator_network) == (200, b"hello", True)
     public = outbound.read("https://example.org/x", cap=100, operator_host=True)
     assert public.operator_network is False
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), float("-inf")])
+def test_a_timeout_that_is_not_finite_is_refused_before_anything_starts(
+    monkeypatch: pytest.MonkeyPatch, net: Net, timeout: float
+) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(threading, "Thread", lambda *a, **kw: started.append(kw))
+    net.answers.append(response())
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100, timeout=timeout)
+    assert refused.value.reason == "timeout"
+    assert started == []
+    assert net.resolved == [] and net.connected == []

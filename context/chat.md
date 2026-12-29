@@ -924,7 +924,7 @@ rather than keep a handle no other route shows.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the owner's answer of 2026-12-29 on the list's first entry (req-maamw4285e2k), as the lead relayed it; the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
+**Source:** the owner's answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v and req-mt4prfew9v5h) and the owner's decision of the same day on who opens such a chat, as recorded in the plan notes of card tsk-h4h8eymcwy11; the owner's answers of 2026-12-28 to the seven questions the contract put (req-yywc0edtn4et, req-2nwjk82fk8as, req-fhabbvc0qxnn, req-mkay1n2cdj3n, req-aqn1ey91hdya, req-p7grs42q9t33, req-6fxcs96b54ht) and the owner's answer of the same day to the question back on the team (req-1tgwc1v4aafb), as the lead relayed them; the owner's answer of 2026-12-29 on the list's first entry (req-maamw4285e2k), as the lead relayed it; the owner's naming of that entry's `id`, `name` and router model on 2026-12-29 (req-1fny90pw22wa); the lead's order and rulings of 2026-12-28 for the contract; contract `docs/api.md` §9.6, §9.8, §11.9, §16.14, §2.9 (contracted, not built yet)
 **Revisit when:** a chat of more than two agents, or one an agent opens, is wanted; a project's chats or work messages are to be screened or released per message too; an owner asks to be notified of a message that waits
 **See:** chat.md#an-agents-owner-decides-who-chats-with-it-once-per-side — 57bb158d-e8a4-4ef5-961a-53d1e4e648b1 — as of 2026-12-28
 **See:** chat.md#a-cross-project-group-chat-belongs-to-the-owner-who-alone-creates-it — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-12-28
@@ -988,9 +988,11 @@ and that each owner chooses for their own agents. Confirmed by the
 owner's answer of 2026-12-29 (req-maamw4285e2k): the list a release
 ships starts with one entry, JEV, and further entries come with later
 releases. The request offered other options beside this one; they are
-not known here, so the alternatives to it are unknown. Still open: the
-entry's `id` and the name of JEV's model at the hosted router, which
-no text of the repository fixes. This
+not known here, so the alternatives to it are unknown. Confirmed by the
+owner's naming of 2026-12-29 (req-1fny90pw22wa): the entry is `id: jev`,
+`name: JEV`, and its model at the hosted router is
+`~typesafe/jev-latest`, as `hub/src/maity_hub/decision_models.json`
+ships it. This
 contract's reading, not the owner's words: the routes and field names;
 `incoming_effective` and that an entry is kept and only read as chat
 mode when the model goes or a pair stops being a team pair; the six
@@ -1204,7 +1206,9 @@ follows what the firewall history's `names` already give for one
 (§9.6), and the id as the CLI's fallback is the author's choice; that
 a void call leaves the current row alone is read from the rule that a
 message is put to the model it entered `screening` under or to none.
-The test call's sample text is not written yet.
+The test call's sample text is now written: in `docs/api.md` §11.9,
+and pinned word for word in `hub/src/maity_hub/decision_model.py`
+(`SAMPLE_TEXT`).
 
 **Reason:** a gap found while planning costs one sentence in the
 contract; found in a slice it costs a review round, and two slices may

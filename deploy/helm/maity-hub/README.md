@@ -325,6 +325,10 @@ owner's endpoint: with `networkPolicy.egress.enabled`, keep
 `networkPolicy.egress.https` on, or every check fails as `unreachable` and the
 messages it would check are held for their owners.
 
+In this release both settings are read and shown in the settings list, but
+nothing calls a decision model yet; the agent chats that use it come in a
+later change.
+
 ## GitLab
 
 The chart has no value of its own for the operator's read list either.

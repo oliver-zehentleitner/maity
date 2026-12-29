@@ -131,13 +131,17 @@ def key_format(key: str) -> bool:
 # --- what is sent (§11.9, "What is sent") ----------------------------------------------------
 
 # Beside the general categories below, the characters that do not show though their category
-# says they would (the lead's ruling): the line and paragraph separators, the variation
-# selectors and the Hangul fillers.
+# says they would (the lead's ruling): the line and paragraph separators; the variation
+# selectors, the Mongolian free variation selectors among them; the fillers that draw nothing
+# (Hangul, blank braille, the combining grapheme joiner, the Khmer inherent vowels, the Khitan
+# filler, the musical null notehead). The sets of tools/invisible_unicode.py are all in here.
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cn", "Cs"})
 _HIDDEN = frozenset(
-    {0x2028, 0x2029, 0x115F, 0x1160, 0x3164, 0xFFA0}
+    {0x2028, 0x2029}
     | set(range(0xFE00, 0xFE10))
     | set(range(0xE0100, 0xE01F0))
+    | {0x180B, 0x180C, 0x180D, 0x180F}
+    | {0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800, 0x034F, 0x17B4, 0x17B5, 0x16FE4, 0x1D159}
 )
 
 
@@ -202,9 +206,15 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
+def _no_constant(name: str) -> Any:
+    """`NaN`, `Infinity` and `-Infinity`, which `json` takes and JSON has not."""
+    raise ValueError(f"{name} is no JSON value")
+
+
 def _json(text: str | bytes) -> Any:
-    """JSON with every object's keys once; `_Doubled` or `ValueError` otherwise."""
-    return json.loads(text, object_pairs_hook=_unique)
+    """JSON with every object's keys once and no bare `NaN`, `Infinity` or `-Infinity`;
+    `_Doubled` or `ValueError` otherwise."""
+    return json.loads(text, object_pairs_hook=_unique, parse_constant=_no_constant)
 
 
 _WHITE = " \t\r\n"
@@ -253,12 +263,16 @@ class Outcome:
     """What one call came to: a `verdict`, or a `reason` code and no verdict. `seconds` is how
     long it took; `operator_network`: the endpoint was reached at an address only the
     operator's list allows (§16.14, `MAITY_DECISION_MODEL_HOSTS`), which the test call records.
-    Nothing of the key, the endpoint, the text or the answer is in it."""
+    `status`: the HTTP status of the answer's head whenever one was read (200 with a verdict),
+    so a caller tells a 401 from a 403 within `REFUSED`; None when no head came, nothing was
+    sent, or the head was a redirect (`outbound` refuses those without one). Nothing of the
+    key, the endpoint, the text or the answer is in it."""
 
     verdict: str | None
     reason: str | None
     seconds: float
     operator_network: bool = False
+    status: int | None = None
 
 
 def _by_status(status: int) -> str | None:
@@ -302,8 +316,10 @@ def call(
     code points is not sent (`TOO_LONG`)."""
     started = time.monotonic()
 
-    def outcome(verdict: str | None, reason: str | None, operator: bool = False) -> Outcome:
-        return Outcome(verdict, reason, time.monotonic() - started, operator)
+    def outcome(
+        verdict: str | None, reason: str | None, operator: bool = False, status: int | None = None
+    ) -> Outcome:
+        return Outcome(verdict, reason, time.monotonic() - started, operator, status)
 
     try:
         if len(text) > TEXT_MAX:
@@ -327,14 +343,16 @@ def call(
                 timeout=deadline,
             )
         except outbound.Refused as refused:
-            return outcome(None, _refusal(refused))
-        by_status = _by_status(answer.status)
+            head = refused.answered[0] if refused.answered is not None else None
+            return outcome(None, _refusal(refused), status=head)
+        status = answer.status
+        by_status = _by_status(status)
         if by_status is not None:
-            return outcome(None, by_status)
+            return outcome(None, by_status, status=status)
         verdict = parse_verdict(answer.body)
         if verdict is None:
-            return outcome(None, MALFORMED, answer.operator_network)
-        return outcome(verdict, None, answer.operator_network)
+            return outcome(None, MALFORMED, answer.operator_network, status)
+        return outcome(verdict, None, answer.operator_network, status)
     except Exception:  # whatever went wrong, it ends as no answer, quoting nothing
         return outcome(None, UNREACHABLE)
 

@@ -307,6 +307,16 @@ HIDDEN = {
         "hangul jungseong filler": 0x1160,
         "hangul filler": 0x3164,
         "halfwidth hangul filler": 0xFFA0,
+        "combining grapheme joiner": 0x034F,
+        "khmer vowel inherent aq": 0x17B4,
+        "khmer vowel inherent aa": 0x17B5,
+        "mongolian free variation selector 1": 0x180B,
+        "mongolian free variation selector 2": 0x180C,
+        "mongolian free variation selector 3": 0x180D,
+        "mongolian free variation selector 4": 0x180F,
+        "braille pattern blank": 0x2800,
+        "khitan small script filler": 0x16FE4,
+        "musical symbol null notehead": 0x1D159,
     }.items()
 }
 
@@ -469,14 +479,59 @@ def test_a_redirect_is_status_and_not_followed(net: Net, status: int) -> None:
         response(status, b"", {"Location": "/api/v1/chat/completions2"}),
         response(body=completion()),
     ]
-    assert ask().reason == STATUS
+    outcome = ask()
+    assert (outcome.reason, outcome.status) == (STATUS, None)
     assert len(net.sockets) == 1
 
 
 @pytest.mark.parametrize(("status", "reason"), [(401, REFUSED), (403, REFUSED), (500, STATUS)])
 def test_an_answer_that_is_not_200(net: Net, status: int, reason: str) -> None:
     net.answers.append(response(status, completion()))
-    assert ask().reason == reason
+    outcome = ask()
+    assert (outcome.verdict, outcome.reason, outcome.status) == (None, reason, status)
+
+
+def test_the_status_tells_a_401_from_a_403(net: Net) -> None:
+    net.answers += [response(401, b"no"), response(403, b"no")]
+    first, second = ask(), ask()
+    assert (first.reason, first.status) == (REFUSED, 401)
+    assert (second.reason, second.status) == (REFUSED, 403)
+
+
+def test_a_verdict_has_status_200_and_no_answer_has_none(
+    monkeypatch: pytest.MonkeyPatch, net: Net
+) -> None:
+    net.answers.append(response(body=completion()))
+    outcome = ask()
+    assert (outcome.verdict, outcome.status) == ("deliver", 200)
+    net.answers.append(response(body=completion("deliver")))
+    outcome = ask()
+    assert (outcome.reason, outcome.status) == (MALFORMED, 200)
+    assert ask("x" * 4001).status is None  # nothing sent
+
+    def connect(host: str, address: Any, timeout: float) -> None:
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(outbound, "connector", connect)
+    outcome = ask()
+    assert (outcome.reason, outcome.status) == (UNREACHABLE, None)
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refusal_head_before_a_body_that_fails_keeps_its_status(net: Net, status: int) -> None:
+    net.answers.append(response(status, b"x" * (64 * 1024 + 1)))  # over the cap
+    outcome = ask()
+    assert (outcome.verdict, outcome.reason, outcome.status) == (None, REFUSED, status)
+    # A body cut short of its declared length.
+    net.answers.append(f"HTTP/1.1 {status} X\r\nContent-Length: 100\r\n\r\nshort".encode())
+    outcome = ask()
+    assert (outcome.verdict, outcome.reason, outcome.status) == (None, REFUSED, status)
+
+
+def test_a_body_refused_after_a_200_head_keeps_its_status(net: Net) -> None:
+    net.answers.append(response(body=b"x" * (64 * 1024 + 1)))
+    outcome = ask()
+    assert (outcome.reason, outcome.status) == (MALFORMED, 200)
 
 
 @pytest.mark.parametrize("status", [201, 204, 400, 404, 429, 502])
@@ -576,6 +631,16 @@ def test_no_verdict_is_malformed(net: Net, case: str) -> None:
     assert (outcome.verdict, outcome.reason) == (None, MALFORMED)
 
 
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_a_bare_constant_in_the_outer_answer_is_malformed(net: Net, constant: str) -> None:
+    good = json.loads(completion())
+    good["usage"] = {"total_tokens": "PLACEHOLDER"}
+    body = json.dumps(good).replace('"PLACEHOLDER"', constant).encode()
+    net.answers.append(response(body=body))
+    outcome = ask()
+    assert (outcome.verdict, outcome.reason) == (None, MALFORMED)
+
+
 def test_an_empty_tool_call_list_and_a_null_refusal_are_none(net: Net) -> None:
     body = completion(message={"tool_calls": [], "refusal": None})
     net.answers.append(response(body=body))
@@ -648,6 +713,8 @@ def test_key_endpoint_text_and_answer_are_in_no_log_line_repr_or_exception_text(
     net.addresses["secret-endpoint-host.example"] = [ipaddress.ip_address("127.0.0.1")]
     outcomes.append(ask(SECRET_TEXT, endpoint=endpoint))
     assert raised, "some calls failed in the transport"
+    # The status is the number alone, never the reason phrase or anything else of the answer.
+    assert all(o.status is None or type(o.status) is int for o in outcomes)
     secrets = (KEY, "secret-endpoint-host", "secret-path", SECRET_TEXT, SECRET_BODY)
     shown = [caplog.text, *map(repr, outcomes), *map(str, outcomes)]
     for error in raised:

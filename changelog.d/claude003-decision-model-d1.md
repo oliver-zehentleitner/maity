@@ -4,7 +4,11 @@
   route yet. Two settings in the `agents` group: `MAITY_DECISION_MODEL`
   (`off`, `openrouter` or `any`, default `any`) and
   `MAITY_DECISION_MODEL_HOSTS`, the hosts an owner's endpoint may be called on
-  at a private address. A bad value of either stops the start. The hub now
+  at a private address. A bad `MAITY_DECISION_MODEL` stops the start; a bad
+  `MAITY_DECISION_MODEL_HOSTS` stops it under `any`, and is not read
+  otherwise. Both are read and shown in the settings list but have no effect
+  yet: nothing calls a decision model until the agent chats that use it come
+  in a later change. The hub now
   ships its list of decision models, and the first entry is JEV
   (`~typesafe/jev-latest` at the hosted model router). Also added: the check
   of an owner's endpoint, the fixed instruction and the test call's sample

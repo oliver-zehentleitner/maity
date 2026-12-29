@@ -826,6 +826,10 @@ it, list its host in `MAITY_DECISION_MODEL_HOSTS` (comma-separated, lower
 case, `model.corp.example`): a listed host is called on a private, shared or
 unique local address too, never on loopback, link-local or multicast. The hub
 needs outgoing `https` for these calls. Set both alike on every hub process.
+In this release the two settings are read and shown in the settings list, but
+nothing calls a decision model yet: the agent chats that use it come in a
+later change. A bad `MAITY_DECISION_MODEL_HOSTS` stops the start only under
+`any`; under `off` or `openrouter` it is not read.
 
 ## Reading GitLab
 
