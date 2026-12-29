@@ -209,8 +209,18 @@ def agents_of(conn: Connection, request: Any) -> list[str]:
     """The request's agents now: those waiting for its side, then those held for it."""
     side = request.proposal["side"]
     waiting = list(_stored_waiting(conn, request.to_human).get(side, {}))
+    chats = list(_agent_chats(conn, request.to_human).get(side, {}))
     held = _held_agents(pruned(conn, request.to_human, request.proposal))
-    return list(dict.fromkeys([*waiting, *held]))
+    return list(dict.fromkeys([*waiting, *chats, *held]))
+
+
+def _agent_chats(conn: Connection, owner: str) -> dict[str, dict[str, list[Any]]]:
+    """Per side, per agent of `owner`, the open agent chats (§9.8) in which the agent waits for
+    its owner's yes: the request is filed for them as for a project's chat, and whether the
+    gate is on or off, since such a chat exists only through the entries."""
+    from maity_hub import agent_chats
+
+    return agent_chats.waiting_of(conn, owner)
 
 
 # Filing, updating, withdrawing ------------------------------------------------------------------
@@ -271,9 +281,11 @@ def _texts(
     read it already (`sync`), else read here; the chats' people, the projects' names and the
     handles are read once each, for all the chats."""
     waiting = (_waiting(conn, owner) if waiting_now is None else waiting_now).get(side, {})
+    chats = _agent_chats(conn, owner).get(side, {})
     held = proposal.get("held", [])
-    agents = list(dict.fromkeys([*waiting, *_held_agents(proposal)]))
+    agents = list(dict.fromkeys([*waiting, *chats, *_held_agents(proposal)]))
     named: set[str] = {side, *agents}
+    named.update(c.other_id for listed in chats.values() for c in listed)
     stays = [s for listed in waiting.values() for s in listed]
     rooms = _rooms(conn, dict.fromkeys(s.conversation_id for s in stays), side)
     for s in stays:
@@ -297,6 +309,11 @@ def _texts(
             if human:
                 line += f" (admitted only when {names[side]} is ticked too)"
             lines.append(line)
+        for c in chats.get(agent, []):
+            lines.append(
+                f"  - waits in an agent chat ({c.conversation_id}) with {names[c.other_id]},"
+                f" opened by {names[side]}"
+            )
         for h in held:
             if agent in h["agents"]:
                 lines.append(f"  - held for it: {_held_item(h)} from {names[h['author']]}")
@@ -412,13 +429,18 @@ def deferred(conn: Connection) -> Iterator[None]:
 
 def sync(conn: Connection, owner: str) -> None:
     """File, update or withdraw the owner's requests so that each side the owner's agents wait
-    for or are held for has one open request, and no other is open. Nothing while the gate
-    is off."""
+    for or are held for has one open request, and no other is open.
+
+    While the gate is off only the agent chats (§9.8) move a request: one is filed or brought
+    up to date for a side an agent waits for in an agent chat, and one that nothing supports
+    any more is withdrawn. A request the project chats' stored marks or a held message still
+    support stays as it is until the gate is switched on again."""
     from maity_hub import chat_gate
 
-    if not chat_gate.ON:
-        return
     pending: set[str] | None = conn.info.get(_DEFERRED)
+    idle = not chat_gate.ON and pending is None
+    if idle and not _agent_chats(conn, owner) and not _open(conn, owner):
+        return
     if pending is not None:
         pending.add(owner)
         return
@@ -427,13 +449,18 @@ def sync(conn: Connection, owner: str) -> None:
     # Who waits is read after the requests are selected and locked, and the texts are built from
     # it: a rename or a change of the waiting that committed before is in them, not the state
     # of an earlier read (a clean-up of the reads must not change what the request says).
-    waiting = _waiting(conn, owner)
-    for side in sorted(set(waiting) | set(seen)):
+    waiting = _waiting(conn, owner) if chat_gate.ON else _stored_waiting(conn, owner)
+    chats = _agent_chats(conn, owner)
+    for side in sorted(set(waiting) | set(chats) | set(seen)):
+        if not chat_gate.ON and not chats.get(side) and (waiting.get(side) or side not in seen):
+            continue  # the gate is off: what the stored marks support waits for it
         if side in seen and side not in open_ and _still_open(conn, seen[side].id):
             continue  # another transaction holds it (an answer, a held message) and syncs after
         row = open_.get(side)
         held = pruned(conn, owner, row.proposal)["held"] if row is not None else []
-        if not waiting.get(side) and not held:
+        if not chat_gate.ON and not chats.get(side) and held:
+            continue  # the gate is off: a held message keeps its request as it is
+        if not waiting.get(side) and not chats.get(side) and not held:
             if row is not None:
                 _withdraw(conn, row)
             continue
@@ -585,6 +612,8 @@ def _their_agents(conn: Connection, request: Any, agent: str) -> list[str]:
     found: list[str] = []
     for s in _stored_waiting(conn, request.to_human).get(side, {}).get(agent, []):
         found.extend(_people_in(conn, s.conversation_id, side)[0])
+    for c in _agent_chats(conn, request.to_human).get(side, {}).get(agent, []):
+        found.append(c.other_id)
     for h in request.proposal.get("held", []):
         if agent in h["agents"] and h["author_kind"] == "agent":
             found.append(h["author"])
@@ -642,10 +671,12 @@ def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) 
 
 def _decline(conn: Connection, request: Any, reason: str) -> None:
     """The waiting agents leave every chat in which they wait for the request's side; none
-    while the gate is off, where no agent waits."""
-    from maity_hub import group_chats
+    while the gate is off, where no agent waits. An agent chat in which one of them waits
+    closes (§9.8, "Closing"), with the gate on or off."""
+    from maity_hub import agent_chats, group_chats
 
     side = request.proposal["side"]
+    agent_chats.declined(conn, request.to_human, side)
     for stays in _waiting(conn, request.to_human).get(side, {}).values():
         for s in stays:
             chat = group_chats.find(conn, s.project_id, s.conversation_id)
@@ -719,6 +750,8 @@ def _view(conn: Connection, request: Any, proposal: dict[str, Any]) -> dict[str,
     human_in = any(
         _people_in(conn, s.conversation_id, side)[1] for stays in waiting.values() for s in stays
     )
+    if open_:  # an agent chat has no human in it: it adds agents that wait, nothing else
+        waiting = {**_agent_chats(conn, request.to_human).get(side, {}), **waiting}
     held = set(_held_agents(pruned(conn, request.to_human, proposal))) if open_ else set()
     names = _handles(conn, {side, *agents})
     return {

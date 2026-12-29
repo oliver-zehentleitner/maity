@@ -97,6 +97,7 @@ from maity_hub.middleware import HubMiddleware
 from maity_hub.notifications import mailer
 from maity_hub.routes import (
     admin,
+    agent_chats,
     agents,
     avatars,
     badges,
@@ -729,6 +730,7 @@ def create_app(
     app.include_router(events_routes.router, prefix=prefix)
     app.include_router(conversations.router, prefix=prefix)
     app.include_router(cross_chats.router, prefix=prefix)
+    app.include_router(agent_chats.router, prefix=prefix)
     app.include_router(chat_access.router, prefix=prefix)  # §9.6, the lists
     app.include_router(attachment_routes.router, prefix=prefix)
     app.include_router(project_messages.router, prefix=prefix)

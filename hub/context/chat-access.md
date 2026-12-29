@@ -174,3 +174,123 @@ to hold what the entry gave at some read (§9.6, "History": never
 `incoming_effective`). An item written before the field has no
 `incoming` in its stored data and is read as `direct`, as an entry
 stored before the field is; the stored item is not rewritten.
+
+## The agent chats' tables come in one revision, and the pair's one open chat is the database's rule
+
+**Id:** 33ccef65-37a3-406a-bccf-adf4d44bfeec
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.8, and the build plan's order of 2026-12-29 that the first slice with tables creates all of them; written while building the slice, 2026-12-29
+**See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-29
+**Revisit when:** a later part of §9.8 (messages, review, the decision model's screening, the export) needs a column these tables lack, or an agent chat comes to hold more than two agents
+
+Revision `20261229120000_agent_chats` creates `agent_chat`,
+`agent_chat_participant`, `agent_chat_message`, `agent_chat_read` and
+`agent_profile.agent_chat_outgoing`, although the slice that adds them
+writes no message. The pair is stored in the order of the two ids
+(`low_agent_id`, `high_agent_id`, with a check), and `is_open` is true
+or NULL under a unique constraint over the three. The two agents are
+rows of their own with the owner each had at the opening and a `slot`;
+`admitted_at` NULL is "waits". A message's `seq` is nullable and a check
+ties it to the delivery state.
+
+**Reason:** six more slices build on these tables, several at the same
+time and by different authors. With one revision they add code and no
+revision, so they cannot collide in the chain of revisions and none has
+to guess a column another one adds. The unique constraint makes "one
+open chat per pair, whichever owner opens" hold when the two owners
+open at the same moment: the second insert is refused and the opening
+answers with the chat that is there. The true-or-NULL marker is the
+form the hub uses for every "at most one" rule, since MariaDB has no
+partial index (`persistence.md`). The owner is kept on the participant
+row because both owners read the chat after a profile or an account is
+deleted, and the view then needs the id without the profile's live row.
+
+**Rejected alternatives:**
+- A revision per slice, each with its own columns: the usual way, and
+  lighter for this slice, but the slices run in parallel and each would
+  have to be re-chained after the other merges.
+- Looking for an open chat and then inserting, under the opener's row
+  lock: the two openers are two humans, so their locks do not meet, and
+  the rule would hold only by timing.
+- A unique constraint on (`opener`, `other`, `is_open`): it lets each
+  owner open one chat for the same pair, the opposite of the rule.
+- Reusing the tables of the cross-project chats (`cross_chat*`): those
+  have one owner, stays that end and begin again, and no delivery state;
+  the columns unused by one kind would outnumber the shared ones.
+- `waiting` as a boolean beside `joined_at`: two columns that have to
+  agree; the one nullable time says both.
+
+**Not decided here:** which of the message's columns the later slices
+fill, and how. The columns follow §9.8's fields; a slice that finds one
+missing adds a revision and says so.
+
+## With the switch off the request moves for agent chats alone
+
+**Id:** d09e0134-ba7f-4eb5-9cd4-8c24ff1f55f8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11), docs/api.md §9.6 "The switch" and "The request" and §9.8 "Opening"; written while building the slice, 2026-12-29
+**Revisit when:** the switch is removed, or a request comes to say which of its subjects is an agent chat
+
+§9.6 says an agent chat does not depend on `MAITY_AGENT_FIREWALL`: its
+request is filed and answered with the switch on or off. The same
+section says that with the switch off no request of a project's group
+chats is filed, updated or withdrawn. Both go through one request per
+owner and side. `chat_request.sync` therefore runs with the switch off
+too, but only for a side an agent waits for in an agent chat: it files
+or refreshes that request, and withdraws a request only when no agent
+chat, no stored waiting mark of a project chat and no held message
+supports it. `chat_gate.recheck` judges the owner's agent chats before
+its own return for the switch.
+
+**Reason:** the request of a pair is one row, by the contract, so an
+agent chat's waiting cannot have a request of its own beside the one a
+project chat filed while the switch was on. The stored marks are what
+that older request was filed from; leaving a request alone while they
+support it keeps "stays as it is until it is switched on again" true.
+
+**Rejected alternatives:**
+- A second request kind for agent chats: two requests to one owner
+  about one side, and the answer's entries would have to be merged.
+- Letting `sync` act fully with the switch off: it would withdraw or
+  rewrite requests of project chats that the switch is meant to freeze.
+- Filing at the opening only and never syncing with the switch off: a
+  closed chat's request would stay open, against the rule that a request
+  no longer counts a closed chat.
+
+## An opening answers the pair's open chat before the opener's limit of 200
+
+**Id:** 21c61489-0186-4288-b182-7c3f9d72374d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling in the project's messages, 2026-12-29, on a question raised while building card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); docs/api.md §9.8 "Opening"
+**See:** chat-access.md#the-agent-chats-tables-come-in-one-revision-and-the-pairs-one-open-chat-is-the-databases-rule — 33ccef65-37a3-406a-bccf-adf4d44bfeec — as of 2026-12-29
+**Revisit when:** the limit comes to count something other than the chats the caller opened, or an opening's answer for an existing pair comes to say more than the chat's id
+
+Of the checks of `POST /me/agent-chats`, the caller's count of open
+chats that they opened (200, `409 conversation_quota`) is step 8,
+behind the other agent's lookup (step 5), the caller's own deny entry
+(step 6) and the pair's open chat (step 7). The contract first had the
+count in step 4, with everything else that concerns only the caller,
+before the other agent is looked up; §9.8 was changed with the code.
+
+**Reason:** an owner at the limit who names a pair that already has an
+open chat asks for nothing new, and the chat is the more useful answer
+than a refusal about a count that the call would not raise.
+
+**Rejected alternative:** the count in step 4, as the contract's first
+text had it and as the slice was first built. It kept one plain rule
+(the caller's own side first, then the other agent), and a caller at
+the limit got one answer whatever they named. It lost because that one
+answer hides an open chat from the owner who has it.
+
+**Consequence:** the rule "what concerns only the caller comes before
+the lookup" now has this one exception, named in §9.8. A caller at the
+limit is answered by steps 5 and 6 as any other caller is, so the `409`
+says of a name what a `201` would have said and no more. The limit is
+still counted under the caller's row lock, so two openings of one owner
+at once cannot both pass it.
