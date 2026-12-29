@@ -832,6 +832,45 @@ def test_an_allow_reply_about_a_team_and_a_foreign_agent_chat_writes_one_manual_
     assert gate(migrated, ben, mate, mine, web) == [anna.id]
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["a-message-held", "none-held"])
+def test_an_allow_reply_is_direct_for_an_agent_with_a_held_work_message_beside_its_agent_chat(
+    held: bool,
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    web: str,
+    settings: Settings,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """§9.6, "The request": an allow reply to a request in which "a work message is held, is
+    taken as it is today". An agent of a foreign pair with a work message held for it on the
+    request, beside its agent chat, gets `direct`; the same agent with none held, `manual`.
+    A work message is held only with the switch on."""
+    if not settings.agent_firewall:
+        pytest.skip("with the switch off no work message is held")
+    outside = Bot(make_client, migrated, ben, web, trust="outside")  # foreign with `mine`
+    if held:
+        sent = mine.send(  # a member's text: an owner's own is a lead's and is not gated
+            "POST",
+            "/projects/anna/web/events",
+            {"kind": "message", "type": "notice", "to": outside.id, "body": "hi"},
+        )
+        assert sent.status_code == 201, sent.text
+        assert sent.json()["payload"]["held"] == [outside.id]
+    view = opened(anna, mine, outside)
+    assert view["foreign"] is True
+    request = the_request(migrated, ben.id)
+    assert [h["agents"] for h in request.proposal["held"]] == ([[outside.id]] if held else [])
+    assert answer(ben, request.id, reply_id="allow_always").status_code == 200
+    [entry] = ben.get("/me/chat-access").json()["allow"]
+    assert entry["agents"] == [outside.id]
+    assert entry["incoming"] == ("direct" if held else "manual")
+    assert gate(migrated, ben, outside, mine, web) == ([] if held else [anna.id])
+    seen = shown(outside, view["id"])["participants"][1]
+    assert (seen["waiting"], seen["incoming"]) == (False, "manual")  # never direct for the pair
+
+
 def test_an_allow_reply_is_manual_only_for_the_agent_asked_about_for_agent_chats_alone(
     anna: flow.Human,
     ben: flow.Human,
