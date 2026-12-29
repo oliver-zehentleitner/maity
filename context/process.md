@@ -420,7 +420,7 @@ was stated for rejecting them.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-y8z78nqhrttb, its approved plan and the lead's rulings on it, 2026-12-29, including those on the review findings of pull request #2915; `tools/release_notes.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `release-backfill.yml`, `hub/README.md` § Releases
+**Source:** card tsk-y8z78nqhrttb, its approved plan and the lead's rulings on it, 2026-12-29, including those on the review findings of pull request #2915 and the lead's ruling of 2026-12-29 that gives the reasons for the backfill's scope and the removal of its workflow; `tools/release_notes.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `release-backfill.yml`, `hub/README.md` § Releases
 **Revisit when:** the CLI and the hub share one version or one tag, or the backfill has run and its workflow is removed
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-29
 **See:** process.md#every-hub-release-ships-an-upgrade-page-and-the-release-is-refused-without-it — eb6ffcd4-28b0-4413-bc51-db3ead6cefb5 — as of 2026-12-29
@@ -454,9 +454,14 @@ have no such file, so the generated frame is needed beside it. If GitHub
 picked latest itself by date, a later CLI tag would take it from the hub.
 A job for an older hub version that runs late, or again, would otherwise
 move the mark back from a newer release (found in the review of this
-change). A workflow run needs no one's login on a machine and leaves a log
-of what it created. The scope of the backfill and the removal of its
-workflow are the lead's rulings; no reason beyond them was stated.
+change). An existing release is never touched, so a re-run of a job, or
+the backfill, does not rewrite a text already published, whoever wrote
+it. A workflow run needs no one's login on a machine and leaves a log
+of what it created. The hub's pre-releases and v0.1.0 come from before the
+project was public, so releases for them would only crowd the top of the
+release list. The backfill workflow may write the repository's contents
+and has no use after its one run, so keeping it would only add risk; it is
+removed once it has run.
 
 **Rejected alternatives:**
 - Generated text only: a hand-written text cannot be derived.

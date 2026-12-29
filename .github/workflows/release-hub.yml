@@ -116,12 +116,18 @@ jobs:
   # The GitHub release of the tag, once the package is on PyPI. Its text is
   # docs/upgrade/<version>.release.md where the tag has that file, as it is;
   # otherwise tools/release_notes.py makes it from the tag's changelog, What's
-  # new and upgrade page. A final version is marked latest, a pre-release is not.
+  # new and upgrade page. A final version is marked latest only when it is higher
+  # than the release marked latest now (or there is none); a pre-release never is.
   # A release that exists already is left as it is, so a re-run changes nothing.
+  # One group for every hub tag: two versions never read the latest mark and create
+  # their releases at the same time. (GitHub keeps one run waiting per group.)
   github-release:
     needs: [publish]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: github-release-hub
+      cancel-in-progress: false
     permissions:
       contents: write # gh release create
     defaults:
@@ -152,14 +158,16 @@ jobs:
           python3 tools/release_notes.py hub "$version" --ref HEAD --repo "$GITHUB_REPOSITORY" \
             > "$RUNNER_TEMP/notes.md"
           title="$(python3 tools/release_notes.py hub "$version" --part title)"
-          # The release marked latest now: an older version run late or again leaves it.
-          if latest_now="$(gh release view --json tagName --jq .tagName 2>&1)"; then
+          # The release marked latest now, from stdout alone: an older version run late or
+          # again leaves the mark, and output that is no tag counts as not higher.
+          latest_err="$RUNNER_TEMP/latest.err"
+          if latest_now="$(gh release view --json tagName --jq .tagName 2> "$latest_err")"; then
             :
+          elif grep -q "release not found" "$latest_err"; then
+            latest_now=""
           else
-            case "$latest_now" in
-              *"release not found"*) latest_now="" ;;
-              *) echo "::error::reading the latest release: $latest_now"; exit 1 ;;
-            esac
+            echo "::error::reading the latest release: $(cat "$latest_err")"
+            exit 1
           fi
           flags_line="$(python3 tools/release_notes.py hub "$version" --part flags \
             --latest-now "$latest_now")"

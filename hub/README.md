@@ -647,7 +647,8 @@ under the same version. Per deploy:
    version without its complete upgrade page, or a tag that is not
    `v<version>` (`tools/release_gate.py --upgrade-page`). Once the package is
    on PyPI, `release-hub.yml` creates the tag's GitHub release, marked latest
-   unless the version is a pre-release; a `cli-v*` tag gets one from
+   when the version is final and higher than the release marked latest now
+   (or there is none), never for a pre-release; a `cli-v*` tag gets one from
    `release-cli.yml`, never marked latest.
 4. Ops deploys the image that tag built, pinned by its digest, after
    checking its signature as the chart README shows. That check accepts

@@ -336,10 +336,25 @@ class Helpers(unittest.TestCase):
             "v0.1.4a1": "--latest",  # 0.1.4 is higher than its pre-release
             "": "--latest",  # no release yet
             "cli-v0.1.9": "--latest",  # not a hub tag
+            "v0.1.x": "--latest=false",  # unreadable: fails closed
+            "warning: something": "--latest=false",
         }
         for now, expected in cases.items():
             argv = ["hub", "0.1.4", "--part", "flags", "--latest-now", now]
             self.assertEqual(run(argv, None), (0, expected + "\n"), now)
+
+    def test_a_version_it_cannot_read_is_never_higher(self):
+        self.assertTrue(rn.not_higher("0.1", ""))
+        self.assertTrue(rn.not_higher("0.1", "v0.1.4"))
+        self.assertEqual(rn.flags("hub", "0.1", False, ""), ["--latest=false"])
+
+    def test_links_in_code_spans_and_from_the_root_stay(self):
+        text = "cli: [a](a.md), `[x](y.md)`, ``[z](`w`.md)``, [r](/docs/x.md) and [h](//host/x)."
+        self.assertEqual(
+            rn.absolute_links(text, "o/r", "cli-v1.0.0"),
+            "cli: [a](https://github.com/o/r/blob/cli-v1.0.0/a.md), `[x](y.md)`,"
+            " ``[z](`w`.md)``, [r](/docs/x.md) and [h](//host/x).",
+        )
 
     def test_relative_links_in_cli_bullets_become_absolute_at_the_tag(self):
         tree = cli_tree()

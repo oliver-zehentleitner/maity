@@ -58,9 +58,12 @@ BOLD = re.compile(r"- \*\*(?P<text>.+?)\*\*")
 PULLS = re.compile(r"merged since (?P<since>\S+): (?P<count>\d+) pull requests")
 MIGRATIONS = re.compile(r"\b(?:has (?P<count>\d+|one) migrations?\b|(?P<none>No migration)\b)")
 CHART = re.compile(r"The chart goes to (?P<chart>\d+\.\d+\.\d+)")
-# A link target that is neither a URL with a scheme nor an anchor of the page itself.
-RELATIVE_LINK = re.compile(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#)([^)\s]+)\)")
-NEWEST_CLI =re.compile(r"names CLI (?P<cli>\d+\.\d+\.\d+\S*?) as the newest")
+# A link target that is neither a URL with a scheme, a path from the host's root
+# (`/`, `//`) nor an anchor of the page itself.
+RELATIVE_LINK = re.compile(r"\]\((?![a-zA-Z][a-zA-Z0-9+.-]*:|#|/)([^)\s]+)\)")
+# An inline code span: a run of backticks, its text, the same run again.
+CODE_SPAN = re.compile(r"(`+)(?:(?!\1).)+?\1")
+NEWEST_CLI = re.compile(r"names CLI (?P<cli>\d+\.\d+\.\d+\S*?) as the newest")
 
 
 class Git:
@@ -248,12 +251,18 @@ def absolute_links(text: str, repo: str, tag: str) -> str:
     """Markdown links relative to CHANGELOG.md (the repository root) made absolute at the tag.
 
     A release page is not in the repository, so a relative link there leads nowhere.
+    Inline code spans are left as they are: a link written there is text.
     """
 
     def absolute(found: re.Match[str]) -> str:
         return "](" + blob(repo, tag, found.group(1).removeprefix("./")) + ")"
 
-    return RELATIVE_LINK.sub(absolute, text)
+    out, end = [], 0
+    for span in CODE_SPAN.finditer(text):
+        out += [RELATIVE_LINK.sub(absolute, text[end : span.start()]), span.group(0)]
+        end = span.end()
+    out.append(RELATIVE_LINK.sub(absolute, text[end:]))
+    return "".join(out)
 
 
 def changelog_line(source, ref: str, repo: str, tag: str, version: str | None) -> list[str]:
@@ -364,11 +373,21 @@ def flags(kind: str, version: str, backfill: bool, latest_now: str = "") -> list
 
 
 def not_higher(version: str, latest_now: str) -> bool:
-    """True when latest_now is a hub tag of this version or a higher one, compared as versions."""
-    if not latest_now.startswith("v"):
+    """True when latest_now is a hub tag of this version or a higher one, compared as versions.
+
+    It fails closed: a version or a latest_now it cannot read counts as not higher, so
+    the release is not marked latest. No latest release ("") and a CLI tag do not hold
+    the hub's mark back.
+    """
+    mine = version_key(version)
+    if mine is None:
+        return True
+    if latest_now == "" or (
+        latest_now.startswith("cli-v") and version_key(latest_now[5:]) is not None
+    ):
         return False
-    now = version_key(latest_now[1:])
-    return now is not None and version_key(version) <= now
+    now = version_key(latest_now[1:]) if latest_now.startswith("v") else None
+    return now is None or mine <= now
 
 
 def main(argv: list[str] | None = None, source=None) -> int:
