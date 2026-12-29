@@ -6199,6 +6199,7 @@ window.MAITY_I18N["it"] = {
   "unconfirmed.refused.past": "Il termine per confermare questo indirizzo è scaduto.",
   "unconfirmed.refused.rate": "L'email si può inviare al massimo 3 volte al giorno. Riprova più tardi.",
   "unconfirmed.refused.taken": "Questo indirizzo ora appartiene a un altro account. Inseriscine un altro.",
+  "unconfirmed.refused.tries": "Troppi tentativi dalla tua rete in questo momento. Riprova tra circa {minutes} min.",
   "unconfirmed.send_again": "Invia di nuovo l'email",
   "unconfirmed.sending": "Invio in corso…",
   "unconfirmed.sent": "Una nuova email è in arrivo a {address}; il link e il codice precedenti non funzionano più.",
