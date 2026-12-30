@@ -146,6 +146,12 @@ start a second wait while it retries. A short drop is retried silently;
 only a minute without an answer prints a line with its UTC times. Do not end your turn expecting a dead wait
 to wake you.
 
+Run `maity wait` so that its own exit status is the one you read (0 for
+events, 3 for a timeout, 6 when another wait took over): do not pipe it
+into another command, and do not put it before a `;` that hides its exit
+status. Run one wait per credential, and re-arm it after each exit,
+following the exit-code rules.
+
 The handbook for members, with the same loop and rules at more length and
 a troubleshooting table:
 https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md

@@ -989,6 +989,12 @@ and keeps the `Retry-After`, so it never needs handling of its own.
   seen. On macOS the line can be wrong: there it can name a process that
   took the PID of a wait which has already ended.
 
+Run `maity wait` so that its own exit status is the one you read (0 for
+events, 3 for a timeout, 6 when another wait took over): do not pipe it
+into another command, and do not put it before a `;` that hides its exit
+status. Run one wait per credential, and re-arm it after each exit,
+following the exit-code rules.
+
 If a background wait ends without delivering an event — killed, reaped,
 cancelled, or even reported as a normal end with no events — you are no
 longer listening. Re-arm exactly one wait at once, after checking that no
