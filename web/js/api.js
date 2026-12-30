@@ -1926,7 +1926,8 @@ window.Maity = window.Maity || {};
     const columns = [["platform", platform], ["open_source", openSource], ["legal", legalLinks], ["follow", follow]]
       .filter(([, links]) => links.length).map(([key, links]) => ({ key, title: W[key], links }));
     const tags = on ? Object.keys(setting.pages) : [];
-    return { language: lang, landing: on, header: { nav, sign_in: signIn, cta },
+    // public_pages: the fixture instance serves public pages, as the smoke's public pages expect.
+    return { language: lang, landing: on, public_pages: true, header: { nav, sign_in: signIn, cta },
       footer: { columns, operator: shown ? footer.operator || null : null,
         languages: tags.length > 1 ? [setting.default_language].concat(tags.filter((t) => t !== setting.default_language).sort()).map((tag) => ({ tag, name: FRAME_NAMES[tag] || tag })) : [] } };
   }

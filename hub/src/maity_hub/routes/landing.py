@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from maity_hub import (
     campaigns,
     clock,
+    public_pages,
     landing,
     landing_stats,
     legal,
@@ -174,4 +175,7 @@ def get_site_chrome(request: Request, lang: str | None = None) -> Response:
         accept_language=request.headers.get("accept-language"),
         stats=inputs.stats,
     )
+    # Whether this instance serves public pages (MAITY_PUBLIC_PAGES, §16.9), the same for every
+    # caller: the dashboard's "not found" shows its link to /explore only when it is true (§16.11).
+    body["public_pages"] = public_pages.serving()
     return landing.cached_json(request, body, by_language=True)

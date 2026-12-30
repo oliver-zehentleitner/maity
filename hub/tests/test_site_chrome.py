@@ -317,3 +317,22 @@ def test_explore_is_in_the_language_of_its_frame(
     english = reader.get("/explore?lang=en", headers={"Accept-Language": "de"}).text
     assert '<html lang="en"' in english and "<h1>Public projects</h1>" in english
     assert 'href="/?lang=en#s0">Start</a>' in english and ">Los</a>" not in english
+
+
+def test_public_pages_says_whether_the_instance_serves_them(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """§16.7.5, `public_pages`: true while MAITY_PUBLIC_PAGES is on, false otherwise, the same
+    for every caller and without a session."""
+    publish(owner)
+    off = make_client().get(CHROME, params={"lang": "en"})
+    assert off.status_code == 200, off.text
+    assert off.json()["public_pages"] is False
+    on = make_client(public_pages=True)
+    visitor = on.get(CHROME, params={"lang": "en"})
+    assert visitor.status_code == 200, visitor.text
+    assert visitor.json()["public_pages"] is True
+    # The rest of the model is as before.
+    assert {k: v for k, v in visitor.json().items() if k != "public_pages"} == {
+        k: v for k, v in off.json().items() if k != "public_pages"
+    }

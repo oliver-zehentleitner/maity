@@ -15,12 +15,21 @@ window.Maity = window.Maity || {};
   // /explore opens the dashboard tab when signed in and the hub's page for a visitor (§16.11).
   const explore = () => h("a", { href: "/explore" }, M.t("not_found.explore"));
 
-  // The ways on: the sign-in back to this address (a visitor), the start, the public projects.
+  // The ways on: the sign-in back to this address (a visitor), the start, and the public projects
+  // only where the hub says it serves public pages (GET /site/chrome's public_pages, §16.7.5,
+  // §16.11; req-3pydyh3rbzc7). The link is left out when the field is false, missing, or the read
+  // fails, so the list starts without it and gets it once the answer says true.
   function ways(signedIn, path) {
     const items = signedIn
-      ? [h("a", { href: "/all" }, M.t("not_found.all")), explore()]
-      : [h("a", { href: M.route.withNext("/login", path) }, M.t("not_found.sign_in")), h("a", { href: "/" }, M.t("not_found.start")), explore()];
-    return h("ul", { class: "not-found-ways" }, items.map((a) => h("li", null, a)));
+      ? [h("a", { href: "/all" }, M.t("not_found.all"))]
+      : [h("a", { href: M.route.withNext("/login", path) }, M.t("not_found.sign_in")), h("a", { href: "/" }, M.t("not_found.start"))];
+    const list = h("ul", { class: "not-found-ways" }, items.map((a) => h("li", null, a)));
+    if (M.api && M.i18n && M.i18n.frameAddress) {
+      M.api.get(M.i18n.frameAddress()).then((model) => {
+        if (model && model.public_pages === true && list.isConnected !== false) append(list, h("li", null, explore()));
+      }, () => {});
+    }
+    return list;
   }
 
   // Without a session: the page in the frame (§16.7.5), as the sign-in stands in it. `bar` is the

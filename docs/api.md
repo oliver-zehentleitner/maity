@@ -36459,6 +36459,7 @@ from the hub's catalogue in `language`.
 ```json
 { "language": "de",
   "landing": true,
+  "public_pages": true,
   "header": { "nav": [ { "label": "So geht's", "href": "/?lang=de#s2" } ],
               "sign_in": { "label": "Anmelden", "href": "/login?lang=de" },
               "cta": { "label": "Konto anlegen", "href": "/register?lang=de" } },
@@ -36475,7 +36476,15 @@ from the hub's catalogue in `language`.
               "languages": [ { "tag": "de", "name": "Deutsch" }, { "tag": "en", "name": "English" } ] } }
 ```
 
-- **Only what the landing page shows.** The model holds what the public
+- **`public_pages`.** `GET /site/chrome` answers one more field,
+  `public_pages`, a boolean: `true` when this instance serves public pages
+  (`MAITY_PUBLIC_PAGES` on, §16.9) and `false` otherwise; it is the same
+  for every caller and needs no session. The dashboard's "not found" page
+  (§16.11), signed out and signed in, shows its link "Public projects" to
+  `/explore` only when `public_pages` is `true`, and leaves it out when the
+  field is `false`, missing, or the read fails.
+- **Only what the landing page shows.** Apart from `public_pages`, the
+  model holds what the public
   landing page and the legal pages already show to every visitor, and
   nothing more: the header's links, the call to action, the legal pages
   that are set, the social links and the operator line. It holds no
@@ -38059,6 +38068,9 @@ where the first segment is not reserved (below):
   shows the project, or its own view of the person or organisation, and
   offers **View public page** where a page is served, which opens the
   address with `?as=public` (§16.9).
+- The dashboard's "not found", signed out and signed in, shows its link
+  "Public projects" to `/explore` only where this instance serves public
+  pages, which `GET /site/chrome` says in `public_pages` (§16.7.5).
 - Both answers carry `Vary: Cookie`; a visitor's page inside the shell carries
   `Vary: Cookie, Accept-Language` (§16.9).
 
