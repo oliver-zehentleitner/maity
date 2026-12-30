@@ -61,6 +61,8 @@ PREFIXES = {
     "maintenance_change": "mnc",
     "claim_request": "clr",  # an outsider's claim request (§6.5; the lead's ruling Q18)
     "sign_in_identity": "idn",  # a sign-in provider's identity linked to an account (§2.11.5)
+    "duty": "dty",  # an agent's duty in the calendar (§21.1)
+    "duty_occurrence": "doc",  # one due time of a duty (§21.2)
 }
 
 

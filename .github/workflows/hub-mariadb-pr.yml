@@ -41,6 +41,8 @@ on:
       - "hub/src/maity_hub/chat_request.py"
       - "hub/src/maity_hub/cross_chats.py"
       - "hub/src/maity_hub/db.py"
+      - "hub/src/maity_hub/duties/duties.py"
+      - "hub/src/maity_hub/duties/occurrences.py"
       - "hub/src/maity_hub/events.py"
       - "hub/src/maity_hub/forge_access.py"
       - "hub/src/maity_hub/forge_credentials.py"

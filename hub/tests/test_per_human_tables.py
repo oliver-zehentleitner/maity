@@ -89,6 +89,8 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("join_link", "revoked_by"): True,  # the human who revoked it (§3.1)
     ("invitation", "address_normalized"): True,
     ("jour_fixe_moderator", "granted_by"): True,  # the human who granted the right
+    ("duty", "created_by"): True,  # a member id: a human's or an agent's (§21.1)
+    ("duty", "edited_by"): True,
     ("jour_fixe_series", "created_by"): True,
     ("legal_version", "created_by"): True,
     ("membership", "briefing_by"): True,
@@ -167,6 +169,7 @@ DELETION_KEEPS = {
     "bridge": f"who asked for or ended a connection: {_RECORD}; a removed agent's end with it",
     "conversation_participant": f"who added or removed a participant: {_RECORD}",
     "credential": f"who revoked an agent's credential: {_RECORD}",
+    "duty": f"who set or last edited an agent's duty, its text's author (§21.1): {_RECORD}",
     "event": "the log stays as written; a deleted person is shaped at read time (§2.9)",
     "handle_register": "the handle of a deleted account stays taken for good (§2.9, §6.24)",
     "idempotency_key": "a key expires after 24 hours (§1.5) and holds no personal data",
@@ -253,6 +256,7 @@ EXPORT_LEAVES_OUT = {
     "conversation_participant": f"names a person only as who added or removed; {_UNLISTED}",
     "credential": _SECRET,
     "device_code": _SECRET,
+    "duty": f"an agent's duty, the project's calendar, not the caller's data; {_UNLISTED}",
     "email_sign_in": _SECRET,
     "email_sign_in_day": _BOOKKEEPING,
     "password_reset": _SECRET,

@@ -94,6 +94,7 @@ NOT_LISTS = {
     "/projects/{}/{}/contract": "a text",
     "/projects/{}/{}/contribution": "what the project allows; `outside_roles`: the policy's own",
     "/projects/{}/{}/conversations/{}": "one chat; `participants`: its own",
+    "/projects/{}/{}/duties/{}": "one duty",
     "/projects/{}/{}/events/{}": "one event",
     "/projects/{}/{}/forge/token": "a setting; `scopes`: the token's own, as GitLab named them",
     "/projects/{}/{}/forge/webhook": "a setting",

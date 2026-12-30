@@ -4199,6 +4199,47 @@ def test_nl_request_id_withdraws_the_leftover_requests_once_and_drops_the_column
         assert after[request_id] == requests[request_id], request_id
 
 
+def test_agent_duties_adds_three_empty_tables_and_its_downgrade_drops_them(
+    engine: Engine,
+) -> None:
+    """20261228120000 (§21, C1): `duty`, `duty_occurrence` and `duty_wake` come empty, with no
+    backfill; the downgrade drops them with every duty written since, and the upgrade adds them
+    again, empty."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261228120000_agent_duties"
+    names = {"duty", "duty_occurrence", "duty_wake"}
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    assert not names & set(inspect(engine).get_table_names())
+    owner = factory.human(engine, "owner")
+    project_id = factory.project(engine, "calendar")
+    member = factory.membership(engine, project_id, "owner", human_id=owner)
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        assert names <= set(inspect(engine).get_table_names())
+        with engine.connect() as conn:
+            assert conn.execute(select(t.duty)).first() is None
+            assert conn.execute(select(t.duty_occurrence)).first() is None
+        now = clock.now()
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.duty).values(
+                    id="dty-1", project_id=project_id, owner_member_id=member, title="A duty",
+                    schedule={"at": "2027-01-01T00:00:00Z"}, anchor=now, remind_minutes=30,
+                    escalate_after=3, max_snoozes=3, enabled=True, self_set=False,
+                    created_by=owner, created_at=now, updated_at=now, version=1,
+                )  # fmt: skip
+            )
+        downgrade(engine, _before(engine, rev))
+        assert not names & set(inspect(engine).get_table_names())
+
+
 def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
     engine: Engine,
 ) -> None:

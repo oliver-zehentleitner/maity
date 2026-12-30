@@ -54,6 +54,8 @@ WAIT = timedelta(minutes=10)
 ESCALATE = timedelta(minutes=30)
 INTERVAL = 60.0  # seconds between the worker's checks
 ESCALATED = "member_not_listening_escalated"
+# Wakes that wait for nobody (§5.3): their own reminder and escalation report the silence.
+NEVER_WAITS = frozenset({"duty_due"})
 
 
 def called(conn: Connection, session_id: str | None, stored: datetime | None) -> None:
@@ -98,7 +100,10 @@ def waits_for(
     watched: frozenset[int] = frozenset(),
     outside: bool = False,
 ) -> bool:
-    """Whether the event waits for this instance (§5.3)."""
+    """Whether the event waits for this instance (§5.3). A `duty_due` wakes its holder but
+    waits for nobody: the duty's own escalation reports a holder that does not answer (§21.3)."""
+    if row.kind in NEVER_WAITS:
+        return False
     dormant = credential.dormant_since is not None  # only its own token counts (§6.17)
     if events.wakes(
         row,

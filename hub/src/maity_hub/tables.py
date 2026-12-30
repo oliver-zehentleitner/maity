@@ -2323,6 +2323,91 @@ jour_fixe_tag = Table(
     **MYSQL_TABLE,
 )
 
+# --- the agent calendar (§21) ----------------------------------------------------------
+#
+# A duty (§21.1): a member duty of one agent membership (`owner_member_id`); a role duty is
+# not built yet (C3), so the column is never null in C1. `schedule` is `{at}` or
+# `{recurrence, times, timezone}`; `anchor` is where its due times count from (as
+# `jour_fixe_series.anchor`), `last_slot` the last due time the worker handled. `self_set`:
+# the agent set it for itself (`created_by` its own id), fixed at create, which decides the
+# bounds of §21.1. A deleted duty's row goes; its occurrences keep `duty_id` (§21.2).
+duty = Table(
+    "duty",
+    metadata,
+    _id(primary_key=True),
+    _ref("project_id", "project.id", nullable=False),
+    _membership_ref("owner_member_id"),
+    Column("title", String(TITLE), nullable=False),
+    Column("body", Text),
+    Column("schedule", JSON_VALUE, nullable=False),
+    Column("anchor", UtcDateTime, nullable=False),
+    Column("last_slot", UtcDateTime),
+    Column("next_due_at", UtcDateTime, index=True),
+    Column("remind_minutes", Integer, nullable=False),
+    Column("escalate_after", Integer, nullable=False),
+    Column("max_snoozes", Integer, nullable=False),
+    Column("escalate_to", String(ID)),  # a member id; null is `reports_to`
+    Column("enabled", Boolean, nullable=False),
+    Column("self_set", Boolean, nullable=False),
+    Column("created_by", String(ID), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("edited_by", String(ID)),
+    Column("edited_at", UtcDateTime),
+    Column("updated_at", UtcDateTime, nullable=False),
+    Column("version", Integer, nullable=False),
+    Index("ix_duty_project_owner", "project_id", "owner_member_id", "enabled"),
+    **MYSQL_TABLE,
+)
+
+# An occurrence (§21.2): one due time of a duty. `duty_id` has no foreign key, since a deleted
+# duty's occurrences keep it. UNIQUE (duty_id, due_at) is the worker's idempotency key.
+# `last_attempt` is the `attempt` of the last `duty_due` written (null: none yet), `due_done`
+# whether the due step ran (its `duty_due`, or for a paused holder its escalation), and
+# `last_due_seq` that event's seq, which the ack test of §21.3 compares with the session's
+# cursor. `request_id` is the owner's inbox request of an escalation, withdrawn on close.
+duty_occurrence = Table(
+    "duty_occurrence",
+    metadata,
+    _id(primary_key=True),
+    _ref("project_id", "project.id", nullable=False),
+    Column("duty_id", String(ID), nullable=False),
+    Column("due_at", UtcDateTime, nullable=False),
+    _membership_ref("holder_member_id", nullable=False),
+    Column("holder_instance", String(INSTANCE)),
+    Column("offered_to", JSON_VALUE, nullable=False),
+    Column("state", String(16), nullable=False),  # pending, done, skipped, missed
+    Column("reminders", Integer, nullable=False),
+    Column("unanswered", Integer, nullable=False),
+    Column("snoozes", Integer, nullable=False),
+    Column("missed_slots", Integer, nullable=False),
+    Column("next_remind_at", UtcDateTime),
+    Column("escalated_at", UtcDateTime),
+    Column("escalated_to", String(ID)),  # the member id the escalation reached
+    Column("last_attempt", Integer),
+    Column("due_done", Boolean, nullable=False),
+    Column("last_due_seq", BIG_ID),
+    Column("cover", JSON_VALUE),
+    Column("closed", JSON_VALUE),
+    Column("request_id", String(ID)),
+    Column("created_at", UtcDateTime, nullable=False),
+    UniqueConstraint("duty_id", "due_at", name="uq_duty_occurrence_duty_due"),
+    Index("ix_duty_occurrence_state_remind", "state", "next_remind_at"),
+    Index("ix_duty_occurrence_holder", "project_id", "holder_member_id", "state"),
+    **MYSQL_TABLE,
+)
+
+# The 15-minute gate on the wakes of an agent's own duties (§21.1, "Wakes from an agent's own
+# duties"): when the last `duty_due` of them went to the member. Kept off `membership`.
+duty_wake = Table(
+    "duty_wake",
+    metadata,
+    _ref("project_id", "project.id", nullable=False),
+    _membership_ref("membership_id", nullable=False),
+    Column("last_at", UtcDateTime, nullable=False),
+    PrimaryKeyConstraint("project_id", "membership_id"),
+    **MYSQL_TABLE,
+)
+
 # The minutes in which an agent membership had an instance online (§20.2): the default
 # moderator order counts them over 24 hours. Shown to nobody, pruned after a day.
 presence_minute = Table(

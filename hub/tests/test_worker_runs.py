@@ -157,7 +157,7 @@ def test_every_worker_claims_its_pass() -> None:
     """A new worker fails here until it follows the rule, or is named as staying per pod."""
     package = Path(maity_hub.__file__).parent
     workers = [p for p in package.rglob("*.py") if "\nclass Worker" in p.read_text()]
-    assert len(workers) == 20
+    assert len(workers) == 21
     assert [
         p.name
         for p in workers
@@ -196,6 +196,7 @@ SWEEPS = {
         5,
     ),
     "commitment": ("commitment", "maity-commitment", "the commitment sweep failed", True, False, 5),
+    "duties.worker": ("duties", "maity-duties", "the duty sweep failed", True, True, 5),
     "idempotency": (
         "idempotency",
         "maity-idempotency",

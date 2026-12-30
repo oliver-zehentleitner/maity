@@ -48,7 +48,10 @@ defaults:
 jobs:
   # Which parts a pull request touches, from its merge commit against the base it
   # merges into: a suite runs only when its part changed. A push to main, or a
-  # change to this workflow, runs everything.
+  # change to this workflow, runs everything. Two kinds of file under hub/ start less than the
+  # rest of hub/ (context/process.md, the entry on the hub's context files): a Markdown file under
+  # hub/context/ starts hub-dist alone of the hub's jobs, and hub/README.md and
+  # hub/loadtest/README.md start every hub job but hub-postgresql (the part `pg`).
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30  # a hang fails here, not after GitHub's 6 h (context/process.md, the entry on job timeouts)
@@ -63,6 +66,7 @@ jobs:
       contract: ${{ steps.paths.outputs.contract }}
       vendor: ${{ steps.paths.outputs.vendor }}
       dist: ${{ steps.paths.outputs.dist }}
+      pg: ${{ steps.paths.outputs.pg }}
     defaults:
       run:
         working-directory: .
@@ -76,20 +80,42 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          parts="hub image join web e2e cli helm contract vendor dist"
+          parts="hub image join web e2e cli helm contract vendor dist pg"
           if [ "$EVENT" != pull_request ]; then
             for part in $parts; do echo "$part=true" >> "$GITHUB_OUTPUT"; done
             exit 0
           fi
-          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # One path a line. --no-renames: a moved file is listed under its old path and its new one, so a
+          # file moved out of hub/ still counts as a change of hub/ (with rename detection only the new path
+          # is listed). core.quotePath=false: a name with a byte outside ASCII is listed as it is, not in
+          # quotes with octal escapes, which no pattern below matches. A failing git fails the step here
+          # (bash -e), before any output is written.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
+          # For each part, each changed file takes the first arm that matches it. An arm that ends in
+          # `hit=true` starts the part; an arm without it leaves the file out of the part, and the other
+          # changed files still count, so a pull request that also changes a file of the part runs it.
+          # A `*` in a pattern matches `/` too: hub/context/*.md is every Markdown file below hub/context/.
           for part in $parts; do
             hit=false
             while IFS= read -r file; do
               [ -n "$file" ] || continue
               case "$part:$file" in
                 *:.github/workflows/ci.yml) hit=true ;;
+                # The hub's context files (hub/context/*.md, the reasons behind the hub's code): no hub code,
+                # test or script opens them, the image's build context leaves them out
+                # (deploy/Dockerfile.dockerignore) and the wheel does not carry them. They start none of the
+                # parts named here; this arm stands before those parts' own arms, which would match hub/*.
+                # `dist` is not named: the sdist that hub-dist builds carries every file under hub/, these too.
+                # A file under hub/context/ that is not Markdown stays a change of the hub.
+                hub:hub/context/*.md|image:hub/context/*.md|join:hub/context/*.md|e2e:hub/context/*.md|contract:hub/context/*.md|pg:hub/context/*.md) ;;
                 hub:hub/*|hub:docs/join-page.md) hit=true ;;
+                # pg starts hub-postgresql alone: what `hub` matches, but for the two README files. hub/README.md
+                # is read by tests/test_settings_overview.py, which hub-sqlite runs without a database server, and
+                # by the wheel's metadata (hub-wheel, hub-dist, hub-image); hub/loadtest/README.md by none. Both
+                # still start every other hub job. This arm stands before pg's own, which would match them.
+                pg:hub/README.md|pg:hub/loadtest/README.md) ;;
+                pg:hub/*|pg:docs/join-page.md) hit=true ;;
                 image:hub/*|image:docs/join-page.md|image:deploy/Dockerfile*) hit=true ;;
                 # .github/actions/: the install steps join-smoke, join-windows and web-e2e share
                 join:hub/*|join:cli/*|join:docs/join-page.md|join:.github/actions/*) hit=true ;;
@@ -342,7 +368,8 @@ jobs:
   # The contract tests: the test files that read docs/api.md (the endpoint index against the
   # routes, the reserved paths, the guide texts), on SQLite. A change of the contract alone does not start the
   # hub jobs (`hub` does not list docs/api.md: the database jobs take about an hour); this part
-  # does, and a change under hub/ or to cli/runner/src/maity_runner/capabilities.py (test_runner_confinement) starts it too. It is in ci-ok.
+  # does, and a change under hub/ (but for the Markdown files under hub/context/, which no test reads) or to
+  # cli/runner/src/maity_runner/capabilities.py (test_runner_confinement) starts it too. It is in ci-ok.
   hub-contract:
     needs: changes
     if: needs.changes.outputs.contract == 'true'
@@ -491,9 +518,12 @@ jobs:
         uses: ./.github/actions/install-cli-isolated
       - run: hub/scripts/smoke_join.sh
 
+  # Gated on `pg`, not `hub`: a pull request that changes only the hub's context files or its two README files
+  # does not start the three shards (35 to 57 minutes each, on the runners every merge waits for). The job is
+  # then skipped as a whole by this `if:`, and ci-ok counts a skipped job as not needed (context/process.md).
   hub-postgresql:
     needs: changes
-    if: needs.changes.outputs.hub == 'true'
+    if: needs.changes.outputs.pg == 'true'
     runs-on: ${{ (vars.HUB_RUNNER_LABEL != '' && ((github.event_name == 'push' && contains(format(' {0} ', vars.HUB_RUNNER_TYPES || 'sqlite pg maria'), ' pg ')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && contains(format(' {0} ', vars.HUB_RUNNER_TYPES), ' pg ')))) && fromJSON(format('["self-hosted","{0}-pg"]', vars.HUB_RUNNER_LABEL)) || 'ubuntu-latest' }}
     # A pull request from a branch of this repository goes to the pg runners too, but only when HUB_RUNNER_TYPES
     # names pg (no default for it here: unset or empty keeps pull requests hosted); a pull request from a fork, or

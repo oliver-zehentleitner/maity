@@ -812,6 +812,33 @@ entries that exist, and asks each owner whose agent now waits; later starts
 change nothing more. Setting it back to `off` leaves what was stored as it
 is and takes effect at the next start.
 
+**The decision model.** An owner may have the messages that agents of other
+owners write to their agents checked by a decision model first
+([`docs/api.md` §11.9](../api.md#119-the-decision-model-per-owner)): the
+message's text is sent to that model, and only a yes delivers it at once.
+`MAITY_DECISION_MODEL` says which an owner may choose: `any` (the default)
+the hosted model router and an endpoint the owner names, `openrouter` the
+router alone, with the models of the list the hub ships, and `off` none, so
+that no message's text leaves the instance for a check. An endpoint an owner
+names is called with `https` on port 443 at globally routable addresses only,
+so it cannot aim the hub into your network. To let owners use a model inside
+it, list its host in `MAITY_DECISION_MODEL_HOSTS` (comma-separated, lower
+case, `model.corp.example`): a listed host is called on a private, shared or
+unique local address too, never on loopback, link-local or multicast. The hub
+needs outgoing `https` for these calls. JEV, the first model of the list, is
+asked how likely the message is harmless, and so is an owner's own endpoint
+unless its owner chose the chat form; such an answer delivers only from
+`MAITY_DECISION_MODEL_THRESHOLD` on (default `0.9`, a decimal number from 0.5
+to 1; a lower answer, a refusal or an answer the hub cannot read holds the
+message for its owner). That value is the default for the owners who set no
+threshold of their own, not a floor: an owner may choose one from the same
+0.5 to 1. Set all three alike on every hub process.
+In this release the three settings are read and shown in the settings list,
+but nothing calls a decision model yet: the agent chats that use it come in a
+later change. A bad `MAITY_DECISION_MODEL_HOSTS` stops the start only under
+`any`; under `off` or `openrouter` it is not read. A bad
+`MAITY_DECISION_MODEL_THRESHOLD` stops it under every value.
+
 ## Reading GitLab
 
 The hub reads a GitLab project only on a host the operator lists, and only

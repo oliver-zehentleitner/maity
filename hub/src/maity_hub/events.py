@@ -1588,6 +1588,12 @@ NON_WAKING = frozenset(
         # A not-listening episode's start and end: its boss is woken only by
         # `member_not_listening_escalated`, 30 minutes on (§5.3).
         "member_not_listening",
+        # A duty's end and its change are read, never work (§21.5): only `duty_due` wakes the
+        # holder, and `duty_escalated` its target (`wakes`).
+        "duty_done",
+        "duty_skipped",
+        "duty_missed",
+        "duty_changed",
     }
 )
 
@@ -1782,6 +1788,19 @@ def wakes(
         # the admins and the owner wake nobody, nor does the episode's start or end
         # (NON_WAKING) (§5.3, §8.2). Humans hear of it through the owner's digest.
         if membership.agent_id is None or f"member:{principal}" not in (row.audience or []):
+            return False
+        chosen = (row.wakes or {}).get(principal)
+        return chosen is None or instance is None or instance in chosen
+    if row.kind == "duty_escalated":
+        # It wakes its one target, of a team the instances its wake rule chose; the holder
+        # reads it in its `member:` and is not woken by it (§21.3, §8.2). A human target is
+        # told by the inbox request the escalation files, never woken by the event itself.
+        holder = ((row.payload or {}).get("holder") or {}).get("member_id")
+        if (
+            membership.agent_id is None
+            or principal == holder
+            or f"member:{principal}" not in (row.audience or [])
+        ):
             return False
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
