@@ -127,6 +127,8 @@ def write(
                 # no window bounds says nothing, whichever of this write and the repair of
                 # the row comes first (what an older version stored goes with the next write)
                 (new.reset.is_(None) & (b.reset.is_(None) | (b.reset > latest)), None),
+                # a write without a window says nothing of the stored window's count
+                (new.reset.is_(None), b.remaining),
                 (b.reset > latest, new.remaining),
                 (newer, new.remaining),
                 (new.reset < b.reset, b.remaining),

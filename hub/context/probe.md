@@ -1877,6 +1877,7 @@ status; this covers the refusals that leave no status.
 **Evidence:** inferred
 **Source:** card tsk-e77g3nhqqnex, follow-up of PR #2592 (merged as 68527e29): the post-merge review the owner ordered (seq 305865, P1 and P2) and the lead's order on it (seq 305867, 306103: a follow-up pull request from main, no revert); where the count is dropped (in `_take` once a hold is over, in `_note_here` right after the hold is set, and in the shared row) is the coder's choice, not stated in the review or the order; `hub/tests/test_forge_transport.py` (`test_a_low_remaining_without_a_usable_reset_holds_once_and_then_reads_again`, `test_a_count_whose_poisoned_window_is_dropped_in_take_goes_with_it`, `test_a_count_whose_poisoned_window_is_dropped_in_note_goes_with_it`, `test_a_new_window_without_a_usable_remaining_carries_no_count_of_the_old_one`), `hub/tests/test_shared_budget.py` (`test_a_count_without_a_window_is_not_shared_and_holds_another_pod_once`), `hub/tests/test_forge_access.py` (`test_a_fresh_read_that_crosses_the_stand_in_deadline_is_forge_unavailable_on_the_views`)
 **Revisit when:** the forge starts to send a count of reads left without a reset on purpose (a limit with no fixed window), or the §11.5 views get a refusal of their own for a stand-in installation that ran out
+**See:** probe.md#one-transport-to-github-and-every-call-of-the-api-counts-against-its-sources-budget — ca19bd24-dbe1-410e-a90b-84eb94afc4e2 — as of 2026-12-30
 
 A budget's `remaining` (ca19bd24) is the count the forge said was left in the window its
 `X-RateLimit-Reset` names. Without a window it says nothing about when reads are possible
@@ -1892,6 +1893,11 @@ again, so it is used once and not kept:
   `_says_nothing` never let such a budget go. It now says nothing once its hold is over.
 - A stored window that is poisoned is dropped with its count in `_take` and `_note_here`,
   as `_shared` and `_merge` already did.
+- `_merge` ignores a shared count whenever the shared window is absent or rejected, also
+  when the process holds a window of its own: otherwise an older replica's windowless count
+  would become the count of that local window and could hold it until its end. The shared
+  hold (`until`) still applies. A write to the shared row that names no window likewise
+  leaves the count of a stored window as it is.
 - A newer window in `_note_here` drops the old window's count whether or not the answer
   carries a usable count of its own, as `_merge` and the shared row take a new window.
   Before, an answer with a later reset and no count kept the old, spent count, which then

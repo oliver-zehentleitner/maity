@@ -141,6 +141,32 @@ def test_a_later_window_without_a_remaining_takes_it_as_the_row_does() -> None:
     assert (budget.remaining, budget.reset) == (None, 200.0)
 
 
+@pytest.mark.parametrize("local", [4000, None])
+def test_a_warm_window_keeps_its_count_when_it_merges_a_legacy_count_without_a_window(
+    local: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A count an older version left in the shared row without a window says nothing of the
+    window this process holds; the hold that row carries still counts."""
+    now = float(int(time.time()))
+    monkeypatch.setattr(time, "time", lambda: now)
+    reset = now + HOUR
+    legacy = SimpleNamespace(until=0.0, limit=5000, remaining=0, reset=None)
+    budget = forge._Budget(limit=5000, remaining=local, reset=reset)
+    forge._merge(budget, legacy, now)
+    assert (budget.remaining, budget.reset, budget.until) == (local, reset, 0.0)
+
+    monkeypatch.setattr(forge, "_budgets", {})
+    monkeypatch.setattr(shared_budget, "read", lambda source: legacy)
+    forge._budgets[SOURCE] = forge._Budget(limit=5000, remaining=local, reset=reset)
+    assert forge._take(SOURCE) is None
+    assert (forge._budgets[SOURCE].remaining, forge._budgets[SOURCE].reset) == (local, reset)
+
+    legacy.until = now + 30
+    held = forge._take(SOURCE)
+    assert held is not None and held.timestamp() == now + 30
+    assert (forge._budgets[SOURCE].remaining, forge._budgets[SOURCE].reset) == (local, reset)
+
+
 # --- a count is what the column holds, and a poisoned row is healed (`forge._shared`) -----------
 
 
@@ -277,3 +303,18 @@ def test_a_row_an_older_version_left_with_a_count_and_no_window_holds_nothing_af
     assert forge._take(SOURCE) is None
     forge._note(SOURCE, {}, spent=False)
     assert _row(shared).remaining is None
+
+
+@pytest.mark.parametrize("stored", [4000, None])
+@pytest.mark.parametrize("written", [0, 3000, 4500, None])
+def test_a_write_without_a_window_keeps_the_count_of_the_stored_window(
+    shared: Engine, stored: int | None, written: int | None
+) -> None:
+    """A direct write that names no window changes no count of the window the row has, and its
+    hold still reaches the row."""
+    now = float(int(time.time()))
+    reset = now + HOUR
+    shared_budget.write(SOURCE, 5000, stored, reset, 0.0)
+    shared_budget.write(SOURCE, 5000, written, None, now + 30)
+    row = _row(shared)
+    assert (row.remaining, row.reset, row.until) == (stored, reset, now + 30)

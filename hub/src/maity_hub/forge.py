@@ -776,10 +776,8 @@ def _merge(budget: _Budget, shared: Any, now: float | None = None) -> None:
     now = time.time() if now is None else now
     budget.until = max(_sane_until(budget.until, now), _sane_until(shared.until, now))
     shared_reset = _sane_reset(shared.reset, now)
-    # what a window that is no window left says nothing
-    shared_remaining = (
-        None if shared.reset is not None and shared_reset is None else shared.remaining
-    )
+    # a shared count without a window (none was stored, or it was no window) says nothing
+    shared_remaining = None if shared_reset is None else shared.remaining
     if shared_reset is not None and budget.reset is not None and shared_reset < budget.reset:
         return
     if shared.limit is not None:
