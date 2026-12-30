@@ -12,11 +12,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 from maity_hub import (
     campaigns,
     clock,
-    public_pages,
     landing,
     landing_stats,
     legal,
     previews,
+    public_pages,
     render,
     visitor_language,
 )
