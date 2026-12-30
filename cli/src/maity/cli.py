@@ -135,7 +135,12 @@ def _load_texts(args: argparse.Namespace) -> None:
         if path is not None:
             if value is not None:
                 raise UsageError(f"{flag}: give the text or a file, not both")
-            setattr(args, attr, _read_text_file(path, flag))
+            file_option = (
+                "--last-file"
+                if file_attr == "message_file"
+                else "--" + (file_attr or "").replace("_", "-")
+            )
+            setattr(args, attr, _read_text_file(path, flag, file_option=file_option))
         elif value == "-":
             if stdin_used:
                 raise UsageError("only one text can come from stdin (-); use a file for the other")

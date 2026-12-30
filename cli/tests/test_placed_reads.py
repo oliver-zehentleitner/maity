@@ -491,3 +491,127 @@ def test_the_agy_scratch_root_is_resolved_so_a_symlinked_temp_dir_still_reads(
     (private / clonecheck.SCRATCH_RECORD).write_text(f"{through_link}\n")
     with pytest.raises(session_module.UsageError):
         common_module._read_text_file(str(through_link / "review.json"), "--review-file")
+
+
+# --- a missing or invalid device or inode of the clone's .git -------------------------------
+
+
+@posix
+@walks
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        (clonecheck.GIT_DEVICE_ENV, None),
+        (clonecheck.GIT_INODE_ENV, None),
+        (clonecheck.GIT_DEVICE_ENV, ""),
+        (clonecheck.GIT_DEVICE_ENV, "invalid-pin-value"),
+        (clonecheck.GIT_INODE_ENV, "\u0661\u0662\u0663"),
+    ],
+    ids=["no-device", "no-inode", "empty-device", "invalid-device", "non-ascii-inode"],
+)
+def test_say_without_the_runners_pin_explains_the_refused_file_read(
+    placed: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    value: str | None,
+) -> None:
+    """The placement's other variables stay; only one pin is lost or invalid. Inline text is
+    sent, a file is refused with the reason, and the same file is sent once the pin is back."""
+    fake.routes[("POST", f"{P}/events")] = lambda s: (201, {"seq": 7})
+    (placed / "message.md").write_text("from the file\n")
+    pin = os.environ[name]
+    if value is None:
+        monkeypatch.delenv(name)
+        problem = f"{name} is not set"
+    else:
+        monkeypatch.setenv(name, value)
+        problem = f"{name} is invalid (expected ASCII digits)"
+
+    def sent() -> list[str]:
+        return [
+            s.json()["body"] for s in fake.seen if s.method == "POST" and s.path == f"{P}/events"
+        ]
+
+    from_file = ["say", "agt-a", "--type", "notice", "--body-file", "message.md"]
+    assert cli.main(from_file) == session_module.EXIT_USAGE
+    err = capsys.readouterr().err
+    start = f"--body-file: {problem} in this command's environment, so the file was not read."
+    assert start in err
+    assert (
+        "Unlike input that reads no file, reading a file needs MAITY_GIT_DEVICE and"
+        " MAITY_GIT_INODE to identify the clone's .git and refuse files inside it."
+    ) in err
+    assert (
+        "Run the command with the environment the runner gave the session, or ask the runner's"
+        " operator to upgrade the runner and restart the placement."
+    ) in err
+    assert "inline" not in err.lower()
+    if value:
+        assert value not in err
+    assert not [s for s in fake.seen if s.method == "POST"]
+
+    # Other users of the same check keep their refusal.
+    with pytest.raises(clonecheck.Refused) as shared:
+        with clonecheck.opened_clone(placed):
+            pass
+    assert str(shared.value) == (
+        f"{name} is not set, so the clone's .git is unknown; the runner sets it"
+        " when it starts a session: restart the placement"
+    )
+
+    assert cli.main(["say", "agt-a", "--type", "notice", "from the command line"]) == 0
+    assert sent() == ["from the command line"]
+
+    monkeypatch.setenv(name, pin)
+    capsys.readouterr()
+    assert cli.main(from_file) == 0
+    assert sent() == ["from the command line", "from the file\n"]
+
+    inner = placed / ".git" / "maity"
+    inner.mkdir(exist_ok=True)
+    (inner / "inner.md").write_text("inside git\n")
+    assert cli.main(["say", "agt-a", "--type", "notice", "--body-file",
+                     ".git/maity/inner.md"]) == session_module.EXIT_USAGE  # fmt: skip
+    assert "under the clone's .git" in capsys.readouterr().err
+
+    (placed / ".git").rename(placed / "git-kept")
+    try:
+        (placed / ".git").mkdir()
+        assert cli.main(from_file) == session_module.EXIT_USAGE
+        assert "the clone's .git is not the directory it was when the session started" in (
+            capsys.readouterr().err
+        )
+        (placed / ".git").rmdir()
+    finally:
+        (placed / "git-kept").rename(placed / ".git")
+    assert sent() == ["from the command line", "from the file\n"]
+
+
+@posix
+@walks
+@pytest.mark.parametrize(
+    "command",
+    ["ask --body-file", "--summary-file", "--last-file", "--next-file", "--review-file"],
+)
+def test_each_file_option_without_the_device_names_itself(
+    placed: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    monkeypatch.delenv(clonecheck.GIT_DEVICE_ENV)
+    (placed / "message.md").write_text("from the file\n")
+    assert cli.main(COMMANDS[command]("message.md")) == session_module.EXIT_USAGE
+    err = capsys.readouterr().err
+    option = command.split()[-1]
+    assert f"{option}: MAITY_GIT_DEVICE is not set in this command's environment" in err
+
+    restricted = COMMANDS["task restricted set --file"]("message.md")
+    assert cli.main(restricted) == session_module.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert common_module.QUIET_REFUSAL in err
+    assert "MAITY_GIT_DEVICE" not in err
+    assert not [s for s in fake.seen if s.method == "POST"]

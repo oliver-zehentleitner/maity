@@ -4832,6 +4832,57 @@ repository stays in `.git/maity` by name: Codex's maity runs in its
 sandbox, so a decoy's program runs there too (review of #1683 round 2,
 in a Codex-like bwrap: once inside, never outside).
 
+## A missing clone pin gives the file-read path its own refusal
+
+**Id:** 417c15ec-c4ed-4031-af91-ae6904ed9b93
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's decision on card tsk-rja88vtvnefy, 2026-12-30 (confirmed: no fallback, the guards unchanged, a three-sentence refusal on the file-read path only, the inline alternative in `docs/agents.md`); code reading of main 25afebdd2, `cli/runner/src/maity_runner/adapters.py` (`launch`) and `cli/src/maity/clonecheck.py` (`opened_clone`); 594787058 (#2237)
+**See:** runner.md#maity-takes-the-clones-git-only-as-the-directory-the-runner-recorded — e44249f8-15d0-4104-8940-5ff48decd412 — as of 2026-12-31
+**See:** runner.md#under-a-placement-maity-reads-a-file-for-the-agent-only-inside-the-clone-or-the-placements-scratch-and-writes-no-attachment-to-standard-output — 783e476c-3975-43de-9c4e-7c3a5da57be7 — as of 2026-12-31
+**Revisit when:** the runner stops setting `MAITY_GIT_DEVICE` and `MAITY_GIT_INODE` at every session start, or starts sessions or subagents with a separate environment that drops either
+
+Under a placement, when `MAITY_GIT_DEVICE` or `MAITY_GIT_INODE` is
+missing or invalid, reading a file is refused as before (confirmed).
+Only the file-read path, `common._placed_read`, words that refusal for
+itself: which variable is missing or invalid (without showing the
+value), that reading a file needs both to identify the clone's `.git`,
+and the two ways out, the environment the runner gave the session or an
+upgraded runner whose operator restarts the placement. Git, gh and
+other callers of `clonecheck.opened_clone` keep their message, as do
+the quiet refusals of restricted text and the separate refusal of a
+renamed or replaced `.git`. The tip to use inline text is in
+`docs/agents.md`, to keep the refusal short (confirmed).
+
+**Reason:** inline text needs neither value because it reads no file,
+which made the shared refusal confusing for `maity say --body-file`,
+and a restart helps only when the runner sets the values.
+
+The cause of the reported missing variable is inferred and was not
+established. The current runner sets both values at every launch, and
+no separate environment for subagents and no code that removes only
+`MAITY_GIT_DEVICE` were found. The device was added in #2237
+(2026-11-25, first released in cli-v0.1.0a20 on 2026-11-28), shortly
+before the report, which covers 2026-11-29 to 2026-12-01: a newer CLI
+in a session that an older runner started, or that started before the
+runner's upgrade, fits that timeline. The other possibility is that
+the command ran with the variable removed or changed. A subagent
+environment that lacked all of the placement's variables would give a
+different refusal in a marked clone (`MAITY_PLACEMENT is not set`),
+though the reporter connected the problem with a subagent running CLI
+commands; other harness behavior is not ruled out. This is why the
+refusal names both ways out and states no single cause.
+
+**Rejected alternatives:**
+- Falling back to the device and inode of the current clone when a
+  value is missing: the CLI outside the sandbox would then trust
+  whatever `.git` the sandbox left, which the pin exists to prevent.
+- Changing the shared refusal in `clonecheck.opened_clone`: git and gh
+  use it too, and the change was limited to the file-read path.
+- Longer refusal with a tip to send inline text: the refusal should
+  stay short; the tip is in the documentation.
+
 ## A headless placement is offered no tool for asking a person
 
 **Id:** e71f0da3-46ed-4276-b88a-3fcd6af905bf
