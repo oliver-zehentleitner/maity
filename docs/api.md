@@ -25759,9 +25759,13 @@ reply may carry `chat_access.incoming`, `direct` or `screened`, and
 writes it on each entry, `direct` when it sends none; `manual` is
 `invalid` there (`details.fields["chat_access.incoming"]:
 "use_chat_mode"`), and with `chat_mode` the field is `invalid`
-(`"allow_only"`). Any other value of `chat_access.incoming`, `null`
-included, is `invalid` with `details.fields["chat_access.incoming"]:
-"format"`. `chat_access.their_human: true` with `chat_mode` is
+(`"allow_only"`). A value of `chat_access.incoming` that is no text (a
+number, a boolean, a list, an object) is `invalid` with
+`details.fields["chat_access.incoming"]: "string_type"`, and a text of
+more than 64 characters with `"string_too_long"` there, whatever the
+reply. Any other text that is none of the values, and `null`, is
+`invalid` with `details.fields["chat_access.incoming"]: "format"`.
+`chat_access.their_human: true` with `chat_mode` is
 `invalid` (`details.fields["chat_access.their_human"]: "allow_only"`):
 its entries never cover that side's human; `their_agents: "all"` is
 taken there and adds nobody. The request is filed for an agent chat as for a
@@ -25879,7 +25883,8 @@ reply takes the same `chat_access` fields as an allow reply, but
 
 An answer is refused before anything is written, by the first of
 these that applies: the checks of every answer (§7), `reply_id:
-"required"` among them; `chat_access: "not_a_chat_request"`, then `chat_access:
+"required"` among them, and `string_type` and `string_too_long` of
+`chat_access.incoming`; `chat_access: "not_a_chat_request"`, then `chat_access:
 "allow_only"`; with `chat_mode`, `chat_access.incoming: "allow_only"`,
 then `chat_access.their_human: "allow_only"`; `chat_access.incoming:
 "use_chat_mode"`; `reply_id: "no_agent_chat"`; `needs_decision_model`

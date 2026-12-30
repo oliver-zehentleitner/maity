@@ -394,10 +394,14 @@ def test_the_mode_an_allow_reply_names_and_each_refusal_of_it(
     assert said("allow_day", "manual") == {"chat_access.incoming": "use_chat_mode"}
     assert said("allow_day", "screened") == NEEDS_MODEL
     # A text that is none of the three, and `null`: under the answer's key too, not the lists'.
-    # A value that is no text is the body model's refusal, under the same key.
-    for unknown in ("held", "", "Direct", None):
+    for unknown in ("held", "", "Direct", "x" * 64, None):
         assert said("allow_day", unknown) == FORMAT, unknown
-    assert said("allow_day", 1) == {"chat_access.incoming": "string_type"}
+    # A value that is no text, and a text over 64 characters, are the body model's refusals,
+    # under the same key and whatever the reply: before `allow_only`.
+    for reply in ("allow_day", "chat_mode", "no"):
+        for no_text in (1, 1.5, True, [], ["direct"], {}, {"incoming": "direct"}):
+            assert said(reply, no_text) == {"chat_access.incoming": "string_type"}, no_text
+        assert said(reply, "x" * 65) == {"chat_access.incoming": "string_too_long"}
     # Also in an answer that writes no entry: the mode is checked with the reply, not by the
     # first entry.
     for mode, why in (("screened", NEEDS_MODEL), ("held", FORMAT)):
