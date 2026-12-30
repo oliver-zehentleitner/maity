@@ -37,6 +37,7 @@ NOT_ROUTED = {
     ("GET", "/projects/{}/{}/pulls/watches"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("GET", "/projects/{}/{}/tasks/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
+    ("PATCH", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("PATCH", "/projects/{}/{}/conversations/{}/participants/{}"),  # no route yet: tsk-r97n4e6v4kaz
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
