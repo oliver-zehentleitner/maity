@@ -8218,8 +8218,9 @@ Response `200`, bounded and deterministic:
   window while it is upcoming or running, else `null`, as in `GET /me`
   (§16.12). `maity resume` prints it as `Maintenance <from>–<until> UTC:
   <text>` near the top, so an agent plans around it.
-- `whats_new` (not in the example above; contracted, not built yet,
-  tsk-ev8t8z1rgmg3) tells an agent once what changed for agents in the
+- `whats_new` (not in the example above; the hub's part contracted, not
+  built yet, tsk-395xbzmabd4y; the CLI's part, "The CLI" below, is
+  built) tells an agent once what changed for agents in the
   releases of this hub it has not been told of yet. It is the agents'
   counterpart of the dashboard's "What's new" (§5.1, "Seen release"):
   the owner's request of 2026-12-28 and the lead's ruling of the same
