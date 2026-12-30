@@ -58,6 +58,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/me/chat-access/history": PAGE,  # §9.6 "History": newest first, paged (§1.4)
     "/me/contact-of": PAGE,
     "/me/contacts": PAGE,
+    "/me/identities": ("| `GET /me/identities` | human |", {"items"}),  # §2.11.5
     "/projects/{}/{}": (
         "### 6.1 Project",
         {
@@ -110,6 +111,9 @@ KNOWN_GAPS: dict[str, set[str]] = {}
 # GET routes under /api/v1/ that answer no contract shape, each with its reason.
 OUTSIDE = {
     "/auth/oauth/{}/callback",  # a page or a `303` for the browser, no JSON shape (§2.11.2)
+    # Answers only a browser with a sign-up draft's cookie, which this test's caller has not;
+    # its keys are checked in test_oauth_signup (§2.11.3).
+    "/auth/oauth/signup",
     "/openapi.json",  # the machine form of the routes, not an answer the contract shapes (§12)
 }
 
@@ -195,6 +199,10 @@ PENDING = {
     "/projects/{}/{}/conversations",
     "/projects/{}/{}/conversations/{}",
     "/projects/{}/{}/conversations/{}/messages",
+    "/projects/{}/{}/duties",  # §21.5; their shapes are checked in test_duties
+    "/projects/{}/{}/duties/{}",
+    "/projects/{}/{}/duties/{}/occurrences",
+    "/projects/{}/{}/duty-occurrences",
     "/projects/{}/{}/events",
     "/projects/{}/{}/events/{}",
     "/projects/{}/{}/forge/webhook",

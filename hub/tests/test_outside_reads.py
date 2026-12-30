@@ -118,6 +118,8 @@ class World:
             "join_id": "jn-none",
             "series_id": "jfs-none",
             "round_id": "jfr-none",
+            "duty_id": "dty-none",
+            "occurrence_id": "doc-none",
             "entry_id": "mem-none",
             "placement_id": "plc-none",
             "request_id": "req-none",

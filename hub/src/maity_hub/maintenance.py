@@ -533,6 +533,33 @@ def shift(conn: Connection, starts_at: datetime, ends_at: datetime) -> None:
             conn.execute(update(t.jour_fixe_round).where(rounds.id == found.id).values(steps=steps))
     _shift_held_changes(conn, starts_at, ends_at, length)
     _shift_outages(conn, starts_at, ends_at, length)
+    # A duty's times (§21.2): a pending occurrence's `due_at` and `next_remind_at`, and the
+    # duty's `next_due_at`, so a due time inside the window opens right after it, with no
+    # `missed_slots` for the window.
+    occurrence = t.duty_occurrence.c
+    move(t.duty, t.duty.c.next_due_at, t.duty.c.enabled.is_(True))
+    _shift_pending_due(conn, starts_at, ends_at, length)
+    move(t.duty_occurrence, occurrence.next_remind_at, occurrence.state == "pending")
+
+
+def _shift_pending_due(
+    conn: Connection, starts_at: datetime, ends_at: datetime, length: timedelta
+) -> None:
+    """A pending occurrence's `due_at` moves as the other deadlines do, but never onto or past
+    its duty's next due time (already moved): that time opens an occurrence of its own, and a
+    duty holds one occurrence per due time, so the pending one keeps its `due_at` and ends
+    `missed` (`next_due`) when that time comes (§21.2)."""
+    o, d = t.duty_occurrence.c, t.duty.c
+    found = conn.execute(
+        select(o.id, o.due_at, d.next_due_at)
+        .select_from(t.duty_occurrence.outerjoin(t.duty, d.id == o.duty_id))
+        .where(_inside(o.due_at, starts_at, ends_at), o.state == "pending")
+    ).all()
+    for row in found:
+        moved = row.due_at + length
+        if row.next_due_at is not None and moved >= row.next_due_at:
+            continue
+        conn.execute(update(t.duty_occurrence).where(o.id == row.id).values(due_at=moved))
 
 
 def _shift_outages(

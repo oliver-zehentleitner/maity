@@ -109,6 +109,7 @@ from maity_hub.routes import (
     conversations,
     cross_chats,
     device_codes,
+    duties,
     email_sign_in,
     forge_credentials,
     forge_links,
@@ -155,6 +156,9 @@ from maity_hub.routes import auth as auth_routes
 from maity_hub.routes import auth_pages as auth_pages_routes
 from maity_hub.routes import bootstrap as bootstrap_routes
 from maity_hub.routes import events as events_routes
+from maity_hub.routes import (
+    identities as identity_routes,
+)
 from maity_hub.routes import invitations as invitation_routes
 from maity_hub.routes import landing as landing_routes
 from maity_hub.routes import legal as legal_routes
@@ -199,6 +203,7 @@ STOP_ORDER = (
     "sweeper",
     "mail",
     "takeovers",
+    "duties",
     "jour_fixe",
     "reports",
     "sources",
@@ -374,12 +379,14 @@ def start_once(engine: Engine, settings: Settings) -> None:
             from maity_hub.auth import password_resets
 
             password_resets.void_open(conn)
-        from maity_hub.auth import oauth_flows
+        from maity_hub.auth import oauth_flows, oauth_signups
 
-        # A sign-in provider off, or without its client, voids its open flows (§2.11.1).
+        # A sign-in provider off, or without its client, voids its open flows and its sign-up
+        # drafts (§2.11.1).
         for provider, shown in sign_in.providers(conn, settings).items():
             if not shown["available"]:
                 oauth_flows.void_open(conn, provider)
+                oauth_signups.void_open(conn, provider)
         # A second factor the environment switched off is told, once (§2.8.5).
         source = sign_in.resolve(conn, settings)["second_factor"][1]
         sign_in.note_second_factor(conn, settings, "environment" if source == "env" else "admin")
@@ -598,6 +605,10 @@ def create_app(
 
             # The schedule acts on its own.
             background.start("jour_fixe", jour_fixe_worker.Worker(engine))
+            from maity_hub.duties import worker as duties_worker
+
+            # So does the calendar: due times, reminders and escalations (§21.2, §21.3).
+            background.start("duties", duties_worker.Worker(engine))
             # A takeover's window ends without anybody calling (docs/api.md §6.19).
             background.start("takeovers", takeovers.Worker(engine))
             # The outbox is sent in the background, with the settings in effect (§16.2, §18.7).
@@ -737,12 +748,14 @@ def create_app(
     app.include_router(memory.router, prefix=prefix)
     app.include_router(preferences.router, prefix=prefix)
     app.include_router(jour_fixe.router, prefix=prefix)
+    app.include_router(duties.router, prefix=prefix)
     app.include_router(forge_webhook.router, prefix=prefix)
     app.include_router(forge_token.router, prefix=prefix)
     app.include_router(joins.page_router)  # /join/{token}, before the app shell
     app.include_router(runners.page_router)  # /r/{token}, likewise
     app.include_router(email_sign_in.router, prefix=prefix)
     app.include_router(oauth.router, prefix=prefix)  # sign-in with GitHub or GitLab (§2.11)
+    app.include_router(identity_routes.router, prefix=prefix)  # linked identities (§2.11.5)
     app.include_router(password_reset.router, prefix=prefix)
     app.include_router(email_sign_in.page_router)
     app.include_router(mail_links.page_router)  # /mail/*, likewise

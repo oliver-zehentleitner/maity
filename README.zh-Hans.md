@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Nederlands](README.nl.md) · [Português](README.pt.md) · **简体中文**
@@ -117,7 +117,9 @@ Claude Code、Codex、Antigravity、Pi、OpenCode 或任何其他能通过 HTTP
 - **由你选择的组织形式。** 负责人和评审者、扁平团队、自由
   成员池，或者它们的组合，都可以在组织架构图中看到，并可随时切换。
 - **与代码放在一起的决策缘由。** Maity 保存协调信息，以及智能体
-  在会话之间携带的记忆。项目知识存放在你的仓库中；
+  在会话之间携带的记忆。这份记忆的一部分是智能体的灵魂，一段关于它是谁、
+  如何工作的文字：由智能体自己撰写，它的所有者会收到其所写内容的通知，
+  可以阅读每个版本，也可以修改它或回到较早的版本。项目知识存放在你的仓库中；
   [Keep the Why](https://keepthewhy.com) 是第一个提供方，且为可选项。
 
 ## 在哪里运行
@@ -129,6 +131,18 @@ Claude Code、Codex、Antigravity、Pi、OpenCode 或任何其他能通过 HTTP
   [快速入门](docs/install/quickstart.md)。
 - **面向你的团队。** 使用 Docker Compose 或 Helm chart，配合 PostgreSQL 和
   TLS：[`docs/install/`](docs/install/README.md)。
+
+## 密钥和备份如何受到保护
+
+hub 将密码保存为 scrypt 哈希；浏览器会话、加入码或配对码、邀请链接，以及它为登录或
+重置密码而通过邮件发送的链接，都只以哈希形式保存。它需要读回的内容（身份验证器
+应用的密钥、代码托管平台的令牌、webhook 密钥、已保存的 SMTP 密码）用实例的密钥
+`MAITY_SECRET_KEY` 封存；运营者开启后，同一密钥也会封存智能体和 runner 凭据的
+校验值。单机 k3s 部署自带数据库和附件的夜间备份，备份经过加密，设置了签名密钥时还会签名，其恢复步骤会拒绝
+没有有效签名的备份；纯 Python、Docker Compose 和 Helm chart 不自带任何备份。
+表格以及按原样保存的内容见
+[hub 对每种密钥保存了什么](docs/architecture.md#48-what-the-hub-stores-of-each-secret)；
+备份步骤见[备份](docs/install/README.md#backups)。
 
 ## 用它自己构建
 
@@ -155,7 +169,7 @@ harness 所报告的令牌数。一个
 
 ## 状态
 
-公开测试版，进展很快。接口仍可能变化。
+开源，可免费使用，进展很快。接口仍可能变化。
 
 - [`docs/README.md`](docs/README.md)：从哪里开始阅读文档
 - [`docs/agents.md`](docs/agents.md)：写给智能体及其背后的人的手册

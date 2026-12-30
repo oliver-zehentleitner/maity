@@ -582,7 +582,8 @@ reset.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-3banvfzv3nvs (the maintainer and the lead, 2026-11-05): the tabs Profile, Settings, Notifications, Security and Organisations, Linked accounts shown as to come, the profile menu as the tabs, a sideways-scrolling row on a phone, the hub unchanged; Security's own tabs proposed to the lead on the card (2026-11-05); the scroll carried over from the page before, reproduced on main (`/account` opened at 2481 of 4535 px)
-**Revisit when:** linked accounts arrive, the hub's mails and redirects name the new addresses, or a tab grows long enough to want tabs of its own
+**Revisit when:** the hub's mails and redirects name the new addresses, or a tab grows long enough to want tabs of its own
+**See:** account.md#linked-accounts-are-on-securitys-sign-in-not-a-tab-of-their-own — 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63 — as of 2026-12-26
 
 The account page is in tabs (`js/account.js`), each tab at its own address. The profile menu is
 the same list as the tabs, followed by Sign out.
@@ -592,9 +593,11 @@ the same list as the tabs, followed by Sign out.
 | Profile | `/account` | name, handle, picture, meat proxy, public profile |
 | Settings | `/account/settings` | preferences, the site's and the personal language, the time zone, theme |
 | Notifications | `/account/notifications` | mail, when mail goes out, agents that stop listening, browser notifications; a line leads to the language under Settings |
-| Security | `/account/security` | its own tabs: Sign-in (second factor, then password), Sessions (`/sessions`), Another device (`/device`), Forge access (`/forge`), Your data (`/data`) |
+| Security | `/account/security` | its own tabs: Sign-in (second factor, then password, then linked accounts), Sessions (`/sessions`), Another device (`/device`), Forge access (`/forge`), Your data (`/data`) |
 | Organisations | `/account/orgs` | `js/orgs.js`, as before |
-| Linked accounts | none | greyed, to come |
+
+The greyed Linked accounts tab this card had is gone: linked accounts are on Security's Sign-in
+(the entry linked above, 3f6c2a91).
 
 Security and Organisations are a human's alone, as in the menu before. On Sign-in the second
 factor stands above the password form: the hub's mail and bell item about a changed or failed
@@ -960,3 +963,102 @@ given for the rejected alternatives below are this change's reading, not stated 
   off, and the sessions view does not read that answer.
 - A catalog key per provider: GitHub and GitLab are product names, the same in every language
   (`web/i18n/glossary.md`), and an unknown id would still need the fallback.
+
+## Linked accounts are on Security's Sign-in, not a tab of their own
+
+**Id:** 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-jtr733a4gr5p (card tsk-y6y2m7hb3sgc, part 4 PR2, 2026-12): the linked GitHub and GitLab accounts under Account → Security → Sign-in, the greyed Linked accounts tab removed; docs/api.md §2.11.5
+**Revisit when:** a provider other than GitHub and GitLab is added, or Sign-in grows long enough to want a tab of its own for the ways in
+**See:** account.md#the-account-is-in-tabs-each-at-an-address-of-its-own-the-addresses-before-them-lead-to-their-tab — 36bfb48e-ae7c-41f4-9e73-b0abfef34bce — as of 2026-12-26
+**See:** account.md#a-provider-sign-in-raises-the-other-sessions-banner-as-a-mail-sign-in-does-a-provider-is-named-by-one-fixed-map-its-raw-id-where-the-map-has-none — 8cbec8ab-bf32-48ca-81cf-9fb77d070f6d — as of 2026-12-26
+
+The GitHub and GitLab accounts linked for sign-in (`GET /me/identities`) are the last part of
+Security's Sign-in, after the second factor and the password (`js/security.js`, `identities()`):
+each with its login, when it was linked and last used, and Unlink; Link GitHub or Link GitLab for
+each provider the hub offers (`GET /auth/methods`) that none is linked for. Both go through the
+step-up (`js/step-up.js`). A link starts the hub's flow and follows its `authorize_url` only when it
+is plain https; the provider sends the browser back to `/account/security`, which reads the list
+again. The greyed Linked accounts tab and its menu entry, there since the account got its tabs
+(36bfb48e), are removed with their catalog keys.
+
+**Reason:** the owner decided it (req-jtr733a4gr5p). The ways to sign in, password, second factor
+and providers, are then read and changed in one place, and the hub's link callback already returns
+to `/account/security`. The reasons given below for the rejected alternative are this change's
+reading, not stated by the owner.
+
+**Rejected alternatives:**
+- Keeping a separate Linked accounts tab (the greyed one, made live): a third place for a way to
+  sign in beside Sign-in and Sessions, and a tab for a list of at most two rows.
+
+## An unconfirmed account stays usable: one banner at the top, words only where the hub refuses, and its link confirms after a sign-in
+
+**Id:** 5b9e1d47-2c8a-4f63-a0d1-7e4c93b2f6a8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-jtr733a4gr5p (card tsk-y6y2m7hb3sgc, part 4 PR3, 2026-12): (2) a confirmation link opened signed out forwards to the login, keeps the link and confirms after the sign-in; (3) an unconfirmed address leaves everything usable, "please confirm your address first" only where the hub refuses (`address_unconfirmed`), plus a banner at the top; the lead's ruling on Q6 (after `address_taken` the address is null, the deadline stays, "enter another one" sent with `POST /me/address-confirmation`); docs/api.md §2.11.4; for the token kept across a provider's sign-in, the lead's ruling, hub message seq 330888, 2026-12-26 (sessionStorage, one key, 15 minutes, read and removed once, removed at the sign-out, at a password sign-in and at the confirm), after the review of #2879; for the link during the enrolment, docs/api.md §2.8.5 and §2.11.4 ("…/confirm also work from an enrolment session, so neither waits on the other")
+**Revisit when:** the hub refuses more than a few writes with `address_unconfirmed`, the deadline or the three mails a day change, the hub's OAuth flow comes to carry such a token itself, or an enrolment session comes to reach `GET /me`
+**See:** account.md#linked-accounts-are-on-securitys-sign-in-not-a-tab-of-their-own — 3f6c2a91-7d4e-4b08-9e15-c2a7d05b8f63 — as of 2026-12-26
+**See:** account.md#the-second-step-of-a-sign-in-is-a-page-of-its-own-for-both-ways-the-mails-link-is-posted-from-the-page — 4fdf4cc1-e916-44d7-9064-5b07989b0d06 — as of 2026-12-26
+
+An account made from GitHub or GitLab under `open` is signed in at once with its address
+unconfirmed (`member.address_confirmation` of `GET /me`, §2.11.4). `js/unconfirmed.js` draws one
+banner at the top of every page from that /me, with no read of its own: the address, the deadline
+in the reader's zone, Enter the code, Send the mail again and Use another address; after
+`address_taken` only the field for another address. Nothing else is held back: a write the hub
+makes wait answers 403 `address_unconfirmed`, which `js/errors.js` says as "Please confirm your
+address first." wherever the page makes it. The link `/account/confirm-address#<token>` posts the
+token with the account's own session. Opened signed out, it goes to `/login?next=/account/confirm-address`:
+the token stays in the login page's fragment and in the page (`held`), never in `next` or a
+request line, and the page comes back to the link and confirms after the sign-in, a second factor
+included. A sign-in at GitHub or GitLab leaves the document and with it what the page held: when
+it starts from that login page, the token is written to the tab's `sessionStorage` under one key
+(`maity.confirm-address`, with the time), read and removed in one step when the link's page loads
+after the callback, which returns to `next`, and ignored after 15 minutes; it is removed at the
+sign-out, at a password sign-in (which keeps the token in the page) and at the confirm; a void
+one (older than 15 minutes, or not ours) is also removed at every start of the dashboard, so a
+tab left open does not keep it until it closes. In an enrolment session (§2.8.5) the link's page
+is drawn instead of the setup, since the confirm works there: it posts the token, or takes the
+code, and then leads to the setup; every other page stays the setup. A sign-in that must enrol does not come back to `next`: the password's answer
+`{"second_factor": "enrolment_required"}` has none, so the login page the link led to goes on to
+the link itself while it holds the token; a provider's lands at `/` (hub `routes/oauth.py`), so
+there, while a fresh stored token waits, the router draws the link's page first, which takes it
+once. In an enrolment session that page knows no address or deadline, since `GET /me` is out of reach. The same block
+stands on the pending page (§2.7.5), and a second-factor session by mail offers another address
+and the deletion, each with the password.
+
+**Reason:** the owner decided both (req-jtr733a4gr5p): the account is to be used from the first
+minute, and the link opened in a browser without the session is to confirm all the same, not to
+send the person to a page that only says where to open it. The fragment over the query keeps the
+token out of the hub's logs and of the Referer. The storage for a provider's sign-in is the lead's
+ruling (seq 330888): it fulfils "keeps the link" of (2) for that sign-in too, without a change to
+the hub; the review of #2879 had rated a provider sign-in that ends in typing the code a P2. The
+reasons given below for the rejected alternatives are this change's reading, not stated by the
+owner, except those for the storage, which are the lead's.
+
+**Rejected alternatives:**
+- Blocking the dashboard until the address is confirmed: contradicts (3); the hub itself leaves
+  most of the account usable, and a page held back would refuse what the hub allows.
+- A "please confirm your address" message on every page or before every write: contradicts (3);
+  it would say it where the hub does not refuse, and the banner says it once already.
+- The docs' first text, a signed-out link page that only says "Sign in with <provider>": (2)
+  forwards to the login instead.
+- The token in `next` or in the query: `next` is sent to the hub with the sign-in, and a query
+  goes into the hub's logs.
+- Carrying the token through the hub's OAuth flow (in `next` or the flow's state): it needs a
+  change of the hub, and the raw token would sit in a hub table or in request logs, where the hub
+  keeps only hashes of such tokens.
+- `localStorage` or a cookie: either outlives the tab, and a cookie goes to the hub with every
+  request.
+- No storage, the code from the mail after a provider's sign-in (the first version): the person
+  types what the link was to spare them, which the review of #2879 rated a P2.
+- Holding the link until the enrolment is done: §2.8.5 lets the confirm work from an enrolment
+  session so that neither waits on the other.
+- A `next` in the enrolment answers of the password and of the provider's callback: it needs a
+  change of the hub; the page already knows where it was going (the login page's `next`, the
+  stored token), and the review of #2879 (round 3) rated the setup in place of the link a P2.
+- The router taking the stored token at `/` and handing it on: the link's page is the one place
+  that takes it, so it stays read and removed once, at one place; the router only reads it.

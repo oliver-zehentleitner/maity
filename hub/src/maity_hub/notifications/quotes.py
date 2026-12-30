@@ -185,6 +185,8 @@ MAILED_ON_THEIR_OWN = (
     "second_factor_failed",
     "password_reset",
     "password_changed",
+    "identity_linked",
+    "identity_unlinked",
     records.SIGN_IN,
 )
 # The release before marked a mail's items right after it queued the row, in the same

@@ -39,6 +39,7 @@ ENTRY, ANSWER = "entry", "answer"
 CREATED, CHANGED, DELETED, EXPIRED = "created", "changed", "deleted", "expired"
 LIST, REQUEST, CHAT_ADD, EXPIRY, GONE = "list", "request", "chat_add", "expiry", "gone"
 BY_THE_HUB = (EXPIRY, GONE)  # changes the hub makes itself: `by` is null
+ALLOW, DIRECT = "allow", "direct"  # `chat_access.ALLOW` and `.DIRECT`, which imports this module
 
 
 @dataclass(frozen=True)
@@ -367,6 +368,10 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
             for side in ("entry", "before"):
                 if data.get(side) is not None:
                     data[side] = _with_handle(data[side], shown)
+                    if data["list"] == ALLOW and "incoming" not in data[side]:
+                        # An item written before the field: the entry read `direct` then, as
+                        # every entry stored before it does (§9.6, "Modes of an allow").
+                        data[side] = {**data[side], "incoming": DIRECT}
             change = data.pop("change")
             listed = data.pop("list")
             entry_id = data.pop("entry_id")

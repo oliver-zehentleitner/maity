@@ -1,4 +1,20 @@
 {
+  "address_confirmation.mail": {
+    "en": "40697f043ff178bb",
+    "text": "bee5c9f8d5b9d309"
+  },
+  "address_confirmation.reminder": {
+    "en": "22932529162d463e",
+    "text": "2763df51648ed881"
+  },
+  "address_confirmation.reminder_subject": {
+    "en": "df2e6a7ae11e3950",
+    "text": "0bbc2a053410636c"
+  },
+  "address_confirmation.subject": {
+    "en": "014f0bfcc0649e56",
+    "text": "220e61d0fcaa904b"
+  },
   "explore.heading": {
     "en": "1a72c10edf3e3765",
     "text": "274641d4fdc7c8db"
@@ -427,6 +443,14 @@
     "en": "d9b26d1b91424725",
     "text": "3fe5811b683e6180"
   },
+  "notify.identity_linked": {
+    "en": "9fa528fe7e806a1a",
+    "text": "45242e7b7b4a3b50"
+  },
+  "notify.identity_unlinked": {
+    "en": "f905f6b37631de56",
+    "text": "243c595bd98bbe51"
+  },
   "notify.jf_no_moderator": {
     "en": "e34dc5e8e1bcde70",
     "text": "dacb5b3bef751f22"
@@ -434,6 +458,14 @@
   "notify.jf_reported": {
     "en": "ddf80171e6c30d8e",
     "text": "264cc373fd7be3c7"
+  },
+  "notify.leaked_agent": {
+    "en": "865c6730d7ca3e63",
+    "text": "712e462bd31b588f"
+  },
+  "notify.leaked_runner": {
+    "en": "a1f1fb806f9a08bf",
+    "text": "99b0c1b784679f7f"
   },
   "notify.mail_disabled": {
     "en": "9bb8fee2e033a643",
@@ -467,6 +499,10 @@
     "en": "ee4080c05d6b2f77",
     "text": "50dd0336eb72dbe1"
   },
+  "notify.policy_by_agent": {
+    "en": "57e2c71701b02794",
+    "text": "2fb3d6018135f066"
+  },
   "notify.reported": {
     "en": "d9954ef211d54ced",
     "text": "af0410db64656ed9"
@@ -478,6 +514,10 @@
   "notify.restricted_text": {
     "en": "801fe79d8edfbe65",
     "text": "9d2d19972ccf30ba"
+  },
+  "notify.sandbox_off": {
+    "en": "f6b0725882bdb422",
+    "text": "38a8bcfcf7b38010"
   },
   "notify.sign_in": {
     "en": "a01714534ab0e36a",
@@ -527,6 +567,10 @@
     "en": "515f3177da9bc9f0",
     "text": "861d90538586b972"
   },
+  "notify.trust_raised": {
+    "en": "f9a9b056368f2bd0",
+    "text": "2858c97f8c93e927"
+  },
   "notify.unknown_os": {
     "en": "761c4d589d9d161f",
     "text": "2560fa6c5a74dac8"
@@ -539,6 +583,10 @@
     "en": "5479a39e9f32ab9d",
     "text": "4904f2b32403a1a7"
   },
+  "oauth.address_has_account": {
+    "en": "b12e8814fafe9f57",
+    "text": "8100e0fcf116ed32"
+  },
   "oauth.cancelled": {
     "en": "94ef904d39ce8871",
     "text": "33571e922ce3c401"
@@ -547,6 +595,10 @@
     "en": "ed9f2b4aa1a0d252",
     "text": "aaba9f4730800dfd"
   },
+  "oauth.identity_linked": {
+    "en": "854da92c9b215af0",
+    "text": "44fadd0864733de6"
+  },
   "oauth.no_account": {
     "en": "469043dde163e106",
     "text": "a6f5ea20e0f4d6b7"
@@ -554,6 +606,10 @@
   "oauth.no_address": {
     "en": "d41eee0a5024b531",
     "text": "04195d4b11d5a86c"
+  },
+  "oauth.provider_linked": {
+    "en": "dc439912ab65e68d",
+    "text": "0d1216f78849d86e"
   },
   "oauth.unavailable": {
     "en": "00cea93e0ff9ac9e",

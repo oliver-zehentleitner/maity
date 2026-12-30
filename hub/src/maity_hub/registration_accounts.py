@@ -108,6 +108,14 @@ def _blocked(conn: Connection, normalized: str, now: Any) -> bool:
     )
 
 
+def held_back(conn: Connection, normalized: str, now: Any) -> bool:
+    """What makes no account of an address in any mode (§2.11.3, §2.7): the instance's operator
+    has no account yet (the first account would be the instance admin, §16), or the address
+    is blocked (§16.4). The provider sign-up's `open` path asks it in the transaction that
+    would make the account, under the address's lock."""
+    return instance_admin_id(conn) is None or _blocked(conn, normalized, now)
+
+
 def check_names(conn: Connection, handle: str, display_name: str) -> dict[str, str]:
     """§2.7.4: the handle's syntax and uniqueness among humans, the display name."""
     errors: dict[str, str] = {}
@@ -148,7 +156,13 @@ def complete(
     """§2.7.1 step 6, in its order. The caller has checked the link's signature and
     nonce (§18.6) and holds the transaction; this commits nothing itself. `resolve`
     reads the registration settings, called under the address's lock, so the admission
-    decided on is the one in force when the account is made."""
+    decided on is the one in force when the account is made.
+
+    A registration made through a sign-in provider (§2.11.3) links its identity in the
+    transaction that claims the address, if it still carries one: turning the provider off
+    strips it (`oauth_signups.void_open`), and that completion makes the account without the
+    link (§2.11.1). An identity linked to another account meanwhile makes the completion the
+    claim's loser (`gone`)."""
     now = clock.now()
     found = conn.execute(
         select(t.pending_registration.c.address_normalized).where(
@@ -199,8 +213,7 @@ def complete(
         return Completion("invalid", fields=errors)
     # The instance's hourly budget: one lock every completion takes, after its address's
     # and held until the account exists, so two addresses never both take the last place.
-    lock_address(conn, secret_key, BUDGET_LOCK)
-    if _registered_last_hour(conn, now) >= resolved.value("max_new_accounts_per_hour"):
+    if over_budget(conn, secret_key, resolved.value("max_new_accounts_per_hour"), now):
         return Completion("later")
     human_id = new_id("human")
     status = "pending" if resolved.value("approval") == "operator" else "active"
@@ -233,31 +246,21 @@ def complete(
         made.rollback()
         _void(conn, pending.id, now)  # a loser: as an expired link, never why (§2.7.1)
         return Completion("gone")
+    if not _link(conn, pending, human_id, now):
+        made.rollback()
+        _void(conn, pending.id, now)  # the identity is another account's: the claim's loser
+        return Completion("gone")
     made.commit()
+    count_made(conn, now)  # counted for the hourly budget (§16.4)
     if pending.chosen_language is not None:
         from maity_hub.notifications import preferences
 
         preferences.set_language(conn, human_id, pending.chosen_language)
     campaigns.registered(conn, human_id, pending.origin)  # §16.7.2: counted, kept 30 days
     if status == "pending":
-        conn.execute(
-            insert(t.account_registration).values(
-                human_id=human_id,
-                address=pending.address,
-                address_normalized=normalized,
-                source_ip=pending.source_ip,
-                created_at=now,
-                expires_at=now + PENDING_ACCOUNT_FOR,
-                status="pending",
-            )
+        wait_for_approval(
+            conn, human_id, handle, pending.address, normalized, pending.source_ip, now
         )
-        # The instance admin's `inbox` item, open until the registration is decided
-        # (§16.4, §18.1); never mailed.
-        admin = instance_admin_id(conn)
-        if admin is not None:
-            records.write(
-                conn, admin, "registration_pending", {"human": human_id, "handle": handle}
-            )
     conn.execute(  # this one used, every other of the address unusable (§2.7.1)
         update(t.pending_registration)
         .where(
@@ -277,13 +280,91 @@ def complete(
     )
 
 
+def wait_for_approval(
+    conn: Connection,
+    human_id: str,
+    handle: str,
+    address: str,
+    normalized: str,
+    source_ip: str | None,
+    now: Any,
+) -> None:
+    """The new account waits for the instance admin (§2.7.5, §16.4): its registration row and
+    the admin's `inbox` item, open until the registration is decided (§18.1); never mailed."""
+    conn.execute(
+        insert(t.account_registration).values(
+            human_id=human_id,
+            address=address,
+            address_normalized=normalized,
+            source_ip=(source_ip or "")[:64] or None,
+            created_at=now,
+            expires_at=now + PENDING_ACCOUNT_FOR,
+            status="pending",
+        )
+    )
+    admin = instance_admin_id(conn)
+    if admin is not None:
+        records.write(conn, admin, "registration_pending", {"human": human_id, "handle": handle})
+
+
+def _link(conn: Connection, pending: Any, human_id: str, now: Any) -> bool:
+    """Link the identity the pending registration still carries to the new account
+    (§2.11.3); False when it is linked to another account already. Nothing to link (a
+    registration of §2.7.1, or one whose provider was turned off, which stripped it) is True:
+    the account is made without the link (§2.11.1). The unique constraint on the provider's user
+    id is the guard, as the address's is for the claim."""
+    if pending.provider is None or pending.provider_user_id is None:
+        return True
+    linking = conn.begin_nested()
+    try:
+        conn.execute(
+            insert(t.sign_in_identity).values(
+                id=new_id("sign_in_identity"),
+                human_id=human_id,
+                provider=pending.provider,
+                provider_user_id=pending.provider_user_id,
+                login=pending.provider_login or "",
+                linked_at=now,
+            )
+        )
+    except IntegrityError:
+        linking.rollback()
+        return False
+    linking.commit()
+    return True
+
+
 def _registered_last_hour(conn: Connection, now: Any) -> int:
+    """The accounts registration made in the hour, whatever became of them since: a deletion
+    (an expiry, its own deletion, a rejection) gives no place back (§2.11.3, §16.4)."""
     return int(
         conn.execute(
             select(func.count())
-            .select_from(t.human)
-            .where(t.human.c.registered_at > now - timedelta(hours=1))
+            .select_from(t.account_made)
+            .where(t.account_made.c.made_at > now - timedelta(hours=1))
         ).scalar_one()
+    )
+
+
+def over_budget(conn: Connection, secret_key: bytes | None, limit: int, now: Any) -> bool:
+    """Take the instance's hourly budget lock, after the address's and held until the account
+    exists, so two registrations never both take the last place; True when the hour's places
+    are taken (`max_new_accounts_per_hour`, §16.4)."""
+    from maity_hub.routes.registration import lock_address
+
+    lock_address(conn, secret_key, BUDGET_LOCK)
+    return _registered_last_hour(conn, now) >= limit
+
+
+def count_made(conn: Connection, now: Any) -> None:
+    """Count one account made, in the transaction that makes it."""
+    conn.execute(insert(t.account_made).values(made_at=now))
+
+
+def forget_made(conn: Connection) -> None:
+    """The counted accounts older than two hours: the budget reads one hour back."""
+    conn.execute(
+        delete(t.account_made).where(t.account_made.c.made_at <= clock.now() - timedelta(hours=2))
     )
 
 
@@ -317,11 +398,17 @@ def items(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         if wanted
         else {}
     )
-    return [_item(row, people.get(row.human_id)) for row in rows]
+    c = t.unconfirmed_account.c
+    query = select(c.human_id).where(c.human_id.in_(wanted))
+    waiting = {row.human_id for row in conn.execute(query)} if wanted else set()
+    confirmed = {row.human_id: row.human_id not in waiting for row in rows}
+    return [_item(row, people.get(row.human_id), confirmed=confirmed[row.human_id]) for row in rows]
 
 
-def _item(row: Any, human: Any) -> dict[str, Any]:
+def _item(row: Any, human: Any, *, confirmed: bool) -> dict[str, Any]:
     return {
+        # False while the account is unconfirmed (§2.11.4): approval waits for it.
+        "address_confirmed": confirmed,
         "id": row.human_id,
         "handle": human.handle if human is not None else None,
         "display_name": human.display_name if human is not None else None,
@@ -477,17 +564,23 @@ def forget_expired_blocks(conn: Connection) -> int:
 
 
 def expire(conn: Connection, hub: Any) -> int:
-    """Delete every pending account nobody decided on within 30 days (§2.7.5)."""
+    """Delete every pending account nobody decided on within 30 days (§2.7.5). An unconfirmed
+    account's is not this pass's: its address was never proved, so no block and no mail, and a
+    moderation hold keeps it; `unconfirmed_purge.sweep`, run after this in the same step, ends it
+    and its registration (§2.11.4)."""
     now = clock.now()
+    unproved = select(t.unconfirmed_account.c.human_id)
     due = conn.execute(
         select(t.account_registration.c.human_id).where(
             t.account_registration.c.status == "pending",
             t.account_registration.c.expires_at <= now,
+            t.account_registration.c.human_id.not_in(unproved),
         )
     ).scalars()
     count = 0
     for human_id in list(due):
         row = locked(conn, human_id)
+        # No account becomes unconfirmed: the filter above stands without a second read.
         if row is not None and row.status == "pending" and row.expires_at <= now:
             remove(conn, row, "expired", None, None, hub)
             count += 1
@@ -500,7 +593,8 @@ INTERVAL = 3600.0  # seconds between expiry sweeps
 class Worker(worker_runs.SweepWorker):
     """Runs `expire` in the background: an undecided account goes after 30 days whether
     or not an instance admin looks (§2.7.5). The same pass deletes the blocks that have run
-    out (`forget_expired_blocks`, §16.4)."""
+    out (`forget_expired_blocks`, §16.4), and reminds and ends the unconfirmed accounts
+    (`unconfirmed_purge.sweep`, §2.11.4)."""
 
     claim_name, thread_name, logger = "registrations", "maity-registrations", log
     failed = "the registration expiry sweep failed"
@@ -515,4 +609,11 @@ class Worker(worker_runs.SweepWorker):
         with self.engine.begin() as conn:
             expire(conn, self.hub)
             forget_expired_blocks(conn)
+            forget_made(conn)
             campaigns.purge(conn)  # the origins after 30 days, the sums after 400
+        # Unconfirmed accounts (§2.11.4): the reminder a day before the deadline, and the end
+        # at it; each account in a transaction of its own. Until the end runs, a confirm past
+        # the deadline is refused (`unconfirmed.confirm`).
+        from maity_hub import unconfirmed_purge
+
+        unconfirmed_purge.sweep(self.engine, self.hub)

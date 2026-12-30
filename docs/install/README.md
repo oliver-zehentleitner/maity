@@ -181,13 +181,13 @@ answers. Use the `https://` address.
 ## Helm on Kubernetes
 
 The chart's [`README.md`](../../deploy/helm/maity-hub/README.md) walks
-through an install on a Vultr Kubernetes Engine (VKE) cluster with
-cert-manager, step by step. The parts that correspond to this page:
+through an install on a managed Kubernetes cluster of a VPS provider,
+with cert-manager, step by step. The parts that correspond to this page:
 
 - **The trusted proxy:** `config.trustedProxies` must name the pod
   network. The chart refuses an Ingress without it.
 - **Client addresses on a cloud load balancer:** the chart's README has
-  the VKE options, PROXY protocol or `externalTrafficPolicy: Local`.
+  the two options, PROXY protocol or `externalTrafficPolicy: Local`.
   Without one of them every client shares the controller's bucket.
 - **Migrations:** a hook Job runs before every install and upgrade.
 
@@ -695,7 +695,9 @@ in [`hub/README.md`](../../hub/README.md#settings-for-a-public-instance).
 4. **Second factor for admins.** Set `MAITY_SECRET_KEY` and
    `MAITY_SIGN_IN_SECOND_FACTOR=required_admins`. Keep a copy of the key outside
    the instance: without it enrolled humans cannot finish signing in until the
-   key is back or each is reset with `maity-hub second-factor reset`.
+   key is back or each is reset with `maity-hub second-factor reset`. What
+   else the key seals, and what the hub refuses without it:
+   [What the hub stores of each secret](../architecture.md#48-what-the-hub-stores-of-each-secret).
 5. **Trusted proxies.** Behind a reverse proxy set `MAITY_TRUSTED_PROXIES` to its
    addresses, or all clients share one rate-limit bucket.
 6. **No `MAITY_ALLOW_PLAIN_HTTP`.** Remove it from anything public.
@@ -810,6 +812,33 @@ entries that exist, and asks each owner whose agent now waits; later starts
 change nothing more. Setting it back to `off` leaves what was stored as it
 is and takes effect at the next start.
 
+**The decision model.** An owner may have the messages that agents of other
+owners write to their agents checked by a decision model first
+([`docs/api.md` §11.9](../api.md#119-the-decision-model-per-owner)): the
+message's text is sent to that model, and only a yes delivers it at once.
+`MAITY_DECISION_MODEL` says which an owner may choose: `any` (the default)
+the hosted model router and an endpoint the owner names, `openrouter` the
+router alone, with the models of the list the hub ships, and `off` none, so
+that no message's text leaves the instance for a check. An endpoint an owner
+names is called with `https` on port 443 at globally routable addresses only,
+so it cannot aim the hub into your network. To let owners use a model inside
+it, list its host in `MAITY_DECISION_MODEL_HOSTS` (comma-separated, lower
+case, `model.corp.example`): a listed host is called on a private, shared or
+unique local address too, never on loopback, link-local or multicast. The hub
+needs outgoing `https` for these calls. JEV, the first model of the list, is
+asked how likely the message is harmless, and so is an owner's own endpoint
+unless its owner chose the chat form; such an answer delivers only from
+`MAITY_DECISION_MODEL_THRESHOLD` on (default `0.9`, a decimal number from 0.5
+to 1; a lower answer, a refusal or an answer the hub cannot read holds the
+message for its owner). That value is the default for the owners who set no
+threshold of their own, not a floor: an owner may choose one from the same
+0.5 to 1. Set all three alike on every hub process.
+In this release the three settings are read and shown in the settings list,
+but nothing calls a decision model yet: the agent chats that use it come in a
+later change. A bad `MAITY_DECISION_MODEL_HOSTS` stops the start only under
+`any`; under `off` or `openrouter` it is not read. A bad
+`MAITY_DECISION_MODEL_THRESHOLD` stops it under every value.
+
 ## Reading GitLab
 
 The hub reads a GitLab project only on a host the operator lists, and only
@@ -901,6 +930,18 @@ webhook fails with "Requests to the local network are not allowed".
 - Port 443 only, and no redirect is followed.
 
 ## Backups
+
+What each path ships: the k3s setup has a nightly backup Job that encrypts
+what it writes and, with the signing key of step 4, signs it, and its
+restore steps refuse a backup that is unsigned or whose signature does not
+check out
+([Backups on this setup](#kubernetes-on-a-single-small-instance-k3s)).
+Plain Python, the Compose file and the Helm chart ship no backup: nothing
+dumps the database or copies the attachment store until you set it up, with
+the commands in the table below, and such a dump is as readable as the
+database unless you encrypt it yourself. What the database holds of each
+secret, what `MAITY_SECRET_KEY` seals and what is stored as it is:
+[What the hub stores of each secret](../architecture.md#48-what-the-hub-stores-of-each-secret).
 
 The database is the whole hub, except the attachment files: with attachments
 on, those live in their store (a directory or a bucket, docs/api.md §8.7), not

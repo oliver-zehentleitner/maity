@@ -246,6 +246,10 @@ entry stands as it is, with the hub tests' known gap of 5b0f7a42 still open, is 
 job's `make smoke` also runs `tools/run_slot.sh` (web/Makefile's `SLOT`), which no `web:` pattern matches;
 `tools/test_run_slot.py` runs in the changelog job, which always runs.)
 
+(2026-12-29: "the hub's suites on `hub/`" no longer holds for every file: the Markdown files under `hub/context/` and
+the hub's two README files start fewer jobs, and the diff is taken with `--no-renames` and `core.quotePath=false`; see
+the entry 16d04e7e-9f72-4960-94d2-2ddad38b2266 below.)
+
 ## A change to the contract alone runs a light `hub-contract` part, not the database jobs
 
 **Id:** 5b0f7a42-3c1e-4d68-9a15-e2c7d4f1b903
@@ -313,6 +317,61 @@ than keeping a second place that knows which part of the check reads which file.
 - Only the two patterns, with no test: the gap came from a read nobody added to the filter, and the next one would too.
 - A regular expression over `check.py`'s text: it matched only double-quoted parts without a trailing comma, and single
   quotes, mixed quotes or a trailing comma passed unseen.
+
+## A pull request that changes only the hub's context files starts no hub job but `hub-dist`, and the hub's two README files do not start PostgreSQL
+
+**Id:** 16d04e7e-9f72-4960-94d2-2ddad38b2266
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-fcnaxbdmgzhr (the plan, the project lead's ruling on it and the lead's second ruling that `hub-dist` stays, all 2026-12-29); `.github/workflows/ci.yml` (the `changes` job), `tools/test_workflows.py`
+**Revisit when:** a hub test, script or build step reads a file under `hub/context/`, a test that only PostgreSQL runs reads one of the two exempt README files, the hub's sdist stops carrying `hub/context/`, or a regression reaches main that a job skipped by this rule would have caught
+**See:** process.md#a-pull-request-runs-only-the-suites-its-changes-can-affect-main-still-runs-everything — 06b11a79-65dc-4364-b6ca-bd36927ae829 — as of 2026-12-29
+
+Two kinds of file under `hub/` start fewer jobs than the rest of `hub/` does. A Markdown file under `hub/context/`
+(`hub/context/*.md`, at any depth) starts none of the parts `hub`, `image`, `join`, `e2e`, `contract` and `pg`, so a pull
+request that changes only such files runs none of `hub-sqlite`, `hub-wheel`, `hub-lock`, `hub-image`, `join-smoke`,
+`join-windows`, `web-e2e`, `hub-contract` and `hub-postgresql`; of the hub's jobs it runs `hub-dist` alone.
+`hub/README.md` and `hub/loadtest/README.md` start every hub job but `hub-postgresql`: that job is gated on a part of its
+own, `pg`, which matches what `hub` matches (`hub/*` and `docs/join-page.md`) but for those two files and the context
+files. Every other file under `hub/` starts every hub job as before, a file under `hub/context/` that is not Markdown
+included. The rule is per file: a pull request that changes a context file and a source file runs everything the source
+file starts. A push to main, every other event and a change of `ci.yml` run every part, `pg` included, and `pg` is never
+true without `hub`.
+
+A job that is not needed is skipped as a whole by its own `if:` on the part, and `ci-ok`, unchanged, counts `skipped`
+like `success`. For `hub-postgresql` that is one skipped entry, not three shard entries.
+
+The `changes` job now lists the changed files with `git -c core.quotePath=false diff --no-renames --name-only`. Without
+`--no-renames` a file moved out of `hub/` was listed under its new path only and started no hub job; without
+`core.quotePath=false` a name with a byte outside ASCII was listed in quotes with octal escapes, which no pattern matched.
+
+**Reason:** the three `hub-postgresql` shards take 35 to 57 minutes each on the runners that are the bottleneck every
+merge waits for, and pull requests that touch only the hub's context ran them, with the SQLite shards, the image and the
+browser test. No hub code, test or script opens a file under `hub/context/` (they are named in comments and docstrings
+only), the image's build context leaves the directory out (`deploy/Dockerfile.dockerignore`) and the wheel carries
+`src/maity_hub` and the bundled files only. `hub/README.md` is read by `hub/tests/test_settings_overview.py`, which needs
+no database server and runs in `hub-sqlite`, and by the wheel's metadata; `hub/loadtest/README.md` is read by no test.
+
+`hub-dist` stays for a context file because the sdist it builds is made from everything under `hub/` (the build
+backend's default; `hub/pyproject.toml` narrows only the wheel), so a context file is in what PyPI gets. The lead's
+first ruling was for every hub job; the implementing change kept `hub-dist`, and the lead confirmed that on the same day:
+it is a hosted job, cheap, and the sdist carries the context files. In the implementing change that the sdist carries the
+directory was read from the backend's documented default, not from a build.
+
+**Rejected alternatives:**
+- Shards that start and do nothing: the service container starts before any step, they would still queue for a database
+  runner, and `runs-on` is pinned by an owner's decision (the entry on same-repo pull requests).
+- An allow-list of "docs" files that skips the job: the parts are started by what a pull request touches, and a list of
+  what may be skipped would start PostgreSQL for a pull request that touches no hub file.
+- A script under `tools/` for the decision: the entry this follows from keeps the `git diff` and the `case` in the
+  workflow, and the script is tested there (`tools/test_workflows.py` takes it out of the workflow and runs it).
+- Exempting every `*.md` under `hub/`: `hub/src/maity_hub/help.md` is read by the app, `docs/join-page.md` ships in the
+  wheel, and `hub/README.md` is read by a test.
+- One arm that exempts the context files for every part: it would also skip `hub-dist`, whose sdist carries them.
+
+**Known gap:** a file name with a double quote, a backslash or a control character is still listed in quotes by git and
+matches no pattern (the list is read line by line, so a space is fine).
 
 ## Every agent uses Keep the Why: implementers record each decision in the same pull request, reviewers gate on it
 
@@ -414,6 +473,64 @@ stated; that inferred part is why the entry's Evidence is `inferred`.
 switching to betas or release candidates. No reason beyond the decision
 was stated for rejecting them.
 
+## Every `v*` and `cli-v*` tag gets a GitHub release; a written release text wins over a generated one, and only a higher final hub version takes "latest"
+
+**Id:** c9e41394-4baf-4a15-8143-ec06a8aa9a40
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-y8z78nqhrttb, its approved plan and the lead's rulings on it, 2026-12-29, including those on the review findings of pull request #2915 and the lead's rulings of 2026-12-29 that give the reasons for the backfill's scope, the removal of its workflow and a pre-release never being latest; `tools/release_notes.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `release-backfill.yml`, `hub/README.md` § Releases
+**Revisit when:** the CLI and the hub share one version or one tag, or the backfill has run and its workflow is removed
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-29
+**See:** process.md#every-hub-release-ships-an-upgrade-page-and-the-release-is-refused-without-it — eb6ffcd4-28b0-4413-bc51-db3ead6cefb5 — as of 2026-12-29
+
+After the PyPI upload, `release-hub.yml` and `release-cli.yml` create the
+tag's GitHub release. Four rules decide what it looks like:
+
+- **The text.** A hub release whose tag holds
+  `docs/upgrade/<version>.release.md` gets that file as it is; the lead
+  writes it at the release fold. Without the file, `tools/release_notes.py`
+  makes a frame from the tag's sources (changelog section, What's new,
+  upgrade page) and leaves out any part it cannot derive, such as a count
+  the upgrade page does not name. What's new is the one source read
+  outside the tag: when the tag's `web/whats-new.json` lacks the version,
+  the checkout's copy is read. A CLI release lists the changelog's CLI and
+  runner bullets that are new since the previous `cli-v*` tag.
+- **Latest.** Only a final hub version is marked latest, and only when it
+  is higher, compared as versions, than the release marked latest now (or
+  there is none). A pre-release and every CLI release are never marked.
+- **Existing releases.** A release that exists already is left as it is,
+  the hand-made v0.1.5 included; a re-run of a job changes nothing.
+- **The backfill.** The tags pushed before this change get their releases
+  from a one-off `workflow_dispatch` workflow, dry run by default, which
+  marks none latest. It covers 25 tags: v0.1.1 to v0.1.4, cli-v0.1.0a4 to
+  a20, and cli-v0.1.0 to cli-v0.1.3; not v0.1.0 and not the hub's
+  pre-releases. The workflow is removed after the owner has run it.
+
+**Reason:** a release text written by hand says what cannot be derived
+from the repository's files, so it wins where it exists; the earlier tags
+have no such file, so the generated frame is needed beside it. If GitHub
+picked latest itself by date, a later CLI tag would take it from the hub.
+A pre-release is never marked latest because latest is what an operator
+installs by default, and a pre-release is not meant for production.
+A job for an older hub version that runs late, or again, would otherwise
+move the mark back from a newer release (found in the review of this
+change). An existing release is never touched, so a re-run of a job, or
+the backfill, does not rewrite a text already published, whoever wrote
+it. A workflow run needs no one's login on a machine and leaves a log
+of what it created. The hub's pre-releases and v0.1.0 come from before the
+project was public, so releases for them would only crowd the top of the
+release list. The backfill workflow may write the repository's contents
+and has no use after its one run, so keeping it would only add risk; it is
+removed once it has run.
+
+**Rejected alternatives:**
+- Generated text only: a hand-written text cannot be derived.
+- A written file per release only: the backfill's tags have none.
+- Letting GitHub choose latest by date: a later CLI tag would take it.
+- A local script for the backfill: it needs the owner's login and leaves
+  no log.
+
 ## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
 
 **Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
@@ -439,6 +556,52 @@ is why the entry's Evidence is `unknown`.
 **Rejected alternatives:** `Development Status :: 3 - Alpha`, the
 classifier up to 0.1.0, and `Development Status :: 5 -
 Production/Stable`. No reason was stated for rejecting either.
+
+## Outward-facing texts do not say "open beta"; the Beta classifier and the 0.1.0 text stay
+
+**Id:** fce61039-a68f-4067-9615-906133d69098
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
+**See:** process.md#from-010-maity-is-classified-beta-not-alpha-and-not-productionstable — 8687720e-abdd-4645-befe-58cdf78a1c21 — as of 2026-12-27
+
+The README and its translations describe Maity as "open source, free to
+use", each in its own language, and no longer as an "open beta". The
+packages' `Development Status :: 4 - Beta` classifier (8687720e) and the
+text written for 0.1.0, such as the changelog's 0.1.0 section and its
+What's new sentence, stay as they are: they record what was said then.
+
+**Reason:** the decision itself is confirmed: the ruling named under
+Source states the wording to use and what stays. Why "open beta" goes was
+not stated: the reason is unknown, and so is why keeping it was rejected;
+that unknown reason is why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:**
+- Keeping "open beta" in the README, the wording until now. No reason
+  was stated for rejecting it.
+- Taking "beta" out everywhere, the classifier and the historical 0.1.0
+  text included: ruled out by the same ruling, which keeps both.
+
+## Only the latest release is supported; security fixes land on main and ship in the next release
+
+**Id:** a7ff9faa-4d67-472f-8e68-87e5e035083b
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the owner's ruling, 2026-12-27
+
+Only the latest release of Maity is supported. A security fix goes to
+`main` and ships in the next release; people who run Maity update to the
+latest release to get it. `SECURITY.md` says so under "Supported
+versions", without a version number, which would go stale.
+
+**Reason:** the decision itself is confirmed: the ruling named under
+Source states the policy. Its reason was not stated: the reason is
+unknown, and that unknown reason is why the entry's Evidence is
+`unknown`.
+
+**Rejected alternatives:** unknown: none was stated.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
@@ -1733,7 +1896,8 @@ paragraph after the rejected alternatives.)
 
 `hub-sqlite` (`ci.yml`) and `hub-mariadb` (`hub-mariadb.yml`) carry `timeout-minutes: 90`, `hub-postgresql` 120 since
 2026-11-10 (90 before); every other job `ci-ok` waits for carries 30, except `web-vendor` with its 5 (`web-e2e` kept its 15
-until 2026-11-10). Without it a job runs to GitHub's limit of six hours; while main's one running ci run hangs, every newer
+until 2026-11-10) and, since 2026-12-28, `cli-windows` and `join-windows` with 45 (the note of that day below). Without
+it a job runs to GitHub's limit of six hours; while main's one running ci run hangs, every newer
 push only replaces the waiting run (the entry above), so nothing on main finishes and the MariaDB start from `ci` never
 comes. Green runs of the last day took up to 42 minutes (SQLite), 64 (PostgreSQL) and 29 (MariaDB, on the rented runners);
 the other jobs up to 17 (`cli-windows`), most of them under 10. 90 and 30 leave room for a slow runner and still fail a hang
@@ -1789,6 +1953,15 @@ runs was not read. `hub-mariadb-pr.yml`'s four 11.4 shards carry 150 as well, be
 holds their timeout equal to main's job (273d7464); they needed no more: on pull requests 2550, 2552 and 2557 the legs
 took 24 to 50 minutes (from each check's startedAt and completedAt). The 11.8 subset keeps 30 on both: 4 to 6 minutes on
 the same pull requests. Card tsk-32ev68tjy07h.)
+
+(2026-12-28: `cli-windows` and `join-windows` (`ci.yml`) now carry 45, not 30; every other job keeps its limit. The
+revisit condition fired: the Windows tests take 29:19 to 29:21 and reached the 30-minute limit, where this entry's
+measurement of 2026-11-02 had `cli-windows` at up to 17 minutes. The two durations are as the order for this change gives
+them; no run was read for this note, and which job or leg each belongs to is not recorded here. Decided by the owner
+on the owner decision request req-g5n25gm86g6k, option o1, which makes the 45 confirmed. The request offered other
+options; they are not recorded here, so the alternatives to 45 are unknown. The condition's "another job longer than
+about 20" no longer fits these two jobs, and no new threshold was decided for them. Status stays needs-review: the
+question of 2026-11-10 on card tsk-g6acq8cbajb4 was not re-checked here.)
 
 ## The team lead or ops may cancel a hanging CI run after a fixed limit; the limit is open
 
@@ -1958,6 +2131,47 @@ workers can reach fits under 400 with room.
 
 Not done: closing the five `TestClient` uses that run without their lifespan (bounded; a card of its own if
 needed). `hub-load.yml` uses the same service and is left as it is.
+
+## hub-postgresql turns off fsync, synchronous_commit and full_page_writes, and checkpoints every minute
+
+**Id:** 5dfc7805-bf93-4373-b8d7-974a57946c72
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-2qbwrvxk8wfy (the service log of a hub-postgresql job, its cleanup step, read by the team lead; the change ordered by the team lead); `.github/workflows/ci.yml`, `hub/tests/conftest.py`
+**Revisit when:** the job's checkpoint lines after the change still show long syncs or a growing data directory, a "could not create file" failure comes back, the per-test cleanup stops truncating every table, or the service gets a way to take server options directly
+
+`hub-postgresql` (`ci.yml`) sets, in the same `ALTER SYSTEM` step and restart as `max_connections`, `fsync = off`,
+`synchronous_commit = off`, `full_page_writes = off` and `checkpoint_timeout = '1min'`; the check step fails
+unless `SHOW` gives each value. A last step, also when the tests failed, prints the service's checkpoint lines and
+`df -h` and `df -i` of the data directory. The database is the job's own and is thrown away with it, so a crash
+losing data costs nothing.
+
+The `engine` fixture of `hub/tests/conftest.py` empties every table with one `TRUNCATE ... RESTART IDENTITY
+CASCADE` before each test that keeps the schema; each gives about 730 relations a new file. The old files are
+unlinked only after the next checkpoint. Confirmed in the service log of one job: WAL was not the problem
+(checkpoint distance 110-270 MB, 0 WAL files added, 7-16 recycled), but the checkpoints synced 357507, 306829 and
+148262 files, took 220-550 s for write and sync (sync alone up to 276 s) and so ran back to back; the job failed
+on "could not create file" (ENOSPC). Inferred, until the job's checkpoint lines show it: that the pending files
+(inodes, or their bytes) filled the disk, and that without the fsync of every file a checkpoint takes seconds and
+the old files go promptly.
+
+**Reason:** `fsync = off` removes the sync phase that made the checkpoints lag; `synchronous_commit = off` spares
+each test's commits a WAL flush; `full_page_writes = off` spares the first change of each page after a checkpoint
+its full image, which matters more with a checkpoint every minute; `checkpoint_timeout = '1min'` (default 5)
+unlinks the old files in batches of a minute's truncates instead of five. None of them is safe for data that
+must survive a crash, and none is needed here.
+
+**Rejected alternatives:**
+- WAL tuning (`max_wal_size`, `wal_compression`): the checkpoint distance was small and no WAL file was added;
+  the time went into syncing data files.
+- `wal_level = minimal` (with `max_wal_senders = 0`): it would cut WAL that was not the bottleneck, and it is a
+  second setting the server refuses to start without; not added.
+- A targeted `TRUNCATE` of only the tables a test wrote to, or `DELETE` instead of `TRUNCATE`: a change to the
+  test isolation, not to the service; a card of its own (an empty table's sequence may still have moved, and the
+  statistics views are not exact per transaction).
+
+`hub-load.yml` uses the same service and is left as it is.
 
 ## MariaDB checks main after every ci run and every hour, not every pull request; PostgreSQL and SQLite stay in the gate
 
@@ -3773,6 +3987,55 @@ fix depends on.
   aim (see Revisit when), not a replacement for a cross-host record today.
 - CI per OS and harness: it needs signed-in harnesses and real hosts that
   CI does not have yet.
+
+## CONTRIBUTING.md and the runner lab page count as outward-facing; team process stays, machine details go
+
+**Id:** 834937e9-4c51-44e5-b924-24723b940f7d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
+**See:** process.md#the-runner-labs-state-is-a-page-in-docs-kept-up-to-date-by-every-runner-change — 37546df5-acb8-4acd-a595-781e15e44079 — as of 2026-12-27
+
+`CONTRIBUTING.md` and `docs/runners-lab.md` are read like the other public
+pages, because the repository is public. The team's process stays in them:
+the review rules, the jour fixe rules with their cards, the rules for a
+machine several contributors share. Details of the team's own machines and
+infrastructure go: which machine, what happened on it, its hosts, paths
+and counts, and numbers of internal reports and chats. A rule that came
+from such a machine is said generally ("on a machine you share with other
+contributors"). The lab page is brought up to date where that can be
+verified, and otherwise says at its top which date and version it
+describes.
+
+**Reason:** the repository is public, so a reader outside the team reads
+these files too.
+
+**Rejected alternatives:** treating the two files as the team's internal
+pages and leaving them as they were. Rejected by the ruling, for the reason
+above.
+
+## The install guide names no hosting company
+
+**Id:** 9d79dc0b-8653-4ba5-8f45-6ba1c9100ca7
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the lead's ruling of 2026-12-27 on the owner's request of the same day
+
+The install guide (`docs/install/README.md`) and the other outward-facing
+pages describe where a hub runs in general words, such as "a managed
+Kubernetes cluster of a VPS provider", and name no hosting company. The
+names of the tools and vendors a page is about (forges, harnesses,
+databases) are not meant.
+
+**Reason:** the decision itself is confirmed: the ruling named under
+Source states the rule. Its reason was not stated: the reason is unknown,
+and so is why naming the provider was rejected; that unknown reason is why
+the entry's Evidence is `unknown`.
+
+**Rejected alternatives:** naming the provider the walkthrough was tested
+on, as the guide did. No reason was stated for rejecting it.
 
 ## CI fails on invisible Unicode in the files a pull request changes, with a check of our own
 

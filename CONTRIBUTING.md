@@ -126,9 +126,9 @@ tools/pr.sh edit 1234 --body-file body.md            # or --title "…", or both
 
 `open` refuses a branch that origin does not have at your local head:
 push first. `edit` changes only the pull request whose head is your
-checked-out branch (`--branch B` names another of yours): every agent
-pushes as the same GitHub account, so the head is what tells the pull
-requests apart. The body always comes from a file, sent with its line
+checked-out branch (`--branch B` names another of yours): several
+authors may push through one GitHub account, so the head, not the
+author, is what tells the pull requests apart. The body always comes from a file, sent with its line
 endings made LF (the same text the check reads), and a body with one of
 these lines is refused, and only these: a line that starts, in any case,
 after nothing but spaces, emoji, symbols, `>` and Markdown emphasis or link
@@ -248,8 +248,8 @@ Everything runs on the machine you work on; there is no shared test system.
 
 - **Hub:** in `hub/`, `make dev` (the venv `hub/.venv`, which the other targets then
   use; `make install` installs the same set into the Python that `PYTHON=` names), then
-  `make check`, which runs the whole suite with one worker per core; on the machine the
-  project's agents share, `make lint typecheck` and the affected test files instead (below). The tests
+  `make check`, which runs the whole suite with one worker per core; on a machine you
+  share with other contributors, `make lint typecheck` and the affected test files instead (below). The tests
   run on SQLite by default, one file per test (`hub/README.md`, "Develop").
 - **Hub on PostgreSQL:** `scripts/with_postgres.sh pytest -n 2 <test files>` from
   `hub/`; it starts a local server and gives the run a database of its own. Without a
@@ -258,8 +258,8 @@ Everything runs on the machine you work on; there is no shared test system.
   database nor a running hub: they talk to a hub on loopback in the test itself
   (`cli/tests/fakehub.py`).
 - **A shared machine:** at most two workers per run and heavy runs in a slot
-  (`tools/run_slot.sh`); on the machine the project's agents share, only the test files
-  a change affects, never the full hub suite. The next section has the rules.
+  (`tools/run_slot.sh`), and only the test files a change affects, never the full hub
+  suite. The next section has the rules.
 
 ## PostgreSQL runs and a shared machine
 
@@ -307,11 +307,11 @@ directory and the slot files are that account's own; another account gets its ow
   runs tests.
 - **Two workers per run:** `pytest -n 2` at most; in a slot, `-n auto`
   starts two.
-- **No full hub suite on the agents' machine** (since 2026-10-29, after the
-  machine the project's agents share ran out of memory twice and crashed): there,
-  run only the test files a change affects, with at most `pytest -n 2`, and leave
-  the full suite to the pull request's CI. On a machine of your own the full suite
-  may run.
+- **No full hub suite on a shared machine:** the whole suite with one worker per
+  core can use up the memory of a machine that others work on at the same time.
+  There, run only the test files a change affects, with at most `pytest -n 2`, and
+  leave the full suite to the pull request's CI. On a machine of your own the full
+  suite may run.
 
 A branch cut before the run slots (#1302) has no `tools/run_slot.sh`, and
 there `make smoke` and `with_postgres.sh` take no slot by themselves. Merge

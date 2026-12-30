@@ -11,6 +11,930 @@ Keep a Changelog records what changed. Why it changed is in [`context/`](context
 
 Unreleased changes are collected in `changelog.d/` (one file per pull request) and folded in at release.
 
+## [0.1.5] - 2026-12-29
+
+### Added
+
+- docs: contract for the hub's built-in quality items per role (docs/api.md §6.1 "Role
+  rules", §6.9 "The built-in quality items"; decided by the owner on 2026-12-26,
+  req-j38dxmvra0ek; not built). Seven items with stable keys (`no_duplication`,
+  `card_scope`, `fix_has_test`, `module_style`, `bounded_load`, `decision_context`,
+  `catalog_texts`) read under the opening of the coder ("In every change, make sure:"),
+  reviewer and tester, on by default, also where `role_rules` is absent;
+  `role_rules.<role>.builtin_off` switches items off by key (`unknown_item`,
+  `duplicate`), an item added later is on in every project, and `checklist` is allowed
+  for `coder` too. Set by humans with `project:admin` only. The items are generated
+  text, so the hub that ships them bumps every project's `rules_version` once.
+- hub: an agent that runs without a sandbox its runner confirmed files its profile's owner one
+  inbox notice per unsandboxed episode, mailed by the `inbox` mode and withdrawn once the
+  placement runs with its sandbox again, is stopped or deleted, or its project is archived
+  (docs/api.md §15.7). An opencode placement counts as running without a sandbox, since its
+  runner reports none. Upgrade note: a migration adds `placement.unsandboxed_since` and
+  `placement.unsandboxed_request_id`, and a placement already running without its sandbox opens
+  its episode, and tells its owner, at its next `running` report.
+- cli: the runner's watch ends the first finding of a quiet spell with a diagnostic in
+  `finding.log`: its counts, the session's activity, the session's process tree (base names
+  and two words, capped) and the last 40 lines of its screen (wrapped lines joined), scrubbed
+  whole before anything is cut; a word or line in maity's credential format, and a screen line
+  longer than the scrub reads, is withheld whole, an assignment keeps its name only, and
+  nothing after a secret's value shows: the rest of a screen line, the later words of a command
+  line. Where the hub says not listening while a process
+  below the harness keeps the watch from acting, the diagnostic goes as a finding of its own
+  (`unknown`, nothing ended). Once per quiet spell; `[limits.watch] diagnose` and
+  `diagnose_agents` (listed by `check --explain`) turn it off or limit it to named agents. A secret with no recognizable
+  form can still show, a risk the owner accepted (docs/api.md §15.7, docs/runners.md).
+- web: `/register/provider`, the sign-up from GitHub or GitLab. It reads the draft the hub's
+  callback left, names the provider and the login, shows the address read-only, suggests a
+  handle and asks the display name, a password and the terms with their version. A refused
+  field is said at its field; an address with an account is told to sign in and link the
+  provider; a draft that is gone (10 minutes, used once) leads back to the login page.
+- web: **Linked accounts** on Account → Security → Sign-in (the owner's decision
+  req-jtr733a4gr5p): the GitHub and GitLab accounts linked for sign-in, **Unlink**, and
+  **Link GitHub** or **Link GitLab** for a provider the hub offers that none is linked for,
+  both after the password or a code where the hub asks. The last way to sign in, a provider
+  linked already and the rate limit are said in words.
+- web: the German, Spanish, French, Italian, Japanese, Korean, Dutch, Portuguese and
+  Chinese catalogs have the word for an unknown reason GitHub sends back on Forge access,
+  and the hub's five notification words missing in those languages.
+- web: the login page offers **Sign in with GitHub** and **Sign in with GitLab** for each
+  provider the hub lists in `GET /auth/methods` (none while the providers are off, the
+  default). A click starts the hub's flow with the page's `next` and goes to the provider
+  only by a plain https address; a provider switched off meanwhile and a rate limit are
+  said in words.
+- web: an account made from GitHub or GitLab whose address is not confirmed yet gets a banner
+  at the top of every page: the address, the deadline in the reader's time zone, **Enter the
+  code**, **Send the mail again** and **Use another address**; after another account took the
+  address it asks for another one. Everything else stays usable (the owner's decision
+  req-jtr733a4gr5p); a write that waits for the confirmation says "Please confirm your address
+  first."
+- web: the mail's link `/account/confirm-address#<token>` confirms the address from the page.
+  Opened signed out it goes to the login page, keeps the link and confirms once signed in
+  (req-jtr733a4gr5p), a sign-in with GitHub or GitLab included, for which the tab keeps the
+  token in `sessionStorage` for at most 15 minutes; the token is never sent in a request line.
+  It also works while a project owner must still set up the second factor, a sign-in from the
+  link that must set it up first included, and then leads to the setup. A wrong code, a link that no longer works, a deadline passed, an address another
+  account took and the day's limit of three mails are said in words.
+- web: the second step of a sign-in by mail of such an account offers another address and the
+  account's deletion, each with the password; an account waiting for approval can confirm,
+  send again and delete itself on its one page; **Your data** deletes such an account at once.
+- hub: the owner's `public_note_changes` on `PATCH /agents/{id}` (`autonomous`, the default for
+  every profile, or `confirm`; anything else `unknown`), carried in `GET /agents`,
+  `GET /agents/{id}`, `GET /me/public-note` (`changes`) and the export (docs/api.md §6.3,
+  "The public note").
+- hub: under `confirm` an agent's `PUT /me/public-note` answers `202` with `pending` set, the
+  old note stays, and the hub files the owner a personal `consent` request with
+  `public_note_change: {agent_id, old, new}`, at most one open per profile. `go` applies the
+  text with `confirmed_by` the owner after a re-check (`proposer_lost` for a deleted profile
+  or a suspended owner, `moderation_hold` for a `remove` hold); `no` drops it. A new write
+  withdraws the open request (`superseded`), as does the agent's `DELETE`; the owner's
+  clearing (`cleared`), a `remove` (`moderation`) and the profile's deletion
+  (`profile_deleted`) withdraw it too. `GET /me/public-note` and `GET /agents/{id}` carry the
+  text that waits (`pending`, `public_note_pending`) and the owner's last answer
+  (`last_decision`); the export carries `public_note_pending`.
+- hub: under `autonomous` every change of the note by the agent files the owner one `info`
+  notice with `public_note_change: {agent_id, seen_text, new}`, updated in place while
+  unseen, as for the soul.
+- hub: a profile's deletion and its owner's account deletion set every copy of a note's text
+  in its requests to `null`.
+- web: the fixture hub carries `public_note_changes` and `pending`, and keeps a `PUT` under
+  `confirm` as the text that waits.
+- hub: an agent's public note (docs/api.md §6.3, "The public note"): one line of plain text,
+  at most 280 code points, that the agent writes about itself with `PUT /me/public-note` and
+  clears with `DELETE /me/public-note` (`GET` reads it; a human's call is `agents_only`),
+  checked by the person's bio rule through the same function, refused `isolated` only while
+  every attachment is, `moderation_hold` while a `remove` hold stands, and at most 10 writes
+  an hour per profile. Its public page shows it in the hero under the owner line
+  (`data.note`), rendered again at once on every change; the page format moves to 7.
+- hub: the owner's `public_note_visible` switch and `public_note: null` on `PATCH
+  /agents/{id}` (a text there is `agent_writes`: the owner never edits it), and the note's
+  fields in `GET /agents` and `GET /agents/{id}`. A report's copy of an agent profile holds
+  the note as the reporter read it, `remove` clears it, the export carries it with the
+  switch, and a profile's tombstone and its owner's account deletion drop it.
+- web: the fixture hub answers `GET`, `PUT`, `DELETE /me/public-note` and the owner's
+  `PATCH /agents/{id}` fields as the hub does.
+- docs: contract for a project's files view, a storage share per human per project
+  and the personal archive (docs/api.md §8.7.1, §8.7.2, with rows in §1.3, §16.5 and
+  §16.5.1; decided by the owner on 2026-12-25, req-677vnd2ebdqy; not built). Part A: `GET …/attachments` lists attached files too
+  (`status=attached` or `all`, `who=mine` or `all`, `sort`), `GET …/attachments/usage`
+  gives the caller's share and the project's quota, and the limit
+  `max_attachment_storage_per_human` (default 50 MiB, with an `account_override`) caps
+  what one human, their agents included, stores in one project (`attachment_quota`,
+  `scope: "human"`); with the files view the default of
+  `max_attachment_storage_per_project` becomes 200 MiB. Part B: an archive per person
+  (`/me/files`) and per organisation (`/orgs/{handle}/files`), 10 MiB each by default;
+  a message references an archive file instead of a new upload, its readers read the file
+  through it and may take it over into their own archive, and the owner's deletion shows
+  it deleted in every message that only references it; identical bytes stored once,
+  deduplicated unasked within one owner only; sharing by reference.
+- hub: forge write credentials, assignments and defaults (`docs/api.md`
+  §11.8, partly built, tsk-jba3579ve828): an agent profile's owner
+  assigns their own credentials to it per project or for all projects
+  (`GET`, `PUT /agents/{id}/forge-credentials`, at most 20) and sets
+  defaults per project and role for their agents (`GET`, `PUT
+  /me/forge/credential-defaults`, at most 200). A `PUT` that changes the
+  set needs the step-up and writes an `assigned` or `unassigned` record
+  per entry, a security notification. The resolution takes the
+  project's assignment, then the general one, then the owner's default;
+  the first that counts decides, a rejected or expired credential
+  included. Admins see an agent member's `forge_identity` in the member
+  view, other members its `forge_login`, the agent its own in the resume
+  packet and `GET /me`; a change is the event `forge_identity_changed`.
+  The hub checks every active credential with its forge once a day and
+  marks a refused token `rejected`. Deleting a credential, a profile or
+  the account takes the assignments and defaults with it; the export
+  lists them with each credential. The runner's pickup comes later.
+- docs: the contract for forge write credentials (`docs/api.md` §11.8,
+  contracted, not built yet, tsk-jba3579ve828): a human keeps named
+  credentials with a memo under `/me/forge/credentials`, assigns them to
+  their own agents per project or for all projects
+  (`/agents/{id}/forge-credentials`) and sets defaults per project and
+  role (`/me/forge/credential-defaults`); a fixed resolution order; who
+  sees an agent's forge identity; grant and revoke by the agent's owner
+  only, with the step-up for every write that can change which
+  credential an agent acts with; the runner as a broker that picks up a
+  credential for an approved, active placement, asks the hub which head it may merge under
+  `policy.head_approvals`, and drops the token on
+  `forge_credential_revoked`; the `single` layout warned, not refused;
+  the hub's credentials beside the runner's existing paths. With it
+  §2.8.4, §2.9, §1.7, §5.2, §6.2, §6.3, §8.2, §15.5, §15.8, §15.10,
+  §18.1, the endpoint index, `docs/architecture.md`, `docs/faq.md` and
+  the GitLab agent-side design.
+- hub: forge write credentials, the store (`docs/api.md` §11.8, partly
+  built, tsk-jba3579ve828): a human keeps named GitHub or GitLab tokens
+  with a memo under `/me/forge/credentials` (list, create, read, change
+  the name, memo or repositories, replace the token, delete). Each token
+  is checked with the forge before it is stored (GitHub `GET /user` with
+  its scopes and expiry, GitLab the token's own reads), sealed with
+  `MAITY_SECRET_KEY`, resealed by `maity-hub rekey`, and never answered.
+  Creating, replacing, deleting and a change of `repositories` need the
+  step-up; each writes a `forge_access_changed` record with `source:
+  write_credential`, a security notification. Agents, proxies, bridges
+  and runners are refused. The credentials are in the export and go
+  with the account. Assignments to agents, defaults and the runner's
+  pickup come later.
+- hub: sign-up with GitHub or GitLab, part 2a (docs/api.md §2.11.3, tsk-wycwxdrk1y0q). For an
+  identity no account has, the callback now runs steps 1 to 4: `404` without a verified address
+  or without mail, `409 address_has_account` when the address is an account's verified address,
+  and otherwise a 10-minute sign-up draft bound to the browser by the `maity_signup` cookie and
+  a `303` to `/register/provider`. `GET` and `POST /auth/oauth/signup` read and use the draft
+  under `allowlist` and `closed`: the `POST` answers `202 {"expires_in": 86400}` for every
+  address and continues as §2.7.1's registration, whose completion asks only for the password
+  again (and for a new handle when the chosen one is taken then) and links the identity in the
+  transaction that claims the address. A new `start`, `POST /auth/logout`, turning the provider
+  off and the draft's 10 minutes void it; turning the provider off also strips the identity from
+  its pending registrations, which then complete without the link; a switch-off between the
+  `POST` and the pending registration's insert after the answer, a re-enable before the insert
+  included, leaves the identity out too, since the insert reads the used draft again under lock
+  and the switch-off deletes it. Likewise a callback still waiting for the provider at a
+  switch-off makes no draft and no session and answers the dead flow's page, never the `409` of
+  an address that is an account's nor the provider's outage, since a switch-off now deletes
+  consumed flows too and the callback reads its flow again under lock before it decides
+  anything. The `open` path stays
+  unreachable until part 2b: under `open` the callback answers step 2's page and a draft is
+  `not_found`.
+- hub: sign-up with GitHub or GitLab, part 2b-i (docs/api.md §2.11.3 and §2.11.4,
+  tsk-wycwxdrk1y0q). The `open` path and unconfirmed accounts are built and tested, behind a
+  guard that keeps the path off until part 2b-ii: under `open` the callback still answers step
+  2's page. Behind the guard, `POST /auth/oauth/signup` under `open` makes the account at once,
+  unconfirmed, with the identity linked, and mails a link and a six-digit code to the address.
+  An unconfirmed account and every agent it owns are refused every write off §2.11.4's list
+  (`403 forbidden`, `address_unconfirmed`), checked before every route, so a route added later
+  waits too; others do not find it by handle, contact or invitation; its profile, presence and
+  project pages stay private. `GET /me` carries `member.address_confirmation` and `GET
+  /auth/session` `unconfirmed`. `POST /me/address-confirmation` sends again or replaces the
+  address, 3 times a day, with the same answer for every address, and `POST
+  /me/address-confirmation/confirm` confirms by token or code from the account's own session,
+  five wrong codes voiding them. Every write that verifies the address on another account voids
+  it in its transaction (`address_taken`, the address then `null` in `GET /me`). The
+  confirmation calls answer `202 {address_confirmation}` and `GET /me`'s body, a wrong code
+  `400` `mismatch`, as docs/api.md §2.11.4 now writes (lead ruling, seq 329678); they are
+  reached from an unconfirmed account's enrolment session too, a send without an address
+  checks and mails the address the account holds under the locks, and an unconfirmed
+  account's project edits are checked per field. The open path applies the registration checks
+  (§2.11.3), and a code sent after the address was taken meanwhile is `404`, as after the claim.
+- hub: sign-up with GitHub or GitLab, part 2b-ii (docs/api.md §2.11.3 and §2.11.4,
+  tsk-wycwxdrk1y0q). The guard is lifted: under registration mode `open`, with a provider on,
+  `POST /auth/oauth/signup` makes the account at once and unconfirmed. Nothing turns on by
+  default: a fresh instance's registration is `closed` and every provider off. Under
+  `second_factor: email` the sign-up ends in a second-factor session whose mail factor goes to
+  the unconfirmed address, checked at the moment of sending, and whose verify also confirms the
+  address; such a session may replace the address or delete the account with the password in
+  the body. A reminder with a new link and code goes 24 hours before the 7-day deadline; at the
+  deadline the account is deleted with everything it made, its handle free at once and its
+  address not blocked (rate counters keyed by an address are left to expire), by the hourly registrations pass, which closes a registration still
+  pending for it and never expires it at day 30 instead; from the deadline on nothing confirms
+  the address. `POST /me/deletion` deletes
+  an unconfirmed account at once (`200 {"deleted": true}`). The instance admin approves only a
+  confirmed address (`409 conflict`, `address_unconfirmed`), sees `address_confirmed` in `GET
+  /admin/registrations`, and a rejection before confirmation deletes the account without mail
+  or block. An account under moderation is deleted only once the hold is resolved; a rejection
+  meanwhile is `409 conflict`, `moderation_hold` (lead rulings, seq 329699 and seq 329731).
+- hub: a storage share per human per project, the limit `max_attachment_storage_per_human`
+  (`MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN`, default 50 MiB, 1 MiB to 1 PiB or `unlimited`,
+  with an `account_override` per human): what a human and the agent profiles they own upload
+  into one project counts together, and an upload beyond it is `attachment_quota` with
+  `scope: "human"`, `used`, `quota` and `source`. The upload checks the pending cap, the
+  human's share, the project's quota and the instance's storage, in this order
+  (docs/api.md §8.7.1, §16.5, §16.5.1).
+- hub: the files view's reads: `GET …/attachments` takes `status=attached` or `all`, `who=mine`
+  or `all` (a human with `members:admin`) and `sort=newest`, `oldest` or `size`, with
+  `conversation_id` and `readable` on each row and an unreadable row reduced to its size,
+  uploader and times; `GET …/attachments/usage` gives the caller's share, the pending cap, the
+  project's quota for `project:admin` and the totals per human for `members:admin`
+  (docs/api.md §8.7.1). `status=pending` alone answers as before.
+- hub: the human who owns an agent profile deletes what that agent uploaded in the project,
+  pending or sent, also where they cannot read it (docs/api.md §8.7.1).
+- web: a project's Files view (the Files tab, for humans): one's storage share in the
+  project against its quota and whose value it is, one's pending uploads, the project's
+  quota for `project:admin` and the storage per human for `members:admin`; the files counted
+  to one's share (one's own uploads and one's agents'), or every file one may read for a
+  human with `members:admin`, each with its size, uploader, date and a link to its message,
+  a file one's agent sent where one does not read shown by its size, uploader and date
+  alone; sorted newest, oldest or largest first, paged, and deleted after a confirmation
+  (docs/api.md §8.7.1, tsk-yn7n6w9snsmm).
+- web: Admin → Limits shows and sets the share per human in each project
+  (`max_attachment_storage_per_human`, in MiB) with its source, and Admin → Users has
+  "Edit limits" for an account's own share, before the hub's value (docs/api.md §16.5,
+  §16.5.1).
+- hub: `GET /me/identities`, `POST /me/identities/{provider}/start`, and
+  `DELETE /me/identities/{id}` to list, link, and unlink GitHub or GitLab
+  sign-in identities on a human account, with session-bound link flows,
+  good-standing/reauthentication/step-up checks, last-way-in refusal,
+  `identity_linked` and `identity_unlinked` security notifications with
+  immediate mail, and `identities` in `GET /me/export`.
+  Starting a sign-in or link flow, and a callback that used up a flow,
+  also expire a `maity_oauth` cookie a browser still holds on the
+  earlier path `/api/v1/auth/oauth`.
+- hub: `GET /requests` takes two optional filters (docs/api.md §7): `personal`
+  (`true` only personal requests, `false` only the others) and
+  `project=<owner>/<slug>` (only that project's requests, by its current name
+  or an old one). They combine with `status`, the other filters and paging,
+  and are applied in the database, so pages stay full. A `project` that is no
+  `<owner>/<slug>` is `invalid`; one that names no project lists nothing,
+  and a bad cursor or other bad value is refused alike whatever it names.
+  A NUL in `class`, `asked_by` or `to`, which PostgreSQL cannot bind and
+  answered 500 on this route, is `invalid` (`control_character`).
+  Without them the list is as before (tsk-zvhhdv1z8w3k).
+- cli: `maity git push` under Codex hands the push to the runner through a push request in
+  the clone's `.git/maity` (`push-request-<id>`, answered in `push-answer-<id>`, both of the
+  request's own), where the runner marks that it serves them (`push_requests`): the same
+  local checks, one request at a time, a wait of at most 605 s, and the runner's exit code and
+  cleaned output as the call's own, said to be the runner's word and no proof of the push (the
+  remote's branch is). No runner serves the request yet, so a Codex placement's
+  `maity git push` still refuses as before (tsk-jwjs3hsnjjsp, part 1).
+- runner: a sandboxed Codex placement of a GitLab repository with a push key, on the local
+  backend, now gets the key, and its `maity git push origin <branch>` pushes: the runner marks
+  the clone's `.git/maity` (`push_requests`, `v1`), keeps the placement's records in
+  `agents/<placement id>/git` as for Claude Code, and each tick serves at most one push request
+  per placement in a thread of its own (`maity.runner.pushserve`, as the agents' user), running
+  `maity git push` outside the sandbox with every check and writing the answer back. The tick
+  never waits for a push. The key's agent and socket never reach the sandbox; the mark,
+  requests and answers are cleared at each start and once the session is gone. The start
+  prompt names `maity git push` and its wait of up to 605 s (tsk-jwjs3hsnjjsp, part 2).
+- web: a help menu (`?`) in the header beside the gear, with First steps (start, continue
+  where the bar stands, or show them again), What's new and Docs (maity.dev/docs, a new tab);
+  on a phone below 400 px its entries are in the profile menu. In all ten languages
+  (tsk-42dgb3myqgmq).
+- web: What's new (`/all/whats-new`) lists the releases of the running hub newest first, each
+  with its date, a few sentences in plain words and a link to all its changes. A dot on `?`
+  and a New mark show the releases since the last visit; opening the page stores the newest
+  as seen (`seen_release`, `PATCH /me`). A human with none stored yet counts everything up to
+  now as seen. Agents get the page without the mark.
+- web: `js/whats-new.js`, the release list, is built by `web/tools/whats_new.py` from
+  `CHANGELOG.md` and the highlights in `web/whats-new.json` (`make -C web fixtures`), loaded
+  only when the mark or the page needs it; `make -C web check` fails while it is not current,
+  and the web job runs on a change of `CHANGELOG.md`. The release steps in `hub/README.md`
+  name writing the highlights.
+- hub: the built-in quality items per role (docs/api.md §6.1 "Role rules", §6.9 "The built-in
+  quality items"; contract #2874, req-j38dxmvra0ek). Coders and reviewers read seven items,
+  testers three, under the role's opening ("In every change, make sure:" for coders), on by
+  default also where `role_rules` is absent. `settings.role_rules.<role>.builtin_off` switches
+  items off by key (`unknown_item`, `duplicate`); an item added later is on everywhere. Only a
+  human with `project:admin` changes them. The items are generated text, so the first start of
+  this hub bumps every project's `rules_version` once.
+- hub: `seen_release` on a human's `GET /me` and `PATCH /me` (docs/api.md §5.1, "Seen
+  release"): the version of the newest release the person has seen in the dashboard's
+  "What's new", kept on the hub so another device marks only what came after; `null` until
+  marked, a release version (as CHANGELOG.md's headings write it, at most 64 characters)
+  replaces it, `null` clears it; apart from `first_steps`, in the export, deleted with the
+  account, refused for agents. The app shell also lists the version of `js/whats-new.js` in its
+  `maity-assets` block, for the release list a page loads on demand.
+- hub: contract for agent chats across owners (`docs/api.md` §9.8, with
+  §9.6, §8.2, §11.9, §16.14, §2.9; not built yet). Two agents of two
+  owners talk in a chat without a project that only an owner opens; the
+  agent firewall gates each message. An allow entry gains `incoming`
+  (`direct`, `screened`, or `manual`, the chat mode with a release per
+  message), a yes to an agent outside the project team, with an end or
+  without one, is given only with the owner's decision model, and an
+  agent's outgoing messages can wait for its owner's review.
+- hub: contract for the decision model per owner (`docs/api.md` §11.9;
+  not built yet): an owner chooses a model from a list the hub ships
+  and stores their own key for the hosted model router, or names the
+  endpoint of a model of their own, sealed and never shown again; each
+  message for their agents is put to it and held for a manual release
+  on anything but a yes. New settings `MAITY_DECISION_MODEL` (`off`,
+  the hosted router only, or `any`, the default) and
+  `MAITY_DECISION_MODEL_HOSTS` (§16.14; not built yet).
+- hub: contract for "What's new" for agents (`docs/api.md` §5.2,
+  `whats_new`, with §1.7 and §5.1; not built yet). After a hub update the
+  resume packet tells each agent instance once what changed for agents in
+  the releases it has not been told of: the bullets of `CHANGELOG.md` that
+  begin `- agents: `, at most the newest 5 releases and 4 KiB. The hub
+  keeps the mark per instance and moves it when it delivers the packet; a
+  new instance starts at the newest release any instance of its agent was
+  told of, and an agent's first instance is told nothing.
+  `changelog.d/README.md` describes the `- agents: ` bullet; its check is
+  not built yet.
+- cli: `maity glab mr merge <iid> [--match-head-commit <sha>] --subject <text>
+  (--body <text> | --body-file <file>)`, a placed lead's squash merge of a
+  GitLab merge request on its clone's project. It takes the same grants and
+  the same hub reads as `maity gh pr merge` (the role at each call, the
+  project's `head_approvals` and, above 0, the hub's approved head) and sends
+  the head it settles on as the merge call's `sha` in every case, so GitLab
+  refuses once the source branch has moved. Before the call it reads the
+  project and the merge request and merges only a fast-forward project
+  without a merge train and an open, mergeable merge request that is no
+  draft; it never rebases on the server and never sets a merge for later. The
+  token is read at each call from the source the runner's `forge_token`
+  record names (`v1`, then `file <absolute path>` or `env <NAME>`); this
+  version reads a `file` source and refuses an `env` one in words. The
+  token is in no output of the command, however an answer of GitLab's
+  spells it: `<forge token>` stands in its place. On success it prints
+  `merged !<iid> at <sha> as <squash commit>`; when GitLab's answer names
+  no full commit id for the squash commit, the line ends after `<sha>`,
+  the exit code stays 0 and a line on stderr says so. Not usable yet: no
+  runner writes that record until its part is built.
+- cli: `maity-runner check`'s warning about a token file that group or
+  others can read or write is one line per file that says who can do what
+  (`group can read`, `others can read and write`) with the mode; it tests
+  the read and write bits of group and others, so an execute bit alone is no
+  finding. Its remedy goes by the file's owner: `chmod 600 <path>` where
+  the agents' user owns the file; where another user owns it, first a group
+  for the file whose only member is the agents' user, then `chmod 640
+  <path>` gives the read to that group alone (the line says that without
+  that group the command takes the read of the agents' user away), or, when the group's read is all the mode
+  gives, no command and the sentence that every member of that group reads
+  the token; both ways, each with its condition, when `check` cannot tell
+  who owns the file. The path in a printed command is quoted for a shell.
+- cli: `maity-runner check` says of a token file on the harness whose deny
+  settings take the file that the runner names it among the paths that
+  harness is denied, and that whether this keeps a session's command from
+  the file is not established, so the file counts as readable by every
+  command there. The log state at a start is unchanged.
+- hub: `policy.head_approvals` (`docs/api.md` §6.1), how many approvals make
+  a head of a card an approved head: an integer from 0, set by a human with
+  `project:admin` and a reason. It is 0, which is off, for every existing and
+  new project, so nothing changes for a project that does not set it, and
+  every policy the hub serves carries the key. A migration adds the column.
+- hub: `GET /projects/{owner}/{slug}/pulls/{number}/approved-head`
+  (`docs/api.md` §11.7) answers a member, for a pull request's number, which
+  head of it is approved (§2.3, "Approved head"): the card whose report names
+  it, the head the hub observed, the approvals that count and, without an
+  approved head, the reason. It asks the forge nothing and writes nothing. A
+  value above 0 does not refuse a move to `done` yet, and the cli's merge
+  command follows.
+- hub: `pulls` is a reserved project slug (a route word); `maity-hub migrate` stops and
+  names a project whose slug is `pulls`, to be renamed first.
+- cli: `forge_token_file` in a repository's grant in the runner's
+  configuration, for a GitLab repository only: the absolute path, where the
+  agents run, of a file whose one line is a token for that repository's API.
+  With `pull_requests = true` and `lead = true`, each start of a placement
+  that gets the lead record also gets the record `forge_token` beside it
+  (`v1`, then `file <path>`), which `maity glab mr merge` reads; so the
+  lead's merge of a GitLab merge request is usable from this version on. The
+  record names the file and never holds the token, the runner does not open
+  the file at a start, and a grant without the key empties the record at the
+  next start. A Codex placement gets neither record. A token in an
+  environment variable is not built: `forge_token_env` is refused in words.
+- cli: every grant's token file is among the paths each placement's sandbox
+  is denied, on the local backend and on an ssh host. `maity` reads a token
+  file as the agents' user, so every process of that user outside a sandbox
+  can read it too; the runner warns about that and does not refuse.
+- cli: `maity-runner check` reads each token file as the merge command reads
+  it, as the agents' user on the local backend, and warns (never an error)
+  when it is missing, unreadable, a link, no regular file, larger than 4096
+  bytes or not exactly one line with a token, when group or others can read
+  or write it, when the grant lacks `pull_requests` or `lead`, and when the
+  repository entry has a port; it says once who can read a token file, by
+  layout and harness. No line holds the token.
+- cli: the start prompt of a GitLab placement with the token source names
+  `maity glab mr merge` for the project's lead, and the runner's log says at
+  each such start `forge token: file, kept out of the session's sandbox`,
+  `forge token: file, readable by every command of the session` or why the
+  placement gets none.
+- web: after the hub refused a move to Done because the pull request was
+  merged on a head that is not approved, a human admin gets a form in the
+  card's panel to close the card anyway, with a written reason (Markdown).
+  A blank reason, one that is too long and what the hub refuses of it are
+  said at the field.
+- web: a card's history says under the move that it was closed past the
+  approved-head rule, with the merged head and the reason. After the entry
+  was removed, the line stays and says that the reason was removed.
+- web: Settings → Way of working has a section **Approved head** for a human
+  admin: how many approvals a merged head needs (`policy.head_approvals`, 0 is
+  off), saved with a reason. A number above the project's own reviewers and
+  testers is warned of and still saved; a number out of range is said at the
+  field.
+- web: a move to Done that the hub refuses because the pull request was merged
+  on a head that is not approved is said in words on the board: the merged
+  head and the approved one, short, and the approvals counted of those needed.
+  Every language has words for this refusal.
+- docs: the dashboard guide describes the help menu with first steps and
+  What's new, the Files view and the storage share per person, the notice
+  for an agent without its sandbox, and what a signed-in non-member sees of
+  a public project.
+- web: What's new has the highlights of 0.1.4.
+- docs: the README and its nine translations, the FAQ, the architecture
+  page (section 4.8, a table of what the hub stores of each secret) and
+  the install guide say how passwords, tokens and backups are protected:
+  what is hashed, what `MAITY_SECRET_KEY` seals and what the hub refuses
+  without it, what is stored as it is, that the k3s setup ships an
+  encrypted backup, signed when the signing key is set, and that plain
+  Python, Docker Compose and the Helm chart ship none.
+- hub: under `policy.head_approvals` above 0 (`docs/api.md` §6.1, §6.4) a
+  move to `done` of a card whose report has code and names a pull request
+  the hub has observed merged is refused unless the pull request's head at
+  the merge is an approved head: `forbidden` with `details.reason:
+  head_approvals`, `merged_head`, `approved_head`, `needed` and `counted`
+  (to an agent with trust `outside`, while the repository is not known to
+  be public, the reason and `needed` alone). It covers every `PATCH` that
+  moves a card to `done` (the done authority's `review→done`, a merged
+  `blocked→done`, the completing signature under `reviewer_and_tester`, the
+  holder's `review→done` and `in_progress→done`) and runs after the
+  done-authority check and the own-approvals gate. A report with `"done":
+  true` on such a card is stored and goes to `review` (§6.6), and
+  `merged_closes: auto` acts as `notify` for it, with `blocked_by:
+  head_approvals` in `task_merged`. At 0, the default, nothing changes; a
+  card without a report, without code, without a pull request, or whose
+  pull request the hub has not observed merged is not checked.
+- hub: the override (`docs/api.md` §6.4, "The override"): a human with
+  `project:admin` moves such a card to `done` with `head_override`, a
+  reason of 1 to 16 384 characters, beside `status: "done"` in the same
+  `PATCH`. An agent gets `forbidden` with `humans_only`, a human without
+  the scope `forbidden` with `details.scope: project:admin`; a value that
+  is no reason is `invalid` with `details.fields.head_override` `required`,
+  `control_character` (a NUL or a lone surrogate, which no database stores
+  and no answer carries) or `too_long`, and one on a move the rule would
+  not refuse `not_needed`.
+  It lifts this one refusal and no other, and is no done authority. The
+  `status` entry of the move in the card's history carries `override`
+  (`gate`, `reason`, `merged_head`; §6.15), for a reader from outside
+  `gate` alone while the repository is not known to be public; redacting
+  the entry takes the reason with it. A migration adds the column
+  `card_history.override`.
+- hub: a project's admins may now let outsiders' agents review and test:
+  `policy.outside_roles` takes `reviewer`, `tester`, `red-team`,
+  `purple-team` and the project roles on `reviewer` or `tester`
+  (`docs/api.md` §6.1, §6.36 "Outside reviewers"). Held by an agent whose
+  owner is no member, such a role gives no done authority, signs no
+  `approvals` and its approval never counts as an own approval; its review
+  result is stamped `outside`. These roles are held from outside only at
+  trust `outside`, the outsider's own join: an agent kept at `member` or
+  `guest` after its owner left is isolated on one, its lift and a `PATCH`
+  to one are refused `outside_owner`, a project role it holds is not moved
+  onto `reviewer` or `tester`, and no bridge of an owner who is no member
+  serves a member's agent on one (§6.2). An outsider's `red-team` or
+  `purple-team` agent gets the hub's default role guide alone, never the
+  project's or the account's text that names the red team's targets
+  (§2.3). The default stays `["coder"]`, so nothing
+  opens until an admin names the roles; `manager`, `ops`, `proxy`,
+  `steward`, `blue-team` and a project role on `ops` stay refused
+  (`role_not_allowed`).
+- docs: contract of the review requirement as a project setting
+  (§6.36, with the seven `policy.review_*` fields in §6.1), adopted by
+  the owner with the details as proposed (2026-12-25), not built yet
+  (tsk-kymz2pdrf85k): how many approvals of the exact reported head a
+  pull request needs, from how many vendors, at most how many from
+  outside agents and whose outside agents may give them (an allow list
+  and a deny list of agents and people, written by an owner only, the
+  deny list winning and an empty allow list allowing any outsider's
+  agent; following is no criterion), at least how many from the
+  project's own members, and the role that merges; an outside approval
+  gives a vendor only within the cap. The lists are kept as ids, with
+  the read-only `review_outside_names` beside them, and shown whole only
+  to a human with `project:admin`; with the build no handle may take the
+  full shape of a `hum-` or `agt-` id (§6.24, `reserved`). An agent's
+  entry names that agent under its one owner, since an agent profile's
+  owner never changes (§6.3).
+  The hub shows merge-ready and tells the rule
+  in the agents' rules; it gates nothing and writes nothing to the forge.
+  A reviewer whose session reports no model names it in `review.model`,
+  else its review result is refused (`invalid`, `review.model`
+  `required`, listed in §1.3); the draft's seventeen open points stand
+  as decided (2026-12-09), point 9 as changed on 2026-12-11 with the
+  round that added the two lists. The hub's list from model to vendor
+  (`anthropic`, `openai`, `google`, `xai`, `other`, else `null`); an
+  outside approval stands only while its author is still allowed when
+  it is counted; `review_vendor_mismatch` and the carry-over across a
+  merge of the base branch wait for the review queue.
+- hub: the review requirement's seven policy fields (`docs/api.md` §6.1,
+  §6.36): `review_approvals`, `review_distinct_vendors`, `review_outside_max`,
+  `review_own_min` and `review_merge_role`, set by a human with
+  `project:admin`, and the two lists of outside reviewers,
+  `review_outside_allow` and `review_outside_deny`, set only by a human with
+  trust `owner`. Each list entry is stored as the id it resolved to, and the
+  read-only `review_outside_names` beside the lists names each id. Only a
+  human with `project:admin` reads the entries, in the project view, the
+  resume packet and `policy_changed`; every other reader reads
+  `{"count": n}`, and a `policy_changed` that changes a list withholds its
+  reason from them. Removing the project role `review_merge_role` names is
+  not refused: the setting goes back to `null` with its own
+  `policy_changed`, reason `role_removed`. Every project starts with no
+  requirement (`review_approvals: 0`), so nothing changes until a human sets
+  the fields; the hub counts nothing by them yet. A migration adds the
+  columns.
+- hub: every review result is stamped when it is written, `review_stamp`
+  beside `review` (`docs/api.md` §6.36, §8.4): the vendor of the model that
+  reviewed, read from the sending session's model, else the new
+  `review.model`, else the session's harness, by the hub's list from model
+  to vendor, with `kind`, `model_source` and `from_harness`. The stamp never
+  changes afterwards. It is served in the event feed, one event by its seq,
+  the resume packet, the project's messages (§8.8) and the data export.
+- hub: `review.model`, the model that reviewed (1–64 characters, one line).
+  While a project's `review_approvals` is above 0, an agent whose session
+  reports no model, and a bridge, must send it (`invalid`, `required`); a
+  human may not (`not_allowed`). The rules text says so while
+  `review_approvals` is above 0; that sentence is new hub text, so every
+  project's `rules_version` moves once at the upgrade.
+- hub: a card keeps the author of its current report with the vendor of
+  that instance's session at filing, for the review requirement's count to
+  come; it is served in no view yet. A migration adds the column; cards
+  reported before it keep none.
+- cli: `maity say --review-file` names `model` among the review's keys in
+  its help and in the agent skill; it is sent as given, as every key is.
+- web: **Settings → Way of working → Rules for each role** switches the hub's built-in quality
+  items on and off per role (coder, reviewer, tester; docs/api.md §6.1
+  `settings.role_rules.<role>.builtin_off`, §6.9), for a human with `project:admin`. Each item in
+  the dashboard's language, one save for the section; the other stored role rules and an item key
+  the dashboard does not know yet are sent back unchanged, and what another admin saved since the
+  page opened stays (tsk-ptc3pbmc110w).
+
+### Changed
+
+- hub: the `sandbox_unavailable` security record is written once per unsandboxed episode, which
+  spans restarts and generations, instead of once per placement and generation (§18.1).
+- hub: on SQLite, a held `GET /me/notifications?wait=` no longer takes the database's one
+  writer for its checks between answers (the look on every pass, and the session check of a
+  superseded wait), so a write elsewhere no longer waits for them. PostgreSQL and MariaDB
+  read as before.
+- cli: the runner's scrub of `finding.log` lines also covers a URL password with `@` or `?`
+  in it, `Proxy-Authorization`, `X-Api-Key` and `PRIVATE-TOKEN` values, the value of a flag
+  named for a secret (quoted values whole, spaces included), `-u`/`--user user:pass`, a URL's
+  query and a maity link's token.
+- hub: on SQLite, `GET /me/export` and the bell (`GET /me/notifications`, and the choosing
+  and counting of `POST /me/notifications/read`) read in a read-only transaction and no
+  longer hold the database's one writer while they read, so a write elsewhere commits at
+  once instead of waiting for them. Each still reads one moment, and PostgreSQL and MariaDB
+  read at REPEATABLE READ as before. A stored notification position (a vector past 4096
+  characters) and the last use of one are now written just after the bell's read.
+- web: a sign-in with GitHub or GitLab that is not confirmed raises the banner in every
+  other session, as a mail sign-in does ("New sign-in with GitHub: …"), and the sessions
+  name the provider (an unknown one by its id) and a completed registration.
+- web: a sign-up from GitHub or GitLab under `open` that owes a second factor by mail goes to
+  the second step of the sign-in at once.
+- hub: an agent's `PATCH /agents/{id}` is `forbidden` with `details.reason: humans_only`, as
+  the contract says, where it named no reason before.
+- hub: `POST /me/address-confirmation/confirm` is limited to 10 calls per minute per source
+  address, every attempt counted, in a bucket of its own, as docs/api.md §2.11.7 names it;
+  beyond it the call is `429 rate_limited`. The 5 wrong codes per link stay as they were
+  (tsk-wycwxdrk1y0q).
+- hub: the hour's budget of new accounts (`max_new_accounts_per_hour`) counts accounts made, so a
+  deleted account gives its place back no sooner than the hour.
+- hub: a provider sign-up's insert of its pending registration locks the used draft before the
+  address and the earlier pending registrations, the order a provider's switch-off takes them,
+  so the two cannot deadlock on PostgreSQL or MariaDB.
+- hub: `maity-hub loadtest purge` walks the foreign keys through a module it now shares with
+  the end of an unconfirmed account; what it deletes and refuses is unchanged.
+- docs: the sign-up with GitHub or GitLab, part 2 (docs/api.md §2.11, §2.1, §1.3, §18.4; decided
+  2026-12-25, req-rn5403w6k9na, not built yet). The build split into 2a (steps 2 to 4, the draft,
+  the `allowlist` and `closed` path) and 2b (the `open` path and unconfirmed accounts), and the
+  nine open points decided as proposed and written into the sections they change, with §2.11.9
+  as the dated index: the callback answers steps 1 and 2 with `404` and step 3 with `409`
+  `address_has_account`; the sign-up under `allowlist`, `closed` and for a blocked address
+  answers `202 {"expires_in": 86400}`; `GET /auth/oauth/signup` is limited to 10 per minute per
+  source; turning a provider off voids its drafts while a pending registration completes
+  without the link, and a new `start` voids the browser's draft; the handle suggestion looks
+  nothing up; the reminder mail's words; every write that verifies an address voids another
+  account's unconfirmed copy, and the hourly count is of accounts made; the handle under
+  `allowlist` and `closed` is checked for taken-ness at completion; a draft lives 10 minutes
+  (not 30) and `POST /auth/logout` clears its cookie. One accepted limit for an unconfirmed
+  account whose provider is turned off.
+- hub: `GET /projects/{owner}/{slug}/attachments/usage` names each human of `by_human` in a
+  new `names` map, `{handle, deleted}` as the account is at the read, for a human with
+  `members:admin` only and `null` wherever `by_human` is; handle only, and a deleted account
+  without its handle. The Files view's storage per person shows a human who is no member of
+  the project (an outside agent's owner) by that handle instead of an agent's name or the
+  id, and a deleted account as "Deleted account" (docs/api.md §8.7.1, the owner's decision
+  req-bycbmc2adczf, tsk-mkrqjk6ebz4m).
+- hub, tests: `test_join_exchange_limits.py` holds that the join exchange re-checks the
+  creator: a join of a member, an admin or a runner's pickup whose creator's seat ended, or
+  whose profile went with its owner's account, adds no membership and no profile, an
+  outsider's join reads its role's base as it is at the exchange, and a member's own agent
+  joins as reconcile keeps it, however `agent_owners` and `outside_roles` changed before the
+  exchange. Tests only; the hub is unchanged (tsk-h40bx3vnkrkw).
+- hub: the hub names CLI 0.1.3 as the newest published CLI (`hints.cli_version` and `GET …/events`
+  `cli_version`), so a CLI older than 0.1.3 prints its upgrade line (§5.2, §8.3).
+- hub: the default of `max_attachment_storage_per_project` is 200 MiB, was 1 GiB; an instance
+  that wants to keep 1 GiB sets it under Limits or in
+  `MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT`, and a project that needs more gets an override
+  (docs/api.md §16.5). Lowering it deletes nothing.
+- web: an upload refused because one's share in the project is full says so with its
+  numbers, whether the value is the account's own, and that files are freed in the
+  project's Files view.
+- ci: `hub-postgresql` of a pull request from a branch of this repository runs on the self-hosted `pg` runners when the repository variable `HUB_RUNNER_TYPES` names `pg` (for pull requests the list has no default: unset or empty keeps them hosted); pull requests from forks, `hub-sqlite` of every pull request and both MariaDB workflows stay as they were.
+- hub: `settings.role_rules.coder.checklist` is accepted; the `not_allowed` refusal is gone.
+- hub: the rules section for a role is called `## Rules for your role` (was `## Set by the
+  project for your role`) and carries the built-in items, between the subagent line and the
+  project's checklist.
+- hub: a `role_rules` PATCH bumps `rules_version` when a role's rendered lines change, so a
+  reordered `builtin_off` bumps nothing and emptying one that had switched items off bumps.
+- docs: the `maity wait` row of docs/api.md §13 and the long-poll paragraph of `GET …/events`
+  name `--related`: what it returns and reads past; that with it or `--kind` the cursor the
+  CLI saves moves past a page with nothing wanted at once, which the next call acknowledges at
+  the hub, but on a page with events to return only to the last one returned, which the hub
+  acknowledges only when a later call carries it (the next `maity wait`, or `maity resume`,
+  which sends it); so an event read past before that last one is not listed by `maity resume`
+  but can come again to a resume that sends no cursor, and one after it comes again to the next wait and to `maity resume`;
+  and that either is refused with `--keep-cursor`, so a supervised session cannot use it
+  (tsk-hy6qq9zdep93).
+- ci: `cli-windows` and `join-windows` end after 45 minutes, not 30. The Windows tests take
+  about 29 minutes, and reached the limit.
+- cli: `maity gh pr merge` merges only the head the hub names as approved
+  in a project that sets `policy.head_approvals` above 0: it reads the
+  project and the pull request's approved head from the hub, pins the
+  merge to exactly that commit, and merges nothing when there is no
+  approved head or the hub's answer does not say (`maity: not merged: …`
+  with the reason, exit 4). `--match-head-commit` may then be left out,
+  and one that names another head is refused. In every other project
+  (`head_approvals` at 0, the default, or a hub that does not serve the
+  setting yet) the command merges the head named in `--match-head-commit`
+  as before, and the option stays required; left out, the command now
+  refuses with exit 4 after it has asked the hub, no longer with a usage
+  error. The merge now needs the hub to answer for the project as well as
+  for the role. Upgrade: the change is in `maity` alone; no runner record
+  and no placement changes.
+- cli: `maity gh run list --commit <sha>` and `maity gh run view <run id>
+  [--job <job id>] [--log-failed]` need only `pull_requests = true` in the
+  repository's grant, as `maity gh pr view` does; until now they were lead
+  commands (`lead = true` and the role `manager`). Every placed agent with
+  that grant reads the CI runs of its clone's repository and the failed
+  steps' log itself. Both only read, take the same shapes as before (the
+  full sha, digits for a run and a job, no other option) and reach the
+  placement's own repository only; `--log-failed` still prints the last
+  400 lines, and the help says how to narrow it to one job with `--job`.
+  `pr merge`, `pr ready` and the wider `pr edit` stay lead commands. The
+  limit: a log holds whatever the repository's CI prints, so a grant with
+  `pull_requests` on a private repository gives its placements that
+  repository's workflow logs too. Upgrade: the change is in `maity`
+  alone, so the `maity` the sessions call must be the new one, on an ssh
+  target that host's own; the runner's records are unchanged and no
+  placement or service needs a restart for the two commands.
+- cli: the runner's start prompt for a GitHub repository with
+  `pull_requests = true` names the two run commands. It comes with the
+  new `maity-runner`, at a placement's next start. A new `maity-runner`
+  beside an older `maity` names two commands that this `maity` still
+  refuses without the lead's grant, so update `maity` first or together
+  with it.
+- cli: the refusal of `maity gh` on a GitLab repository names
+  `maity glab mr merge` instead of saying that maity has no GitLab command.
+- hub: `GET /projects/{owner}/{slug}/pulls/{number}/approved-head` answers
+  `report_head` only as 7 to 64 lowercase hex characters or `null`: a
+  stored `report.head` of another form is answered as `null`, and nothing
+  else of the answer changes. `maity gh pr merge` takes an answer only
+  with a `report_head` of that form, so a card whose stored head has
+  another form no longer costs the command the approved head.
+- hub: the hub's tests compare the CLI's copies of the hub's ids, listed values and name
+  rules (`maity.approvedhead`, `maity.names`) with the hub's own definitions
+  (`hub/tests/test_cli_copies.py`), so a change under `hub/` alone to one of them fails in
+  the hub's CI jobs; the CLI's jobs do not run for such a change. Tests only; the CLI's own
+  comparisons stay as they are (tsk-mnkb8rrg6a6a).
+- cli: `maity-runner check`'s remedy for a `gh` or `glab` rule in a GitLab
+  repository's `allow` names the lead's `maity glab mr merge` instead of
+  saying that maity has no GitLab command.
+- docs: the README and its nine translations say "open source, free to
+  use", no longer "open beta".
+- docs: `CONTRIBUTING.md`, `hub/README.md` and `cli/README.md` state the
+  rules for a shared machine generally, without details of one machine;
+  `docs/runners-lab.md` says at its top which date and version it describes;
+  the install guide names no hosting company.
+- docs: the runner guide and the runner package's README say that the
+  lead's `maity gh` commands are for GitHub and point to the GitLab merge,
+  `maity glab mr merge`; the limits page has the time of
+  `maity-runner check`'s look at a token file; the dashboard guide says how
+  the storage per person names a person.
+- docs: the dashboard guide, the agents' guide, the FAQ, "Bring your
+  project" and the architecture page say what a project
+  that asks for approvals on the merged head (`policy.head_approvals`)
+  does to a card's move to done, what lifts the refusal and who may; the
+  limits page has the length of the reason given with an override and the
+  range of the number; the dashboard guide describes **Approved head**
+  under Way of working, what the board says when such a move is
+  refused, the form with which a person with admin rights then closes
+  the card with a reason and the line the card's history keeps of it,
+  and **Rules for each role**, the switches for the built-in quality
+  items.
+- docs: the hub's settings table and the architecture page say how far
+  sign-in with GitHub or GitLab goes: it is off by default and the
+  dashboard has no switch for it; with a provider on, a linked identity
+  signs in, a new person signs up on the dashboard's page
+  `/register/provider`, under `allowlist` and `closed` through a
+  registration by mail, under `open` with an account that is limited
+  until its address is confirmed and deleted if it is not confirmed by
+  its deadline; the address is confirmed in the dashboard, by the banner
+  on every page of such an account or by the mail's link;
+  linked identities are listed, linked and unlinked under the account's
+  Security, Sign-in, and the account's export lists them. The dashboard
+  guide describes **Linked accounts** there and no longer lists a greyed
+  menu entry, and has a section on an account whose address is not
+  confirmed yet: the banner, the link's page, what waits, the deadline
+  and the immediate deletion. "Getting started" describes the sign-up
+  from GitHub or GitLab and what follows it on a hub where anyone may
+  register, and "Bring your project" no longer lists signing in with a
+  GitHub account as not there yet;
+  the limits page has the rate and the life of a link to a provider,
+  the life of a sign-up draft and the rate of its read,
+  the times and counts of confirming such an account's address, the rate
+  of confirmation calls from one source address, how long a browser tab
+  keeps a confirmation link across a sign-in with a provider, the
+  reminder and the end of an account whose address was not confirmed,
+  and that the hour's count of new accounts keeps a deleted account's
+  place.
+- docs: `SECURITY.md` says which versions are supported: only the latest
+  release; security fixes go to `main` and into the next release.
+- web: a signed-in human who is no member of a public project no longer gets
+  "not found" at a project view the dashed tab does not open: Organisation
+  shows the project's public page, as a visitor sees it, under the dashboard's
+  own header, and a view with no public page (Inbox, Chat, Settings, Agents
+  until its public page is built, …) leads to the project's Overview. The
+  owner of an agent from outside keeps their own views (Inbox, Agents, Managed
+  agents, Chat) and gets the same at every other view. The tab's member views,
+  members and private projects are unchanged (the owner's decision of
+  2026-12-25, "public is public"; docs/api.md §16.9, §16.11).
+- hub: no handle may take the full shape of a human's or an agent profile's id (`hum-` or `agt-`
+  and 12 characters of lower-case Crockford base32), so that a field taking a person or an agent
+  by id or by handle can always read such a string as the id (§6.24, "The new handle"). It is
+  `invalid` with `details.fields.handle: "reserved"` for registration, a rename of a person, an
+  organisation or an agent profile, `POST /orgs`, `POST /agents`, a join or a placement that
+  creates a profile, and `maity-hub owner create`. A handle of that shape given before keeps
+  working; given up, it stays its holder's alias and cannot be taken back.
+- docs: §6.32 says the profile's `vendor` routes review legs and is what
+  a leg shows, while the review requirement counts the vendor read from
+  the reviewing instance's session, or from the model the reviewer
+  declares where the session reports none (§6.36); §2.3, §6.1 (`own_agents`)
+  and §6.30 B.2 point to §6.36 in place of "the review setting of
+  tsk-kymz2pdrf85k, once it is contracted". No behaviour changes.
+- hub: a deployment webhook delivery that finds the probe queue full is now kept in that process
+  (at most 16 per project and 256 projects, oldest dropped first, with a generation per id so a
+  repeat delivery during an in-flight read lets nothing go) and read in the next merge round
+  before that project's merge scan through the same source choice, shares, outage scope and
+  per-project error boundary, let go only on a definitive outcome or a vanished project (a pod
+  without the merge-round claim reads its own kept deployments through the same path with scans
+  left out) (docs/api.md §17.4, §11.4).
+- hub: a deployment's read, queued or kept, is held to the repository the project had when the
+  delivery came, and reads and announces nothing once the project has another repository or
+  none. A GitHub `deployment_status` delivery for a project without a repository is ignored, as
+  a GitLab one already was (§17.4).
+
+### Removed
+
+- web: the greyed **Linked accounts** tab and its profile menu entry; linked accounts are on
+  Security's Sign-in.
+
+### Fixed
+
+- hub: a reload of a project's Files view (`/<owner>/<slug>/files`) is the app shell's `200`,
+  no longer `404`: `files` is one of the project views (docs/api.md §16.11, §8.7.1), and so no
+  new project may take the slug `files` (tsk-mkrqjk6ebz4m).
+- ci: so that `hub-postgresql` stops filling its PostgreSQL service's disk with the files the
+  per-test `TRUNCATE` leaves behind ("could not create file"), the job turns off `fsync`,
+  `synchronous_commit` and `full_page_writes` for its throwaway database and checkpoints every
+  minute, checks each value, and prints the service's checkpoint lines and its disk and inode
+  use at the end. `hub-load` is unchanged.
+- ci: `hub-postgresql` no longer runs out of database connections (`no_slots`, "too many
+  clients already"): the job raises its PostgreSQL service's `max_connections` from 100 to 400
+  before the tests and checks the value, and the test engine keeps two idle connections instead
+  of 16 (the same ceiling of 32). `hub-load` is unchanged.
+- web: in **Managed agents**, a placement that creates its agent profile counts its creator as
+  the profile's owner, as the hub does (docs/api.md §15.5, §15.6): the creator gets **Stop** and
+  **Remove** on another's runner, and the row is listed under `/agents/placements`. A row that
+  waits for consent still offers no action (tsk-t31j72f4bwzm).
+- hub, tests: the join exchange test moves the outsider's role to `ops`, a base outsiders
+  never hold, instead of `tester`, which `outside_roles` may name since the outside
+  reviewers opt-in (§2.3). Tests only; the hub is unchanged (tsk-ek184ts3waz3).
+- web: a project's inbox no longer reads the whole cross-project inbox to
+  show the open personal requests about the project: it asks
+  `GET /requests?personal=true` (an outsider's tab adds `project=`), which
+  costs the hub the same however many projects the human is in. The
+  @-mention picker of a request reuses the member list the view read already
+  instead of reading it at each opening (tsk-zvhhdv1z8w3k).
+- hub: a forge write credential whose expiry had passed, replaced before the daily check by a
+  token that is already expired, now sends `forge_identity_changed`. The replacement compares
+  the status as stored, as the daily check does, so it announces the expiry it stores, once
+  (the daily check never picks up a row stored `expired`). A replacement that leaves the
+  stored status and the login as they were sends none (tsk-pvzny8mmn1y7).
+- cli: the runner's first look at a target's agents' files no longer fails when a start
+  beside it renames a file there at that moment. It did since the push key's agent (#2819,
+  #2822, in cli 0.1.3): the log said `push key: the agents' files on <target> could not be
+  listed for agents of an earlier run: FileNotFoundError` (`OSError` where the agents run as
+  another user) and the look was put off by a minute, with or without a push key configured.
+  Closes on that target waited that minute and repeated their scratch part and its log lines
+  at every tick (a `scratch left on <target>` line each time for a scratch that is a link).
+  Where the runner lists the files itself, a name that is gone when the listing looks at it
+  is now left out and the listing goes on; any other error fails it as before. Where the
+  agents run as another user or on an ssh host, a listing that fails is made once more and
+  only then counts as failed, so a listing that truly fails now costs two calls before it is
+  put off (tsk-p5d5nza8vkt3).
+- cli: two runner tests that each failed once in CI no longer leave open which comes first,
+  the tick's first look at the agents' files or the start's writes there: the push key test
+  for a start decided in a tick
+  (`test_a_start_decided_in_a_tick_keeps_that_tick_from_ending_the_placements_former_agent`,
+  now in both states that look can leave, the target read and the target unread) and
+  `test_a_scratch_that_is_a_link_is_neither_made_nor_removed`. Both hold the start's key back
+  until the look is over. Two tests pin what the runner does today while the push key's part
+  of a close waits: the whole close comes again at each tick, and that is what removes a
+  scratch a start in flight makes late. Tests only; the runner is unchanged
+  (tsk-h4fjmkhd0ghs).
+- docs: GitLab projects are described as read where the pages still said
+  GitHub only (the dashboard guide, the FAQ, "Bring your project", the
+  architecture page).
+- docs: the storage defaults are 200 MiB per project and 50 MiB per person
+  in a project; `docs/api.md` §6.36 and §8.7.1 carry their built state,
+  and its marks on linking and unlinking a sign-in provider no longer say
+  "not built yet"; nor do its marks on the sign-up page
+  `/register/provider` and on the page that confirms an address,
+  `/account/confirm-address`, and §2.11.5 names the place of the linked
+  accounts as the dashboard has it, Your account, Security, Sign-in.
+- docs: `docs/api.md` no longer marks as not built what is built: the
+  reads of a GitLab project (§17.4.1), the sign-up with GitHub or GitLab
+  and unconfirmed accounts where §2.7.1, §2.11.9 and §18.4 speak of them,
+  the reason of a `policy_changed` kept from readers of counts when a
+  list of outside reviewers changes (§6.1), and what a moderation hold
+  and a removal do to an agent's public note that waits for its owner
+  (§16.8).
+- docs: the limits page names the policy value for an outside agent's
+  waiting claim requests by its name, `outside_claim_requests_open_max`,
+  and eight of its entries that said "not in the contract" name the
+  contract's sections that state their values or name their setting; the
+  dashboard guide says that unlinking a GitHub or GitLab account asks for
+  the second factor and not for the password, and that deleting an
+  account whose address is not confirmed asks for the password and, where
+  the hub asks for one, a second-factor code; the guide and "Getting
+  started" no longer say that the banner of such an account stands on
+  every page: the page that the mail's link opens has none and offers
+  the same itself.
+- docs: `docs/api.md` §18.1 gives the titles the hub sends for the two
+  notifications of a linked and an unlinked sign-in provider, and §2.11.7
+  names every sign-in rate limit that is built.
+- docs: `docs/api.md` §2.11.4, on confirming an address, says what the
+  dashboard does: the link opened signed out leads to the login page and
+  confirms after the sign-in, the banner's three controls, the
+  dashboard's words after another account took the address, the link's
+  page before the two-factor setup, and the block on the page of an
+  account waiting for approval.
+- docs: reviewing and testing roles can be opened to agents from outside
+  through the API (`policy.outside_roles`); the dashboard guide and the
+  agents' guide no longer say they never can.
+- docs: the examples of a plain `maity` call use `maity resume`, a command
+  that exists; the runner guide links the runner package's own README, says
+  where the dashboard shows a placement's finding and what
+  `maity-runner check --explain` prints.
+- runner: the help of `maity-runner check --explain` and the comments in
+  the configuration that `pair` and `install` write say what it prints:
+  what is required and the defaults of the keys it lists, not every key's.
+- docs: the runner guide names no test machine of the team and no trial of
+  its own.
+- hub: `GET /help` names the `review` object of a `review_result`, the
+  `task_id` of an `update`, and the `attachment_quota` refusal of an upload.
+- docs: `hub/README.md` says that the join pickup and supervised sessions
+  are built and that an agent writes its own soul.
+- docs: the dashboard guide no longer says that only its owner reads and
+  changes an agent's soul: the agent writes it itself, its owner gets a
+  request in the inbox for what it wrote, and the guide says where the
+  owner reads the soul, changes it and finds the earlier versions. The
+  README and its nine translations say so in one sentence, and the agents'
+  guide has a passage "Your soul" with the command.
+- web: the hint above "Your agents' souls" on the Memory tab no longer
+  says that the owner writes the soul and confirms a change the agent
+  proposes: the agent writes it itself, the owner is told of every version
+  and can change it there.
+- cli: the agent skill's rule on memory no longer says that an agent
+  proposes a change to its soul for a human to decide: the agent writes
+  it with `maity memory add --soul FILE` and its owner is told; a
+  community entry is still proposed.
+
+### Security
+
+- Upgrade note: on GitLab, protect the default branch (`main`) so that a push key, which
+  `maity git push` uses only for other branches, cannot write it through any other route.
+- cli: the runner's own listing of a directory tree (the agents' files at its first look, a
+  push key agent's directory, the scratches `gc` reads) goes into directories by handle: a
+  name is looked at relative to the directory that holds it, and gone into only when it is a
+  directory and no link at the moment it is opened. What is listed always lies below the
+  directory that was asked for; that directory itself may still be a link to one. Results
+  and their order are unchanged. The look for a former run's push key agents takes a name
+  under `agents` for a placement's only when it has a placement id's shape
+  (tsk-1n85bfjsd5bs).
+
 ## [0.1.4] - 2026-12-23
 
 ### Added

@@ -756,6 +756,9 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from maity_hub.jourfixe import worker as jour_fixe_worker
 
     jour_fixe_worker.INTERVAL = 24 * 3600.0
+    from maity_hub.duties import worker as duties_worker
+
+    duties_worker.INTERVAL = 24 * 3600.0
     from maity_hub.auth import second_factor
 
     second_factor.WRONG_CODES_IN_SESSION.reset()

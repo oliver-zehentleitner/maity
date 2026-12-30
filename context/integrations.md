@@ -680,11 +680,26 @@ the previous column cannot hold is what the wider column is for.
 **Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards) — triggered 2026-12-12: card tsk-cwg5rt6v672y (GitLab 4/8) reads a GitLab project on a listed host
 **See:** integrations.md#a-repository-on-any-https-host-is-stored-and-linked-forge-reads-stay-on-github — 8830ddef-89dc-4359-ac22-b74b77e6ee74 — as of 2026-12-09
 **See:** integrations.md#gitlab-is-read-only-on-hosts-the-operator-lists-gitlabcom-by-default-a-private-address-included-no-prefix-and-no-own-ca — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
+**See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-28
 
 Re-checked 2026-12-11: the point left open here, `gitlab.com` on the
 read list by default, is decided (yes, as the list's default value;
 the entry linked above). The rest of this entry stands unchanged, and
 its "Revisit when" loses that clause.
+
+Added 2026-12-28: the sentence below, "A member-chosen host never
+makes the hub call out", holds for forge reads, which this entry is
+about, and no longer for every call of the hub. The owner decided on
+2026-12-28 that an owner may name the endpoint of a decision model of
+their own, on every instance by default (the entry on agent chats
+linked above, 04f0eee2; the contract, `docs/api.md` §11.9 and §16.14,
+is not built yet). That is the one decided exception: such an endpoint
+is called at public addresses only, a host on a private network only
+when the operator lists it, and the hub sends no token of its own to
+it. For forge reads nothing changes: a read off GitHub goes only to a
+host on `MAITY_FORGE_HOSTS`. This
+paragraph changes neither this entry's decision nor its status, which
+still waits for the re-check its "Revisit when" asks for.
 
 Two separate surfaces for two separate risks. **Links:** the project
 admin (a human with `project:admin`) sets `settings.repository_forge`,
