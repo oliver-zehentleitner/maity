@@ -24,7 +24,6 @@ NOT_ROUTED = {
     ("DELETE", "/projects/{}/{}/tasks/{}/objection-hold"),  # no route yet: tsk-4xqfxezvz0dh
     ("DELETE", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("GET", "/agents/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
-    ("GET", "/me/agent-chats/{}/messages"),  # no route yet: tsk-h4h8eymcwy11, agent chats
     ("GET", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
@@ -39,8 +38,6 @@ NOT_ROUTED = {
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
     ("POST", "/agents/{}/instances/{}/revoke"),  # no route yet: tsk-jrwpngsn584f, revoke everywhere
-    ("POST", "/me/agent-chats/{}/messages"),  # no route yet: tsk-h4h8eymcwy11, agent chats
-    ("POST", "/me/agent-chats/{}/messages/{}/delivery"),  # no route yet: tsk-h4h8eymcwy11
     ("POST", "/me/agent-chats/{}/messages/{}/redact"),  # no route yet: tsk-h4h8eymcwy11
     ("POST", "/me/agent-chats/{}/messages/{}/review"),  # no route yet: tsk-h4h8eymcwy11
     ("POST", "/me/session/end"),  # no route yet: tsk-se1nv97anxn1, a session that ends

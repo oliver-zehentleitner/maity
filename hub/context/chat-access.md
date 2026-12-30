@@ -680,3 +680,183 @@ first write.
 - Offering `chat_mode` in `replies` on every request of the kind: one
   stored list for all, but the inbox would show a button that is always
   refused on a request about a project alone.
+
+## A message of an agent chat is judged under the chat's lock, not the owners'
+
+**Id:** 4ecd91cd-0d8d-4b8f-8c40-eea6a0e9d5a9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.8 ("Delivery", "Closing"); `agent_chat_messages.post`, `decide`, `_owners_locked` and `_judge`, `agent_chats.lock_chat` and `_close`, `write_guard.share`, read and written while building slice H4 of tsk-h4h8eymcwy11 (card tsk-5gey0jtjcpn3), 2026-12-30; no ruling of the lead on it yet
+**See:** chat-access.md#an-opening-locks-the-openers-row-only — a8e00f84-fbfc-4d02-b5c0-806bb9fa8c60 — as of 2026-12-30
+**Revisit when:** card tsk-yar2hteac9zp is built and orders an opening against the other owner's entry write: the same order would then be there to use for a post; or the lead rules otherwise on the question this slice put
+
+A post and a release or drop take, in this order: both owners'
+`account_lock` rows shared, in the order of the owners' ids; the chat's
+row; the message's row. Under the chat's row the chat's counter moves
+and every state of its messages, so two releases of one message, a
+release and a drop, a post and a closing, and two posts at the limit of
+20 messages that are not final each run one after the other. The
+owners' allow and deny entries are read as committed at that moment,
+without a lock on either owner's human row.
+
+**Reason:** an entry write takes the writer's own human row first and
+later, through the request it files or withdraws, the other owner's
+(See). A post that locked the two human rows in any fixed order would
+meet one of the two entry writers in the reverse order, on every post
+and not only on an opening. As built, a post that is delivered or held
+with `manual` or `suspended` holds no human row and no request's row at
+all, and so waits for an entry write only at the chat's row, which an
+entry write takes when it closes the chat.
+
+**What is not ordered:** a post held with `no_entry` files or updates
+the receiving owner's request, and for that takes the request's row
+and that owner's human row (`chat_request._hold`,
+`notifications/records.personal_request`) after the chat's row. An
+answer to that request, or an entry write of that owner that closes
+the chat, takes them in the reverse order. The two can meet; a
+database that reports the deadlock ends one of them, which has stored
+nothing and is run again (`db.retrying`, through `idempotency.run`).
+This is the state the opening already has (See, "What exists today"),
+now also on a post without an entry. It was not reproduced on a server
+database here: only SQLite ran, which has one writer.
+
+**What stays possible:** an entry that commits after the judgement read
+the entries and before the post commits does not move that message. A
+deny entry closes the chat in its own settling (`agent_chats.recheck`),
+which waits for the chat's row and so comes after the post: the message
+is stored, the chat closes, and a message that was `held` stays held
+and reaches nobody. One that was `delivered` under a `direct` entry of
+a team pair has been delivered, as it would have been had the post
+come a moment earlier. An allow entry narrowed to `manual` at that
+moment likewise holds from the next message on. The contract's "a
+message is judged once" and "later entries change nothing about a
+message already judged" describe the same boundary; where exactly
+"later" starts for two transactions at once is this slice's reading,
+not a ruling, which is why the entry says `inferred`.
+
+**The account locks:** shared, before the chat's row, because a
+suspension and a deletion take the account's lock exclusively before
+anything else (`write_guard`). A post or a release therefore either
+sees the suspension and holds or refuses, or the suspension waits for
+it. Nothing is delivered after a suspension has committed.
+
+**A deny entry found at the judgement:** the transaction that found it
+stores nothing and is rolled back (`agent_chat_messages.Denied`), and
+the route closes the chat with `declined` in a second transaction and
+answers `409 conversation_closed`. Closing inside the first one, and
+answering the refusal from a transaction that commits, was the
+alternative. It lost because a refused call that raises is what every
+other refusal of the post is, with nothing of the post stored or keyed,
+and because the closing brings both owners' requests up to date
+(`chat_request.sync`), which is the closing's own work and not the
+post's.
+
+**Rejected alternatives:**
+- Both owners' human rows locked in ascending order before the
+  judgement: the reverse order of one of the two entry writers on every
+  post (above, and See).
+- The receiving owner's human row alone, taken before the chat's row:
+  it orders a post against that owner's own entry write, but meets the
+  writing owner's entry write, which holds the chat's row and then
+  brings the receiving owner's request up to date, in the reverse
+  order; the writer's deny entry is read unlocked all the same; and
+  every post of a busy chat waits behind any write of that owner's
+  lists.
+- No lock on the chat's row, and conditional updates only: two posts
+  would read the same counter, and two releases could each write an
+  event before one of them lost.
+
+## The messages of an agent chat: what the contract leaves open is built as the reading that shows the receiving agent less
+
+**Id:** 8e74e01e-166a-40c8-a7ef-c8dad75b08f8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.8 ("Posting", "The message", "Delivery", "Who reads what", "Wake", "Closing", "The list") and §9.6 ("The request"); the lead's order for slice H4 of tsk-h4h8eymcwy11 (card tsk-5gey0jtjcpn3) in the project's messages: where the section leaves something open, build the reading that admits or reveals less and record it as not ruled; `agent_chat_messages`, `agent_chats._last_for`, `chat_request.note_agent_chat` and `pruned`, and `hub/tests/test_agent_chat_messages.py`, written 2026-12-30
+**See:** chat-access.md#the-answers-to-the-request-with-the-modes-the-rule-is-the-requests-and-what-the-contract-leaves-open-is-built-as-the-reading-that-admits-less — 33b312d6-0142-421d-9dbf-ba1cce88890b — as of 2026-12-30
+**Revisit when:** the lead rules on the questions this slice put (each point below is one); or the owner's review of outgoing messages is built (slice H5), which first stores a message without a `seq`; or a decision model can be stored (slice D3), so that an entry can give `screened`
+
+§9.8 says that for the receiving agent a message of the other side
+"does not exist" until it is `delivered`: "no answer to it carries the
+message, its id or its `seq`". The routes of this slice are built from
+that sentence. Where the section does not say what an answer carries,
+the answer was built so that it tells the receiving agent less. None
+of the points below is a ruling: each was this slice's reading, put to
+the lead as a question with the pull request.
+
+- **The list's time and order.** `last_message_at` of an item, and the
+  place of the chat in the list, are the reader's own for an agent: its
+  own messages by the time it sent them, the other side's by the time
+  they were delivered to it. For an owner they are the chat's. The
+  contract names one `last_message_at`. With the chat's own time, a
+  held message would move the chat to the top of the receiving agent's
+  list and change the time it reads, which says that a message exists.
+- **An empty page's `cursor`.** An agent's page starts in its window,
+  which begins at the chat's counter when it was admitted. An empty
+  page answers `cursor` with what the caller sent (`after`, or 0), not
+  with the window's start, as the cross-project chats do: that start is
+  a number of messages the other side had sent before.
+- **`earlier`.** Asked of the messages the reader reads, so it is `null`
+  when only held or dropped ones lie before the page.
+- **A message from before the window.** A message sent while the agent
+  waited and released after it was admitted lies before its window. Its
+  pages from the window pass over it; it reads it by `unread=true`
+  ("whatever their `seq`") and by `before`. The alternative, moving the
+  window back at the release, would change what a page without
+  parameters returns after the fact.
+- **The delivery route for the receiving agent.** `not_found` for a
+  message held for it, the same answer as for an id that names nothing;
+  `forbidden` (`humans_only`) only for a message it reads. The
+  contract's order of refusals gives this; it is listed because it is
+  the one route that takes a message's id.
+- **What the receiving agent reads of the reason.** Once a message is
+  delivered, `delivery.reason` is kept and the receiving agent reads it
+  masked as the writing side does (`check`), with `flag: null`. The
+  contract speaks of "the writing agent and its owner" and of "the
+  receiving owner alone"; the receiving agent is neither, and gets the
+  lesser of the two.
+- **Entries before the suspension.** The contract lists `manual`,
+  `no_entry` and then "while either owner's account is suspended …
+  `held` with `suspended`". Built in that order: a pair without an
+  entry or under `manual` is held with that reason also while an owner
+  is suspended, and `suspended` is the reason only for a message that
+  would otherwise have been delivered or put to a model. The writing
+  side reads `suspended` as `check`, and `manual` and `no_entry` as
+  they are, so this order adds no word about the other owner's account
+  to what the writer reads.
+- **The post's limit counts messages.** A body that does not validate
+  is refused before the limit and counts none; a post that is refused
+  later (a closed chat, `held_limit`) is counted. The opening's limit
+  counts every call "whatever their outcome"; this section says
+  "posts at most 30 messages".
+- **`screened` before the worker exists.** No owner has a working
+  decision model, so no entry gives `screened` and the branch cannot
+  occur. Were the predicate to answer yes before the worker that asks
+  the model is built, a message would be held with `screen_failed` and
+  the flag `model_failed`, the contract's words for a message the model
+  "could not be asked" about. It is never left in `screening`, where
+  nothing would move it, and never delivered unasked.
+- **The request counts a held message by a stored item.** A message
+  held with `no_entry` joins the receiving owner's request for the
+  writer's side as a held item of the type `agent_chat`, with the chat's
+  id and the message's `seq`, and without its id or text. The request
+  then offers `chat_mode`. The item stays after a release or a drop of
+  that message, as a held work message stays, until the owner answers;
+  the chat's close removes it ("Such a held message no longer counts
+  for the request"). The alternative was to read the held messages
+  from the chats at each sync, as who waits is read; it lost because
+  the request's own text and its replay need the item at the time it
+  was filed, and the other held messages are stored the same way.
+- **`no` to such a request.** It closes the chats in which an agent
+  waits, as before. A chat whose agent is admitted and for which only a
+  held message is counted stays open: the owner declined the request,
+  the message stays held, and the next message without an entry asks
+  again. `block` closes it through the deny entry it writes.
+- **`drafts=true`.** Answers the messages without a `seq` of the
+  caller's side, of which there is none before the review exists, with
+  `next_cursor: null`. Its cursor comes with the review.
+- **The actor of the event.** Always the writing agent as a profile
+  that is no member there (`kind: agent`, its id and instance), also
+  when the writer happens to be a member of the project the hub chose
+  for the event: the event is about a chat that is no project's.

@@ -14,9 +14,8 @@ is never written over (`_close`, one conditional `UPDATE`). A chat closes when a
 it, when an owner says no or a deny entry comes to cover the pair, when an agent's last active
 membership ends or its profile is deleted, and when an owner's account is deleted.
 
-The messages, the review, the redaction, the rules per side, the resume packet and the export
-are later parts of §9.8; their tables are here already (`tables.agent_chat_message`,
-`agent_chat_read`).
+The messages are `agent_chat_messages`'. The review, the redaction, the rules per side, the
+resume packet and the export are later parts of §9.8.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Connection, and_, delete, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, case, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from maity_hub import chat_access, chat_access_history, chat_gate, clock, paging, write_guard
@@ -734,7 +733,7 @@ def shown(
             access=access,
         )
         if item:
-            view["last_message_at"] = ts(chat.last_message_at)
+            view["last_message_at"] = ts(chat.reader_last)
             view["unread"] = None if human else unread.get(chat.id, 0)
             if human:
                 # A closed chat takes no release and no review, so nothing in it waits for
@@ -752,8 +751,32 @@ def view(conn: Connection, chat: Any, reader_id: str, *, human: bool) -> dict[st
 
 
 def _activity_of(row: Any) -> datetime:
-    found: datetime = row.last_message_at or row.created_at
+    found: datetime = row.reader_last or row.created_at
     return found
+
+
+def _last_for(reader_id: str, *, human: bool) -> Any:
+    """SQL for a chat's `last_message_at` as this reader has it. An owner reads every message
+    that left its author's side, so the chat's own mark. An agent's is the latest of what it
+    reads (§9.8, "Who reads what"): its own messages when it sent them, the other side's when
+    they were delivered to it. So a message held for it, or dropped, moves neither the time it
+    reads nor the place of the chat in its list."""
+    c, m = t.agent_chat.c, t.agent_chat_message.c
+    if human:
+        return c.last_message_at
+    when = case((m.author_id == reader_id, m.sent_at), else_=m.delivered_at)
+    return (
+        select(func.max(when, type_=m.sent_at.type))
+        .where(
+            m.conversation_id == c.id,
+            or_(
+                m.author_id == reader_id,
+                and_(m.recipient_id == reader_id, m.state == "delivered"),
+            ),
+        )
+        .correlate(t.agent_chat)
+        .scalar_subquery()
+    )
 
 
 def listing(
@@ -761,10 +784,13 @@ def listing(
 ) -> dict[str, Any]:
     """`GET /me/agent-chats` (§9.8, "The list"), newest activity first: for a human every
     agent chat of their agents, closed ones included; for an agent the chats it is admitted
-    to."""
+    to. The activity is the reader's own (`_last_for`)."""
     c, p = t.agent_chat.c, t.agent_chat_participant.c
-    activity = func.coalesce(c.last_message_at, c.created_at)
-    query = select(t.agent_chat).join(t.agent_chat_participant, p.conversation_id == c.id)
+    last = _last_for(reader_id, human=human)
+    activity = func.coalesce(last, c.created_at)
+    query = select(t.agent_chat, last.label("reader_last")).join(
+        t.agent_chat_participant, p.conversation_id == c.id
+    )
     if human:
         query = query.where(p.owner_id == reader_id)
     else:

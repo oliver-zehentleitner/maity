@@ -754,21 +754,8 @@ def test_an_account_with_an_unconfirmed_address_writes_nothing_and_finds_no_chat
     assert error(opening(anna, mine, theirs), 429)["code"] == "rate_limited"
 
 
-def test_no_message_exists_or_is_posted_whatever_the_owners_answer(
-    anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
-) -> None:
-    """Until the messages are built (§9.8, "Not built yet"): the owner's yes on a foreign pair
-    (`chat_mode`, the one a request about such a chat alone takes, §9.6) admits the agent and
-    delivers nothing, since no route takes a message (`test_contract_routes.NOT_ROUTED` lists
-    the five) and nothing writes one."""
-    view = opened(anna, mine, theirs)
-    assert answer(ben, the_request(migrated, ben.id).id, reply_id="chat_mode").status_code == 200
-    path = f"/me/agent-chats/{view['id']}/messages"
-    for agent in (mine, theirs):
-        assert agent.send("POST", path, {"body": "hello"}).status_code in (404, 405)
-        assert agent.get(path).status_code in (404, 405)
-    assert count(migrated, t.agent_chat_message) == 0 and count(migrated, t.agent_chat_read) == 0
-    assert stored(migrated, view["id"]).last_message_at is None
+# The messages of a chat, and what an owner's yes does and does not deliver:
+# tests/test_agent_chat_messages.py.
 
 
 def test_the_other_owner_says_yes_and_the_agent_is_admitted(

@@ -345,6 +345,7 @@ def _request_limits(prefix: str) -> set[str]:
 
 # The limiters keyed by something other than a human's id, each with its key.
 NOT_BY_ID = {
+    "agent_chat_messages.POSTS",  # an agent and an agent chat
     *_request_limits("auth.email_links"),
     *_request_limits("auth.password_resets"),
     *_request_limits("routes.registration"),

@@ -24,6 +24,7 @@ on:
       - "hub/tests/test_reserved_words.py"
       # locks: the helpers and every module that takes a row or advisory lock
       - "hub/src/maity_hub/account_deletion.py"
+      - "hub/src/maity_hub/agent_chat_messages.py"
       - "hub/src/maity_hub/agent_chats.py"
       - "hub/src/maity_hub/auth/device_codes.py"
       - "hub/src/maity_hub/auth/identities.py"

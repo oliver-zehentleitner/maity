@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import and_, func, insert, or_, select, update
 
-from maity_hub import clock, mentions, namespace, paging, principal_locks
+from maity_hub import clock, mentions, namespace, paging, principal_locks, wake_home
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller, attachment_in, in_attachment
 from maity_hub.clock import ts
@@ -891,36 +891,9 @@ def _author_actor(conn: Any, caller: Caller, project_id: str) -> Actor:
     return Actor(None, via=caller.via, agent_id=caller.agent_id, agent_instance=caller.instance)
 
 
-def _mention_home(conn: Any, agent_id: str) -> Any:
-    """The one non-isolated membership that resumed most recently, or None. An instance
-    detached from a membership's project resumes nothing for it (§6.17)."""
-    a = t.instance_attachment
-    rows = conn.execute(
-        select(
-            t.membership.c.id,
-            t.membership.c.project_id,
-            func.max(t.credential.c.resumed_at).label("resumed"),
-        )
-        .select_from(
-            t.membership.outerjoin(
-                a, and_(a.c.membership_id == t.membership.c.id, a.c.detached_at.is_(None))
-            ).outerjoin(t.credential, t.credential.c.id == a.c.credential_id)
-        )
-        .where(
-            t.membership.c.agent_id == agent_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.isolated_since.is_(None),
-        )
-        .group_by(t.membership.c.id, t.membership.c.project_id)
-    ).all()
-    if not rows:
-        return None
-
-    def _key(row: Any) -> tuple[bool, float, int]:
-        resumed = row.resumed
-        return (resumed is None, -(resumed.timestamp() if resumed else 0), int(row.id))
-
-    return min(rows, key=_key)
+# The one non-isolated membership that resumed most recently, or None: the choice an agent
+# chat's message makes too (§9.8, "Wake"), so it lives where both read it.
+_mention_home = wake_home.home
 
 
 def _instance_home(conn: Any, agent_id: str, instance: str) -> Any:

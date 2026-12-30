@@ -274,6 +274,59 @@ def test_the_agent_chats_cost_the_same_for_3_and_for_30(
     )
 
 
+@flat_rows("/me/agent-chats/{}/messages")
+def test_an_agent_chat_s_messages_cost_the_same_for_3_and_for_30(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """One chat with another owner's agent, its messages in every state that has a `seq`, read
+    by an owner, who reads them all."""
+    mine = factory.agent(migrated, project_of(migrated), owner.id).agent_id
+    other = factory.human(migrated, f"person-{new_id('human')[4:]}")
+    theirs = factory.agent(migrated, factory.project(migrated, owner_id=other), other).agent_id
+    now = clock.now()
+    low, high = sorted([mine, theirs])
+    chat_id = new_id("agent_chat")
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.agent_chat).values(
+                id=chat_id, created_by=owner.id, created_at=now, low_agent_id=low,
+                high_agent_id=high, is_open=True, next_seq=1,
+            )  # fmt: skip
+        )
+        conn.execute(
+            insert(t.agent_chat_participant),
+            [
+                {"conversation_id": chat_id, "agent_id": mine, "owner_id": owner.id,
+                 "slot": 0, "admitted_at": now},
+                {"conversation_id": chat_id, "agent_id": theirs, "owner_id": other,
+                 "slot": 1, "admitted_at": now},
+            ],  # fmt: skip
+        )
+    sent = [0]
+    states = ("held", "delivered", "dropped")
+
+    def grow(n: int) -> None:
+        with migrated.begin() as conn:
+            for _ in range(n):
+                sent[0] += 1
+                author, recipient = (mine, theirs) if sent[0] % 2 else (theirs, mine)
+                conn.execute(
+                    insert(t.agent_chat_message).values(
+                        id=new_id("agent_message"), conversation_id=chat_id, seq=sent[0],
+                        author_id=author, recipient_id=recipient, body=f"message {sent[0]}",
+                        sent_at=now, state=states[sent[0] % 3], reason="manual", delivery_at=now,
+                    )  # fmt: skip
+                )
+
+    chat = f"/me/agent-chats/{chat_id}/messages"
+    same_for_3_and_30(
+        migrated,
+        "/me/agent-chats/{}/messages",
+        lambda: owner.get(chat, params={"limit": 200}),
+        grow,
+    )
+
+
 @flat_rows("/me/cross-chats/{}/messages")
 def test_a_cross_chat_s_messages_cost_the_same_for_3_and_for_30(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine

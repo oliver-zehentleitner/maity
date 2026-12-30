@@ -1063,6 +1063,10 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
         if row.kind in PROBE_KINDS and f"{OUTSIDE_OBSERVABLE}{card_id}" not in hidden:
             return False
         return card_id is not None and f"{OUTSIDE_CARD}{card_id}" in hidden
+    if row.kind == AGENT_CHAT_KIND:
+        # The agent it names, never through a bridge (§8.2): its payload is a pointer into a
+        # chat that is no project's, so the project's text does not reach it this way.
+        return not carried and f"member:{principal}" in (row.audience or [])
     if row.kind in OUTSIDE_OWN_KINDS:
         if row.subject_type == "member":
             return bool(row.subject_id == principal)
@@ -1073,7 +1077,10 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
 # Kinds a bridge's read for an agent (`carried`, §2.3) never reads nor wakes on: the rules the
 # agent's owner set for it (§9.6) and a mention from a chat across projects, whose payload
 # names that chat's title (§9.5).
-CARRIED_EXCLUDED = frozenset({"chat_rules_changed", "cross_chat_mention"})
+CARRIED_EXCLUDED = frozenset({"chat_rules_changed", "cross_chat_mention", "agent_chat_message"})
+# The pointer to a message of an agent chat (§9.8, "Wake"): read by the agent it names alone,
+# with trust `outside` too, since it carries no text of the project, and it wakes that agent.
+AGENT_CHAT_KIND = "agent_chat_message"
 
 
 def hidden_redactions(
@@ -1456,10 +1463,12 @@ def readable_by(
         # the bridge neither reads nor wakes on it either. The unread nudge below makes no such
         # promise; a bridge reads it for the agent as the agent would.
         return False
-    if row.kind in ("cross_chat_mention", "chat_unread", "chat_rules_changed"):
+    if row.kind in ("cross_chat_mention", "chat_unread", "chat_rules_changed", AGENT_CHAT_KIND):
         # The agent it names, and nobody else: not the author, not an admin's see-all (§9.5);
         # the unread nudge names a group chat's title, which the see-all does not read (§9.2);
-        # a change of the rules its owner set is the agent's alone, not its owner's (§9.6).
+        # a change of the rules its owner set is the agent's alone, not its owner's (§9.6);
+        # the pointer to a message of an agent chat says that one was delivered there, which
+        # is the agent's and no project's, not its owner's through the project either (§9.8).
         return _names_team(audience, principal)
     if row.actor_membership == membership.id:
         return True

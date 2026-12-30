@@ -169,6 +169,7 @@ PENDING = {
     "/me/conversations",
     "/me/agent-chats",
     "/me/agent-chats/{}",
+    "/me/agent-chats/{}/messages",
     "/me/cross-chats",
     "/me/cross-chats/{}",
     "/me/cross-chats/{}/messages",

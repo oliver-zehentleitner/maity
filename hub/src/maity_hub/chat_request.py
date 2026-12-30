@@ -108,6 +108,7 @@ _DEFERRED = "chat_request.deferred"
 OFF = "off"
 FILED = "filed"  # filed with the gate off, for agent chats: no stored mark is a subject of it
 JOINED = "joined"  # open from a time the gate was on; with it off its text came to name a chat
+AGENT_CHAT = "agent_chat"  # `type` of a held item that is a message of an agent chat (§9.8)
 
 
 # Who waits ------------------------------------------------------------------------------------
@@ -232,15 +233,34 @@ def _live(conn: Connection, owner: str, ids: Iterable[str]) -> set[str]:
 def pruned(conn: Connection, owner: str, proposal: dict[str, Any]) -> dict[str, Any]:
     """The proposal with each held message's agents cut to the owner's live agents, and a
     message left with none dropped: a deleted agent is asked about no more (9s6p on
-    #1718). An author that is gone stays named, as the message stays."""
+    #1718). An author that is gone stays named, as the message stays. A message held in an
+    agent chat (`AGENT_CHAT`) is dropped once that chat has closed: it takes no release there
+    any more, so an answer could do nothing for it (§9.6, "The request")."""
     held = proposal.get("held", [])
     live = _live(conn, owner, _held_agents(proposal))
+    open_chats = _open_agent_chats(conn, held)
     kept = []
     for h in held:
+        if h["type"] == AGENT_CHAT and h["conversation_id"] not in open_chats:
+            continue
         agents = [a for a in h["agents"] if a in live]
         if agents:
             kept.append({**h, "agents": agents})
     return {**proposal, "held": kept}
+
+
+def _open_agent_chats(conn: Connection, held: list[dict[str, Any]]) -> set[str]:
+    """Those of the agent chats the held messages name that are open; nothing is read for a
+    request that counts no message of an agent chat."""
+    named = sorted({h["conversation_id"] for h in held if h["type"] == AGENT_CHAT})
+    if not named:
+        return set()
+    c = t.agent_chat.c
+    return set(conn.execute(select(c.id).where(c.id.in_(named), c.is_open.is_(True))).scalars())
+
+
+def _of_agent_chats(held: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [h for h in held if h["type"] == AGENT_CHAT]
 
 
 def _marked(conn: Connection, owner: str, proposal: dict[str, Any]) -> Waiting:
@@ -272,14 +292,16 @@ class Subjects(NamedTuple):
 
     @property
     def agent_chats(self) -> list[str]:
-        """The ids of the agent chats the request is about."""
-        return sorted({c.conversation_id for listed in self.chats.values() for c in listed})
+        """The ids of the agent chats the request is about: those in which an agent waits for
+        its side, and those with a message it counts (§9.6, "The request")."""
+        waited = {c.conversation_id for listed in self.chats.values() for c in listed}
+        return sorted(waited | {h["conversation_id"] for h in _of_agent_chats(self.held)})
 
     @property
     def project_chats(self) -> bool:
         """Whether an agent of the request waits in a project's chat or a work message is held
-        for one (§9.6, `project_chats`)."""
-        return bool(self.stays) or bool(self.held)
+        for one (§9.6, `project_chats`); a message held in an agent chat is no work message."""
+        return bool(self.stays) or len(_of_agent_chats(self.held)) < len(self.held)
 
 
 NOTHING = Subjects({}, {}, [])  # what a closed request is about
@@ -337,7 +359,7 @@ def _foreign_alone(conn: Connection, side: str, about: Subjects) -> bool:
     """Whether the request is about agent chats alone and all its agents are in foreign pairs
     with the side (§9.6: `foreign: true` and `project_chats: false`): the one case in which an
     allow reply is not taken as written (`_mode`)."""
-    return bool(about.chats) and not about.project_chats and _foreign(conn, side, about)
+    return bool(about.agent_chats) and not about.project_chats and _foreign(conn, side, about)
 
 
 def _agent_chats(conn: Connection, owner: str) -> dict[str, dict[str, list[Any]]]:
@@ -407,10 +429,12 @@ def _read(conn: Connection, owner: str) -> Waits:
     return Waits(_waiting(conn, owner), _agent_chats(conn, owner))
 
 
-def _options(now: Waits, side: str) -> list[dict[str, Any]]:
-    """The replies the request offers: `chat_mode` beside the others while an agent of the
-    owner waits for the side in an agent chat, the one case in which it is taken (§9.6)."""
-    return [*OPTIONS, CHAT_MODE_OPTION] if now.chats.get(side) else list(OPTIONS)
+def _options(now: Waits, side: str, proposal: dict[str, Any]) -> list[dict[str, Any]]:
+    """The replies the request offers: `chat_mode` beside the others while the request is about
+    an agent chat, the one case in which it is taken (§9.6): an agent of the owner waits for
+    the side in one, or a message of one is held that the request counts."""
+    about_one = now.chats.get(side) or _of_agent_chats(proposal.get("held", []))
+    return [*OPTIONS, CHAT_MODE_OPTION] if about_one else list(OPTIONS)
 
 
 def _texts(
@@ -474,6 +498,8 @@ def _held_item(held: dict[str, Any]) -> str:
         return f"request {held['seq']}"
     if held["type"] == "ticker":
         return f"ticker item {held['seq']}"
+    if held["type"] == AGENT_CHAT:
+        return f"message {held['seq']} of an agent chat ({held['conversation_id']})"
     return f"message {held['seq']} ({held['type']})"
 
 
@@ -521,7 +547,7 @@ def _insert(
                 "class": "consent",
                 "title": title,
                 "summary": summary,
-                "options": _options(now, side),
+                "options": _options(now, side, proposal),
                 "priority": "normal",
                 "to_kind": "human",
                 "to_human": owner,
@@ -549,7 +575,7 @@ def _refresh(
         proposal = {key: value for key, value in proposal.items() if key != OFF}
     now = waiting or _read(conn, row.to_human)
     title, summary = _texts(conn, row.to_human, proposal["side"], proposal, now)
-    options = _options(now, proposal["side"])
+    options = _options(now, proposal["side"], proposal)
     if summary == row.summary and proposal == row.proposal and options == row.options:
         return
     conn.execute(
@@ -632,10 +658,14 @@ def sync(conn: Connection, owner: str) -> None:
             _ensure(conn, owner, side, [], now)  # one filed meanwhile is found, not doubled
             continue
         proposal = {**row.proposal, "held": held}
+        # A message of an agent chat that has closed is counted no more (`pruned`): the text is
+        # written again without it, with the gate on or off.
+        closed = len(_of_agent_chats(held)) < len(_of_agent_chats(row.proposal.get("held", [])))
         if not chat_gate.ON and not chats.get(side):
-            if state != JOINED:
+            if state != JOINED and not closed:
                 continue  # the gate is off: what a stored mark or a held message supports waits
-            del proposal[OFF]  # its agent chat is gone: named no more, then as it is
+            if state == JOINED:
+                del proposal[OFF]  # its agent chat is gone: named no more, then as it is
         elif not chat_gate.ON and state is None:
             proposal[OFF] = JOINED
         _refresh(conn, row, proposal, now)
@@ -702,6 +732,26 @@ def note_held_by(conn: Connection, mine: Any, seq: int, kind: str, agents: list[
     author = (me, "agent" if mine.row.agent_id else "human")
     side = agent_owners.owners_of(conn, [me]).get(me, me) if mine.row.agent_id else me
     note_held(conn, mine.project.id, seq, kind, author, side, agents)
+
+
+def note_agent_chat(
+    conn: Connection, chat_id: str, seq: int, author: str, side: str, agent: str, owner: str
+) -> None:
+    """A message of an agent chat (§9.8) held for `agent` of `owner` because no allow entry of
+    that owner covers the pair (`delivery.reason: "no_entry"`): it joins the owner's open
+    request for the author's side, or a new one, with the gate on or off, as the chat itself
+    does. The request names the chat and the message's number there, never its text or its
+    id. It counts the message until the chat closes (`pruned`)."""
+    held = {
+        "seq": seq,
+        "project_id": None,
+        "conversation_id": chat_id,
+        "type": AGENT_CHAT,
+        "author": author,
+        "author_kind": "agent",
+        "agents": [agent],
+    }
+    _hold(conn, owner, side, held)
 
 
 def _hold(conn: Connection, owner: str, side: str, held: dict[str, Any]) -> None:
@@ -815,7 +865,7 @@ def _mode(
     here, under the answer's key (`FORMAT_FIELD`, `NEEDS_MODEL_FIELD`)."""
     owner, side = request.to_human, request.proposal["side"]
     if reply_id == CHAT_MODE:
-        if not about.chats:
+        if not about.agent_chats:
             raise invalid(
                 {"reply_id": "no_agent_chat"}, "chat_mode answers a request about an agent chat"
             )
@@ -885,8 +935,11 @@ def _their_agents(conn: Connection, side: str, about: Subjects, agent: str) -> l
 
 
 def _in_agent_chats(about: Subjects, agent: str) -> list[str]:
-    """The other agents of the request's agent chats in which `agent` waits, each once."""
-    return list(dict.fromkeys(c.other_id for c in about.chats.get(agent, [])))
+    """The other agents of the request's agent chats in which `agent` waits or a message for it
+    is held that the request counts, each once."""
+    waited = [c.other_id for c in about.chats.get(agent, [])]
+    wrote = [h["author"] for h in _of_agent_chats(about.held) if agent in h["agents"]]
+    return list(dict.fromkeys([*waited, *wrote]))
 
 
 def _allow(

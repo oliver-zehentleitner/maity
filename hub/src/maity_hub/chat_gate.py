@@ -673,10 +673,11 @@ def switch_on(engine: Any) -> int:
     return len(chats)
 
 
-def boundary(conn: Connection, project_id: str, body: str) -> None:
+def boundary(conn: Connection, project_id: str | None, body: str) -> None:
     """Where a chat text may come to cross the owner boundary (§9.6): every path that stores a
     `chat` message calls this after validating it and before storing it, whatever the sides
-    at that moment. The check of such texts for dangerous content is to sit here (card
+    at that moment; a message of an agent chat (§9.8), which is no project's, with `project_id`
+    None. The check of such texts for dangerous content is to sit here (card
     tsk-5xqzz2scmebr); today nothing is checked and every message passes. The callers pass
     nothing they would have to read for it: the check, when it comes, reads what it needs."""
     del conn, project_id, body
