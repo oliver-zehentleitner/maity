@@ -24,6 +24,9 @@ from tests.test_chat_request import answer, left, requests, the_request
 
 ALLOWS = ("allow_hour", "allow_day", "allow_week", "allow_always")
 SIX = [*ALLOWS, "no", "block"]  # the replies of a request about no agent chat
+# The three refusals of the mode answer under one key (§9.6): `needs_decision_model` beside
+# `use_chat_mode` and `allow_only`. The lists and the opening of an agent chat say `incoming`.
+NEEDS_MODEL = {"chat_access.incoming": "needs_decision_model"}
 ROOMS = "/projects/anna/web/conversations"
 
 
@@ -216,7 +219,7 @@ def test_without_a_decision_model_such_a_request_takes_no_allow_reply(
         for sent in beside:
             body = {} if sent is None else {"chat_access": sent}
             got = answer(ben, row.id, reply_id=reply, **body)
-            assert refused(got) == {"incoming": "needs_decision_model"}, (reply, sent)
+            assert refused(got) == NEEDS_MODEL, (reply, sent)
     assert state(migrated, ben) == before
     assert shown(ben, view["id"])["participants"][1]["waiting"] is True
 
@@ -302,7 +305,7 @@ def test_with_a_working_decision_model_an_allow_reply_is_screened_and_direct_is_
     assert (car["foreign"], car["decision_model"], car["project_chats"]) == (True, True, False)
     before = state(migrated, ben)
     direct = answer(ben, row.id, reply_id="allow_day", chat_access={"incoming": "direct"})
-    assert refused(direct) == {"incoming": "needs_decision_model"}
+    assert refused(direct) == NEEDS_MODEL
     assert state(migrated, ben) == before
     body = {} if sent is None else {"chat_access": {"incoming": sent}}
     assert answer(ben, row.id, reply_id="allow_day", **body).status_code == 200
@@ -334,9 +337,7 @@ def test_one_foreign_pair_makes_the_agent_foreign_and_chat_mode_writes_it_one_en
     assert car["foreign"] is True
     assert car["agent_chats"] == sorted([team["id"], foreign["id"]])
     before = state(migrated, ben)
-    assert refused(answer(ben, row.id, reply_id="allow_always")) == {
-        "incoming": "needs_decision_model"
-    }
+    assert refused(answer(ben, row.id, reply_id="allow_always")) == NEEDS_MODEL
     assert state(migrated, ben) == before
     assert answer(ben, row.id, reply_id="chat_mode").status_code == 200
     [entry] = ben.get("/me/chat-access").json()["allow"]
@@ -389,17 +390,22 @@ def test_the_mode_an_allow_reply_names_and_each_refusal_of_it(
         return refused(answer(ben, row.id, reply_id=reply, chat_access={"incoming": incoming}))
 
     assert said("allow_day", "manual") == {"chat_access.incoming": "use_chat_mode"}
-    assert said("allow_day", "screened") == {"incoming": "needs_decision_model"}
+    assert said("allow_day", "screened") == NEEDS_MODEL
+    # The value itself is checked as an entry of the lists is, under the lists' key.
     assert said("allow_day", "held") == {"incoming": "format"}
     assert said("allow_day", None) == {"incoming": "format"}
     # Also in an answer that writes no entry: the mode is checked with the reply, not by the
     # first entry.
-    for mode, why in (("screened", "needs_decision_model"), ("held", "format")):
+    for mode, why in (("screened", NEEDS_MODEL), ("held", {"incoming": "format"})):
         unticked = {"incoming": mode, "agents": []}
         got = answer(ben, row.id, reply_id="allow_day", chat_access=unticked)
-        assert refused(got) == {"incoming": why}
+        assert refused(got) == why
     for incoming in ("direct", "manual", None):
         assert said("chat_mode", incoming) == {"chat_access.incoming": "allow_only"}, incoming
+    # `incoming` beside `chat_mode` is refused before the tick of the side's human is.
+    both = {"incoming": "direct", "their_human": True}
+    got = answer(ben, row.id, reply_id="chat_mode", chat_access=both)
+    assert refused(got) == {"chat_access.incoming": "allow_only"}
     for reply in ("no", "block"):
         assert said(reply, "direct") == {"chat_access": "allow_only"}
     stray = answer(ben, row.id, reply_id="chat_mode", chat_access={"agents": [mine.id]})
@@ -444,14 +450,14 @@ def test_the_entry_of_chat_mode_reaches_the_other_agents_of_those_chats_and_nobo
     make_client: ClientFactory,
     migrated: Engine,
 ) -> None:
-    """Both directions: who the entry admits the agent for, and who it still waits for. The
-    reach the answer names adds nobody, not that side's human and not its other agents."""
+    """Both directions: who the entry admits the agent for, and who it still waits for.
+    `their_agents: "all"` adds nobody, not that side's other agents and not its human."""
     far = Bot(make_client, migrated, anna, str(flow.project(anna, "far")["id"]))
     apart = Bot(make_client, migrated, anna, web)  # Anna's too, in no chat with `theirs`
     opened(anna, mine, theirs)
     opened(anna, far, theirs)
     row, _, _ = asked(migrated, ben)
-    wide = {"their_agents": "all", "their_human": True}
+    wide = {"their_agents": "all", "their_human": False}
     assert answer(ben, row.id, reply_id="chat_mode", chat_access=wide).status_code == 200
     [entry] = ben.get("/me/chat-access").json()["allow"]
     assert sorted(entry["their_agents"]) == sorted([mine.id, far.id])
@@ -465,7 +471,37 @@ def test_the_entry_of_chat_mode_reaches_the_other_agents_of_those_chats_and_nobo
         assert gate(migrated, ben, theirs, apart, project) == [anna.id]
     # The item records what the answer sent beside the reply, the entry what was written.
     said = history(ben)[0]
-    assert (said["their_agents"], said["their_human"], said["incoming"]) == ("all", True, "manual")
+    assert (said["their_agents"], said["their_human"], said["incoming"]) == (
+        "all",
+        False,
+        "manual",
+    )
+
+
+@pytest.mark.parametrize("beside", [{}, {"their_agents": "all"}, {"agents": []}])
+def test_chat_mode_refuses_the_tick_of_the_sides_human(
+    beside: dict[str, Any],
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    migrated: Engine,
+) -> None:
+    """§9.6: the entries of `chat_mode` never cover that side's human, so `their_human: true`
+    beside it is `invalid` and nothing is written, also in an answer that would write no
+    entry. `false`, or no `their_human`, is taken."""
+    view = opened(anna, mine, theirs)
+    row, _, _ = asked(migrated, ben)
+    before = state(migrated, ben)
+    sent = {**beside, "their_human": True}
+    got = answer(ben, row.id, reply_id="chat_mode", chat_access=sent)
+    assert refused(got) == {"chat_access.their_human": "allow_only"}
+    assert state(migrated, ben) == before
+    assert shown(ben, view["id"])["participants"][1]["waiting"] is True
+    taken = answer(ben, row.id, reply_id="chat_mode", chat_access={"their_human": False})
+    assert taken.status_code == 200, taken.text
+    [entry] = ben.get("/me/chat-access").json()["allow"]
+    assert (entry["their_agents"], entry["their_human"]) == ([mine.id], False)
 
 
 def test_a_reach_named_with_chat_mode_only_cuts_it_down(
@@ -619,7 +655,7 @@ def test_chat_mode_writes_for_the_agent_chats_and_acts_as_no_in_the_project(
         solo.id: (True, True),
         theirs.id: (True, False),
     }
-    wide = {"their_agents": "all", "their_human": True}
+    wide = {"their_agents": "all"}
     assert answer(ben, row.id, reply_id="chat_mode", chat_access=wide).status_code == 200
     # One entry per ticked agent that is in an agent chat, for the other agent of it alone.
     assert {
@@ -739,7 +775,7 @@ def test_a_held_message_beside_the_agent_chat_decides_whether_an_allow_reply_is_
     assert (car["foreign"], car["project_chats"]) == (True, held)
     got = answer(ben, row.id, reply_id="allow_always")
     if not held:
-        assert refused(got) == {"incoming": "needs_decision_model"}
+        assert refused(got) == NEEDS_MODEL
         assert ben.get("/me/chat-access").json()["allow"] == []
         return
     assert got.status_code == 200, got.text

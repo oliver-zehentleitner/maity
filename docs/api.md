@@ -25654,7 +25654,8 @@ are members; what holds for one pair now is in the agent chat's view
 One write is refused: `incoming: "screened"` while the caller has no
 working decision model is `invalid` with `details.fields.incoming:
 "needs_decision_model"`, on the lists, in an answer to the request
-(below) and in `POST /me/agent-chats` (§9.8). Every other entry is
+(there under `details.fields["chat_access.incoming"]`, "The request",
+below) and in `POST /me/agent-chats` (§9.8). Every other entry is
 taken as written and judged as above; `POST /me/agent-chats`, which
 names one pair, refuses more (§9.8, "Opening").
 
@@ -25752,12 +25753,18 @@ the hub updates its `summary` and files no second request. Its replies:
 | `block` | a deny entry `{agents: the waiting and held agents, owner_id: that side}`, and the waiting ones leave those chats with `reason: "denied_participant"` |
 | `chat_mode` | an allow entry without `duration` and with `incoming: "manual"` ("Modes of an allow", above): in the request's agent chats (§9.8) every message of that side is held for the owner's release. The entry admits nobody in a project, so for the group chats and held work messages of the same request the answer acts as `no` does. Its entries are about the request's agent chats alone: one per ticked agent that is in one of them, covering as `their_agents` the other agents of those chats and nobody else, never that side's human; an agent of the request that only waits in a project's chat, or for which only a work message is held, gets no entry, ticked or not. `invalid` (`details.fields.reply_id: "no_agent_chat"`) on a request that is about no agent chat |
 
-With the modes an allow
+The request's `replies` list `chat_mode` only while the request is
+about an agent chat. With the modes an allow
 reply may carry `chat_access.incoming`, `direct` or `screened`, and
 writes it on each entry, `direct` when it sends none; `manual` is
 `invalid` there (`details.fields["chat_access.incoming"]:
 "use_chat_mode"`), and with `chat_mode` the field is `invalid`
-(`"allow_only"`). The request is filed for an agent chat as for a
+(`"allow_only"`). Any other value of `chat_access.incoming`, `null`
+included, is `invalid` with `details.fields.incoming: "format"`, as on
+the lists. `chat_access.their_human: true` with `chat_mode` is
+`invalid` (`details.fields["chat_access.their_human"]: "allow_only"`):
+its entries never cover that side's human; `their_agents: "all"` is
+taken there and adds nobody. The request is filed for an agent chat as for a
 group chat (§9.8): the owner whose agent the
 other owner's opening names is
 asked once per owner pair, and the `summary` names the agent chat and
@@ -25771,10 +25778,18 @@ waiting and held agents are in foreign pairs with that side
 
 - without a working decision model of the answering owner, only
   `chat_mode`, `no` and `block` are taken; an allow reply is `invalid`
-  with `details.fields.incoming: "needs_decision_model"`;
+  with `details.fields["chat_access.incoming"]:
+  "needs_decision_model"`;
 - with one, `allow_hour`, `allow_day`, `allow_week` and `allow_always`
   write `incoming: "screened"`, also when the answer sends no
-  `incoming`, and `direct` is `invalid` (`needs_decision_model`).
+  `incoming`, and `direct` is `invalid` (`needs_decision_model`, under
+  the same key).
+
+`incoming: "screened"` in an answer without a working decision model
+of the answering owner ("Modes of an allow", above) is refused under
+that key too, so the three refusals of an answer's mode,
+`needs_decision_model`, `use_chat_mode` and `allow_only`, are all in
+`details.fields["chat_access.incoming"]`.
 
 `no` and `block` act on an agent chat as the two rows above say for a
 group chat, and nothing else about them changes (the owner's answer of
@@ -25829,7 +25844,9 @@ from it and sends them as `chat_access` with an allow reply):
 { "chat_access_request": {
     "side": { "id": "hum-guest", "handle": "guest" },
     "agents": [ { "id": "agt-x", "handle": "agent-x", "waiting": true, "held": false } ],
-    "their_human_in_chat": true } }
+    "their_human_in_chat": true,
+    "foreign": false, "decision_model": false,
+    "agent_chats": [], "project_chats": true } }
 ```
 
 `agents` are the request's waiting and held agents now (`waiting`: it
@@ -25842,9 +25859,12 @@ and held agent is in a foreign pair with that side), `decision_model`
 `agent_chats`, the ids of the agent chats (§9.8) the request is about,
 `[]` when none, and `project_chats` (`true` when an agent of the
 request waits in a project's chat or a work message is held for it),
-so the inbox offers the replies that will be taken; a `chat_mode`
+so the inbox offers the replies that will be taken. Once the request
+is closed, `agent_chats` is `[]`, `foreign` and `project_chats` are
+`false`, and `decision_model` is still the owner's value at the read.
+A `chat_mode`
 reply takes the same `chat_access` fields as an allow reply, but
-`incoming`. No list, event or resume packet carries
+`incoming` and `their_human: true`. No list, event or resume packet carries
 `chat_access_request`. An answer is refused as `invalid` with
 `details.fields`:
 
@@ -25854,6 +25874,17 @@ reply takes the same `chat_access` fields as an allow reply, but
 - `chat_access.agents: "not_on_this_request"` when `agents` names an
   agent that neither waits nor is held for the request;
 - `reply_id: "required"` for an answer by text alone.
+
+An answer is refused before anything is written, by the first of
+these that applies: the checks of every answer (§7), `reply_id:
+"required"` among them; `chat_access: "not_a_chat_request"`, then `chat_access:
+"allow_only"`; with `chat_mode`, `chat_access.incoming: "allow_only"`,
+then `chat_access.their_human: "allow_only"`; `chat_access.incoming:
+"use_chat_mode"`; `reply_id: "no_agent_chat"`; `needs_decision_model`
+for a request about foreign pairs' agent chats alone; the value of
+`incoming` (`format`, or `needs_decision_model` for `screened`);
+`chat_access.agents: "not_on_this_request"`; and last the reach and
+the rules, as the lists check them.
 
 An entry the answer writes is checked as one written under
 `/me/chat-access/allow` (below), with the same `details.fields`. An

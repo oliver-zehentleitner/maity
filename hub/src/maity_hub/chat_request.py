@@ -92,6 +92,11 @@ CHAT_MODE_OPTION: dict[str, Any] = {
     "label": "Chat mode",
     "detail": "in the agent chats each message waits for your release",
 }
+# The key of `details.fields` under which an answer's `needs_decision_model` is refused, the one
+# `allow_only` and `use_chat_mode` of the mode have (`check_answer`). Provisional, pending the
+# owner's answer (hub/context/chat-access.md): the lists and the opening of an agent chat say
+# `incoming` for the same code, and so did this answer.
+NEEDS_MODEL_FIELD = "chat_access.incoming"
 _DEFERRED = "chat_request.deferred"
 # A proposal's key while the gate is off and an agent chat (§9.8) moved the request; taken out
 # again by the first write with the gate on, where every request is about all that waits.
@@ -757,21 +762,27 @@ def sweep_owners(conn: Connection) -> None:
 
 
 def check_answer(row: Any, reply_id: str | None, body: dict[str, Any] | None) -> None:
-    """`chat_access` beside an answer: on this kind's request only, with an allow reply."""
+    """`chat_access` beside an answer: on this kind's request only, with an allow reply or
+    `chat_mode`; and what of it goes with an allow reply alone."""
     if body is None:
         return
     if (row.proposal or {}).get("kind") != KIND:
         raise invalid({"chat_access": "not_a_chat_request"})
     if reply_id not in DURATION and reply_id != CHAT_MODE:
         raise invalid({"chat_access": "allow_only"}, "chat_access goes with an allow reply")
-    if "incoming" not in body:
-        return
-    if reply_id == CHAT_MODE:
+    if reply_id == CHAT_MODE and "incoming" in body:
         raise invalid(
             {"chat_access.incoming": "allow_only"},
             "chat_mode is a mode already: incoming goes with an allow reply",
         )
-    if body["incoming"] == chat_access.MANUAL:
+    # Provisional, pending the owner's answer (hub/context/chat-access.md): the entry of
+    # `chat_mode` never covers the side's human, so a tick of the human is refused, not dropped.
+    if reply_id == CHAT_MODE and body.get("their_human") is True:
+        raise invalid(
+            {"chat_access.their_human": "allow_only"},
+            "chat_mode is about the agent chats alone: their_human goes with an allow reply",
+        )
+    if "incoming" in body and body["incoming"] == chat_access.MANUAL:
         raise invalid(
             {"chat_access.incoming": "use_chat_mode"},
             "the reply chat_mode is the way to answer with incoming: manual",
@@ -794,7 +805,9 @@ def _mode(
     An allow reply writes what the answer names, `direct` when it names none. One request
     takes less (`_foreign_alone`): without a working decision model of the answering owner no
     allow reply at all, with one `screened`, also when the answer names none, and never
-    `direct`. The value itself is checked as on the lists (`chat_access._incoming`)."""
+    `direct`. The value itself is checked as on the lists (`chat_access._incoming`); `screened`
+    without a working decision model is refused here, under the answer's key
+    (`NEEDS_MODEL_FIELD`)."""
     owner, side = request.to_human, request.proposal["side"]
     if reply_id == CHAT_MODE:
         if not about.chats:
@@ -807,11 +820,16 @@ def _mode(
         works = chat_access.decision_model_works(conn, owner)
         if not works or ("incoming" in body and wanted == chat_access.DIRECT):
             raise invalid(
-                {"incoming": "needs_decision_model"},
+                {NEEDS_MODEL_FIELD: "needs_decision_model"},
                 "an agent chat outside your agents' project teams takes chat_mode, no or block,"
                 " and an allow reply only as screened by a working decision model of yours",
             )
         wanted = body.get("incoming", chat_access.SCREENED)
+    if wanted == chat_access.SCREENED and not chat_access.decision_model_works(conn, owner):
+        raise invalid(
+            {NEEDS_MODEL_FIELD: "needs_decision_model"},
+            "incoming: screened needs a working decision model of yours",
+        )
     return chat_access._incoming(conn, owner, wanted, project=False)
 
 
@@ -904,8 +922,9 @@ def _chat_mode(
     """The entries of `chat_mode` (§9.6): one per ticked agent that is in one of the request's
     agent chats, without an end and `manual`, covering the other agents of those chats and
     nobody else, never the side's human; their ids. A reach the answer names can only cut that
-    down (`their_agents` as a list or `"none"`), and `their_human` adds nothing: this reply is
-    about the agent chats alone (hub/context/chat-access.md). An agent left with nobody to be
+    down (`their_agents` as a list or `"none"`; `"all"` adds nobody), and `their_human: true`
+    was refused before (`check_answer`): this reply is about the agent chats alone
+    (hub/context/chat-access.md). An agent left with nobody to be
     admitted for gets no entry and goes on waiting, as with an allow reply."""
     owner, side = request.to_human, request.proposal["side"]
     reach = body.get("their_agents")
@@ -979,10 +998,10 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     for gets a new request at once. The hub's own withdrawal applies nothing; the owner's
     counts as `no`.
 
-    A reply is refused before anything is written, in this order: the reply itself and its
-    mode (`_mode`: `no_agent_chat`, `needs_decision_model`, the value of `incoming`), the
-    ticks (`not_on_this_request`), the reach and the rules. The contract names no order; the
-    ticks, the reach and the rules keep the order they had."""
+    A reply is refused before anything is written, in the order §9.6 names: after the route's
+    checks (`check_answer`), the reply itself and its mode (`_mode`: `no_agent_chat`,
+    `needs_decision_model` for the request, the value of `incoming`), the ticks
+    (`not_on_this_request`), the reach and the rules."""
     from maity_hub import chat_gate
 
     request = conn.execute(select(t.request).where(t.request.c.id == s.request.id)).one()
