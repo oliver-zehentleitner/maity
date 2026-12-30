@@ -227,7 +227,8 @@ window.Maity = window.Maity || {};
       seen(soul);
       clear(current).hidden = true;
     };
-    const save = h("button", { type: "submit", class: "primary", disabled: true }, M.t("memory.soul.save"));
+    const save = h("button", { type: "submit", class: "primary" }, M.t("memory.soul.save"));
+    save.disabled = true;
     // Another write came first (another tab, or the agent itself): nothing was saved. The soul is
     // read again and shown below the field; the next Save writes the owner's text on that version.
     async function conflict(err) {
