@@ -26,7 +26,7 @@ window.Maity = window.Maity || {};
     const list = h("ul", { class: "not-found-ways" }, items.map((a) => h("li", null, a)));
     if (M.api && M.i18n && M.i18n.frameAddress) {
       M.api.get(M.i18n.frameAddress()).then((model) => {
-        if (model && model.public_pages === true && list.isConnected !== false) append(list, h("li", null, explore()));
+        if (model && model.public_pages === true) append(list, h("li", null, explore()));
       }, () => {});
     }
     return list;
