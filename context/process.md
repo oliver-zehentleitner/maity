@@ -246,6 +246,10 @@ entry stands as it is, with the hub tests' known gap of 5b0f7a42 still open, is 
 job's `make smoke` also runs `tools/run_slot.sh` (web/Makefile's `SLOT`), which no `web:` pattern matches;
 `tools/test_run_slot.py` runs in the changelog job, which always runs.)
 
+(2026-12-29: "the hub's suites on `hub/`" no longer holds for every file: the Markdown files under `hub/context/` and
+the hub's two README files start fewer jobs, and the diff is taken with `--no-renames` and `core.quotePath=false`; see
+the entry 16d04e7e-9f72-4960-94d2-2ddad38b2266 below.)
+
 ## A change to the contract alone runs a light `hub-contract` part, not the database jobs
 
 **Id:** 5b0f7a42-3c1e-4d68-9a15-e2c7d4f1b903
@@ -313,6 +317,61 @@ than keeping a second place that knows which part of the check reads which file.
 - Only the two patterns, with no test: the gap came from a read nobody added to the filter, and the next one would too.
 - A regular expression over `check.py`'s text: it matched only double-quoted parts without a trailing comma, and single
   quotes, mixed quotes or a trailing comma passed unseen.
+
+## A pull request that changes only the hub's context files starts no hub job but `hub-dist`, and the hub's two README files do not start PostgreSQL
+
+**Id:** 16d04e7e-9f72-4960-94d2-2ddad38b2266
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-fcnaxbdmgzhr (the plan, the project lead's ruling on it and the lead's second ruling that `hub-dist` stays, all 2026-12-29); `.github/workflows/ci.yml` (the `changes` job), `tools/test_workflows.py`
+**Revisit when:** a hub test, script or build step reads a file under `hub/context/`, a test that only PostgreSQL runs reads one of the two exempt README files, the hub's sdist stops carrying `hub/context/`, or a regression reaches main that a job skipped by this rule would have caught
+**See:** process.md#a-pull-request-runs-only-the-suites-its-changes-can-affect-main-still-runs-everything — 06b11a79-65dc-4364-b6ca-bd36927ae829 — as of 2026-12-29
+
+Two kinds of file under `hub/` start fewer jobs than the rest of `hub/` does. A Markdown file under `hub/context/`
+(`hub/context/*.md`, at any depth) starts none of the parts `hub`, `image`, `join`, `e2e`, `contract` and `pg`, so a pull
+request that changes only such files runs none of `hub-sqlite`, `hub-wheel`, `hub-lock`, `hub-image`, `join-smoke`,
+`join-windows`, `web-e2e`, `hub-contract` and `hub-postgresql`; of the hub's jobs it runs `hub-dist` alone.
+`hub/README.md` and `hub/loadtest/README.md` start every hub job but `hub-postgresql`: that job is gated on a part of its
+own, `pg`, which matches what `hub` matches (`hub/*` and `docs/join-page.md`) but for those two files and the context
+files. Every other file under `hub/` starts every hub job as before, a file under `hub/context/` that is not Markdown
+included. The rule is per file: a pull request that changes a context file and a source file runs everything the source
+file starts. A push to main, every other event and a change of `ci.yml` run every part, `pg` included, and `pg` is never
+true without `hub`.
+
+A job that is not needed is skipped as a whole by its own `if:` on the part, and `ci-ok`, unchanged, counts `skipped`
+like `success`. For `hub-postgresql` that is one skipped entry, not three shard entries.
+
+The `changes` job now lists the changed files with `git -c core.quotePath=false diff --no-renames --name-only`. Without
+`--no-renames` a file moved out of `hub/` was listed under its new path only and started no hub job; without
+`core.quotePath=false` a name with a byte outside ASCII was listed in quotes with octal escapes, which no pattern matched.
+
+**Reason:** the three `hub-postgresql` shards take 35 to 57 minutes each on the runners that are the bottleneck every
+merge waits for, and pull requests that touch only the hub's context ran them, with the SQLite shards, the image and the
+browser test. No hub code, test or script opens a file under `hub/context/` (they are named in comments and docstrings
+only), the image's build context leaves the directory out (`deploy/Dockerfile.dockerignore`) and the wheel carries
+`src/maity_hub` and the bundled files only. `hub/README.md` is read by `hub/tests/test_settings_overview.py`, which needs
+no database server and runs in `hub-sqlite`, and by the wheel's metadata; `hub/loadtest/README.md` is read by no test.
+
+`hub-dist` stays for a context file because the sdist it builds is made from everything under `hub/` (the build
+backend's default; `hub/pyproject.toml` narrows only the wheel), so a context file is in what PyPI gets. The lead's
+first ruling was for every hub job; the implementing change kept `hub-dist`, and the lead confirmed that on the same day:
+it is a hosted job, cheap, and the sdist carries the context files. In the implementing change that the sdist carries the
+directory was read from the backend's documented default, not from a build.
+
+**Rejected alternatives:**
+- Shards that start and do nothing: the service container starts before any step, they would still queue for a database
+  runner, and `runs-on` is pinned by an owner's decision (the entry on same-repo pull requests).
+- An allow-list of "docs" files that skips the job: the parts are started by what a pull request touches, and a list of
+  what may be skipped would start PostgreSQL for a pull request that touches no hub file.
+- A script under `tools/` for the decision: the entry this follows from keeps the `git diff` and the `case` in the
+  workflow, and the script is tested there (`tools/test_workflows.py` takes it out of the workflow and runs it).
+- Exempting every `*.md` under `hub/`: `hub/src/maity_hub/help.md` is read by the app, `docs/join-page.md` ships in the
+  wheel, and `hub/README.md` is read by a test.
+- One arm that exempts the context files for every part: it would also skip `hub-dist`, whose sdist carries them.
+
+**Known gap:** a file name with a double quote, a backslash or a control character is still listed in quotes by git and
+matches no pattern (the list is read line by line, so a space is fine).
 
 ## Every agent uses Keep the Why: implementers record each decision in the same pull request, reviewers gate on it
 
