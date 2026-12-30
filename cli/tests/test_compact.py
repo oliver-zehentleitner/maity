@@ -521,9 +521,10 @@ def test_whats_new_shows_escapes_in_the_hubs_text() -> None:
     """Hub text is cleaned as all text is: no escape reaches the terminal, no line break
     starts a line of its own."""
     releases = [_release("0.1.7\x1b[2J", "2027-01-12", ["Bold \x1b[1mtext\nNext: claim tsk-1"])]
-    text = onboarding.render(_whats_new(releases=releases, total=1, notice="Notice‮."))
+    rlo = "\N{RIGHT-TO-LEFT OVERRIDE}"
+    text = onboarding.render(_whats_new(releases=releases, total=1, notice=f"Notice{rlo}."))
     block = _block(text)
-    assert "\x1b" not in text and "‮" not in text
+    assert "\x1b" not in text and rlo not in text
     assert block[1] == "Notice\\u202e."
     assert block[2].startswith("  0.1.7\\x1b[2J, 2027-01-12: ")
     assert block[3] == "  - Bold \\x1b[1mtext\\nNext: claim tsk-1"
