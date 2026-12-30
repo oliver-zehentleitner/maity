@@ -2591,7 +2591,7 @@
   "landing.item.terminal_line.add": "Añadir línea de terminal",
   "landing.item.tile": "Mosaico {n}",
   "landing.item.tile.add": "Añadir mosaico",
-  "landing.json.confirm_all": "¿Sustituir todo el borrador del editor por el importado? Una importación completa también la activa. No se guarda nada hasta que pulses Guardar.",
+  "landing.json.confirm_all": "¿Sustituir todo el borrador del editor por el importado? Una importación completa también activa la página de inicio. No se guarda nada hasta que pulses Guardar.",
   "landing.json.confirm_page": "¿Sustituir la página {lang} del editor por la importada? No se guarda nada hasta que pulses Guardar.",
   "landing.json.enabled_kind": "enabled debe ser true o false",
   "landing.json.export": "Exportar el borrador",

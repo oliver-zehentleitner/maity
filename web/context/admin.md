@@ -720,7 +720,7 @@ landing page on. Nothing is saved before Save, and the switch in the editor can 
 off again before Save. An `enabled` that is neither true nor false is still refused before the
 question, as before. One language's page has no `enabled` and does not change it.
 
-**Reason:** the owner's decision, as written. The earlier behaviour let a prepared file turn a
-live landing page off without the question saying so.
+**Reason:** the owner's decision, as written: a whole import switches the landing page on, and
+the confirm text says so.
 
 **Rejected alternatives:** unknown; the decision names none.

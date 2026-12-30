@@ -613,6 +613,11 @@ Leaving full screen with the button, with Escape or with the browser's Back puts
 full-screen button (the owner's decision req-dz0kccw4c68x, 2026-11-20). Before, only Escape did.
 When the chat leaves the page while full, or Chats puts another pane in its place, focus is not
 moved to the button: the view that comes is drawn again or gone, and its own focus applies.
+A route change while full (a link in the chat, Back to the list, `go()`) is such a leaving too,
+not the browser's Back out of the layer: the layer's `close` is told which of the two ended it
+(`true` for Back, `false` for a route change taking its entry, js/route.js), and only Back moves
+focus to the button. The pane still stands when the layer closes for a route change, so whether
+it is connected cannot tell them apart.
 
 While full, everything outside the chat is `inert`: no focus reaches the covered page, and a reader does not read it. Only what the full screen marked is set back when it ends. The full chat's end is kept once in `js/chat.js`, not per pane: Chats swaps panes without disposing the view, and a closure per drawn pane would hold every pane visited until Chats is left.
 

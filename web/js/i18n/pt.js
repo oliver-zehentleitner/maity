@@ -2671,7 +2671,7 @@ window.MAITY_I18N["pt"] = {
   "landing.item.terminal_line.add": "Adicionar linha de terminal",
   "landing.item.tile": "Bloco {n}",
   "landing.item.tile.add": "Adicionar bloco",
-  "landing.json.confirm_all": "Substituir todo o rascunho no editor pelo importado? Uma importação completa também a ativa. Nada é salvo até você pressionar Salvar.",
+  "landing.json.confirm_all": "Substituir todo o rascunho no editor pelo importado? Uma importação completa também ativa a landing page. Nada é salvo até você pressionar Salvar.",
   "landing.json.confirm_page": "Substituir a página {lang} no editor pela importada? Nada é salvo até você pressionar Salvar.",
   "landing.json.enabled_kind": "enabled deve ser true ou false",
   "landing.json.export": "Exportar o rascunho",

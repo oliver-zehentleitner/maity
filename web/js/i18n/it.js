@@ -2671,7 +2671,7 @@ window.MAITY_I18N["it"] = {
   "landing.item.terminal_line.add": "Aggiungi riga di terminale",
   "landing.item.tile": "Riquadro {n}",
   "landing.item.tile.add": "Aggiungi riquadro",
-  "landing.json.confirm_all": "Sostituire l'intera bozza nell'editor con quella importata? Un'importazione completa la attiva anche. Non viene salvato nulla finché non premi Salva.",
+  "landing.json.confirm_all": "Sostituire l'intera bozza nell'editor con quella importata? Un'importazione completa attiva anche la pagina di presentazione. Non viene salvato nulla finché non premi Salva.",
   "landing.json.confirm_page": "Sostituire la pagina in {lang} nell'editor con quella importata? Non viene salvato nulla finché non premi Salva.",
   "landing.json.enabled_kind": "enabled deve essere true o false",
   "landing.json.export": "Esporta la bozza",

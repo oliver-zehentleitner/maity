@@ -2671,7 +2671,7 @@ window.MAITY_I18N["de"] = {
   "landing.item.terminal_line.add": "Terminalzeile hinzufügen",
   "landing.item.tile": "Kachel {n}",
   "landing.item.tile.add": "Kachel hinzufügen",
-  "landing.json.confirm_all": "Den ganzen Entwurf im Editor durch den importierten ersetzen? Ein vollständiger Import schaltet sie auch ein. Nichts wird gespeichert, bis du auf Speichern drückst.",
+  "landing.json.confirm_all": "Den ganzen Entwurf im Editor durch den importierten ersetzen? Ein vollständiger Import schaltet die Startseite auch ein. Nichts wird gespeichert, bis du auf Speichern drückst.",
   "landing.json.confirm_page": "Die Seite {lang} im Editor durch die importierte ersetzen? Nichts wird gespeichert, bis du auf Speichern drückst.",
   "landing.json.enabled_kind": "enabled muss true oder false sein",
   "landing.json.export": "Entwurf exportieren",

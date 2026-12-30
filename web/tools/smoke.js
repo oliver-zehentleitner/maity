@@ -10345,7 +10345,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         win.onpopstate({ type: "popstate" }); await tick();
         fsExits.push(["Back", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
         fsBtn().click(); await tick();
-        fsBtn().focus();
+        // From the composer, as for Escape and Back: a click need not focus the button (Safari),
+        // and a button focused beforehand would pass even without the handler's focus.
+        if (fsField) fsField.focus();
         fsBtn().click(); await tick();
         fsExits.push(["toggle", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
       } finally {
@@ -10410,6 +10412,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.route.go("/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
     expect(JSON.stringify(fsRepl) === JSON.stringify(["#/maintainer/maity/chat", "#/maintainer/maity/inbox"]) && fsLog.length === fsBefore2
       && !fsHtml.classList.contains("chat-full"), "chat full screen: go() while full replaces the layer's entry " + JSON.stringify([fsRepl, fsLog.slice(fsBefore2)]));
+    // A route change out of full screen is no exit by Back: the layer tells its close that a route
+    // took its entry, and focus is not moved to the toggle, which still stands when the layer closes.
+    // Here, after the checks above that hold the pane drawn before (fsPane).
+    {
+      const fsFocusWas = focusFollows;
+      focusFollows = true;
+      let fsField = null;
+      let fsRoute = null;
+      try {
+        await go("#/maintainer/maity/chat/agt-d"); for (let k = 0; k < 4; k++) await tick();
+        fsField = main.querySelector("section.chat-pane #chat-text") || main.querySelector("section.chat-pane textarea");
+        const fsPaneNow = main.querySelector("section.chat-pane");
+        fsBtn().click(); await tick();
+        if (fsField) fsField.focus();
+        const fsWasOn = fsHtml.classList.contains("chat-full");
+        const fsFieldWas = !!fsField && document.activeElement === fsField;
+        const fsWent = win.Maity.route.go("/maintainer/maity/board");
+        // Right after the layer closed, before the new view is drawn.
+        fsRoute = [fsWasOn, fsFieldWas, fsWent, !fsHtml.classList.contains("chat-full"), fsPaneNow.parentNode !== null && !!fsBtn(), document.activeElement === fsBtn(), document.activeElement === fsField];
+        for (let k = 0; k < 4; k++) await tick();
+      } finally {
+        focusFollows = fsFocusWas;
+        document.activeElement = undefined;
+      }
+      expect(fsRoute[0] && fsRoute[1] && fsRoute[2] && fsRoute[3] && fsRoute[4] && !fsRoute[5],
+        "chat full screen: M.route.go out of full screen ends it and leaves focus alone, not on the toggle " + JSON.stringify(fsRoute));
+      await go("#/maintainer/maity/chat/agt-d"); for (let k = 0; k < 4; k++) await tick();
+    }
     win.location.replace = fsLoc;
     // Panes drawn are not held by the view's disposers: one hook, taken only on entering, whatever the panes (fmzu at #1525).
     const fsHooks = [];
@@ -28522,6 +28552,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "visitor: a click to the sign-in during the first drawing of a public page asks for no page of /login, and the sign-in stands " + JSON.stringify([fdWaited, fdAsked, !!byId("login-email")]));
   }
   await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+  // Signed out, a public page whose GET /site/chrome fails stands without the frame, under the app's
+  // bar; it still ends without the product line, also after an in-app move to its Board tab, and
+  // the sign-in after it has the product line again (req-3safqb9endvh, web/context/public-pages.md).
+  {
+    const cfGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable")) : cfGet(p));
+    await go("#/login"); for (let k = 0; k < 6; k++) await tick();
+    await go("#/stranger/tool"); for (let k = 0; k < 6; k++) await tick();
+    const cfPage = [!!viView(), !!frFoot(), !!frHead(), productLine.querySelectorAll("a").length];
+    await go("#/stranger/tool/board"); for (let k = 0; k < 6; k++) await tick();
+    const cfBoard = [!!viView() && viView().getAttribute("data-kind"), !!frFoot(), productLine.querySelectorAll("a").length];
+    await go("#/login"); for (let k = 0; k < 6; k++) await tick();
+    const cfLogin = [!!byId("login-email"), !!frFoot(), productLine.querySelectorAll("a").length];
+    win.Maity.api.get = cfGet;
+    expect(cfPage[0] && !cfPage[1] && !cfPage[2] && cfPage[3] === 0 && cfBoard[0] === "board" && !cfBoard[1] && cfBoard[2] === 0
+      && cfLogin[0] && !cfLogin[1] && cfLogin[2] === 5,
+      "product line: signed out, a public page drawn without the frame (GET /site/chrome failed) stays without it across its Board tab, and /login has it again "
+      + JSON.stringify([cfPage, cfBoard, cfLogin]));
+    await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+  }
   viSignedOut = false;
   win.Maity.api.get = viChromeGet;
   await win.Maity.api.get("/auth/session");

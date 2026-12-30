@@ -97,6 +97,8 @@ window.Maity = window.Maity || {};
   // of the history at the same address, so the browser's back closes it and nothing else. Opened
   // with layer(close); the result's back() closes it as that back would, by leaving its entry;
   // drop() forgets it without touching the history (the view left first). One layer at a time.
+  // close is told how the layer ended: true when the browser's Back left its entry, false when a
+  // route change took the entry for the new address (tsk-qss8nj3bh5zz).
   // A route change while a layer is open takes the layer's entry for the new address, so no
   // second stop at the same address stays behind (fmzu at #1525); see go() and the link click.
   let layerOpen = null; // { close } while a layer holds its entry
@@ -111,7 +113,7 @@ window.Maity = window.Maity || {};
     if (!layerOpen) return false;
     const { close } = layerOpen;
     forget();
-    close();
+    close(true);
     return true;
   }
   // The open layer closed for a route change: true when there was one, its entry then free.
@@ -119,7 +121,7 @@ window.Maity = window.Maity || {};
     if (!layerOpen) return false;
     const { close } = layerOpen;
     forget();
-    close();
+    close(false);
     return true;
   }
   // In fixture mode a link changes the fragment itself, a new entry: while a layer is open, the

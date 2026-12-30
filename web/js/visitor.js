@@ -658,7 +658,6 @@ window.Maity = window.Maity || {};
     // view, and signed in, where the page stands under the reader's own header (req-3safqb9endvh).
     // render() decides the line anew for each drawing, so the next view that is no public page
     // gets it back.
-    if (M.siteChrome) M.siteChrome.line(false);
     const d = answer.data;
     const inProject = PROJECT_KINDS.includes(answer.kind);
     const base = inProject ? projectBase(answer.path) : answer.path;
@@ -669,6 +668,9 @@ window.Maity = window.Maity || {};
       const signIn = h("a", { class: "visitor-sign-in", href: M.route.withNext("/login", path) }, M.t("visitor.sign_in"));
       append(clear(header), h("div", { class: "bar" }, brand, signIn, tools));
     }
+    // After the signed-in head(), not before it: a head() that fails ends in the error page, which
+    // keeps the product line as any failed page does.
+    if (M.siteChrome) M.siteChrome.line(false);
     const title = answer.kind === "card" ? d.title : d.name || base.slice(1);
     // Report what this page shows (§16.8, tsk-7ze5w6ymf7bw), named as the page names it: a person by
     // the handle, an agent by its global name `<owner>/<handle>`, a project by its full name, a card by
