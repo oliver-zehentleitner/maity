@@ -3027,8 +3027,10 @@ window.Maity = window.Maity || {};
     const reader = me().member.id;
     const to = c.participants.find((p) => p.member_id === row.to) || {};
     const receivingOwner = to.owner_id === reader;
-    const d = Object.assign({ state: "delivered", reason: null, by: null, at: row.sent_at }, row.delivery || {});
+    const d = Object.assign({ state: "delivered", reason: null, flag: null, by: null, at: row.sent_at }, row.delivery || {});
     if (!receivingOwner && AGENT_CHECK_REASONS.includes(d.reason)) d.reason = "check";
+    // Why the decision model did not clear it is the receiving owner's alone (§9.8, `delivery.flag`).
+    if (!receivingOwner) d.flag = null;
     const mark = row.redacted && row.redaction ? Object.assign({}, row.redaction) : null;
     if (mark && me().member.kind !== "human") mark.reason = null;
     return {
@@ -3115,6 +3117,43 @@ window.Maity = window.Maity || {};
     };
     store.chats[id] = chat;
     return agentChatView(chat, true);
+  }
+  // A message that never left its author's side (no seq: in review, returned, or redacted there) is
+  // read by the author and the author's owner alone (§9.8, "Who reads what").
+  function agentChatDraftReader(c, row) {
+    const reader = me().member.id;
+    const author = c.participants.find((p) => p.member_id === row.from) || {};
+    return row.from === reader || author.owner_id === reader;
+  }
+  // One message of the chat by its id, for the three routes that act on one (§9.8): a message the
+  // caller cannot read is not_found, and that answer comes before every other about it.
+  function agentChatRow(c, id, path) {
+    const row = c.items.find((r) => r.id === id);
+    const readable = row && (row.seq == null ? agentChatDraftReader(c, row) : agentChatReadable(c, row));
+    if (!readable) fail(404, "not_found", "Not found", path);
+    return row;
+  }
+  // An owner's act on one message (§9.8): after not_found, an agent is humans_only; the owner of the
+  // wrong side, who reads the message, not_your_agent; then a closed chat, where `closes` (a release,
+  // a drop, a review; not a redaction).
+  function agentChatOwnerAct(c, row, side, path, closes) {
+    if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+    const whose = c.participants.find((p) => p.member_id === row[side]) || {};
+    if (whose.owner_id !== me().member.id) fail(403, "forbidden", "not your agent", path, { reason: "not_your_agent" });
+    if (closes && c.closed_at) fail(409, "conversation_closed", "the chat has closed", path, { closed_reason: c.closed_reason });
+  }
+  function agentChatMove(row, state, reason) {
+    row.delivery = Object.assign({}, row.delivery || {}, { state, reason: reason === undefined ? null : reason, by: me().member.id, at: nowIso() });
+  }
+  // `send` lets a reviewed message leave: it takes the next seq and is judged for the receiving agent
+  // as any message (§9.8, "Delivery"), here by the receiving side's `incoming` alone.
+  function agentChatSend(c, row) {
+    const to = c.participants.find((p) => p.member_id === row.to) || {};
+    row.seq = c.items.reduce((max, r) => (r.seq != null && r.seq > max ? r.seq : max), 0) + 1;
+    const mode = to.waiting ? "none" : to.incoming || "none";
+    if (mode === "direct") agentChatMove(row, "delivered");
+    else if (mode === "screened") agentChatMove(row, "screening");
+    else agentChatMove(row, "held", mode === "manual" ? "manual" : "no_entry");
   }
   // §8.6, every text the fixture hub resolves read by the page's own scanner (js/mentions.js
   // M.mentionCandidates, the hub's `candidates` and `code_ranges`, group words off), looked up
@@ -3541,6 +3580,8 @@ window.Maity = window.Maity || {};
     if (method === "POST" && /^\/(orgs|reports|contacts|me\/agent-chats)$/.test(path)) return true;
     // Every write on an agent chat waits too, the close included (§9.8, #2909).
     if (method === "DELETE" && /^\/me\/agent-chats\/[^/]+$/.test(path)) return true;
+    // A release, a drop, a review and a redaction in an agent chat (§9.8, "Opening", step 1).
+    if (method === "POST" && /^\/me\/agent-chats\/[^/]+\/messages\/[^/]+\/(delivery|review|redact)$/.test(path)) return true;
     if (method === "POST" && /^\/projects\/[^/]+\/[^/]+\/(invitations|members)$/.test(path)) return true;
     if (method !== "GET" && /^\/me\/identities(\/|$)/.test(path)) return true;
     const b = body || {};
@@ -4864,6 +4905,11 @@ window.Maity = window.Maity || {};
         const names = body.allowed_projects;
         if (names !== null && (!Array.isArray(names) || names.some((x) => !/^[a-z0-9][a-z0-9-]{1,30}\/[a-z0-9][a-z0-9-]{1,62}$/.test(x)))) fail(400, "invalid", "a name is <owner>/<slug>", path, { fields: { allowed_projects: "format" } });
         agent.allowed_projects = names;
+      }
+      // §6.3: direct or review, the owner's as a human; anything else invalid.
+      if ("agent_chat_outgoing" in body) {
+        if (!["direct", "review"].includes(body.agent_chat_outgoing)) fail(400, "invalid", "direct or review", path, { fields: { agent_chat_outgoing: "invalid" } });
+        agent.agent_chat_outgoing = body.agent_chat_outgoing;
       }
       if ("public_note_visible" in body) agent.public_note_visible = body.public_note_visible;
       if ("public_note_changes" in body) agent.public_note_changes = body.public_note_changes;
@@ -8432,11 +8478,69 @@ window.Maity = window.Maity || {};
       return agentChatView(chat, true);
     }],
     ["GET", /^\/me\/agent-chats\/([^/]+)\/messages$/, (m, body, path, query) => {
+      // drafts=true (§9.8): the messages without a seq of the caller's own agent, newest first; nothing
+      // for the other side; with after or before invalid.
+      if (query && query.get("drafts") === "true") {
+        if (query.get("after") !== null || query.get("before") !== null) fail(400, "invalid", "drafts with after or before", path, { fields: { drafts: "invalid" } });
+        const chat = agentChatOf(decodeURIComponent(m[1]), path);
+        const drafts = chat.items.filter((row) => row.seq == null && agentChatDraftReader(chat, row))
+          .sort((a, b) => (a.sent_at < b.sent_at ? 1 : a.sent_at > b.sent_at ? -1 : 0));
+        return { items: drafts.map((row) => agentChatMessage(chat, row)), next_cursor: null };
+      }
       const args = messageArgs(query, path);
       const chat = agentChatOf(decodeURIComponent(m[1]), path);
       const rows = chat.items.filter((row) => agentChatReadable(chat, row)).sort((a, b) => a.seq - b.seq);
       const { rows: page, cursor, earlier } = messagesPage(rows, 0, args);
       return { items: page.map((row) => agentChatMessage(chat, row)), cursor, earlier };
+    }],
+    // The receiving owner releases or drops a held message (§9.8, "Delivery").
+    ["POST", /^\/me\/agent-chats\/([^/]+)\/messages\/([^/]+)\/delivery$/, (m, body, path) => {
+      const chat = agentChatOf(decodeURIComponent(m[1]), path);
+      const row = agentChatRow(chat, decodeURIComponent(m[2]), path);
+      agentChatOwnerAct(chat, row, "to", path, true);
+      const action = (body || {}).action;
+      if (action !== "deliver" && action !== "drop") fail(400, "invalid", "action", path, { fields: { action: "invalid" } });
+      const to = action === "deliver" ? "delivered" : "dropped";
+      const from = (row.delivery || {}).state || "delivered";
+      if (from !== "held") fail(409, "invalid_transition", "not held", path, { from, to });
+      if (action === "deliver" && chat.suspended) fail(409, "invalid_transition", "an account is suspended", path, { from, to, reason: "suspended" });
+      agentChatMove(row, to, (row.delivery || {}).reason);
+      return agentChatMessage(chat, row);
+    }],
+    // The writing agent's owner sends a reviewed message or returns it with feedback (§9.8, "Outgoing review").
+    ["POST", /^\/me\/agent-chats\/([^/]+)\/messages\/([^/]+)\/review$/, (m, body, path) => {
+      const chat = agentChatOf(decodeURIComponent(m[1]), path);
+      const row = agentChatRow(chat, decodeURIComponent(m[2]), path);
+      agentChatOwnerAct(chat, row, "from", path, true);
+      const b = body || {};
+      if (b.action !== "send" && b.action !== "return") fail(400, "invalid", "action", path, { fields: { action: "invalid" } });
+      if (b.action === "send" && "feedback" in b) fail(400, "invalid", "feedback with send", path, { fields: { feedback: "invalid" } });
+      if (b.action === "return") {
+        const text = typeof b.feedback === "string" ? b.feedback : "";
+        if (!text.trim()) fail(400, "invalid", "feedback required", path, { fields: { feedback: "required" } });
+        if ([...text].length > 2000) fail(400, "invalid", "feedback too long", path, { fields: { feedback: "string_too_long" } });
+      }
+      const from = (row.delivery || {}).state;
+      const to = b.action === "send" ? "delivered" : "returned";
+      if (from !== "review") fail(409, "invalid_transition", "not in review", path, { from, to });
+      if (b.action === "send") agentChatSend(chat, row);
+      else agentChatMove(row, "returned");
+      row.review = { action: b.action, feedback: b.action === "return" ? b.feedback : null, by: me().member.id, at: nowIso() };
+      return agentChatMessage(chat, row);
+    }],
+    // The writing agent's owner redacts a message of that agent, in an open chat and a closed one
+    // (§9.8, "Redaction"): what was not final yet is dropped.
+    ["POST", /^\/me\/agent-chats\/([^/]+)\/messages\/([^/]+)\/redact$/, (m, body, path) => {
+      const chat = agentChatOf(decodeURIComponent(m[1]), path);
+      const row = agentChatRow(chat, decodeURIComponent(m[2]), path);
+      agentChatOwnerAct(chat, row, "from", path, false);
+      if (row.redacted) fail(400, "invalid", "already redacted", path, { reason: "already_redacted" });
+      const reason = (body || {}).reason;
+      if (typeof reason !== "string" || !reason.trim()) fail(400, "invalid", "reason", path, { fields: { reason: "required" } });
+      row.redacted = true;
+      row.redaction = { at: nowIso(), by: me().member.id, reason };
+      if (["review", "screening", "held"].includes((row.delivery || {}).state)) agentChatMove(row, "dropped", (row.delivery || {}).reason);
+      return agentChatMessage(chat, row);
     }],
     // §9.3 pins: human only, idempotent, at most 20 across projects.
     ["PUT", /^\/projects\/([^/]+)\/conversations\/([^/]+)\/pin$/, (m, body, path) => {

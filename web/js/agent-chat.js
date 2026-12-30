@@ -2,8 +2,9 @@
 // owners, in which only the two agents write and both owners read along. An owner opens one for
 // an agent of their own with the other agent's global name (<owner>/<agent-handle>, the only way
 // to name it: no list of other owners' agents), reads every message with its delivery state as the
-// hub gives it to this reader, and closes the chat. An owner writes nothing here. Releasing,
-// dropping, reviewing and removing a message come with the next slice (W2b); so do the drafts.
+// hub gives it to this reader, and closes the chat. An owner writes no message here; they act on
+// their own side's (W2b): release or drop what is held for their agent, send or hand back with
+// feedback what their agent wrote under review (its drafts), and remove what their agent wrote.
 // The open conversation is the pane every chat shares (js/conversation-pane.js).
 "use strict";
 
@@ -38,6 +39,13 @@ window.Maity = window.Maity || {};
     if (err.code === "conversation_closed") return { message: M.t("agentchat.refused.closed") };
     if (details.reason === "chat_denied") return { message: M.t("agentchat.refused.denied") };
     if (details.reason === "address_unconfirmed") return { message: M.t("agentchat.refused.unconfirmed") };
+    // The acts on one message (W2b): a release while an account is suspended, a move the state does
+    // not allow, the other side's message, a message removed already, the feedback of a return.
+    if (err.code === "invalid_transition" && details.reason === "suspended") return { message: M.t("agentchat.refused.suspended") };
+    if (err.code === "invalid_transition") return { message: M.t("agentchat.refused.transition", { state: stateWords({ delivery: { state: details.from } }) }) };
+    if (details.reason === "not_your_agent") return { message: M.t("agentchat.refused.not_yours") };
+    if (details.reason === "already_redacted") return { message: M.t("agentchat.refused.already_redacted") };
+    if (fields.feedback) return { message: M.t("agentchat.refused.feedback") };
     if (err.status === 404) return { message: naming ? M.t("agentchat.refused.not_found") : M.t("agentchat.missing") };
     return err;
   }
@@ -88,6 +96,18 @@ window.Maity = window.Maity || {};
   function stateSpan(msg, side) {
     const d = msg.delivery || {};
     return h("span", { class: "agent-state " + (d.state ? "state-" + String(d.state).replace(/[^a-z_]/g, "") : "") }, stateWords(msg, side));
+  }
+  // Why the decision model did not clear a message, for the receiving owner who decides on it
+  // (§9.8, `delivery.flag`; the owner's ruling of 2026-12-29): model_hold the strongest warning,
+  // model_failed its own, which does not say the model flagged it. Kept after a release or a drop,
+  // so the owner still reads why it was held. The writing side reads null and sees none.
+  function flagWarning(msg, side) {
+    const flag = (msg.delivery || {}).flag;
+    if (!side.receiving || (flag !== "model_hold" && flag !== "model_failed")) return null;
+    const hold = flag === "model_hold";
+    return h("span", { class: "agent-chat-flag flag-" + (hold ? "hold" : "failed") },
+      h("strong", null, hold ? M.t("agentchat.flag.model_hold_title") : M.t("agentchat.flag.model_failed_title")), " ",
+      hold ? M.t("agentchat.flag.model_hold") : M.t("agentchat.flag.model_failed"));
   }
 
   // What happens to a message for an agent now (§9.8, `incoming`).
@@ -242,7 +262,59 @@ window.Maity = window.Maity || {};
       const to = view.participants.find((p) => p.member_id === msg.to);
       return { receiving: !!to && to.owner_id === ctx.me.id, closed: closed() };
     };
-    const stateOf = (msg) => stateSpan(msg, side(msg));
+    // Whose agent wrote a message: its owner removes it, in an open chat and a closed one (§9.8, "Redaction").
+    const mineFrom = (msg) => {
+      const p = view.participants.find((x) => x.member_id === msg.from);
+      return !!p && p.owner_id === ctx.me.id;
+    };
+    const actPath = (msg, act) => path + "/" + encodeURIComponent(msg.id) + "/" + act;
+    // After an act the list's counts are read again, and the head drawn from them.
+    const counted = () => Promise.resolve(list.refresh ? list.refresh(false) : null).then(() => { if (!(ctx.stale && ctx.stale())) drawHead(); }, () => {});
+    // A message's state as this reader gets it, the warning of its flag, and, for the receiving owner
+    // on a held message in an open chat, Release and Drop (§9.8, "Delivery"). The hub's answer is
+    // drawn in place; a resync draws the message again (the pane's stateDraws). Nothing for the
+    // other side, and nothing in a closed chat.
+    function stateOf(msg) {
+      const box = h("span", { class: "agent-chat-msg-state" });
+      let busy = false;
+      const draw = (m) => {
+        const s = side(m);
+        const held = s.receiving && !s.closed && (m.delivery || {}).state === "held";
+        const buttons = (off) => Array.from(box.querySelectorAll("button")).forEach((b) => { b.disabled = off; });
+        const act = (action) => async () => {
+          if (busy) return;
+          if (action === "drop" && !window.confirm(M.t("agentchat.drop_confirm"))) return;
+          // The model judged it and did not find it harmless: asked once more before it goes through.
+          if (action === "deliver" && (m.delivery || {}).flag === "model_hold" && !window.confirm(M.t("agentchat.release_confirm_hold"))) return;
+          busy = true;
+          buttons(true);
+          status.busy(action === "deliver" ? M.t("agentchat.releasing") : M.t("agentchat.dropping"));
+          let answer;
+          try {
+            answer = await M.api.post(actPath(m, "delivery"), { action });
+          } catch (err) {
+            busy = false;
+            if (ctx.stale && ctx.stale()) return;
+            buttons(false);
+            status.fail(M.t("agentchat.act_failed"), said(err));
+            if (err.code === "conversation_closed") ctx.refresh();
+            return;
+          }
+          busy = false;
+          if (ctx.stale && ctx.stale()) return;
+          draw(answer);
+          status.ok(action === "deliver" ? M.t("agentchat.released") : M.t("agentchat.dropped_done"));
+          // The buttons are gone with the held state.
+          status.el.focus();
+          counted();
+        };
+        append(clear(box), stateSpan(m, s), flagWarning(m, s),
+          held ? [" ", h("button", { type: "button", class: "small agent-release", onclick: act("deliver") }, M.t("agentchat.release")),
+            " ", h("button", { type: "button", class: "small danger agent-drop", onclick: act("drop") }, M.t("agentchat.drop"))] : null);
+      };
+      draw(msg);
+      return box;
+    }
 
     // No feed (§9.8: nothing of the chat wakes an owner): Chats drives the chat. It is read again
     // first, its head drawn in place; a change of closed draws the page anew.
@@ -261,16 +333,128 @@ window.Maity = window.Maity || {};
       view = again;
       ctx.memberById = indexMembers(view);
       drawHead();
+      if (noMessages) {
+        // The fallback's own poll line, not Close's: a good read clears what an earlier one said
+        // (second review of #2911, 2). The messages are tried again each round, and once the hub
+        // serves them the page is drawn anew with them.
+        pollStatus.done();
+        try {
+          await M.api.get(path + "?before=" + Number.MAX_SAFE_INTEGER + "&limit=1");
+        } catch (err) {
+          return true;
+        }
+        if (!(ctx.stale && ctx.stale())) ctx.refresh();
+        return false;
+      }
+      await readDrafts();
       return true;
     }
 
-    // An owner reads along and writes nothing (§9.8): no composer, never a Remove here (W2b).
+    // ---- drafts ----
+    // What one's own agent wrote under review and has not let leave (§9.8, "Outgoing review"): no seq,
+    // so the pane does not draw them. Send lets one leave as written; Return hands it back with
+    // feedback; Remove takes it out. Read with the chat each round, not while feedback is written.
+    const draftsBox = h("section", { class: "agent-chat-drafts", "aria-labelledby": "agent-chat-drafts-" + id });
+    draftsBox.hidden = true;
+    let writing = false;
+    async function readDrafts() {
+      if (writing) return;
+      let got;
+      try {
+        got = await M.api.get(path + "?drafts=true&limit=50");
+      } catch (err) {
+        if (!(ctx.stale && ctx.stale())) pollStatus.fail(M.t("agentchat.drafts.failed"), said(err));
+        return;
+      }
+      if ((ctx.stale && ctx.stale()) || writing) return;
+      const items = got.items || [];
+      clear(draftsBox);
+      draftsBox.hidden = !items.length;
+      if (items.length) {
+        append(draftsBox, h("h3", { id: "agent-chat-drafts-" + id, tabindex: "-1" }, M.t("agentchat.drafts.title")),
+          h("p", { class: "hint" }, M.t("agentchat.drafts.hint")),
+          h("ul", { class: "agent-chat-draft-list" }, items.map(draft)));
+      }
+    }
+    // An act on a draft: its buttons off while it is answered; then the drafts and the counts read again.
+    async function onDraft(li, busyWords, call, doneWords) {
+      const buttons = (off) => Array.from(li.querySelectorAll("button")).forEach((b) => { b.disabled = off; });
+      buttons(true);
+      status.busy(busyWords);
+      try {
+        await call();
+      } catch (err) {
+        if (ctx.stale && ctx.stale()) return;
+        buttons(false);
+        status.fail(M.t("agentchat.act_failed"), said(err));
+        if (err.code === "conversation_closed") ctx.refresh();
+        return;
+      }
+      if (ctx.stale && ctx.stale()) return;
+      writing = false;
+      status.ok(doneWords);
+      await readDrafts();
+      const title = draftsBox.querySelector("h3");
+      if (title && !draftsBox.hidden) title.focus(); else status.el.focus();
+      counted();
+      // A message sent comes in at the pane's next read; read it now.
+      if (pane) pane.pull();
+    }
+    function draft(msg) {
+      const removed = !!msg.redacted;
+      const inReview = (msg.delivery || {}).state === "review" && !removed;
+      const li = h("li", { class: "agent-chat-draft", "data-id": msg.id });
+      const slot = h("div", { class: "agent-draft-return" });
+      const review = msg.review && msg.review.action === "return" && msg.review.feedback ? msg.review.feedback : null;
+      const send = inReview && !closed() ? h("button", { type: "button", class: "small agent-draft-send",
+        onclick: () => onDraft(li, M.t("agentchat.drafts.sending"), () => M.api.post(actPath(msg, "review"), { action: "send" }), M.t("agentchat.drafts.sent")) },
+      M.t("agentchat.drafts.send")) : null;
+      const back = inReview && !closed() ? h("button", { type: "button", class: "small agent-draft-back", onclick: () => returnForm(li, slot, msg) },
+        M.t("agentchat.drafts.return")) : null;
+      const remove = removed ? null : h("button", { type: "button", class: "small danger agent-draft-remove", onclick: () => {
+        const reason = P.askReason(M.t("group.redact.ask"));
+        if (reason === null) return;
+        onDraft(li, M.t("group.redact.busy"), () => M.api.post(actPath(msg, "redact"), { reason }), M.t("group.redact.done"));
+      } }, M.t("chat.remove"));
+      append(li, removed ? P.tombstone(ctx, msg.redaction) : h("p", { class: "agent-draft-body" }, msg.body || ""),
+        h("p", { class: "meta" }, stateSpan(msg, { receiving: false, closed: closed() })),
+        review ? h("p", { class: "agent-draft-feedback" }, M.t("agentchat.drafts.feedback", { text: review })) : null,
+        h("div", { class: "actions" }, send, back, remove), slot);
+      return li;
+    }
+    // Return asks what to change: plain text, at most 2,000 code points, required (§9.8).
+    const FEEDBACK_MAX = 2000;
+    function returnForm(li, slot, msg) {
+      if (slot.firstChild) return;
+      writing = true;
+      const fid = "agent-draft-feedback-" + msg.id;
+      const text = h("textarea", { id: fid, rows: "3" });
+      const count = h("p", { class: "hint", "aria-live": "polite" }, M.t("agentchat.drafts.count", { n: 0, max: FEEDBACK_MAX }));
+      const error = h("p", { class: "field-error", role: "alert" });
+      text.addEventListener("input", () => { count.textContent = M.t("agentchat.drafts.count", { n: [...text.value].length, max: FEEDBACK_MAX }); });
+      const form = h("form", { class: "inline-form", novalidate: true, onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        const value = text.value;
+        if (!value.trim()) { error.textContent = M.t("agentchat.drafts.feedback_required"); text.focus(); return; }
+        if ([...value].length > FEEDBACK_MAX) { error.textContent = M.t("agentchat.drafts.feedback_long", { max: FEEDBACK_MAX }); text.focus(); return; }
+        onDraft(li, M.t("agentchat.drafts.returning"), () => M.api.post(actPath(msg, "review"), { action: "return", feedback: value }), M.t("agentchat.drafts.returned"));
+      } },
+      h("label", { for: fid }, M.t("agentchat.drafts.feedback_label")), text, count, error,
+      h("div", { class: "actions" }, h("button", { type: "submit", class: "agent-draft-return-go" }, M.t("agentchat.drafts.return_go")),
+        h("button", { type: "button", onclick: () => { clear(slot); writing = false; const b = li.querySelector("button.agent-draft-back"); if (b) b.focus(); } }, M.t("agentchat.drafts.cancel"))));
+      append(slot, form);
+      text.focus();
+    }
+
+    // An owner writes no message here (§9.8): no composer. Remove is for one's own agent's messages.
     let pane = null;
     let noMessages = false;
     try {
       pane = await M.conversationPane(ctx, {
         path, kind: "agents", id, list, newest: null, unread: 0, isTheirs: () => false, heading,
-        fit: null, listByCaller: true, mayRedact: false, canDeleteFile: () => false, verdictPath: null,
+        fit: null, listByCaller: true, mayRedact: mineFrom, redactPath: (msg) => actPath(msg, "redact"), redactSaid: said,
+        canDeleteFile: () => false, verdictPath: null,
         stateOf,
         empty: (earlier) => [h("p", null, earlier === null ? M.t("agentchat.empty") : M.t("group.empty.nothing_new")),
           h("p", { class: "muted" }, earlier === null ? M.t("agentchat.empty_hint") : M.t("group.empty.nothing_new_hint"))],
@@ -293,7 +477,25 @@ window.Maity = window.Maity || {};
       // slice; lead's ruling on #2911): the chat itself is read, so its head, its people and Close
       // are drawn, with one line in place of the messages. Anything else fails as before.
       if (!(err.status === 404 || err.status === 501 || err.code === "not_built")) throw err;
+      // A 404 is the missing route only while the chat itself still reads; one closed or gone since
+      // the first read says so instead (second review of #2911, 1).
+      if (err.status === 404) {
+        let again;
+        try {
+          again = await M.api.get(base);
+        } catch (err2) {
+          if (ctx.stale && ctx.stale()) return null;
+          if (err2.status !== 404) throw err2;
+          append(clear(holder), h("p", { class: "error", role: "alert" }, M.t("agentchat.missing")));
+          return null;
+        }
+        if (ctx.stale && ctx.stale()) return null;
+        view = again;
+        ctx.memberById = indexMembers(view);
+      }
       noMessages = true;
+      // The rounds' line of its own: a good round clears what a failed one said, never Close's answer.
+      pollStatus = M.statusLine();
     }
     if (ctx.stale && ctx.stale()) return null;
     if (pane) { status = pane.status; pollStatus = pane.pollStatus; }
@@ -330,6 +532,9 @@ window.Maity = window.Maity || {};
           if (ctx.stale && ctx.stale()) return;
           drawHead();
           status.fail(M.t("agentchat.close_failed"), said(err));
+          // The disabled button lost the focus; it goes back to Close, to try again (second review of #2911, 4).
+          const again = head.querySelector("button.agent-chat-close");
+          if (again) again.focus();
           return;
         }
         // Another chat opened meanwhile: its page is not drawn anew for this one's answer.
@@ -362,11 +567,12 @@ window.Maity = window.Maity || {};
       h("div", { class: "toolbar" }, heading, P.fullScreen(ctx, section), closed() ? h("span", { class: "flag" }, M.t("group.closed_flag")) : null),
       head];
     if (!noMessages) {
-      pane.mount(section, ...top);
+      pane.mount(section, ...top, draftsBox);
       pane.afterList = drawHead;
+      await readDrafts();
       return pane;
     }
-    append(section, top, h("p", { class: "muted agent-chat-no-messages" }, M.t("agentchat.no_messages")), status.el);
+    append(section, top, h("p", { class: "muted agent-chat-no-messages" }, M.t("agentchat.no_messages")), status.el, pollStatus.el);
     // The pane Chats drives: each round reads the chat again; there are no messages to read.
     return { pull: readAgain, resync: () => Promise.resolve(), close: () => {}, afterList: drawHead, status, pollStatus };
   }

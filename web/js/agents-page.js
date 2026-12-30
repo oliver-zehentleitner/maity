@@ -239,6 +239,46 @@ window.Maity = window.Maity || {};
     part, go, status.el);
   }
 
+  // What happens to what this agent writes in an agent chat (§6.3, `agent_chat_outgoing`): delivered
+  // as written (direct) or kept for its owner's review first (review). It acts on later messages only.
+  // Drawn where the profile has the field: a hub without agent chats sends none.
+  function outgoingForm(a, done) {
+    if (a.agent_chat_outgoing === undefined) return null;
+    const stored = a.agent_chat_outgoing || "direct";
+    const status = M.statusLine();
+    const name = "agent-outgoing-" + a.id;
+    const radios = [];
+    const choice = (value) => {
+      const id = name + "-" + value;
+      const radio = h("input", { id, type: "radio", name, value });
+      radio.checked = stored === value;
+      radios.push(radio);
+      return h("label", { class: "check", for: id }, radio, " " + (value === "review" ? M.t("agents.outgoing.review") : M.t("agents.outgoing.direct")));
+    };
+    const go = h("button", { type: "submit" }, M.t("agents.outgoing.save"));
+    const form = h("form", {
+      class: "agent-outgoing inline-form",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const picked = radios.find((r) => r.checked);
+        const value = picked ? picked.getAttribute("value") : stored;
+        if (value === stored) { status.ok(M.t("agents.edit.unchanged")); return; }
+        go.disabled = true;
+        status.busy(M.t("agents.edit.saving"));
+        try {
+          done(await M.api.patch("/agents/" + encodeURIComponent(a.id), { agent_chat_outgoing: value }), M.t("agents.outgoing.saved"));
+        } catch (err) {
+          go.disabled = false;
+          status.fail(M.t("agents.edit.failed"), err);
+        }
+      },
+    },
+    h("fieldset", null, h("legend", null, M.t("agents.outgoing.title")), choice("direct"), choice("review")),
+    h("p", { class: "hint" }, M.t("agents.outgoing.hint")),
+    go, status.el);
+    return form;
+  }
+
   // Where one's agents work from outside (§2.3, "Outside"; tsk-qjszqrnqxssd): each membership of a
   // profile with trust `outside`, from GET /agents, which lists them to the owner, in a project the owner
   // is no member of. An agent keeps trust `outside` when its owner joins the project later (§2.3, review
@@ -292,6 +332,7 @@ window.Maity = window.Maity || {};
         h("summary", null, M.t("agents.card.settings")),
         editForm(a, o.changed),
         allowedForm(ctx, a, o.changed),
+        outgoingForm(a, o.changed),
         // The profile this page holds (GET /agents), not read again (js/account.js profileParts).
         M.profileParts ? M.profileParts(a, o.changed, o.changed) : null));
   }

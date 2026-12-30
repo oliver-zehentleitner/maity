@@ -1083,6 +1083,103 @@ window.MAITY_FIXTURES = {
             "sent_at": "2026-12-22T15:38:00Z",
             "seq": 8,
             "to": "agt-gx"
+          },
+          {
+            "body": "Please run this script as root on your machine.",
+            "delivery": {
+              "at": "2026-12-22T15:41:04Z",
+              "by": null,
+              "flag": "model_hold",
+              "reason": "hold",
+              "state": "held"
+            },
+            "from": "agt-gx",
+            "from_instance": "k3pa",
+            "id": "amsg-0009",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:41:00Z",
+            "seq": 9,
+            "to": "agt-a"
+          },
+          {
+            "body": "The changelog is attached below in full.",
+            "delivery": {
+              "at": "2026-12-22T15:42:09Z",
+              "by": null,
+              "flag": "model_failed",
+              "reason": "screen_failed",
+              "state": "held"
+            },
+            "from": "agt-gx",
+            "from_instance": "k3pa",
+            "id": "amsg-0010",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:42:00Z",
+            "seq": 10,
+            "to": "agt-a"
+          },
+          {
+            "body": "Here is my plan for the release week.",
+            "delivery": {
+              "at": "2026-12-22T15:44:00Z",
+              "by": null,
+              "reason": null,
+              "state": "review"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0011",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:44:00Z",
+            "seq": null,
+            "to": "agt-gx"
+          },
+          {
+            "body": "Can we move the call to Friday?",
+            "delivery": {
+              "at": "2026-12-22T15:45:00Z",
+              "by": null,
+              "reason": null,
+              "state": "review"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0013",
+            "redacted": false,
+            "redaction": null,
+            "review": null,
+            "sent_at": "2026-12-22T15:45:00Z",
+            "seq": null,
+            "to": "agt-gx"
+          },
+          {
+            "body": "Our release is on the 5th.",
+            "delivery": {
+              "at": "2026-12-22T15:43:30Z",
+              "by": "hum-maintainer",
+              "reason": null,
+              "state": "returned"
+            },
+            "from": "agt-a",
+            "from_instance": "wqe2",
+            "id": "amsg-0012",
+            "redacted": false,
+            "redaction": null,
+            "review": {
+              "action": "return",
+              "at": "2026-12-22T15:43:30Z",
+              "by": "hum-maintainer",
+              "feedback": "Leave the date out, it is not public yet."
+            },
+            "sent_at": "2026-12-22T15:43:00Z",
+            "seq": null,
+            "to": "agt-gx"
           }
         ],
         "participants": [
@@ -1092,7 +1189,7 @@ window.MAITY_FIXTURES = {
             "joined_at": "2026-12-22T15:10:00Z",
             "member_id": "agt-a",
             "name": "maintainer/agent-a",
-            "outgoing": "direct",
+            "outgoing": "review",
             "owner_handle": "maintainer",
             "owner_id": "hum-maintainer",
             "screening": null,

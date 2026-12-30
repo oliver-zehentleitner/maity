@@ -432,7 +432,9 @@ window.Maity = window.Maity || {};
         place(Array.from(holder.childNodes));
         drawn = true;
         if (!fitted) { fitted = true; M.chatParts.fitToScreen(layout); }
-        list.refresh();
+        // What the pane draws from the list (an agent chat's counts) follows this read too, not only a
+        // round's (second review of #2911, 3).
+        list.refresh().then(() => { if (!stale() && pane === held) held.afterList(); }, () => {});
         return true;
       }
       const pctx = open ? pctxs[open.slug] : null;

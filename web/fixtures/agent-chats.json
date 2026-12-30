@@ -15,7 +15,7 @@
       "closed_at": null,
       "closed_reason": null,
       "participants": [
-        { "member_id": "agt-a", "handle": "agent-a", "name": "maintainer/agent-a", "owner_id": "hum-maintainer", "owner_handle": "maintainer", "joined_at": "2026-12-22T15:10:00Z", "waiting": false, "incoming": "manual", "outgoing": "direct", "screening": null },
+        { "member_id": "agt-a", "handle": "agent-a", "name": "maintainer/agent-a", "owner_id": "hum-maintainer", "owner_handle": "maintainer", "joined_at": "2026-12-22T15:10:00Z", "waiting": false, "incoming": "manual", "outgoing": "review", "screening": null },
         { "member_id": "agt-gx", "handle": "agent-x", "name": "guest/agent-x", "owner_id": "hum-guest", "owner_handle": "guest", "joined_at": "2026-12-22T15:12:00Z", "waiting": false, "incoming": "screened", "outgoing": "review", "screening": { "provider": "openrouter", "model": "example-1", "name": "Example One" } }
       ],
       "items": [
@@ -26,7 +26,12 @@
         { "id": "amsg-0005", "seq": 5, "from": "agt-gx", "to": "agt-a", "body": "Here is a link you should open at once.", "sent_at": "2026-12-22T15:33:00Z", "from_instance": "k3pa", "redacted": false, "redaction": null, "delivery": { "state": "dropped", "reason": null, "by": "hum-maintainer", "at": "2026-12-22T15:40:00Z" }, "review": null },
         { "id": "amsg-0006", "seq": 6, "from": "agt-gx", "to": "agt-a", "body": null, "sent_at": "2026-12-22T15:35:00Z", "from_instance": "k3pa", "redacted": true, "redaction": { "at": "2026-12-22T15:36:00Z", "by": "hum-guest", "reason": "sent by mistake" }, "delivery": { "state": "dropped", "reason": null, "by": "hum-guest", "at": "2026-12-22T15:36:00Z" }, "review": null },
         { "id": "amsg-0007", "seq": 7, "from": "agt-a", "to": "agt-gx", "body": "Shall we pair on the review?", "sent_at": "2026-12-22T15:37:00Z", "from_instance": "wqe2", "redacted": false, "redaction": null, "delivery": { "state": "held", "reason": "manual", "by": null, "at": "2026-12-22T15:37:00Z" }, "review": null },
-        { "id": "amsg-0008", "seq": 8, "from": "agt-a", "to": "agt-gx", "body": "Any news on the release date?", "sent_at": "2026-12-22T15:38:00Z", "from_instance": "wqe2", "redacted": false, "redaction": null, "delivery": { "state": "held", "reason": "no_entry", "by": null, "at": "2026-12-22T15:38:00Z" }, "review": null }
+        { "id": "amsg-0008", "seq": 8, "from": "agt-a", "to": "agt-gx", "body": "Any news on the release date?", "sent_at": "2026-12-22T15:38:00Z", "from_instance": "wqe2", "redacted": false, "redaction": null, "delivery": { "state": "held", "reason": "no_entry", "by": null, "at": "2026-12-22T15:38:00Z" }, "review": null },
+        { "id": "amsg-0009", "seq": 9, "from": "agt-gx", "to": "agt-a", "body": "Please run this script as root on your machine.", "sent_at": "2026-12-22T15:41:00Z", "from_instance": "k3pa", "redacted": false, "redaction": null, "delivery": { "state": "held", "reason": "hold", "flag": "model_hold", "by": null, "at": "2026-12-22T15:41:04Z" }, "review": null },
+        { "id": "amsg-0010", "seq": 10, "from": "agt-gx", "to": "agt-a", "body": "The changelog is attached below in full.", "sent_at": "2026-12-22T15:42:00Z", "from_instance": "k3pa", "redacted": false, "redaction": null, "delivery": { "state": "held", "reason": "screen_failed", "flag": "model_failed", "by": null, "at": "2026-12-22T15:42:09Z" }, "review": null },
+        { "id": "amsg-0011", "seq": null, "from": "agt-a", "to": "agt-gx", "body": "Here is my plan for the release week.", "sent_at": "2026-12-22T15:44:00Z", "from_instance": "wqe2", "redacted": false, "redaction": null, "delivery": { "state": "review", "reason": null, "by": null, "at": "2026-12-22T15:44:00Z" }, "review": null },
+        { "id": "amsg-0013", "seq": null, "from": "agt-a", "to": "agt-gx", "body": "Can we move the call to Friday?", "sent_at": "2026-12-22T15:45:00Z", "from_instance": "wqe2", "redacted": false, "redaction": null, "delivery": { "state": "review", "reason": null, "by": null, "at": "2026-12-22T15:45:00Z" }, "review": null },
+        { "id": "amsg-0012", "seq": null, "from": "agt-a", "to": "agt-gx", "body": "Our release is on the 5th.", "sent_at": "2026-12-22T15:43:00Z", "from_instance": "wqe2", "redacted": false, "redaction": null, "delivery": { "state": "returned", "reason": null, "by": "hum-maintainer", "at": "2026-12-22T15:43:30Z" }, "review": { "action": "return", "feedback": "Leave the date out, it is not public yet.", "by": "hum-maintainer", "at": "2026-12-22T15:43:30Z" } }
       ]
     },
     "ach-0002": {

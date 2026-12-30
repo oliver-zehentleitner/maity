@@ -18359,6 +18359,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const alOnly = await win.Maity.api.get("/agents?allowed_in=maintainer/maity");
   expect(alAll.items.some((x) => x.id === agHelperId) && !alOnly.items.some((x) => x.id === agHelperId), "allowed projects: the offer leaves out a profile the project is not allowed for");
   await win.Maity.api.patch("/agents/" + agHelperId, { allowed_projects: null });
+  // An agent's messages in agent chats (§6.3, `agent_chat_outgoing`; W2b, tsk-vw0p49z2btf8): drawn where the profile has
+  // the field, direct or review, saved with PATCH; nothing sent when it is unchanged. Run after the card's own cases
+  // below, since it draws the page anew.
+  const ogNone = !agHelper.querySelector("form.agent-outgoing");
+  const outgoingCase = async () => {
+    const ogCard = () => agCards().find((li) => li.getAttribute("data-agent") === agHelperId);
+    const ogRow = win.Maity.api.fixturesLive()["agents.json"].items.find((x) => x.id === agHelperId);
+    ogRow.agent_chat_outgoing = "direct";
+    // The page lists the profiles as rows; one's address opens its card.
+    await go("#/maintainer/maity/inbox"); await go("#/agents/" + agHelperId); for (let k = 0; k < 12; k++) await tick();
+    if (!ogCard()) throw new Error("outgoing: no card for " + agHelperId + " " + win.location.hash);
+    const ogForm = () => ogCard().querySelector("form.agent-outgoing");
+    const ogDirect = byId("agent-outgoing-" + agHelperId + "-direct"), ogReview = byId("agent-outgoing-" + agHelperId + "-review");
+    const ogDrawn = !!ogForm() && ogDirect && ogDirect.checked && !ogReview.checked && text(ogForm()).includes("Its messages in agent chats")
+      && text(ogForm()).includes("Kept for your review first") && text(ogForm()).includes("Applies to messages it writes from now on.");
+    const ogPatches = [];
+    const ogPatch = win.Maity.api.patch;
+    win.Maity.api.patch = (p, b) => { ogPatches.push([p, b]); return ogPatch(p, b); };
+    ogForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    const ogUnchanged = !ogPatches.length;
+    ogDirect.checked = false; ogReview.checked = true;
+    ogForm().dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.Maity.api.patch = ogPatch;
+    expect(ogNone && ogDrawn && ogUnchanged && JSON.stringify(ogPatches) === JSON.stringify([["/agents/" + agHelperId, { agent_chat_outgoing: "review" }]])
+      && ogRow.agent_chat_outgoing === "review" && text(main).includes("Saved."),
+      "agents page: an agent's messages in agent chats, direct or for review first, saved where the profile has the field "
+        + JSON.stringify([ogNone, ogDrawn, ogUnchanged, ogPatches]));
+    const ogBad = await win.Maity.api.patch("/agents/" + agHelperId, { agent_chat_outgoing: "later" }).then(() => "done", (e) => e.code + ":" + JSON.stringify(e.details.fields));
+    expect(ogBad === "invalid:{\"agent_chat_outgoing\":\"invalid\"}", "agent chats fixture: outgoing is direct or review " + ogBad);
+    delete ogRow.agent_chat_outgoing;
+  };
   // §6.3 The public note in the fixture hub: an agent's PATCH /agents/{id} is humans_only before the owner lookup,
   // its own profile's and an unknown id's alike (routes/agents.py owner_caller); the note's `by` has the hub's shape
   // (memory.by_view), `project` the one of an instance in one project and null for one in several.
@@ -18393,6 +18424,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("agent-git-email-" + agHelperId).value = "helper@example.org"; agHelper.querySelector("form.agent-edit").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("Saved. The old handle @helper still names it as an earlier one.") && text(agCard(agHelperId)).includes("@maintainer/helper-2"),
     "agents page: renamed with a git identity, the old handle kept as an earlier one");
+  await outgoingCase();
   // A failed first read of the joins: Try again opens the panel with the profile asked for still chosen.
   const agAll = win.Maity.api.getAll;
   let agFail = true;
@@ -25389,7 +25421,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && main.querySelectorAll(".chat-list a.conv").length === 7 && main.querySelector("a.new-agent-chat").getAttribute("href") === "#/chats/agents/new"
       && main.querySelector("a.new-agent-chat").getAttribute("aria-label") === "New agent chat",
       "agent chats: a list of their own after the cross chats, newest first, closed ones too, and New agent chat as an icon " + JSON.stringify(acHrefs));
-    expect(text(acRow("ach-0001")).includes("maintainer/agent-a · guest/agent-x") && text(acRow("ach-0001")).includes("1 held for you")
+    expect(text(acRow("ach-0001")).includes("maintainer/agent-a · guest/agent-x") && text(acRow("ach-0001")).includes("3 held for you")
+      && text(acRow("ach-0001")).includes("2 to review")
       && !text(acRow("ach-0001")).includes("not in yet") && !acRow("ach-0001").querySelector(".count")
       && text(acRow("ach-0002")).startsWith("maintainer/agent-b · guest/helper") && text(acRow("ach-0002")).includes("an agent not in yet")
       && text(acRow("ach-0003")).includes("Closed by an owner.") && text(acRow("ach-0004")).includes("an owner said no")
@@ -25401,7 +25434,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // As the opener: every delivery state, the writing side reading "check" for its own message's hold.
     await acOpen("#/chats/agents/ach-0001");
     const acMsgs = () => acPane().querySelectorAll("li.msg");
-    const acState = (body) => { const li = acMsgs().find((x) => text(x).includes(body)); return li && li.querySelector(".msg-state") ? text(li.querySelector(".msg-state")) : null; };
+    const acLi = (body) => acMsgs().find((x) => text(x).includes(body));
+    // The state's words alone: .msg-state holds the flag's warning and Release and Drop beside them (W2b).
+    const acState = (body) => { const li = acLi(body); return li && li.querySelector(".msg-state .agent-state") ? text(li.querySelector(".msg-state .agent-state")) : null; };
     const acStates = [acState("Which branch"), acState("fix-login"), acState("the token"), acState("wait for the tests"), acState("open at once"),
       acState("pair on the review"), acState("release date")];
     // The writing side reads "check" for manual and no_entry too, which the hub hands it unchanged (lead's ruling on #2911).
@@ -25414,26 +25449,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const meta = li && li.querySelector(".meta") ? text(li.querySelector(".meta")) : "";
       expect(/\d · delivered$/.test(meta), "agent chats: a message's seq and its state stand apart, with a separator " + JSON.stringify(meta));
     }
-    expect(acPane() && !acPane().querySelector("form.compose") && !byId("chat-text") && text(acPane()).includes("Only the two agents write here. You read along.")
-      && !acPane().querySelectorAll("button").some((b) => /Release|Drop|Remove|Review/.test(text(b))),
-      "agent chats: an owner reads along, with no composer and no release, drop, review or removal");
+    {
+      // An owner writes no message (§9.8); they act on their own side's (W2b): Release and Drop on what is held for
+      // their agent, Remove on what their agent wrote, neither on the other side's.
+      const acButtons = (body) => (acLi(body) ? acLi(body).querySelectorAll("button").map((b) => text(b)) : null);
+      const acHas = [acButtons("fix-login"), acButtons("Which branch"), acButtons("the token"), acButtons("open at once")];
+      expect(acPane() && !acPane().querySelector("form.compose") && !byId("chat-text") && text(acPane()).includes("Only the two agents write here. You read along.")
+        && acHas[0].includes("Release") && acHas[0].includes("Drop") && !acHas[0].includes("Remove")
+        && acHas[1].includes("Remove") && !acHas[1].includes("Release")
+        && acHas[2].includes("Remove") && !acHas[2].includes("Release") && !acHas[2].includes("Drop")
+        && !acHas[3].length,
+        "agent chats: no composer; Release and Drop only on what is held for one's own agent, Remove only on what it wrote " + JSON.stringify(acHas));
+    }
     const acPeople = acPane().querySelectorAll(".agent-chat-person");
     expect(acPeople.length === 2 && text(acPeople[0]).includes("maintainer/agent-a") && text(acPeople[0]).includes("yours")
       && text(acPeople[0]).includes("Messages to it: held until its owner releases them")
       && text(acPeople[1]).includes("checked by its owner's decision model first")
       && text(acPeople[1]).includes("given to Example One (openrouter), a model outside this instance") && !acPane().querySelector(".agent-chat-waiting")
-      && text(acPane()).includes("Waiting for you: 1 held, 0 to review."),
+      && text(acPane()).includes("Waiting for you: 3 held, 2 to review."),
       "agent chats: each agent with what happens to a message for it and the outside model that reads them " + JSON.stringify(acPeople.map((p) => text(p))));
     {
       // The head's counts are the list's of the same round, drawn once the list is read (second review of #2911, 5).
       const ctAll = win.Maity.api.getAll;
       win.Maity.api.getAll = (p, ...r) => ctAll(p, ...r).then((res) => (p !== "/me/agent-chats" ? res
-        : Object.assign({}, res, { items: res.items.map((x) => (x.id === "ach-0001" ? Object.assign({}, x, { held: 3 }) : x)) })));
+        : Object.assign({}, res, { items: res.items.map((x) => (x.id === "ach-0001" ? Object.assign({}, x, { held: 5 }) : x)) })));
       await fireIntervals(); for (let k = 0; k < 8; k++) await tick();
       const ctHead = text(acPane());
       const ctRow = text(acRow("ach-0001"));
       win.Maity.api.getAll = ctAll;
-      expect(ctHead.includes("Waiting for you: 3 held, 0 to review.") && ctRow.includes("3 held for you"),
+      expect(ctHead.includes("Waiting for you: 5 held, 2 to review.") && ctRow.includes("5 held for you"),
         "agent chats: after a round the head shows the counts the list beside it read " + JSON.stringify([ctHead.slice(0, 400), ctRow]));
     }
 
@@ -25542,6 +25586,162 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "Confirm your address first.", "No agent by that name can be reached.", "No such agent chat, or you do not read it.", "boom"]),
       "agent chats: every other refusal in words, a 404 naming the agent only on the opening " + JSON.stringify(acSaids));
 
+    // The refusals of the acts on one message (W2b), in words.
+    const acActSaids = [acSaid({ status: 409, code: "invalid_transition", message: "x", details: { from: "held", to: "delivered", reason: "suspended" } }),
+      acSaid({ status: 409, code: "invalid_transition", message: "x", details: { from: "dropped", to: "delivered" } }),
+      acSaid({ status: 403, code: "forbidden", message: "x", details: { reason: "not_your_agent" } }),
+      acSaid({ status: 400, code: "invalid", message: "x", details: { reason: "already_redacted" } }),
+      acSaid(acInvalid({ feedback: "string_too_long" }))];
+    expect(JSON.stringify(acActSaids) === JSON.stringify(["Not released while an owner's account is suspended.", "That no longer applies: the message is not delivered now.",
+      "That message is the other owner's to decide on.", "That message is removed already.", "Say what to change, in at most 2,000 characters."]),
+      "agent chats: a refused release, drop, review or removal in words " + JSON.stringify(acActSaids));
+
+    {
+      // W2b (tsk-vw0p49z2btf8): what the hub decides for a held message's owner, as words and acts.
+      const wConfirm = win.confirm, wPrompt = win.prompt, wGet = win.Maity.api.get;
+      await go("#/chats"); await acOpen("#/chats/agents/ach-0001");
+      const wFlag = (body) => (acLi(body) && acLi(body).querySelector(".agent-chat-flag") ? text(acLi(body).querySelector(".agent-chat-flag")) : null);
+      // delivery.flag (§9.8): model_hold the strongest warning, model_failed its own that says no judgment, none without one.
+      const wFlags = [wFlag("as root"), wFlag("changelog"), wFlag("fix-login")];
+      expect(!!wFlags[0] && wFlags[0].startsWith("Warning:") && wFlags[0].includes("did not find it harmless") && !!acLi("as root").querySelector(".flag-hold")
+        && !!wFlags[1] && wFlags[1].startsWith("Not checked:") && wFlags[1].includes("no judgment") && !wFlags[1].includes("harmless")
+        && !!acLi("changelog").querySelector(".flag-failed") && wFlags[2] === null,
+        "agent chats: a held message's flag, the model's no as the strongest warning and an unchecked message as its own " + JSON.stringify(wFlags));
+      // The flag is the receiving owner's: one the hub sent on what one's own agent wrote is not shown.
+      win.Maity.api.get = (p, ...r) => wGet(p, ...r).then((res) => (/^\/me\/agent-chats\/ach-0001\/messages/.test(p) && res && res.items
+        ? Object.assign({}, res, { items: res.items.map((m) => Object.assign({}, m, { delivery: Object.assign({}, m.delivery, { flag: "model_hold" }) })) }) : res));
+      await go("#/chats"); await acOpen("#/chats/agents/ach-0001");
+      const wWriter = [wFlag("the token"), wFlag("fix-login")];
+      win.Maity.api.get = wGet;
+      expect(wWriter[0] === null && wWriter[1] !== null, "agent chats: a flag shows to the receiving owner alone, never on what one's own agent wrote " + JSON.stringify(wWriter));
+      await go("#/chats"); await acOpen("#/chats/agents/ach-0001");
+
+      // Release and Drop: a release the model said no to is asked once more, a drop always; declined, nothing is sent.
+      const wAsked = [];
+      const wFrom = acCalls.length;
+      win.confirm = (q) => { wAsked.push(q); return false; };
+      btn(acLi("as root"), "Release").click(); for (let k = 0; k < 4; k++) await tick();
+      btn(acLi("changelog"), "Drop").click(); for (let k = 0; k < 4; k++) await tick();
+      const wKept = acCalls.length === wFrom && acState("as root") === "held: your decision model said no" && !!btn(acLi("as root"), "Release");
+      win.confirm = (q) => { wAsked.push(q); return true; };
+      btn(acLi("as root"), "Release").click(); for (let k = 0; k < 10; k++) await tick();
+      const wReleased = acState("as root") === "delivered" && !btn(acLi("as root"), "Release") && !btn(acLi("as root"), "Drop")
+        && wFlag("as root") !== null && text(acPane()).includes("Released to your agent.");
+      btn(acLi("changelog"), "Drop").click(); for (let k = 0; k < 10; k++) await tick();
+      const wDropped = acState("changelog") === "not delivered" && !btn(acLi("changelog"), "Release") && wFlag("changelog") !== null
+        && text(acPane()).includes("Dropped.");
+      const wActs = acCalls.slice(wFrom).map((c) => [c[1], c[2] && c[2].action]);
+      expect(wKept && wReleased && wDropped && wAsked.length === 4 && wAsked[0].includes("did not find this message harmless") && wAsked[1].startsWith("Drop this message?")
+        && JSON.stringify(wActs) === JSON.stringify([["/me/agent-chats/ach-0001/messages/amsg-0009/delivery", "deliver"], ["/me/agent-chats/ach-0001/messages/amsg-0010/delivery", "drop"]])
+        && text(acPane()).includes("Waiting for you: 1 held, 2 to review."),
+        "agent chats: Release and Drop on a held message, asked first, drawn in place with its flag kept, and the counts read again "
+          + JSON.stringify([wKept, wReleased, wDropped, wAsked, wActs, text(acPane()).slice(0, 300)]));
+      {
+        // A refusal is said, and the buttons come back.
+        const wPost = win.Maity.api.post;
+        win.Maity.api.post = (p, b) => (/amsg-0002\/delivery$/.test(p)
+          ? Promise.reject(Object.assign(new Error("x"), { status: 409, code: "invalid_transition", details: { from: "delivered", to: "delivered" } })) : wPost(p, b));
+        btn(acLi("fix-login"), "Release").click(); for (let k = 0; k < 8; k++) await tick();
+        win.Maity.api.post = wPost;
+        expect(text(acPane()).includes("Not done: That no longer applies: the message is delivered now.") && !btn(acLi("fix-login"), "Release").disabled
+          && acState("fix-login") === "held: waits for you to release it",
+          "agent chats: a refused release is said in words, and its buttons are back");
+      }
+
+      // Drafts (§9.8, "Outgoing review"): one's own agent's messages without a seq, newest first, beside the conversation.
+      const wDrafts = () => acPane().querySelector(".agent-chat-drafts");
+      const wDraft = (body) => wDrafts().querySelectorAll("li.agent-chat-draft").find((li) => text(li).includes(body));
+      const wOrder = wDrafts().querySelectorAll("li.agent-chat-draft").map((li) => li.getAttribute("data-id"));
+      expect(!wDrafts().hidden && text(wDrafts()).includes("Waiting for your review") && JSON.stringify(wOrder) === JSON.stringify(["amsg-0013", "amsg-0011", "amsg-0012"])
+        && !!btn(wDraft("Friday"), "Send") && !!btn(wDraft("Friday"), "Return with feedback") && !!btn(wDraft("Friday"), "Remove")
+        && !btn(wDraft("on the 5th"), "Send") && text(wDraft("on the 5th")).includes("Your feedback: Leave the date out, it is not public yet.")
+        && text(wDraft("on the 5th")).includes("returned to its agent") && !acMsgs().some((li) => text(li).includes("Friday")),
+        "agent chats: one's own agent's drafts, newest first, with Send, Return and Remove on one in review and the feedback on one returned " + JSON.stringify(wOrder));
+      // Return asks for feedback: required, at most 2,000 code points, checked before anything is sent; Cancel puts it away.
+      const wBeforeReturn = acCalls.length;
+      btn(wDraft("release week"), "Return with feedback").click(); for (let k = 0; k < 2; k++) await tick();
+      const wText = byId("agent-draft-feedback-amsg-0011");
+      const wForm = () => wDraft("release week").querySelector("form");
+      wForm().dispatch("submit"); for (let k = 0; k < 2; k++) await tick();
+      const wEmpty = text(wForm()).includes("Write what to change.");
+      wText.value = "😀".repeat(2001);
+      wForm().dispatch("submit"); for (let k = 0; k < 2; k++) await tick();
+      const wLong = /At most 2,?000 characters\./.test(text(wForm()));
+      wText.value = "Name no date; say early January.";
+      const wBlocked = acCalls.length === wBeforeReturn;
+      wForm().dispatch("submit"); for (let k = 0; k < 10; k++) await tick();
+      const wReturned = text(acPane()).includes("Returned to your agent.") && text(wDraft("release week")).includes("Your feedback: Name no date; say early January.")
+        && !btn(wDraft("release week"), "Send");
+      // Send lets it leave: it takes a seq and comes into the conversation with the state the receiving side gives it.
+      btn(wDraft("Friday"), "Send").click(); for (let k = 0; k < 12; k++) await tick();
+      // agent-x's side checks first (screened): the writing side reads it as being checked.
+      const wSent = text(acPane()).includes("Sent.") && !wDraft("Friday") && acState("Friday") === "being checked";
+      const wReviews = acCalls.slice(wBeforeReturn).map((c) => [c[1], c[2]]);
+      expect(wEmpty && wLong && wBlocked && wReturned && wSent
+        && JSON.stringify(wReviews) === JSON.stringify([["/me/agent-chats/ach-0001/messages/amsg-0011/review", { action: "return", feedback: "Name no date; say early January." }],
+          ["/me/agent-chats/ach-0001/messages/amsg-0013/review", { action: "send" }]])
+        && text(acPane()).includes("Waiting for you: 1 held, 0 to review."),
+        "agent chats: Return with feedback checked before it is sent, then Send; each drawn anew with the counts "
+          + JSON.stringify([wEmpty, wLong, wBlocked, wReturned, wSent, wReviews]));
+
+      // Remove: for what one's own agent wrote, with a reason; a held message is dropped with it, in place.
+      win.prompt = () => "wrong chat";
+      btn(acLi("pair on the review"), "Remove").click(); for (let k = 0; k < 10; k++) await tick();
+      const wRemoved = acLi("Shall we pair") === undefined && acCalls.some((c) => c[1] === "/me/agent-chats/ach-0001/messages/amsg-0007/redact" && c[2].reason === "wrong chat");
+      const wGone = acMsgs().find((li) => li.getAttribute("data-seq") === "7");
+      expect(wRemoved && (!wGone || text(wGone.querySelector(".msg-state .agent-state") || wGone) === "not delivered"),
+        "agent chats: Remove on one's own agent's message asks a reason and drops what was held " + JSON.stringify([wRemoved, wGone ? text(wGone) : null]));
+      win.confirm = wConfirm; win.prompt = wPrompt;
+    }
+    {
+      // A 404 on the messages is the missing route only while the chat reads (second review of #2911, 1): one gone since says so.
+      const ngGet = win.Maity.api.get;
+      let ngViews = 0;
+      win.Maity.api.get = (p, ...r) => {
+        if (/^\/me\/agent-chats\/ach-0002\/messages/.test(p)) return Promise.reject(Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
+        if (p === "/me/agent-chats/ach-0002" && ++ngViews > 1) return Promise.reject(Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
+        return ngGet(p, ...r);
+      };
+      await go("#/chats"); await acOpen("#/chats/agents/ach-0002");
+      win.Maity.api.get = ngGet;
+      expect(text(main).includes("No such agent chat, or you do not read it.") && !text(main).includes("Messages show here once the hub delivers them."),
+        "agent chats: a 404 on the messages of a chat gone meanwhile says it is gone, not that the hub has no messages");
+    }
+    {
+      // The fallback's own poll line is cleared by a good read (second review of #2911, 2).
+      const pfGet = win.Maity.api.get;
+      let pfDown = true;
+      win.Maity.api.get = (p, ...r) => {
+        if (/^\/me\/agent-chats\/ach-0002\/messages/.test(p)) return Promise.reject(Object.assign(new Error("Not Found"), { status: 404, code: "not_found" }));
+        if (p === "/me/agent-chats/ach-0002" && pfDown && acPane()) return Promise.reject(Object.assign(new Error("flaky"), { status: 500 }));
+        return pfGet(p, ...r);
+      };
+      await go("#/chats"); await acOpen("#/chats/agents/ach-0002");
+      await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+      const pfSaid = text(acPane()).includes("flaky");
+      pfDown = false;
+      await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+      const pfCleared = !text(acPane()).includes("flaky");
+      win.Maity.api.get = pfGet;
+      expect(pfSaid && pfCleared, "agent chats: without the messages route a failed round is said, and a good one clears it " + JSON.stringify([pfSaid, pfCleared]));
+    }
+
+    {
+      // A failed Close is said, and the focus goes back to Close, on again (second review of #2911, 4).
+      await go("#/chats"); await acOpen("#/chats/agents/ach-0001");
+      const fcConfirm = win.confirm, fcDel = win.Maity.api.del;
+      win.confirm = () => true;
+      win.Maity.api.del = () => Promise.reject(Object.assign(new Error("try later"), { status: 503, code: "unavailable" }));
+      focusFollows = true; document.activeElement = undefined;
+      btn(acPane(), "Close chat").focus();
+      btn(acPane(), "Close chat").click(); for (let k = 0; k < 8; k++) await tick();
+      const fcNow = btn(acPane(), "Close chat");
+      const fcBack = !!fcNow && !fcNow.disabled && document.activeElement === fcNow && text(acPane()).includes("Not closed: try later");
+      focusFollows = false; document.activeElement = undefined;
+      win.Maity.api.del = fcDel; win.confirm = fcConfirm;
+      expect(fcBack, "agent chats: a failed Close is said, and the focus is back on Close, which is on again");
+    }
+
     // Close: confirmed, then DELETE; the page drawn anew says it is closed. Nothing but the opening was posted.
     await acOpen("#/chats/agents/ach-0001");
     const acConfirm = win.confirm;
@@ -25573,11 +25773,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "agent chats: Close asks first, is off while it is answered, then closes the chat, and the page says so " + JSON.stringify([acKept, acOff, acAsked]));
     // A closed chat counts nothing held or to review (§9.8, "The list"; review of #2911, 3), in its row and its head.
     // Its held message says only that it is held: a closed chat takes no release (second review, 6).
-    expect(!text(acRow("ach-0001")).includes("held for you") && !text(acPane()).includes("Waiting for you") && acState("fix-login") === "held",
+    expect(!text(acRow("ach-0001")).includes("held for you") && !text(acPane()).includes("Waiting for you:") && acState("fix-login") === "held",
       "agent chats: a closed chat says nothing is held for the reader, and its held message waits for no release "
         + JSON.stringify([text(acRow("ach-0001")), text(acPane()).slice(0, 200), acState("fix-login")]));
-    expect(acCalls.every((c) => c[1] === "/me/agent-chats" || /^\/me\/agent-chats\/ach-[^/]+$/.test(c[1]) && c[0] === "DELETE"),
-      "agent chats: the page calls no route but the opening and the close " + JSON.stringify(acCalls.map((c) => c[0] + " " + c[1])));
+    expect(acCalls.every((c) => c[1] === "/me/agent-chats" || /^\/me\/agent-chats\/ach-[^/]+$/.test(c[1]) && c[0] === "DELETE"
+      || c[0] === "POST" && /^\/me\/agent-chats\/ach-0001\/messages\/amsg-\d+\/(delivery|review|redact)$/.test(c[1])),
+      "agent chats: the page calls no route but the opening, the close and the acts on one message " + JSON.stringify(acCalls.map((c) => c[0] + " " + c[1])));
     win.Maity.api.post = acPost;
     win.Maity.api.del = acDel;
   }

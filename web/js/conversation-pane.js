@@ -22,7 +22,8 @@ window.Maity = window.Maity || {};
   //   pending: seq -> update of one's own message's delivery (a direct chat; js/chat.js);
   //   heading: the chat's heading, focused on a phone and by Newest where there is no composer;
   //   fit: the layout to fit to the window, or null where the caller fits it (Chats);
-  //   mayRedact, redactSaid(err): Remove offered, and the hub's refusal in words; redactPath(msg): where
+  //   mayRedact, redactSaid(err): Remove offered (true for every message, or a function of one), and the
+  //     hub's refusal in words; redactPath(msg): where
   //     Remove posts, the project's events route (§8.5) where it is not given (a cross chat's own, §9.5);
   //   canDeleteFile(), verdictPath: as the timeline takes them (js/chat-parts.js);
   //   empty(earlier): the empty list's words; words: the kind's catalog texts;
@@ -136,7 +137,9 @@ window.Maity = window.Maity || {};
     }
 
     // ---- the messages ----------------------------------------------------
+    // mayRedact is true for every message, or a function of one (an agent chat: its owner's own agent's, §9.8).
     const opts = { group: o.kind !== "direct", onRedact: o.mayRedact ? redact : null, canDeleteFile: o.canDeleteFile,
+      mayRedact: typeof o.mayRedact === "function" ? o.mayRedact : null,
       target: M.route.seqTarget(), verdictPath: o.verdictPath || null, verdictDraws, verdictForms,
       stateOf: o.stateOf || null, stateDraws };
     // tabindex -1: the focus goes to the list once Show earlier messages has read the last page, and a
@@ -251,8 +254,10 @@ window.Maity = window.Maity || {};
       if (reason === null) return;
       status.busy(w.removeBusy);
       try {
-        await M.api.post(o.redactPath ? o.redactPath(msg) : ctx.base + "/events/" + encodeURIComponent(msg.seq) + "/redact", { reason });
+        const answer = await M.api.post(o.redactPath ? o.redactPath(msg) : ctx.base + "/events/" + encodeURIComponent(msg.seq) + "/redact", { reason });
         markRemoved(msg.seq, ctx.me.id, reason);
+        // A kind's own state moves with the removal (an agent chat's held message is dropped, §9.8).
+        if (o.stateOf && answer && answer.delivery && stateDraws.has(msg.seq)) stateDraws.get(msg.seq)(answer);
         status.ok(w.removeDone);
         // The button that had the focus is gone with the text.
         status.el.focus();
