@@ -2825,18 +2825,26 @@ QUOTED_HARMLESS_PASS = [
     "maity say x --summary='see #12'",
     'NO_COLOR=1 maity say x "it\'s merged"',
     "TZ=UTC maity say x 'see #12'",
-    'maity say x "it\'s \'fine\' here"',
-    "maity say x 'it\"s \"fine\" here'",
+    "maity say x \"it's 'fine' here\"",
+    'maity say x \'it"s "fine" here\'',
     'maity say x "it\'s a {foo,bar} test"',
     'maity say x "it\'s a \\"quoted\\" word"',
     "maity say x \\\\'see #12'",
 ]
 
-# Narrow boundary: backslash-escaped `#` / escaped quotes, real comments, heredocs, newlines,
+# A backslash directly before `#` outside quotes passes: Bash and sh read that `#` literally.
+UNQUOTED_ESCAPED_HASH_PASS = [
+    "maity say x \\#12",
+    "maity say x \\#",
+    "maity say x a\\#b",
+]
+
+
+# Narrow boundary: `#` after an escaped space, escaped quotes, real comments, heredocs, newlines,
 # unclosed quotes, `$'...'`, `$"..."`, non-plain lines, prefixed lines and `runner` inside
 # or alongside quoted text all stay refused.
 QUOTED_HARMLESS_STILL_REFUSED = [
-    # Escaped hash and escaped quotes outside closed quotes stay refused.
+    # A `#` after an escaped space and escaped quotes outside closed quotes stay refused.
     "maity say x see\\ #12",
     "maity say x \\ #12",
     "maity say x \\'see #12\\'",
@@ -2867,7 +2875,7 @@ QUOTED_HARMLESS_STILL_REFUSED = [
     'maity say x "see #12 runner"',
     'maity say x "it\'s runner"',
     "maity say x 'it\"s runner'",
-    'maity say x "don\'t call \'runner\'"',
+    "maity say x \"don't call 'runner'\"",
     "maity say x 'say \"runner\" now'",
     "maity say x 'say \"a runner\" now'",
     'maity say x "it\'s merged" runner',
@@ -2876,7 +2884,7 @@ QUOTED_HARMLESS_STILL_REFUSED = [
     'maity say x "it\'s maity-runner"',
     "maity say x 'it\"s maity_runner'",
     "sh -c 'maity \"runner\" status'",
-    'bash -c "maity \'runner\' status"',
+    "bash -c \"maity 'runner' status\"",
 ]
 
 # `runner` stays unreachable behind `--`, including with quoted `#`, `<<` or apostrophes.
@@ -2908,8 +2916,13 @@ def test_harmless_quoted_text_on_plain_maity_call_passes(command: str) -> None:
 
 
 @pytest.mark.parametrize("command", QUOTED_HARMLESS_STILL_REFUSED)
-def test_escaped_hash_comments_and_runner_in_quoted_text_stay_refused(command: str) -> None:
+def test_escaped_space_before_hash_comments_and_runner_stay_refused(command: str) -> None:
     assert plaincall.refusal(bash(command)) is not None
+
+
+@pytest.mark.parametrize("command", UNQUOTED_ESCAPED_HASH_PASS)
+def test_backslash_directly_before_hash_passes(command: str) -> None:
+    assert plaincall.refusal(bash(command)) is None
 
 
 @pytest.mark.parametrize("command", RUNNER_BEHIND_DOUBLE_DASH)
@@ -2920,8 +2933,8 @@ def test_runner_behind_double_dash_stays_refused(command: str) -> None:
 @pytest.mark.skipif(BASH is None, reason="needs Bash 5.2 or later on the path (not on Windows)")
 def test_quoted_text_and_double_dash_bash_differential(tmp_path: Path) -> None:
     """Real-Bash differential over quoted `#`, `<<`, apostrophes, double quotes, escaped
-    `#` and `-- runner`: no line that Bash runs `maity` from gets through unless it is one
-    plain call, and no `-- runner` or `runner` line gets through at all."""
+    spaces and hashes, and `-- runner`: no line that Bash runs `maity` from gets through
+    unless it is one plain call, and no `-- runner` or `runner` line gets through at all."""
     quoted_args = [
         "say x 'see #12'",
         'say x "see #12"',
@@ -2932,6 +2945,9 @@ def test_quoted_text_and_double_dash_bash_differential(tmp_path: Path) -> None:
         'say x "it\'s #12 << here"',
         "say x 'see #12' # trailing",
         "say x see\\ #12",
+        "say x \\#12",
+        "say x \\#",
+        "say x a\\#b",
         "say x \\'see #12\\'",
         "say x 'see #12' | cat",
         'say x "it\'s merged" && true',
@@ -2949,3 +2965,36 @@ def test_quoted_text_and_double_dash_bash_differential(tmp_path: Path) -> None:
     for line in lines:
         if "runner" in line or "# trailing" in line or "see\\ #12" in line or "\\'see" in line:
             assert plaincall.refusal(bash(line)) is not None, line
+        if any(
+            line == prefix + command
+            for prefix in ALLOWED_PREFIXES
+            for command in UNQUOTED_ESCAPED_HASH_PASS
+        ):
+            assert plaincall.refusal(bash(line)) is None, line
+
+    # Each backslash directly before a hash reaches the command as a literal hash.
+    literals = [
+        ("#12", UNQUOTED_ESCAPED_HASH_PASS[0]),
+        ("#", UNQUOTED_ESCAPED_HASH_PASS[1]),
+        ("a#b", UNQUOTED_ESCAPED_HASH_PASS[2]),
+    ]
+    mark = tmp_path / "ran"
+    env = {
+        "PATH": str(tmp_path / "bin") + ":/usr/bin:/bin",
+        "MARK": str(mark),
+        "HOME": str(tmp_path),
+        "LC_ALL": "C",
+    }
+    assert BASH is not None
+    for expected, command in literals:
+        mark.unlink(missing_ok=True)
+        subprocess.run(
+            [BASH, "--norc", "--noprofile", "-c", command],
+            cwd=tmp_path,
+            capture_output=True,
+            timeout=30,
+            check=True,
+            stdin=subprocess.DEVNULL,
+            env=env,
+        )
+        assert mark.read_text() == "ran say x " + expected + "\n", command

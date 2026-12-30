@@ -946,9 +946,7 @@ class _Unreadable(ValueError):
     not known."""
 
 
-def _words(
-    line: str, *, literal_quote: str | None = None
-) -> list[tuple[str, bool, str]]:
+def _words(line: str, *, literal_quote: str | None = None) -> list[tuple[str, bool, str]]:
     """The line's words, whether each expands and each as written, as `_split` reads them."""
     return [
         (text, expands, written)
@@ -956,9 +954,7 @@ def _words(
     ]
 
 
-def _split(
-    line: str, *, literal_quote: str | None = None
-) -> list[tuple[str, bool, int, str]]:
+def _split(line: str, *, literal_quote: str | None = None) -> list[tuple[str, bool, int, str]]:
     """The line's words, split and unquoted by the rules below, each with whether it holds
     something the shell would still expand (`$`, a backtick, a glob, a brace), so that its
     final text is not known here; a word that starts with an unquoted `~` and holds no `/`
@@ -1099,7 +1095,9 @@ def read_whole(command: str, *, allow_quoted: bool = False) -> bool:
     than the shell's operators. By default quoting is not looked at: a `#` or `<<` inside
     quotes counts the same. When `allow_quoted` is true (only for a held, plain `maity` line),
     `#` and `<<` strictly inside closed single or double quotes are skipped; unclosed quotes,
-    `$'...'`, `$"..."`, and backslash-escaped `#` outside quotes stay refused."""
+    `$'...'`, `$"..."`, and a `#` after an escaped space (as in `see\\ #12`) stay refused.
+    Outside quotes, a backslash directly before `#` (as in `\\#12`, `\\#` or `a\\#b`) passes:
+    the shell reads that `#` as literal text."""
     text = command.strip(" \t\n")
     if "\n" in text:
         return False
@@ -1282,9 +1280,7 @@ def _touching(line: str) -> list[str]:
     return joined
 
 
-def _unmodelled(
-    command: str, nested: bool = False, *, literal_quote: str | None = None
-) -> bool:
+def _unmodelled(command: str, nested: bool = False, *, literal_quote: str | None = None) -> bool:
     """Whether the line holds a construct the hook does not read exactly, so that it does
     not try (cli/context/runner.md): a word read again after `eval`, `source`, `.`, `trap`
     or `bash -c` that is not a plain literal; `$'...'`; a backslash-newline; a word with a

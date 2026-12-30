@@ -12401,6 +12401,7 @@ is not established and the runner assumes they do not; that Claude
 Code's sandbox denies the file while `maity` outside it reads it rests
 on the same mechanism as the push key file's deny and the clone's
 credential, and was not run for this file.
+
 ## Plain-call hook allows `#`, `<<` and the other quote character strictly inside closed quotes
 
 **Id:** d967647b-dc7c-4ce7-be6c-f8192ff995d7
@@ -12419,9 +12420,15 @@ word's own quotes (`'` inside double quotes, `"` inside single quotes,
 `_literal_quote`) as ordinary text while still splitting words, checking
 every word for `maity`, `runner` and `maity-runner`, and enforcing
 `_NESTING`. Everything else stays refused: real comments, heredocs,
-newlines, unclosed quotes, `$'...'`, `$"..."`, backslash-escaped `#`
-outside quotes (`maity say x see\ #12`), prefixed lines, and `runner`
-anywhere after `maity` including behind `--`.
+newlines, unclosed quotes, `$'...'`, `$"..."`, a `#` after an escaped space
+(`maity say x see\ #12`), prefixed lines, and `runner` anywhere after `maity`
+including behind `--`.
+
+Outside quotes, a backslash directly before `#` (`maity say x \#12`,
+`maity say x \#` or `maity say x a\#b`) keeps passing, as it did before this
+change. It is not part of the quoted-text relaxation: Bash and sh both read
+that `#` as literal text. Both behaviours are pinned by must-pass,
+must-refuse and real-Bash differential tests.
 
 **Reason:** ordinary `maity` calls carrying natural-language messages such
 as `maity say x 'see #12'`, `maity say x 'a << b'` or
@@ -12437,9 +12444,13 @@ through unless it is one plain call and `runner` stays unreachable.
 - Relaxing `read_whole` globally for all lines: would weaken the refusal of
   prefixed lines that name `maity` (such as `x 'a #b' maity`) and lines
   with braces checked by `_unmodelled`.
-- Also allowing backslash-escaped `#` outside quotes (`maity say x see\ #12`):
-  rejected to keep the relaxation strictly to text inside closed quotes; an
-  escaped hash stays refused with a must-refuse test.
+- Also allowing a `#` after an escaped space (`maity say x see\ #12`):
+  rejected to keep the relaxation strictly to text inside closed quotes; a
+  `#` after an escaped space stays refused with a must-refuse test.
+- Newly refusing a backslash directly before `#` outside quotes: rejected
+  because it already passed before this change and the shell reads the `#`
+  as literal text; making the hook stricter would not preserve the previous
+  behaviour.
 - Skipping `calls_runner`'s read-again of quoted words on held plain calls:
   would stop checking words inside quoted arguments for `runner` or
   `maity-runner` and weaken defense in depth.
