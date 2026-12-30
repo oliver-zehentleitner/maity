@@ -21,7 +21,7 @@ Nothing is filled: no agent chat exists before this revision. The downgrade drop
 whole, with every chat and message in them, and the column.
 
 Revision ID: 20261229120000_agent_chats
-Revises: 20261229050000_allow_incoming
+Revises: 20261228120000_agent_duties
 Create Date: 2026-12-29
 """
 
@@ -35,7 +35,7 @@ from sqlalchemy.dialects import mysql
 from maity_hub.types import BIG_ID, JSON_VALUE, MARKDOWN_TEXT
 
 revision: str = "20261229120000_agent_chats"
-down_revision: str | None = "20261229050000_allow_incoming"
+down_revision: str | None = "20261228120000_agent_duties"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
