@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Check the hub's built sdist and wheel before they are uploaded (`make release-check`).
 
-1. The wheel carries the join page and the dashboard (hatch_build.py's BUNDLED) byte for
-   byte as they are in the checkout.
+1. The wheel carries the join page and the dashboard (hatch_build.py's BUNDLED), and the
+   release list with its notes for agents (maity_hub/agent_notes.json), byte for byte as they
+   are in the checkout.
 2. A wheel built again from the sdist, as pip does when it installs from source, has the
    same files with the same bytes.
 3. The wheel installs into a fresh environment, outside the checkout, from the hashed
@@ -41,6 +42,7 @@ NAMED = re.compile(rb'(?:href|src)="((?:brand|css|js|vendor)/[^"?#]+)(?:\?v=([0-
 # A stylesheet is served with its `url()`s under their versions (docs/api.md §16.11): taken out
 # again, it is the wheel's file.
 URL_VERSION = re.compile(rb"\?v=[0-9a-f]{16}(?=[\"')])")
+AGENT_NOTES = "maity_hub/agent_notes.json"
 
 
 def bundled() -> dict[str, str]:
@@ -82,6 +84,11 @@ def check_bundle(files: dict[str, bytes]) -> None:
         if files.get(name) != content:
             raise SystemExit(f"check_dist: the wheel lacks {name} or carries other bytes")
     print(f"check_dist: the wheel carries the {len(expected_bundle())} bundled files")
+    # The release list with its notes for agents (docs/api.md §5.2 `whats_new`), built from
+    # CHANGELOG.md by tools/agent_notes.py into the package.
+    if files.get(AGENT_NOTES) != (HUB / "src" / AGENT_NOTES).read_bytes():
+        raise SystemExit(f"check_dist: the wheel lacks {AGENT_NOTES} or carries other bytes")
+    print(f"check_dist: the wheel carries {AGENT_NOTES}")
 
 
 def check_rebuild(sdist: Path, files: dict[str, bytes], work: Path) -> None:
