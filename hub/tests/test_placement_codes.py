@@ -164,6 +164,18 @@ def test_a_harness_refused_detail_goes_with_harness_refused_only(detail: str) ->
     assert refused.value.details == {"fields": {"detail": "not_with_reason"}}
 
 
+def test_login_needed_is_a_detail_of_harness_missing() -> None:
+    """`login_needed`, the capacity report's reason for a tool that waits for its owner's login
+    (`harnesses[].reason`, §15.3), is also a detail of `harness_missing` (§15.7): the runner's
+    start gate hands the reason on for a placement started meanwhile (§15.16;
+    cli/tests/test_supervisor.py). With `harness_missing` only."""
+    assert pl.DETAILS["login_needed"] == DETAILS["login_needed"] == ("reason", "harness_missing")
+    _check_codes(_report("failed", "harness_missing", "login_needed"))
+    with pytest.raises(ApiError) as refused:
+        _check_codes(_report("failed", "harness_refused", "login_needed"))
+    assert refused.value.details == {"fields": {"detail": "not_with_reason"}}
+
+
 def test_harness_refused_without_a_detail_is_taken() -> None:
     """A runner that knows a refusal the hub does not yet name reports the reason with detail
     `null`; that report is valid (the cli CI job runs the runner's own guard without the hub)."""

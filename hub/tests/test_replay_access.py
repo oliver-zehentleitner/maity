@@ -508,6 +508,9 @@ EXPECTED = {
     "cross_chat",
     "cross_message",
     "cross_participation",
+    # §21.5: a duty and an occurrence, replayed to a member with project:read, none outside.
+    "duty",
+    "duty_occurrence",
     "event",
     "forge_webhook",
     "history",

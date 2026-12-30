@@ -37,6 +37,7 @@ PACKET = {
     "operations",
     "team",
     "maintenance",  # §16.12
+    "duties",  # §21.5
 }
 
 
