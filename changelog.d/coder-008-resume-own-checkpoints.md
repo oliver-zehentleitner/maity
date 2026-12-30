@@ -7,4 +7,4 @@
   does one whose actor or packet does not name the instance. `--json` and the stored packet
   keep the event, and the card's latest checkpoint still shows in the work section and in
   `Next: continue <card> from its checkpoint` (§13). The change is in `maity` alone and
-  comes with the CLI release after 0.1.5; the hub still writes the event.
+  comes with the next CLI release; the hub still writes the event.
