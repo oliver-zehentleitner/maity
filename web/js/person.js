@@ -14,7 +14,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const { h, append } = M.dom;
+  const { h, append, clear } = M.dom;
   // The networks, the links' rel and the picture's mechanics, as the public page has them
   // (js/visitor.js, M.visitorParts): read when the view draws, so the order the scripts load in
   // does not matter.
@@ -89,6 +89,128 @@ window.Maity = window.Maity || {};
   }
   const agentList = (agents) => h("ul", { class: "person-agents" }, agents.map(agentItem));
 
+
+  // Follow / Unfollow on another human's view (§6.29): PUT / DELETE /people/{handle}/contact.
+  // One-way, humans only, private to the two, no count and no notification.
+  function followControl(handle, initial) {
+    let following = !!initial;
+    const row = h("div", { class: "person-follow" });
+    const status = M.statusLine();
+    const path = "/people/" + encodeURIComponent(handle) + "/contact";
+    function draw() {
+      clear(row);
+      if (following) {
+        const btn = h("button", { type: "button", class: "small person-unfollow", onclick: () => toggle(false, btn) }, M.t("person.unfollow"));
+        append(row, h("span", { class: "person-following-badge" }, M.t("person.following")), btn);
+      } else {
+        const btn = h("button", { type: "button", class: "person-follow-btn", onclick: () => toggle(true, btn) }, M.t("person.follow"));
+        append(row, btn);
+      }
+    }
+    async function toggle(next, btn) {
+      btn.disabled = true;
+      status.busy(next ? M.t("person.follow.saving") : M.t("person.unfollow.saving"));
+      try {
+        if (next) await M.api.put(path);
+        else await M.api.del(path);
+        following = next;
+        status.done();
+        draw();
+      } catch (err) {
+        status.fail(next ? M.t("person.follow.failed") : M.t("person.unfollow.failed"), err);
+        btn.disabled = false;
+      }
+    }
+    draw();
+    return { el: row, status: status.el };
+  }
+
+  // Your account → Following (/account/following, §6.29): both lists, newest first, no count.
+  // Following reads GET /me/contacts and offers Unfollow; Followers reads GET /me/contact-of.
+  function contactSection(opts) {
+    const list = h("ul", { class: "follow-list" });
+    const status = M.statusLine();
+    const more = h("div", { class: "follow-more" });
+    const section = h("section", { class: "follow-section " + opts.cls },
+      h("h3", null, opts.title),
+      h("p", { class: "hint" }, opts.hint),
+      status.el, list, more);
+    let cursor = null;
+    const row = (item) => {
+      const li = h("li", { class: "follow-item", "data-handle": item.handle },
+        picture(item, 28),
+        h("div", { class: "follow-who" },
+          h("a", { href: "/" + encodeURIComponent(item.handle) }, item.display_name || item.handle),
+          h("span", { class: "muted" }, " ", M.t("person.handle", { handle: item.handle }),
+            item.since ? [" · ", M.dom.formatTime(item.since)] : null)));
+      if (opts.canUnfollow) {
+        const btn = h("button", {
+          type: "button",
+          class: "small follow-unfollow",
+          onclick: async () => {
+            btn.disabled = true;
+            status.busy(M.t("person.unfollow.saving"));
+            try {
+              await M.api.del("/people/" + encodeURIComponent(item.handle) + "/contact");
+              li.remove();
+              status.done();
+              if (!list.querySelector("li.follow-item") && !cursor) append(list, h("li", { class: "muted empty" }, opts.none));
+            } catch (err) {
+              status.fail(M.t("person.unfollow.failed"), err);
+              btn.disabled = false;
+            }
+          },
+        }, M.t("person.unfollow"));
+        append(li, btn);
+      }
+      return li;
+    };
+    async function load() {
+      status.busy(opts.reading);
+      let page;
+      try {
+        page = await M.api.get(opts.endpoint + "?limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+      } catch (err) {
+        status.fail(opts.failed, err);
+        return;
+      }
+      status.done();
+      if (!cursor && !page.items.length) append(list, h("li", { class: "muted empty" }, opts.none));
+      append(list, page.items.map(row));
+      cursor = page.next_cursor;
+      clear(more);
+      if (cursor) append(more, h("button", { type: "button", class: "small", onclick: () => load() }, opts.more));
+    }
+    return { el: section, load };
+  }
+
+  async function followingView(root) {
+    const following = contactSection({
+      cls: "follow-following",
+      endpoint: "/me/contacts",
+      title: M.t("following.title"),
+      hint: M.t("following.hint"),
+      reading: M.t("following.reading"),
+      failed: M.t("following.failed"),
+      none: M.t("following.none"),
+      more: M.t("following.more"),
+      canUnfollow: true,
+    });
+    const followers = contactSection({
+      cls: "follow-followers",
+      endpoint: "/me/contact-of",
+      title: M.t("followers.title"),
+      hint: M.t("followers.hint"),
+      reading: M.t("followers.reading"),
+      failed: M.t("followers.failed"),
+      none: M.t("followers.none"),
+      more: M.t("followers.more"),
+      canUnfollow: false,
+    });
+    append(root, following.el, followers.el);
+    await Promise.all([following.load(), followers.load()]);
+  }
+
   M.views.person = async function (ctx, root, handle, tab) {
     // /<handle>/agents names nothing (§16.9, "A person's agents"; §16.11): "not found", no
     // redirect to /<handle> (alpha, no old addresses kept), and nothing read for it.
@@ -119,9 +241,11 @@ window.Maity = window.Maity || {};
           h("h2", { class: "person-name" }, p.display_name || p.handle),
           h("p", { class: "muted" }, org ? M.t("person.handle.organisation", { handle: p.handle })
             : own ? M.t("person.handle.you", { handle: p.handle }) : M.t("person.handle", { handle: p.handle })))));
+    const follow = !org && !own && ctx.me && ctx.me.kind === "human" ? followControl(p.handle, p.contact) : null;
     const publicAt = "/" + encodeURIComponent(p.handle);
     const viewPublic = p.page_served ? h("p", null, h("a", { class: "button-link", href: publicAt + "?as=public", target: "_blank", rel: "noopener" }, M.t("person.view_public"))) : null;
     append(root,
+      follow ? [follow.el, follow.status] : null,
       viewPublic,
       typeof p.public_bio === "string" && p.public_bio ? h("p", { class: "person-bio" }, p.public_bio) : null,
       org ? null : links(p.website, p.social),
@@ -147,4 +271,5 @@ window.Maity = window.Maity || {};
     }
     if (reporting && M.report.asked()) reporting.open();
   };
+  M.following = { view: followingView };
 })(window.Maity);

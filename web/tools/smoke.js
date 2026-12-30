@@ -15952,14 +15952,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   pb.click(); await tick();
   const pMenu = header.querySelector(".profile-menu").parentNode.querySelector("ul.menu");
   const pItems = pMenu.querySelectorAll(".menu-item").map((el) => text(el));
-  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Sign out"])
+  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Following", "Reports", "Sign out"])
     && document.activeElement === pMenu.querySelectorAll(".menu-item")[0], "header: the profile menu opens with its items, the first focused");
   pMenu.dispatch("keydown", { key: "ArrowDown" });
   expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[1] && pMenu.querySelectorAll(".menu-item")[1].getAttribute("href") === "#/account/settings",
     "header: arrows move through the items; Settings goes to the account's Settings tab");
   // Linked accounts are on Security's Sign-in (req-jtr733a4gr5p): no greyed entry for them any more.
-  for (let k = 0; k < 4; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
-  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[5] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
+  for (let k = 0; k < 5; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
+  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[6] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
     "header: the arrows reach Reports, and no entry is disabled");
   pMenu.dispatch("keydown", { key: "End" });
   expect(text(document.activeElement) === "Sign out", "header: End goes to the last item");
@@ -15977,7 +15977,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plainTitle() === "Your account · Maity" && text(main).includes("@maintainer") && !byId("password-current")
     && JSON.stringify(main.querySelector("nav.account-tabs").querySelectorAll("a").map((a) => [text(a), a.getAttribute("href"), a.getAttribute("aria-current")]))
       === JSON.stringify([["Profile", "#/account", "page"], ["Settings", "#/account/settings", null], ["Notifications", "#/account/notifications", null],
-        ["Security", "#/account/security", null], ["Organisations", "#/account/orgs", null], ["Reports", "#/account/reports", null]]),
+        ["Security", "#/account/security", null], ["Organisations", "#/account/orgs", null], ["Following", "#/account/following", null], ["Reports", "#/account/reports", null]]),
     "the account view: its tabs, Profile shown (tsk-3banvfzv3nvs)");
   // Renaming one's own handle (docs/api.md §6.24).
   const hdPatches = [];
@@ -31332,6 +31332,72 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       + JSON.stringify([osNone, osOwn, osList, osOwnMember, osListMember]));
   }
   win.Maity.api.get = pvGet;
+  // Follow / Unfollow on /<handle> and Your account → Following (/account/following, §6.29, tsk-1e08x3z7023g).
+  {
+    const fCalls = [];
+    const fPut = win.Maity.api.put, fDel = win.Maity.api.del;
+    win.Maity.api.put = (p, b) => { if (p.endsWith("/contact")) fCalls.push(["PUT", p]); return fPut(p, b); };
+    win.Maity.api.del = (p, b, h) => { if (p.endsWith("/contact")) fCalls.push(["DELETE", p]); return fDel(p, b, h); };
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    const followBtn = () => pvView().querySelector("button.person-follow-btn");
+    const unfollowBtn = () => pvView().querySelector("button.person-unfollow");
+    const followingBadge = () => pvView().querySelector(".person-following-badge");
+    expect(followBtn() && text(followBtn()) === "Follow" && !unfollowBtn() && !followingBadge(),
+      "follow: wolfgang starts unfollowed with Follow button");
+    followBtn().click(); for (let k = 0; k < 4; k++) await tick();
+    expect(followingBadge() && text(followingBadge()) === "Following" && unfollowBtn() && text(unfollowBtn()) === "Unfollow"
+      && JSON.stringify(fCalls) === JSON.stringify([["PUT", "/people/wolfgang/contact"]]),
+      "follow: clicking Follow calls PUT /people/wolfgang/contact and shows Following + Unfollow " + JSON.stringify(fCalls));
+    unfollowBtn().click(); for (let k = 0; k < 4; k++) await tick();
+    expect(followBtn() && !followingBadge()
+      && JSON.stringify(fCalls) === JSON.stringify([["PUT", "/people/wolfgang/contact"], ["DELETE", "/people/wolfgang/contact"]]),
+      "follow: clicking Unfollow calls DELETE /people/wolfgang/contact and returns to Follow");
+    await go("#/anna"); for (let k = 0; k < 4; k++) await tick();
+    expect(followingBadge() && text(followingBadge()) === "Following" && unfollowBtn(),
+      "follow: anna starts followed (contact: true)");
+    await go("#/maintainer"); for (let k = 0; k < 4; k++) await tick();
+    expect(!pvView().querySelector(".person-follow"), "follow: no Follow control on own profile");
+    await go("#/oz-team"); for (let k = 0; k < 4; k++) await tick();
+    expect(!pvView().querySelector(".person-follow"), "follow: no Follow control on an organisation");
+    await go("#/account/following"); for (let k = 0; k < 6; k++) await tick();
+    const fTab = main.querySelectorAll("nav.account-tabs a").find((a) => text(a) === "Following");
+    const fSec = main.querySelector("section.follow-following");
+    const rSec = main.querySelector("section.follow-followers");
+    const fRows = () => fSec.querySelectorAll("li.follow-item");
+    const rRows = () => rSec.querySelectorAll("li.follow-item");
+    expect(fTab && fTab.getAttribute("aria-current") === "page"
+      && fSec && rSec
+      && fRows().length === 1 && fRows()[0].getAttribute("data-handle") === "anna"
+      && fRows()[0].querySelector("a").getAttribute("href") === "#/anna"
+      && fRows()[0].querySelector("button.follow-unfollow")
+      && rRows().length === 1 && rRows()[0].getAttribute("data-handle") === "wolfgang"
+      && rRows()[0].querySelector("a").getAttribute("href") === "#/wolfgang"
+      && !rRows()[0].querySelector("button.follow-unfollow"),
+      "follow: /account/following lists Following (with Unfollow) and Followers (read-only)");
+    fRows()[0].querySelector("button.follow-unfollow").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(fRows().length === 0 && text(fSec).includes("You are not following anyone yet."),
+      "follow: Unfollow removes the row and shows empty state when last");
+    const fGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => {
+      if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [{ handle: "anna", display_name: "Anna", avatar_url: null, since: "2026-12-18T12:00:00Z" }], next_cursor: "contacts:1" });
+      if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return Promise.resolve({ items: [{ handle: "wolfgang", display_name: "Wolfgang", avatar_url: null, since: "2026-12-17T12:00:00Z" }], next_cursor: null });
+      return fGet(p);
+    };
+    await go("#/account"); await go("#/account/following"); for (let k = 0; k < 6; k++) await tick();
+    const moreBtn = main.querySelector("section.follow-following .follow-more button");
+    expect(moreBtn && text(moreBtn) === "Load more" && main.querySelectorAll("section.follow-following li.follow-item").length === 1,
+      "follow: next_cursor renders Load more button");
+    moreBtn.click(); for (let k = 0; k < 4; k++) await tick();
+    expect(main.querySelectorAll("section.follow-following li.follow-item").length === 2
+      && !main.querySelector("section.follow-following .follow-more button"),
+      "follow: Load more appends next page and clears when next_cursor is null");
+    win.Maity.api.get = fGet;
+    await win.Maity.api.put("/people/anna/contact");
+    win.Maity.api.put = fPut;
+    win.Maity.api.del = fDel;
+    expect(win.Maity.t("public_profile.links.friends") === "People you follow",
+      "follow: links_visible friends text drops the not-there-yet note");
+  }
   // An agent's owner sets whom it reports to without members:admin (§2.3, tsk-0s3gztb6jba7): Manage on Members, and on Agents.
   const orGet = win.Maity.api.get, orPatch = win.Maity.api.patch;
   const orPatches = [];

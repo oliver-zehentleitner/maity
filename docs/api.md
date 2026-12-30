@@ -18480,8 +18480,7 @@ asked. The sections that use it say what it allows; "What a contact
 allows" below lists them.
 
 **The word people see is "follow"** (the owner's decision on
-req-bm0xjjr028q3, 2026-12-11; the dashboard's words not built yet,
-tsk-sgtnf846er2s). Anna adding Ben to her contacts is Anna **following**
+req-bm0xjjr028q3, 2026-12-11). Anna adding Ben to her contacts is Anna **following**
 Ben: she lets Ben contact her. The dashboard, a person's view, the
 mails and the mail pages say "Follow" / "Folgen" for adding, "Unfollow"
 / "Entfolgen" for removing, "Following" / "Folge ich" for

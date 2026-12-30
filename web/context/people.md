@@ -80,3 +80,38 @@ dashboard and hid the outsider tab.
   middleware allowlist and many tests.
 - Changing the other `?as=public` links (View public page, the public-page setting, the landing
   editor): they are previews on purpose.
+
+## Follow and Unfollow live on a person's page; Following and Followers share an Account tab at /account/following
+
+**Id:** 6bdaa606-e606-4b51-b3cc-a140a41801c5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** docs/api.md §6.29 (owner decision req-bm0xjjr028q3, 2026-12-11); build plan note nte-senhg6jg4t6d and lead ruling on Q2, 2026-12-30; card tsk-1e08x3z7023g
+**See:** people.md#a-person-or-an-organisation-at-handle-is-one-read-of-get-peoplehandle-shown-as-the-hub-answers-it — 63efb194-f0ff-4137-bb1f-fb4265356e3b — as of 2026-12-30
+**Revisit when:** §6.29 adds follower removal or a separate social view
+
+A signed-in human follows or unfollows another human directly on their
+`/<handle>` view (`js/person.js`) via `PUT` and `DELETE
+/people/{handle}/contact`, initialized from `GET /people/{handle}`'s
+`contact` flag. Both lists — **Following** (`GET /me/contacts`, with
+per-row Unfollow) and **Followers** (`GET /me/contact-of`, read-only) —
+live together on one human-only Account tab at `/account/following`
+(`js/account.js`, `M.following.view` in `js/person.js`), with no counts
+shown. The API keeps its `/contact` and `/me/contacts` names while every
+user-facing label uses "Follow" / "Unfollow" / "Following" / "Followers"
+("Folgen" / "Entfolgen" / "Folge ich" / "Folgen mir" in German).
+
+**Reason:** following in Maity is private, one-way consent to be invited
+and to share `friends` links, not a public social graph. Placing both
+lists under Your account keeps them private to the account owner alongside
+Reports and Organisations, and housing the Account tab helper in
+`js/person.js` shares the neutral-placeholder picture helper without
+adding another script to the shell budget.
+
+**Rejected alternatives:**
+- Putting Following or Followers lists on `/<handle>`: rejected because
+  the lists are strictly private to the signed-in human and `/<handle>`
+  mirrors what a reader sees of a profile (§6.29).
+- Showing follower/following counts or a "followed by" badge on `/<handle>`:
+  rejected by §6.29 to avoid turning invitation consent into a reach metric.
