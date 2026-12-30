@@ -38463,7 +38463,7 @@ back to the English sentence.
 
 | Page | Line |
 |---|---|
-| every page the dashboard draws (`web/`): the signed-in views, the sign-in and `/register` where the frame of §16.7.5 does not stand, the invitation and enrolment steps, the full maintenance page (§16.12); also `/explore` and a public address (§16.9) while the hub answers it with the app shell, as it does for one with no stored page | yes |
+| every page the dashboard draws (`web/`): the signed-in views, the sign-in and `/register` where the frame of §16.7.5 does not stand, the invitation and enrolment steps, the full maintenance page (§16.12); also `/explore` while the hub answers it with the app shell | yes |
 | the hub's `503 maintenance` page (§16.12) on the join host, or while the hub has no frame read yet | yes |
 | the hub's `503 maintenance` page (§16.12) in the frame of §16.7.5 | no: the frame's footer |
 | the mail link pages in the frame of §16.7.5: the sign-in link's page `/mail/sign-in/{token}` (§2.6.3), registration's link page `/mail/register/{token}` (§2.7.1) and the pages of §18.6 (§2.9 among them), each with its page for a link that no longer works | no: the frame's footer |
@@ -38473,6 +38473,7 @@ back to the English sentence.
 | the landing page and its variants (§16.7, §16.7.2), the legal pages (§16.7.1), and their previews for an admin (§16.7, §16.7.1) | no: the operator's site, with the operator's footer |
 | `/explore` in the frame of §16.7.5 (§16.9) | no: the frame's footer |
 | the stored public pages (§16.9), as the hub answers them from what it stored | no |
+| a public address (§16.9) the dashboard draws from the stored page, signed out or signed in, also after the stored page is replaced and on every later drawing of that view | no: signed out, the frame's footer where the frame stands |
 
 The mail link pages are the hub's own pages in that frame, so they have
 no line either. Where the dashboard draws the sign-in or `/register`

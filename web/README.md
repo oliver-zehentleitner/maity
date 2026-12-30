@@ -1852,7 +1852,9 @@ five absolute links in a new tab with `rel="noopener noreferrer"`. It is
 in the page's language and drawn again whenever the language changes; a
 translation of `product.made_by` that does not name each of its four
 placeholders once falls back to English. A stored public page the hub
-put into `<main>` stands without it, and so do the sign-in and
+put into `<main>` stands without it, and so does a public page the
+dashboard draws in its place, on every later drawing of that view and
+signed in as well (req-3safqb9endvh); and so do the sign-in and
 `/register` drawn without a session, while the frame of §16.7.5 stands
 or such a drawing waits for its `GET /site/chrome`: the landing page's
 footer takes the line's place (req-5k1gvfsmcg9k, `js/site-chrome.js`).
@@ -2617,7 +2619,11 @@ draft in one `PATCH`, and each refusal of the hub is said at the field its
 path names (`pages.de.sections.2.items.0.title`). **Preview the draft**
 opens the unsaved draft as the hub renders it, in a new tab (the hub keeps
 it 10 minutes); **View as a visitor**, while the page is on, opens the
-saved page at `/?as=public`. **Legal pages**
+saved page at `/?as=public`. **Import or export
+JSON** under the editor loads a whole landing body or one language's
+page into the draft; a whole import also switches the landing page on,
+whatever `enabled` the file has, and the question it asks before
+replacing the draft says so (req-0wr1n5yvh201). **Legal pages**
 edits the imprint, the privacy notice and the terms per language; each
 save is one page and a new version, the earlier ones linked, and each
 draft can be previewed the same way; **Take the page down** sends it as

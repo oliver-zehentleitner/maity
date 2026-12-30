@@ -250,3 +250,27 @@ Team tab's rule, so the tab needs no second read.
 
 **Revisit when:** the mockup draws these tabs itself, or the Team or Organisation answer gains
 presence or a harness.
+
+## A public page the dashboard draws ends without the Maity product line, also after the stored page is replaced
+
+**Id:** 36e40c17-5478-4316-b878-6485163064f3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-3safqb9endvh on the web P3 roll-up (tsk-gsk31zvpfv02, 2026-11-20): no, a replaced public page does not show the Maity app footer, public pages keep their own footer; card tsk-qss8nj3bh5zz; headless Chrome against a local hub on main 25afebdd2
+**Revisit when:** a signed-in reader of a public page gets the landing's frame too, or the product line's rule in §16.13 changes
+
+When the dashboard draws a public page (`js/visitor.js`: a person, an agent, a project and its
+views, a card), the product line (§16.13) is off for that drawing, whoever reads it. Before, it
+was off only for the first drawing of a stored page the hub put into `<main>`
+(`data-public-page`). On main 25afebdd2, signed out, a stored public page whose `GET /site/chrome`
+failed showed no product line on load, but an in-app move to its Board tab brought the product
+line back under the public page; signed in, an outsider's view of a public page ended with it.
+`render()` decides the line anew for each drawing, so the next view that is no public page gets
+it back.
+
+**Reason:** a public page is the operator's site with its own footer, the frame's, and the
+product line belongs to the app. The first drawing was the only one that knew the stored page
+had been served.
+
+**Rejected alternatives:** unknown; the decision names none.

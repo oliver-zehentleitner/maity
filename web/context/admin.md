@@ -291,9 +291,11 @@ A whole landing body whose `enabled` is there and is neither `true` nor
 `false` is not loaded into the editor: "Not loaded: enabled must be true
 or false", said in the import's own line, before the question that
 replaces the draft and before the preview call. The draft, the language
-and the page shown stay as they were. `true` and `false` load as before,
-a body without the key keeps the editor's value, and one language's page
-has no such key. The refusal for a footer, variants or campaigns of the
+and the page shown stay as they were. `true` and `false` loaded as they were, and
+a body without the key kept the editor's value; since the owner's decision
+req-0wr1n5yvh201 a whole import switches the page on whatever `enabled`
+says (the entry "A whole landing import switches the landing page on").
+One language's page has no such key. The refusal for a footer, variants or campaigns of the
 wrong kind stays where it was, after the question and the check.
 
 **Reason:** a file that means off could go live through a careless Save:
@@ -699,3 +701,26 @@ disabled) had to be made four times. What differs is small and stays in the sect
 **Consequence:** the catalogs lose their duplicates, so in six languages (es, fr, it, ja, ko, zh-Hans) the
 words of Registration's saved, saving, unchanged and not-saved lines now read as Limits' did; the English
 words are the same.
+
+## A whole landing import switches the landing page on
+
+**Id:** d8d70063-dbe0-46d5-b315-5fbf32c1975c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-0wr1n5yvh201 on the web P3 roll-up (tsk-gsk31zvpfv02, 2026-11-20), as the lead confirmed it for card tsk-qss8nj3bh5zz (2026-12-30): a whole import switches the landing page on, and the confirm text says so
+**Revisit when:** the landing editor's import changes what it asks before replacing the draft
+**See:** admin.md#the-landing-editors-import-refuses-an-enabled-that-is-not-true-or-false-before-it-asks-or-calls — eb8d82ac-b83d-4708-b1e5-f3578469803e — as of 2026-12-30
+
+Loading a whole landing body into the editor switches the landing page on, whatever `enabled`
+the file has or leaves out. Before, the import took `enabled` from the file, so a file with
+`"enabled": false` switched the page off, and a file without the key kept the editor's value.
+The question asked before the draft is replaced says that a full import also switches the
+landing page on. Nothing is saved before Save, and the switch in the editor can turn the page
+off again before Save. An `enabled` that is neither true nor false is still refused before the
+question, as before. One language's page has no `enabled` and does not change it.
+
+**Reason:** the owner's decision, as written. The earlier behaviour let a prepared file turn a
+live landing page off without the question saying so.
+
+**Rejected alternatives:** unknown; the decision names none.

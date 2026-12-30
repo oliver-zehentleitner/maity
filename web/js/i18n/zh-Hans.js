@@ -2621,7 +2621,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "landing.item.terminal_line.add": "添加终端行",
   "landing.item.tile": "图块 {n}",
   "landing.item.tile.add": "添加图块",
-  "landing.json.confirm_all": "用导入的内容替换编辑器中的整份草稿？在你按“保存”之前不会保存任何内容。",
+  "landing.json.confirm_all": "用导入的内容替换编辑器中的整份草稿？完整导入也会开启落地页。在你按“保存”之前不会保存任何内容。",
   "landing.json.confirm_page": "用导入的内容替换编辑器中的 {lang} 页面？在你按“保存”之前不会保存任何内容。",
   "landing.json.enabled_kind": "enabled 必须是 true 或 false",
   "landing.json.export": "导出草稿",

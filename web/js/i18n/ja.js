@@ -2621,7 +2621,7 @@ window.MAITY_I18N["ja"] = {
   "landing.item.terminal_line.add": "ターミナル行を追加",
   "landing.item.tile": "タイル {n}",
   "landing.item.tile.add": "タイルを追加",
-  "landing.json.confirm_all": "エディタ内の下書き全体を、インポートしたもので置き換えますか? 保存を押すまで、何も保存されません。",
+  "landing.json.confirm_all": "エディタ内の下書き全体を、インポートしたもので置き換えますか? 全体のインポートはランディングページもオンにします。保存を押すまで、何も保存されません。",
   "landing.json.confirm_page": "エディタ内の {lang} ページを、インポートしたもので置き換えますか? 保存を押すまで、何も保存されません。",
   "landing.json.enabled_kind": "enabled は true か false である必要があります",
   "landing.json.export": "下書きをエクスポート",

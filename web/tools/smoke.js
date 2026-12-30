@@ -10328,6 +10328,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     fsBtn().click(); await tick();
     fsBtn().click(); await tick();
     expect(!fsHtml.classList.contains("chat-full") && fsLog.join() === "push,back,push,push,back", "chat full screen: the button again ends it " + JSON.stringify(fsLog));
+    // Every exit returns focus to the toggle (req-dz0kccw4c68x): Escape, the browser's Back, the toggle.
+    {
+      const fsFocusWas = focusFollows;
+      focusFollows = true;
+      const fsOnToggle = () => document.activeElement === fsBtn();
+      const fsField = main.querySelector("section.chat-pane #chat-text") || main.querySelector("section.chat-pane textarea");
+      const fsExits = [];
+      try {
+        fsBtn().click(); await tick();
+        if (fsField) fsField.focus();
+        docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() {} }); await tick();
+        fsExits.push(["Escape", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
+        fsBtn().click(); await tick();
+        if (fsField) fsField.focus();
+        win.onpopstate({ type: "popstate" }); await tick();
+        fsExits.push(["Back", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
+        fsBtn().click(); await tick();
+        fsBtn().focus();
+        fsBtn().click(); await tick();
+        fsExits.push(["toggle", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
+      } finally {
+        focusFollows = fsFocusWas;
+        document.activeElement = undefined;
+      }
+      expect(fsExits.every((e) => e[1] && e[2]), "chat full screen: Escape, the browser's Back and the toggle each end it and return focus to the toggle " + JSON.stringify(fsExits));
+    }
     // While full, the pane is what the visual viewport shows (tsk-ftrkm6wda8yq): a phone's keyboard shrinks
     // it and moves it; on leaving, the sizes and the listeners go.
     {
@@ -28410,11 +28436,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");
-  // §16.13, "Where it is": a public address the dashboard draws ends with the product line; a
-  // stored public page the hub put into <main> stands without it, the next view has it again.
+  // A public address the dashboard draws ends without the product line, signed in as well
+  // (req-3safqb9endvh), as a stored public page the hub put into <main> does; the next view has it again.
   // Signed in, an agent's public page is such an address (a project's is its member views).
   await go("#/stranger/agents/overview"); for (let k = 0; k < 4; k++) await tick();
-  expect(productLine.querySelectorAll("a").length === 5, "product line: under a public address the dashboard draws");
+  expect(productLine.querySelectorAll("a").length === 0, "product line: not under a public address the dashboard draws, signed in as well (req-3safqb9endvh)");
   // From the framed sign-in to a public address: the frame stays (the visitor's page stands in it too, tsk-tp97v64vpy5z),
   // its footer in the product line's place.
   // Signed out for this step, as a visitor is: the sign-in in the frame first.
@@ -32930,7 +32956,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("lp-footer-operator").value === "Maintainer, Austria" && byId("lp-pages-en-title").value === "V3" && text(main).includes("checked by the hub"),
       "landing JSON: a body without a footer keeps the editor's footer and is checked as accepted");
     // An enabled that is neither true nor false (tsk-6yr82sew83fg) refuses the file before the question and before any call;
-    // the draft, off here, stays as it was.
+    // the draft, on here since the whole import before switched it on (req-0wr1n5yvh201), stays as it was.
     {
       const ekPosts = pvPosts.length, ekPatches = lePatches.length;
       const ekFile = (enabled) => JSON.stringify({ enabled, default_language: "en", pages: { en: { title: "From the file", description: "No footer here", sections: [] } } });
@@ -32940,18 +32966,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         byId("lp-json").value = ekFile(enabled);
         await jsLoad();
         expect(text(js()).includes("Not loaded: enabled must be true or false") && jsAsked === null && pvPosts.length === ekPosts && lePatches.length === ekPatches
-          && byId("lp-pages-en-title").value === "V3" && !byId("lp-enabled").checked,
+          && byId("lp-pages-en-title").value === "V3" && byId("lp-enabled").checked,
           "landing JSON: an enabled that is not true or false refuses the file, nothing asked, checked or loaded " + JSON.stringify(enabled));
       }
-      // true and false load as they are, and a body without the key keeps the editor's value, on or off.
+      // A whole import switches the landing page on, whatever enabled the file has or leaves out, and the
+      // question before it says so (req-0wr1n5yvh201).
       const ekKeep = JSON.stringify({ default_language: "en", pages: jsNoFooter.pages });
-      for (const [file, on, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), true, "true switches the page on"], [ekKeep, true, "no enabled keeps it on"],
-        [JSON.stringify(jsNoFooter), false, "false switches the page off"], [ekKeep, false, "no enabled keeps it off"]]) {
+      for (const [file, start, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), false, "enabled true"], [ekKeep, false, "no enabled, the page off before"],
+        [JSON.stringify(jsNoFooter), false, "enabled false, the page off before"], [JSON.stringify(jsNoFooter), true, "enabled false, the page on before"],
+        [ekKeep, true, "no enabled, the page on before"]]) {
+        if (byId("lp-enabled").checked !== start) { byId("lp-enabled").checked = start; byId("lp-enabled").dispatch("change"); }
         jsAsked = null;
         byId("lp-json").value = file;
         await jsLoad();
-        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && byId("lp-enabled").checked === on && byId("lp-pages-en-title").value === "V3"
-          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: " + what + ", nothing saved");
+        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && jsAsked.includes("also switches the landing page on")
+          && byId("lp-enabled").checked === true && byId("lp-pages-en-title").value === "V3"
+          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: a whole import with " + what + " switches the landing page on, the question says so, nothing saved "
+          + JSON.stringify([jsAsked, byId("lp-enabled").checked]));
       }
       win.confirm = () => true;
     }

@@ -2671,7 +2671,7 @@ window.MAITY_I18N["nl"] = {
   "landing.item.terminal_line.add": "Terminalregel toevoegen",
   "landing.item.tile": "Tegel {n}",
   "landing.item.tile.add": "Tegel toevoegen",
-  "landing.json.confirm_all": "Het hele concept in de editor vervangen door het geïmporteerde? Er wordt niets opgeslagen totdat je op Opslaan drukt.",
+  "landing.json.confirm_all": "Het hele concept in de editor vervangen door het geïmporteerde? Een volledige import schakelt de landingspagina ook in. Er wordt niets opgeslagen totdat je op Opslaan drukt.",
   "landing.json.confirm_page": "De pagina {lang} in de editor vervangen door de geïmporteerde? Er wordt niets opgeslagen totdat je op Opslaan drukt.",
   "landing.json.enabled_kind": "enabled moet true of false zijn",
   "landing.json.export": "Het concept exporteren",

@@ -2671,7 +2671,7 @@ window.MAITY_I18N["fr"] = {
   "landing.item.terminal_line.add": "Ajouter une ligne de terminal",
   "landing.item.tile": "Tuile {n}",
   "landing.item.tile.add": "Ajouter une tuile",
-  "landing.json.confirm_all": "Remplacer tout le brouillon de l'éditeur par celui importé ? Rien n'est enregistré tant que vous n'appuyez pas sur Enregistrer.",
+  "landing.json.confirm_all": "Remplacer tout le brouillon de l'éditeur par celui importé ? Un import complet l'active aussi. Rien n'est enregistré tant que vous n'appuyez pas sur Enregistrer.",
   "landing.json.confirm_page": "Remplacer la page {lang} de l'éditeur par celle importée ? Rien n'est enregistré tant que vous n'appuyez pas sur Enregistrer.",
   "landing.json.enabled_kind": "enabled doit être true ou false",
   "landing.json.export": "Exporter le brouillon",

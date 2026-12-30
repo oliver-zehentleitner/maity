@@ -653,6 +653,12 @@ window.Maity = window.Maity || {};
       throw err;
     }
     if (!live()) return true;
+    // A public page keeps its own footer, the frame's; the Maity product line stays off it,
+    // also after the stored page the hub served is replaced and on every later drawing of the
+    // view, and signed in, where the page stands under the reader's own header (req-3safqb9endvh).
+    // render() decides the line anew for each drawing, so the next view that is no public page
+    // gets it back.
+    if (M.siteChrome) M.siteChrome.line(false);
     const d = answer.data;
     const inProject = PROJECT_KINDS.includes(answer.kind);
     const base = inProject ? projectBase(answer.path) : answer.path;
