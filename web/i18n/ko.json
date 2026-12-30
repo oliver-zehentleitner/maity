@@ -4869,7 +4869,7 @@
   "runners.pair.service.repair_stop": "서비스를 멈추고 그 자격 증명을 옆으로 옮기세요. 자격 증명이 있는 동안 pair는 거부하고, 이 페어링은 어차피 그것을 취소해요.",
   "runners.pair.service.repair_line": "maity-runner로, install의 설정으로 다시 페어링하세요. 이 줄은 한 번만 표시되며 {time}에 만료돼요:",
   "runners.pair.service.repair_start": "서비스를 다시 시작하세요. 새 자격 증명으로 올라와요:",
-  "runners.pair.service.repair_check": "그 사용자로 확인하세요. 아직 빠진 것을 알려 줘요:",
+  "runners.pair.service.repair_check": "그 사용자로 검사하세요. 아직 빠진 것을 알려줘요:",
   "runners.pair.service.login": "러너가 도구를 설치하면 maity-runner로 로그인하세요. 고른 도구마다 두 줄이 있으면 첫 줄은 러너가 설치한 버전을 보여 주고, 둘째 줄은 <version>을 그 버전으로 바꿔 실행해요.",
   "runners.pair.service.login_agy": "두 번째 줄은 maity-runner의 홈({home})에서 agy를 시작해요. 거기서 한 번 로그인하고 처음 질문에 답하세요. 러너는 agy가 설치되는 즉시 로그인 여부와 상관없이 제공해요. 대신 maity-runner용으로 직접 설치한 agy를 쓰려면 [harness.antigravity]에서 install과 update를 빼세요(docs/runners.md, Antigravity (agy)).",
   "runners.pair.service.login_codex": "두 번째 줄은 maity-runner의 홈({home})에서 codex login을 실행해요. 러너는 로그인 후 1분 안에 Codex를 제공해요. 그때까지 여기 러너 카드에 로그인을 기다린다고 표시돼요.",

@@ -1328,8 +1328,9 @@ window.Maity = window.Maity || {};
   }
   // The row's own size changes too, with no scroll and no window resize: the state block beside
   // the tabs grows, a count comes or goes, a narrower box at scrollLeft 0 (review, PR #2115). One
-  // ResizeObserver for every row that has the cue; a row a render replaced is let go on the next
-  // call, so the observer holds no more than the rows of the screen. Without one (an old browser)
+  // ResizeObserver for every row that has the cue; a row a render replaced is let go as soon as the
+  // observer reports it out of the page, and at the latest on the next call, so the observer holds
+  // no more than the rows of the screen. Without one (an old browser)
   // the window's resize listener below stays the only one.
   let cueSized = null;
   const cueRows = new Set();

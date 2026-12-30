@@ -5092,7 +5092,7 @@ window.MAITY_I18N["pt"] = {
   "runners.pair.service.login_hint": "Nele, digite /login. O runner oferece o Claude Code em até um minuto após o login; até lá, o cartão do runner aqui diz que ele aguarda o login. A segunda linha o inicia na pasta pessoal de maity-runner ({home}); confie nessa pasta quando o Claude Code perguntar.",
   "runners.pair.service.packages": "Instale o que o runner precisa (como escrito para Debian 13 e Ubuntu 25.10 ou mais recente):",
   "runners.pair.service.packages_hint": "O tmux roda as sessões dos agentes; socat e bubblewrap dão ao Claude Code sua sandbox do sistema operacional (sem eles, maity-runner check diz que não há sandbox do sistema operacional); o git baixa o skill do Keep the Why.",
-  "runners.pair.service.repair_check": "Verifique-o como o seu usuário; ele diz o que ainda falta:",
+  "runners.pair.service.repair_check": "Verifique-o como o usuário dele; ele diz o que ainda falta:",
   "runners.pair.service.repair_line": "Emparelhe-o de novo como maity-runner, com a configuração do install. Esta linha é exibida uma vez e expira {time}:",
   "runners.pair.service.repair_start": "Inicie o serviço de novo; ele sobe com a nova credencial:",
   "runners.pair.service.repair_stop": "Pare o serviço e mova a credencial dele para o lado: pair recusa enquanto houver uma, e este emparelhamento a revoga de qualquer forma.",

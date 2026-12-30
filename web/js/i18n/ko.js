@@ -4972,7 +4972,7 @@ window.MAITY_I18N["ko"] = {
   "runners.pair.service.login_hint": "그 안에서 /login을 입력하세요. 러너는 로그인 후 1분 안에 Claude Code를 제공해요. 그때까지 여기 러너 카드에 로그인을 기다린다고 표시돼요. 두 번째 줄은 maity-runner의 홈({home})에서 시작해요. Claude Code가 물으면 그 폴더를 신뢰하세요.",
   "runners.pair.service.packages": "러너에 필요한 것을 설치하세요 (Debian 13과 Ubuntu 25.10 이상 기준):",
   "runners.pair.service.packages_hint": "tmux는 에이전트의 세션을 실행해요. socat과 bubblewrap은 Claude Code에 OS 샌드박스를 제공해요 (없으면 maity-runner check가 OS 샌드박스가 없다고 알려 줘요). git은 Keep the Why 스킬을 가져와요.",
-  "runners.pair.service.repair_check": "그 사용자로 확인하세요. 아직 빠진 것을 알려 줘요:",
+  "runners.pair.service.repair_check": "그 사용자로 검사하세요. 아직 빠진 것을 알려줘요:",
   "runners.pair.service.repair_line": "maity-runner로, install의 설정으로 다시 페어링하세요. 이 줄은 한 번만 표시되며 {time}에 만료돼요:",
   "runners.pair.service.repair_start": "서비스를 다시 시작하세요. 새 자격 증명으로 올라와요:",
   "runners.pair.service.repair_stop": "서비스를 멈추고 그 자격 증명을 옆으로 옮기세요. 자격 증명이 있는 동안 pair는 거부하고, 이 페어링은 어차피 그것을 취소해요.",

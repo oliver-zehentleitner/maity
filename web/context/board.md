@@ -954,7 +954,7 @@ ms over about 16k elements. The late draw's script took 138 ms: 46 ms emptied
 the columns one `removeChild` at a time, about 29 ms formatted dates. The
 page of 50 stays. Since tsk-3b2t7hwc352s the late draw keeps every column that
 would be drawn the same (e58ffe3b). `M.dom.clear` empties an element with one
-`replaceChildren` where the browser has it. js/i18n.js keeps one date
+`replaceChildren`. js/i18n.js keeps one date
 formatter per language, zone and options instead of making one for every
 date. Since review A1760 it also reads the browser's zone once, so this holds
 without an account zone too: before, every date read it anew, which makes a
