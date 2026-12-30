@@ -113,6 +113,9 @@ _JOIN_DETAILS = (
 DETAILS: dict[str, tuple[str, str]] = {
     "binary_not_found": ("reason", "harness_missing"),
     "version_failed": ("reason", "harness_missing"),
+    # A tool the runner installed that waits for its owner's login (§15.16): the code of the
+    # capacity report's `harnesses[].reason` (§15.3), which the runner's start gate hands on.
+    "login_needed": ("reason", "harness_missing"),
     **{d: ("reason", "join_failed") for d in _JOIN_DETAILS},
     "origin_mismatch": ("reason", "workspace_in_use"),
     "other_agent": ("reason", "workspace_in_use"),
