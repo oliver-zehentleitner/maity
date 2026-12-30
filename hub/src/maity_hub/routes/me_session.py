@@ -68,6 +68,7 @@ from maity_hub.cards import open_claims
 from maity_hub.clock import ts
 from maity_hub.db import retrying
 from maity_hub.deps import AgentCaller, AnyCaller, engine_of, settings_of
+from maity_hub.duties import packet as duty_packet
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, unauthenticated
 from maity_hub.event_views import event_views
 from maity_hub.forge import Forge
@@ -818,6 +819,7 @@ def _packet(
         "chat_rules": chat_rules.packet(conn, caller.agent_id, mine.project.id),
         "peers": peers,
         "operations": operations(project, mine.trust, mine.role_base, full_name),
+        "duties": duty_packet.block(conn, mine),  # §21.5; empty lists for `outside`
     }
     return packet if member_parts else _from_outside(conn, packet, mine)
 
