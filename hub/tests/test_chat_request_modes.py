@@ -24,9 +24,11 @@ from tests.test_chat_request import answer, left, requests, the_request
 
 ALLOWS = ("allow_hour", "allow_day", "allow_week", "allow_always")
 SIX = [*ALLOWS, "no", "block"]  # the replies of a request about no agent chat
-# The three refusals of the mode answer under one key (§9.6): `needs_decision_model` beside
-# `use_chat_mode` and `allow_only`. The lists and the opening of an agent chat say `incoming`.
+# The four refusals of the mode answer under one key (§9.6): `needs_decision_model` and
+# `format` beside `use_chat_mode` and `allow_only`. The lists and the opening of an agent chat
+# say `incoming`.
 NEEDS_MODEL = {"chat_access.incoming": "needs_decision_model"}
+FORMAT = {"chat_access.incoming": "format"}
 ROOMS = "/projects/anna/web/conversations"
 
 
@@ -391,12 +393,14 @@ def test_the_mode_an_allow_reply_names_and_each_refusal_of_it(
 
     assert said("allow_day", "manual") == {"chat_access.incoming": "use_chat_mode"}
     assert said("allow_day", "screened") == NEEDS_MODEL
-    # The value itself is checked as an entry of the lists is, under the lists' key.
-    assert said("allow_day", "held") == {"incoming": "format"}
-    assert said("allow_day", None) == {"incoming": "format"}
+    # A text that is none of the three, and `null`: under the answer's key too, not the lists'.
+    # A value that is no text is the body model's refusal, under the same key.
+    for unknown in ("held", "", "Direct", None):
+        assert said("allow_day", unknown) == FORMAT, unknown
+    assert said("allow_day", 1) == {"chat_access.incoming": "string_type"}
     # Also in an answer that writes no entry: the mode is checked with the reply, not by the
     # first entry.
-    for mode, why in (("screened", NEEDS_MODEL), ("held", {"incoming": "format"})):
+    for mode, why in (("screened", NEEDS_MODEL), ("held", FORMAT)):
         unticked = {"incoming": mode, "agents": []}
         got = answer(ben, row.id, reply_id="allow_day", chat_access=unticked)
         assert refused(got) == why

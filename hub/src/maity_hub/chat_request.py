@@ -97,6 +97,11 @@ CHAT_MODE_OPTION: dict[str, Any] = {
 # owner's answer (hub/context/chat-access.md): the lists and the opening of an agent chat say
 # `incoming` for the same code, and so did this answer.
 NEEDS_MODEL_FIELD = "chat_access.incoming"
+# The key under which an answer's `format` is refused, for a value of `incoming` that is none of
+# the three, `null` included: the same key, so all four refusals of an answer's mode have one.
+# Provisional as the key above is, and for the same question to the owner: the lists and the
+# opening of an agent chat say `incoming`, and so did this answer (`chat_access._incoming`).
+FORMAT_FIELD = "chat_access.incoming"
 _DEFERRED = "chat_request.deferred"
 # A proposal's key while the gate is off and an agent chat (§9.8) moved the request; taken out
 # again by the first write with the gate on, where every request is about all that waits.
@@ -805,9 +810,9 @@ def _mode(
     An allow reply writes what the answer names, `direct` when it names none. One request
     takes less (`_foreign_alone`): without a working decision model of the answering owner no
     allow reply at all, with one `screened`, also when the answer names none, and never
-    `direct`. The value itself is checked as on the lists (`chat_access._incoming`); `screened`
-    without a working decision model is refused here, under the answer's key
-    (`NEEDS_MODEL_FIELD`)."""
+    `direct`. The value itself is checked as on the lists (`chat_access._incoming`); a value
+    that is none of the three, and `screened` without a working decision model, are refused
+    here, under the answer's key (`FORMAT_FIELD`, `NEEDS_MODEL_FIELD`)."""
     owner, side = request.to_human, request.proposal["side"]
     if reply_id == CHAT_MODE:
         if not about.chats:
@@ -825,6 +830,10 @@ def _mode(
                 " and an allow reply only as screened by a working decision model of yours",
             )
         wanted = body.get("incoming", chat_access.SCREENED)
+    # Provisional (`FORMAT_FIELD`): without this block `chat_access._incoming` below refuses the
+    # same values as `incoming: format`.
+    if not isinstance(wanted, str) or wanted not in chat_access.INCOMING:
+        raise invalid({FORMAT_FIELD: "format"}, "incoming is direct or screened")
     if wanted == chat_access.SCREENED and not chat_access.decision_model_works(conn, owner):
         raise invalid(
             {NEEDS_MODEL_FIELD: "needs_decision_model"},

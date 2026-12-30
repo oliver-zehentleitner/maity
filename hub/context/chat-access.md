@@ -538,7 +538,7 @@ then refused; that is the later slice's, by the contract's row for
 **Evidence:** inferred
 **Source:** docs/api.md §9.6 ("The request", "Modes of an allow", "Team and foreign", "History") and §9.8 ("The answer"); the lead's order for slice H3 of tsk-h4h8eymcwy11 (card tsk-vqrqfrcb741m) in the project's messages; `chat_request._mode`, `_foreign`, `_foreign_alone`, `_chat_mode`, `_options`, `takes` and `check_answer`, and `hub/tests/test_chat_request_modes.py`; readings of this slice's own, written while building it, 2026-12-30; the lead's rulings on those readings in the project's messages, 2026-12-30
 **See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-30
-**Revisit when:** the owner answers the contract question on the two provisional refusals below (`their_human: true` beside `chat_mode`, and the one key of the three refusals of the mode); or a decision model can be stored, so that `chat_access.decision_model_works` answers yes for somebody (slice D3 of tsk-h4h8eymcwy11) and the `screened` branch of `_mode` can occur
+**Revisit when:** the owner answers the contract question on the two provisional refusals below (`their_human: true` beside `chat_mode`, and the one key of the four refusals of the mode); or a decision model can be stored, so that `chat_access.decision_model_works` answers yes for somebody (slice D3 of tsk-h4h8eymcwy11) and the `screened` branch of `_mode` can occur
 
 The request's answer now has two kinds of yes. An allow reply writes
 one entry per ticked agent with the mode the answer names, `direct`
@@ -618,8 +618,9 @@ inferred". That one point is why the entry still says `inferred`.
 - Confirmed, and now a sentence of §9.6: a closed request is about
   nothing: `agent_chats` is `[]`, `foreign` and `project_chats` are
   `false`, and `decision_model` stays the owner's, read at the read.
-- Confirmed, and now a sentence of §9.6: an `incoming` the hub does not
-  know, or `null`, is `incoming: format`, as on the lists.
+- An `incoming` the hub does not know, or `null`, is refused as
+  `format`. Its key was confirmed as the lists' `incoming` and is now
+  provisional under `chat_access.incoming` (below).
 - `chat_mode` takes `chat_access` with the ticks, the reach and the
   rules, as the contract's sentence on `chat_access.agents` implies for
   the ticks. A reach of agents it names can only cut the entry down
@@ -641,16 +642,19 @@ comes out again if the owner says no:
   a yes that silently left the human out. The code is the one the
   mode's field has beside `chat_mode`: this field goes with an allow
   reply. `false` and no field are taken.
-- The three refusals of an answer's mode share the key
+- The four refusals of an answer's mode share the key
   `chat_access.incoming`: `needs_decision_model` moved there from
   `incoming` (`chat_request.NEEDS_MODEL_FIELD`), beside `use_chat_mode`
-  and `allow_only`. The lists and the opening of an agent chat keep
-  `incoming` for the same code, since their body has the field at its
-  top. One refusal of the answer's mode stays under `incoming`:
-  `format`, for an unknown value or `null`, which the lead confirmed as
-  it is and which is the lists' own check of the value. So the answer
-  still has two keys for the one field; whether `format` follows is
-  not decided.
+  and `allow_only`, and so did `format`, for a text that is none of
+  the three and for `null` (`chat_request.FORMAT_FIELD`, a block of
+  its own in `_mode` before the lists' check of the value). The lists
+  and the opening of an agent chat keep `incoming` for both codes,
+  since their body has the field at its top. `format` first stayed
+  under `incoming`, confirmed by the lead as the lists' own check; the
+  lead then widened the question to the owner to all four refusals and
+  ordered `format` built under the same key meanwhile (2026-12-30), so
+  the answer has one key for the one field. That confirmation is
+  thereby withdrawn, and `format` is as provisional as the other.
 
 **The order of the refusals**, confirmed by the lead as built and now
 a sentence of §9.6: first what the route checked before (the shape,

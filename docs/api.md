@@ -25760,8 +25760,8 @@ writes it on each entry, `direct` when it sends none; `manual` is
 `invalid` there (`details.fields["chat_access.incoming"]:
 "use_chat_mode"`), and with `chat_mode` the field is `invalid`
 (`"allow_only"`). Any other value of `chat_access.incoming`, `null`
-included, is `invalid` with `details.fields.incoming: "format"`, as on
-the lists. `chat_access.their_human: true` with `chat_mode` is
+included, is `invalid` with `details.fields["chat_access.incoming"]:
+"format"`. `chat_access.their_human: true` with `chat_mode` is
 `invalid` (`details.fields["chat_access.their_human"]: "allow_only"`):
 its entries never cover that side's human; `their_agents: "all"` is
 taken there and adds nobody. The request is filed for an agent chat as for a
@@ -25787,9 +25787,11 @@ waiting and held agents are in foreign pairs with that side
 
 `incoming: "screened"` in an answer without a working decision model
 of the answering owner ("Modes of an allow", above) is refused under
-that key too, so the three refusals of an answer's mode,
-`needs_decision_model`, `use_chat_mode` and `allow_only`, are all in
-`details.fields["chat_access.incoming"]`.
+that key too, so the four refusals of an answer's mode,
+`needs_decision_model`, `use_chat_mode`, `allow_only` and `format`,
+are all in `details.fields["chat_access.incoming"]`. The lists and the
+opening of an agent chat (§9.8) differ in the key: their body has the
+field at its top, and they answer `details.fields.incoming`.
 
 `no` and `block` act on an agent chat as the two rows above say for a
 group chat, and nothing else about them changes (the owner's answer of
@@ -25882,7 +25884,8 @@ these that applies: the checks of every answer (§7), `reply_id:
 then `chat_access.their_human: "allow_only"`; `chat_access.incoming:
 "use_chat_mode"`; `reply_id: "no_agent_chat"`; `needs_decision_model`
 for a request about foreign pairs' agent chats alone; the value of
-`incoming` (`format`, or `needs_decision_model` for `screened`);
+`chat_access.incoming` (`format`, or `needs_decision_model` for
+`screened`, both under `chat_access.incoming`);
 `chat_access.agents: "not_on_this_request"`; and last the reach and
 the rules, as the lists check them.
 

@@ -13,7 +13,8 @@
   `chat_access.incoming` with `direct` or `screened`; without it the entries
   are `direct` as before. `manual` there is `use_chat_mode`, `incoming`
   beside `chat_mode` is `allow_only`, and `screened` needs a working decision
-  model, which nobody has yet (`needs_decision_model`); the three are in
+  model, which nobody has yet (`needs_decision_model`); the three, and
+  `format` for any other value, are in
   `details.fields["chat_access.incoming"]`.
 - hub: a request that is about agent chats alone, all of whose agents are
   outside the asking side's project teams, takes `chat_mode`, `no` and
