@@ -938,7 +938,9 @@ window.Maity = window.Maity || {};
         } catch (err) {
           // Closed meanwhile: its refusal is not the newer form's to say.
           if (mine !== submission) return;
-          if (err.code === "cancelled") { status.done(); sayBoss(); return; }
+          // Cancelled at the second factor after the boss change was taken: the line says that no
+          // join was created, and the boss change that stays (review of #1477).
+          if (err.code === "cancelled") { status.done(); if (bossSaid) append(status.el, M.t("join.cancelled")); sayBoss(); return; }
           const fields = M.dom.invalidFields(err) || {};
           const why = fields.handle;
           const d = err.details || {};

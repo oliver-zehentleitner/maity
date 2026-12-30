@@ -14647,6 +14647,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && text(onItMeta).endsWith(text(onItMeta.querySelector(".when")) + " · 9999")
     && /\.msg-seq::before \{ content: "#"; \}/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
     "chat: a message shows its seq after its time, the # drawn by the stylesheet " + (onItMeta && text(onItMeta)));
+  // A screen reader hears a word for the number (review of #1311): the "#"'s alternative text is the
+  // seq's data-label, the copy stays the number alone; the plain "#" rule stays for browsers without it.
+  expect(onItMeta && onItMeta.querySelector(".msg-seq").getAttribute("data-label") === "message"
+    && /\.msg-seq::before \{ content: "#" \/ attr\(data-label\); \}/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
+    "chat: the seq's # reads as the word message to a screen reader");
   expect(feedPaths[0] && /after=\d+&wait=0&limit=200$/.test(feedPaths[0]), "the feed reads from the head with wait=0");
   feed = [chatEvent];
   await fireIntervals(); await tick();
@@ -15348,6 +15353,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(calls.length === 2 && calls[0][0] === "patch" && panelText().includes("No join created: ") && panelText().includes("the hub is busy")
       && text(main.querySelector(".join-panel .join-reports-said")) === "Agent B now reports to Agent C." && !main.querySelector(".join-result"),
     "reports to: the PATCH taken and the join refused, the panel says both " + JSON.stringify(calls));
+    // The PATCH taken, then the second factor for the join cancelled (review of #1477): the line says that no
+    // join was created, and the boss change that stays.
+    const rtStepUp = win.Maity.stepUp.run;
+    win.Maity.stepUp.run = () => Promise.reject(new win.Maity.api.ApiError("Cancelled", 0, "", "cancelled"));
+    await openPanel("agt-b");
+    byId("join-member-reports").value = "agt-a";
+    calls = [];
+    main.querySelector("form.join-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.stepUp.run = rtStepUp;
+    expect(calls.length === 1 && calls[0][0] === "patch" && panelText().includes("No join created: the second factor was cancelled.")
+      && text(main.querySelector(".join-panel .join-reports-said")) === "Agent B now reports to Agent A." && !main.querySelector(".join-result"),
+      "reports to: the PATCH taken and the second factor cancelled, the panel says no join was created and the new boss " + JSON.stringify(calls));
     // The PATCH refused: no join is sent.
     patchAnswer = () => Promise.reject(new win.Maity.api.ApiError("would close a circle", 400, "", "invalid", { fields: { reports_to: "cycle" } }));
     win.Maity.api.post = (p, b) => { calls.push(["post", p, b]); return rtPost(p, b); };
@@ -31478,6 +31495,42 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(orBefore >= 2 && orPickers().length === orBefore
     && orPickers().every((x) => { const v = x.querySelectorAll("option").map((o) => o.getAttribute("value")); return v.includes("docs") && !v.includes("deployer"); }),
     "owner role: project roles arriving late reach every drawn picker, never one on ops " + orBefore);
+  {
+    // The project's roles not read (review of #1472): the picker keeps the built-in roles, and the line under it
+    // says so, with Try again, which reads them again.
+    const rfGet = win.Maity.api.get, rfPatch = win.Maity.api.patch;
+    let rfFail = true;
+    win.Maity.api.get = (p) => (p === "/projects/maintainer/maity/roles"
+      ? (rfFail ? Promise.reject(new win.Maity.api.ApiError("the hub is busy", 503, p, "unavailable")) : Promise.resolve({ custom: [{ name: "docs", base: "writer" }] }))
+      : rfGet(p));
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents"); for (let k = 0; k < 6; k++) await tick(); await openAgentCards();
+    const rfPick = () => byId("owner-role-agt-b");
+    const rfOffered = () => rfPick().querySelectorAll("option").map((o) => o.getAttribute("value"));
+    const rfNote = byId("owner-role-agt-b-read");
+    const rfSaid = rfNote ? text(rfNote) : null;
+    const rfBefore = rfPick() ? rfOffered() : [];
+    const rfDescribed = rfPick() ? rfPick().getAttribute("aria-describedby") : null;
+    rfFail = false;
+    if (rfNote && btn(rfNote, "Try again")) btn(rfNote, "Try again").click();
+    for (let k = 0; k < 6; k++) await tick();
+    expect(rfSaid && rfSaid.includes("Could not read the roles: the hub is busy") && rfBefore.includes("coder") && !rfBefore.includes("docs")
+      && rfDescribed === "owner-role-agt-b-help owner-role-agt-b-read" && rfOffered().includes("docs") && text(byId("owner-role-agt-b-read")) === "",
+      "owner role: a failed read of the project's roles is said under the picker, which keeps the built-in roles; Try again brings them "
+      + JSON.stringify([rfSaid, rfBefore, rfDescribed]));
+    // An owner who could not let the agent join now (join_rule): the refusal names the role tried and what it
+    // allows, a project role by the role it is based on (the owner's decision on the review of #1472).
+    win.Maity.api.patch = (p, b) => (b && "role" in b
+      ? Promise.reject(new win.Maity.api.ApiError("only whoever may let the agent join", 403, p, "forbidden", { reason: "join_rule" })) : rfPatch(p, b));
+    rfPick().value = "reviewer";
+    rfPick().parentNode.dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const jrReviewer = text(main).includes("Only someone who could let this agent join now may give it the role Reviewer (reviews: moves cards from review to done, prepares releases).");
+    rfPick().value = "docs";
+    rfPick().parentNode.dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const jrProject = text(main).includes("Only someone who could let this agent join now may give it the role docs, a role of this project with the permissions of Writer.");
+    win.Maity.api.patch = rfPatch; win.Maity.api.get = rfGet;
+    expect(jrReviewer && jrProject && !text(main).includes("may change its role"),
+      "owner role: the join_rule refusal names the role tried and what it allows, a project role by its base " + JSON.stringify([jrReviewer, jrProject]));
+  }
   // tsk-nbadjbr9zpg7: a member of another owner is offered too, marked; saving it waits for that side's consent, said so (§6.2).
   const orForeign = { id: "agt-f8", kind: "agent", owner_id: "hum-else", display_name: "Else Lead", handle: "else-lead", trust: "member", role: "manager", reports_to: null, removed_at: null, instances: [] };
   const orWith = (r) => Object.assign({}, r, { items: r.items.concat([orForeign]) });
@@ -32904,6 +32957,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("lp-pages-en-title").value === "" && byId("lp-pages-en-description").value === "One page" && text(byId("lp-pages-en-title-error")) === "required"
       && text(main).includes("Loaded into the editor, but the hub refuses parts of it") && lePatches.length === jsPatches,
       "landing JSON: one page goes into the language shown; the hub's refusal is said at its field, nothing saved");
+    // A page that brings no title or no description says which is empty now (review of #808), refused or not.
+    const jsBlank = () => (main.querySelector(".landing-json-blank") ? text(main.querySelector(".landing-json-blank")) : null);
+    const jsNoTitle = jsBlank();
+    byId("lp-json").value = JSON.stringify({ title: "Has a title", sections: [] });
+    await jsLoad();
+    const jsNoDescription = jsBlank();
+    byId("lp-json").value = JSON.stringify({ sections: [] });
+    await jsLoad();
+    const jsNeither = jsBlank();
+    byId("lp-json").value = JSON.stringify({ title: "Has a title", description: "And one", sections: [] });
+    await jsLoad();
+    const jsBoth = jsBlank();
+    expect(jsNoTitle === "The page had no title: its title is empty in the editor."
+      && jsNoDescription === "The page had no description: its description is empty in the editor."
+      && jsNeither === "The page had neither a title nor a description: both are empty in the editor." && jsBoth === null,
+      "landing JSON: a page without a title or a description says which is empty in the editor " + JSON.stringify([jsNoTitle, jsNoDescription, jsNeither, jsBoth]));
+    byId("lp-json").value = JSON.stringify({ title: "", description: "One page", sections: [] });
+    await jsLoad();
     byId("lp-pages-en-title").value = "Imported title"; byId("lp-pages-en-title").dispatch("input");
     await leSave();
     expect(lePatches.length === jsPatches + 1 && lePatches[jsPatches][1].pages.en.title === "Imported title" && lePatches[jsPatches][1].pages.en.description === "One page",

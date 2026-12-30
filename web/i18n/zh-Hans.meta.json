@@ -3567,6 +3567,10 @@
     "en": "bb2e3496f3e0d7e0",
     "text": "8bf82869d87d9110"
   },
+  "chat.seq.label": {
+    "en": "fd3830a0864dd9df",
+    "text": "bbbe39b854090fb4"
+  },
   "chat.session": {
     "en": "a982f4e674071c2c",
     "text": "4740cd9ff2c0ebc9"
@@ -9147,6 +9151,10 @@
     "en": "c0774c185060fc13",
     "text": "4fa6cdbf13079926"
   },
+  "join.cancelled": {
+    "en": "319c17a77f7eba2d",
+    "text": "0ad7626e28fbd82e"
+  },
   "join.close": {
     "en": "d7cf5045c01b2eb9",
     "text": "a1e25e38896d730e"
@@ -10090,6 +10098,18 @@
   "landing.json.hint": {
     "en": "76eaf92a1e2da722",
     "text": "294df41b44f3bc05"
+  },
+  "landing.json.no_description": {
+    "en": "382dc56e49d8be94",
+    "text": "94174960f72b52a8"
+  },
+  "landing.json.no_title": {
+    "en": "e2a728712f77d069",
+    "text": "000648e8cec33a6c"
+  },
+  "landing.json.no_title_description": {
+    "en": "c82ab6505f851ce5",
+    "text": "2bb82c9029af0d4b"
   },
   "landing.json.shape": {
     "en": "6f8eac0fe0ffd04b",
@@ -12302,6 +12322,58 @@
   "members.owner_role.hint": {
     "en": "9c00a8864f087fea",
     "text": "e8954238cef58cfb"
+  },
+  "members.owner_role.join_rule.blue_team": {
+    "en": "194e409a5fc12304",
+    "text": "94352c7ecf3a05f4"
+  },
+  "members.owner_role.join_rule.coder": {
+    "en": "fd39052adb2451b6",
+    "text": "f89ae2adf7c00535"
+  },
+  "members.owner_role.join_rule.designer": {
+    "en": "8b47d14d982a89b0",
+    "text": "2064722dfc80af80"
+  },
+  "members.owner_role.join_rule.expert": {
+    "en": "dc9f95737eb2c53b",
+    "text": "cd91bdbcedab01b5"
+  },
+  "members.owner_role.join_rule.manager": {
+    "en": "8a6c4fa91f72a087",
+    "text": "f1f348e327b49eac"
+  },
+  "members.owner_role.join_rule.marketing": {
+    "en": "d3569e885cbefdaa",
+    "text": "806295fa48bf7704"
+  },
+  "members.owner_role.join_rule.project": {
+    "en": "64c93698e43723bb",
+    "text": "1fe79a1da714497b"
+  },
+  "members.owner_role.join_rule.purple_team": {
+    "en": "bb59c9344f12c4e5",
+    "text": "3735e7ac16cd547b"
+  },
+  "members.owner_role.join_rule.red_team": {
+    "en": "acf79d41b50717a1",
+    "text": "b900cb9c04c549dd"
+  },
+  "members.owner_role.join_rule.reviewer": {
+    "en": "1205e56c83f62422",
+    "text": "6b3fcae923eb916a"
+  },
+  "members.owner_role.join_rule.steward": {
+    "en": "a531b06cbe81fd99",
+    "text": "43347e5d0dcb8eb9"
+  },
+  "members.owner_role.join_rule.tester": {
+    "en": "2501c5f866459591",
+    "text": "39af19189a968a86"
+  },
+  "members.owner_role.join_rule.writer": {
+    "en": "1fbb61f2ceec82c9",
+    "text": "d023782f50e6259d"
   },
   "members.owner_role.label": {
     "en": "53e8ea77422c2216",
@@ -16680,8 +16752,8 @@
     "text": "5065e794fd5be50c"
   },
   "public_profile.agents.hint": {
-    "en": "9d844fb44b4f1a84",
-    "text": "5b23c69b87d43391"
+    "en": "f420a6a79a003e4e",
+    "text": "2cf502810072935d"
   },
   "public_profile.bio": {
     "en": "906fa76e4230938a",

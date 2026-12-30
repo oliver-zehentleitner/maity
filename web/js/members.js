@@ -78,6 +78,32 @@ window.Maity = window.Maity || {};
   }
 
   // The hub names each bad field (details.fields); said in words.
+  // §3.1 "The owner changes the role": an owner who could not let their agent join now is refused
+  // (join_rule). The refusal names the role tried and what it allows, one sentence per role a member
+  // join may give (M.trust.MEMBER_ROLES) and one for a project role on such a base (the owner's
+  // decision on the review of #1472, req-rsdcvzx59379); the plain sentence where neither is known.
+  const JOIN_RULE = {
+    coder: () => M.t("members.owner_role.join_rule.coder"),
+    reviewer: () => M.t("members.owner_role.join_rule.reviewer"),
+    tester: () => M.t("members.owner_role.join_rule.tester"),
+    designer: () => M.t("members.owner_role.join_rule.designer"),
+    writer: () => M.t("members.owner_role.join_rule.writer"),
+    marketing: () => M.t("members.owner_role.join_rule.marketing"),
+    manager: () => M.t("members.owner_role.join_rule.manager"),
+    "red-team": () => M.t("members.owner_role.join_rule.red_team"),
+    "blue-team": () => M.t("members.owner_role.join_rule.blue_team"),
+    "purple-team": () => M.t("members.owner_role.join_rule.purple_team"),
+    expert: () => M.t("members.owner_role.join_rule.expert"),
+    steward: () => M.t("members.owner_role.join_rule.steward"),
+  };
+  function joinRuleWords(role, own) {
+    if (Object.hasOwn(JOIN_RULE, role)) return JOIN_RULE[role]();
+    const x = (own || []).find((r) => r.name === role);
+    return x ? M.t("members.owner_role.join_rule.project", { role, base: M.trust.roleLabel(x.base) })
+      : M.t("members.owner_role.refused_join_rule");
+  }
+  const joinRule = (err) => !!err && err.code === "forbidden" && !!err.details && err.details.reason === "join_rule";
+
   function refusal(err) {
     if (err.code === "forbidden" && err.details && err.details.reason === "humans_only") {
       return { message: M.t("members.refused.humans_only_change") };
@@ -100,9 +126,7 @@ window.Maity = window.Maity || {};
     if (err.code === "forbidden" && err.details && err.details.reason === "member_join_limit" && err.details.field === "role") {
       return { message: M.t("members.owner_role.refused_limit") };
     }
-    if (err.code === "forbidden" && err.details && err.details.reason === "join_rule") {
-      return { message: M.t("members.owner_role.refused_join_rule") };
-    }
+    if (joinRule(err)) return { message: M.t("members.owner_role.refused_join_rule") };
     // §2.3 "The expert": the role expert waits until the member holds no card and none is on its way.
     if (err.code === "conflict" && err.details && err.details.reason === "holds_cards") {
       return { message: M.t("members.refused.holds_cards") };
@@ -604,7 +628,7 @@ window.Maity = window.Maity || {};
       const pick = keyed("owner-role:" + m.id, h("select", { id }));
       // The project's own roles on a base a member join may give (§2.3), read once per view.
       const memberBase = (list) => list.filter((x) => M.trust.MEMBER_ROLES.includes(x.base));
-      let own = memberBase(M.trust.projectRoles(ctx, (list) => { own = memberBase(list); if (own.length) fill(); }));
+      let own = memberBase(M.trust.projectRoles(ctx));
       const fill = () => {
         const offered = M.trust.offeredRoles(ctx, null, { member: true }).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
@@ -612,18 +636,29 @@ window.Maity = window.Maity || {};
       };
       const help = M.trust.roleHint(pick);
       fill();
+      // Where the read of the project's roles fails, the picker keeps the built-in roles and the
+      // line under it says so, with Try again (review of #1472): the owner would otherwise not know
+      // that the project's own roles are missing from it.
+      const roles = M.readNote(pick, id + "-read", (reason) => M.t("roles.load_failed", { reason }), async () => {
+        await M.trust.rolesRead(ctx);
+        own = memberBase(M.trust.projectRoles(ctx));
+        fill();
+      });
+      roles.start();
       const save = h("button", { type: "submit", class: "small" }, M.t("members.owner_role.save"));
       return h("form", {
         class: "inline-form owner-role",
         onsubmit: async (e) => {
           e.preventDefault();
           if (pick.value === M.trust.currentValue(m)) { status.ok(M.t("members.owner_role.unchanged")); return; }
+          const tried = pick.value;
           save.disabled = true;
-          await act(M.t("members.owner_role.saving"), M.t("members.owner_role.saved", { name: m.display_name, role: M.trust.roleLabel(pick.value) }),
-            () => M.api.patch(memberPath, { role: pick.value }), "owner-role:" + m.id);
+          await act(M.t("members.owner_role.saving"), M.t("members.owner_role.saved", { name: m.display_name, role: M.trust.roleLabel(tried) }),
+            () => M.api.patch(memberPath, { role: tried }).catch((err) => { throw joinRule(err) ? { message: joinRuleWords(tried, own) } : err; }),
+            "owner-role:" + m.id);
           save.disabled = false;
         },
-      }, h("label", { for: id }, M.t("members.owner_role.label")), pick, save, help,
+      }, h("label", { for: id }, M.t("members.owner_role.label")), pick, save, help, roles.el,
       h("p", { class: "hint" }, M.t("members.owner_role.hint")), areas);
     }
 
