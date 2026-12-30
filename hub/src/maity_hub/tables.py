@@ -1367,6 +1367,9 @@ credential = Table(
     # (§15.3): when, and on whose authority, until it is revoked.
     Column("revoke_due_at", UtcDateTime),
     Column("revoke_due_by", String(ID)),
+    # The release this instance was last told of in the resume packet's `whats_new` (§5.2), a
+    # version of the hub's release list; NULL until its first full packet. Set by no call.
+    Column("told_release", String(64)),
     Index("ix_credential_agent_instance", "agent_id", "instance"),
     **MYSQL_TABLE,
 )

@@ -504,7 +504,7 @@ neutral, every trigger gives the same answer.
 **See:** instances.md#a-replacing-instance-takes-over-what-was-addressed-to-its-predecessor-but-still-starts-at-the-head — 48f16962-a4b6-463c-b9cd-1ed216bed3d0 — as of 2026-12-28
 **See:** instances.md#what-a-dormant-instance-slept-through-starts-at-a-mark-the-hub-keeps-not-at-the-clients-cursor — e5923bee-79d0-4ba1-9921-11f55c2134ec — as of 2026-12-28
 
-**Not built yet:** the contract (tsk-ev8t8z1rgmg3) is ahead of the hub, the CLI and the changelog tools.
+**Not built yet:** the CLI's block (tsk-htnm4d3x8s4r) and the check of the bullet's form in a fragment (tsk-53m57c0xe9t3); the hub's mark and field and the list in its package are built (tsk-395xbzmabd4y).
 
 After a hub update the resume packet carries `whats_new`: what changed
 for agents in the releases the instance has not been told of. The hub

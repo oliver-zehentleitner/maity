@@ -24,8 +24,9 @@ every file into `CHANGELOG.md` and deletes them.
   bullet of its own that starts `- agents: `, under the same heading: plain
   text of at most 300 characters after the prefix, written for the agent that
   reads it, with the command where there is one. After an update a hub's
-  resume packet will carry these bullets to its agents (`docs/api.md` §5.2,
-  `whats_new`; contracted, not built yet, tsk-ev8t8z1rgmg3).
+  resume packet carries these bullets to its agents (`docs/api.md` §5.2,
+  `whats_new`): at a release, `make -C tools agent-notes` builds them into
+  the hub's package, and CI fails while that list is stale.
   `tools/changelog.py check` does not check their form yet.
 - Blank lines are allowed between anything. Nothing else: no prose, no other
   heading levels, no empty file, no heading without a bullet.
