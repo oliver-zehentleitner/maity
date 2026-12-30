@@ -14,7 +14,10 @@ one without a note, since the hub compares an instance's mark by its place in th
 
 `check` runs in CI's changelog job on every pull request, so a release that folds the changelog
 without `write` stays red. A note that is empty or longer than 300 characters fails both: the
-hub never cuts inside a note. Python 3.11+, standard library only.
+hub never cuts inside a note. A version with two release headings fails both too: the hub finds
+a mark by its version, so the list holds each version once. Lines in fenced code (``` or ~~~,
+also indented under a list item) are code: no heading, bullet or note is read there, and a fence
+ends the note before it. Python 3.11+, standard library only.
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ CHANGES = "https://github.com/oliver-zehentleitner/maity/blob/main/CHANGELOG.md#
 HEADING = re.compile(r"^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})\s*$")
 # tools/changelog.py VERSION_RE, the release tool's pattern.
 VERSION = re.compile(r"^\d+\.\d+\.\d+(?:(?:a|b|rc)\d+|[-+][0-9A-Za-z.+-]+)?$")
+# A fence line, also indented under a list item: its run of ``` or ~~~ and what follows it.
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
 PREFIX = "- agents: "
 NOTE_MAX = 300  # characters of one note (docs/api.md §1.7)
 GENERATED = "tools/agent_notes.py from CHANGELOG.md; do not edit"
@@ -49,6 +54,8 @@ def build(changelog: str) -> tuple[dict[str, object], list[str]]:
     notes: list[str] | None = None
     note: list[str] | None = None
     note_line = 0
+    fence: str | None = None  # the opening run of the open fence
+    seen: dict[str, int] = {}  # version -> the line of its first release heading
 
     def close() -> None:
         nonlocal note
@@ -66,13 +73,34 @@ def build(changelog: str) -> tuple[dict[str, object], list[str]]:
         note = None
 
     for number, line in enumerate(changelog.splitlines(), start=1):
+        if fence is not None:
+            closing = FENCE.match(line)
+            if (
+                closing
+                and closing.group(1)[0] == fence[0]
+                and len(closing.group(1)) >= len(fence)
+                and not closing.group(2).strip()
+            ):
+                fence = None
+            continue  # code: no heading, bullet or note
         if not line.strip():
             continue  # a separator, as tools/changelog.py reads one
+        opening = FENCE.match(line)
+        if opening and not (opening.group(1)[0] == "`" and "`" in opening.group(2)):
+            close()
+            fence = opening.group(1)
+            continue
         if line.startswith("#"):
             close()
             heading = HEADING.match(line)
             if heading and VERSION.match(heading.group(1)):
                 version, date = heading.group(1), heading.group(2)
+                if version in seen:
+                    problems.append(
+                        f"CHANGELOG.md:{number}: release {version} has a heading already at "
+                        f"line {seen[version]}; a version is listed once"
+                    )
+                seen.setdefault(version, number)
                 notes = []
                 releases.append(
                     {

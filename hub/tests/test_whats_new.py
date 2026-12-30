@@ -8,7 +8,7 @@ from importlib.resources import files
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, event, select, update
 
 from maity_hub import clock, whats_new
 from maity_hub import tables as t
@@ -317,6 +317,35 @@ def test_the_small_packet_of_an_isolated_membership_moves_nothing_and_carries_no
     assert mark(migrated, agent) == "0.1.6"
     isolate(None)
     assert packet(agent)["whats_new"]["to"] == "0.1.7"  # the next full packet carries it
+
+
+def test_a_resume_at_the_newest_release_writes_no_mark(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, listed: list[Release]
+) -> None:
+    """An own mark already at `to` has nowhere to move, so the resume issues no UPDATE of it;
+    an instance without an own mark that inherits `to` still has it written."""
+    first = flow.agent(make_client, owner)
+    packet(first)  # marked at 0.1.6, the newest
+    other = second(make_client, owner, first)
+    assert mark(migrated, other) is None
+
+    def mark_writes(agent: flow.Agent) -> list[str]:
+        statements: list[str] = []
+
+        def seen(conn: Any, cursor: Any, statement: str, *rest: Any) -> None:
+            if statement.lstrip().upper().startswith("UPDATE") and "told_release" in statement:
+                statements.append(statement)
+
+        with migrated.begin() as conn:
+            event.listen(conn, "before_cursor_execute", seen)
+            assert whats_new.block(conn, agent.credential_id, agent.id) is None
+        return statements
+
+    assert mark_writes(first) == []
+    assert mark(migrated, first) == "0.1.6"
+    assert len(mark_writes(other)) == 1  # inherits 0.1.6 and stores it
+    assert mark(migrated, other) == "0.1.6"
+    assert mark_writes(other) == []
 
 
 # --- who gets it ----------------------------------------------------------------------------

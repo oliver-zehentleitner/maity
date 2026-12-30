@@ -6,7 +6,10 @@ Standard library only, so CI runs them without installing anything:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -85,6 +88,73 @@ class BuildTest(unittest.TestCase):
 
     def test_a_changelog_without_a_release_is_a_problem(self) -> None:
         self.assertTrue(agent_notes.build("# Changelog\n\n## [Unreleased]\n")[1])
+
+    def test_a_version_with_two_release_headings_is_a_problem(self) -> None:
+        text = (
+            "## [0.1.1] - 2026-12-02\n\n- agents: newer.\n\n"
+            "## [0.1.0] - 2026-12-01\n\n- agents: one.\n\n"
+            "## [0.1.0] - 2026-11-30\n\n- agents: two.\n"
+        )
+        problems = agent_notes.build(text)[1]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("CHANGELOG.md:9:", problems[0])
+        self.assertIn("release 0.1.0", problems[0])
+        self.assertIn("line 5", problems[0])
+
+    def test_a_duplicate_version_fails_check_and_write(self) -> None:
+        text = "## [0.1.0] - 2026-12-01\n\n## [0.1.0] - 2026-12-01\n"
+        original = agent_notes.CHANGELOG
+        written = agent_notes.TARGET.read_bytes()
+        with tempfile.TemporaryDirectory() as directory:
+            changelog = Path(directory) / "CHANGELOG.md"
+            changelog.write_text(text, encoding="utf-8")
+            agent_notes.CHANGELOG = changelog
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(agent_notes.main(["check"]), 1)
+                    self.assertEqual(agent_notes.main(["write"]), 1)
+            finally:
+                agent_notes.CHANGELOG = original
+        self.assertIn("release 0.1.0", err.getvalue())
+        self.assertEqual(agent_notes.TARGET.read_bytes(), written)
+
+    def test_lines_in_fenced_code_are_no_heading_and_no_note(self) -> None:
+        text = (
+            "## [0.1.1] - 2026-12-02\n\n"
+            "- agents: before the fence\n"
+            "  ```markdown\n"
+            "  - agents: in a fence under the bullet.\n"
+            "  ```\n"
+            "- hub: an example.\n\n"
+            "```\n"
+            "## [0.1.0] - 2026-12-01\n"
+            "- agents: in a backtick fence.\n"
+            "~~~\n"
+            "```\n\n"
+            "~~~~\n"
+            "## [0.0.9] - 2026-11-01\n"
+            "~~~\n"
+            "- agents: a shorter run does not close a tilde fence.\n"
+            "~~~~\n\n"
+            "- agents: after the fences.\n\n"
+            "## [0.1.0] - 2026-12-01\n\n"
+            "- agents: the real one.\n"
+        )
+        content, problems = agent_notes.build(text)
+        self.assertEqual(problems, [])
+        releases = content["releases"]
+        assert isinstance(releases, list)
+        self.assertEqual([r["version"] for r in releases], ["0.1.1", "0.1.0"])
+        self.assertEqual(releases[0]["notes"], ["before the fence", "after the fences."])
+        self.assertEqual(releases[1]["notes"], ["the real one."])
+
+    def test_inline_code_that_starts_a_line_opens_no_fence(self) -> None:
+        text = "## [0.1.0] - 2026-12-01\n\n```inline``` text\n\n- agents: still read.\n"
+        content, problems = agent_notes.build(text)
+        self.assertEqual(problems, [])
+        releases = content["releases"]
+        assert isinstance(releases, list)
+        self.assertEqual(releases[0]["notes"], ["still read."])
 
 
 class CurrentTest(unittest.TestCase):

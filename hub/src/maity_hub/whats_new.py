@@ -80,7 +80,8 @@ def block(conn: Connection, credential_id: str, agent_id: str) -> dict[str, Any]
         if any(mark not in place for mark in marks):
             return None  # the profile is ahead of this hub: nothing told, no mark here
         since = min(marks, key=place.__getitem__) if marks else to
-    _store(conn, credential_id, listed)
+    if own != to:  # a mark already at the newest release has nowhere to move: no write
+        _store(conn, credential_id, listed)
     return shown(listed[: place[since]], since, to)
 
 
