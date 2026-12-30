@@ -165,11 +165,17 @@ others one code change away.
 **Revisit when:** cryptography 51 has been out for some weeks, or a security release reaches only a newer major release
 
 `cryptography>=50.0.2,<51`, with `cffi` and `pycparser` that it pulls in,
-in the runtime and dev locks. `maity_hub.secretbox` is the only module that uses it:
-`AESGCM` with a random 96-bit nonce per value and the field name as
+in the runtime and dev locks. `maity_hub.secretbox` is the only module that
+uses its `AESGCM`: a random 96-bit nonce per value and the field name as
 associated data. The forge webhook's secret uses it first; the mail
-settings' SMTP password reuses it. 50.0.2 is the newest release; the 50
-line has been out since July.
+settings' SMTP password reuses it, and the notification positions seal
+through it with the human's id and their purpose as the field. `secretbox`
+also holds the one `HKDF` derivation of a purpose key (`derive`,
+`purpose_key`), which the positions, the per-address lock and the known
+sources take their keys from. Outside `secretbox`, two modules use its RSA:
+`github_app` signs the GitHub App's JWT, and `auth.oauth_providers` checks
+the signature of a provider's ID token. 50.0.2 is the newest release; the
+50 line has been out since July.
 
 **Reason:** the contract prescribes AES-256-GCM, which the standard
 library does not have; `cryptography` is the maintained, audited binding

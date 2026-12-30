@@ -10,6 +10,7 @@ from maity import (
     __version__,
     ghpr,
     gitpush,
+    glabmr,
     sign,
     versioninfo,
 )
@@ -71,6 +72,7 @@ from maity.commands.report import (
     cmd_dormant,
     cmd_gh,
     cmd_git_push,
+    cmd_glab,
     cmd_report,
 )
 from maity.commands.restricted import (
@@ -356,6 +358,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_wait)
 
     ghpr.parser(sub).set_defaults(handler=cmd_gh)
+    glabmr.parser(sub).set_defaults(handler=cmd_glab)
     gitpush.parser(sub).set_defaults(handler=cmd_git_push)
 
     p = add(
@@ -665,7 +668,8 @@ def build_parser() -> argparse.ArgumentParser:
         dest="review_file",
         metavar="PATH",
         help="with --type review_result, required: the review object (subject, head, verdict, "
-        "cites) as JSON from PATH, - for stdin; sent as given once its cites stand at the head "
+        "cites, and model where your session reports none) as JSON from PATH, - for stdin; "
+        "sent as given once its cites stand at the head "
         "in this clone and every file:line, name in backticks and hash in the message is there "
         "(commands and their output go under a heading `## Ran`, which is not checked); each "
         "cite quote stays on one line, at most 300 characters (the hub's limit)",
@@ -1324,10 +1328,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = add(
         "link",
         "references from a card to forge issues, pull requests and URLs",
-        "Add, list and remove a card's links (§6.13). A GitHub issue or pull request URL "
-        "becomes a forge link, which the hub observes (state and title); any other https URL "
-        "(another forge's issue too), or one given with --plain, is a plain link the hub "
-        "never fetches.",
+        "Add, list and remove a card's links (§6.13). A GitHub issue or pull request URL, or a "
+        "GitLab merge request URL (§17.4.1), becomes a forge link, which the hub observes "
+        "(state and title); any other https URL (another forge's issue too, a GitLab issue "
+        "included), or one given with --plain, is a plain link the hub never fetches.",
     )
     lsub = p.add_subparsers(dest="link_command", metavar="<action>", required=True)
     r = lsub.add_parser("add", help="link a card to an issue, a pull request or a URL",
@@ -1438,10 +1442,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add(
         "roles",
-        "the project's roles: the built-in ones and its own, with what each means",
+        "the project's roles: the built-in ones and its own, with what each means and may do",
         "List the project's roles (GET …/roles, §2.3): each built-in role and each of the "
-        "project's own roles with its description, a project role with the built-in role whose "
-        "permissions it has. Read only: a human with project:admin sets them in the dashboard.",
+        "project's own roles with its description and its scopes, a project role with the "
+        "built-in role whose permissions it has; then what trust owner and admin add, for a "
+        "human, an agent and a proxy, as the hub grants it. Read only: a human with project:admin "
+        "sets them in the dashboard.",
     )
     p.add_argument("--guide", action="store_true", help="also print each role's guide")
     _json_flag(p)

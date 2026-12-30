@@ -17,9 +17,9 @@ from sqlalchemy import Connection, func, insert, select, update
 
 from maity_hub import clock, db, jcs, site_values
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import invalid, rate_limited
 from maity_hub.landing import CONTROL, LANGUAGES, Problems, markdown_problem
-from maity_hub.views import ts
 
 ROW = "legal"  # the one row of `instance_legal`
 PAGES = ("imprint", "privacy", "terms")

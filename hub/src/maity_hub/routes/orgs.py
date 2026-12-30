@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 from maity_hub import clock, events, limits, org_invitations, orgs, paging
 from maity_hub.admin import require_instance_admin
 from maity_hub.auth import second_factor
+from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, humans_only, invalid, not_found
 
@@ -159,11 +160,17 @@ def patch_member(
     request: Request, caller: AnyCaller, org: str, member: str, body: ChangeRole
 ) -> JSONResponse:
     human_id = _human(caller)
-    with events.transaction(engine_of(request)) as conn:
-        row, _ = orgs.find(conn, human_id, org)
-        locked, actor_role = _locked_actor(conn, row.id, human_id)
-        item: dict[str, Any] = orgs.set_role(conn, locked, actor_role, member, body.role, human_id)
-        return JSONResponse(item)
+
+    def run() -> dict[str, Any]:
+        with events.transaction(engine_of(request)) as conn:
+            row, _ = orgs.find(conn, human_id, org)
+            locked, actor_role = _locked_actor(conn, row.id, human_id)
+            return orgs.set_role(conn, locked, actor_role, member, body.role, human_id)
+
+    # An owner made one locks the rows of every project and of its people (`org_projects`):
+    # a deadlock with a concurrent change over the same people rolls the whole transaction
+    # back and runs it again (`db.retrying`); a refusal (an error raised) is not retried.
+    return JSONResponse(retrying(run))
 
 
 @router.delete("/orgs/{org}/members/{member}")

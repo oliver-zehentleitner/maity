@@ -242,6 +242,7 @@ def rules_project(**overrides: Any) -> SimpleNamespace:
         "released_at": None, "policy_preset": "x", "claim_policy": "x", "done_authority": "x",
         "tag_authority": "x", "steward_writes": "x", "lease_seconds": 60,
         "keep_the_why": False, "rules_markdown": None, "roles": None, "settings": None,
+        "review_approvals": 0,
     }  # fmt: skip
     fields.update(overrides)
     return SimpleNamespace(**fields)

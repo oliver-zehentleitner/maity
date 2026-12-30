@@ -13,8 +13,8 @@ from sqlalchemy import Engine, event, insert, select, update
 
 from maity_hub import chunks, clock, limit_overrides
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.ids import new_id
-from maity_hub.views import ts
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory
@@ -51,7 +51,7 @@ def test_without_an_override_every_ceiling_is_its_default(admin: flow.Human) -> 
     storage = view["max_attachment_storage_per_project"]
     assert (storage["override"], storage["value"], storage["source"]) == (
         None,
-        1024**3,
+        200 * 1024**2,
         "default",
     )
     account = admin.get(f"/admin/users/{admin.id}/limits").json()

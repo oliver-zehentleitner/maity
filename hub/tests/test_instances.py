@@ -10,8 +10,7 @@ from sqlalchemy import Engine, func, insert, select, text
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.db import migrate
-from maity_hub.ids import new_id, new_instance_id
-from maity_hub.instances import INSTANCE_PATTERN
+from maity_hub.ids import INSTANCE_PATTERN, new_id, new_instance_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 
@@ -529,6 +528,12 @@ def test_only_the_agents_owner_sets_the_rulebook(
     not_theirs = _team(colleague, agent.id, max_instances=2)
     assert not_theirs.status_code == 403
     assert not_theirs.json()["error"]["details"]["reason"] == "humans_only"
+    for refused in (by_agent, not_theirs):  # the one message of both
+        assert refused.json()["error"] == {
+            "code": "forbidden",
+            "message": "only the human who owns the agent sets its team's rules",
+            "details": {"reason": "humans_only"},
+        }
     changed = _team(owner, agent.id, max_instances=3, review_within_team=True)
     assert changed.status_code == 200
     team = changed.json()["team"]
@@ -575,6 +580,8 @@ def test_an_owner_who_is_no_member_sets_the_rulebook(
     )
     stranger = flow.human(make_client, migrated, "stranger")
     assert _team(stranger, theirs.id, max_instances=4).status_code == 404
+    for caller in (stranger, owner):  # a member id the project does not have
+        assert _team(caller, "agt-none", max_instances=2).status_code == 404
 
 
 def test_the_rulebooks_answer_shows_the_briefing_only_to_members_admin(

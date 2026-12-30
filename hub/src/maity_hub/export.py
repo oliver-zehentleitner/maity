@@ -33,21 +33,28 @@ from maity_hub import (
     clock,
     contacts,
     cross_chats,
+    first_steps,
+    forge_credentials,
     group_chats,
     handles,
     inbox,
     maintenance,
     namespace,
+    own_settings,
     reports,
     restricted,
     stars,
+    start_tabs,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.auth import second_factor
 from maity_hub.chunks import chunks
+from maity_hub.clock import ts
+from maity_hub.member_views import git_identity
 from maity_hub.notifications import preferences as notification_preferences
-from maity_hub.views import git_identity, principal_ids, ts
+from maity_hub.notifications import records, security_events
+from maity_hub.principals import principal_ids
 
 FORMAT = 1
 
@@ -73,12 +80,15 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "exported_at": clock.rfc3339(now),
         "account": _account(conn, human),
         "sessions": _sessions(conn, human_id),
+        # Linked sign-in provider identities (§2.11.6): provider, provider_user_id, login, dates.
+        "identities": _identities(conn, human_id),
         # The state only, never the secret or a recovery code (§2.9, §2.8).
         "second_factor": {
             "enrolled": second_factor.enrolled(second_factor.factor_of(conn, human_id)),
             "recovery_codes_left": second_factor.recovery_codes_left(conn, human_id),
         },
         "forge_links": _forge_links(conn, human_id),
+        "forge_credentials": _forge_credentials(conn, human_id),
         "organisations": _organisations(conn, human_id),
         "abuse_reports": _abuse_reports(conn, human_id),
         # While the hub still keeps it, null otherwise: it ends with the first agent exchange or
@@ -300,6 +310,11 @@ def _account(conn: Connection, human: Any) -> dict[str, Any]:
         # §5.1 "Stars", as `GET /me` shows them: an entry hidden while its project is not public
         # would name a private project by its current name (hub/context/persistence.md c0e833f1).
         "starred": stars.visible_of(conn, human.id, human.starred),
+        # §5.1 "First steps", as `GET /me` shows them: a project left reads as null.
+        "first_steps": first_steps.visible(
+            human.first_steps, start_tabs.memberships(conn, human.id)
+        ),
+        "seen_release": human.seen_release,  # §5.1 "Seen release", as `GET /me` shows it
         "preferences": (
             {
                 "markdown": prefs.markdown,
@@ -385,6 +400,27 @@ def _pinned_conversations(conn: Connection, human_id: str) -> list[dict[str, Any
             "pinned_at": ts(r.pinned_at),
         }
         for r in rows
+    ]
+
+
+def _identities(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The sign-in provider identities linked to this account (§2.11.6)."""
+    rows = conn.execute(
+        select(t.sign_in_identity)
+        .where(t.sign_in_identity.c.human_id == human_id)
+        .order_by(t.sign_in_identity.c.linked_at, t.sign_in_identity.c.id)
+    ).all()
+    return [
+        {
+            "provider": row.provider,
+            "provider_user_id": row.provider_user_id,
+            "login": row.login,
+            "linked_at": clock.rfc3339(row.linked_at),
+            "last_used_at": (
+                clock.rfc3339(row.last_used_at) if row.last_used_at is not None else None
+            ),
+        }
+        for row in rows
     ]
 
 
@@ -509,6 +545,14 @@ def _forge_links(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     return found
 
 
+def _forge_credentials(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The caller's forge write credentials (§11.8, §2.9): every field the owner reads, oldest
+    first, with their assignments and the defaults that name them, never the token. The
+    defaults table (`forge_default`) is the caller's own and is exported through them: a
+    default always names one of the caller's credentials."""
+    return forge_credentials.views(conn, human_id)
+
+
 def _runners(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     rows = conn.execute(
         select(
@@ -604,7 +648,9 @@ _RECORD_REFERENCES = ("project", "project_id", "request_id", "task_id", "seq")
 _DEVICE = ("ip", "browser", "os")
 _PERSONAL_REQUEST = ("request_id", "project_id", "org_id", "status")
 _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
-    "session_created": ("session_id", "method", *_DEVICE, "approved_by", "second_factor"),
+    "session_created": (
+        "session_id", "method", "provider", *_DEVICE, "approved_by", "second_factor",
+    ),  # fmt: skip
     "session_ended": ("session_id", "ended_by"),
     # `recovery_codes_left` after a recovery code was used, `rotation` the key id a rotation's
     # warning names (auth/second_factor.py `changed`).
@@ -614,8 +660,14 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "second_factor_failed": ("method", *_DEVICE, "day", "unlocks", "password_generation"),
     "password_reset": _DEVICE,
     "password_changed": _DEVICE,
+    "identity_linked": ("provider", "login", *_DEVICE),
+    "identity_unlinked": ("provider", "login", *_DEVICE),
     "forge_access_changed": ("forge", "source", "change", "login"),
     "email_address_changed": ("masked", "removed"),
+    # An unconfirmed account's address confirmed, or claimed by another account (§2.11.4): no
+    # data, the dashboard's banner shows them.
+    "address_confirmed": (),
+    "address_taken": (),
     # Which mail path was turned back on, and from where (notifications/preferences.py).
     "mail_path_enabled": ("path", *_DEVICE),
     "mail_disabled": ("address",),
@@ -627,7 +679,20 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "restricted_changed": ("project_id", "task_id", "seq"),
     "moderation_applied": ("report", "action", "type"),
     "agents_not_listening": ("instances", "holding"),
+    # The security events of a project (notifications/security_events.py): ids of the
+    # account's own agent, runner or credential, and the project; never `by` or `actor`, who
+    # made a change, nor `member_id`, whose trust was raised (another person's id), nor
+    # `projects`, which no reference rule above covers. They are in the export only while the
+    # account is still their recipient, as in the bell (`kept`).
+    "credential_leaked": ("credential_id", "agent_id", "runner_id"),
+    "trust_raised": ("project_id", "old", "new"),
+    "policy_changed_by_agent": ("project_id", "seq", "fields"),
+    "sandbox_unavailable": ("project_id", "placement_id", "generation", "agent_id", "runner_id"),
 }
+
+
+def _data(row: Any) -> dict[str, Any]:
+    return row.data if isinstance(row.data, dict) else {}
 
 
 def _account_records(
@@ -654,16 +719,22 @@ def _account_records(
             data = row.data if isinstance(row.data, dict) else {}
             mine = readers.get(str(data.get("project_id")))
             return mine is not None and notices.reads(mine, data.get("seq"))
+        if row.type in records.PROJECT_SECURITY:
+            # Only while the account is still what made it a recipient, as the bell lists it.
+            return recipients.still_for(row.type, _data(row))
         return True
 
     c = t.account_record.c
-    rows = [
-        row
-        for row in conn.execute(
-            select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
-        )
-        if kept(row)
-    ]
+    every = conn.execute(
+        select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
+    ).all()
+    # Read for every such record at once, not per record (`Recipients`).
+    recipients = security_events.Recipients(
+        conn,
+        human_id,
+        [(row.type, _data(row)) for row in every if row.type in records.PROJECT_SECURITY],
+    )
+    rows = [row for row in every if kept(row)]
     datas = [
         (
             {k: v for k, v in row.data.items() if k in _RECORD_FIELDS[row.type]}
@@ -893,11 +964,7 @@ def _membership_view(row: Any, names: dict[str, str], member_ids: dict[int, str]
         "reports_to": member_ids.get(row.reports_to) if row.reports_to is not None else None,
         "areas": list(row.areas or []),
         # The person's own settings in this project, `null` for the personal default (§6.2).
-        "own_settings": {
-            "not_listening": {
-                "minutes": ((row.own_settings or {}).get("not_listening") or {}).get("minutes")
-            }
-        },
+        "own_settings": own_settings.own(row.own_settings),
         # An agent membership's "discuss first" override, set by its owner (§19.4); null for a
         # human's membership and where it follows the preference.
         "discuss_first": row.discuss_first,
@@ -930,6 +997,8 @@ def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
             t.agent_profile.c.git_name,
             t.agent_profile.c.git_email,
             t.agent_profile.c.project_texts,
+            t.agent_profile.c.public_note_visible,
+            t.agent_profile.c.public_note_changes,
             t.agent_profile.c.created_at,
             t.agent_profile.c.deleted_at,
         )
@@ -995,12 +1064,38 @@ def _agent_views(
                     "at": ts(row.at),
                 }
             )
+    notes: dict[str, Any] = {}
+    for chunk in chunks(a.id for a in agents):
+        notes.update(
+            {
+                row.agent_id: row
+                for row in conn.execute(
+                    select(t.public_note).where(t.public_note.c.agent_id.in_(chunk))
+                ).all()
+            }
+        )
+    waiting: dict[str, Any] = {}
+    for chunk in chunks(a.id for a in agents):
+        waiting.update(
+            {
+                row.agent_id: row
+                for row in conn.execute(
+                    select(
+                        t.public_note_pending.c.agent_id,
+                        t.public_note_pending.c.text,
+                        t.public_note_pending.c.created_at,
+                    ).where(t.public_note_pending.c.agent_id.in_(chunk))
+                ).all()
+            }
+        )
     by_agent: dict[str, list[Any]] = {}
     for row in memberships:
         by_agent.setdefault(row.agent_id, []).append(row)
     views = []
     for agent in agents:
         soul = souls.get(agent.id)
+        note = notes.get(agent.id)
+        pending = waiting.get(agent.id)
         views.append(
             {
                 "id": agent.id,
@@ -1021,6 +1116,25 @@ def _agent_views(
                 ),
                 # Every version, the current one included, oldest first (§19.1).
                 "soul_versions": versions.get(agent.id, []),
+                # The agent's public note and the owner's switch (§6.3, §2.9).
+                "public_note": (
+                    {
+                        "text": note.text,
+                        "by": {"kind": note.by_kind, "id": note.by_id},
+                        "confirmed_by": note.confirmed_by,
+                        "updated_at": ts(note.updated_at),
+                    }
+                    if note is not None
+                    else None
+                ),
+                "public_note_visible": bool(agent.public_note_visible),
+                # The text that waits for the owner's go, and the owner's setting (§6.3).
+                "public_note_pending": (
+                    {"text": pending.text, "at": ts(pending.created_at)}
+                    if pending is not None
+                    else None
+                ),
+                "public_note_changes": agent.public_note_changes,
                 "memberships": [
                     _membership_view(row, names, member_ids) for row in by_agent.get(agent.id, [])
                 ],
@@ -1099,6 +1213,8 @@ def _messages(
                     task=titles.card(payload.get("task_id")),
                     # What a review result judged and read (§8.4): null for every other type.
                     review=payload.get("review"),
+                    # The hub's stamp beside it (§6.36): part of the message they hold.
+                    review_stamp=payload.get("review_stamp"),
                 )
         out.append(item)
     return out

@@ -3,7 +3,7 @@ instance store."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -196,19 +196,25 @@ PROJECT = "/projects/maintainer/maity"
 
 def project_used_of(monkeypatch: pytest.MonkeyPatch, extra: int) -> None:
     """The project's own total is raised by `extra` bytes, so that a limit of 1 MiB or more
-    is reached without uploading a MiB."""
+    is reached without uploading a MiB: where an upload checks it (`used`) and where the
+    project's view shows it (`used_by`, which reads it for a list as for one project)."""
     real = attachments.used
+    real_by = attachments.used_by
 
     def used(conn: Connection, project_id: str | None = None) -> int:
         return real(conn, project_id) + (extra if project_id is not None else 0)
 
+    def used_by(conn: Connection, project_ids: Sequence[str]) -> dict[str, int]:
+        return {p: n + extra for p, n in real_by(conn, project_ids).items()}
+
     monkeypatch.setattr(attachments, "used", used)
+    monkeypatch.setattr(attachments, "used_by", used_by)
 
 
-def test_the_project_limit_defaults_to_one_gib_and_the_admin_sets_it(admin: flow.Human) -> None:
+def test_the_project_limit_defaults_to_200_mib_and_the_admin_sets_it(admin: flow.Human) -> None:
     got = admin.get(PATH).json()
-    assert got[PER_PROJECT] == {"value": GIB, "source": "default"}
-    assert admin.get(PROJECT).json()["attachments"]["quota"] == GIB
+    assert got[PER_PROJECT] == {"value": 200 * MIB, "source": "default"}
+    assert admin.get(PROJECT).json()["attachments"]["quota"] == 200 * MIB
     for good in (MIB, 5 * GIB, PIB, "unlimited"):
         changed = admin.patch(PATH, {PER_PROJECT: good})
         assert changed.status_code == 200, changed.text
@@ -218,7 +224,7 @@ def test_the_project_limit_defaults_to_one_gib_and_the_admin_sets_it(admin: flow
         assert refused.status_code == 400, (bad, refused.text)
         assert refused.json()["error"]["details"]["fields"] == {PER_PROJECT: "out_of_range"}
     back = admin.patch(PATH, {PER_PROJECT: None}).json()
-    assert back[PER_PROJECT] == {"value": GIB, "source": "default"}
+    assert back[PER_PROJECT] == {"value": 200 * MIB, "source": "default"}
 
 
 def test_the_environment_sets_the_project_limit_and_a_bad_value_stops_the_hub(

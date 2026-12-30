@@ -74,16 +74,18 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.frame import frame_inputs
-from maity_hub.ids import new_id
+from maity_hub.ids import INSTANCE_PATTERN, new_id
 from maity_hub.member_agents import agents_held, open_joins
+from maity_hub.member_views import join_view, member_view
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
+from maity_hub.notifications import security_events
 from maity_hub.plain_text import plain_line
+from maity_hub.principals import principal_id
 from maity_hub.ratelimit import Limiter
 from maity_hub.routes.agents import create_profile
 from maity_hub.routes.members import validate_assignment
 from maity_hub.scopes import MEMBER_RULE_ROLES, OUTSIDE, has_scope, joined_expert_fields
-from maity_hub.views import join_view, member_view, principal_id
 
 log = logging.getLogger(__name__)
 router = APIRouter(route_class=ProjectRoute)
@@ -218,13 +220,7 @@ def create_join(slug: str, body: JoinCreate, request: Request, caller: HumanCall
         # The owner decides in advance where an agent may go: a first join, a new instance
         # and a replacement alike (§6.3).
         allowed_projects.refuse(conn, agent_id, mine.project)
-        existing = conn.execute(
-            select(t.membership).where(
-                t.membership.c.project_id == mine.project.id,
-                t.membership.c.agent_id == agent_id,
-                t.membership.c.active.is_(True),
-            )
-        ).first()
+        existing = _active_member(conn, mine.project.id, agent_id)
         values = assignment(conn, mine, body, member_rule=member_rule, existing=existing)
         if existing is not None:
             values = _as_member(body, values, existing)
@@ -326,12 +322,13 @@ def _outsider_join(
     )
     allowed_projects.refuse(conn, agent_id, outsider.project)  # §6.3
     project = lock_project(conn, outsider.project.id)  # project roles and the count (§3.1)
-    existing = _active_member(conn, SimpleNamespace(project_id=project.id, agent_id=agent_id))
+    existing = _active_member(conn, project.id, agent_id)
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
     outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
     values = _outside_values(conn, project, body, outsider.principal_id, existing)
-    if body.takes_over is not None and not _owns(conn, body.takes_over, outsider.principal_id):
+    taken = body.takes_over
+    if taken is not None and not agent_owners.owns(conn, outsider.principal_id, taken):
         raise member_join_limit("takes_over")
     _check_takes_over(conn, body, project.id, agent_id, existing)
     _check_instance(conn, body, existing, outsider.principal_id)
@@ -490,17 +487,6 @@ def _open_joins_max(most: int, count: int, source: str, scope: dict[str, str]) -
     )
 
 
-def _owns(conn: Connection, agent_id: str, owner_id: str) -> bool:
-    return (
-        conn.execute(
-            select(t.agent_profile.c.id).where(
-                t.agent_profile.c.id == agent_id, t.agent_profile.c.owner_id == owner_id
-            )
-        ).first()
-        is not None
-    )
-
-
 def _issue(
     conn: Connection,
     project: Any,
@@ -569,7 +555,7 @@ def _issue(
             "agent_id": agent_id,
             "instruction": (
                 subagents.instruction(
-                    language or "en", subagents.handle_of(conn, caller.principal_id)
+                    language or "en", handles.of_human_required(conn, caller.principal_id)
                 )
                 if told
                 else None
@@ -743,7 +729,7 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
     if body.new_instance and body.replaces is not None:
         raise invalid({"instance": "one_of"}, "new_instance or replaces, not both")
     if body.replaces is not None:
-        if not instances.INSTANCE_PATTERN.fullmatch(body.replaces):
+        if not INSTANCE_PATTERN.fullmatch(body.replaces):
             raise invalid({"replaces": "not_an_instance"})
         instances.require_active(conn, existing, body.replaces, "replaces")
         return
@@ -962,16 +948,15 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     membership as a `new_instance` join would (§3.1, §15.9): the stored fields then count
     for nothing. `row` is the join, or the placement's stored fields: its `project_id`,
     `created_by`, `agent_id`, `trust`, `role`, `reports_to`, `areas` and `capabilities`."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
-    ).scalar()
+    owner = agent_owners.owner_of(conn, row.agent_id)
     if owner is None or owner != row.created_by:
         return False
     if row.trust == OUTSIDE:
         # An outsider's placement is their agent's join (§3.1, "An outsider's agent on their
         # own runner"): checked again as the outsider's join is at its exchange.
         project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
-        return outsiders.still_holds(conn, row, project, _active_member(conn, row)) is None
+        member = _active_member(conn, row.project_id, row.agent_id)
+        return outsiders.still_holds(conn, row, project, member) is None
     creator = conn.execute(
         select(t.membership.c.trust, t.membership.c.role_base).where(
             t.membership.c.project_id == row.project_id,
@@ -981,13 +966,7 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     ).first()
     if creator is None:
         return False
-    member = conn.execute(
-        select(t.membership).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.agent_id == row.agent_id,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
+    member = _active_member(conn, row.project_id, row.agent_id)
     if has_scope(creator.trust, creator.role_base, "human", "members:admin"):
         if member is not None:
             # A new instance of an admin or a proxy is the owner's to give (§3.1).
@@ -1049,14 +1028,10 @@ def _agent_for_join(
     if agent.id is not None:
         if agent.handle is not None or agent.display_name is not None:
             raise invalid({"agent": "id_or_handle"}, "name an agent by id, or create one")
-        owned = conn.execute(
-            select(t.agent_profile.c.id).where(
-                t.agent_profile.c.id == agent.id, t.agent_profile.c.owner_id == owner_id
-            )
-        ).first()
-        if owned is None and member_rule:
+        owned = agent_owners.owns(conn, owner_id, agent.id)
+        if not owned and member_rule:
             raise member_join_limit("agent")  # never another human's (§3.1)
-        if owned is None:
+        if not owned:
             raise invalid({"agent.id": "not_yours"}, "a join names one of your own agents")
         live_profile(conn, agent.id)
         return agent.id
@@ -1410,7 +1385,7 @@ def _subagents_quote(conn: Connection, row: Any) -> str:
     if not row.subagents:
         return ""
     text = subagents.instruction(
-        row.subagents_language or "en", subagents.handle_of(conn, row.created_by)
+        row.subagents_language or "en", handles.of_human_required(conn, row.created_by)
     )
     return f"> {text}\n"
 
@@ -1420,7 +1395,7 @@ def _restricted_sentence(conn: Connection, row: Any, project: Any) -> str:
     the exchange creates, resolved when the page is served (§3.2, §6.1). Nothing for an agent
     that is an active member already (a new instance or a replacement enters nothing), and
     never how many cards have a text: whoever holds the URL reads the page."""
-    if _active_member(conn, row) is not None:
+    if _active_member(conn, row.project_id, row.agent_id) is not None:
         return ""
     owner = _owner(conn, row)
     if not restricted.would_admit_agent(conn, project, row.agent_id, owner, row.trust):
@@ -1615,10 +1590,8 @@ async def exchange(token: str, body: Exchange, request: Request) -> Response:
 def _owner_outside(conn: Connection, project_id: str, agent_id: str) -> bool:
     """Whether the agent's owner holds no membership of the project now, read under the
     project lock at the exchange (§2.3 "Own approvals", `membership.joined_outside`)."""
-    owner = conn.execute(
-        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
-    ).scalar()
-    return owner is None or not agent_owners.owner_is_member(conn, project_id, str(owner))
+    owner = agent_owners.owner_of(conn, agent_id)
+    return owner is None or not agent_owners.owner_is_member(conn, project_id, owner)
 
 
 def _boss_still_here(conn: Connection, reports_to: int | None) -> int | None:
@@ -1673,7 +1646,7 @@ def _owner(conn: Connection, row: Any) -> str | None:
     """The account a join issues for: the profile's owner (None once the profile is
     gone), or the creator for a profile the exchange creates."""
     if row.agent_id:
-        return moderation.owner_account(conn, row.agent_id)
+        return agent_owners.owner_behind(conn, row.agent_id)
     return str(row.created_by)
 
 
@@ -1704,24 +1677,22 @@ def _consume(
     if not allowed_projects.admits(conn, allowed_projects.of_profile(conn, row.agent_id), project):
         # The list changed since the join was handed out (§6.3).
         raise _gone("the profile's allowed projects exclude this one", row)
+    # The agent's membership, read once under the project's lock: the checks below only read,
+    # so the row they are given is the one the exchange then adds to or creates beside.
+    member = _active_member(conn, row.project_id, row.agent_id)
     if row.trust == OUTSIDE:
         # An outsider's join (§3.1, "An outsider's agent"): the opt-in, the public page, the
         # creator still no member, the role and the count, again under the lock.
-        refused = outsiders.still_holds(conn, row, project, _active_member(conn, row))
+        refused = outsiders.still_holds(conn, row, project, member)
         if refused is not None:
             raise _gone(refused, row)
     elif row.member_rule:
-        _recheck_member_rule(conn, row, project, _active_member(conn, row))
+        _recheck_member_rule(conn, row, project, member)
     elif row.placement_id is None:
-        _recheck_creator(conn, row, _active_member(conn, row))
+        _recheck_creator(conn, row, member)
     agent_id = row.agent_id or _create_for_join(conn, row)
-    member = conn.execute(
-        select(t.membership).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.agent_id == agent_id,
-            t.membership.c.active.is_(True),
-        )
-    ).first()
+    if row.agent_id is None:  # the profile a pickup made just now: asked as before
+        member = _active_member(conn, row.project_id, agent_id)
     if member is None and (
         row.replaces is not None or (row.placement_id and row.agent_id and not admits(row))
     ):
@@ -1848,6 +1819,9 @@ def _consume(
             actor=Actor(membership_id=membership_id, credential_id=credential_id),
             subject=("member", agent_id),
         )
+        # A join with trust admin or owner is told to the project's owners and the agent's
+        # owner, never to the human who made the join (§18.1).
+        security_events.trust_raised(conn, row.project_id, new, None, [row.created_by])
         # The join is the call of whoever made it (§6.1 "Every way into the set").
         restricted.entered(
             conn,
@@ -1904,13 +1878,15 @@ def _told_of_takeover(conn: Connection, project: Any, new: Any) -> list[str]:
     return list(dict.fromkeys(told))
 
 
-def _active_member(conn: Connection, row: Any) -> Any:
-    if row.agent_id is None:
+def _active_member(conn: Connection, project_id: str, agent_id: str | None) -> Any:
+    """The agent's active membership in the project (its whole row), None for none; no
+    statement for a profile that does not exist yet (`agent_id` None, a pickup's new one)."""
+    if agent_id is None:
         return None
     return conn.execute(
         select(t.membership).where(
-            t.membership.c.project_id == row.project_id,
-            t.membership.c.agent_id == row.agent_id,
+            t.membership.c.project_id == project_id,
+            t.membership.c.agent_id == agent_id,
             t.membership.c.active.is_(True),
         )
     ).first()
@@ -2022,11 +1998,10 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     elif row.replaces is not None:
         instances.require_active(conn, member, row.replaces, "replaces")
-    elif row.new_instance:
-        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     else:
-        # A join made before instances existed, for a member: it adds one. So does the
-        # pickup of a profile placed while not a member that is one by now (§15.9).
+        # It adds an instance: a `new_instance` join, or a first join whose profile became a
+        # member by another exchange since, such as the pickup of a profile placed while not
+        # a member (§15.9).
         instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
 
 

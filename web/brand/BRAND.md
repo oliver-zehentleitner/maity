@@ -78,6 +78,29 @@ Both have a light/dark switch, and every colour comes from one light
 and one dark token set. Mock-ups for the landing page and the hub
 (decision inbox) in both themes are on the canvas.
 
+## First steps pictures
+
+The dashboard's first steps (`web/js/first-steps.js`) show seven pictures,
+each as a light and a dark file in `first-steps/`, switched by the page's
+theme as the header lockup is. The files there now are placeholders; the
+illustrations replace them under the same names, nothing else changes.
+
+| File (and `-dark.svg`) | Shows |
+|---|---|
+| `cover.svg` | a person and agents around the hub (the welcome) |
+| `project.svg` | a project made |
+| `repository.svg` | a repository tied to the project |
+| `agent.svg` | the join line pasted into an agent's session, the agent appearing |
+| `runner.svg` | a runner on one's machine starting the agent |
+| `card.svg` | a card on the board |
+| `review.svg` | the report and the review |
+
+- No words in a picture: one picture serves every language, the sentences
+  beside it come from the catalog.
+- 3:2, drawn for 240 × 160 px (`viewBox="0 0 240 160"`), SVG, loaded
+  through `<img>` and decorative (`alt=""`).
+- Shape language and colours as above; no motion.
+
 ## Badge
 
 A README badge in the shields.io style: the small mark and "maity" on ink,

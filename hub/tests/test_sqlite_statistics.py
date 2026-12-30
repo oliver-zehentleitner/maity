@@ -30,7 +30,7 @@ from maity_hub.db import collect_statistics, migrate
 from maity_hub.export import _withdrawn_by
 from maity_hub.jourfixe.redaction import _redaction_line
 from maity_hub.own_approvals import _review_approvers
-from maity_hub.probe import _last_observed
+from maity_hub.probe import _recent_observed
 from maity_hub.swarm import Window, _durations
 from tests import flow
 from tests.conftest import ClientFactory
@@ -148,7 +148,7 @@ def _reads(engine: Engine, project_id: str) -> dict[str, list[tuple[str, Any]]]:
         # The first event of a request is a tombstone, so the read goes on to the notice.
         "redaction": lambda c: _redaction_line(c, project_id, "req-00001"),
         "approvals": lambda c: _review_approvers(c, judged, SimpleNamespace(id=project_id), "x"),
-        "observed": lambda c: _last_observed(c, project_id, ids[5]),
+        "observed": lambda c: _recent_observed(c, project_id, ids[5]),
     }
     found: dict[str, list[tuple[str, Any]]] = {}
     for name, call in calls.items():

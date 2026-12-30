@@ -1,7 +1,7 @@
 // Markdown as DOM nodes, for what humans and agents write in a chat: the
 // small part of CommonMark people use there — paragraphs and line breaks,
-// headings, lists, quotes, fenced code (with a Copy button), inline code,
-// emphasis, and links that are plain https. Every piece of text becomes a
+// headings, lists, quotes, fenced code (with a Copy button), pipe tables,
+// inline code, emphasis, and links that are plain https. Every piece of text becomes a
 // text node: raw HTML stays visible as text, and no markup is parsed
 // (context/rendering.md). What is not understood is shown as written. Ids
 // in the text outside code become links (js/ids.js) where the caller says
@@ -224,6 +224,8 @@ window.Maity = window.Maity || {};
   // contract, §6.8): that line is drawn as a real heading of its level,
   // whatever its own marks say, so the ids are the hub's and never this
   // renderer's guess. Only at the top level, where a line is the file's.
+  // `opts.tables`: false draws a table's lines as text, as the hub's own
+  // pages draw them (the visitor views, docs/api.md §16.9).
   M.markdown = function (source, at, opts) {
     const o = opts || {};
     const text = String(source || "");
@@ -244,7 +246,7 @@ window.Maity = window.Maity || {};
       return { said: x.said, href, instance: x.instance, instanceHref, title: x.instance ? M.t("member.instance", { id: x.instance }) : null };
     });
     marked += chars.slice(from).join("");
-    try { return render(marked, at, 0, o.anchors); } finally { marks = []; }
+    try { return render(marked, at, 0, o.anchors, o.tables !== false); } finally { marks = []; }
   };
   // An ATX heading's text as the hub reads it (§6.8): up to three spaces,
   // the marks, the title, a closing run of marks dropped; null for a line
@@ -280,7 +282,113 @@ window.Maity = window.Maity || {};
     return h("h" + where.level, { id: where.anchor, class: "md-anchored" },
       numbered ? [h("span", { class: "md-number" }, first), " ", inline(title.slice(cut + 1).trim(), at)] : inline(title, at));
   }
-  function render(source, at, depth, anchors) {
+
+  // A fence (§8.6: three or more backticks or tildes, up to three spaces
+  // in); a backtick fence's info string has no backtick; its first word
+  // is the language.
+  function fenceOf(line) {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    return fence && !(fence[1][0] === "`" && fence[2].includes("`")) ? fence : null;
+  }
+  const HEADING = /^(#{1,3})\s+(.*)$/;
+
+  // Pipe tables, as GitHub draws them (the owner, tsk-8bv5q0nb726c). At
+  // most this many columns and body rows: padding short rows to the header
+  // makes columns × rows cells, and a browser lays out every cell of a
+  // table before it draws one. A table above either is text, all of it.
+  const MAX_COLUMNS = 32;
+  const MAX_ROWS = 1000;
+  // A run of spaces and tabs off both ends, by steps, as atxTitle does.
+  function trimmed(s) {
+    let from = 0;
+    let to = s.length;
+    while (from < to && blank(s[from])) from += 1;
+    while (to > from && blank(s[to - 1])) to -= 1;
+    return s.slice(from, to);
+  }
+  // A row's cells, in one pass over the line: `\|` is a pipe in the cell,
+  // any other `|` ends one, also inside code, as on GitHub; one at the
+  // line's start or end only opens or closes the row. Null for a line
+  // without such a pipe, which is no row.
+  function cells(line) {
+    const row = trimmed(line);
+    const out = [];
+    let cell = "";
+    let from = 0;
+    let last = -1;
+    for (let k = 0; k < row.length; k += 1) {
+      if (row[k] === "\\" && row[k + 1] === "|") {
+        cell += row.slice(from, k) + "|";
+        k += 1;
+        from = k + 1;
+      } else if (row[k] === "|") {
+        out.push(cell + row.slice(from, k));
+        cell = "";
+        from = k + 1;
+        last = k;
+      }
+    }
+    if (last < 0) return null;
+    out.push(cell + row.slice(from));
+    if (row[0] === "|") out.shift();
+    if (last === row.length - 1 && out.length) out.pop();
+    return out.map(trimmed);
+  }
+  // A delimiter row's alignments (left, center, right or null), one per
+  // column, however many; null for a line that is no delimiter row.
+  const DELIMITER = /^:?-+:?$/;
+  function alignments(line) {
+    const row = cells(line);
+    if (!row || !row.length) return null;
+    const out = [];
+    for (const c of row) {
+      if (!DELIMITER.test(c)) return null;
+      const left = c[0] === ":";
+      const right = c[c.length - 1] === ":";
+      out.push(left && right ? "center" : right ? "right" : left ? "left" : null);
+    }
+    return out;
+  }
+  // A line that opens a block of its own, and so is no row of a table.
+  const opensBlock = (line, n, anchors, level) => !line.trim() || !!fenceOf(line) || !!(anchors && level === 0 && anchors.get(n))
+    || HEADING.test(line) || /^>\s?/.test(line) || ITEM.test(line);
+  let tables = 0;
+  // A table from line `i`: its header row, its delimiter row (as many
+  // cells), and the rows after them up to a line without a pipe or one
+  // that opens a block of its own. Not GitHub's rule, where such a line is
+  // a row of one cell: a sentence right under a table stays a sentence.
+  // Null where line `i` opens no table; [node, next] for a table, or
+  // [null, next] above either cap (too many columns or too many rows), its
+  // lines then all text at once up to where the table would end, never
+  // read again from the line after the header, so no smaller table is
+  // found inside it. Each line is split at most three times, so the work
+  // grows with the text's length.
+  function table(all, i, at, anchors, level) {
+    const next = all[i + 1];
+    if (next === undefined || !all[i].includes("|") || !next.includes("|") || !next.includes("-") || opensBlock(next, i + 2, anchors, level)) return null;
+    const align = alignments(next);
+    const head = align && cells(all[i]);
+    if (!head || head.length !== align.length) return null;
+    const wide = align.length > MAX_COLUMNS;
+    const rows = [];
+    let k = i + 2;
+    for (; k < all.length && !opensBlock(all[k], k + 1, anchors, level); k += 1) {
+      const row = cells(all[k]);
+      if (!row) break;
+      if (!wide && rows.length <= MAX_ROWS) rows.push(row);
+    }
+    if (wide || rows.length > MAX_ROWS) return [null, k];
+    // Short rows are filled with empty cells, the extra cells of long ones dropped, as on GitHub.
+    const cell = (tag, text, n) => h(tag, { class: align[n] ? "md-align-" + align[n] : null, scope: tag === "th" ? "col" : null }, inline(text || "", at));
+    tables += 1;
+    // A wide table scrolls in its box, which a keyboard reaches and a screen reader names, as a code block.
+    return [h("div", { class: "md-table-wrap", tabindex: "0", role: "region", "aria-label": M.t("md.table", { n: tables }) },
+      h("table", { class: "md-table" },
+        h("thead", null, h("tr", null, head.map((x, n) => cell("th", x, n)))),
+        rows.length ? h("tbody", null, rows.map((r) => h("tr", null, align.map((_, n) => cell("td", r[n], n))))) : null)), k];
+  }
+
+  function render(source, at, depth, anchors, tabled) {
     const level = depth || 0;
     const all = String(source || "").replace(/\r\n?/g, "\n").split("\n");
     const out = [];
@@ -289,11 +397,8 @@ window.Maity = window.Maity || {};
     const flush = () => { if (para.length) out.push(h("p", null, lines(para, at))); para = []; };
     while (i < all.length) {
       const line = all[i];
-      // A fence (§8.6: three or more backticks or tildes, up to three spaces
-      // in); a backtick fence's info string has no backtick; its first word
-      // is the language.
-      const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (fence && !(fence[1][0] === "`" && fence[2].includes("`"))) {
+      const fence = fenceOf(line);
+      if (fence) {
         flush();
         const lang = (restore(fence[2]).trim().split(/\s+/)[0] || "").slice(0, 40);
         const close = new RegExp("^ {0,3}" + (fence[1][0] === "`" ? "`" : "~") + "{" + fence[1].length + ",}\\s*$");
@@ -311,7 +416,7 @@ window.Maity = window.Maity || {};
         i += 1;
         continue;
       }
-      const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+      const heading = HEADING.exec(line);
       if (heading) {
         flush();
         // A heading inside a message is a line of strong text, not a page heading.
@@ -324,7 +429,7 @@ window.Maity = window.Maity || {};
         const quoted = [];
         while (i < all.length && /^>\s?/.test(all[i])) { quoted.push(all[i].replace(/^>\s?/, "")); i += 1; }
         out.push(level < MAX_DEPTH
-          ? h("blockquote", null, render(quoted.join("\n"), at, level + 1))
+          ? h("blockquote", null, render(quoted.join("\n"), at, level + 1, null, tabled))
           : h("p", { class: "md-deep" }, lines(quoted, at)));
         continue;
       }
@@ -332,6 +437,15 @@ window.Maity = window.Maity || {};
         flush();
         const [node, next] = list(all, i, at, 0, -1);
         out.push(node);
+        i = next;
+        continue;
+      }
+      // A table may follow a paragraph's line directly, as on GitHub; above
+      // its caps, every line it read stays a paragraph's.
+      const found = tabled ? table(all, i, at, anchors, level) : null;
+      if (found) {
+        const [node, next] = found;
+        if (node) { flush(); out.push(node); } else append(para, all.slice(i, next));
         i = next;
         continue;
       }

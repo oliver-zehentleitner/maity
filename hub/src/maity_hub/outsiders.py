@@ -33,6 +33,7 @@ from maity_hub import agent_owners, clock, events, namespace
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, humans_only, invalid, not_found
 from maity_hub.member_agents import agents_held, open_joins
+from maity_hub.principals import handles_of, principal_ids
 from maity_hub.scopes import OUTSIDE
 
 # On by the owner's decision of 2026-11-25, by this one-line change of its own; it shipped off
@@ -147,7 +148,6 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
     admins blocked, by handle; `blocked` `{since, by}` while the block stands, `agents_max`
     `null` until the outsider's own quota is built."""
     from maity_hub import avatars
-    from maity_hub.views import principal_ids
 
     m, p, j, c = t.membership.c, t.agent_profile.c, t.join_link.c, t.claim_request.c
     agents = conn.execute(
@@ -453,12 +453,10 @@ def _audience(conn: Connection, project: Any, human_id: str) -> list[str]:
         (r for r in [*admins, *confirmers] if r.human_id != human_id and r.agent_id not in theirs),
         key=lambda r: r.id,
     )
-    return list(dict.fromkeys(claim_requests.tokens(conn, found)))
+    return list(dict.fromkeys(claim_requests.tokens(found)))
 
 
 def _handle(conn: Connection, human_id: str) -> str:
-    from maity_hub.views import handles_of
-
     return handles_of(conn, [human_id])[human_id]  # the row exists: `outsider_setting` names it
 
 

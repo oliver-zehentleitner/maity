@@ -13,6 +13,7 @@ from maity_hub.errors import ApiError
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory
+from tests.statements import listening
 
 BASE = "/projects/maintainer/maity/tasks"
 
@@ -159,6 +160,64 @@ def test_parent_and_dependencies_form_one_gate_graph(owner: flow.Human) -> None:
     # This combined write is also valid: remove the old explicit edge while attaching.
     result = owner.patch(path(child), {"parent": parent["id"], "depends_on": []})
     assert result.status_code == 200, result.text
+
+
+STATUS_KINDS = ("open", "in_progress", "blocked", "review", "done", "cancelled")
+
+
+def test_open_dependencies_reads_only_id_and_status(owner: flow.Human, migrated: Engine) -> None:
+    """The gate a close and a merge pay for: the open ones, ids sorted, in one read that
+    takes no card text and no report."""
+    deps = {status: create(owner, body="x" * 8192)["id"] for status in STATUS_KINDS}
+    with migrated.begin() as conn:
+        for status, card_id in deps.items():
+            conn.execute(update(t.card).where(t.card.c.id == card_id).values(status=status))
+    gated = create(owner, depends_on=list(deps.values()))["id"]
+    statements: list[str] = []
+    with (
+        migrated.connect() as conn,
+        listening(migrated, lambda _c, _cur, statement, *_: statements.append(statement)),
+    ):
+        found = cards.open_dependencies(conn, gated)
+    assert found == sorted(deps[s] for s in STATUS_KINDS if s not in cards.CLOSED)
+    [read] = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert not any(word in read for word in ("title", "body", "report"))
+
+
+def refused_edges(response: Any, reason: str) -> None:
+    """The whole refusal of a `depends_on` write: status, code, message and details."""
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == {
+        "code": "invalid",
+        "message": (
+            "an edge names a card that is not in this project"
+            if reason == "unknown_task"
+            else "the request does not validate"
+        ),
+        "details": {"fields": {"depends_on": reason}},
+    }
+
+
+def test_a_direct_dependency_cycle_is_refused_on_patch(owner: flow.Human) -> None:
+    """The graph check refuses it; the edge write after the check only writes."""
+    first, second = create(owner), create(owner)
+    assert owner.patch(path(first), {"depends_on": [second["id"]]}).status_code == 200
+    refused_edges(
+        owner.patch(path(second), {"depends_on": [first["id"]], "title": "rolled back"}), "cycle"
+    )
+    current = owner.get(path(second)).json()
+    assert current["depends_on"] == [] and current["title"] == "A card"
+    assert owner.get(path(first)).json()["depends_on"] == [second["id"]]
+
+
+def test_a_self_dependency_and_an_unknown_card_are_refused_as_before(owner: flow.Human) -> None:
+    card = create(owner)
+    refused_edges(owner.patch(path(card), {"depends_on": [card["id"]]}), "self")
+    refused_edges(owner.patch(path(card), {"depends_on": ["tsk-000000000000"]}), "unknown_task")
+    refused_edges(
+        owner.post(BASE, {"title": "no", "depends_on": ["tsk-0000000000"]}), "unknown_task"
+    )
+    assert owner.get(path(card)).json()["depends_on"] == []
 
 
 def test_long_cycle_through_another_dependency_is_atomic(owner: flow.Human) -> None:

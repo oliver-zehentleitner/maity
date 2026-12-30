@@ -23,7 +23,7 @@ from maity.runner import internal
 CLI = Path(__file__).resolve().parents[1]
 AGENTS_SIDE = (
     "folder", "internal", "limitread", "logcap", "loop", "plaincall", "restart", "scratchop",
-    "skillop", "trust", "worktree", "codexd", "stub",
+    "skillop", "trust", "worktree", "codexd", "stub", "procstat",
 )  # fmt: skip
 
 

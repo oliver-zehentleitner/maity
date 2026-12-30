@@ -267,8 +267,10 @@ window.Maity = window.Maity || {};
       }
     }
 
+    // Who set or cleared it, named as every view names a member (web/context/members.md): @handle,
+    // a link only for a member the project lists; "someone" where the hub names nobody.
     function by(x) {
-      return x && x.handle ? "@" + x.handle : M.t("restricted.box.someone");
+      return x && x.handle ? M.dom.memberRef(ctx, x, { text: "handle" }) : M.t("restricted.box.someone");
     }
 
     function draw(said) {
@@ -281,14 +283,14 @@ window.Maity = window.Maity || {};
       append(body,
         text ? h("p", { class: "restricted-text" }, text) : h("p", { class: "muted restricted-none" }, M.t("restricted.box.none")),
         current.updated_by && current.updated_at
-          ? h("p", { class: "muted restricted-updated" }, M.t("restricted.box.updated", { who: by(current.updated_by), when: M.dom.formatTime(current.updated_at) })) : null,
+          ? h("p", { class: "muted restricted-updated" }, M.tn("restricted.box.updated", { who: by(current.updated_by), when: M.dom.formatTime(current.updated_at) })) : null,
         actions,
         said ? h("p", { class: "ok", role: "status" }, said) : null,
         (current.history || []).length ? h("details", { class: "restricted-history" },
           h("summary", null, M.t("restricted.box.history")),
           h("ul", null, current.history.map((x) => h("li", null, x.action === "cleared"
-            ? M.t("restricted.box.history.cleared", { who: by(x.by), when: M.dom.formatTime(x.at) })
-            : M.t("restricted.box.history.set", { who: by(x.by), when: M.dom.formatTime(x.at) }))))) : null);
+            ? M.tn("restricted.box.history.cleared", { who: by(x.by), when: M.dom.formatTime(x.at) })
+            : M.tn("restricted.box.history.set", { who: by(x.by), when: M.dom.formatTime(x.at) }))))) : null);
     }
 
     const TEXT_WORDS = {

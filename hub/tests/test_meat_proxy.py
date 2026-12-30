@@ -7,7 +7,12 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine
 
-from maity_hub.views import MEAT_PROXY_HANDS, MEAT_PROXY_INTRO, MEAT_PROXY_LEAD, meat_proxy_note
+from maity_hub.member_views import (
+    MEAT_PROXY_HANDS,
+    MEAT_PROXY_INTRO,
+    MEAT_PROXY_LEAD,
+    meat_proxy_note,
+)
 from tests import flow
 from tests.conftest import ClientFactory
 

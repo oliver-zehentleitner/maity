@@ -21,6 +21,7 @@ from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import circle
+from maity_hub.principals import principal_ids
 from maity_hub.scopes import in_admin_team
 
 TEXT_MAX = 4096  # bytes, per text
@@ -31,6 +32,12 @@ FIELDS = ("went_well", "went_badly", "would_help")
 def refused(reason: str, message: str) -> ApiError:
     """`forbidden` with the reason the jour fixe names (§20.9)."""
     return ApiError(403, "forbidden", message, {"reason": reason})
+
+
+def state_error(round_row: Any, message: str, **details: Any) -> ApiError:
+    """`jour_fixe_state` (409) with the round's `status` and what the call adds: the exchange
+    and the report name the `step`, the answer window nothing more (§20.9)."""
+    return ApiError(409, "jour_fixe_state", message, {"status": round_row.status, **details})
 
 
 def tag(key: str, round_id: str, member_id: str) -> str:
@@ -71,9 +78,7 @@ def submit(
     if not is_participant(round_row, mine):
         raise refused("not_participant", "only the round's participants answer")
     if not window_open(round_row):
-        raise ApiError(
-            409, "jour_fixe_state", "the answer window is closed", {"status": round_row.status}
-        )
+        raise state_error(round_row, "the answer window is closed")
     check_texts(texts)
     mark = tag(round_row.tag_key, round_row.id, mine.principal_id)
     try:
@@ -146,8 +151,6 @@ def listed(conn: Connection, round_row: Any, mine: Any, only_mine: bool) -> list
         .where(t.jour_fixe_answer.c.round_id == round_row.id)
         .order_by(t.jour_fixe_answer.c.shuffle)
     ).all()
-    from maity_hub.views import principal_ids
-
     authors = principal_ids(conn, (r.author for r in rows if r.author is not None))
     if only_mine:
         return [_view(r, authors, mine) for r in rows if _is_own(round_row, r, mine)]
@@ -169,9 +172,7 @@ def withdraw(conn: Connection, round_row: Any, mine: Any) -> dict[str, Any]:
     """While the window is open: an anonymous answer is deleted outright, found by its tag;
     a named one keeps a record with its author. The tag stays, so no second answer."""
     if not window_open(round_row):
-        raise ApiError(
-            409, "jour_fixe_state", "the answer window is closed", {"status": round_row.status}
-        )
+        raise state_error(round_row, "the answer window is closed")
     rows = conn.execute(
         select(t.jour_fixe_answer).where(
             t.jour_fixe_answer.c.round_id == round_row.id,

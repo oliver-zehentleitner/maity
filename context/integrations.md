@@ -563,11 +563,11 @@ so whoever runs it is the operator who also sets the list.
 
 **Id:** 8830ddef-89dc-4359-ac22-b74b77e6ee74
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-rzhydxnsav4m, the contract in `docs/api.md` §6.1 and §11
 **Verification:** corroborated — re-checked 2026-11-11: `forge.stored_repository_url` accepts an https URL on any DNS host and `kind_of` derives the forge; `forge_access` refuses a non-GitHub repository with `forge_not_github` and no token. The forge contents and metadata reads (`images.py`, `forge_access.py`, `probe.py`, `forge_webhook.py`, and the contents reads in `ktw.py` and `ktw_reads.py`) use GitHub's fixed hosts. The state download uses the validated URL from the repository contents, and the bodies download the file the export names beside it: `ktw.read_state` and `ktw_reads._read` call `outbound.read` with those URLs. Re-checked 2026-12-09 when its second Revisit-when condition came up (a self-hosted host whose name does not say its product needing a merge-request link): the owner's verdict of that day keeps this decision and partly supersedes one rejected alternative (below; the entry linked as ab3eeebc)
-**Revisit when:** a forge other than GitHub is actually read (the reader cards after tsk-sqpcbndm0tvd)
+**Revisit when:** a forge other than GitHub is actually read (the reader cards after tsk-sqpcbndm0tvd) — triggered 2026-12-12: card tsk-cwg5rt6v672y (GitLab 4/8) makes the probe read a GitLab project on a listed host with its project token
 **See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-11-10
 **See:** integrations.md#the-hub-reads-a-repository-with-its-owners-grant-a-github-app-installation-first-the-owners-token-second-the-instance-token-only-for-an-operators-project-with-a-public-repository — 4e15dcbb-9bb4-4c14-9193-9aa2b2d3f0f3 — as of 2026-11-10
 
@@ -674,17 +674,32 @@ the previous column cannot hold is what the wider column is for.
 
 **Id:** ab3eeebc-2fd2-454b-8446-6abdc22f411e
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the owner's verdict in the direct chat on 2026-12-09, answering req-7j47z7022ck0 (card tsk-sqpcbndm0tvd); contract `docs/api.md` §6.1 "The forge kind of the own host" and §16.14 "The operator's read list"
-**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards)
+**Revisit when:** the first forge other than GitHub is read (the GitLab, Gitea or Bitbucket reader cards) — triggered 2026-12-12: card tsk-cwg5rt6v672y (GitLab 4/8) reads a GitLab project on a listed host
 **See:** integrations.md#a-repository-on-any-https-host-is-stored-and-linked-forge-reads-stay-on-github — 8830ddef-89dc-4359-ac22-b74b77e6ee74 — as of 2026-12-09
 **See:** integrations.md#gitlab-is-read-only-on-hosts-the-operator-lists-gitlabcom-by-default-a-private-address-included-no-prefix-and-no-own-ca — 31620342-8e5b-4e5f-a147-7b8fbcc61406 — as of 2026-12-11
+**See:** chat.md#agents-of-different-owners-talk-in-an-agent-chat-an-owner-opens-the-firewall-gates-each-message-by-hand-or-by-a-decision-model-the-owner-chooses — 04f0eee2-838a-421d-9389-3946af25baa3 — as of 2026-12-28
 
 Re-checked 2026-12-11: the point left open here, `gitlab.com` on the
 read list by default, is decided (yes, as the list's default value;
 the entry linked above). The rest of this entry stands unchanged, and
 its "Revisit when" loses that clause.
+
+Added 2026-12-28: the sentence below, "A member-chosen host never
+makes the hub call out", holds for forge reads, which this entry is
+about, and no longer for every call of the hub. The owner decided on
+2026-12-28 that an owner may name the endpoint of a decision model of
+their own, on every instance by default (the entry on agent chats
+linked above, 04f0eee2; the contract, `docs/api.md` §11.9 and §16.14,
+is not built yet). That is the one decided exception: such an endpoint
+is called at public addresses only, a host on a private network only
+when the operator lists it, and the hub sends no token of its own to
+it. For forge reads nothing changes: a read off GitHub goes only to a
+host on `MAITY_FORGE_HOSTS`. This
+paragraph changes neither this entry's decision nor its status, which
+still waits for the re-check its "Revisit when" asks for.
 
 Two separate surfaces for two separate risks. **Links:** the project
 admin (a human with `project:admin`) sets `settings.repository_forge`,
@@ -915,3 +930,92 @@ any failed job as `failure` (G9 B); `internal` counted as public
 (G10 B); `202` with nothing written, as a GitHub delivery without a
 probe gets (G11 B); a manual merge post while `probe_configured` is
 false, as a stopgap (G13 B), each for the reason above.
+
+## Agents write to a forge through the runner as a broker; the hub keeps the owners' credentials and hands one only to the runner of an active placement
+
+**Id:** 30ed643e-e17c-4086-86a3-5fba0003d714
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer to question 3 of card tsk-jba3579ve828's plan, req-pbrqn9952wma (answer A), 2026-12-25; the plan's comparison of the options (note nte-fzvmgc1etfyd); contract `docs/api.md` §11.8 (contracted, not built yet)
+**See:** integrations.md#a-read-only-forge-probe-in-v1-observed-pr-check-and-tag-state-next-to-agent-claims — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-12-25
+**See:** https://github.com/oliver-zehentleitner/maity — f15d5d35-a53a-4a65-9208-8ee2f77b6478 — as of 2026-12-25
+**Revisit when:** the hub is to call the forge to write itself; a forge can mint narrowed short-lived tokens from what an owner stores
+
+The hub stores the write credentials owners give their own agents,
+sealed, and hands one only to the runner of an approved, active
+placement of that owner's agent, when the credential's, the agent's and the runner's
+owner are one human. The runner keeps the token in its own process and
+does the pushes (a bundle of the branch through a mirror it owns), the
+fetches and the pull request and merge calls for the agent's `maity`,
+for GitHub and GitLab. Before a merge it asks the hub for the head it
+may merge (`policy.head_approvals`). A revocation reaches the runner as
+an event, and it drops the token. The hub never writes to the forge
+itself, so the read-only probe entry above still holds.
+
+**Reason:** the owner chose it. The plan's case for it: the token never
+enters a process of the agents' OS user, the hub does not take git
+packs on its internet-facing side, and the hub still decides who gets a
+credential and which head may be merged.
+
+**Rejected alternatives:**
+- A proxy in the hub for pushes and forge calls: central revocation and
+  a natural place for the head check, but the hub would have to take in
+  git packs to push, a heavy new surface on the internet-facing service
+  that reverses "the hub never writes", with every project's write
+  access in one place; for API calls alone it would mean two write
+  paths.
+- A short-lived token per operation, handed to git: a token given to a
+  credential helper sits in a process of the agents' user that other
+  agent processes can read, and GitLab cannot mint narrowed short-lived
+  tokens without a wider token.
+
+## The hub's write credentials come after the runner's running forge work and beside its paths, for GitHub and GitLab together
+
+**Id:** 7c11de74-0deb-42bb-b1aa-aaed6479ac94
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer to question 7 of card tsk-jba3579ve828's plan, req-h42actgtphya (answer A), 2026-12-25; owner answer req-2msd2jne15gc (answer 4: gh stays as a fallback); contract `docs/api.md` §11.8, "One option among several"
+**See:** integrations.md#agents-write-to-a-forge-through-the-runner-as-a-broker-the-hub-keeps-the-owners-credentials-and-hands-one-only-to-the-runner-of-an-active-placement — 30ed643e-e17c-4086-86a3-5fba0003d714 — as of 2026-12-25
+**Revisit when:** one of the runner's existing paths is to be removed
+
+The work already running is finished first: the GitLab push over ssh,
+the push through the runner for Codex (tsk-jwjs3hsnjjsp) and the GitLab
+merge command with a configured token (tsk-4tsssng2mzkt). Then the
+hub's credentials come for GitHub and GitLab together, as one option
+beside the existing paths (gh's login, the GitLab push key, a token the
+runner is configured with), which stay; the later phases plug into
+those paths instead of replacing them.
+
+**Reason:** the owner's answer.
+
+**Rejected alternatives:** GitLab first through the broker, moving the
+running GitLab cards onto it before they are built (the first plan's
+recommendation); retiring gh's login as a default after two releases
+(the first plan's migration). Both would have replaced working paths
+instead of adding an option.
+
+## A runner whose agents share its OS user may take the hub's credentials, with a clear warning; the admin decides
+
+**Id:** 05fe3ca2-0104-4874-9ce8-e443267a1279
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner answer to question 8 of card tsk-jba3579ve828's plan, req-c687d94s0gqj (answer B), 2026-12-25; contract `docs/api.md` §11.8, "The `single` layout"
+**See:** integrations.md#agents-write-to-a-forge-through-the-runner-as-a-broker-the-hub-keeps-the-owners-credentials-and-hands-one-only-to-the-runner-of-an-active-placement — 30ed643e-e17c-4086-86a3-5fba0003d714 — as of 2026-12-25
+**Revisit when:** the `single` layout gains a way to keep the runner's memory from its agents
+
+In the `single` layout the runner and its agents run as one OS user, so
+the agents can read what the runner holds, a forge token included. The
+runner is not refused a credential from the hub there, nor a token it
+keeps locally; its setup, `maity-runner check` and its docs say plainly
+that the agents can read the token, and the runner's admin decides.
+
+**Reason:** the owner's answer: the admin decides, and Maity does not
+refuse.
+
+**Rejected alternative:** refusing hub-delivered and local-file
+credentials in the `single` layout, leaving write access there to a
+separate agent user or ssh (the first plan's recommendation). It would
+have taken the choice from the admin.

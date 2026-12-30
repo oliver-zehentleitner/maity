@@ -252,6 +252,94 @@ def test_deleting_the_organisation_withdraws_the_transfers_into_it(
     assert owner.get("/projects/maintainer/shop").json()["owner"]["id"] == owner.id
 
 
+def test_the_withdrawals_reach_only_the_transfers_they_name(
+    make_client: ClientFactory, migrated: Engine, owner: flow.Human
+) -> None:
+    """`withdraw_into` closes the transfers into the organisation, not one out of it;
+    `started_by` and `withdraw_started_by` reach the transfers the human started, not one
+    the human owns or receives, although each proposal's text names the id (§2.9, §6.26)."""
+    from maity_hub import orgs, project_names
+    from maity_hub.events import transaction
+    from tests import factory
+
+    boss = flow.human(make_client, migrated, "boss")
+    other = flow.human(make_client, migrated, "other")
+    first = make_org(boss, "first-org", "First")
+    second = make_org(boss, "second-org", "Second")
+    add_member(migrated, first["id"], owner.id, "owner")
+    add_member(migrated, second["id"], owner.id, "admin")
+    add_member(migrated, first["id"], other.id, "admin")
+    made = owner.post("/projects", {"slug": "shop", "name": "Shop", "owner": "first-org"})
+    assert made.status_code in (200, 201), made.text
+    flow.project(other, "stall")
+    flow.project(owner, "mine")
+    with migrated.connect() as conn:
+        mine_id = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "mine")
+        ).scalar_one()
+    factory.membership(migrated, mine_id, "owner", human_id=other.id)
+    # out of `first` (its id is the proposal's `owner_id`), started by `owner`
+    assert transfer(owner, "first-org/shop", second["id"]).status_code == 202
+    # into `first`, started by `other`: one request to each of its owners, `boss` and `owner`
+    assert transfer(other, "other/stall", first["id"]).status_code == 202
+    # to `other`, a human, from `owner` (the proposal's `owner_id`, no `by`)
+    assert transfer(owner, "maintainer/mine", other.id).status_code == 202
+    with migrated.connect() as conn:
+        by_owner = project_names.started_by(conn, owner.id)
+        by_other = project_names.started_by(conn, other.id)
+    assert [(r.proposal["to"], r.proposal.get("by")) for r in by_owner] == [
+        (second["id"], owner.id)
+    ]
+    assert [(r.proposal["to"], r.proposal.get("by")) for r in by_other] == [
+        (first["id"], other.id)
+    ] * 2
+    with transaction(migrated) as conn:
+        orgs.lock(conn, first["id"])
+        project_names.withdraw_into(conn, first["id"], "org_deleted")
+    with transaction(migrated) as conn:
+        project_names.withdraw_started_by(conn, owner.id, "initiator_deleted")
+    r = t.request.c
+    with migrated.connect() as conn:
+        rows = conn.execute(select(r.status, r.withdraw_reason, r.proposal)).all()
+    state = sorted((row.proposal["to"], row.status, row.withdraw_reason) for row in rows)
+    assert state == sorted(
+        [
+            (second["id"], "withdrawn", "initiator_deleted"),
+            (first["id"], "withdrawn", "org_deleted"),
+            (first["id"], "withdrawn", "org_deleted"),
+            (other.id, "open", None),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("org", "repository", "expected"),
+    [
+        (None, None, "pat asks you to become the namespace owner of pat/shop."),
+        (
+            None,
+            "https://example.com/r",
+            "pat asks you to become the namespace owner of pat/shop. Its repository is "
+            "https://example.com/r; your forge access applies to it only once you confirm it.",
+        ),
+        ("oz-team", None, "pat asks you to take pat/shop into the organisation oz-team."),
+        (
+            "oz-team",
+            "https://example.com/r",
+            "pat asks you to take pat/shop into the organisation oz-team. Its repository is "
+            "https://example.com/r; forge access applies only once confirmed.",
+        ),
+    ],
+)
+def test_the_consent_text_to_a_human_and_to_an_organisations_owner(
+    org: str | None, repository: str | None, expected: str
+) -> None:
+    from maity_hub import project_names
+
+    text = project_names._summary("pat", "pat/shop", repository, org)
+    assert text == expected + " The project's public page is turned off by the move."
+
+
 def test_a_project_of_an_organisation_is_renamed_under_the_organisations_lock(
     make_client: ClientFactory, migrated: Engine, owner: flow.Human
 ) -> None:

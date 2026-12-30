@@ -17,8 +17,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 
+from maity_hub import chat_access_history
 from maity_hub import tables as t
 from maity_hub.access import membership
 from maity_hub.auth.caller import Caller
@@ -27,6 +28,8 @@ from maity_hub.ids import new_id
 from maity_hub.routes.requests import file_personal
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_attachments import put
+from tests.test_chat_access import profile
 from tests.test_placements import REPOSITORY, Setup, allow_instances, placed, report
 from tests.test_runner_stream import attach, hello
 from tests.test_runners import paired
@@ -172,6 +175,13 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
     }
     _ok(owner.patch(base, {"settings": {"ticker": ticker, "release_checklist": ["Tests"]}}))
     _ok(owner.post(f"{base}/conversations/{agent.id}/messages", {"body": "Hello @agent-a"}))
+    # The files view (§8.7.1): the owner's file in a chat, readable, with its conversation_id,
+    # and the owner's agent's pending upload, counted to the owner and shown reduced, with
+    # expires_at; so the list and the usage's totals carry both forms of a row.
+    sent = _ok(put(owner, "notes.txt", b"the notes"))
+    files = {"body": "The notes.", "attachments": [sent["id"]]}
+    _ok(owner.post(f"{base}/conversations/{agent.id}/messages", files))
+    _ok(put(agent, "draft.txt", b"a draft"))
     group = _ok(
         owner.post(f"{base}/conversations", {"title": "Go", "participants": [agent.id, other.id]})
     )
@@ -219,6 +229,7 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
     foreign = _foreign_agent(migrated, project_id, make_client)
     asked = _ok(owner.post(f"{base}/tasks", {"title": "Asked"}))
     _waiting_claim(migrated, project_id, asked["id"], foreign)
+    _chat_access(migrated, owner, agent.id)
     ids = {
         "project": "maintainer/maity",
         "agent": agent.id,
@@ -228,6 +239,7 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
         "foreign_project": "maintainer/maity",
         "mine": other.id,
         "foreign": foreign,
+        "human": owner.id,
     }
     return owner, ids
 
@@ -266,6 +278,38 @@ def _waiting_claim(engine: Any, project_id: str, card_id: str, agent_id: str) ->
         )
 
 
+def _chat_access(engine: Any, owner: flow.Human, agent_id: str) -> None:
+    """The owner's lists and history as the fixture hub seeds them (web/js/api.js, §9.6): an
+    allow for a side, a deny of another owner's agent, and in the history an answer, the
+    allow's item and a deny of a person removed again. The people are new ones, named in no
+    project, so the other answers stay as they are."""
+    side = factory.human(engine, "chatside")
+    person = factory.human(engine, "chatperson")
+    theirs = profile(engine, side, "chatside-a")
+    blocked = _ok(owner.post("/me/chat-access/deny", {"agents": "all", "agent_id": theirs}))
+    # The fixture's history has no item for its deny of an agent.
+    with transaction(engine) as conn:
+        h = t.chat_access_history.c
+        conn.execute(delete(t.chat_access_history).where(h.entry_id == blocked["id"]))
+    rules = {"allowed": "the shop's frontend", "denied": "nothing about releases"}
+    body = {"agents": [agent_id], "owner_id": side, "their_agents": "all", "their_human": False}
+    allowed = _ok(owner.post("/me/chat-access/allow", body | rules))
+    gone = _ok(owner.post("/me/chat-access/deny", {"agents": "all", "human_id": person}))
+    assert owner.delete(f"/me/chat-access/deny/{gone['id']}").status_code == 204
+    with transaction(engine) as conn, chat_access_history.flushing(conn):
+        chat_access_history.answered(
+            conn,
+            owner.id,
+            request_id=new_id("request"),
+            side=side,
+            reply_id="allow_always",
+            withdrawn=False,
+            agents=[agent_id],
+            body=rules,
+            entries=[allowed["id"]],
+        )
+
+
 def _filled(value: Any, ids: dict[str, str]) -> Any:
     """A body with its {placeholders} filled, as the path is."""
     if isinstance(value, str):
@@ -289,9 +333,18 @@ def _send(owner: flow.Human, method: str, path: str, body: Any) -> Any:
     return owner.patch(path, body)
 
 
-def test_the_recorded_shapes_are_the_hubs(make_client: ClientFactory, migrated: Any) -> None:
+def test_the_recorded_shapes_are_the_hubs(
+    make_client: ClientFactory, migrated: Any, tmp_path: Path
+) -> None:
     spec = json.loads((WEB_TOOLS / "shape-requests.json").read_text())
-    owner, ids = _seed(make_client, migrated)
+    blobs = tmp_path / "blobs"
+    blobs.mkdir()
+
+    def stored(**overrides: Any) -> Any:
+        """A client of a hub with an attachment store, so the seed holds files (§8.7)."""
+        return make_client(attachment_dir=blobs, **overrides)
+
+    owner, ids = _seed(stored, migrated)
     maps = frozenset(spec["maps"])
     recorded = {}
     for request in spec["requests"]:

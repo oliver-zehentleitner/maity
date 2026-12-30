@@ -5,7 +5,8 @@ same caller: `auth.session_body`, `me.me_body`, `events.head_body`, `projects.pr
 and `members.members_body`. The request authenticates once, so it has the effects of one
 authenticated call (§2.4); the refusals a single route gets before it runs (the maintenance
 window, an isolated agent, the second factor, a pending account, an agent outside its
-project) are decided per part, in the middleware's and `deps._resolve`'s order. The parts
+project) are decided per part, in the middleware's order and by `deps.refusals_for`, which
+`deps._resolve` runs on the single route. The parts
 are read concurrently, the head before the project and its members (context/performance.md
 b77c193d).
 """
@@ -22,22 +23,16 @@ from sqlalchemy import Connection
 from starlette.concurrency import run_in_threadpool
 
 from maity_hub import clock, maintenance
+from maity_hub.access import API_PROJECT
 from maity_hub.auth import second_factor
-from maity_hub.auth.caller import (
-    Caller,
-    in_attachment,
-    refuse_if_isolated,
-    refuse_isolated,
-    settle_project_less,
-)
-from maity_hub.deps import (  # the single routes' own refusals, per part
-    _confine_pending,
-    _confine_runner,
-    _end_session,
-    _refuse_other_project,
+from maity_hub.auth.caller import Caller, settle_project_less
+from maity_hub.deps import (
     authenticated,
+    confine_runner,
+    end_session,
     engine_of,
     facts_of,
+    refusals_for,  # the single routes' own refusals, per part
     settings_of,
 )
 from maity_hub.errors import ApiError, envelope, invalid, unauthenticated
@@ -80,31 +75,24 @@ async def bootstrap(request: Request) -> JSONResponse:
     engine = engine_of(request)
     settings = settings_of(request)
 
-    def part(path: str, body: Callable[[Connection, Caller], dict[str, Any]], **kw: Any) -> Part:
-        """One caller part, in its own transaction, refused as its single route would be."""
-        found = maintenance.window_now(engine) if kw.get("project_route") else None
+    def part(
+        path: str, body: Callable[[Connection, Caller], dict[str, Any]], route: str | None = None
+    ) -> Part:
+        """One caller part, in its own transaction, refused as its single route would be.
+        `route` is a project part's route template, as the single route's is matched."""
+        found = maintenance.window_now(engine) if route is not None else None
         if found is not None and found["state"] == "running":
-            details = {k: found[k] for k in ("from", "until", "text")}
-            return _part(
-                503, envelope("maintenance", "the hub is in a maintenance window", details)
-            )
+            return _part(503, maintenance.refusal_body(found))
         if refused is not None:
             return _refusal(refused)
         if caller is None:
             return _refusal(unauthenticated())
         try:
             with engine.begin() as conn:
-                here = caller
-                if caller.kind == "agent" and project is not None and kw.get("project_route"):
-                    # As `deps._resolve` on the single route: the project's attachment
-                    # (`not_found`), then its isolation; the effects were the bundle's once.
-                    attachment = refuse_if_isolated(_refuse_other_project(conn, caller, project))
-                    here = in_attachment(caller, attachment)
-                else:
-                    refuse_isolated(conn, caller, "GET", path)  # authentication's own, per path
-                second_factor.gate(conn, settings, here, "GET", path)
-                if here.kind == "human":
-                    _confine_pending(conn, here, "GET", path)
+                # As `deps._resolve` on the single route, by the same function; the effects
+                # were the bundle's once.
+                slug = project if route is not None else None
+                here = refusals_for(conn, settings, caller, "GET", path, slug, route or "-")
                 return _part(200, body(conn, here))
         except ApiError as error:
             return _refusal(error)
@@ -113,7 +101,7 @@ async def bootstrap(request: Request) -> JSONResponse:
             # session ends, as `deps.authenticated` ends it, and the part is the single
             # route's 401 (§2.8.5).
             with engine.begin() as conn:
-                _end_session(conn, ended)
+                end_session(conn, ended)
             return _refusal(unauthenticated("the sign-in has to start again"))
 
     def read_maintenance() -> Part:
@@ -133,23 +121,17 @@ async def bootstrap(request: Request) -> JSONResponse:
 
     async def project_chain() -> dict[str, Part]:
         assert project is not None
-        base = f"/api/v1/projects/{project}"
+        base, route = f"/api/v1/projects/{project}", API_PROJECT
         head = await thread(
-            lambda: part(
-                f"{base}/events", lambda c, w: head_body(c, w, project), project_route=True
-            )
+            lambda: part(f"{base}/events", lambda c, w: head_body(c, w, project), f"{route}/events")
         )
         # The head first: whatever changes while the project and its members are read comes
         # as an event past its cursor (§5.4).
         found, members = await asyncio.gather(
+            thread(lambda: part(base, lambda c, w: project_body(c, request, w, project), route)),
             thread(
                 lambda: part(
-                    base, lambda c, w: project_body(c, request, w, project), project_route=True
-                )
-            ),
-            thread(
-                lambda: part(
-                    f"{base}/members", lambda c, w: members_body(c, w, project), project_route=True
+                    f"{base}/members", lambda c, w: members_body(c, w, project), f"{route}/members"
                 )
             ),
         )
@@ -180,7 +162,7 @@ async def _caller(request: Request) -> tuple[Caller | None, ApiError | None]:
         second_factor.gate(conn, settings_of(request), caller, "GET", PATH)
         if caller.kind == "runner":
             try:
-                _confine_runner(PATH)  # neither under /runner/ nor under /projects/ (§15.1)
+                confine_runner(PATH)  # neither under /runner/ nor under /projects/ (§15.1)
             except ApiError as error:
                 raise _Whole(error) from None
         if caller.kind == "agent":  # one call's effects, outside any project (§2.4, §5.4)

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import briefings
+from maity_hub import briefings, clock
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -108,6 +108,37 @@ def test_its_owner_reads_them_without_being_a_member(
     theirs = factory.agent(migrated, project_id, outside.id)  # its owner is no member
     found = history(outside, theirs.agent_id)
     assert found.status_code == 200, found.text
+
+
+def test_an_owner_outside_the_project_reads_only_their_own_agents_versions(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The owner outside the project, as the route answers now (§6.2): their own agent's
+    versions, the briefing of version 1 among them, and for any other id the project does not
+    exist to them; a member without `members:admin` is told the route's own reason."""
+    outside = flow.human(make_client, migrated, "outside")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    theirs = factory.agent(migrated, project_id, outside.id)
+    with migrated.begin() as conn:
+        briefings.record(conn, theirs.membership_id, "their text", outside.id, clock.now())
+    found = history(outside, theirs.agent_id)
+    assert found.status_code == 200, found.text
+    assert found.json()["items"][0]["text"] == "their text"
+    others = flow.agent(make_client, owner, briefing="the hub")
+    for member_id in (others.id, owner.id, "agt-nobody"):
+        refused = history(outside, member_id)
+        assert refused.status_code == 404, refused.text
+        assert refused.json()["error"]["code"] == "not_found"
+    plain = flow.human(make_client, migrated, "plain")
+    factory.membership(migrated, project_id, "member", human_id=plain.id)
+    refused = history(plain, theirs.agent_id)
+    assert refused.status_code == 403
+    error = refused.json()["error"]
+    assert (error["message"], error["details"]) == (
+        "the agent's owner or an admin reads them",
+        {"scope": "members:admin"},
+    )
 
 
 def test_two_admins_at_once_get_two_versions(

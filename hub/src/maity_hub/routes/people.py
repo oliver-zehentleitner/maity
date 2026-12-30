@@ -24,11 +24,12 @@ from maity_hub import (
     paging,
     person_links,
     public_people,
+    unconfirmed,
 )
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.deps import AnyCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, humans_only, invalid, not_found, rate_limited
-from maity_hub.views import ts
 
 router = APIRouter()
 
@@ -93,14 +94,13 @@ def _listed(conn: Connection, ids: set[str], mine: set[str]) -> dict[str, Any]:
     return {"projects": items[:PROJECTS_SHOWN], "projects_total": len(items)}
 
 
-def _avatar(conn: Connection, request: Request, caller: Any, owner_id: str) -> str | None:
-    """The image's address where the caller may read it (§6.10); else, for a public picture,
-    its public address, which names no account; else None."""
-    if avatars.may_read(conn, caller, owner_id):
-        return avatars.urls(conn, [owner_id])[owner_id]
-    if avatars.is_public(conn, settings_of(request), owner_id):
-        return avatars.public_urls(conn, [owner_id])[owner_id]
-    return None
+def _avatars(
+    conn: Connection, request: Request, caller: Any, owner_ids: list[str]
+) -> dict[str, Any]:
+    """`avatar_url` per owner of a page: the image's address where the caller may read it
+    (§6.10); else, for a public picture, its public address, which names no account; else
+    None. Decided for the whole page at once (`avatars.shown`)."""
+    return avatars.shown(conn, settings_of(request), caller, owner_ids)
 
 
 def _person(conn: Connection, request: Request, caller: Any, human: Any) -> dict[str, Any]:
@@ -137,7 +137,7 @@ def _person(conn: Connection, request: Request, caller: Any, human: Any) -> dict
         "kind": "human",
         "handle": human.handle,
         "display_name": human.display_name,
-        "avatar_url": _avatar(conn, request, caller, human.id),
+        "avatar_url": _avatars(conn, request, caller, [human.id])[human.id],
         "page_served": page_served,
     }
     if own or (page_served and (chosen or shared)):
@@ -154,9 +154,9 @@ def _agents(conn: Connection, caller: Any, human: Any) -> list[dict[str, Any]]:
     public (§6.10): `avatar_url` is the image's address where the caller may read it, its
     public address otherwise."""
     listed_agents = public_people.listed_agents(conn, human)
-    own = avatars.urls(
-        conn, [a.agent.id for a in listed_agents if avatars.may_read(conn, caller, a.agent.id)]
-    )
+    ids = [a.agent.id for a in listed_agents]
+    read = avatars.readable(conn, caller, ids)
+    own = avatars.urls(conn, [i for i in ids if i in read]) if read else {}
     return [
         {
             "handle": listed.agent.handle,
@@ -202,11 +202,14 @@ def _organisation(conn: Connection, request: Request, caller: Any, org: Any) -> 
     )
     if role is None and not page_served and not listed["projects_total"]:
         raise not_found()  # not a member, and it shows the caller nothing
+    members = orgs.members(conn, org.id) if role is not None else []
+    # The organisation's picture and its members' for the page at once.
+    shown = _avatars(conn, request, caller, [org.id, *(m["id"] for m in members)])
     answer: dict[str, Any] = {
         "kind": "organisation",
         "handle": org.handle,
         "display_name": org.display_name,
-        "avatar_url": _avatar(conn, request, caller, org.id),
+        "avatar_url": shown[org.id],
         "page_served": page_served,
         **listed,
     }
@@ -215,10 +218,10 @@ def _organisation(conn: Connection, request: Request, caller: Any, org: Any) -> 
             {
                 "handle": member["handle"],
                 "display_name": member["display_name"],
-                "avatar_url": _avatar(conn, request, caller, member["id"]),
+                "avatar_url": shown[member["id"]],
                 "role": member["role"],
             }
-            for member in orgs.members(conn, org.id)
+            for member in members
         ]
     return answer
 
@@ -236,6 +239,8 @@ def get_person(handle: str, request: Request, caller: AnyCaller) -> JSONResponse
                 human.deleted_at is not None
                 or human.suspended_at is not None
                 or human.account_status != "active"
+                # An unconfirmed account answers others as nobody (§2.11.4).
+                or (human.id != caller.principal_id and unconfirmed.is_unconfirmed(conn, human.id))
             ):
                 raise not_found()
             answer = _person(conn, request, caller, human)
@@ -293,11 +298,12 @@ def _contact_list(request: Request, caller: AnyCaller, side: str) -> JSONRespons
         after = paging.uncursor(cursor, bound) if cursor is not None else None
         rows = contacts.page(conn, me, side, limit, after)
         page = rows[:limit]
+        shown = _avatars(conn, request, caller, [row.other_id for row in page])
         items = [
             {
                 "handle": row.handle,
                 "display_name": row.display_name,
-                "avatar_url": _avatar(conn, request, caller, row.other_id),
+                "avatar_url": shown[row.other_id],
                 "since": ts(row.since),
             }
             for row in page

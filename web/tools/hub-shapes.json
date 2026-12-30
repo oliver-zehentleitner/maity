@@ -98,6 +98,161 @@
    "version": "string"
   }
  },
+ "GET /admin/settings/limits": {
+  "object": {
+   "attachment_storage_used": "number",
+   "humans_at_instance_limit": "number",
+   "humans_at_limit": "number",
+   "humans_at_org_limit": "number",
+   "max_agents_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_aliases": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_attachment_storage": {
+    "object": {
+     "source": "string",
+     "value": "string"
+    }
+   },
+   "max_attachment_storage_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_attachment_storage_per_project": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_instances_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_orgs_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_projects_per_owner": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_reads_per_minute": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "max_starred_per_human": {
+    "object": {
+     "source": "string",
+     "value": "number"
+    }
+   },
+   "names_at_alias_limit": "number",
+   "owners_at_project_limit": "number"
+  }
+ },
+ "GET /admin/users/{human}/limits": {
+  "object": {
+   "max_agents_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_attachment_storage_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_instances": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_instances_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_open_claims": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_orgs_per_human": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_placements": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "max_projects_per_owner": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   },
+   "member_agents_max": {
+    "object": {
+     "override": "null",
+     "source": "string",
+     "updated_at": "null",
+     "updated_by": "null",
+     "value": "number"
+    }
+   }
+  }
+ },
  "GET /agents": {
   "object": {
    "items": {
@@ -127,7 +282,14 @@
       },
       "name": "string",
       "owner_id": "string",
-      "project_texts": "string"
+      "project_texts": "string",
+      "public_note": "null",
+      "public_note_by": "null",
+      "public_note_changes": "string",
+      "public_note_confirmed_by": "null",
+      "public_note_pending": "null",
+      "public_note_updated_at": "null",
+      "public_note_visible": "boolean"
      }
     }
    },
@@ -219,6 +381,7 @@
    "member": {
     "object": {
      "account_status": "string",
+     "address_confirmation": "null",
      "aliases": {
       "array": null
      },
@@ -226,6 +389,7 @@
      "avatar_url": "null",
      "display_name": "string",
      "experiment_notice_understood_at": "null",
+     "first_steps": "null",
      "handle": "string",
      "id": "string",
      "instance_admin": "boolean",
@@ -242,6 +406,7 @@
      "public_presence": "boolean",
      "public_profile": "boolean",
      "public_stats": "boolean",
+     "seen_release": "null",
      "social": {
       "object": {}
      },
@@ -276,6 +441,122 @@
     }
    },
    "server_time": "string"
+  }
+ },
+ "GET /me/chat-access": {
+  "object": {
+   "allow": {
+    "array": {
+     "object": {
+      "agents": {
+       "array": "string"
+      },
+      "allowed": "string",
+      "by": "string",
+      "denied": "string",
+      "duration": "null",
+      "handle": "string",
+      "id": "string",
+      "incoming": "string",
+      "incoming_effective": {
+       "object": {
+        "foreign": "string",
+        "team": "string"
+       }
+      },
+      "owner_id": "string",
+      "project": "null",
+      "since": "string",
+      "their_agents": "string",
+      "their_human": "boolean",
+      "until": "null"
+     }
+    }
+   },
+   "deny": {
+    "array": {
+     "object": {
+      "agent_id": "string",
+      "agents": "string",
+      "by": "string",
+      "id": "string",
+      "since": "string"
+     }
+    }
+   }
+  }
+ },
+ "GET /me/chat-access/history?limit=50": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "agents": {
+       "array": "string"
+      },
+      "allowed": "string",
+      "at": "string",
+      "before": "null",
+      "by": "string",
+      "cause": "string",
+      "change": "string",
+      "conversation": "null",
+      "denied": "string",
+      "deny_id": "null",
+      "entries": {
+       "array": "string"
+      },
+      "entry": {
+       "object": {
+        "agents": {
+         "any": [
+          "\"string\"",
+          "{\"array\": \"string\"}"
+         ]
+        },
+        "allowed": "string",
+        "by": "string",
+        "denied": "string",
+        "duration": "null",
+        "handle": "string",
+        "human_id": "string",
+        "id": "string",
+        "incoming": "string",
+        "owner_id": "string",
+        "project": "null",
+        "since": "string",
+        "their_agents": "string",
+        "their_human": "boolean",
+        "until": "null"
+       }
+      },
+      "entry_exists": "boolean",
+      "entry_id": "string",
+      "fields": {
+       "array": null
+      },
+      "id": "string",
+      "kind": "string",
+      "list": "string",
+      "names": {
+       "map": {
+        "object": {
+         "deleted": "boolean",
+         "handle": "string"
+        }
+       }
+      },
+      "reply_id": "string",
+      "request_id": "string",
+      "seq": "number",
+      "side": "string",
+      "their_agents": "null",
+      "their_human": "boolean",
+      "withdrawn": "boolean"
+     }
+    }
+   },
+   "next_cursor": "null"
   }
  },
  "GET /me/conversations?observed=true": {
@@ -465,6 +746,7 @@
      "coordinator": "string",
      "coordinator_substitute": "null",
      "done_authority": "string",
+     "head_approvals": "number",
      "keep_the_why": "string",
      "keep_the_why_defaults": "string",
      "lease_seconds": "number",
@@ -483,6 +765,21 @@
      "own_agents": "string",
      "own_approvals": "number",
      "preset": "string",
+     "review_approvals": "number",
+     "review_distinct_vendors": "number",
+     "review_lead": "null",
+     "review_merge_role": "null",
+     "review_outside_allow": {
+      "array": null
+     },
+     "review_outside_deny": {
+      "array": null
+     },
+     "review_outside_max": "null",
+     "review_outside_names": {
+      "map": null
+     },
+     "review_own_min": "number",
      "signing": "string",
      "spawn_consent_by": "string",
      "spawn_requests": "string",
@@ -556,6 +853,76 @@
    "state_note": "null"
   }
  },
+ "GET /projects/{project}/attachments/usage": {
+  "object": {
+   "by_human": {
+    "array": {
+     "object": {
+      "count": "number",
+      "human": "string",
+      "used": "number"
+     }
+    }
+   },
+   "mine": {
+    "object": {
+     "pending": {
+      "object": {
+       "count": "number",
+       "max_count": "number",
+       "max_used": "number",
+       "used": "number"
+      }
+     },
+     "quota": "number",
+     "source": "string",
+     "used": "number"
+    }
+   },
+   "names": {
+    "map": {
+     "object": {
+      "deleted": "boolean",
+      "handle": "string"
+     }
+    }
+   },
+   "project": {
+    "object": {
+     "quota": "number",
+     "used": "number"
+    }
+   }
+  }
+ },
+ "GET /projects/{project}/attachments?status=all&who=mine": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "conversation_id": "string",
+      "deleted_at": "null",
+      "deleted_by": "null",
+      "deleted_reason": "null",
+      "expires_at": "string",
+      "height": "null",
+      "id": "string",
+      "kind": "string",
+      "message_seq": "number",
+      "name": "string",
+      "readable": "boolean",
+      "sha256": "string",
+      "size": "number",
+      "type": "string",
+      "uploaded_at": "string",
+      "uploaded_by": "string",
+      "width": "null"
+     }
+    }
+   },
+   "next_cursor": "null"
+  }
+ },
  "GET /projects/{project}/claim-requests": {
   "object": {
    "items": {
@@ -593,7 +960,17 @@
     "array": {
      "object": {
       "attachments": {
-       "array": null
+       "array": {
+        "object": {
+         "height": "null",
+         "id": "string",
+         "kind": "string",
+         "name": "string",
+         "size": "number",
+         "type": "string",
+         "width": "null"
+        }
+       }
       },
       "body": "string",
       "conversation_id": "string",
@@ -806,6 +1183,16 @@
       "expert_for": "null",
       "expert_sources": {
        "array": null
+      },
+      "forge_identity": {
+       "object": {
+        "credential": "null",
+        "forge": "string",
+        "host": "string",
+        "login": "null",
+        "source": "string",
+        "status": "null"
+       }
       },
       "handle": "string",
       "handover": "null",
@@ -1078,6 +1465,29 @@
    },
    "custom": {
     "array": null
+   },
+   "trusts": {
+    "array": {
+     "object": {
+      "adds": {
+       "array": "string"
+      },
+      "agent": {
+       "object": {
+        "adds": {
+         "array": "string"
+        },
+        "limited": {
+         "array": "string"
+        }
+       }
+      },
+      "name": "string",
+      "proxy_adds": {
+       "array": "string"
+      }
+     }
+    }
    },
    "version": "number"
   }
@@ -1905,6 +2315,16 @@
    "expert_for": "null",
    "expert_sources": {
     "array": null
+   },
+   "forge_identity": {
+    "object": {
+     "credential": "null",
+     "forge": "string",
+     "host": "string",
+     "login": "null",
+     "source": "string",
+     "status": "null"
+    }
    },
    "handle": "string",
    "handover": "null",

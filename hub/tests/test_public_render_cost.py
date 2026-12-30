@@ -30,7 +30,7 @@ NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
 # sha256 of the project's page (body, inputs, data) and of the owner's person page, for the
 # world of `_world` grown to 3 and then to 12, as the per-item reads rendered them.
-PROJECT_PAGE = "6a212a3e7a9d6362349111df64ad506e79c03846175b89ef0af11f8e387abc25"
+PROJECT_PAGE = "0284d6a29f6f6f400b07de59a1cd77eddb7052326a2765e54292a2e0c64b7163"
 PERSON_PAGE = "adfbb9ae98ded781c9bb26f92a03b260f0dfbb2320210a0c33e692676357d1dc"
 TICKER = 8
 

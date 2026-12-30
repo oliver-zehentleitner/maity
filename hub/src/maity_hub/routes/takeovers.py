@@ -19,7 +19,7 @@ from maity_hub.errors import invalid, not_found
 from maity_hub.events import transaction
 from maity_hub.models import Strict, markdown
 from maity_hub.namespace import ProjectRoute
-from maity_hub.routes.tasks import _locked, _project_card, of_read_card
+from maity_hub.routes.tasks import locked_membership, of_read_card, project_card
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -63,7 +63,7 @@ def _may_replay(conn: Connection, mine: Membership, takeover_id: str) -> bool:
     if not reads_from_outside(mine):
         return True
     # Keep the read check current through the subsequent idempotency loader.
-    return _visible_takeover(conn, _locked(conn, mine), takeover_id) is not None
+    return _visible_takeover(conn, locked_membership(conn, mine), takeover_id) is not None
 
 
 idempotency.register(
@@ -93,8 +93,8 @@ def open_takeover(
         takeovers.settle(conn, mine.project.id)
         # Under the project lock `settle` took: the caller's own row again, as a role change
         # to expert may have committed since (§2.3 "The expert"; `to` omitted means itself).
-        mine = _locked(conn, mine)
-        card = _project_card(conn, mine, card_id)
+        mine = locked_membership(conn, mine)
+        card = project_card(conn, mine, card_id)
         # A card a human holds is never taken over, by anyone: said before the scope and
         # the lease, as on the card routes (§2.3, §6.19).
         takeovers.refuse_human_holder(conn, card)

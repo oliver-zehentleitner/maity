@@ -15,8 +15,8 @@ prints what it read. No `dd`: the one on macOS has no `iflag` and refuses `nofol
 
 `PATH` alone is the loop's limit file: at most LIMIT_BYTES, printed as text. With `--bytes N`
 (and `--offset N`) it prints at most N raw bytes from the offset on, and exits BEHIND when
-the offset lies past the file's end (a log that was cut). Only the standard library: the
-module runs with `-I` on the agents' side.
+the offset lies past the file's end (a log that was cut). Only the standard library and
+`maity.fdwalk`, which imports nothing else: the module runs with `-I` on the agents' side.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ import stat
 import sys
 from collections.abc import Sequence
 from pathlib import PurePath
+
+from maity import fdwalk
 
 LIMIT_BYTES = 512
 BEHIND = 3  # the exit code for an offset past the end of the file
@@ -57,7 +59,7 @@ def _below(path: str, under: str) -> list[str]:
 def _open(path: str, under: str) -> int:
     """`path` opened for reading from `under` down, never through a link on the way."""
     names = _below(path, under)
-    if os.open not in os.supports_dir_fd:  # Windows: no openat, so look at each step first
+    if not fdwalk.supported():  # Windows: no openat, so look at each step first
         here = PurePath(under)
         for n, name in enumerate(names):
             here = here / name
@@ -67,18 +69,20 @@ def _open(path: str, under: str) -> int:
             if reparse or not (stat.S_ISREG if last else stat.S_ISDIR)(mode.st_mode):
                 raise OSError(f"{here} is not a plain {'file' if last else 'directory'}")
         return os.open(path, _flags())
-    directory = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
     # The anchor itself is the runner's own path (configured, or a clone it located), opened
-    # as it stands; everything below it is the agents'.
-    at = os.open(under, directory)
+    # as it stands; everything below it is the agents' (fdwalk.descend).
+    anchor = os.open(under, fdwalk.DIRECTORY)
     try:
-        for name in names[:-1]:
-            step = os.open(name, directory | os.O_NOFOLLOW, dir_fd=at)
-            os.close(at)
-            at = step
-        return os.open(names[-1], _flags(), dir_fd=at)
-    finally:
-        os.close(at)
+        at = fdwalk.descend(anchor, names[:-1])
+    except fdwalk.StepError as exc:  # what the open raised, as the last name's open does
+        raise exc.original from None
+    finally:  # `at` is held by now: a failing close of the anchor cannot leave it unowned
+        fdwalk.release(anchor)
+    try:
+        leaf = os.open(names[-1], _flags(), dir_fd=at)
+    finally:  # nor, of `at`, the file just opened in it
+        fdwalk.release(at)
+    return leaf
 
 
 def take(path: str, offset: int = 0, limit: int = LIMIT_BYTES, *, under: str) -> bytes:

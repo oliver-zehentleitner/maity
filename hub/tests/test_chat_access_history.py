@@ -47,6 +47,12 @@ def items(who: Any) -> list[dict[str, Any]]:
     return found
 
 
+def stored(entry: dict[str, Any]) -> dict[str, Any]:
+    """An entry of the lists as an item keeps it: without `incoming_effective`, which is what
+    the entry gives at a read and no part of it (§9.6, "History")."""
+    return {k: v for k, v in entry.items() if k != "incoming_effective"}
+
+
 def rows(engine: Engine, human_id: str | None = None) -> int:
     c = t.chat_access_history.c
     query = select(func.count()).select_from(t.chat_access_history)
@@ -71,7 +77,8 @@ def test_created_changed_deleted_by_the_owner(
     assert created["kind"] == "entry" and created["change"] == "created"
     assert created["id"].startswith("chh-") and created["at"]
     assert created["list"] == "allow" and created["entry_id"] == made["id"]
-    assert created["entry"] == made and created["before"] is None and created["fields"] == []
+    assert created["entry"] == stored(made) and created["before"] is None
+    assert created["fields"] == []
     assert (created["by"], created["cause"]) == (anna.id, "list")
     assert created["request_id"] is None and created["deny_id"] is None
     assert created["conversation"] is None
@@ -80,10 +87,10 @@ def test_created_changed_deleted_by_the_owner(
         ben.id: {"handle": "ben", "deleted": False},
     }
     assert created["seq"] < changed["seq"] < gone["seq"]
-    assert changed["change"] == "changed" and changed["entry"] == patched
-    assert changed["before"] == made
+    assert changed["change"] == "changed" and changed["entry"] == stored(patched)
+    assert changed["before"] == stored(made)
     assert changed["fields"] == ["allowed", "duration", "until"]
-    assert gone["change"] == "deleted" and gone["entry"] == patched
+    assert gone["change"] == "deleted" and gone["entry"] == stored(patched)
     assert [i["entry_exists"] for i in (gone, changed, created)] == [False] * 3
     assert history(ben)["items"] == []  # only the owner reads it
 
@@ -145,7 +152,7 @@ def test_the_answers_and_the_entries_they_wrote(
     assert said["names"][theirs.id]["deleted"] is False
     assert said["seq"] > made["seq"]
     assert "entry_exists" not in said
-    assert made["change"] == "created" and made["entry"] == entry
+    assert made["change"] == "created" and made["entry"] == stored(entry)
     assert (made["cause"], made["request_id"], made["by"]) == ("request", row.id, other.id)
 
 

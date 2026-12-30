@@ -565,3 +565,106 @@ def test_a_stray_asks_the_store_outside_the_project_lock_and_looks_at_the_row_un
     monkeypatch.setattr(store, "delete", delete_)
     assert attachments.remove_stray(migrated, store, key) is True
     assert seen == ["age", f"lock {project}", "delete"]  # the row under the lock, the store not
+
+
+class _CountingStore(attachment_store.LocalStore):
+    """A local store that counts the questions about one blob (`age`, a HEAD under `s3`)."""
+
+    asked = 0
+
+    def age(self, key: str, now: float) -> float | None:
+        self.asked += 1
+        return super().age(key, now)
+
+
+def _old(path: Path) -> None:
+    long_ago = time.time() - attachments.BLOB_GRACE - 60
+    os.utime(path, (long_ago, long_ago))
+
+
+def test_a_sweep_pass_costs_the_same_however_many_rows_there_are(
+    stored: ClientFactory, owner: flow.Human, blobs: Path, migrated: Engine
+) -> None:
+    """Neither the tombstones whose bytes are gone nor the live rows with old blobs cost a pass
+    anything per row: no question to the store, no transaction or lock per blob."""
+    from tests.statements import count_statements
+
+    agent = flow.agent(stored, owner)
+    upload(agent, "first.txt")
+    with migrated.connect() as conn:
+        template = conn.execute(select(t.attachment)).one()._asdict()
+    project = template["project_id"]
+    store = _CountingStore(blobs)
+    made = [0]
+
+    def grow(count: int) -> None:
+        """`count` live rows whose blobs are old, and `count` tombstones without bytes."""
+        rows = []
+        for _ in range(count):
+            made[0] += 1
+            live, gone = f"att-live-{made[0]}", f"att-gone-{made[0]}"
+            rows.append({**template, "id": live})
+            rows.append(
+                {
+                    **template,
+                    "id": gone,
+                    "deleted_at": clock.now(),
+                    "deleted_by": owner.id,
+                    "deleted_reason": "deleted",
+                }
+            )
+            store.put(attachment_store.key_of(project, live), b"live")
+        with migrated.begin() as conn:
+            conn.execute(t.attachment.insert(), rows)
+        for blob in (blobs / project).iterdir():
+            _old(blob)
+
+    def one_pass() -> tuple[int, int]:
+        store.asked = 0
+        done: dict[str, int] = {}
+        statements = count_statements(
+            migrated, lambda: done.update(attachments.sweep(migrated, store)), async_engines=False
+        )
+        assert done == {"expired": 0, "tombstoned": 0, "orphans": 0}
+        return statements, store.asked
+
+    grow(2)
+    few = one_pass()
+    grow(20)
+    many = one_pass()
+    assert many == few, (few, many)
+    assert few[1] == 0  # the store is asked about no blob a row names
+    assert len(list((blobs / project).iterdir())) == 23  # every live blob kept
+
+
+@pytest.mark.parametrize("per_look", [1, 2, 500])
+def test_the_sweep_reads_the_rows_of_the_listed_blobs_in_batches(
+    stored: ClientFactory,
+    owner: flow.Human,
+    blobs: Path,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    per_look: int,
+) -> None:
+    """Whatever the batch, a pass removes the same: a tombstone's bytes, an old stray; and keeps
+    a live row's old blob and a young stray."""
+    monkeypatch.setattr(attachments, "ROWS_PER_LOOK", per_look)
+    agent = flow.agent(stored, owner)
+    kept, deleted_one = upload(agent, "kept.txt"), upload(agent, "deleted.txt")
+    send(agent, owner.id, [kept, deleted_one])
+    assert drop(agent, deleted_one).status_code == 200
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project.c.id)).scalar_one()
+    store = _CountingStore(blobs)
+    store.put(attachment_store.key_of(project, deleted_one), b"left behind")
+    store.put(attachment_store.key_of(project, "att-stray-old"), b"old")
+    store.put(attachment_store.key_of(project, "att-stray-young"), b"young")
+    for name in (kept, deleted_one, "att-stray-old"):
+        _old(blobs / project / name)
+    count = attachments.sweep(migrated, store, expiring=False, apply=False)
+    assert count == {"expired": 0, "tombstoned": 1, "orphans": 1}
+    assert len(list((blobs / project).iterdir())) == 4  # counted, not removed
+    assert attachments.sweep(migrated, store) == count
+    left = sorted(p.name for p in (blobs / project).iterdir())
+    assert left == sorted([kept, "att-stray-young"])
+    assert store.asked == 4  # the two strays, once per pass: never a blob a row names

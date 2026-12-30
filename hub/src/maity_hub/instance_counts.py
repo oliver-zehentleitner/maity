@@ -101,7 +101,7 @@ def for_member(
     """`manages` of one member: reads the project's active memberships, and the member views
     of its branch only (for their instances). With `among`, only those memberships count, as
     the member list of an outsider counts them (§2.3)."""
-    from maity_hub.views import member_views  # views imports this module's callers
+    from maity_hub.member_views import member_views  # it imports this module's callers
 
     rows = conn.execute(
         select(t.membership).where(

@@ -18,9 +18,10 @@ from sqlalchemy import Connection, delete, insert, select
 
 from maity_hub import ceilings, clock, events, limits, write_guard
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.config import Settings
 from maity_hub.errors import invalid, not_found
-from maity_hub.views import handles_of, ts
+from maity_hub.principals import handles_of
 
 UNLIMITED = ceilings.UNLIMITED
 # The lowest value of each of the four (§6.31): a project may hold no placement and let no
@@ -34,6 +35,7 @@ ACCOUNT_VALUES = (
     limits.INSTANCES_PER_HUMAN,
     "max_orgs_per_human",
     "max_projects_per_owner",
+    limits.HUMAN_STORAGE,  # the human's share in every project (§8.7.1)
 )
 # The four values up to the hub's bound, the storage and account values in the instance's own
 # ranges (`limits.RANGES`).
@@ -107,7 +109,7 @@ def patch(
 
 
 def _handles(conn: Connection, rows: dict[str, Any]) -> dict[str, str]:
-    """The handles of the humans who set `rows`, in one statement (`views.handles_of`)."""
+    """The handles of the humans who set `rows`, in one statement (`principals.handles_of`)."""
     return handles_of(conn, (row.updated_by for row in rows.values()))
 
 

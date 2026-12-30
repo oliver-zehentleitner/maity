@@ -148,6 +148,22 @@ def test_a_body_under_the_default_cap_is_read_before_the_caller_is_known(
 
 
 @pytest.mark.parametrize(
+    "headers",
+    [
+        [(b"x-gitlab-token", b"not the secret"), (b"x-gitlab-event", b"Merge Request Hook")],
+        [(b"x-hub-signature-256", b"sha256=" + b"0" * 64), (b"x-github-event", b"ping")],
+    ],
+)
+def test_a_forge_webhook_body_above_the_default_cap_is_read_before_it_is_refused(
+    owner: flow.Human, headers: list[tuple[bytes, bytes]]
+) -> None:
+    # GitLab's delivery as GitHub's: the webhook's own cap of 1 MiB, not the default 64 KiB,
+    # and its refusal only after the declared body is read, for every slug alike (§17.4.1).
+    path = "/api/v1/projects/maintainer/maity/forge/webhook"
+    assert _drive(owner.client, "POST", path, headers) == (401, "webhook_signature", 1)
+
+
+@pytest.mark.parametrize(
     ("method", "path"), [*LARGE, ("POST", "/api/v1/projects/maintainer/maity/attachments")]
 )
 def test_on_the_join_host_a_large_body_is_refused_unread(

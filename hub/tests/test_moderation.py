@@ -217,12 +217,12 @@ def reset_waiting(migrated: Engine, owner_id: str, report_id: str) -> Iterator[A
     row lock held, the hold written, nothing committed yet. An agent's or a human's row.
     Yields a function that runs a change in the other transaction and then commits the
     reset (PostgreSQL, MariaDB)."""
-    from maity_hub import avatars, clock
+    from maity_hub import clock, principal_locks
     from tests.concurrency import finished, race, waiting
 
     with race(migrated) as r:
         reset = r.first
-        avatars.lock_owner(reset, owner_id)
+        principal_locks.lock_principal(reset, owner_id)
         reset.execute(
             t.moderation_hold.insert().values(
                 report_id=report_id,
@@ -303,7 +303,7 @@ def test_a_name_committed_before_the_reset_locks_is_reset_to_the_handle(
 ) -> None:
     """§16.8: the reset reads the name after the owner's lock, so a name committed
     between the reset's start and that lock is reset to the handle too."""
-    from maity_hub import avatars, forge, reports
+    from maity_hub import forge, principal_locks, reports
     from tests.concurrency import race
 
     owner = team["owner"]
@@ -314,17 +314,17 @@ def test_a_name_committed_before_the_reset_locks_is_reset_to_the_handle(
     named = owner.patch(f"/agents/{agent.id}", {"display_name": profile["handle"]})
     assert named.status_code == 200, named.text
     made = report(team["pat"], {"type": "profile", "id": agent.id}, "impersonation").json()
-    real_lock = avatars.lock_owner
+    real_lock = principal_locks.lock_principal
     state = {"done": False}
 
-    def lock(conn: Any, owner_id: str) -> None:
+    def lock(conn: Any, owner_id: str, *, must_exist: bool = False) -> None:
         if owner_id == agent.id and not state["done"]:
             state["done"] = True
             sent = owner.patch(f"/agents/{agent.id}", {"display_name": "Totally Legit Bank"})
             assert sent.status_code == 200, sent.text
-        real_lock(conn, owner_id)
+        real_lock(conn, owner_id, must_exist=must_exist)
 
-    monkeypatch.setattr(avatars, "lock_owner", lock)
+    monkeypatch.setattr(principal_locks, "lock_principal", lock)
     with race(migrated) as r:
         reports.resolve(r.first, owner.id, made["id"], "remove", None, forge.Forge())
         r.first.commit()

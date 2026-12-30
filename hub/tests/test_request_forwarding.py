@@ -185,10 +185,61 @@ def test_a_forward_back_to_the_owner_named_by_its_token(
     agent = flow.agent(make_client, owner)
     admin = admin_human(make_client, migrated, "admin")
     request = asked(agent, to="owner")
-    assert forward(owner, request, admin.id).status_code == 200
+    moved = forward(owner, request, admin.id)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["forwarding"][0]["from"] == "owner"  # the token, as `to` names it
     back = forward(admin, request, owner.id)
     assert back.status_code == 200, back.text
     assert back.json()["holder"] == owner.id
+
+
+def test_a_forward_from_one_instance_names_that_instance(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A request addressed to one instance of a member: its first step comes `from` the member
+    with that instance, as `to` names it (§7)."""
+    agent = flow.agent(make_client, owner)
+    other = flow.agent(make_client, owner)
+    addressed = f"{other.id}#{other.instance}"
+    request = asked(agent, to=addressed)
+    assert request["holder"] == addressed
+    admin = admin_human(make_client, migrated, "admin")
+    moved = forward(other, request, admin.id)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["forwarding"][0]["from"] == addressed
+
+
+def test_the_holder_reads_one_membership_at_most_and_shows_what_the_view_shows(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`requests._holder`, behind a step's `from` and a lost claim's `holder`, shows for every
+    kind of holder what the request's view shows (`_holder_of` over the page's `_known`), and
+    reads the one membership it shows: none for the admins' pool or a `to` naming none."""
+    from maity_hub.routes import requests
+    from tests.statements import count_statements
+
+    agent = flow.agent(make_client, owner)
+    other = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    cases = {
+        "to a member": (asked(agent)["id"], 1),
+        "to an instance": (asked(agent, to=f"{other.id}#{other.instance}")["id"], 1),
+        "to the owner": (asked(agent, to="owner")["id"], 0),
+        "to the admins": (asked(agent, to="trust:admin")["id"], 0),
+    }
+    held, pooled = asked(agent), asked(agent)
+    assert forward(owner, held, admin.id).status_code == 200
+    assert forward(owner, pooled, "trust:admin").status_code == 200
+    cases |= {"forwarded": (held["id"], 1), "opened": (pooled["id"], 0)}
+    with migrated.connect() as conn:
+        for case, (request_id, reads) in cases.items():
+            row = requests._row(conn, request_id)
+            shown = requests._holder_of(requests._known(conn, [row]).principal, row)
+            assert requests._holder(conn, row) == shown, case
+            cost = count_statements(
+                migrated, lambda row=row: requests._holder(conn, row), async_engines=False
+            )
+            assert cost == reads, case
 
 
 def test_a_demotion_that_commits_first_ends_the_claim(

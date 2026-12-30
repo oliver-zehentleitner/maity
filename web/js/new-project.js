@@ -247,6 +247,8 @@ window.Maity = window.Maity || {};
           status.done();
           // What the hub made of it, said once on the page that follows.
           M.projectCreated = { full_name: created.full_name, public_page: created.public_page };
+          // The first steps waiting for a project go on in this one (js/first-steps.js).
+          if (M.firstSteps) await M.firstSteps.created(ctx, created);
           // A new project has nothing waiting yet; its next step is to
           // join an agent, which the Agents view offers when it is empty.
           M.route.go(ctx.projectLink(created.full_name, "agents"));

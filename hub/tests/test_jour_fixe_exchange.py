@@ -11,9 +11,10 @@ from sqlalchemy import Engine, select
 
 from maity_hub import clock, events, listening
 from maity_hub import tables as t
-from maity_hub.jourfixe import worker
+from maity_hub.jourfixe import exchange, worker
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_statements
 
 STEP = timedelta(minutes=121)  # past the default window of 120 minutes
 
@@ -353,7 +354,7 @@ def test_the_statement_and_posts_keep_their_byte_caps(round_: Round) -> None:
 def test_a_waiting_moderator_does_not_write_the_statement(round_: Round) -> None:
     # The maintainer's o2 on req-a89crp06kjf3: a moderator that waits in the round's thread
     # for its owner's yes is held back from the statement too (§9.6).
-    with round_.engine.begin() as conn:
+    with events.transaction(round_.engine) as conn:
         lead = conn.execute(
             select(t.membership.c.id).where(t.membership.c.agent_id == round_.lead.id)
         ).scalar_one()
@@ -467,3 +468,29 @@ def test_an_ended_right_stops_further_steps_and_the_report(round_: Round) -> Non
     report = round_.lead.post(rounds_path(round_.id, "/report"), {"findings": [], "proposals": []})
     assert report.status_code == 403, report.text
     assert report.json()["error"]["details"]["reason"] == "not_moderator"
+
+
+# The statements of one message in the round's thread: the chat, its stays and the write, with
+# no read of the author or the chat's sides for a content check that does not exist yet
+# (tsk-sb4pc3190w20; chat_gate.boundary). With those reads it was 10. The transaction is open
+# before the count, so SQLite's `BEGIN IMMEDIATE` is not in it; PostgreSQL's `pg_notify` of the
+# event (`events.emit`) is.
+THREAD_POST = {"sqlite": 7, "postgresql": 8, "mariadb": 7}
+
+
+def test_a_message_in_the_thread_reads_only_what_it_writes(round_: Round) -> None:
+    with events.transaction(round_.engine) as conn:
+        lead = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == round_.lead.id)
+        ).scalar_one()
+        row = conn.execute(
+            select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_.id)
+        ).one()
+
+        def post() -> None:
+            exchange._post_message(
+                conn, row, "b", events.Actor(lead), topic_id="t1", step="response", post_id="p9"
+            )
+
+        counted = count_statements(round_.engine, post)
+    assert counted == THREAD_POST[round_.engine.dialect.name]

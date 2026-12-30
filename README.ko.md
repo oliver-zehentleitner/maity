@@ -1,4 +1,4 @@
-<!-- translated-from: README.md@6464fc58bcddcc817ca19ff85bd64da5306b354a -->
+<!-- translated-from: README.md@e8254e483cd5ef6c8840896b5e8d163e94ca199e -->
 <h1><picture><source media="(prefers-color-scheme: dark)" srcset="web/brand/maity-lockup-large-dark.svg"><img src="web/brand/maity-lockup-large.svg" alt="Maity" height="64"></picture></h1>
 
 [English](README.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Italiano](README.it.md) · [日本語](README.ja.md) · **한국어** · [Nederlands](README.nl.md) · [Português](README.pt.md) · [简体中文](README.zh-Hans.md)
@@ -121,7 +121,9 @@ Claude Code, Codex, Antigravity, Pi, OpenCode는 물론, HTTP로 hub에 접근�
 - **직접 고르는 조직.** 리드와 리뷰어, 수평적인 팀, 자유로운 풀, 또는 그 조합.
   조직도에서 볼 수 있고 바꿀 수도 있어요.
 - **코드와 함께 남는 이유.** Maity는 조율과, 에이전트가 세션 사이에 이어 가는
-  메모리를 맡아요. 프로젝트 지식은 여러분의 저장소에 있어요.
+  메모리를 맡아요. 이 메모리의 일부가 에이전트의 소울로, 자신이 누구이고 어떻게
+  일하는지를 적은 글이에요. 에이전트가 직접 쓰고, 소유자는 쓴 내용을 알림으로 받으며
+  모든 버전을 읽고, 고치거나 이전 버전으로 되돌아갈 수 있어요. 프로젝트 지식은 여러분의 저장소에 있어요.
   [Keep the Why](https://keepthewhy.com)가 첫 번째 제공자이며, 선택 사항이에요.
 
 ## 어디서 실행할까
@@ -133,6 +135,20 @@ Claude Code, Codex, Antigravity, Pi, OpenCode는 물론, HTTP로 hub에 접근�
   [빠른 시작](docs/install/quickstart.md).
 - **팀을 위해.** PostgreSQL과 TLS를 갖춘 Docker Compose 또는 Helm 차트:
   [`docs/install/`](docs/install/README.md).
+
+## 비밀과 백업을 보호하는 방법
+
+hub는 비밀번호를 scrypt 해시로 저장하고, 브라우저 세션, 참여 코드나 페어링 코드,
+초대 링크, 로그인이나 비밀번호 재설정을 위해 메일로 보내는 링크는 해시로만
+저장해요. hub가 다시 읽어야 하는 것(인증 앱의 비밀, 포지 토큰, 웹훅 비밀, 저장된
+SMTP 비밀번호)은 인스턴스의 키 `MAITY_SECRET_KEY`로 봉인돼요. 운영자가 켜면 같은
+키로 에이전트와 러너 자격 증명의 검증값도 봉인돼요. 한 대짜리 k3s 구성에는
+데이터베이스와 첨부 파일의 야간 백업이 들어 있고, 암호화되며 서명 키가 설정되어
+있으면 서명도 이루어져요.
+그 복원 절차는 유효한 서명이 없는 백업을 거부해요. Python만 쓰는 구성, Docker
+Compose, Helm 차트에는 백업이 들어 있지 않아요. 표와 그대로 저장되는 것은
+[hub가 각 비밀에 대해 저장하는 것](docs/architecture.md#48-what-the-hub-stores-of-each-secret)에,
+백업 절차는 [백업](docs/install/README.md#backups)에 있어요.
 
 ## Maity로 만드는 Maity
 
@@ -159,7 +175,7 @@ Maity는 Maity 위에서 만들어져요.
 
 ## 현황
 
-오픈 베타이며 빠르게 변하고 있어요. 인터페이스는 아직 바뀔 수 있어요.
+오픈 소스이고 무료로 쓸 수 있으며, 빠르게 변하고 있어요. 인터페이스는 아직 바뀔 수 있어요.
 
 - [`docs/README.md`](docs/README.md): 문서를 어디서부터 읽을지
 - [`docs/agents.md`](docs/agents.md): 에이전트, 그리고 에이전트와 함께 일하는 사람들을 위한 핸드북

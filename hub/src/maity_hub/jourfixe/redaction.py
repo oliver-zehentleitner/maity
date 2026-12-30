@@ -23,8 +23,9 @@ from maity_hub.board import history
 from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
-from maity_hub.jourfixe import answers, circle
+from maity_hub.jourfixe import answers, circle, rounds
 from maity_hub.jourfixe.answers import refused
+from maity_hub.principals import member_id
 from maity_hub.worker_runs import Stopping
 
 log = logging.getLogger(__name__)
@@ -36,10 +37,6 @@ REDACTED_TEXT = "[redacted]"
 def mark(reason: str, by: str) -> dict[str, Any]:
     """A round copy's `redaction`."""
     return {"at": clock.rfc3339(clock.now()), "by": by, "reason": reason}
-
-
-def _reload(conn: Connection, round_id: str) -> Any:
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
 
 
 # --- events -----------------------------------------------------------------------------------
@@ -308,7 +305,8 @@ def _redact_card(
     actor: Any,
 ) -> None:
     """While the card still carries the hub's text: its title the placeholder and the
-    reason in its body `[redacted]`, as hub edits; every history entry holding them
+    reason in its body `[redacted]`, as the hub's own edit (an event, no history entry);
+    every history entry holding them
     redacted as §6.15 redacts one, and `task.title` in the card's mention and note events
     written under that title, each rewritten event announced.
 
@@ -316,24 +314,39 @@ def _redact_card(
     a title or body that is no longer exactly the hub's was edited by a person since."""
     title, reason, hub_body, placeholder_body = texts
     changes: dict[str, Any] = {}
-    if card.title == title:
+    # A field changes only where its new value differs from the stored one: a proposal may
+    # carry the placeholder as its own title already (an adoption copies it as it is).
+    if card.title == title and card.title != REDACTED_TITLE:
         changes["title"] = REDACTED_TITLE
-    if reason and card.body == hub_body:
+    if reason and card.body == hub_body and card.body != placeholder_body:
         changes["body"] = placeholder_body
+    # Nothing to change: no write and no `task_updated`; the history below is redacted all the
+    # same.
     if changes:
+        # The project's state under its lock, taken before the card's row as every card write
+        # takes it; a no-op where the caller holds it already: the round's `redact`, a chat's
+        # own redaction (`routes.events._redact_in_group`) and moderation's removal of a
+        # message (`moderation._remove`).
+        state = lock_project(conn, card.project_id).state
         conn.execute(
             update(t.card).where(t.card.c.id == card.id).values(**changes, updated_at=clock.now())
         )
-        from maity_hub.routes.tasks import audience
+        from maity_hub.card_events import emit_task_updated
 
-        emit(  # the hub's own edit: an event only, no history entry (§6.15)
+        # The hub's own edit: an event only, no history entry (§6.15). As every `task_updated`
+        # (§8.2): the new values of the changed fields but `body`, `history`, `project_state`.
+        emit_task_updated(
             conn,
             card.project_id,
-            "task_updated",
-            audience(conn, card),
-            {"id": card.id, "fields": sorted(changes), "history": []},
+            card,
+            {
+                **({"title": changes["title"]} if "title" in changes else {}),
+                "id": card.id,
+                "fields": sorted(changes),
+                "history": [],
+                "project_state": state,
+            },
             actor=None,
-            subject=("task", card.id),
         )
     tombstone = {"redacted": True, **redaction}
     entries = conn.execute(
@@ -451,7 +464,7 @@ def statement_redacted(
 ) -> None:
     """After the statement's message was redacted: the hub-built findings derived from its
     topics, and the report proposals drawn from its proposals, with all they reach."""
-    round_row = _reload(conn, round_id)
+    round_row = rounds.load(conn, round_id)
     if round_row.report is None:
         return
     derived = {f"topic:{topic_id}" for topic_id in topic_ids}
@@ -464,9 +477,9 @@ def statement_redacted(
         .where(t.jour_fixe_round.c.id == round_id)
         .values(report={**round_row.report, "findings": findings})
     )
-    for proposal in _reload(conn, round_id).report["proposals"]:
+    for proposal in rounds.load(conn, round_id).report["proposals"]:
         if proposal.get("statement_proposal_id") in proposal_ids:
-            redact_proposal(conn, _reload(conn, round_id), proposal["id"], redaction, actor)
+            redact_proposal(conn, rounds.load(conn, round_id), proposal["id"], redaction, actor)
 
 
 # --- POST …/rounds/{id}/redact ------------------------------------------------------------------
@@ -485,7 +498,7 @@ def _answer_readers(conn: Connection, round_row: Any, row: Any) -> list[str]:
     tokens = [*([f"member:{moderator}"] if moderator else []), *readers]
     if not row.anonymous and row.author is not None:
         author = conn.execute(select(t.membership).where(t.membership.c.id == row.author)).one()
-        tokens.append(f"member:{author.agent_id or author.human_id}")
+        tokens.append(f"member:{member_id(author)}")
     return list(dict.fromkeys(tokens))
 
 
@@ -544,7 +557,7 @@ def redact(
     conn: Connection, round_row: Any, mine: Any, target: str, reason: str, actor: Actor
 ) -> None:
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     kind, _, ident = target.partition(":")
     if kind in ("statement", "post"):
         raise invalid(

@@ -11,18 +11,18 @@ a runner comes to read anything of the project. The routes are in
 from __future__ import annotations
 
 import fnmatch
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
-from sqlalchemy import Connection, func, insert, or_, select, update
+from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import clock, events, listening, namespace
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.scopes import has_scope
 from maity_hub.seen import presence_by_age
-from maity_hub.views import ts
 
 
 def listening_key(runner_id: str) -> str:
@@ -285,11 +285,11 @@ def live_credential_id(conn: Connection, runner_id: str) -> str | None:
     return found
 
 
-def _project_slugs(conn: Connection, runner_id: str, viewer_id: str | None) -> list[str]:
-    """The runner's projects by full name (§6.25); for a viewer only those they are a
-    member of (§15.3)."""
-    ids = _project_ids(conn, runner_id, viewer_id)
-    return sorted(namespace.full_names(conn, ids).values())
+def _project_names(conn: Connection, runner_id: str, viewer_id: str | None) -> dict[str, str]:
+    """The runner's projects, id → full name (§6.25); for a viewer only those they are a
+    member of (§15.3). Read once per view: the view's `projects` and a viewer's part of
+    `capabilities` both take them, so the two never disagree."""
+    return namespace.full_names(conn, _project_ids(conn, runner_id, viewer_id))
 
 
 def _project_ids(conn: Connection, runner_id: str, viewer_id: str | None) -> list[str]:
@@ -313,19 +313,25 @@ def _project_ids(conn: Connection, runner_id: str, viewer_id: str | None) -> lis
     return list(conn.execute(query).scalars())
 
 
-def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
+def _capabilities_for(
+    conn: Connection, row: Any, viewer_id: str | None, projects: dict[str, str]
+) -> Any:
     """`capabilities` as a viewer who is not the runner's owner reads it (§15.3): what the
     runner's configuration says about its other projects stays its owner's. `projects` keeps
     the viewer's own projects of the runner, `repositories` the patterns that match one of
     their repositories, and a target's `isolation` loses the OS `user`. The runner itself
-    (`viewer_id` None) and its owner read it whole."""
+    (`viewer_id` None) and its owner read it whole. `projects` is the viewer's projects of
+    the runner as the view read them (`_project_names`)."""
     capabilities = row.capabilities
     if viewer_id is None or viewer_id == row.owner_id or not isinstance(capabilities, dict):
         return capabilities
-    ids = _project_ids(conn, row.id, viewer_id)
-    names = set(namespace.full_names(conn, ids).values())
+    ids = list(projects)
+    names = set(projects.values())
+    # A project without a repository (or an empty URL) offers no pattern here; the
+    # placement check refuses the first and matches the second (`check_repository`).
+    # Each URL is named once per view, not once per pattern.
     repositories = [
-        url.removeprefix("https://").rstrip("/")
+        repository_name(url)
         for url in conn.execute(
             select(t.project.c.repository_url).where(t.project.c.id.in_(ids))
         ).scalars()
@@ -334,23 +340,52 @@ def _capabilities_for(conn: Connection, row: Any, viewer_id: str | None) -> Any:
     shown = dict(capabilities)
     if isinstance(shown.get("projects"), list):
         shown["projects"] = [p for p in shown["projects"] if p in names]
-    if isinstance(shown.get("repositories"), list):
+    if isinstance(shown.get("repositories"), list):  # anything else is shown as it is
         shown["repositories"] = [
             p
             for p in shown["repositories"]
-            if isinstance(p, str) and any(fnmatch.fnmatchcase(r, p) for r in repositories)
+            if isinstance(p, str) and any(pattern_matches(p, r) for r in repositories)
         ]
     if isinstance(shown.get("targets"), list):
         shown["targets"] = [without_user(target) for target in shown["targets"]]
     return shown
 
 
+def repository_name(url: str) -> str:
+    """A stored repository URL as a runner's `repositories` patterns name it (§15.3):
+    without `https://` and without trailing slashes, its case kept."""
+    return url.removeprefix("https://").rstrip("/")
+
+
+def pattern_matches(pattern: Any, name: str) -> bool:
+    """Whether one of a runner's `repositories` patterns names the repository `name`, a
+    name already made by `repository_name`: `fnmatchcase`, never `fnmatch`, which folds the
+    case where the platform does; a pattern that is not text names nothing. The placement
+    check (`placements.check_repository`, through `repository_offered`) and a viewer's part
+    of the runner (`_capabilities_for`) match by this one rule; each keeps its own handling
+    of a missing URL and of a `repositories` value that is not a list."""
+    return isinstance(pattern, str) and fnmatch.fnmatchcase(name, pattern)
+
+
+def repository_offered(patterns: Iterable[Any], url: str) -> bool:
+    """Whether one of the runner's `repositories` patterns names the repository at `url`:
+    `pattern_matches` on its `repository_name`, the URL named once."""
+    name = repository_name(url)
+    return any(pattern_matches(p, name) for p in patterns)
+
+
+def isolation_without_user(isolation: dict[str, Any]) -> dict[str, Any]:
+    """A target's `isolation` without the OS user the agents run as (§15.3): a new dict,
+    the stored one untouched. It takes a dict; each caller keeps its own handling of
+    anything else (`without_user` passes it through, `placements._isolation` fails)."""
+    return {k: v for k, v in isolation.items() if k != "user"}
+
+
 def without_user(target: Any) -> Any:
     """A target with its `isolation` but not the OS user the agents run as."""
     if not isinstance(target, dict) or not isinstance(target.get("isolation"), dict):
         return target
-    isolation = {k: v for k, v in target["isolation"].items() if k != "user"}
-    return {**target, "isolation": isolation}
+    return {**target, "isolation": isolation_without_user(target["isolation"])}
 
 
 def runner_view(
@@ -365,6 +400,7 @@ def runner_view(
     else:
         state = "revoked"
     is_listening = listening.is_listening(listening_key(row.id), conn)
+    projects = _project_names(conn, row.id, viewer_id)
     view: dict[str, Any] = {
         "id": row.id,
         "name": row.name,
@@ -374,8 +410,8 @@ def runner_view(
         "last_seen_at": ts(row.last_seen_at),
         "credential_state": state,
         "version": row.version,
-        "capabilities": _capabilities_for(conn, row, viewer_id),
-        "projects": _project_slugs(conn, row.id, viewer_id),
+        "capabilities": _capabilities_for(conn, row, viewer_id, projects),
+        "projects": sorted(projects.values()),
         "created_at": ts(row.created_at),
         "updated_at": ts(row.updated_at),
         "removed_at": ts(row.removed_at),
@@ -451,6 +487,8 @@ def enrollment_view(conn: Connection, row: Any) -> dict[str, Any]:
 def attachment_view(
     conn: Connection, row: Any, viewer_id: str | None, *, capabilities: bool = True
 ) -> dict[str, Any]:
+    from maity_hub.placements import active_count  # placements imports this module
+
     runner = conn.execute(select(t.runner).where(t.runner.c.id == row.runner_id)).one()
     slug = namespace.name_of(conn, row.project_id)
     if viewer_id != runner.owner_id and not owner_is_member(conn, row.project_id, runner.owner_id):
@@ -462,13 +500,7 @@ def attachment_view(
         "attached_by": row.attached_by,
         "attached_at": ts(row.attached_at),
         "detached_at": ts(row.detached_at),
-        "active_placements": conn.execute(
-            select(func.count()).where(
-                t.placement.c.project_id == row.project_id,
-                t.placement.c.runner_id == row.runner_id,
-                t.placement.c.active.is_(True),
-            )
-        ).scalar_one(),
+        "active_placements": active_count(conn, row.project_id, row.runner_id),
     }
 
 

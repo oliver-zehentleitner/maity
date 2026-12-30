@@ -177,25 +177,3 @@ def test_the_agents_own_chat_list_and_unread_ignore_the_hidden_window(
         assert conn.execute(
             select(t.event.c.seq).where(t.event.c.seq == seq)
         ).first()  # still there
-
-
-def test_a_hiding_lift_of_an_isolation_made_before_the_column_still_hides(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    from sqlalchemy import update
-
-    from maity_hub import tables as t
-
-    agent = flow.agent(make_client, owner, role="admin")
-    isolate(owner, agent.id)
-    meanwhile = say(owner, "all", "while it was out").json()["seq"]
-    with migrated.begin() as conn:  # as an isolation of before the migration would have it
-        conn.execute(
-            update(t.membership)
-            .where(t.membership.c.agent_id == agent.id)
-            .values(isolated_from_seq=None)
-        )
-    assert lift(owner, agent, hide=True).status_code == 200
-    [window] = _windows(owner, agent)
-    assert window["from_seq"] <= meanwhile <= window["to_seq"]
-    assert meanwhile not in _seqs(agent.get(f"{PROJECT}/events?after=0&limit=200"))

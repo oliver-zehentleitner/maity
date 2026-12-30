@@ -220,12 +220,15 @@ before altering the table.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-fcp02zgh3cbw; docs/api.md §19.3.1
+**Source:** card tsk-fcp02zgh3cbw; docs/api.md §19.3.1; card tsk-xvj1ytw9tm08 (the shared builders)
 **Revisit when:** a part of the packet that tells an agent who it is starts depending on its session or its credential
+**See:** memory.md#the-resume-packet-and-the-briefing-view-build-their-shared-parts-in-toldpy — 045c1c5f-491d-4d89-ad48-a3a8eaf53ae4 — as of 2026-12-16
 
 `GET …/members/{id}/briefing` lives in `routes/briefing_view.py` and calls the same pieces as the
-packet: `memory.compact_block`, `preferences.texts`, `guide.of`, `rules.generate`. The two
-functions were split out of their `packet` forms, which only add `changed_since_cursor`.
+packet: `memory.compact_block` and `preferences.texts`, split out of their `packet` forms, which
+only add `changed_since_cursor`; the parts both say alike from `told.py` (the guide through
+`briefing_layers.assemble` and `legacy`, `setup`, `keep_the_why`, the start of `me`, the isolated
+agent's small packet); and the rules through `rules.for_member`.
 
 **Reason:** the packet's own builder locks the project, marks events delivered and reads the
 caller's credential, so reusing it whole would have changed what the agent's next resume gets.
@@ -245,6 +248,51 @@ has an active placement, since no resume request is there to say so. An owner ou
   project.
 - A flag on `_packet` to skip its side effects: every later write in it would have to remember it,
   and a miss would change a resume from a read.
+
+## The resume packet and the briefing view build their shared parts in `told.py`
+
+**Id:** 045c1c5f-491d-4d89-ad48-a3a8eaf53ae4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xvj1ytw9tm08 and the lead's approval of its survey, 2026-12-16; docs/api.md §5.2, §6.2, §19.3.1
+**Revisit when:** the packet's shape of `membership.guide` and `briefing` changes (req-yg92aqzf1knw), what an outside agent's resume leaves out changes, or a third reader of these parts appears
+**See:** memory.md#the-briefing-view-computes-the-packets-parts-without-the-resume — 2b6f40c8-71de-4e95-a3c2-9d18e5f7b063 — as of 2026-12-16
+
+`told.py` holds the parts the resume packet (`routes/me_session.py`) and the briefing view
+(`routes/briefing_view.py`) say alike: `me_block` (the first four keys of `me`),
+`project_head`, `isolated_packet` (`membership` and `project` of an isolated agent), `setup_block`,
+`guide_block` (`briefing_layers.assemble` with the restricted set, then `legacy`) and
+`keep_the_why_block`. Each route keeps its own further keys and their order: the packet's `me`
+has the instance keys before `owner`, the owner's meat-proxy parts and language and
+`git_identity`; the view's has `owner` first and the instance keys only with `?instance=`; the
+isolated resume's `me` has only the instance after the four. The view keeps its `keep_the_why` key
+order (`enabled` after the loading keys, `instruction` last) by projecting the shared block. The
+packet reads the credential and the project's full name once and hands them to the builders.
+
+An agent with trust `outside` gets no `setup`, no `keep_the_why`, no `onboarding` and no rules
+text in its resume, `preferences` without items and of the memory its soul alone
+(`me_session._packet`, `_from_outside`). The full briefing view of that agent shows the same:
+both ask `told.member_parts_given` and narrow with the same builders
+(`preferences.from_outside`, `memory.outside_compact_block`), so the view shows `rules` with
+their version only. The owner chose so on card tsk-szh6gea8g069 (option A: the view shows only
+what the agent really gets); before, the view showed all of these as for a member.
+`read_briefing` lets in the agent's owner and a project member who holds `members:admin`;
+`briefing_view._view` answers an owner who is no member of the project (`reader is None`) with
+the limited view only (`generated_at`, `me` and the limited `membership` block).
+
+**Reason:** the same parts were written twice and had begun to drift in wording only. One builder per
+part keeps the two equal where the contract says they are equal, and a test holds them equal for
+one membership, the isolated case included. The response bytes did not change: every key order
+that differed stays with its route.
+
+**Rejected alternatives:**
+- Reusing `_packet` for the view: it locks the project, marks events delivered and reads the
+  caller's credential (2b6f40c8).
+- One builder that both routes call whole: `me`, the key orders and the outside rules differ
+  between them, so it would need a flag per difference, or change what one of them answers.
+- Normalising the view's `keep_the_why` order to the packet's: a change of the bytes the view
+  answers, not part of a clean-up.
 
 ## An outsider's agent reads and writes no memory of the project
 
@@ -294,3 +342,47 @@ for another narrowing of the same trust (`open_to_outsiders`, §6.4).
   review queue per role would be a new mechanism for one trust.
 - The guest's `details.scope: tasks:write` for the refusal: untrue for
   an agent that holds the scope.
+
+## A public note that waits for the owner's go lives in its own table, one row per profile
+
+**Id:** cd54b9ab-d80f-49d9-be37-9c259fe95877
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wt7rnkk4s1mp, slice 2 (the `confirm` flow); contract in `docs/api.md` §6.3 "The public note"; the design proposal of the card, section 1 ("Storage"); the go only from the matching row: a review finding of the slice (a downgrade and upgrade again published a dropped text with no instance)
+**Revisit when:** a second text waits per profile (a queue of changes), or the note gains a version history
+**See:** https://github.com/oliver-zehentleitner/maity — f2ce28bd-e265-44a9-a4ef-23fff6ea5904 — as of 2026-12-23
+
+Under `public_note_changes: confirm` the text an agent wrote waits in
+`public_note_pending` (keyed by the profile: the text, the consent
+request filed for it, the writer's instance, project and session, and
+when), and the live note stays in `public_note` until the owner's go.
+Every close of the request settles it (`public_note._settle_consent`):
+`go` writes the text into `public_note` and drops the row, any other
+close drops it. A `go` publishes only from the row of that very
+request, never from the request's copy (`new`): one without it (its row
+dropped by the revision's downgrade) is refused `proposer_lost`, as it
+would name no writing instance, and a `no` or a withdrawal closes it.
+The primary key holds the contract's "at most one open per profile" in
+the schema as well: a new write withdraws the open request
+(`superseded`) before it stores its own text. A deletion of the
+profile withdraws its open request and notice with the reason
+`profile_deleted` before its memberships are removed, so they do not
+close as a removed proposer's (`the proposer was removed`).
+
+**Reason:** the implementer's reasoning in this slice, not reviewed by a
+maintainer: a row in `public_note` means "this profile has a note", and
+its readers (the page's `data.note`, the report snapshot, the export,
+the owner's view) rely on that; a waiting text in the same row would
+need a nullable `text` and a check in each of them. The writer's
+instance and session must survive until the go, which the request row
+does not carry (`asked_session_id` is null on a hub-filed request).
+
+**Rejected alternatives:**
+- Pending columns on `public_note` (the design proposal's storage
+  line): `text` nullable and every reader checking for a row without a
+  note, see above.
+- No storage, the pending text read from the open request's proposal:
+  the writer's instance and session would have to ride in the proposal,
+  and the deletion's scrub of `new` would leave a `go` nothing to apply
+  while the request is open; alternatives beyond these: unknown.

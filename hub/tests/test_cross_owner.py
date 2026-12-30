@@ -3,15 +3,18 @@ owners' go (tsk-3jdqtppzmtdb)."""
 
 from __future__ import annotations
 
+from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import account_deletion, events
+from maity_hub import account_deletion, clock, cross_owner, events
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_statements
 
 PROJECT = "/projects/maintainer/maity"
 
@@ -206,6 +209,31 @@ def test_removing_either_member_withdraws_the_requests(
     assert owner.delete(f"{PROJECT}/members/{boss}").status_code == 200
     for request in _requests(migrated):
         assert request.status == "withdrawn" and request.withdraw_reason == "member_removed"
+
+
+def test_a_pair_of_the_same_agent_in_another_project_is_left_alone(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The removal and a further PATCH of `reports_to` end the open pair of that membership
+    only: the same agent's pair in another project stays open until its own member moves."""
+    friend = flow.human(make_client, migrated, "friend")
+    first = _project(migrated)
+    second = str(flow.project(owner, "second")["id"])
+    lent = factory.agent(migrated, first, friend.id).agent_id
+    factory.membership(migrated, second, "coder", agent_id=lent)
+    elsewhere = "/projects/maintainer/second"
+    here = put(owner, lent, reports_to=owner.id)
+    there = owner.patch(f"{elsewhere}/members/{lent}", {"reports_to": owner.id})
+    assert here.status_code == 202 and there.status_code == 202, (here.text, there.text)
+    here_id, there_id = here.json()["id"], there.json()["id"]
+    assert owner.delete(f"{PROJECT}/members/{lent}").status_code == 200
+    gone = _status(migrated, here_id)
+    assert (gone.status, gone.withdraw_reason) == ("withdrawn", "member_removed")
+    assert _status(migrated, there_id).status == "open"
+    cleared = owner.patch(f"{elsewhere}/members/{lent}", {"reports_to": None})
+    assert cleared.status_code == 202, cleared.text
+    ended = _status(migrated, there_id)
+    assert (ended.status, ended.withdraw_reason) == ("withdrawn", "superseded")
 
 
 @pytest.mark.parametrize("asker", ["project_owner", "subordinates_owner"])
@@ -498,6 +526,69 @@ def test_the_join_page_shows_the_boss_with_the_wait(
         .text
     )
     assert "waiting for a human's consent" not in page
+
+
+def test_join_waits_answers_every_side_of_a_join_row(migrated: Engine) -> None:
+    """`cross_owner.join_waits` read directly, for each kind of join row (tsk-5whysgm79amz
+    item 2). The subordinate's owner is the profile's owner for a join that names an agent
+    (deleted profile included), the join's creator for one that creates a profile, and nobody
+    for an id that names no profile; the boss's side is a human boss itself or an agent boss's
+    owner. It waits only where both resolve and differ; an inactive or isolated boss is still
+    compared (the exchange leaves such a boss out before it asks). One read for the boss, one
+    for an agent's owner on either side, none for a join's creator or a human boss."""
+    project_id = factory.project(migrated, "waits")
+    mine, theirs = factory.human(migrated, "mine-waits"), factory.human(migrated, "theirs-waits")
+    my_seat = factory.membership(migrated, project_id, "member", human_id=mine)
+    their_seat = factory.membership(migrated, project_id, "member", human_id=theirs)
+    my_agent = factory.agent(migrated, project_id, mine)
+    their_agent = factory.agent(migrated, project_id, theirs)
+    gone = factory.agent(migrated, project_id, mine).agent_id  # a deleted profile of `mine`
+    idle = factory.agent(migrated, project_id, theirs).membership_id  # inactive
+    isolated = factory.agent(migrated, project_id, theirs).membership_id
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.agent_profile)
+            .where(t.agent_profile.c.id == gone)
+            .values(deleted_at=clock.now(), live=None)
+        )
+        conn.execute(update(t.membership).where(t.membership.c.id == idle).values(active=None))
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == isolated)
+            .values(isolated_since=clock.now())
+        )
+
+    def row(boss: int | None, agent_id: str | None = None, created_by: str = mine) -> Any:
+        return SimpleNamespace(reports_to=boss, agent_id=agent_id, created_by=created_by)
+
+    new, named = None, my_agent.agent_id  # a join that creates a profile, one that names it
+    cases = [
+        (row(None), False, 0),
+        (row(987654321), False, 1),  # a membership id that names nothing
+        (row(my_seat, new), False, 1),
+        (row(their_seat, new), True, 1),
+        (row(my_seat, new, created_by=theirs), True, 1),
+        (row(my_agent.membership_id, new), False, 2),
+        (row(their_agent.membership_id, new), True, 2),
+        (row(my_seat, named), False, 2),
+        (row(their_seat, named), True, 2),
+        (row(my_agent.membership_id, named), False, 3),
+        (row(their_agent.membership_id, named), True, 3),
+        (row(their_seat, named, created_by=theirs), True, 2),  # the profile's owner counts
+        (row(my_seat, gone), False, 2),
+        (row(their_seat, gone), True, 2),
+        (row(my_seat, "agt-nobody000000"), False, 2),  # no profile: no owner, no wait
+        (row(their_seat, "agt-nobody000000"), False, 2),
+        (row(idle, new), True, 2),
+        (row(isolated, new), True, 2),
+        (row(idle, new, created_by=theirs), False, 2),
+    ]
+    with migrated.connect() as conn:
+        conn.execute(select(t.project.c.id)).all()  # the transaction's own BEGIN, not counted
+        for join_row, waits, reads in cases:
+            assert cross_owner.join_waits(conn, join_row) is waits, vars(join_row)
+            ask = partial(cross_owner.join_waits, conn, join_row)
+            assert count_statements(migrated, ask) == reads, vars(join_row)
 
 
 # --- the owner of the subordinate starts it (§2.3, §6.2 "Own consent") --------------------------

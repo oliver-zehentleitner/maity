@@ -63,6 +63,16 @@ window.Maity = window.Maity || {};
     return req.on_behalf_of ? M.t("inbox.asker_for", { by, name: req.on_behalf_of.display_name }) : by;
   }
 
+  // The hub's own mark: a badge with its own class and label, a distinct marker and not text alone
+  // (tsk-4t267a0r0272). The argument is what it reads; the label is the full phrase for whoever does not
+  // see the colour.
+  const hubBadge = (words) => h("span", { class: "badge by-hub", role: "img", "aria-label": M.t("inbox.fact.by_hub") }, words);
+  // The asker as the list row draws it; asker() stays the text that sorting compares.
+  function askerLabel(req) {
+    if (!byHub(req)) return asker(req);
+    return req.on_behalf_of ? M.tn("inbox.asker_for", { by: hubBadge("Maity"), name: req.on_behalf_of.display_name }) : hubBadge("Maity");
+  }
+
   function comparator(names) {
     const priority = (a, b) => (PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority])
       || a.created_at.localeCompare(b.created_at);
@@ -115,10 +125,11 @@ window.Maity = window.Maity || {};
       const of = p.name || (req.org ? "@" + req.org.handle : "");
       return h("span", { class: "project-label personal" }, M.t("inbox.personal"), of ? h("span", { class: "muted" }, " · " + of) : null);
     }
+    const mine = ctx.projects.find((q) => q.full_name === p.full_name);
     return h("a", { class: "project-label", href: ctx.projectLink(p.full_name, "inbox") },
-      M.projectMark(p.full_name, p.name, (ctx.projectViews || {})[p.full_name], "small"),
+      M.projectMark(p.full_name, p.name, mine, "small"),
       p.name,
-      M.privateMark(ctx.projects.find((q) => q.full_name === p.full_name)),
+      M.privateMark(mine),
       p.state ? h("span", { class: "state state-" + p.state }, ctx.stateLabel(p.state)) : null);
   }
 
@@ -157,7 +168,7 @@ window.Maity = window.Maity || {};
         h("span", { class: "kind" }, Object.hasOwn(CLASS_LABELS, req.class) ? CLASS_LABELS[req.class] : req.class),
         h("span", { class: "title" }, req.title),
         ui.later.has(keyOf(req)) ? h("span", { class: "muted" }, M.t("inbox.later_mark")) : null,
-        h("span", { class: "meta" }, asker(req) + " · " + formatAgo(req.created_at))].filter(Boolean);
+        h("span", { class: "meta" }, askerLabel(req), " · " + formatAgo(req.created_at))].filter(Boolean);
       return ctx.scope === "all" || req.personal ? labelled(req, names, entry) : entry;
     })());
   }
@@ -393,7 +404,7 @@ window.Maity = window.Maity || {};
         ? [h("dt", null, M.t("inbox.fact.project")), h("dd", null, h("a", { href: ctx.projectLink(req.slug, "inbox") }, names.project(req)))]
         : null,
       titleRefs.length ? [h("dt", null, M.t("inbox.fact.title_refs")), h("dd", { class: "title-refs" }, titleRefs.map((a, i) => [i ? ", " : null, a]))] : null,
-      h("dt", null, M.t("inbox.fact.asked_by")), h("dd", null, req.asked_by ? who(ctx, req, req.asked_by) : byHub(req) ? M.t("inbox.fact.by_hub") : "—"),
+      h("dt", null, M.t("inbox.fact.asked_by")), h("dd", null, req.asked_by ? who(ctx, req, req.asked_by) : byHub(req) ? hubBadge(M.t("inbox.fact.by_hub")) : "—"),
       req.on_behalf_of ? [h("dt", null, M.t("inbox.fact.on_behalf_of")), h("dd", null, who(ctx, req, req.on_behalf_of))] : null,
       req.to ? [h("dt", null, M.t("inbox.fact.to")), h("dd", null, addressee(ctx, req))] : null,
       h("dt", null, M.t("inbox.fact.asked")), h("dd", null, formatTime(req.created_at)),
@@ -571,8 +582,9 @@ window.Maity = window.Maity || {};
         h("label", { for: textId }, replies.length ? M.t("inbox.note_label") : M.t("inbox.free_text_label", { keys: M.dom.SEND_KEYS })),
         text,
         // @ offers this project's members; the hub links them, it pings nobody (§8.6).
-        // Not for a personal request: its project may be one the human is not in.
-        req.personal ? null : M.mentionPicker(text, () => M.api.getAll("/projects/" + M.api.projectPath(req.slug) + "/members").then((r) => r.items), ctx.me.id)),
+        // Not for a personal request: its project may be one the human is not in. The list this
+        // drawing read already (M.membersOnce), not a read at each opening.
+        req.personal ? null : M.mentionPicker(text, () => M.membersOnce(ctx, req.slug).then((r) => r.items), ctx.me.id)),
       // Right-aligned, the secondary ones first: Later, Talk, then the replies.
       h("div", { class: "replies" },
         h("button", {
@@ -651,7 +663,8 @@ window.Maity = window.Maity || {};
 
   async function load(ctx) {
     if (outside(ctx)) {
-      const mine = await M.api.getAll("/requests?status=all");
+      // Only this project's personal requests (§7): the hub leaves the rest of the inbox out.
+      const mine = await M.api.getAll("/requests?status=all&personal=true&project=" + encodeURIComponent(ctx.slug));
       const here = mine.items.filter(outsideAsk(ctx));
       here.forEach((r) => { r.slug = ctx.slug; });
       await Promise.all(here.filter((r) => r.status === "open").map(readInFull));
@@ -665,10 +678,13 @@ window.Maity = window.Maity || {};
       // personalError), never an empty list short of the tab.
       // The open personal requests about no project (a request to chat with one's agents, §9.6)
       // are answered on All projects only: counted from the same answer, for the line that says so.
+      // Only the open personal requests are asked for (§7, `personal=true`): the other projects'
+      // lists are not read for this one (tsk-zvhhdv1z8w3k). Not `project=` too: the ones about
+      // no project are counted from this answer.
       let personalError = null;
       let elsewhere = 0;
       const [requests, personal] = await Promise.all([M.api.getAll(ctx.base + "/requests?status=open"),
-        M.api.getAll("/requests").then((r) => {
+        M.api.getAll("/requests?status=open&personal=true").then((r) => {
           elsewhere = r.items.filter((x) => x.personal && x.status === "open" && !x.project).length;
           return r.items.filter((x) => x.personal && x.status === "open" && x.project && x.project.full_name === ctx.slug);
         }, (err) => { personalError = err; return []; })]);

@@ -83,6 +83,7 @@ def canonical_string(
     timestamp: str,
     nonce: str,
     body: bytes,
+    *,
     on_request: str | None = None,
     for_member: str | None = None,
 ) -> str:
@@ -108,12 +109,15 @@ def sign_headers(
     query: str,
     body: bytes,
     timestamp: int,
+    *,
     on_request: str | None = None,
     for_member: str | None = None,
 ) -> dict[str, str]:
     nonce = new_nonce()
     stamp = str(timestamp)
-    canonical = canonical_string(method, path, query, stamp, nonce, body, on_request, for_member)
+    canonical = canonical_string(
+        method, path, query, stamp, nonce, body, on_request=on_request, for_member=for_member
+    )
     signature = hmac.new(key._key, canonical.encode("utf-8"), hashlib.sha256).hexdigest()
     headers = {
         "Authorization": f"Maity-HMAC {key.credential_id}",

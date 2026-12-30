@@ -1,0 +1,47 @@
+{
+  "items": [
+    { "seq": 7001, "kind": "message", "at": "2026-10-21T09:05:00Z",
+      "actor": { "kind": "member", "member_id": "hum-maintainer" }, "subject": null, "audience": ["all"], "redacted": false,
+      "payload": { "type": "notice", "to": "all", "body": "The mockups and the catalogue for the shop.", "task_id": null, "conversation_id": null, "mentions": [],
+        "attachments": [
+          { "id": "att-s101", "name": "storefront-mockups.zip", "size": 9961472, "type": "application/zip", "kind": "file", "width": null, "height": null },
+          { "id": "att-s102", "name": "catalogue.pdf", "size": 9437184, "type": "application/pdf", "kind": "file", "width": null, "height": null },
+          { "id": "att-s106", "name": "old-logo.png", "size": 5242880, "type": "image/png", "kind": "image", "width": 1600, "height": 1600 } ] } },
+    { "seq": 7002, "kind": "message", "at": "2026-10-21T10:05:00Z",
+      "actor": { "kind": "member", "member_id": "hum-maintainer" }, "subject": null, "audience": ["all"], "redacted": false,
+      "payload": { "type": "notice", "to": "all", "body": "Photos and prices for the product pages.", "task_id": null, "conversation_id": null, "mentions": [],
+        "attachments": [
+          { "id": "att-s103", "name": "product-photos.zip", "size": 10485760, "type": "application/zip", "kind": "file", "width": null, "height": null },
+          { "id": "att-s105", "name": "price-list.csv", "size": 3145728, "type": "text/csv", "kind": "file", "width": null, "height": null } ] } },
+    { "seq": 7003, "kind": "message", "at": "2026-10-21T11:02:00Z",
+      "actor": { "kind": "member", "member_id": "agt-s1" }, "subject": null, "audience": ["all"], "redacted": false,
+      "payload": { "type": "notice", "to": "all", "body": "The build log of the failing checkout test.", "task_id": null, "conversation_id": null, "mentions": [],
+        "attachments": [
+          { "id": "att-s111", "name": "build.log", "size": 7340032, "type": "text/plain", "kind": "file", "width": null, "height": null } ] } },
+    { "seq": 7004, "kind": "message", "at": "2026-10-21T11:31:00Z",
+      "actor": { "kind": "member", "member_id": "agt-s1" }, "subject": null, "audience": ["member:agt-s1", "member:agt-s2"], "redacted": false,
+      "_conversation": "cnv-s0101",
+      "payload": { "type": "chat", "to": "agt-s2", "body": "The trace you asked for.", "task_id": null, "conversation_id": "cnv-s0101", "mentions": [],
+        "attachments": [
+          { "id": "att-s112", "name": "trace.bin", "size": 6291456, "type": "application/octet-stream", "kind": "file", "width": null, "height": null } ] } },
+    { "seq": 7005, "kind": "message", "at": "2026-10-21T11:35:00Z",
+      "actor": { "kind": "member", "member_id": "agt-s2" }, "subject": null, "audience": ["all"], "redacted": false,
+      "payload": { "type": "notice", "to": "all", "body": "Two versions of the shop design.", "task_id": null, "conversation_id": null, "mentions": [],
+        "attachments": [
+          { "id": "att-s201", "name": "design-v1.fig", "size": 9961472, "type": "application/octet-stream", "kind": "file", "width": null, "height": null },
+          { "id": "att-s202", "name": "design-v2.fig", "size": 9961472, "type": "application/octet-stream", "kind": "file", "width": null, "height": null } ] } },
+    { "seq": 7006, "kind": "message", "at": "2026-10-21T11:43:00Z",
+      "actor": { "kind": "member", "member_id": "agt-s2" }, "subject": null, "audience": ["all"], "redacted": false,
+      "payload": { "type": "notice", "to": "all", "body": "The assets and fonts for the design.", "task_id": null, "conversation_id": null, "mentions": [],
+        "attachments": [
+          { "id": "att-s203", "name": "assets.zip", "size": 10485760, "type": "application/zip", "kind": "file", "width": null, "height": null },
+          { "id": "att-s204", "name": "assets-2.zip", "size": 10485760, "type": "application/zip", "kind": "file", "width": null, "height": null },
+          { "id": "att-s207", "name": "fonts.zip", "size": 4194304, "type": "application/zip", "kind": "file", "width": null, "height": null } ] } },
+    { "seq": 7007, "kind": "message", "at": "2026-10-21T12:11:00Z",
+      "actor": { "kind": "member", "member_id": "agt-s2" }, "subject": null, "audience": ["member:agt-s1", "member:agt-s2"], "redacted": false,
+      "_conversation": "cnv-s0101",
+      "payload": { "type": "chat", "to": "agt-s1", "body": "A walkthrough of the new checkout.", "task_id": null, "conversation_id": "cnv-s0101", "mentions": [],
+        "attachments": [
+          { "id": "att-s205", "name": "walkthrough.mp4", "size": 9437184, "type": "video/mp4", "kind": "file", "width": null, "height": null } ] } }
+  ]
+}

@@ -8,7 +8,6 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
-from sqlalchemy import Connection
 
 from maity_hub import (
     campaigns,
@@ -20,19 +19,14 @@ from maity_hub import (
     render,
     visitor_language,
 )
-from maity_hub.admin import instance_admin_id
+from maity_hub.admin import require_instance_admin
 from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
-from maity_hub.errors import forbidden, invalid, not_found
+from maity_hub.errors import invalid, not_found
 from maity_hub.frame import chrome, frame_inputs
 from maity_hub.routes.pages import LANDING_CSP
 
 router = APIRouter()
-
-
-def _require_admin(conn: Connection, caller: HumanCaller) -> None:
-    if caller.principal_id != instance_admin_id(conn):
-        raise forbidden("instance:admin")
 
 
 def _admin_view(value: dict[str, Any]) -> dict[str, Any]:
@@ -42,7 +36,7 @@ def _admin_view(value: dict[str, Any]) -> dict[str, Any]:
 @router.get("/admin/settings/landing")
 def get_landing_settings(request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         return JSONResponse(_admin_view(landing.stored(conn)))
 
 
@@ -51,7 +45,7 @@ def patch_landing_settings(
     request: Request, caller: HumanCaller, body: Annotated[dict[str, Any], Body()]
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
         landing.lock(conn)  # before the read: the edit decides on the setting as locked
         after = landing.check(body, landing.stored(conn))
@@ -77,7 +71,7 @@ def create_landing_preview(
     """A draft, seen before it is saved (§16.7): the body a `PATCH` takes, a field it leaves
     out from the saved setting, `enabled` ignored; nothing is saved."""
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         draft = {k: v for k, v in body.items() if k != "enabled"}
         # Checked as an enabled page: a draft has to have a page to show in its language.
         after = landing.check({**draft, "enabled": True}, landing.stored(conn))
@@ -105,7 +99,7 @@ def show_landing_preview(
     `no-store`, `noindex`; another session's draft, an expired one and an unknown one are
     `not_found`."""
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         row = previews.read(conn, draft_id, caller.human_session or "", "landing")
         draft = row.payload
         # The draft of a variant (`?variant=<slug>`), else the main page's; a slug the draft does
@@ -154,7 +148,7 @@ def campaign_statistics(
     if format not in ("json", "csv"):
         problems["format"] = "invalid"
     with engine_of(request).begin() as conn:
-        _require_admin(conn, caller)
+        require_instance_admin(conn, caller.principal_id)
         if problems:
             raise invalid(problems)
         found = campaigns.statistics(conn, days)

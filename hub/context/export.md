@@ -106,9 +106,11 @@ A record's data is shown by an allow-list of keys per type
 Every stored key that is the account's own and no secret is on it, the
 second factor's counters (`recovery_codes_left`, and the daily limit's
 `day`, `unlocks`, `password_generation`) included, as the lead ruled.
-The document is read in one transaction at REPEATABLE READ
-(`db.snapshot`, the notifications' snapshot), so a record committed after
-a membership ended cannot be judged by the membership read before it.
+The document is read in one transaction that reads one moment
+(`db.read_snapshot`, as the notifications read: REPEATABLE READ on the
+server engines, a read transaction on SQLite that holds up no writer,
+persistence.md 465ebcb0), so a record committed after a membership ended
+cannot be judged by the membership read before it.
 
 **Reason:** the schema test listed tables the export skipped only because
 §2.9 did not name them, while the rule is "what is about the caller or

@@ -21,6 +21,7 @@ own (`pragmas=True`) takes it in."""
 
 from __future__ import annotations
 
+import re
 import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -32,6 +33,26 @@ from sqlalchemy.engine import URL
 
 # The block being counted, as the context its statements run in sees it; None outside one.
 _measured: ContextVar[object | None] = ContextVar("measured_call", default=None)
+
+_SELECT = re.compile(r"^\s*SELECT\b", re.IGNORECASE)
+_TOKEN = re.compile(r"[()]|\bFROM\s+(\w+)", re.IGNORECASE)
+
+
+def outer_table(statement: str) -> str | None:
+    """The first table of a standalone SELECT's own FROM: the first `FROM` at no depth of
+    parentheses, so a subquery in its select list (an EXISTS, a scalar subquery) is not taken
+    for it. None for any other statement, or a SELECT whose FROM is a subquery."""
+    if not _SELECT.match(statement):
+        return None
+    depth = 0
+    for token in _TOKEN.finditer(statement):
+        if token.group(0) == "(":
+            depth += 1
+        elif token.group(0) == ")":
+            depth -= 1
+        elif depth == 0:
+            return token.group(1)
+    return None
 
 
 def _database(url: URL) -> tuple[Any, ...]:
@@ -110,6 +131,54 @@ def count_ok(engine: Engine, call: Any, async_engines: bool = True) -> int:
     seen, answer = count_answer(engine, call, async_engines)
     assert answer.status_code == 200, answer.text
     return seen
+
+
+def counts_for(
+    engine: Engine,
+    call: Callable[[], Any],
+    grow: Callable[[int], None],
+    sizes: tuple[int, ...] = (1, 5),
+    have: int = 0,
+    async_engines: bool = False,
+) -> tuple[int, ...]:
+    """The statements `call` sends with each of `sizes` rows, as `count_answer` counts them:
+    `grow(n)` adds `n` rows, from the `have` the test starts with to each size in turn. One
+    call before the first count, so a one-time write of a first read (a presence, a baseline)
+    is not taken for row cost; each counted call must answer 200. Without `async_engines` the
+    sign-in's statements on the app's async engine are not counted (`list_rows`, which
+    measures 3 against 30 rows the same way)."""
+    first = call()
+    assert getattr(first, "status_code", 200) == 200, first.text
+    found: list[int] = []
+    for size in sizes:
+        assert size >= have, f"the sizes grow: {sizes}, {have} rows there"
+        grow(size - have)
+        have = size
+        seen, answer = count_answer(engine, call, async_engines)
+        assert getattr(answer, "status_code", 200) == 200, answer.text
+        found.append(seen)
+    return tuple(found)
+
+
+def in_lists(statement: str) -> list[int]:
+    """How many values each `IN (…)` of `statement` binds, as the driver receives it: the
+    top-level commas up to the list's own closing bracket, plus one. A named placeholder holds
+    brackets of its own (`%(id_1_1)s` on PostgreSQL and MariaDB), so the list ends where its
+    brackets balance, not at the first `)`; a qmark list (`?, ?` on SQLite) counts the same."""
+    widths: list[int] = []
+    upper = statement.upper()
+    at = upper.find(" IN (")
+    while at != -1:
+        end = at + len(" IN (")
+        depth, commas = 1, 0
+        while depth and end < len(statement):
+            char = statement[end]
+            depth += {"(": 1, ")": -1}.get(char, 0)
+            commas += char == "," and depth == 1
+            end += 1
+        widths.append(commas + 1)
+        at = upper.find(" IN (", end)
+    return widths
 
 
 def count_executions(engine: Engine, call: Any) -> int:

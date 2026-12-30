@@ -520,11 +520,13 @@ every redaction is easier to keep right than a second, looser one.
 
 **Id:** b5b1218b-e4e1-422e-86cb-ef5d41c9a4d9
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the maintainer's request of 2026-11-04 (card tsk-g8ts5vxhj1md); the coordinator's rulings the same day on the contract draft and on the review findings of its pull request (#1380), each review round; contract in `docs/api.md` §6.1 "Restricted access", §6.4 "Restricted text"
+**Verification:** contradicted — 2026-12-22: its owner-change clauses (an owner change as a way into the set, the hub's narrowing of a `nobody_except` list with a `left` event, and the reason and rejected alternatives built on them) contradict 2543fb47, an agent profile's owner never changes, and `docs/api.md` §6.1 and §6.4 no longer describe them; the rest is to be re-checked before the entry is rewritten
 **Revisit when:** the text must stay unreadable to the instance's operators, an owner or admin needs to read every text without entering the set, or the hub learns which instance of an agent acts
 **See:** cards.md#cards-carry-links-an-edit-history-and-notes-a-note-never-changes-the-card — 4e1208f1-4ca9-45ad-9005-3327b2638a0c — as of 2026-11-04
+**See:** members.md#an-agent-profiles-owner-never-changes-there-is-no-hand-over-of-agents — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 A card may carry one small plain-text value outside every card field,
 read and written only by the members of a set the project names in

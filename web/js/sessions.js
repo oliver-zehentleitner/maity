@@ -5,9 +5,10 @@
 // and a held address change (§2.6.3) to approve or reject. What this
 // session may do follows the hub's rules, said before it is tried: one not
 // in good standing ends no session in good standing, and while under an
-// hour old no older one. The banner of a mail sign-in shows in every other
-// session, on every page, while the session it reports is not confirmed and
-// it, or one that session approved, is still active, read or not (§2.6.5).
+// hour old no older one. The banner of a mail or provider sign-in shows in
+// every other session, on every page, while the session it reports is not
+// confirmed and it, or one that session approved, is still active, read or
+// not (§2.6.5, §2.11.3).
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -17,10 +18,18 @@ window.Maity = window.Maity || {};
 
   const HOUR = 3600 * 1000;
   const OK_BADGE = "badge ok";
-  // How a session signed in, and how it ended, in words from the catalog when drawn.
+  // A sign-in provider's name (§2.11), for the login page's buttons and the sessions alike: a fixed
+  // map, never the hub's label, and the raw id for any other, so that a session of a provider since
+  // switched off or unknown to this page still says which it was (web/context/account.md).
+  const PROVIDER_LABELS = { github: "GitHub", gitlab: "GitLab" };
+  const providerLabel = (id) => (Object.hasOwn(PROVIDER_LABELS, id) ? PROVIDER_LABELS[id] : String(id));
+  // How a session signed in, and how it ended, in words from the catalog when drawn; a provider
+  // sign-in by the provider's name.
   const METHOD_WORDS = {
     password: () => M.t("sessions.method.password"), device_code: () => M.t("sessions.method.device_code"),
     email_link: () => M.t("sessions.method.email_link"), email_code: () => M.t("sessions.method.email_code"),
+    register: () => M.t("sessions.method.register"),
+    provider: (s) => providerLabel(s.provider || s.method),
   };
   const ENDED_LINES = {
     logout: (o) => M.t("sessions.ended.logout", o), revoked: (o) => M.t("sessions.ended.revoked", o),
@@ -28,7 +37,7 @@ window.Maity = window.Maity || {};
     password_change: (o) => M.t("sessions.ended.password_change", o),
     second_factor_reset: (o) => M.t("sessions.ended.second_factor_reset", o),
   };
-  const methodOf = (s) => (Object.hasOwn(METHOD_WORDS, s.method) ? METHOD_WORDS[s.method]() : s.method);
+  const methodOf = (s) => (Object.hasOwn(METHOD_WORDS, s.method) ? METHOD_WORDS[s.method](s) : s.method);
   // A session's line: how and when it signed in, last seen, and who approved it, as one sentence.
   function lineOf(s, sessions) {
     const o = { method: methodOf(s), when: formatTime(s.created_at), from: s.created ? s.created.ip : s.ip, ago: formatAgo(s.last_seen_at), ip: s.ip };
@@ -40,7 +49,9 @@ window.Maity = window.Maity || {};
     const o = { when: formatTime(held.requested_at), device: device(from), ip: from.created ? from.created.ip : from.ip };
     return from.good_standing ? M.t("sessions.address.asked_from", o) : M.t("sessions.address.asked_from_unconfirmed", o);
   }
-  const MAIL = ["email_link", "email_code"];
+  // The sign-ins the banner reports (§2.6.5): every mail sign-in, and every provider sign-in, which
+  // §2.11.3 makes an alert under the same rules.
+  const ALERTED = ["email_link", "email_code", "provider"];
 
   // The hub's refusals, in words (§2.6.5, §2.6.3).
   function said(err) {
@@ -57,11 +68,31 @@ window.Maity = window.Maity || {};
     return (await M.api.get("/me/notifications?limit=0")).pinned || [];
   }
 
-  // What the hub has: the sessions (ended ones too) and the unread security items.
+  // What the hub has: the sessions (ended ones too), the unread security items and the notification
+  // settings, which carry a held address change. The three are read together. The first two
+  // are what the page stands on: a failed read of either fails the draw. The settings are read
+  // apart: a failed read is kept as `settingsError`, so the held change is said to be unreadable
+  // rather than left out (§2.6.3).
   async function load() {
-    const sessions = (await M.api.get("/auth/sessions?ended=true")).items;
-    const alerts = await unreadAlerts();
-    return { sessions, alerts, current: sessions.find((s) => s.current) || null };
+    // Started together. Each outcome is kept apart as soon as its read starts, so no read that fails
+    // while another is still pending is left unhandled. The outcomes are then awaited and checked one
+    // after another, in the order the reads were made before they ran together: the sessions, then
+    // the alerts, then the settings. A failed sessions read is said before a failed alerts read,
+    // whichever of them fails first, and a failed sessions or alerts read is said as soon as it is
+    // known, without waiting for a later read that may be slow or never answer. A failed settings
+    // read is kept as `settingsError`.
+    const settled = (read) => read.then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }));
+    const listedRead = settled(M.api.get("/auth/sessions?ended=true"));
+    const alertsRead = settled(unreadAlerts());
+    const settingsRead = settled(M.api.get("/me/notification-settings"));
+    const listed = await listedRead;
+    if (!listed.ok) throw listed.error;
+    const alerts = await alertsRead;
+    if (!alerts.ok) throw alerts.error;
+    const settings = await settingsRead;
+    const sessions = listed.value.items;
+    return { sessions, alerts: alerts.value, settings: settings.ok ? settings.value : null, settingsError: settings.ok ? null : settings.error,
+      current: sessions.find((s) => s.current) || null };
   }
 
   // Times as instants, on the hub's clock (M.api.now carries its offset).
@@ -100,7 +131,7 @@ window.Maity = window.Maity || {};
     const direct = sessions.filter((x) => x.approved_by === s.id);
     return direct.concat(...direct.map((x) => approvedBy(sessions, x)));
   }
-  // What keeps a mail sign-in's banner up: the session, or one it approved, still active.
+  // What keeps a sign-in's banner up: the session, or one it approved, still active.
   const liveOf = (sessions, s) => [s].concat(approvedBy(sessions, s)).filter((x) => !x.ended_at);
 
   // "This was me" on a sign-in (§2.6.5); it marks nothing read, a sign-in
@@ -108,10 +139,22 @@ window.Maity = window.Maity || {};
   async function confirm(s) {
     await M.api.post("/auth/sessions/" + encodeURIComponent(s.id) + "/confirm", {});
   }
-  // Mark an alert read without confirming anything (§18.3). The hub answers
-  // 200 and names in `skipped` what this session may not mark.
-  async function markRead(alert) {
-    const answer = await M.api.post("/me/notifications/read", { ids: [alert.id] });
+  // Mark notifications read (POST /me/notifications/read, §18.3), the one call for the bell, the
+  // notifications page and this section. The hub answers 200 and names in `skipped` what this
+  // session may not mark. The answer is handed on as the hub gave it, and each place reads `skipped`
+  // as it did before: the section and the bell read it from the answer itself, so an answer with no
+  // body (204, or a JSON null) is a failure there; the notifications page tolerates it.
+  async function markRead(body) {
+    return M.api.post("/me/notifications/read", body);
+  }
+  // The current session, read without the ended ones (which are 30 days more): what a place needs that
+  // only judges an alert against this session. Null when none is current; a failed read rejects.
+  async function current() {
+    return (await M.api.get("/auth/sessions")).items.find((s) => s.current) || null;
+  }
+  // Mark an alert read without confirming anything (§18.3), or say why not.
+  async function markAlert(alert) {
+    const answer = await markRead({ ids: [alert.id] });
     const left = (answer.skipped || []).find((x) => x.id === alert.id);
     if (left) throw Object.assign(new Error(M.t("sessions.mark_read.refused")), { details: { reason: left.reason } });
   }
@@ -160,7 +203,7 @@ window.Maity = window.Maity || {};
     // "Mark read" for an alert with no sign-in in the list to confirm.
     const markButton = (cur, alert, label) => (mayMark(cur, alert, null)
       ? h("button", { type: "button", class: "small", "aria-label": M.t("sessions.mark_read.label", { what: label }),
-        onclick: () => act(M.t("sessions.marking"), () => markRead(alert), M.t("sessions.marked_read", { what: label })) }, M.t("sessions.mark_read"))
+        onclick: () => act(M.t("sessions.marking"), () => markAlert(alert), M.t("sessions.marked_read", { what: label })) }, M.t("sessions.mark_read"))
       : null);
 
     async function draw() {
@@ -171,7 +214,7 @@ window.Maity = window.Maity || {};
         append(clear(body), h("p", { class: "send-status failed" }, M.t("sessions.read_failed", { reason: err.message })));
         return null;
       }
-      const { sessions, alerts, current: cur } = data;
+      const { sessions, alerts, settings, settingsError, current: cur } = data;
       const active = sessions.filter((s) => !s.ended_at);
       const ended = sessions.filter((s) => s.ended_at);
       const others = active.filter((s) => !s.current);
@@ -210,7 +253,7 @@ window.Maity = window.Maity || {};
         ended.length ? h("details", { class: "sessions-ended" },
           h("summary", null, M.t("sessions.ended_list", { count: ended.length })),
           h("ul", null, ended.map(endedRow))) : null,
-        await addressChange(ctx, cur, sessions, act, stepSlot));
+        addressChange(cur, sessions, settings, settingsError, act, stepSlot));
       return data;
     }
     // Crossing an hour or a day of age changes what this session may do
@@ -230,12 +273,12 @@ window.Maity = window.Maity || {};
   // session at least a day old, reject good standing; both name the change.
   // Which session asked is said: the 24-hour rule exists for a change filed
   // from a session that is not confirmed.
-  async function addressChange(ctx, cur, sessions, act, stepSlot) {
-    let settings;
-    try {
-      settings = await M.api.get("/me/notification-settings");
-    } catch (err) {
-      return null;
+  // A decision this section exists for is never left out unsaid: where the settings could not be
+  // read, a line says so, with the reason, in the place of the block.
+  function addressChange(cur, sessions, settings, settingsError, act, stepSlot) {
+    if (settingsError) {
+      return h("p", { class: "send-status failed address-change-unread", role: "status" },
+        M.t("sessions.address.read_failed", { reason: (settingsError && settingsError.message) || String(settingsError) }));
     }
     const held = settings && settings.email && settings.email.address_change;
     if (!held) return null;
@@ -267,11 +310,12 @@ window.Maity = window.Maity || {};
     return (await M.api.get("/auth/sessions?ended=true")).items;
   }
 
-  // The mail sign-in banner (§2.6.5): in every other session, while the
-  // session it reports is not confirmed and it, or one it approved, is still
-  // active, whether its alert is read or not, so that tidying the bell never
-  // removes it. End this session ends those that are, asking nothing more,
-  // and follows the same rules as the list; This was me only where allowed.
+  // The sign-in banner (§2.6.5): for a mail or a provider sign-in (§2.11.3), in every other
+  // session, while the session it reports is not confirmed and it, or one it approved, is still
+  // active, whether its alert is read or not, so that tidying the bell never removes it. A
+  // provider sign-in reads "New sign-in with <provider>", a mail sign-in "by mail". End this
+  // session ends those that are, asking nothing more, and follows the same rules as the list;
+  // This was me only where allowed.
   // reading: the sessions read already (bannerSessions(), started before the view, tsk-qw08c8ds214g);
   // without it they are read now.
   async function banner(ctx, onChange, reading) {
@@ -282,7 +326,7 @@ window.Maity = window.Maity || {};
       return null;
     }
     const cur = sessions.find((s) => s.current) || null;
-    const shown = sessions.filter((s) => !s.current && MAIL.includes(s.method) && !s.good_standing)
+    const shown = sessions.filter((s) => !s.current && ALERTED.includes(s.method) && !s.good_standing)
       .map((s) => ({ s, live: liveOf(sessions, s).filter((x) => !x.current) }))
       .filter(({ live }) => live.length);
     if (!shown.length) return null;
@@ -301,8 +345,10 @@ window.Maity = window.Maity || {};
     shown.forEach(({ s, live }, i) => {
       const why = live.map((x) => cannotEnd(cur, x)).find(Boolean) || null;
       const through = live.filter((x) => x.id !== s.id);
+      const facts = { device: device(s), ip: s.created ? s.created.ip : s.ip, when: formatTime(s.created_at) };
       append(box, h("div", { class: "flag" },
-        h("p", null, M.t("sessions.banner.new", { device: device(s), ip: s.created ? s.created.ip : s.ip, when: formatTime(s.created_at) }),
+        h("p", null, s.method === "provider" ? M.t("sessions.banner.new_provider", Object.assign({ provider: methodOf(s) }, facts))
+          : M.t("sessions.banner.new", facts),
           s.ended_at ? [" ", M.t("sessions.banner.ended_but", { devices: M.fmt.list(through.map(device)) })]
             : through.length ? [" ", M.t("sessions.banner.approved", { devices: M.fmt.list(through.map(device)) })] : null),
         h("button", { type: "button", class: "small", disabled: why ? true : null, "aria-describedby": why ? "banner-why-" + i : null,
@@ -314,5 +360,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.sessions = { section, banner, bannerSessions, said, mayConfirm, mayConfirmSession, mayMark, confirm, device, methodOf };
+  M.sessions = { section, banner, bannerSessions, said, mayConfirmSession, mayMark, markRead, current, device, methodOf, providerLabel };
 })(window.Maity);

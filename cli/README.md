@@ -46,7 +46,7 @@ The runner (`maity-runner`) does not run there: use WSL. So far this was run in 
 been tried against a real hub on a Windows machine.
 
 `maity --version` prints the release version and build revision:
-`maity 0.1.2 (build <revision>)`. A `-dirty` suffix means the CLI
+`maity 0.1.3 (build <revision>)`. A `-dirty` suffix means the CLI
 source had uncommitted changes. Wheels carry a stamp made from the
 source repository; a source distribution preserves it when rebuilt
 without Git. Source and editable checkouts show their current revision.
@@ -207,6 +207,28 @@ was started, and not to poll on a timer; stdout stays the JSON alone.
 Under a runner (`MAITY_SUPERVISOR` set, which starts the next run itself)
 and with `--keep-cursor` (the runner's own wait) that line is left out, as
 on every other exit.
+
+The hub lets one wait per credential run: a second one ends the first
+with exit 6. So a wait that finds another one of its credential still
+running on this machine warns before it starts, as its first line on
+stderr, and starts anyway:
+`maity: a wait is already running for this credential, PID 4711: the hub lets only one wait per credential run, so starting this one ends that one with exit 6`.
+It is a warning, not a lock: nothing is refused or delayed, stdout and
+the exit codes are as before, and the wait it names ends with exit 6 as
+it always did. A wait writes `wait.json` beside the state when it starts
+(its PID, its process's start time, the time by which it must have ended
+and the credential's fingerprint; mode 0600), over the marker of the
+wait before it, and never removes it: the file of a wait that has ended
+stays until the next wait overwrites it. A marker whose process is
+gone, is another process by its start time, or belongs to another
+credential warns nothing, and neither does one that cannot be read; a
+state directory that cannot be written gets no marker, and the wait runs
+as before. Where the system names no start time of a process (macOS), a
+running PID counts only until the time the marker's wait must have ended
+by, so there the warning can be wrong: a PID given to another process
+before that time is taken for a wait that has already ended. Two waits
+started in the same instant, or on different machines or in different
+containers, are not seen.
 
 `--related` keeps a message or request, a project state, policy or rules
 change, an event that mentions you or is about you (its `subject` or
@@ -566,7 +588,7 @@ transferred project needs no new join.
 | `maity watch <card>`, `maity unwatch <card>` | `PUT` / `DELETE …/tasks/{card}/watch` (§6.4): its status changes and updates wake you; `maity task show` prints `watching` |
 | `maity say --type update --task ID "…"` | `POST …/events` (§6.4, §8.4), no `<to>`: news on a card for everyone watching it |
 | `maity checkpoint <card> -m LAST --next NEXT` | `POST …/tasks/{card}/checkpoint` (§6.4), with `branch` and `head` from git; `--no-code` sends neither |
-| `maity say <to> "…" --type T [--task ID] [--review-file PATH]` | `POST …/events` (§8.4); `<to>` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or a handle, current or former, or `<handle>#<instance>` (resolved to the id, see below); `T` is `interface_change`, `blocker`, `go_request`, `review_result`, `handover`, `notice` or `update`, which needs `--task`. A `review_result` needs `--review-file PATH` (`-` for stdin): the review object of §8.4 (`subject`, `head`, `verdict`, `cites`) as JSON, sent as given. Before sending, each cite is read at `head` in the local clone: a quote that is not on the named line or not in the file refuses the send with exit 1 and names the cite; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history; without a clone or the commit the message goes out with a note on stderr that the cites were not checked. Any other type refuses it, and the message and the review cannot both come from stdin |
+| `maity say <to> "…" --type T [--task ID] [--review-file PATH]` | `POST …/events` (§8.4); `<to>` is `all`, `role:<role>`, `trust:owner`, `trust:admin`, a member id or a handle, current or former, or `<handle>#<instance>` (resolved to the id, see below); `T` is `interface_change`, `blocker`, `go_request`, `review_result`, `handover`, `notice` or `update`, which needs `--task`. A `review_result` needs `--review-file PATH` (`-` for stdin): the review object of §8.4 (`subject`, `head`, `verdict`, `cites`, and `model`, the model that reviewed, where the session reports none or a bridge sends it: required by the hub while the project's `review_approvals` is above 0, §6.36) as JSON, sent as given. Before sending, each cite is read at `head` in the local clone: a quote that is not on the named line or not in the file refuses the send with exit 1 and names the cite; a cite without a line may also quote what the history removed, and a shallow clone sends such a cite with a note, as it can't see that history; without a clone or the commit the message goes out with a note on stderr that the cites were not checked. Any other type refuses it, and the message and the review cannot both come from stdin |
 | text from stdin or a file | the text argument `-` reads standard input: `say <to> -`, `say --chat C -`, `ask -`, `note add CARD -`, `report --summary -`, `checkpoint -m -` or `--next -` (one per command). `--body-file FILE` for `say`, `ask` and `note add`, `--summary-file` for `report`, `--last-file` and `--next-file` for `checkpoint`. Use it for Markdown with `code` spans or `$(…)`, with a quoted heredoc (`- <<'EOF'`): inline in double quotes, the shell runs them first. Inline text with a gap where a word was (two spaces, a space before punctuation) or an odd number of backticks gets a warning; it is still sent |
 | `maity say human "…"` | `POST …/conversations/{own member id}/messages` (§9): the chat with the human who owns the agent |
 | `maity say --chat <conversation> "…"` | `POST …/conversations/{id}/messages` (§9): a group chat, or the agent's own member id (the same as `say human`); no `--type`, no `--task` |
@@ -873,8 +895,11 @@ unless told otherwise. A note's text is printed with terminal control
 sequences removed.
 
 `link add` sends a GitHub issue or pull request URL as a forge link,
-which the hub observes (§6.13), and any other https URL, another forge's
-issue included, as a plain link it never fetches. `--plain` keeps a forge URL plain, for
+which the hub observes (§6.13), and so a GitLab merge request URL
+(`https://<host>/<group>[/<subgroup>…]/<project>/-/merge_requests/<n>`,
+a path of 2 to 22 segments, on any host: whether the hub reads that host
+is its call, §17.4.1). Any other https URL, another forge's issue
+included (a GitLab issue too), goes as a plain link it never fetches. `--plain` keeps a forge URL plain, for
 an issue of another repository. Whether a forge URL belongs to the
 project's repository is the hub's call. `link list` shows each link
 with the state and title the hub last observed.
@@ -1110,8 +1135,8 @@ options.
 
 ## `maity gh`
 
-A placed agent's pull requests, on its own clone's repository only: the
-repository the runner recorded for the clone, never one the command line or
+A placed agent's pull requests and CI runs, on its own clone's repository
+only: the repository the runner recorded for the clone, never one the command line or
 the environment names. gh itself does not run in a placed session; `maity
 gh` runs it outside the sandbox, in an empty directory, and takes only
 these shapes (`maity gh --help`):
@@ -1120,23 +1145,176 @@ these shapes (`maity gh --help`):
 maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]
 maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]
 maity gh pr list [--limit <n, at most 1000>] [--json]
-maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>)
-maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>)
-maity gh pr ready [<number> | <branch>]
+maity gh pr edit <number> --body-file <file in this clone or the scratch>
 maity gh run list --commit <sha>
 maity gh run view <run id> [--job <job id>] [--log-failed]
+maity gh pr merge <number> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>)
+maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>)
+maity gh pr ready [<number> | <branch>]
 ```
 
 `pr list` prints the open pull requests, one line each as `<number>
 <head commit> <true|false> <head branch>` (`true`: the head is on a fork),
 or with `--json` the same four fields as a JSON array. With more open than
-`--limit` (200 by default) it lists none and exits 1. Every command needs
-`pull_requests = true` in the repository's grant on the runner; `pr
-merge`, `pr edit`, `pr ready` and `run list|view` are the lead commands,
+`--limit` (200 by default) it lists none and exits 1. `pr edit <number>
+--body-file <file>` sets the body only, of your own pull request: its
+head is the clone's current branch on the clone's repository (not a
+fork). The body passes the checks `pr create` makes, no attribution line
+(`Generated with`, `Generated by`, `Co-Authored-By:` or `Claude-Session:`
+at a line's start) among them. `run list --commit <sha>` prints the CI
+runs of a commit (the full sha) as JSON, and `run view <run id>` a run
+with its jobs and their ids; with `--log-failed` it prints the failed
+steps' log, its last 400 lines, and says when it cut it. With several
+failed jobs, give `--job <job id>` to get one job's failed steps. Both
+only read, and only the runs of the clone's repository. Every command
+needs `pull_requests = true` in the repository's grant on the runner; `pr
+merge`, `pr ready` and the wider `pr edit` (any pull request of the
+repository, its title too, by number or branch) are the lead commands,
 which also need `lead = true` there and a member whose role the hub names
-`manager` (or a project role built on it).
+`manager` (or a project role built on it). `pr merge` asks the hub which
+head it may merge. While the project asks for no approved head
+(`policy.head_approvals` is 0, the default, or the hub does not know the
+setting yet), it merges the head you name, and `--match-head-commit` is
+required. Once the project asks for one (`head_approvals` above 0), it
+merges only the head the hub names as approved, pinned to exactly that
+commit: `--match-head-commit` may be left out, and one that names another
+head is refused. Without an approved head, or when the hub's answer does
+not say, nothing is merged: the command prints `maity: not merged: …`
+with the reason and exits 4.
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
-has the details.
+has the details. On a repository the runner lists as GitLab (its
+`[forges]`, gitlab.com built in), `maity gh` refuses and says so; the one
+GitLab command is the lead's merge, `maity glab mr merge` (next section).
+
+## `maity glab`
+
+A placed lead's merge of a GitLab merge request, on its own clone's
+project only: the project the runner recorded for the clone. It is maity's
+own command and calls GitLab's API itself; GitLab's `glab` CLI does not
+run in a placed session. One shape (`maity glab --help`):
+
+```
+maity glab mr merge <iid> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>)
+```
+
+The command reads its token source from a record of the runner's,
+`forge_token`, which the runner writes at each start of a placement whose
+repository grant names a token file (`forge_token_file`, beside
+`pull_requests` and `lead`). Without that key every call ends with "the
+runner names no token source for this clone's repository".
+[`runner/README.md`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/README.md)
+has the key, what the file must hold,
+and what an admin should weigh when choosing a token: `maity` reads the
+file as the agents' user, so every process of that user outside a sandbox
+can read it too.
+
+The merge is a squash merge by iid (`!<iid>`), under the same grants as
+`maity gh pr merge`: `pull_requests = true` and `lead = true` in the
+repository's grant on the runner, and a member whose role the hub names
+`manager` (or a project role built on it), asked at each call. It asks the
+hub which head it may merge, exactly as `maity gh pr merge` does: while
+the project asks for no approved head, it merges the head you name and
+`--match-head-commit` is required; once it asks for one
+(`policy.head_approvals` above 0), it merges only the head the hub names
+as approved, and a `--match-head-commit` that names another head is
+refused. Either way the head is sent to GitLab as the merge call's `sha`,
+so GitLab itself refuses once the source branch has moved off it. The
+squash commit's message is `--subject`, an empty line and the body, with
+the body's footer lines left out as for a pull request.
+
+Before the merge call maity reads the project and the merge request and
+merges nothing unless all of this holds: the project is still at the
+recorded path, merges by fast-forward (`merge_method` is `ff`), allows
+squashing and has no merge train; the merge request is this project's,
+open, no draft, its head is the head to merge, and GitLab names it
+`mergeable`. A target branch that has moved (`need_rebase`), a pipeline
+that has not succeeded (`ci_must_pass`) and unresolved discussions each
+have a message of their own. maity never rebases on the server, never
+sets a merge for later, and leaves the source branch as it is.
+
+The token is read at each call from the source the `forge_token` record
+names. The record holds two lines, `v1` and then `file <absolute path>`
+or `env <NAME>`; it names the source and never holds the token. This
+version reads a `file` source: one line with the token, in a regular file
+that is opened once and not through a symbolic link. An `env` record is
+refused in words as a source it does not read yet. The token is sent only
+to `https://<host>/api/v4` of the recorded project's host, with the
+server checked against the system's trust store (`SSL_CERT_FILE` and
+`SSL_CERT_DIR` are not read) and no redirect followed, and it is in no
+output of the command: where an answer of GitLab's repeats the token, in
+whatever spelling, the output has `<forge token>` in its place.
+
+On success it prints `merged !<iid> at <sha> as <squash commit>` and
+exits 0. When GitLab says the merge request is merged and names no full
+commit id for the squash commit, the line ends after `<sha>`, the exit
+code is still 0, and a line on stderr says that the merge is made and
+that the answer named no commit id maity can show. A check that does not hold exits 4 and says `nothing merged`;
+`maity: not merged: …` is the hub's answer, as for a pull request. A merge
+call that GitLab refused or did not answer exits 1, and says when the
+merge may have taken effect all the same.
+
+## `maity git push`
+
+A placed agent's push, to its own clone's repository only: the repository
+the runner recorded for the clone, never one the command line, the
+clone's configuration or the environment names. It takes one shape
+(`maity git push --help`):
+
+```
+maity git push [origin] [<branch>] [--force-with-lease <sha>]
+```
+
+The branch (the current one if left out) goes to the same name on that
+repository. A URL, another remote, `src:dst`, `+`, a delete, a tag, a
+full ref and the default branch are refused before anything is sent; the
+only force is `--force-with-lease` with the full sha of the remote head
+you read. The default branch is read from the repository at each call,
+and when it cannot be read nothing is pushed. It runs only in a session a
+runner placed, and only where the runner keeps its records outside the
+clone (under Codex it hands the push to the runner, below). Which sessions the runner sets it up for, and
+where `git push` itself is denied, is in
+[`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session).
+
+How the push is made follows the runner's `push` record:
+
+- **GitHub** (two lines): over https, with gh's login as the only
+  credential helper and no redirect followed.
+- **GitLab** (a first line `gitlab`): over ssh, and only where the runner
+  also wrote a `push_ssh` record, which names the ssh program, the socket
+  of an ssh agent that holds the repository's push key, the port and the
+  host's keys
+  ([the record](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push_ssh-record)).
+  maity reads no key and no key file. ssh is started with a fixed
+  argument list: no configuration file (`-F none`, so neither
+  `~/.ssh/config` nor the system's), no identity file, no agent but the
+  record's, the record's host keys only and checked strictly, no prompt,
+  no proxy or jump host, no forwarding. Before git starts, maity looks
+  whether the agent's socket takes a connection from where it runs, and
+  says so in words when it does not (a sandbox that blocks Unix sockets,
+  or an agent that has ended). Without a `push_ssh` record the push is
+  refused in words. The runner writes that record where the repository
+  has a push key and the placement is a sandboxed Claude Code one on the
+  local backend; every other GitLab placement is refused this way. Not
+  on Windows.
+
+Under Codex, whose `maity` runs inside its sandbox with the runner's
+records in the clone, `maity git push` pushes nothing itself. Where the
+runner marks that it serves push requests for the placement (a record
+`push_requests` in `.git/maity`), it makes its local checks (the words,
+the branch's name, that the clone has the branch), writes the branch into
+`.git/maity/push-request-<id>`, and waits up to 605 seconds for the
+runner's answer in `.git/maity/push-answer-<id>`, both named by its own
+request's id:
+the runner runs `maity git push` outside the sandbox, from its own
+records, and the answer carries that run's exit code and output, which
+this call prints and exits with. The session can write that file, so
+the exit code is the runner's word, not a proof: the remote's branch
+(`git ls-remote`, or the hub's probe that `maity report` asks) shows
+what was pushed. One request goes at a time, and `--force-with-lease`
+is refused there for now. Without the mark, `maity git push` under Codex refuses as before. The
+runner sets the mark for a sandboxed Codex placement of a GitLab
+repository with a push key, on its local backend
+([the push request](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#the-push-request-of-a-codex-placement)).
 
 ## Exit codes
 
@@ -1174,7 +1352,7 @@ The tests run real git against a bare remote, a fake `gh` on an isolated
 the signature with its own implementation of the contract.
 
 Locally they need no database and no running hub. `make test` runs them in
-one process (the dev set has no pytest-xdist), which stays within a shared
-machine's limits (`CONTRIBUTING.md`, "Local test environment"). Run them from
+one process (the dev set has no pytest-xdist), which keeps the run small on
+a machine others use too (`CONTRIBUTING.md`, "Local test environment"). Run them from
 the `.venv` that `make dev` builds: it has `build`, without which the sdist
 tests in `tests/test_versioninfo.py` fail.

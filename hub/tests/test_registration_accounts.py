@@ -38,8 +38,7 @@ FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for limiter in vars(routes.LIMITS).values():
         limiter.reset()
-    registration.BREAKER._at.clear()
-    registration.BREAKER._open_until = 0.0
+    registration.BREAKER.reset()
     monkeypatch.setattr(registration_mail, "send", lambda conn, **kwargs: None)
     yield
 

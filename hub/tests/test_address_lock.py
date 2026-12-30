@@ -84,17 +84,17 @@ def test_a_route_makes_the_pepper_it_needs(
             delete(t.instance_secret).where(t.instance_secret.c.name == addresses.LOCK_PEPPER)
         )
     with migrated.connect() as conn:
-        assert store.sealed(conn, addresses.LOCK_PEPPER) is None
+        assert store.stored_key(conn, addresses.LOCK_PEPPER) is None
     requested(make_client, migrated, settings_for())  # locks the address on its way
     with migrated.connect() as conn:
-        assert store.sealed(conn, addresses.LOCK_PEPPER) is not None
+        assert store.stored_key(conn, addresses.LOCK_PEPPER) is not None
 
 
 def test_an_instance_key_retires_the_pepper(migrated: Engine) -> None:
     addresses.prepare(migrated, None)
     addresses.prepare(migrated, b"k" * 32)
     with migrated.connect() as conn:
-        assert store.sealed(conn, addresses.LOCK_PEPPER) is None
+        assert store.stored_key(conn, addresses.LOCK_PEPPER) is None
 
 
 def test_after_a_deletion_no_table_holds_the_address_or_its_lock(

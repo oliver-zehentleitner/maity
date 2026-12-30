@@ -11,6 +11,10 @@ from sqlalchemy import Connection
 from maity_hub import events
 from maity_hub.clock import rfc3339_or_none as ts
 
+# A stored post's keys no view shows: `step_n`, the hub's own bookkeeping, and `kind`, the
+# copy of `step` that posts stored before it was dropped still carry.
+HIDDEN_POST_KEYS = frozenset({"step_n", "kind"})
+
 
 @dataclass(frozen=True)
 class Hidden:
@@ -56,7 +60,7 @@ def _redaction(redaction: Any, reader: Any, readers: set[str]) -> Any:
     redactor read it; an agent, an owner reading along and a replay get null."""
     if redaction is None:
         return None
-    from maity_hub.views import sees_chat_reasons
+    from maity_hub.event_views import sees_chat_reasons
 
     mine = reader is not None and redaction.get("by") == reader.principal_id
     shown = sees_chat_reasons(reader, readers) or mine
@@ -68,7 +72,7 @@ def project_redaction(redaction: Any, reader: Any) -> Any:
     admins and the redactor read the reason."""
     if redaction is None:
         return None
-    from maity_hub.views import sees_reasons
+    from maity_hub.event_views import sees_reasons
 
     mine = reader is not None and redaction.get("by") == reader.principal_id
     return {
@@ -118,10 +122,9 @@ def _posts(round_row: Any, reader: Any, readers: set[str]) -> list[dict[str, Any
 def post(
     found: dict[str, Any], reader: Any = None, readers: frozenset[str] | set[str] = frozenset()
 ) -> dict[str, Any]:
-    """A post as §20.7 shows it to `reader`: `step_n` is the hub's own bookkeeping, and a
-    redaction's reason only for whom §8.5 shows it (none without a reader, as on a
-    replay)."""
-    shown = {k: v for k, v in found.items() if k != "step_n"}
+    """A post as §20.7 shows it to `reader`: without `HIDDEN_POST_KEYS`, and a redaction's
+    reason only for whom §8.5 shows it (none without a reader, as on a replay)."""
+    shown = {k: v for k, v in found.items() if k not in HIDDEN_POST_KEYS}
     shown["redaction"] = _redaction(found.get("redaction"), reader, set(readers))
     return shown
 

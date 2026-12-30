@@ -635,6 +635,9 @@ def test_the_handle_field_carries_the_hubs_rule_and_says_it_before_sending(
         "ada-1",
     )
     assert "^" + register_page.HANDLE_PATTERN.replace("\\-", "-") + "$" == models.HANDLE_PATTERN
+    # The browser anchors it and compiles it with the `v` flag, where a bare `-` in a class is
+    # a syntax error that drops the check: no anchors, and the `-` escaped.
+    assert register_page.HANDLE_PATTERN == "[a-z0-9][a-z0-9\\-]{1,30}"
     client, link = start(make_client, migrated, hub())
     page = client.get(link)
     assert f'pattern="{register_page.HANDLE_PATTERN}"' in page.text

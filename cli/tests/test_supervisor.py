@@ -17,10 +17,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from conftest import REAL_ANSWERS_ANONYMOUSLY
 from maity_runner import (
     adapters,
     capabilities,
     config,
+    join,
     scratch,
     serve,
     skills,
@@ -116,6 +118,14 @@ class FakeTmux:
         shown = {line.strip() for line in self.screen.splitlines()}
         return frozenset(line for line in lines if line.strip() in shown)
 
+    def process_tree(
+        self, session: tmux.Session, most: int, words: int, width: int
+    ) -> list[str] | None:  # fmt: skip
+        return None if self.below is None else ["stub", "  sleep 600"]
+
+    def pane_tail(self, name: str, most: int) -> list[str] | None:
+        return None if self.screen is None else self.screen.splitlines()[-most:]
+
     def type_text(self, name: str, text: str) -> None:
         self.typed.append((name, text))
         self.screen = f"{self.screen}{text}"  # the line shows in the pane
@@ -204,6 +214,31 @@ def settle(sup: supervisor.Supervisor) -> None:
     for task in list(sup.tasks.values()):
         task.join(5)
     sup.tick()
+
+
+def key_after_look(sup: Any) -> None:
+    """The tick's look at the agents is over before a start of that tick gets to its key. The
+    run's first look lists the agents' files, where a start writes and renames from its key
+    on (its records under `agents/<placement>/git/`, with a push key the agent's pid file
+    too); before its key it only makes the directories. Until tsk-p5d5nza8vkt3 a listing that
+    met a file as it was renamed left the target unread with a time to try again
+    (`_read_push_agents`), and on an unread target a close waits and comes again. Since then
+    the runner's own listing leaves out a name that went, so which thread is first no longer
+    decides whether the target is read; a test that asserts on the whole state still does
+    not leave the order open."""
+    looked, look, key = threading.Event(), sup._end_push_agents, sup._push_key
+
+    def looks(*args: Any) -> None:
+        try:
+            look(*args)
+        finally:
+            looked.set()
+
+    def keyed(*args: Any) -> bool:
+        assert looked.wait(20), "the tick never got to its look"
+        return bool(key(*args))
+
+    sup._end_push_agents, sup._push_key = looks, keyed
 
 
 def states(reports: Reports) -> list[tuple[Any, ...]]:
@@ -907,7 +942,7 @@ def joining(
             state.save_state(place.credential.parent, {"member_id": "agt-3"})
         return result
 
-    monkeypatch.setattr(supervisor, "run_join", fake)
+    monkeypatch.setattr(join, "run_join", fake)
     return calls
 
 
@@ -1682,7 +1717,7 @@ def test_a_rejoin_removes_the_old_credential_first(
         place_.credential.write_text("mty1.crd-new.y")
         return True, None
 
-    monkeypatch.setattr(supervisor, "run_join", fake)
+    monkeypatch.setattr(join, "run_join", fake)
     sup.update([placement(rejoin=True)])
     settle(sup)
     assert seen == [False] and place.credential.read_text() == "mty1.crd-new.y"
@@ -1700,10 +1735,10 @@ def test_run_join_keeps_url_and_code_off_the_command_line(
         line = f"maity: join: code_invalid: wrong\nmaity-error {nonce}: code_invalid\n"
         return subprocess.CompletedProcess(command, 1, "", line)
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere")
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert join.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, "code_invalid"
     )  # fmt: skip
     assert not any("SECRET-TOKEN" in a or "CODE-1234" in a for a in seen["argv"])
@@ -1748,9 +1783,9 @@ def test_run_join_reports_the_hubs_code_from_the_error_line(
         nonce = kwargs["env"]["MAITY_ERROR_LINE"]
         return subprocess.CompletedProcess(command, 1, "", stderr.replace("{n}", nonce))
 
-    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.join.subprocess.run", fake_run)
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
-    assert supervisor.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
+    assert join.run_join(place, "https://h/join/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, detail
     )  # fmt: skip
 
@@ -1762,7 +1797,7 @@ def test_run_join_against_a_hub(tmp_path: Path, fake: Any) -> None:
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
+    assert join.run_join(place, url, fakehub.CODE, tmp_path) == (True, None)
     assert place.credential.read_text() == fakehub.CREDENTIAL
     assert state.load_state(place.credential.parent)["member_id"] == "agt-b"
     exchange = [s for s in fake.seen if s.method == "POST"][0]
@@ -1932,6 +1967,57 @@ def test_a_detail_refusal_met_by_an_outage_is_resent_without_the_detail(
     taken = [b for _, b in hub_.sent if b["state"] == "failed"]
     assert down["once"] and len(failed) == 1
     assert taken == [{**failed[0], "detail": None}]
+
+
+def _waits_for_its_login(sup: Any) -> None:
+    """A tool the runner installed and that waits for its owner's login, as the keeper leaves
+    it in the probes it shares with the start gate (`Keeper.refresh`; test_runner_keeper's
+    `test_a_tool_without_a_login_is_not_offered`): its path and version, reason `login_needed`."""
+    sup.probes["codex"] = capabilities.Probe("/srv/tools/codex/codex", "1.0.0", "login_needed")
+    sup.update([placement(harness="codex")])
+
+
+def test_a_tool_waiting_for_its_login_is_reported_as_harness_missing_with_login_needed(
+    world: Any,
+) -> None:
+    """The start gate hands the probe's reason on as the report's detail, and for a tool that
+    waits for its login that reason is `login_needed`: the code of the capacity report
+    (`harnesses[].reason`, §15.3) and a detail of `harness_missing` in §15.7's table. Nothing
+    between the gate and the POST maps or drops it, and the hub's rule takes the pair."""
+    sup, _, reports, _, _ = world
+    _waits_for_its_login(sup)
+    assert sup._refusal(placement(harness="codex"), sup.targets["local"]) == (
+        "harness_missing", "login_needed",
+    )  # fmt: skip
+    sup.tick()
+    assert states(reports) == [("failed", "harness_missing", "login_needed")]
+    ok = _hub_detail_rule()
+    if ok is not None:  # the hub's real closed list, where its package can be imported
+        assert ok("harness_missing", "login_needed")
+        assert not ok("harness_refused", "login_needed")  # with `harness_missing` only
+
+
+def test_a_hub_from_before_login_needed_stores_the_report_without_the_detail(
+    world: Any,
+) -> None:
+    """A hub from before `login_needed` was a detail of `harness_missing` answers `invalid`
+    for the detail alone, and the runner sends the report once more with `detail: null` and
+    the same `seq` (`_send`). So the placement does not stall and nothing is retried every
+    tick; each such start costs a refused call and a log line, and that hub stores `failed` /
+    `harness_missing` with no detail, which its owner reads as a harness that is not
+    installed. The hub here is a fake that refuses every detail, not the hub's rule."""
+    sup, _, _, _, logs = world
+    hub_ = Refusing()
+    sup.client = hub_
+    _waits_for_its_login(sup)
+    for _ in range(5):
+        sup.tick()
+    assert [(b["reason"], b["detail"]) for b in hub_.refused] == [
+        ("harness_missing", "login_needed")
+    ]
+    assert hub_.sent == [("plc-0003", {**hub_.refused[0], "detail": None})]  # once, the same seq
+    assert sup.records["plc-0003"].pending is None
+    assert sum("refused for its detail 'login_needed'" in line for line in logs) == 1
 
 
 @pytest.mark.parametrize(
@@ -2296,13 +2382,13 @@ def test_an_inflight_advertise_does_not_swallow_a_reconnect(world: Any) -> None:
     stale (older) PATCH(2) must not write its counts into the committed advertisement; the next
     tick re-sends. The invalidation itself survives because the committed generation is the one
     captured at send-start (older than the reconnect), leaving ``dirty`` true -- the generation
-    guard's job is to keep the stale PATCH's counts out of ``advertised_counts`` /
-    ``advertised_running`` / the capabilities write-back.
+    guard's job is to keep the stale PATCH's counts out of ``advertised_counts`` / the
+    capabilities write-back.
 
     Counter-check (red on 9ca66dba): the in-flight PATCH's write-back committed unconditionally, so
     both the re-send and the running count go wrong. Mutant killed: drop the guard
-    ``if self.invalidation_gen != gen: return`` -> the stale PATCH(2) commits
-    ``advertised_running == 2`` and the assert below fails."""
+    ``if self.invalidation_gen != gen: return`` -> the stale PATCH(2) commits a total of 2 in
+    ``advertised_counts`` and the assert below fails."""
     sup, backend, clock, fake, svc = connected(world, FakeHub(gate_total=2))
     adopt(sup, backend, 3)
     sup.tick()  # PATCH(1), committed
@@ -2324,7 +2410,7 @@ def test_an_inflight_advertise_does_not_swallow_a_reconnect(world: Any) -> None:
     worker.join(5)
 
     # The raced PATCH(2) must not have committed its counts over the live state.
-    assert sup.advertised_running == 1, sup.advertised_running
+    assert sum(sup.advertised_counts.values()) == 1, sup.advertised_counts
 
     before = len(fake.patched)
     clock.now += 1  # inside the throttle: only the pending invalidation can make this send
@@ -3070,6 +3156,20 @@ def test_tmux_parses_panes(tmp_path: Path) -> None:
 # --- against a real tmux, where there is one -------------------------------------------------
 
 
+def session_environment(socket: Path, name: str) -> dict[str, str]:
+    """The environment the processes of session `name` get: the server's, then the session's
+    own over it."""
+    found: dict[str, str] = {}
+    for scope in (["-g"], ["-t", tmux.session_target(name)]):
+        out = subprocess.run(["tmux", "-S", str(socket), "show-environment", *scope],
+                             capture_output=True, text=True, check=True).stdout  # fmt: skip
+        for line in out.splitlines():
+            if "=" in line and not line.startswith("-"):
+                key, _, value = line.partition("=")
+                found[key] = value
+    return found
+
+
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
 def test_real_tmux_session_has_no_runner_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3084,7 +3184,7 @@ def test_real_tmux_session_has_no_runner_variables(
                       {"MAITY_PLACEMENT": "plc-0003"}, "plc-0003", 2)  # fmt: skip
         found = backend.sessions()["maity_maity_agent-3"]
         assert (found.placement, found.generation, found.dead) == ("plc-0003", 2, False)
-        env = backend.environment_of("maity_maity_agent-3")
+        env = session_environment(socket, "maity_maity_agent-3")
         assert "SSH_AUTH_SOCK" not in env and "MAITY_STATE_DIR" not in env
         assert env.get("MAITY_PLACEMENT") == "plc-0003" and env["PATH"] == "/usr/bin:/bin"
     finally:
@@ -3280,8 +3380,8 @@ def test_every_tmux_target_names_its_session_exactly(tmp_path: Path) -> None:
         backend.attached(name)
         backend.pane_digest(name)
         backend.pane_has(name, ("x",))
-        backend.type_line(name, "x")
-        backend.environment_of(name)
+        backend.type_text(name, "x")
+        backend.submit(name)
         backend.kill(name)
         targets = [(argv[3], argv[argv.index("-t") + 1]) for argv in calls if "-t" in argv]
         pane, session = f"={name}:", f"={name}"
@@ -3294,7 +3394,6 @@ def test_every_tmux_target_names_its_session_exactly(tmp_path: Path) -> None:
             ("capture-pane", pane),
             ("send-keys", pane),
             ("send-keys", pane),
-            ("show-environment", session),
             ("kill-session", session),
         ]
         attach = tmux.attach_words(tmp_path / "s", name, Direct())
@@ -3518,6 +3617,156 @@ def test_https_and_ssh_repository_urls_pass(url: str) -> None:
     assert config.repository_allowed(url, ("github.com/oliver-zehentleitner/*",))
 
 
+@pytest.mark.parametrize(
+    ("url", "ok"),
+    [("https://gitlab.com/g/sub/n", True),
+     ("ssh://git@gitlab.example/g/sub/sub2/n.git", True),
+     ("https://gitlab.com/" + "/".join(f"g{i}" for i in range(1, 22)) + "/n", True),  # 22
+     ("https://gitlab.com/" + "/".join(f"g{i}" for i in range(1, 23)) + "/n", False),  # 23
+     ("https://gitlab.com/g", False),
+     ("https://github.com/o/sub/n", False),
+     ("https://GitHub.com/o/sub/n", False),
+     ("https://bitbucket.org/o/sub/n", False),
+     ("https://bitbucket.org/o/n", True)],
+)  # fmt: skip
+def test_the_clone_gate_takes_the_hubs_segment_count(url: str, ok: bool) -> None:
+    """2 to 22 path segments, exactly 2 on github.com and bitbucket.org, as the hub stores a
+    repository (repourl.segments_ok)."""
+    assert config.repository_url_ok(url) is ok
+
+
+# Paths the hub never stores: the clone gate checks each segment with
+# `repourl.problem`, not only the count of the non-empty ones.
+MALFORMED_PATHS = [
+    "https://gitlab.com/g/n//",
+    "https://gitlab.com/g//n",
+    "https://gitlab.com//g/n",
+    "https://github.com//o/n",
+    "https://gitlab.com/g/./n",
+    "https://gitlab.com/g/../n",
+    "https://gitlab.com/g/n/..",
+    "https://gitlab.com/g/-/n",
+    "https://gitlab.com/g/n/-",
+    "https://gitlab.com/g/.git/n",
+    "https://gitlab.com/g/n/.git",
+    "https://gitlab.com/g.git/n",
+    "https://gitlab.com/g/*",
+    "https://gitlab.com/g/*/n",
+    "https://gitlab.com/g/n.atom",
+    "https://gitlab.com/g.atom/n",
+    "https://gitlab.com/g/n+x",
+    "https://github.com./o/n/x",
+    "https://bitbucket.org./o/n/x",
+    "https://github.com./o/n",
+    "ssh://git@github.com./o/n/x",
+    "https://bitbucket.org./o/n",
+    "https://gitlab.com/g/sub//",
+    "ssh://git@gitlab.com/g/sub//",
+    "https://gitlab.com/g/sub/.",
+    "https://gitlab.com/g/sub/..",
+    "https://gitlab.com/g/sub/deep/..",
+    "ssh://git@gitlab.com/g/sub/deep/..",
+    "https://gitlab.com/g/sub/deep/.",
+    "https://gitlab.com/g/sub/*",
+    "https://gitlab.com/g/sub/-",
+    "https://github.com/o/-",
+    "https://github.com/o/.git",
+    "https://github.com/o/*",
+    "https://github.com/o/n.atom",
+    "https://github.com/o/n.GIT.git",
+    "https://github.com/o/" + "n" * 256,
+    "https://github.com/o/n@x",
+    "https://github.com/o/n;x",
+    "https://github.com/o/n" + chr(0xE9),
+    "https://github.com/o/n" + chr(0),
+    "https://github.com/o/n" + chr(1),
+    "https://github.com/o/n" + chr(0x7F),
+    "https://gitlab.com/g/sub/n" + chr(0x1F),
+]
+
+
+@pytest.mark.parametrize("url", MALFORMED_PATHS)
+def test_the_clone_gate_refuses_malformed_path_segments(url: str) -> None:
+    assert not config.repository_url_ok(url)
+    allowed = (
+        "gitlab.com/g/*", "gitlab.com/g/n/*", "gitlab.com/g/sub/*", "gitlab.com/g/sub/deep/*",
+        "github.com/o/*", "bitbucket.org/o/*",
+    )  # fmt: skip
+    assert not config.repository_allowed(url, allowed)
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://github.com/o/n.git", "https://GitHub.com/o/n/", "https://gitlab.com/g/sub/n/",
+     "ssh://git@gitlab.example:2222/g/sub/n.git", "https://gitlab.com/g/sub/n.git"],
+)  # fmt: skip
+def test_the_clone_gate_still_takes_a_well_formed_path(url: str) -> None:
+    assert config.repository_url_ok(url)
+
+
+def test_the_clone_gate_takes_the_hubs_longest_url_and_refuses_one_more() -> None:
+    """A repository URL the hub stores (at most `repourl.STORED_URL_MAX`, 2048 characters) is
+    cloned; one character more never comes from the hub and is refused (tsk-cqbk129nphbx)."""
+    for n, ok in ((2048, True), (2049, False)):
+        left, segments = n - len("https://gitlab.example/"), list[str]()
+        while left > 0:
+            left -= 1 if segments else 0
+            segments.append("a" * min(200, left))
+            left -= len(segments[-1])
+        url = "https://gitlab.example/" + "/".join(segments)
+        assert len(url) == n
+        assert config.repository_url_ok(url) is ok
+        assert config.repository_url_ok(url + ".git") is ok  # the `.git` the hub drops too
+        # A wildcard entry for the group admits it only when the gate does.
+        group = "gitlab.example/" + "/".join(segments[:-1]) + "/*"
+        assert config.repository_allowed(url, (group,)) is ok
+
+
+def test_a_malformed_path_is_refused_before_the_clone_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = load(tmp_path)
+    assert cfg.local is not None
+    place = workspace.locate(cfg.local.workspaces, "maity", "agent-3")
+    for url in ("https://gitlab.example/g/../n", "https://github.com./o/n/x"):
+        with pytest.raises(workspace.Refused) as refused:
+            workspace.prepare(cfg, place, url, "agt-3", "plc-0003")
+        assert refused.value.reason == "repository_refused"
+
+
+def test_a_gitlab_subgroup_project_is_cloned_and_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test bed of tsk-7rerkwkedrzp: `https://gitlab.example/g/sub/name` passes the clone
+    gate (not patched here), is cloned (git's `insteadOf` points it at a local repository),
+    recorded, and the next start reuses the clone, its origin read as the same repository."""
+    git = shutil.which("git")
+    assert git is not None
+    env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmp_path)}
+    origin = tmp_path / "origin"
+    subprocess.run([git, "init", "-q", "-b", "main", str(origin)], check=True, env=env)
+    subprocess.run(
+        [git, "-C", str(origin), "-c", "user.name=t", "-c", "user.email=t@e.invalid",
+         "commit", "-q", "--allow-empty", "-m", "init"],
+        check=True, env=env,
+    )  # fmt: skip
+    url = "https://gitlab.example/g/sub/name"
+    monkeypatch.setattr(workspace, "PROTOCOLS", ("https", "ssh", "file"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", f"url.{origin}.insteadOf")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", url)
+    cfg = load(tmp_path)
+    assert cfg.local is not None
+    place = workspace.locate(cfg.local.workspaces, "maity", "agent-3")
+    workspace.prepare(cfg, place, url, "agt-3", "plc-0003")
+    assert workspace.origin(place.path) == url
+    assert workspace.records(cfg.state_dir)[str(place.path)]["agent"] == "agt-3"
+    workspace.prepare(cfg, place, url + ".git", "agt-3", "plc-0003")  # the same repository
+    with pytest.raises(workspace.Refused) as moved:
+        workspace.prepare(cfg, place, "https://gitlab.example/g/other/name", "agt-3", "plc-0003")
+    assert moved.value.detail == "origin_mismatch"
+
+
 def test_a_bypass_url_is_refused_before_anything_runs(world: Any) -> None:
     sup, backend, reports, _, _ = world
     bad = "http://127.0.0.1:18777#@github.com/oliver-zehentleitner/maity"
@@ -3574,9 +3823,9 @@ def test_run_join_reads_the_real_clis_error_line(
     (clone / ".git").mkdir(parents=True)
     place = workspace.Workspace(clone, "maity", "clone")
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert supervisor.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
+    assert join.run_join(place, url, fakehub.CODE, tmp_path) == (False, detail)
     fake.join_error = None
-    assert supervisor.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
+    assert join.run_join(place, url, "WRONG-CODE-0000", tmp_path) == (False, "code_invalid")
 
 
 def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> None:
@@ -3591,7 +3840,7 @@ def test_run_join_imports_nothing_from_the_clone(tmp_path: Path, fake: Any) -> N
     runner_dir = tmp_path / "state"
     runner_dir.mkdir()
     url = f"{fake.url}/join/{fakehub.TOKEN}"
-    assert supervisor.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
+    assert join.run_join(place, url, fakehub.CODE, runner_dir) == (True, None)
     assert not marker.exists()
 
 
@@ -3754,10 +4003,11 @@ def test_the_older_host_refusal_report_satisfies_the_hub_detail_contract(
 ) -> None:
     """The actual status body the supervisor POSTs for the too-old-host refusal must satisfy
     the hub's closed detail-code contract (docs/api.md §15.7). An out-of-contract detail would
-    make the hub answer `invalid`, and the runner would then re-send the rejected report every
-    tick (the refusal never recorded) -- so this guards that path, not a copied list. Where the
-    hub package is importable, the body's `detail` is run through the hub's REAL closed list;
-    where it is not, the body must carry the §15.7 code or no detail at all."""
+    make the hub answer `invalid`, and the runner would then send the report once more without
+    its detail (`_send`), so the hub would record the refusal with no detail -- so this guards
+    that path, not a copied list. Where the hub package is importable, the body's `detail` is
+    run through the hub's REAL closed list; where it is not, the body must carry the §15.7
+    code or no detail at all."""
     sup, _, reports, _, _ = world
     recorded(sup.cfg)
     sup.targets["local"].sandbox["codex"] = True
@@ -3775,6 +4025,60 @@ def test_the_older_host_refusal_report_satisfies_the_hub_detail_contract(
     if ok is not None:  # run the real body through the hub's real closed list
         assert ok(body["reason"], body["detail"])  # the hub takes the refusal with its detail
         assert not ok("harness_missing", body["detail"])  # and only with harness_refused
+
+
+# The details of `harness_missing` in docs/api.md §15.7, for where the hub's own list cannot
+# be imported (`_hub_detail_rule`): a copy, which the guard below holds the runner's code to.
+HARNESS_MISSING_DETAILS = {"binary_not_found", "version_failed", "login_needed"}
+
+
+def _probe_reasons() -> set[str]:
+    """Every reason the runner's code gives a `capabilities.Probe`, read from the source of the
+    whole `maity_runner` package: the third argument, or `reason=`, of each `Probe(...)` call.
+    `None` is an available harness. A reason that is no literal fails here, since this reader
+    could not tell its values; a reason set another way (`dataclasses.replace`) it does not
+    see."""
+    import ast
+
+    found: set[str] = set()
+    for path in sorted(Path(supervisor.__file__).parent.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+            if name != "Probe":
+                continue
+            given = [k.value for k in node.keywords if k.arg == "reason"]
+            reason = node.args[2] if len(node.args) > 2 else given[0] if given else None
+            where = f"{path.name}:{node.lineno}"
+            assert isinstance(reason, ast.Constant), f"{where}: a Probe without a literal reason"
+            if reason.value is not None:
+                assert isinstance(reason.value, str), where
+                found.add(reason.value)
+    return found
+
+
+def test_every_reason_the_start_gate_hands_on_is_a_detail_the_hub_takes(world: Any) -> None:
+    """The start gate reports a harness that is not available as `harness_missing` with the
+    probe's reason as the detail, whatever that reason is (`_refusal`). So every reason the
+    runner's code gives a probe has to be a detail the hub takes with `harness_missing`
+    (docs/api.md §15.7): one it does not know is refused and stored without it, as
+    `login_needed` was (tsk-2amevk951g7h). The reasons are read from the code, so a new one
+    fails here until the hub's list has it: against the hub's real list where its package can
+    be imported, against the copy above where it cannot."""
+    sup, _, _, _, _ = world
+    reasons = _probe_reasons()
+    assert reasons >= {"binary_not_found", "login_needed"}  # the reader reads the code
+    for reason in sorted(reasons):
+        sup.probes["codex"] = capabilities.Probe(None, None, reason)
+        gate = sup._refusal(placement(harness="codex"), sup.targets["local"])
+        assert gate == ("harness_missing", reason)
+    ok = _hub_detail_rule()
+    if ok is None:
+        assert reasons <= HARNESS_MISSING_DETAILS
+    else:
+        assert [r for r in sorted(reasons) if not ok("harness_missing", r)] == []
 
 
 def test_claude_code_is_not_told_what_codex_starts_without(world: Any) -> None:
@@ -4303,9 +4607,16 @@ def test_the_idle_reads_are_tmux_and_ps_calls(tmp_path: Path) -> None:
     assert calls[-1][-4:] == ["capture-pane", "-p", "-t", f"={SESSION}:"]
     assert backend.activity(session) == tmux.WAITING
     assert backend.activity(replace(session, pid=None)) is None
-    backend.type_line(SESSION, "a line; with -t words")
+    backend.type_text(SESSION, "a line; with -t words")
+    backend.submit(SESSION)
     assert calls[-2][-4:] == ["-t", f"={SESSION}:", "-l", "a line; with -t words"]
     assert calls[-1][-3:] == ["-t", f"={SESSION}:", "Enter"]
+
+
+def type_line(backend: tmux.Tmux, line: str) -> None:
+    """Type `line` into SESSION's pane and press Enter."""
+    backend.type_text(SESSION, line)
+    backend.submit(SESSION)
 
 
 def settle_on(read: Any, want: str) -> Any:
@@ -4336,12 +4647,12 @@ def test_real_tmux_idle_reads(tmp_path: Path) -> None:
         assert backend.attached(SESSION) is False
         assert backend.activity(session) == tmux.IDLE  # a shell at its prompt
         before = backend.pane_digest(SESSION)
-        backend.type_line(SESSION, f"{fake} wait --one")
+        type_line(backend, f"{fake} wait --one")
         seen = settle_on(lambda: backend.activity(session), tmux.WAITING)
         assert seen == tmux.WAITING
         assert backend.pane_digest(SESSION) != before
         subprocess.run(["tmux", "-S", str(socket), "send-keys", "-t", SESSION, "C-c"], check=False)
-        backend.type_line(SESSION, "sleep 600")  # a quiet tool: no output, no wait
+        type_line(backend, "sleep 600")  # a quiet tool: no output, no wait
         assert settle_on(lambda: backend.activity(session), tmux.WORKING) == tmux.WORKING
     finally:
         subprocess.run(["tmux", "-S", str(socket), "kill-server"], check=False)
@@ -4812,19 +5123,84 @@ def test_a_scratch_that_is_a_link_is_neither_made_nor_removed(
     else:
         room.parent.mkdir(parents=True)
         room.symlink_to(elsewhere / "plc-0003")
+    # The start's records are written after the tick's first look at the agents' files, so the
+    # target is read (tsk-h4fjmkhd0ghs: left open, the look met one of them being renamed
+    # once in CI, the target stayed unread, the close waited and said its line at each tick;
+    # the listing left no name out then, tsk-p5d5nza8vkt3).
+    key_after_look(sup)
     sup.update([placement()])
     settle(sup)
     ((_, _, env),) = backend.started
     assert "MAITY_SCRATCH" not in env and "TMPDIR" not in env  # started without one
     assert any("no scratch" in line for line in logs)
+    assert sup.push_read == {"local"} and sup.push_retry == {}
     backend.kill("maity_maity_agent-3")
     sup.update([])
     sup.closed([CLOSED])
     sup.tick()
+    assert sup.scratch_cleared == {"plc-0003"}  # the close is complete in its first tick
     sup.tick()
     assert (elsewhere / "plc-0003" / "keep").exists()
     assert scratch.removals(sup.cfg.state_dir, 10) == []
     assert sum("scratch left on local" in line for line in logs) == 1  # said once
+
+
+def test_a_close_whose_push_part_waits_comes_again_whole_each_tick_and_completes_after(
+    world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the runner does today, known and left as it is: on a target whose agents' files
+    are not read (here the look at `agents` gets no answer, as a call on the agents' side
+    that failed), the push part of a close waits for the next look, PUSH_RETRY later, and
+    until then every tick does the whole close again: a scratch that is a link is said to be
+    left at each tick. Nothing is removed twice and nothing behind the link is touched. The
+    pass in which the look is answered completes the close, and then it is said no more. A
+    close waits the same way for PUSH_RETRY after an end of the agent that failed.
+
+    In CI (tsk-h4fjmkhd0ghs) the target was unread because the listing met a start's rename.
+    That no longer leaves it unread: the runner's own listing leaves out a name that went,
+    and the one through sudo is made once more (tsk-p5d5nza8vkt3). Doing the rest of the
+    close once was tried on #2833 and taken back: its review found ways in which that
+    completed a close beside a start still running. The repetition itself is
+    tsk-g5rthx7se29f."""
+    sup, backend, _, clock, logs = world
+    recorded(sup.cfg)
+    room = scratch_of(sup)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "plc-0003").mkdir(parents=True)
+    (elsewhere / "plc-0003" / "keep").write_text("not the agents' to lose")
+    room.parent.mkdir(parents=True)
+    room.symlink_to(elsewhere / "plc-0003")
+    (target,) = sup.targets.values()
+    assert target.agent_files is not None
+    silent, there = [True], AsUser.there
+
+    def asked(self: AsUser, path: Path, name_only: bool = False) -> bool | None:
+        if silent[0] and path == target.agent_files / "agents":
+            return None
+        return there(self, path, name_only)
+
+    def said() -> int:
+        return sum("scratch left on local" in line for line in logs)
+
+    monkeypatch.setattr(AsUser, "there", asked)
+    sup.update([placement()])
+    settle(sup)
+    assert sup.push_read == set() and sup.push_held == {}
+    backend.kill("maity_maity_agent-3")
+    sup.update([])
+    sup.closed([CLOSED])
+    for tick in (1, 2, 3):
+        sup.tick()
+        assert said() == tick and sup.scratch_cleared == set()  # the whole close, each tick
+    silent[0] = False
+    clock.now += supervisor.PUSH_RETRY
+    sup.tick()  # the look is answered: this pass, the fourth, is the last
+    assert said() == 4 and sup.scratch_cleared == {"plc-0003"}
+    sup.tick()
+    assert said() == 4
+    assert (elsewhere / "plc-0003" / "keep").exists()
+    assert scratch.removals(sup.cfg.state_dir, 10) == []
+    assert sum("could not be listed" in line for line in logs) == 1  # the look: said once
 
 
 def test_only_the_harnesses_the_runner_opens_it_for_get_a_scratch(
@@ -5503,6 +5879,92 @@ def test_a_claude_code_start_hides_the_workspaces_root_and_opens_its_own_directo
         assert not any(path.is_relative_to(p) for p in opened), path
 
 
+def test_the_start_asks_about_the_login_for_github_and_never_for_gitlab(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start's own decision (`_context`), on one sandboxed Claude Code placement of one
+    repository, which only the runner's `[forges]` makes GitLab's or leaves GitHub's. The
+    anonymous check is the real one, counted at the `git ls-remote` it runs, which answers
+    as told. GitLab: not asked at all, whatever the answer would be, its own state logged, gh's
+    login directory denied for reading and writing; without the sandbox, nothing asked, logged
+    or denied. GitHub: asked once; public, the state logged and the directory denied; private,
+    the state logged and the directory in no deny list."""
+    if shutil.which("git") is None:
+        pytest.skip("no git")
+    sup, _, _, _, logs = world
+    recorded(sup.cfg)
+    target = sup.targets["local"]
+    claude = config.Harness("claude-code", ("supervised",), "supervised")
+    view = supervisor.GateView(capabilities.Probe("/usr/bin/claude", "2.1.325", None), True, False)
+    place = workspace.locate(sup.cfg.local.workspaces, "maity", "agent-3")
+    p = placement(harness="claude-code")
+    p["workspace"] = {**p["workspace"], "repository": "https://git.example.org/acme/widget"}
+    own = sup._scratch(p, claude, target)
+    login = Path.home() / ".config" / "gh"
+    real_run = subprocess.run
+    probes: list[list[str]] = []
+    answer = {"code": 0}  # 0: it answers, public; 128: it does not, private
+
+    def run(command: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(command, list) and "ls-remote" in command:
+            probes.append(command)
+            return subprocess.CompletedProcess(command, answer["code"], b"", b"")
+        return real_run(command, *args, **kwargs)
+
+    monkeypatch.setattr(adapters, "answers_anonymously", REAL_ANSWERS_ANONYMOUSLY)
+    monkeypatch.setattr(subprocess, "run", run)
+    gitlab = (("git.example.org", "gitlab"),)
+
+    def start(
+        forges: tuple[tuple[str, str], ...], code: int = 0, shown: supervisor.GateView = view
+    ) -> tuple[adapters.Context, dict[str, Any]]:
+        del probes[:], logs[:]
+        answer["code"] = code
+        sup.cfg = replace(sup.cfg, forges=forges)
+        ctx = sup._context(p, claude, place, target, view=shown, scratch=own)
+        assert adapters.pushed_repository("claude-code", ctx.placement)
+        return ctx, adapters.claude_settings(ctx)
+
+    def denied(settings: dict[str, Any]) -> bool:
+        filesystem = settings["sandbox"]["filesystem"]
+        found = [str(login) in filesystem[name] for name in ("denyRead", "denyWrite")]
+        assert found[0] is found[1]
+        if not found[0]:  # nor through a directory above it
+            for name in ("denyRead", "denyWrite"):
+                assert not any(login.is_relative_to(path) for path in filesystem[name])
+        return found[0]
+
+    def said() -> list[str]:
+        return [line for line in logs if "forge login" in line]
+
+    for code in (0, 128):  # GitLab: hidden whether the repository would answer or not
+        ctx, settings = start(gitlab, code)
+        assert ctx.sandbox and ctx.forge == "gitlab"
+        assert probes == []
+        assert said() == [f"plc-0003: forge login: {adapters.LOGIN_GITLAB}"]
+        assert login in ctx.private and denied(settings)
+        assert not adapters.pushes_through_maity(ctx)
+        assert "Bash(git push *)" in settings["permissions"]["allow"]
+
+    open_view = supervisor.GateView(view.found, False, False)  # GitLab without the sandbox
+    ctx, settings = start(gitlab, shown=open_view)
+    assert not ctx.sandbox and ctx.forge == "gitlab"
+    assert probes == [] and said() == []
+    assert login not in ctx.private and "sandbox" not in settings
+
+    ctx, settings = start(())
+    assert ctx.sandbox and ctx.forge == "github"
+    assert len(probes) == 1
+    assert probes[0][-2:] == ["https://git.example.org/acme/widget.git", "HEAD"]
+    assert said() == [f"plc-0003: forge login: {adapters.LOGIN_PUBLIC}"]
+    assert login in ctx.private and denied(settings)
+
+    ctx, settings = start((), 128)  # a private GitHub repository: asked, unchanged
+    assert ctx.forge == "github" and len(probes) == 1
+    assert said() == [f"plc-0003: forge login: {adapters.LOGIN_PRIVATE}"]
+    assert login not in ctx.private and not denied(settings)
+
+
 def test_a_start_where_the_root_cannot_be_hidden_fails_closed(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -5635,22 +6097,113 @@ def test_a_placement_naming_the_skill_starts_with_the_runners_copy(
     session is told where it lies, and nothing is reported missing."""
     sup, backend, _, _, logs = world
     recorded(sup.cfg)
-    asked: list[tuple[Path, Path, str, str]] = []
+    asked: list[tuple[Path, Path, str, str, object]] = []
     copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
 
-    def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str) -> Path:
-        asked.append((skills_dir, state_dir, source, commit))
+    def ensure(skills_dir: Path, state_dir: Path, source: str, commit: str,
+               in_use: object) -> Path:  # fmt: skip
+        asked.append((skills_dir, state_dir, source, commit, in_use))
         return copy
 
     monkeypatch.setattr(skills, "ensure", ensure)
     sup.update([placement(keep_the_why=KTW)])
     settle(sup)
-    assert asked == [(sup.cfg.skills_dir, sup.cfg.state_dir, KTW["source"], KTW["commit"])]
+    assert asked == [(sup.cfg.skills_dir, sup.cfg.state_dir, KTW["source"], KTW["commit"], set())]
     ((_, _, env),) = backend.started
     # Resolved on a local target, as the workspaces are (the review of #2147).
     assert env["MAITY_KTW_SKILL_DIR"] == str(copy.resolve() / "skills" / "keep-the-why")
     assert sup.records["plc-0003"].skill_missing is False
     assert not any("Keep the Why" in line for line in logs)
+
+
+def test_the_copies_running_sessions_started_with_are_never_swapped_under_them(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-xn6m7cx4ft16: a session reads its copy by path while it runs, so `ensure` is told
+    every copy a record names (another placement's, and this one's earlier start) and replaces
+    none of them, also when `skills.json` was lost and they look unrecorded."""
+    sup, _, _, _, _ = world
+    other, earlier = skills.key(KTW["source"], "a" * 40), skills.key(KTW["source"], "b" * 40)
+    sup.records["plc-0009"] = supervisor.Record(skill_key=other)
+    sup.records["plc-0003"] = supervisor.Record(skill_key=earlier)
+    sup.records["plc-0010"] = supervisor.Record(skill_key=None)
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    assert sup._skill(placement(keep_the_why=KTW), sup.targets["local"]) is not None
+    assert asked == [{other, earlier}]
+
+
+@pytest.mark.parametrize(
+    ("state_", "known", "expected"),
+    [("running", False, None), ("stopping", False, None), ("running", True, set()),
+     ("starting", False, set())],
+)  # fmt: skip
+def test_a_running_session_whose_copy_is_unknown_holds_every_copy(
+    world: Any, monkeypatch: pytest.MonkeyPatch, state_: str, known: bool, expected: object
+) -> None:
+    """The review of #2669: a session adopted after the state directory was made anew runs
+    with `skill_key` None and its copy unknown; while it runs `ensure` is passed None, so no
+    copy is replaced, as `gc --skills` keeps every copy then. A record whose start set the field
+    (`skill_known`) is known, and a `starting` one has no session yet."""
+    sup, _, _, _, _ = world
+    sup.records["plc-0009"] = supervisor.Record(state=state_, skill_known=known)
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    assert asked == [expected]
+
+
+def test_a_session_in_its_orphan_grace_holds_every_copy(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-6y750whjf96m: a session whose placement is gone keeps running for the grace, and
+    its record is dropped at once; its copy is then not known, so no copy is replaced until
+    it has ended."""
+    sup, backend, _, clock, _ = world
+    orphan = tmux.Session("maity_maity_agent-9", False, None, 77, "plc-0009", 2)
+    backend.live[orphan.name] = orphan
+    asked: list[object] = []
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+
+    def ensure(*args: Any) -> Path:
+        asked.append(args[-1])
+        return copy
+
+    monkeypatch.setattr(skills, "ensure", ensure)
+    sup.update([])
+    sup.tick()
+    assert "plc-0009" not in sup.records
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    del backend.live[orphan.name]  # ended
+    clock.now += 1
+    sup.tick()
+    sup._skill(placement(keep_the_why=KTW), sup.targets["local"])
+    assert asked == [None, set()]
+
+
+def test_an_adopted_session_is_unknown_and_a_started_one_known(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup, _, _, _, _ = world
+    recorded(sup.cfg)
+    copy: Path = sup.cfg.skills_dir / "keep-the-why" / KTW["commit"] / "plugin"
+    monkeypatch.setattr(skills, "ensure", lambda *_: copy)
+    sup.update([placement(keep_the_why=KTW)])
+    settle(sup)
+    assert sup.records["plc-0003"].skill_known is True
+    assert supervisor.Record().skill_known is False  # a record from before, or adopted anew
 
 
 def test_the_copy_a_session_starts_with_is_saved_before_it_starts(
@@ -5696,8 +6249,8 @@ def test_an_agent_user_or_ssh_target_gets_the_copy_below_its_agents_home(
     homes = tmp_path / "homes"
 
     def deliver(as_user: AsUser, home: Path, skills_dir: Path, state_dir: Path, source: str,
-                commit: str) -> Path:  # fmt: skip
-        assert (skills_dir, state_dir) == (sup.cfg.skills_dir, sup.cfg.state_dir)
+                commit: str, in_use: object) -> Path:  # fmt: skip
+        assert (skills_dir, state_dir, in_use) == (sup.cfg.skills_dir, sup.cfg.state_dir, set())
         assert (source, commit) == (KTW["source"], KTW["commit"])
         asked.append((as_user, home))
         return home / "copy" / "plugin"
@@ -6323,3 +6876,283 @@ def test_a_clone_name_with_a_trailing_newline_is_refused(
     assert workspace.locate(tmp_path, "maity", "agent-3").clone == "agent-3"
     with pytest.raises(workspace.Refused):
         workspace.locate(tmp_path, project, clone)
+
+
+# --- the state files written only when they change -------------------------------------------
+
+
+def count_writes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The names of the state files written from now on, in order."""
+    written: list[str] = []
+    real = state.save_state
+
+    def counting(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        written.append(name)
+        return real(state_dir, data, name=name)
+
+    monkeypatch.setattr(state, "save_state", counting)
+    return written
+
+
+SCRATCH_NAMES = [supervisor.TMP_STALE_FILE, supervisor.TMP_NAMES_FILE]  # every save, in order
+
+
+def settled_actual(sup: supervisor.Supervisor) -> tuple[Path, bytes]:
+    """A running placement settled; actual.json's path and the bytes it holds."""
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    path = sup.cfg.state_dir / supervisor.ACTUAL_FILE
+    return path, path.read_bytes()
+
+
+def same_length_edit(data: bytes) -> bytes:
+    """`data` with one byte of the placement id changed: the same length, another text."""
+    edited = data.replace(b"plc-0003", b"plc-0009", 1)
+    assert edited != data and len(edited) == len(data)
+    return edited
+
+
+def test_idle_ticks_write_actual_json_once(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only actual.json is skipped at the end of an idle tick, while the file holds the text
+    that would be written; the two scratch name files are written on every tick, in their
+    order; a change writes actual.json at the next tick."""
+    sup, _, reports, _, _ = world
+    written = count_writes(monkeypatch)
+    recorded(sup.cfg)
+    sup.update([placement()])
+    settle(sup)
+    assert written.count(supervisor.ACTUAL_FILE) >= 1
+    sent = len(reports.sent)
+    written.clear()
+    sup.tick()
+    sup.tick()
+    assert written == SCRATCH_NAMES * 2
+    assert len(reports.sent) == sent  # nothing to report either: the ticks were idle
+    with sup.lock:
+        sup.records["plc-0003"].binary = "/elsewhere/stub"  # in actual.json, not in a report
+    written.clear()
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    saved = json.loads((sup.cfg.state_dir / supervisor.ACTUAL_FILE).read_text())
+    assert saved["plc-0003"]["binary"] == "/elsewhere/stub"
+
+
+def test_a_state_file_removed_between_ticks_is_written_again(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup, _, _, _, _ = world
+    path, before = settled_actual(sup)
+    written = count_writes(monkeypatch)
+    path.unlink()
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    assert path.read_bytes() == before
+
+
+def test_an_in_place_edit_of_the_same_size_and_time_is_repaired(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit that keeps the inode, the size and the modification time is still seen: the
+    bytes on disk are compared, not what the file looked like after the runner's write."""
+    sup, _, _, _, _ = world
+    path, before = settled_actual(sup)
+    seen = path.stat()
+    with path.open("r+b") as fh:  # the same inode
+        fh.write(same_length_edit(before))
+    os.utime(path, ns=(seen.st_atime_ns, seen.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == \
+        (seen.st_ino, seen.st_size, seen.st_mtime_ns)  # fmt: skip
+    written = count_writes(monkeypatch)
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    assert path.read_bytes() == before
+
+
+def test_a_file_replaced_right_after_the_runners_write_is_repaired(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A replacement between the runner's write and anything it could look at afterwards is
+    not taken for its own file: the next idle tick finds other bytes and writes again."""
+    sup, _, _, _, _ = world
+    path, _ = settled_actual(sup)
+    real = state.save_state
+    swap = [True]
+
+    def replaced(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        done = real(state_dir, data, name=name)
+        if swap[0] and name == supervisor.ACTUAL_FILE:  # swapped in at once, atomically
+            other = path.with_name("other.json")
+            other.write_bytes(same_length_edit(path.read_bytes()))
+            other.chmod(0o600)
+            os.replace(other, path)
+        return done
+
+    monkeypatch.setattr(state, "save_state", replaced)
+    with sup.lock:
+        sup.records["plc-0003"].binary = "/elsewhere/stub"
+    sup.tick()
+    assert b"plc-0009" in path.read_bytes()
+    swap[0] = False
+    written = count_writes(monkeypatch)
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    saved = json.loads(path.read_text())
+    assert "plc-0003" in saved and saved["plc-0003"]["binary"] == "/elsewhere/stub"
+
+
+def test_a_link_in_place_of_actual_json_is_replaced_by_a_file(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link is never followed to the right bytes: it is replaced by a regular file, so the
+    file state.load_state reads is no link (it refuses one); the link's target is left as it
+    was."""
+    sup, _, _, _, _ = world
+    path, before = settled_actual(sup)
+    target = sup.cfg.state_dir / "elsewhere.json"
+    target.write_bytes(before)
+    target.chmod(0o600)
+    path.unlink()
+    path.symlink_to(target)
+    written = count_writes(monkeypatch)
+    sup.tick()
+    assert written == [supervisor.ACTUAL_FILE, *SCRATCH_NAMES]
+    assert not path.is_symlink() and path.is_file()
+    assert path.read_bytes() == before and target.read_bytes() == before
+    assert state.load_state(sup.cfg.state_dir, name=supervisor.ACTUAL_FILE) == json.loads(before)
+
+
+def test_holds_state_text_doubts_lead_to_a_write(tmp_path: Path) -> None:
+    """True only for a regular file of this user's alone that holds exactly the text."""
+    text = state.state_text({"a": 1})
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # missing
+    state.save_state(tmp_path, {"a": 1}, name="s.json")
+    path = tmp_path / "s.json"
+    assert state.holds_state_text(tmp_path, text, "s.json") is True
+    assert state.holds_state_text(tmp_path, state.state_text({"a": 2}), "s.json") is False
+    path.write_text(text + " ")
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # longer
+    path.write_text(text)
+    path.chmod(0o644)
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # others can read it
+    path.chmod(0o600)
+    os.link(path, tmp_path / "hard.json")
+    assert state.holds_state_text(tmp_path, text, "s.json") is False  # another hard link
+    (tmp_path / "hard.json").unlink()
+    assert state.holds_state_text(tmp_path, text, "s.json") is True
+    os.mkfifo(tmp_path / "fifo.json")
+    assert state.holds_state_text(tmp_path, text, "fifo.json") is False  # no wait, no file
+
+
+def test_the_save_before_a_report_is_sent_always_writes(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report that was not taken is sent again on every tick, each time with actual.json
+    written first, though its text has not changed since the last write."""
+    sup, _, reports, _, _ = world
+    written = count_writes(monkeypatch)
+    reports.fail = [hub.HubError("down", status=None), hub.HubError("down", status=None)]
+    sup.update([placement(desired="stopped")])
+    sup.tick()  # the report: saved, then sent and not taken
+    written.clear()
+    sup.tick()  # sent again with the same seq, saved again first
+    assert written.count(supervisor.ACTUAL_FILE) == 1 and written[0] == supervisor.ACTUAL_FILE
+    assert reports.fail == [] and reports.sent == []
+    written.clear()
+    sup.tick()  # taken: the record settles, a change written at the end of the tick
+    assert [b["seq"] for _, b in reports.sent] == [1]
+    assert written.count(supervisor.ACTUAL_FILE) == 2
+    written.clear()
+    sup.save()  # every save but the end of a tick's writes
+    assert written.count(supervisor.ACTUAL_FILE) == 1
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"not json", b'{"exit_code": NaN}', b"\xff\xfe{}", b'{"exit_code": "1"}', b"[1, 2]", b""],
+)
+def test_a_malformed_limit_file_gives_no_exit_code(world: Any, content: bytes) -> None:
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+    path = sup._limit_file("plc-0003", target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    assert sup._limit_exit_code("plc-0003", target) is None
+    path.write_bytes(b'{"exit_code": 75}')
+    assert sup._limit_exit_code("plc-0003", target) == 75
+
+
+def test_a_bug_reading_the_limit_file_is_not_taken_for_no_exit_code(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity.runner import limitread
+
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+
+    def broken(path: str, *, under: str) -> str | None:
+        raise TypeError("a bug")
+
+    monkeypatch.setattr(limitread, "read", broken)
+    with pytest.raises(TypeError, match="a bug"):
+        sup._limit_exit_code("plc-0003", target)
+
+
+def test_the_context_takes_the_forge_kind_from_the_runners_own_list(world: Any) -> None:
+    """tsk-hbe2rrx3h2ja: the kind the records carry is `[forges]`'s for the repository's host
+    (gitlab.com built in), never anything the placement says."""
+    sup, _, _, _, _ = world
+    target = sup.targets["local"]
+    place = workspace.locate(target.workspaces, "maity", "agent-3")
+    stub = sup.cfg.harnesses["stub"]
+
+    def kind(repository: str, **extra: Any) -> str:
+        p = placement()
+        p["workspace"] = {**p["workspace"], "repository": repository, **extra}
+        return str(sup._context(p, stub, place, target).forge)
+
+    assert kind("https://github.com/oliver-zehentleitner/maity") == "github"
+    assert kind("https://gitlab.com/g/p") == "gitlab"
+    assert kind("https://gitlab.example.org/g/p", forge="gitlab") == "github"  # not the hub's
+    sup.cfg = replace(sup.cfg, forges=(("gitlab.com", "gitlab"), ("gitlab.example.org", "gitlab")))
+    assert kind("https://gitlab.example.org/g/p") == "gitlab"
+
+
+NO_KEY = object()  # a placement from a hub before card 2b, which carries no `forge_kind`
+
+
+@pytest.mark.parametrize(
+    ("hub_kind", "expected"),
+    [
+        (NO_KEY, None),  # an older hub: no key, no line
+        (None, None),  # unlisted on the hub, github here
+        ("gitlab", "placement plc-0003: the hub reads host github.com as gitlab"),
+        (42, "placement plc-0003: the hub names an unknown forge kind of type int"),
+        (
+            {"k": "<<HUB-TEXT>>"},
+            "placement plc-0003: the hub names an unknown forge kind of type dict",
+        ),
+        ("k" * 5000, "placement plc-0003: the hub names an unknown forge kind 'kkkk"),
+    ],
+)
+def test_each_start_logs_where_the_hubs_forge_kind_differs(
+    world: Any, hub_kind: Any, expected: str | None
+) -> None:
+    """Card 2b (tsk-7g73s1b8zc3t): the hub's `forge_kind` is compared with `[forges]` at each
+    start and only logged; the placement starts as `[forges]` has it either way."""
+    sup, backend, _, _, logs = world
+    recorded(sup.cfg)
+    p = placement()
+    if hub_kind is not NO_KEY:
+        p["workspace"] = {**p["workspace"], "forge_kind": hub_kind}
+    sup.update([p])
+    settle(sup)
+    assert len(backend.started) == 1
+    lines = [line for line in logs if "forge kind" in line or "the hub reads host" in line]
+    if expected is None:
+        assert lines == []
+    else:
+        assert len(lines) == 1 and lines[0].startswith(expected), lines
+        assert lines[0].endswith("the runner's [forges] decides")
+        assert "<<HUB-TEXT>>" not in lines[0] and len(lines[0]) < 200, lines

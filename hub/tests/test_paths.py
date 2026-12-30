@@ -44,6 +44,15 @@ def test_the_load_test_handle_pattern_is_the_contracts() -> None:
     assert paths.LOADTEST_HANDLE.pattern == found.group(1) + "[0-9]+"
 
 
+def test_the_seed_names_its_accounts_by_the_reserved_pattern() -> None:
+    """`loadtest.purge` picks the seed's accounts with `paths.LOADTEST_HANDLE`, no pattern of
+    its own: what the seed names an account is what the pattern reserves."""
+    from maity_hub import loadtest
+
+    assert paths.LOADTEST_HANDLE.pattern == loadtest.PREFIX + "[0-9]+"
+    assert not hasattr(loadtest, "HANDLE")
+
+
 def test_every_project_view_the_contract_names_is_reserved_as_a_slug() -> None:
     section = _section()
     row = next(

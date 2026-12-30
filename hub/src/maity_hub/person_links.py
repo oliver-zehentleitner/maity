@@ -202,7 +202,7 @@ def announce(conn: Connection, human_id: str) -> None:
     ["links"]` and nothing else new, because who may read them depends on the reader (§16.9);
     each reader reads the member again."""
     from maity_hub.events import Actor, emit
-    from maity_hub.views import member_view
+    from maity_hub.member_views import member_view
 
     rows = conn.execute(
         select(t.membership)

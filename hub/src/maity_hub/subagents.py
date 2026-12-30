@@ -9,10 +9,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection
 
-from maity_hub import catalog, languages
-from maity_hub import tables as t
+from maity_hub import catalog, handles, languages
 from maity_hub.errors import invalid
 from maity_hub.text_language import text_language
 
@@ -39,18 +38,11 @@ def instruction(language: str, owner_handle: str) -> str:
     return catalog.section("subagents", language)["instruction"].replace("{owner}", owner_handle)
 
 
-def handle_of(conn: Connection, human_id: str) -> str:
-    handle: str = conn.execute(
-        select(t.human.c.handle).where(t.human.c.id == human_id)
-    ).scalar_one()
-    return handle
-
-
 def block(conn: Connection, row: Any) -> dict[str, Any]:
     """`membership.subagents` of the resume packet (§5.2), from a membership row."""
     if not row.subagents or row.subagents_by is None:
         return {"on": False, "language": None, "by": None, "instruction": None}
-    handle = handle_of(conn, row.subagents_by)
+    handle = handles.of_human_required(conn, row.subagents_by)
     language = row.subagents_language or "en"
     return {
         "on": True,

@@ -22,7 +22,7 @@ from maity_hub.db import async_url, head_revision
 from maity_hub.errors import ApiError
 from tests import flow
 from tests.async_engine import on_async_engine
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 
 
 @pytest.mark.parametrize(
@@ -212,7 +212,7 @@ def test_async_transaction_announces_after_the_commit_and_runs_its_steps_in_a_th
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     announced: list[tuple[str, int]] = []
-    monkeypatch.setattr(events.notifier, "notify", lambda p, s: announced.append((p, s)))
+    patch_method_of(monkeypatch, events.notifier, "notify", lambda p, s: announced.append((p, s)))
     steps: list[str] = []
 
     def write(conn: Connection) -> None:
@@ -235,7 +235,7 @@ def test_async_transaction_rolls_back_without_announcing_and_gives_back_in_a_thr
     migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     announced: list[tuple[str, int]] = []
-    monkeypatch.setattr(events.notifier, "notify", lambda p, s: announced.append((p, s)))
+    patch_method_of(monkeypatch, events.notifier, "notify", lambda p, s: announced.append((p, s)))
     undone: list[str] = []
     after: list[int] = []
 

@@ -2815,8 +2815,28 @@ def turn_on(page: Page, code: str) -> None:
 
 
 def enrolment_page(run: Run, browser) -> None:
+    run.step("must enrol: the confirmation link's sign-in reaches its page first, then the setup")
+    # The address confirmation's link opened signed out (§2.11.4), in a session that must enrol
+    # (§2.8.5): the hub answers the password with no next, so the page goes on to the link itself,
+    # its token held in the page, never in a request line; the link's page leads to the setup.
+    token = "e2e-enrol-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    urls: list[str] = []
+    page.on("request", lambda request: urls.append(request.url))
+    page.goto(run.base + "/account/confirm-address#" + token)
+    expect(page.locator("#login-email")).to_be_visible()
+    fill_sign_in(page, OWNER_EMAIL, OWNER_PASSWORD)
+    page.wait_for_url(run.base + "/account/confirm-address")
+    link_page = page.locator("main section.confirm-address")
+    expect(link_page.get_by_role("heading", name="Confirm your address", exact=True)).to_be_visible()
+    expect(page.locator(".security-enrol")).to_have_count(0)
+    assert "#" not in page.url, page.url
+    assert page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')") is None
+    leaked = [u for u in urls if token in u]
+    assert not leaked, leaked
+    # The button comes once the hub has answered the token's confirm.
+    link_page.get_by_role("button", name="Set up two-factor sign-in", exact=True).click()
     run.step("must enrol: the setup is the page, the codes download, then the dashboard")
-    context, page = signed_in_page(run, browser)
     expect(page.get_by_role("heading", name="Set up two-factor sign-in", exact=True)).to_be_visible()
     run.a11y(page, "must enrol: the setup")
     secret = set_up_factor(page)
@@ -2838,6 +2858,9 @@ def enrolment_page(run: Run, browser) -> None:
     expect(page.locator(".security-code-list li")).to_have_count(10)
     page.get_by_role("button", name="I have saved them", exact=True).click()
     expect(page.locator("section.security")).to_contain_text("New recovery codes are in place")
+    # The owner's address is confirmed: what this hub answers the link's confirm is drawn on its
+    # page and is not this round's to check.
+    run.problems = [p for p in run.problems if "/me/address-confirmation/confirm answered" not in p]
     no_problems(run, "must enrol")
     context.close()
 
@@ -3145,7 +3168,7 @@ def reset_by_mail(run: Run, browser, catcher: MailCatcher, owner: Page) -> None:
     owner.goto(run.base + "/admin")
     owner.locator("nav.admin-nav").get_by_role("button", name="Users", exact=True).click()
     row = owner.locator("table.users tbody tr").filter(has_text="@" + handle)
-    row.get_by_role("button", name="Reset two-factor sign-in of Ada", exact=True).click()
+    row.get_by_role("button", name="Reset two-factor sign-in: Ada", exact=True).click()
     form = owner.locator("form.user-reset")
     expect(form).to_contain_text("by another channel first")
     owner.locator("#user-reset-reason").fill("Ada lost the phone, we spoke on the telephone")
@@ -3783,6 +3806,161 @@ def read_limit_round(run: Run, browser, work: Path, artifacts: Path) -> None:
                 pass
         stop_hub(hub)
         run.base = first_base
+
+
+@ROUNDS.step(2900, "work", "artifacts")
+def provider_sign_in_round(run: Run, browser, work: Path, artifacts: Path) -> None:
+    """Sign in with GitHub on the login page (§2.11, tsk-y6y2m7hb3sgc), on a hub of its own with a
+    GitHub client set in its environment (a made-up one: `start` asks GitHub nothing) and GitLab off:
+    one button, and its click goes to github.com's authorization page that the real hub's `start`
+    names, with the hub's own callback. The browser never reaches github.com: the route below
+    answers that navigation in place. Every other hub of this run has no provider on, so its login
+    page shows no button."""
+    home = work / "provider-hub"
+    home.mkdir()
+    port = free_port()
+    first_base = run.base
+    run.base = f"http://127.0.0.1:{port}"
+    run.step(f"provider hub on {run.base}: the login page's Sign in with GitHub goes to GitHub's page")
+    extra = {
+        "MAITY_SIGN_IN_GITHUB": "1",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID": "e2e-sign-in-client",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET": "e2e-sign-in-secret",
+    }
+    hub = start_hub(home, artifacts, port, extra, "hub-provider.log")
+    context = None
+    try:
+        context, page = new_page(run, browser)
+        reached: list[str] = []
+
+        def github(route) -> None:
+            reached.append(route.request.url)
+            route.fulfill(
+                status=200, content_type="text/html", body="<!doctype html><title>GitHub</title>"
+            )
+
+        page.route("https://github.com/**", github)
+        page.goto(run.base + "/login?next=%2Fall")
+        providers = page.locator(".sign-in-providers")
+        expect(providers.get_by_role("button", name="Sign in with GitHub", exact=True)).to_be_visible()
+        expect(providers.get_by_role("button")).to_have_count(1)
+        run.a11y(page, "the login page with a sign-in provider")
+        providers.get_by_role("button", name="Sign in with GitHub", exact=True).click()
+        page.wait_for_url(re.compile(r"^https://github\.com/login/oauth/authorize\?"))
+        assert len(reached) == 1, reached
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(reached[0]).query)
+        assert query["client_id"] == ["e2e-sign-in-client"], query
+        assert query["redirect_uri"] == [run.base + "/api/v1/auth/oauth/github/callback"], query
+        assert query["code_challenge_method"] == ["S256"] and query["state"][0], query
+        no_problems(run, "provider sign-in")
+    finally:
+        if context is not None:
+            context.close()
+        stop_hub(hub)
+        run.base = first_base
+
+
+@ROUNDS.step(2910, "work", "artifacts")
+def provider_link_round(run: Run, browser, work: Path, artifacts: Path) -> None:
+    """Linked accounts on Account → Security → Sign-in (§2.11.5, req-jtr733a4gr5p; tsk-y6y2m7hb3sgc,
+    part 4 PR2), on a hub of its own with a made-up GitHub client and GitLab off: none linked, Link
+    GitHub offered and no GitLab, and its click goes to github.com's authorization page that the real
+    hub's `start` names (the owner signed in with the password just before, so no step-up is asked;
+    the browser never reaches github.com). Then /register/provider without a draft: the hub answers
+    404, and the page says the sign-up can no longer be used and leads back to the login page."""
+    home = work / "provider-link-hub"
+    home.mkdir()
+    port = free_port()
+    first_base = run.base
+    run.base = f"http://127.0.0.1:{port}"
+    run.step(f"provider link hub on {run.base}: Security's Sign-in links GitHub; /register/provider without a draft")
+    extra = {
+        "MAITY_SIGN_IN_GITHUB": "1",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID": "e2e-link-client",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET": "e2e-link-secret",
+    }
+    hub = start_hub(home, artifacts, port, extra, "hub-provider-link.log")
+    contexts = []
+    try:
+        context, page = sign_in(run, browser)
+        contexts.append(context)
+        reached: list[str] = []
+
+        def github(route) -> None:
+            reached.append(route.request.url)
+            route.fulfill(
+                status=200, content_type="text/html", body="<!doctype html><title>GitHub</title>"
+            )
+
+        page.route("https://github.com/**", github)
+        page.goto(run.base + "/account/security")
+        linked = page.locator("main section.identities")
+        expect(linked.get_by_role("heading", name="Linked accounts", exact=True)).to_be_visible()
+        expect(linked).to_contain_text("No GitHub or GitLab account is linked.")
+        expect(linked.get_by_role("button", name="Link GitHub", exact=True)).to_be_visible()
+        expect(linked.get_by_role("button", name="Link GitLab", exact=True)).to_have_count(0)
+        run.a11y(page, "Security's Sign-in with linked accounts")
+        linked.get_by_role("button", name="Link GitHub", exact=True).click()
+        page.wait_for_url(re.compile(r"^https://github\.com/login/oauth/authorize\?"))
+        assert len(reached) == 1, reached
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(reached[0]).query)
+        assert query["client_id"] == ["e2e-link-client"], query
+        assert query["redirect_uri"] == [run.base + "/api/v1/auth/oauth/github/callback"], query
+        no_problems(run, "provider link")
+
+        context, page = new_page(run, browser)
+        contexts.append(context)
+        page.goto(run.base + "/register/provider")
+        expect(page.locator("main")).to_contain_text("This sign-up can no longer be used: it lasts 10 minutes and works once.")
+        expect(page.locator("main").get_by_role("link", name="Start again from the login page", exact=True)).to_have_attribute("href", "/login")
+        # The read without a draft was answered 404 on purpose; nothing else may fail.
+        run.problems = [p for p in run.problems if p != "GET /api/v1/auth/oauth/signup answered 404"]
+        no_problems(run, "provider sign-up without a draft")
+    finally:
+        for c in contexts:
+            try:
+                c.close()
+            except Exception:
+                pass
+        stop_hub(hub)
+        run.base = first_base
+
+
+@ROUNDS.step(2920)
+def confirm_address_link_round(run: Run, browser) -> None:
+    """The address confirmation's link opened signed out (§2.11.4, req-jtr733a4gr5p (2);
+    tsk-y6y2m7hb3sgc, part 4 PR3): /account/confirm-address#<token> goes to the login page with the
+    link's path as next and says why; the token stays in the fragment, never in a request line, not
+    even in next. Signed in, the page comes back to the link with the fragment gone. The owner's
+    address is confirmed, so the page says so and posts nothing: the round needs no unconfirmed
+    account, which only a sign-up from a provider makes."""
+    run.step("the address confirmation's link signed out: login, the token kept, back after the sign-in")
+    token = "e2e-confirm-token-" + "x" * 24
+    context, page = new_page(run, browser)
+    try:
+        urls: list[str] = []
+        page.on("request", lambda request: urls.append(request.url))
+        page.goto(run.base + "/account/confirm-address#" + token)
+        expect(page.locator("#login-email")).to_be_visible()
+        page.wait_for_url(re.compile(r"/login\?next=%2Faccount%2Fconfirm-address#"))
+        expect(page.locator("main")).to_contain_text(
+            "Sign in to confirm your address. The link from your mail is kept and used once you are signed in."
+        )
+        run.a11y(page, "the login page for the address confirmation's link")
+        # The run's first hub: the scenario's change_password ran before every round.
+        fill_sign_in(page, OWNER_EMAIL, OWNER_CHANGED_PASSWORD)
+        page.wait_for_url(run.base + "/account/confirm-address")
+        expect(page.locator("main")).to_contain_text("Your address is confirmed already. There is nothing more to do here.")
+        assert "#" not in page.url, page.url
+        # Only a provider's sign-in stores the token for its round trip (lead's ruling, seq 330888); the
+        # password's keeps it in the page, and nothing stays in the tab.
+        stored = page.evaluate("() => window.sessionStorage.getItem('maity.confirm-address')")
+        assert stored is None, stored
+        leaked = [u for u in urls if token in u]
+        assert not leaked, leaked
+        no_problems(run, "the address confirmation's link")
+    finally:
+        context.close()
 
 
 # Fixtures for e2e_measure's own test: a monospace font, a fixed 20 px line height and widths in `ch`,
@@ -5408,7 +5586,7 @@ def account_tabs_layout(run: Run, browser) -> None:
                     where = f"{path} at {width}x{height}" + (" with the banner" if banner else "")
                     m = page.evaluate(TABS_MEASURE)
                     assert not m["problems"] and not errors, f"{where}: {m['problems'] + errors}"
-                    want = [t if t != tab else "*" + t for t in ("Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts")]
+                    want = [t if t != tab else "*" + t for t in ("Profile", "Settings", "Notifications", "Security", "Organisations", "Reports")]
                     assert m["tabs"][0] == want, f"{where}: the tabs are {m['tabs'][0]}"
                     if sub:
                         assert "*" + sub in m["tabs"][1] and len(m["tabs"]) == 2, f"{where}: Security's tabs are {m['tabs'][1:]}"
@@ -5444,11 +5622,14 @@ def account_tabs_layout(run: Run, browser) -> None:
             page.go_back()
             expect(page.locator("main h3", has_text="Your data")).to_be_visible()
             assert page.url.endswith("#/account/security/data"), f"back at {width}: {page.url}"
-            # The profile menu, folded and opened: the tabs, Linked accounts to come, then Sign out.
+            # The profile menu, folded and opened: the tabs (Linked accounts are on Security's Sign-in,
+            # req-jtr733a4gr5p), then Sign out; below
+            # 400 px the help menu's entries before Sign out, as "?" leaves the row (tsk-42dgb3myqgmq).
             menu = page.locator("#header .profile-menu")
             menu.click()
             items = page.locator("#header ul.menu:visible .menu-item")
-            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Linked accounts · later", "Sign out"])
+            narrow = ["Start first steps", "What's new", "Docs"] if width <= 400 else []
+            expect(items).to_have_text(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", *narrow, "Sign out"])
             m = page.evaluate(LINES_MEASURE, "#header ul.menu:not([hidden])")
             assert not m["problems"] and not errors, f"the profile menu at {width}: {m['problems'] + errors}"
             run.shot(page, f"fixtures-account-menu-{width}")
@@ -5842,6 +6023,9 @@ def runners_step(run: Run, page: Page) -> None:
     project_runners_step(run, page, "e2e-renamed")
     page.goto(f"{run.base}/runners")
     card = page.locator("article.runner", has=page.get_by_role("heading", name="e2e-renamed"))
+    # The card's list of running agents (tsk-aftskyej45ma) reads on its own: the shot waits for it.
+    card.locator("section.runner-placements").wait_for()
+    run.shot(page, "runners")
     card.get_by_role("button", name="Re-pair", exact=True).click()
     expect(page.locator(".pair-steps")).to_contain_text("Keep your existing configuration")
     # A re-pair offers the service's way first: pair again as maity-runner with install's file.
@@ -6224,8 +6408,10 @@ def outsider_tab_round(run: Run, browser) -> None:
     of e2e-alpha (report_pages_round made them).
 
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
-    project's address is taken to its Overview, drawn with the dashed tab current, and never gets
-    the public page (no `section.view-visitor`, no `GET /public/pages/…`); the Board has no New
+    project's address is taken to its Overview, drawn with the dashed tab current, and the views
+    the tab opens never get the public page (no `section.view-visitor`, no `GET /public/pages/…`);
+    a view it does not open is the public page (Organisation) or the Overview (Inbox), never "not
+    found" (req-h6sxpknx9jpy, 2026-12-25); the Board has no New
     card, the tab's head holds no action of the outsider's, the Team page's head holds Join an
     agent alone on the hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
     project's Why or the outsider's one sentence, whichever the hub's answer is. Every control
@@ -6234,7 +6420,7 @@ def outsider_tab_round(run: Run, browser) -> None:
     Overview, at 1280 and 390 px in both schemes, axe clean; its button takes the star off, `/me`
     then lists none, and the tab stays for that browser tab's session with an empty star, through
     a reload, not into another browser tab (sessionStorage)."""
-    run.step("outsider tab: the member views in a dashed tab, never the public page; a starred tab is dashed with a star that unstars")
+    run.step("outsider tab: the member views in a dashed tab, the public page for the views it does not open; a starred tab is dashed with a star that unstars")
     handle, name, address, password = REPORTER
     context, page = new_page(run, browser)
     public_reads: list[str] = []
@@ -6284,7 +6470,24 @@ def outsider_tab_round(run: Run, browser) -> None:
     page.goto(run.base + "/owner/e2e-alpha/why")
     # The outsider's sentence (.why-outside, a .why-empty), the member empty state, or the Why itself.
     expect(page.locator("#main section.view-why .why-empty, #main section.view-why .why-main").first).to_be_visible()
-    assert not public_reads, f"a signed-in non-member read the public page: {public_reads}"
+    assert not public_reads, f"a signed-in non-member read the public page in a view the tab opens: {public_reads}"
+    # A view the tab does not open (the owner's decision of 2026-12-25, req-h6sxpknx9jpy, option A;
+    # web/context/shell.md 7c33454d): Organisation is the stored public page under the reader's own
+    # header, the dashed tab current, read from GET /public/pages; a view with no public page (Inbox)
+    # leads to the Overview with the address replaced. Never "not found".
+    with page.expect_response(lambda r: r.url == f"{run.base}/api/v1/public/pages/owner/e2e-alpha/organisation") as organisation:
+        page.goto(run.base + "/owner/e2e-alpha/organisation")
+    assert organisation.value.status == 200, (organisation.value.status, organisation.value.text())
+    expect(page.locator("#main section.view-public section.view-visitor[data-kind='organisation']")).to_have_count(1)
+    expect(page.locator("#main section.view-unknown")).to_have_count(0)
+    expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/organisation$"))
+    expect(tab).to_have_attribute("aria-current", "page")
+    run.shot(page, "outsider-tab-public-organisation")
+    run.a11y(page, "an outsider's public Organisation in the dashed tab")
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
+    expect(page.locator("#main section.view-overview")).to_have_count(1)
+    expect(page.locator("#main section.view-unknown")).to_have_count(0)
 
     # Starred (#1986's `starred` on /me): the project's id from its agent's clone.
     project_id = run.api(run.work / "clone-alpha", "GET", "/projects/owner/e2e-alpha")["id"]
@@ -7678,6 +7881,7 @@ def agents_page_tabs(run: Run, page: Page) -> None:
     expect(page.get_by_role("heading", name="Managed agents", exact=True, level=2)).to_be_visible()
     expect(page.locator("main section.placements").first).to_be_visible()
     expect(page.locator("main button.placement-new-open")).to_have_count(0)
+    run.shot(page, "agents-placements")
     run.a11y(page, "agents, managed agents")
     tabs.get_by_role("link", name="Maintenance notices", exact=True).click()
     expect(page).to_have_url(re.compile(r"/agents/maintenance$"))
@@ -7777,11 +7981,25 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
     expect(page.locator("main section.view-inbox")).to_be_visible()
     bell = page.locator("header button.bell")
     # The header's right block (the maintainer, 2026-10-31, 2026-11-01): the Lead button where there
-    # is a lead to reach, Chat, "+", the gear, Notifications, the profile, in one row also on a phone.
+    # is a lead to reach, Chat, "+", the gear, the help menu "?" (tsk-42dgb3myqgmq), Notifications, the
+    # profile, in one row also on a phone.
     order = page.evaluate("Array.from(document.querySelectorAll('header .me > *')).map((e) => e.className + (e.querySelector('.add-menu') ? ' add' : '') + (e.querySelector('.profile-menu') ? ' profile' : ''))")
     lead = 1 if "lead-button" in order[0] else 0
-    assert (len(order) == 5 + lead and "chat-button" in order[lead] and "add" in order[1 + lead]
-            and "bell-box" in order[3 + lead] and "profile" in order[4 + lead]), f"header order: {order}"
+    assert (len(order) == 6 + lead and "chat-button" in order[lead] and "add" in order[1 + lead]
+            and "help-box" in order[3 + lead] and "bell-box" in order[4 + lead] and "profile" in order[5 + lead]), f"header order: {order}"
+    # "?" holds First steps (a human's), What's new and Docs, in that order; Escape closes it onto "?".
+    help_button = page.locator("header button.help-menu")
+    expect(help_button).to_have_attribute("aria-label", re.compile(r"^Help"))
+    help_button.click()
+    help_list = page.locator("header .help-box ul.menu")
+    expect(help_list).to_be_visible()
+    keys = help_list.locator(".menu-item").evaluate_all("(els) => els.map((e) => e.getAttribute('data-key'))")
+    assert keys == ["first-steps", "whats-new", "docs"], f"the help menu's entries: {keys}"
+    expect(help_list.locator("[data-key=docs]")).to_have_attribute("href", "https://maity.dev/docs/")
+    expect(help_list.locator("[data-key=whats-new]")).to_have_attribute("href", "/all/whats-new")
+    page.keyboard.press("Escape")
+    expect(help_list).to_be_hidden()
+    expect(help_button).to_be_focused()
     # One row with the logo: every shown button's vertical middle within the others' height and the
     # logo's (a pixel of alignment is no wrap). The Lead is hidden there; the Chats page carries it
     # (the maintainer, tsk-m9ew7v609fq0). 360 px as well, where a wrap shows whatever the fonts
@@ -7792,6 +8010,15 @@ def notifications_step(run: Run, page: Page, alpha: Path) -> None:
         middles = [(top + bottom) / 2 for top, bottom in boxes]
         assert all(top <= m <= bottom for top, bottom in boxes for m in middles), f"the header's buttons wrap under the logo at {phone_width} px: {boxes}"
         assert page.evaluate("!Array.from(document.querySelectorAll('header .me > *')).some((e) => e.offsetParent && /lead-button/.test(e.className))"), f"the Lead is hidden in the header at {phone_width} px"
+        # Below 400 px "?" leaves the row; its entries stand in the profile menu, above Sign out.
+        expect(page.locator("header .help-box")).to_be_hidden()
+        page.locator("header button.profile-menu").click()
+        profile_list = page.locator("header .menu-box:has(> button.profile-menu) ul.menu")
+        expect(profile_list).to_be_visible()
+        keys = profile_list.locator(".menu-item").evaluate_all("(els) => els.map((e) => e.getAttribute('data-key') || e.textContent)")
+        assert keys[-4:] == ["first-steps", "whats-new", "docs", "Sign out"], f"the profile menu at {phone_width} px: {keys}"
+        page.keyboard.press("Escape")
+        expect(profile_list).to_be_hidden()
     page.set_viewport_size({"width": 1280, "height": 900})
     run.step("chats: the Chat button opens every chat across the projects")
     page.locator("header a.chat-button").click()
@@ -9611,6 +9838,70 @@ def forge_access_step(run: Run, page: Page) -> None:
     expect(page.locator("header .project")).to_have_text("Everything waiting for you")
 
 
+@SCENARIO.step(4750)
+def gitlab_token_step(run: Run, page: Page) -> None:
+    """A GitLab project's token and the webhook's GitLab steps (docs/api.md §17.4.1) in Project
+    settings, against the real hub. The e2e project has no repository, so the project's read is
+    answered with a gitlab.com one for this step alone, as project_links_step does for GitHub. The
+    token's state is the hub's own answer; a token sent with the URL shown is refused by the hub
+    as `repository_changed` with no URL, since the project has none, and the page says so. Nothing
+    is stored and GitLab is never called."""
+    run.step("gitlab: the token panel and the webhook's GitLab steps; a token for a repository the project lacks is refused")
+    project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
+
+    def repo_on(body) -> None:
+        body["repository"] = {
+            "url": "https://gitlab.com/owner/e2e-alpha", "default_branch": "main", "required_check": None,
+            "forge": "gitlab", "probe_configured": False, "probe_via": None, "owner_confirmed": False, "confirmed_by": None,
+        }
+
+    def with_repo(route) -> None:
+        if route.request.method != "GET":
+            route.fallback()
+            return
+        body = route.fetch().json()
+        repo_on(body)
+        route.fulfill(json=body)
+
+    repo_in_bundle = bundled("project", repo_on)
+    page.route(project_read, with_repo)
+    page.route(BOOTSTRAP, repo_in_bundle)
+    try:
+        page.goto(f"{run.base}/owner/e2e-alpha/settings")
+        box = page.locator("section.gitlab-token")
+        expect(box).to_contain_text("Only a project access token is taken")
+        expect(box).to_contain_text("the merges it announces in the ticker")
+        expect(box).not_to_contain_text("Not built yet")
+        expect(box).to_contain_text("No token is set")
+        hook = page.locator("section.webhook")
+        expect(hook).to_contain_text("X-Gitlab-Token")
+        expect(hook).to_contain_text("A successful deploy reaches the ticker only through this webhook")
+        expect(hook).to_contain_text("read again when it is merged, closed or gets new commits")
+        expect(hook).not_to_contain_text("Not built yet")
+        expect(hook).to_contain_text("Admin → Settings → Network → Outbound requests")
+        expect(hook).to_contain_text("Requests to the local network are not allowed")
+        page.locator("#gitlab-token").fill("glpat-e2e-not-a-real-token")
+        box.get_by_role("button", name="Store the token", exact=True).click()
+        expect(box.locator(".send-status")).to_have_text(
+            "Storing the token failed: the project's repository was removed, so the new token was not stored"
+        )
+        # That refusal is the hub's answer to a project without a repository, the expected one here.
+        refused = "PUT /api/v1/projects/owner/e2e-alpha/forge/token answered 409"
+        run.problems = [p for p in run.problems if p != refused]
+        stored = page.request.get(f"{run.base}/api/v1/projects/owner/e2e-alpha/forge/token")
+        assert stored.status == 200, (stored.status, stored.text())
+        assert stored.json() == {
+            "configured": False, "url": None, "set_at": None, "set_by": None,
+            "expires_at": None, "scopes": None, "last_result": None,
+        }, stored.json()
+        run.shot(page, "gitlab-token")
+        run.a11y(page, "gitlab token")
+        no_problems(run, "gitlab token")
+    finally:
+        page.unroute(project_read, with_repo)
+        page.unroute(BOOTSTRAP, repo_in_bundle)
+
+
 @SCENARIO.step(5600)
 def join_expiry_step(run: Run, page: Page) -> None:
     """A join that expires while Agents is open leaves the seats for the record, without Revoke."""
@@ -10386,7 +10677,7 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
                 run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
                 page.keyboard.press("Escape")
                 expect(menu).to_be_hidden()
-            for name in ("add-menu", "settings-menu", "profile-menu"):
+            for name in ("add-menu", "settings-menu", "help-menu", "profile-menu"):
                 header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
                 if width >= 1280:
                     # Required at desktop width: a renamed control fails here instead of skipping the check.
@@ -10416,7 +10707,7 @@ SETTINGS_SECTIONS = {
                            "Restricted access", "Agent signing", "Roles"],
     "Way of working": ["Who closes a card", "Approvals for outsiders' work", "Claims by outside agents", "Memory",
                        "Keep the Why commitment", "Keep the Why personal settings", "Keep the Why steward",
-                       "Jour fixe series"],
+                       "Rules for each role", "Jour fixe series", "Approved head"],
     "Moderation": ["Remove a reported message", "Files waiting to be sent"],
     "Runners": [],
     "Mine": ["Your absence"],

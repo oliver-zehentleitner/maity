@@ -1,6 +1,7 @@
 """Notification mail (docs/api.md §18.4, §18.5): which items a human gets by mail, when,
 and what the mail says. The kinds are `inbox`, `chat`, `mention` and `invitation`; `security`
-is a mail of its own for a new sign-in.
+is a mail of its own for a new sign-in, and the security events of a project are notification
+mail by the `security` mode (`records.PROJECT_SECURITY`).
 
 Per kind the human chose `immediate` (within about two minutes, every item that fell due
 in that window in one mail, at most ten such mails an hour), `hourly` (at the full hour),
@@ -42,7 +43,9 @@ from maity_hub.notifications import (
     records,
     retention,
 )
+from maity_hub.notifications.address import is_verified
 from maity_hub.notifications.items import Item
+from maity_hub.notifications.seen import labelled, seen_of
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
 
@@ -61,7 +64,14 @@ NEVER_MAILED = ("registration_pending", "mail_disabled")
 SIGN_IN_ALERT = records.SIGN_IN
 # A takeover under way: a security mail of its own at once, whatever the mode, never held
 # by quiet hours, with no unsubscribe link (§18.4 "At once, whatever the mode", §2.8).
-AT_ONCE = ("second_factor_changed", "second_factor_failed", "password_reset", "password_changed")
+AT_ONCE = (
+    "second_factor_changed",
+    "second_factor_failed",
+    "password_reset",
+    "password_changed",
+    "identity_linked",
+    "identity_unlinked",
+)
 PASSWORD = ("password_reset", "password_changed")
 
 
@@ -123,7 +133,7 @@ def for_human(
         .where(t.notification_settings.c.human_id == human_id)
         .with_for_update()
     ).one()
-    if row.address_status != "verified" or row.address is None:
+    if not is_verified(row):
         return 0
     state = _state(conn, human_id)
     # The settings, with the language this mail is in (§6.2).
@@ -175,12 +185,16 @@ def for_human(
             continue
         _mark(conn, human_id, [item])
         queued += 1
-    # Security in a digest travels with it like any kind (§18.4).
+    # Security in a digest travels with it like any kind (§18.4). The security events of a
+    # project are notification mail in every mode, `immediate` included, by the `security`
+    # mode and against `max_per_hour`: others cause them, not the human's own account (§16.2).
     digested_security = modes.get("security") in preferences.DIGESTS
     mailable = [
         i
         for i in pending
-        if i.kind in MAILED_KINDS or (digested_security and i.record_type == SIGN_IN_ALERT)
+        if i.kind in MAILED_KINDS
+        or (digested_security and i.record_type == SIGN_IN_ALERT)
+        or i.record_type in records.PROJECT_SECURITY
     ]
     if _quiet(prefs.get("quiet_hours"), local):
         _set_state(conn, human_id, stamp=moved, waiting=_waiting(mailable, modes))
@@ -537,10 +551,8 @@ def _sign_in_mail(
         url=public_url,
         time=time,
         method=data.get("method"),
-        browser=data.get("browser") or "?",
-        os=data.get("os") or "?",
-        ip=data.get("ip") or "?",
-        sessions=f"{public_url}/account/sessions",
+        **labelled(prefs["language"], data),
+        sessions=f"{public_url}/account/security/sessions",
     )
     body += _footer(words, public_url, {"security": stop}, settings=False)
     outbox.enqueue(
@@ -576,7 +588,9 @@ def _two_factor_mail(
         and data.get("change") == "recovery_codes_expiring"
     )
     body = words["two_factor_codes_expiring" if expiring else "two_factor_body"].format(
-        title=item.title, time=time, security=f"{public_url}/account/security"
+        title=defang(plain_line(item.title or "")),
+        time=time,
+        security=f"{public_url}/account/security",
     )
     if (
         item.record_type == "second_factor_failed"
@@ -616,13 +630,10 @@ def _password_mail(
     no unsubscribe link."""
     words = catalog.section("mail", prefs["language"])
     time, data = _record(conn, item, local)
-    unknown = catalog.section("notify", prefs["language"])
     kind = str(item.record_type)  # `password_reset` or `password_changed`
     body = words[f"{kind}_body"].format(
         time=time,
-        browser=data.get("browser") or unknown["a_browser"],
-        os=data.get("os") or unknown["unknown_os"],
-        ip=data.get("ip") or "?",
+        **seen_of(prefs["language"], data),
         agents=f"{public_url}/agents",
     )
     body += _footer(words, public_url)

@@ -12,16 +12,21 @@ owner's organisations) before an organisation's.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import avatars, clock, handle_register, handles, limits, namespace, paths
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.plain_text import display_name_ok
-from maity_hub.views import ts
+
+if TYPE_CHECKING:
+    from maity_hub.access import Membership
 
 ROLES = ("owner", "admin", "member")
 PUBLIC_PAGE = ("off", "on")
@@ -57,15 +62,6 @@ def last_owner(handle: str) -> ApiError:
     )
 
 
-def org_limit(limit: int, count: int, source: str = "instance") -> ApiError:
-    return ApiError(
-        409,
-        "org_limit",
-        "the human owns as many organisations as allowed",
-        {"limit": limit, "count": count, "source": source},
-    )
-
-
 # --- reading -------------------------------------------------------------------------------
 
 
@@ -75,6 +71,42 @@ def lock(conn: Connection, org_id: str) -> Any:
     return conn.execute(
         select(t.org).where(t.org.c.id == org_id, t.org.c.deleted_at.is_(None)).with_for_update()
     ).first()
+
+
+def lock_for(
+    conn: Connection,
+    mine: Membership,
+    *,
+    also: str | None = None,
+    orgs_first: bool = True,
+    relock: Callable[[Connection, str], Any] | None = None,
+) -> Membership:
+    """`mine` with its project as read under the project's lock, the organisations' rows locked
+    before it (§6.26): the organisation that owned the project when `mine` was read and `also`
+    (another organisation the call writes, as a transfer's receiver), each once, in the order
+    of their ids. A project that went to another owner between that read and its lock is
+    `project_moved` (409): the organisation that owns it now was not locked first, and the call
+    is to be made again.
+
+    `orgs_first=False` locks the project alone and asks nothing of its owner: a PATCH that
+    renames nothing does not read the namespace (only a rename locks the organisation).
+    `relock(conn, project_id)` takes the project's lock, `events.lock_project` unless the route
+    passes the one it imported, so that the route's own name stays the one a test replaces.
+    The membership row itself is not read again here: a route that needs it read again under
+    the locks does so after this (the forge token's removal, `routes.requests._locked`)."""
+    if relock is None:
+        # Where it is used, as `write_guard.still_carried` imports both: no cycle through them.
+        from maity_hub import events
+
+        relock = events.lock_project
+    found = mine.project.owner_org_id
+    if orgs_first:
+        for org_id in sorted(i for i in {found, also} if i is not None):
+            lock(conn, org_id)
+    locked = replace(mine, project=relock(conn, mine.project.id))
+    if orgs_first and locked.project.owner_org_id != found:
+        raise project_moved()
+    return locked
 
 
 def find(conn: Connection, human_id: str, handle: str) -> tuple[Any, str]:
@@ -275,18 +307,6 @@ def owned_alone(conn: Connection, human_id: str) -> list[str]:
     )
 
 
-def lock_all_of(conn: Connection, human_id: str) -> None:
-    """The rows of every organisation the human belongs to, in the order of their ids: the
-    deletion of an account locks them all (§6.26, "One organisation, one lock")."""
-    ids = conn.execute(
-        select(t.org_member.c.org_id)
-        .where(t.org_member.c.human_id == human_id)
-        .order_by(t.org_member.c.org_id)
-    ).scalars()
-    for org_id in list(ids):
-        lock(conn, org_id)
-
-
 # --- creating and changing -----------------------------------------------------------------
 
 
@@ -304,24 +324,9 @@ def create(
         errors["display_name"] = "invalid"
     if errors:
         raise invalid(errors)
-    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
-    # `limit` is the instance's value; an override on the human's account comes first.
-    limit, source = limits.for_account(conn, "max_orgs_per_human", human_id, limit)
-    if limit is not None:
-        owned = int(
-            conn.execute(
-                select(func.count())
-                .select_from(t.org_member)
-                .join(t.org, t.org.c.id == t.org_member.c.org_id)
-                .where(
-                    t.org_member.c.human_id == human_id,
-                    t.org_member.c.role == "owner",
-                    t.org.c.deleted_at.is_(None),
-                )
-            ).scalar_one()
-        )
-        if owned >= limit:
-            raise org_limit(limit, owned, source)
+    # The human's row first, whatever the cap, and only then the override on their account.
+    limits.lock_owner(conn, human_id)
+    limits.refuse_over(conn, limits.ORGS, human_id, limit, locked=True)
     org_id = new_id("org")
     # A handle a human gave up stays theirs (§6.24): the register does not know aliases. The
     # reservations were answered above, together with the display name; this takes the lock.

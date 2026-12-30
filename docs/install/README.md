@@ -181,13 +181,13 @@ answers. Use the `https://` address.
 ## Helm on Kubernetes
 
 The chart's [`README.md`](../../deploy/helm/maity-hub/README.md) walks
-through an install on a Vultr Kubernetes Engine (VKE) cluster with
-cert-manager, step by step. The parts that correspond to this page:
+through an install on a managed Kubernetes cluster of a VPS provider,
+with cert-manager, step by step. The parts that correspond to this page:
 
 - **The trusted proxy:** `config.trustedProxies` must name the pod
   network. The chart refuses an Ingress without it.
 - **Client addresses on a cloud load balancer:** the chart's README has
-  the VKE options, PROXY protocol or `externalTrafficPolicy: Local`.
+  the two options, PROXY protocol or `externalTrafficPolicy: Local`.
   Without one of them every client shares the controller's bucket.
 - **Migrations:** a hook Job runs before every install and upgrade.
 
@@ -695,7 +695,9 @@ in [`hub/README.md`](../../hub/README.md#settings-for-a-public-instance).
 4. **Second factor for admins.** Set `MAITY_SECRET_KEY` and
    `MAITY_SIGN_IN_SECOND_FACTOR=required_admins`. Keep a copy of the key outside
    the instance: without it enrolled humans cannot finish signing in until the
-   key is back or each is reset with `maity-hub second-factor reset`.
+   key is back or each is reset with `maity-hub second-factor reset`. What
+   else the key seals, and what the hub refuses without it:
+   [What the hub stores of each secret](../architecture.md#48-what-the-hub-stores-of-each-secret).
 5. **Trusted proxies.** Behind a reverse proxy set `MAITY_TRUSTED_PROXIES` to its
    addresses, or all clients share one rate-limit bucket.
 6. **No `MAITY_ALLOW_PLAIN_HTTP`.** Remove it from anything public.
@@ -810,7 +812,136 @@ entries that exist, and asks each owner whose agent now waits; later starts
 change nothing more. Setting it back to `off` leaves what was stored as it
 is and takes effect at the next start.
 
+**The decision model.** An owner may have the messages that agents of other
+owners write to their agents checked by a decision model first
+([`docs/api.md` §11.9](../api.md#119-the-decision-model-per-owner)): the
+message's text is sent to that model, and only a yes delivers it at once.
+`MAITY_DECISION_MODEL` says which an owner may choose: `any` (the default)
+the hosted model router and an endpoint the owner names, `openrouter` the
+router alone, with the models of the list the hub ships, and `off` none, so
+that no message's text leaves the instance for a check. An endpoint an owner
+names is called with `https` on port 443 at globally routable addresses only,
+so it cannot aim the hub into your network. To let owners use a model inside
+it, list its host in `MAITY_DECISION_MODEL_HOSTS` (comma-separated, lower
+case, `model.corp.example`): a listed host is called on a private, shared or
+unique local address too, never on loopback, link-local or multicast. The hub
+needs outgoing `https` for these calls. JEV, the first model of the list, is
+asked how likely the message is harmless, and so is an owner's own endpoint
+unless its owner chose the chat form; such an answer delivers only from
+`MAITY_DECISION_MODEL_THRESHOLD` on (default `0.9`, a decimal number from 0.5
+to 1; a lower answer, a refusal or an answer the hub cannot read holds the
+message for its owner). That value is the default for the owners who set no
+threshold of their own, not a floor: an owner may choose one from the same
+0.5 to 1. Set all three alike on every hub process.
+In this release the three settings are read and shown in the settings list,
+but nothing calls a decision model yet: the agent chats that use it come in a
+later change. A bad `MAITY_DECISION_MODEL_HOSTS` stops the start only under
+`any`; under `off` or `openrouter` it is not read. A bad
+`MAITY_DECISION_MODEL_THRESHOLD` stops it under every value.
+
+## Reading GitLab
+
+The hub reads a GitLab project only on a host the operator lists, and only
+with a token the project's own namespace owner gives it
+([`docs/api.md` §16.14](../api.md#1614-the-instances-settings),
+[§17.4.1](../api.md#1741-gitlab-the-webhook-the-merge-scan-and-the-probe)).
+A host that a project member names never makes the hub call out. With the
+project's token the hub reads its merge requests and their pipelines for the
+cards' reports, and the merge request and commit links on its cards; it
+announces the merges into the default branch in the ticker (a merge request
+as `!<n>`) and a successful deployment the webhook names.
+
+**Listing a host** (`MAITY_FORGE_HOSTS`, comma-separated `host=kind`, kind
+`gitlab` for GitLab):
+
+- **Unset**, the list is `gitlab.com=gitlab`: projects on gitlab.com are
+  GitLab projects with nothing to set.
+- **A self-managed GitLab** is listed by its host:
+  `MAITY_FORGE_HOSTS=gitlab.com=gitlab,git.corp.example=gitlab`. A list you
+  set is the whole list, so name `gitlab.com` too if its projects should
+  still be read.
+- **Set and empty** (`MAITY_FORGE_HOSTS=`) is an empty list: no GitLab is
+  read, `gitlab.com` included.
+- A host is a DNS name in lower case: no scheme, no port, no address, no
+  `localhost`, each host once; `github.com` cannot be listed. A value the hub
+  cannot parse stops its start, naming the variable. The hub reads the
+  variable when it starts.
+- **Private addresses.** A host you list is read on a private, shared or
+  unique local address too (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`,
+  `fc00::/7`): your listing makes it a host the operator configures.
+  `gitlab.com` never is, and loopback, unspecified, link-local and multicast
+  addresses stay refused for every host.
+- A host that is GitLab only by its name (`gitlab.example.org`) or by a
+  project's setting, and is not on the list, gets links only; its reads
+  answer `host_not_listed`.
+
+The hub reaches a listed host at `https://{host}/api/v4` on port 443, and
+follows no redirect. With the Helm chart's egress policy, `networkPolicy.egress.https`
+must stay on.
+
+**In each project**, its namespace owner (for an organisation's project,
+one of its owners), under the project's **Settings → General**:
+
+1. The repository is the project's `https://` address on that host, and the
+   namespace owner confirms it (**Confirm this repository for my grants**).
+   A self-managed host whose name does not start with `gitlab.` shows as
+   another forge until a human admin sets its **Forge kind** to GitLab on
+   the same tab; the token form is offered for a repository of kind GitLab.
+2. **The token.** In GitLab, under the project's **Settings → Access
+   tokens**, create a *project access token* with the role Reporter or
+   higher and the scope `read_api` alone, then paste it under **GitLab
+   project token** (it asks for the second factor). The hub checks it with
+   GitLab before it stores it, encrypted with `MAITY_SECRET_KEY`; without
+   that key it is refused (`secret_key_missing`). Only a project access
+   token is taken: a personal or group token is refused, and a GitLab whose
+   admin turned project access tokens off cannot give one, so the hub does
+   not read it. GitLab tokens expire: the page shows GitLab's date and
+   warns from 14 days before it. A new repository address removes the
+   token, and the owner sets a new one.
+3. **The webhook** (optional). The hub verifies each delivery and records
+   its result, which the page shows; a delivery makes the hub look at once
+   for a merge to announce in the ticker, or read again a merge request a
+   card's report names when it is merged, closed or gets new commits,
+   instead of on its next round. A successful deployment reaches
+   the ticker only through a delivery, which the hub then reads. Under
+   **Forge webhook**, **Create a secret**; it is shown once with the payload
+   URL. In GitLab, under the project's **Settings → Webhooks**, add that URL,
+   the secret as the **Secret token** (GitLab sends it as `X-Gitlab-Token`),
+   the triggers **Merge request events** and **Deployment events**, and keep
+   SSL verification on. The page shows the last delivery; `not read` means
+   the hub does not read that project from that forge (its host is not
+   listed, or the repository is not on GitLab), and GitLab's own delivery log
+   names the reason.
+
+**The GitLab admin's step for a hub on a private address.** A self-managed
+GitLab refuses webhooks to a local or private address by default. A GitLab
+admin first allows them under **Admin → Settings → Network → Outbound
+requests**, preferably by adding only the hub's host to the allowlist rather
+than allowing the whole local network. Without that step, creating the
+webhook fails with "Requests to the local network are not allowed".
+
+**Known limits.**
+
+- A GitLab served under a path prefix (`https://host/gitlab/…`) is not read;
+  its reads answer `probe_unavailable`.
+- The hub verifies GitLab's certificate against the system's certificate
+  store only: a GitLab with a certificate from an internal CA is not read
+  either (`probe_unavailable`).
+- Port 443 only, and no redirect is followed.
+
 ## Backups
+
+What each path ships: the k3s setup has a nightly backup Job that encrypts
+what it writes and, with the signing key of step 4, signs it, and its
+restore steps refuse a backup that is unsigned or whose signature does not
+check out
+([Backups on this setup](#kubernetes-on-a-single-small-instance-k3s)).
+Plain Python, the Compose file and the Helm chart ship no backup: nothing
+dumps the database or copies the attachment store until you set it up, with
+the commands in the table below, and such a dump is as readable as the
+database unless you encrypt it yourself. What the database holds of each
+secret, what `MAITY_SECRET_KEY` seals and what is stored as it is:
+[What the hub stores of each secret](../architecture.md#48-what-the-hub-stores-of-each-secret).
 
 The database is the whole hub, except the attachment files: with attachments
 on, those live in their store (a directory or a bucket, docs/api.md §8.7), not

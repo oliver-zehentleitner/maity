@@ -598,6 +598,39 @@ still be on its way.
 - **The deadline on attachment uploads only:** every body is read by the same
   function, and a small body needs far less than 120 seconds.
 
+## One Content-Length rule for every request: one line of ASCII digits, anything else declares no length
+
+**Id:** 7862e9ec-ea11-478a-afda-f67d0c25876b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the forge and outbound clean-up card tsk-1mkd2n9x3phr (two parsers by different rules), and the team lead's order on it that the webhook's strict rule becomes the rule for both, never the looser one, 2026-12-13; `docs/api.md` §1.7 and §17.4; `net.content_length`
+**Revisit when:** a client the hub must serve sends a Content-Length the rule refuses, or the hub is run behind a server that passes such headers through and a pre-check refusal of them is wanted
+**See:** ticker.md#the-forge-webhook-is-answered-in-the-middleware-limited-and-checked-before-its-body-is-read-and-only-ever-triggers-the-probe — e0fc2208-24e8-40f9-9042-293637043187 — as of 2026-12-13
+
+`net.content_length` is the one reader of a request's declared length: exactly
+one `Content-Length` line of ASCII digits alone, else None. A sign, a space or
+tab, a comma list, an underscore, a non-ASCII digit, a repeated line (even
+with the same value) and digits past Python's limit for `int` are all None.
+Each caller keeps its own answer to None: the forge webhook refuses it as
+`413 payload_too_large` before its body (§17.4); every other route pre-checks
+nothing by it and reads the body up to its cap, refusing it past the cap.
+
+**Reason:** the webhook's rule and the middleware's had drifted apart: the
+middleware took the first line through `int()`, which also reads `+5`, ` 5`
+and `1_000`, and ignored a second line. Two readings of one header is how a
+request is framed one way by a proxy and another by the hub. The strict rule
+reads one form only; the HTTP server in front usually refuses the others
+before the hub sees them, so the rule is the hub's own floor, not its first
+line of defence. A length too long for `int` was a 500 on the webhook; it is
+no number now, like any other malformed one.
+
+**Rejected alternatives:**
+- **The looser rule for both:** it would let the webhook take a length the
+  forge never sends, and the order was never to loosen the webhook.
+- **A 400 on every route for a malformed length:** a new refusal on every
+  route for what the capped read already bounds; each caller's answer stays.
+
 ## An emergency limit on single routes comes from the environment and counts in each process; the public read limits stay, configurable
 
 **Id:** f3198c35-b163-4fce-b3ad-683d8b825555
@@ -708,6 +741,14 @@ by review.
 cluster, and none for a hub run without that ingress. Compressing every
 answer: the pages and writes above. Level 9, Starlette's default: the
 same size for more CPU.
+
+**Updated 2026-12-13 (tsk-dr68ad0te5r9):** since `GET /bootstrap` was built (tsk-x4z69ff785y6,
+#1656, 2026-11-11), `/api/v1/bootstrap` is left uncompressed too (`compression.UNCOMPRESSED`,
+docs/api.md §1.1): its `session` part is the answer of `GET /auth/session`, so it carries the
+session's CSRF token on a read outside `/api/v1/auth/`. The list above and the reason's "every
+place the hub answers a secret is a write or under `/api/v1/auth/`" take it in: the session's
+CSRF token is answered under `/api/v1/auth/` and by `GET /api/v1/bootstrap`, and neither is
+compressed.
 
 ## The dashboard's files are revalidated by an ETag of their content, not `no-store`
 
@@ -843,6 +884,53 @@ c6768529 left one revalidation per file: after #1518, a warm load of a signed-in
 - `404` for a version this hub does not have: a page from the other pod would lose that script outright instead of running the file this pod has.
 - Session affinity during a deploy, to keep a browser on one pod: an ingress setting for a once-per-deploy case that `no-cache` already covers.
 - Taking the version from the request without comparing it with the body: a stale or foreign version would be cached for good with the wrong file.
+
+**Updated 2026-12-21 (tsk-581bcbm72g95):** the shell's "fresh reading" is now a look at the change time and size of `index.html` and of every file under `/assets/` on each answer; the document is composed again only when one of them moved, see fa790965-f01d-49ae-9d2a-4936b3f8dccb below. A page loaded just after a deploy still names the new dashboard.
+
+## The composed shell is kept while the change time and size of every dashboard file stay the same
+
+**Id:** fa790965-f01d-49ae-9d2a-4936b3f8dccb
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-581bcbm72g95, item 1 (from the clean-up audit tsk-hgnbapyw7hnh), which proposed a key of `index.html`'s change time and size plus a signature of the asset directories, or once per process; which of them, and the signature's shape, is the implementer's, 2026-12-21; `hub/tests/test_shell_cache.py`
+**Revisit when:** the stats' `loop_late` or thread numbers show the shell's file look-ups as a cost (about 170 `stat` calls an answer, in a worker thread), the dashboard gets a build step that names its files itself, or the dashboard directory is served from a file system whose change times are coarser than a deploy
+**See:** serving.md#the-shell-names-the-dashboards-files-by-version-and-that-request-is-cached-for-good — d427747e-e7f1-4226-a624-5284f8d61103 — as of 2026-12-21
+
+Every shell answer used to read `index.html`, rewrite it (`shell_document`, `versioned`),
+serialise the versions block and digest the dashboard's version again, on the event loop in
+`ShellRoute.handle`, and a stored public page built the same document a second time.
+`shell.composed_shell` now keeps the finished document per dashboard directory and public URL.
+Each answer still walks the asset directories and takes one `stat` per file and one of
+`index.html` (`shell._signature`: path, change time in nanoseconds, size), in a worker thread;
+it composes again only when that signature differs from the kept one. The shell's answer, the
+`/` route and a stored page's shell share the kept document. A kept answer refreshes the kept
+`Maity-Web-Version` (`_WEB_VERSIONS`) as composing did.
+
+**Reason:** d427747e holds that the shell is versioned from a fresh reading, so that a page
+loaded just after the files changed names the new dashboard and shows no refresh band
+(`test_web_version`, "a shell served just after a change names the new version"). Change time
+and size per file are exactly what `asset_form` already keeps a file's bytes and version by,
+so an equal signature means every `?v=` and the dashboard's version would come out the same:
+the kept document is the document a fresh composition would give. The signature is taken
+before the files are read, so a kept document is never older than its signature. What is
+saved is the read, the regular expressions, the JSON and the digest; what is left is the
+`stat` calls, which no longer run on the event loop. The one case that differs from before:
+`index.html` rewritten with the same size inside one tick of the file system's clock is not
+seen, as was already true of every file under `/assets/`.
+
+**Rejected alternatives:**
+- **Composing once per process** (the card's second option): the cheapest, and right for an
+  image whose files never change, but a file changed under a running hub (a checkout, a
+  mounted directory) would keep the old shell until a restart, against d427747e.
+- **A signature of the directories' own change times:** a handful of `stat` calls instead of
+  one per file, but a file rewritten in place does not move its directory's time, so an edit
+  would go unseen while the API's `Maity-Web-Version` moved on, and the page would show the
+  refresh band on every load.
+- **A time to live, as for `Maity-Web-Version`:** a shell served inside the window after a
+  deploy names the old dashboard, the case d427747e rules out.
+- **Only moving the composition to a worker thread** (the card's minimum): the loop is free,
+  but every answer still pays the read, the rewrite and the digest.
 
 ## A signed-in credential's reads have a limit per minute, and a project may cap open claims per member; both settings
 

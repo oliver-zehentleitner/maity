@@ -18,6 +18,8 @@ from tests.test_tasks import task
 
 BASE = "/projects/maintainer/maity"
 SRC = Path(__file__).resolve().parents[1] / "src" / "maity_hub"
+# A copy of the closed statuses, in either order.
+CLOSED_COPY = re.compile(r"""["']done["'],\s*["']cancelled["']|["']cancelled["'],\s*["']done["']""")
 
 
 class Held:
@@ -81,13 +83,19 @@ def test_a_status_filter_cannot_bring_a_closed_card_back(
 
 def test_the_closed_statuses_are_written_down_once() -> None:
     """No module keeps its own copy of the closed statuses; the migrations, which never import
-    the application, are the exception."""
-    copy = re.compile(r"""["']done["'],\s*["']cancelled["']""")
+    the application, are the exception. Compared on file and line text, in either order, so
+    that a line added or removed above them does not fail it."""
     found = [
-        f"{path.relative_to(SRC)}:{number}"
+        (str(path.relative_to(SRC)), line.split("=", 1)[0].strip())
         for path in sorted(SRC.rglob("*.py"))
         if "migrations" not in path.parts
-        for number, line in enumerate(path.read_text().splitlines(), 1)
-        if copy.search(line)
+        for line in path.read_text().splitlines()
+        if CLOSED_COPY.search(line)
     ]
-    assert found == ["cards.py:29", "cards.py:32"]  # STATUSES and CLOSED
+    assert found == [("cards.py", "STATUSES"), ("cards.py", "CLOSED")]
+
+
+def test_the_closed_statuses_check_sees_either_order() -> None:
+    assert CLOSED_COPY.search('x = ("cancelled", "done")')
+    assert CLOSED_COPY.search("x = ('done', 'cancelled')")
+    assert not CLOSED_COPY.search('close(conn, row, "cancelled", "cancelled")')

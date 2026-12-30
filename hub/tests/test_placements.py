@@ -193,7 +193,12 @@ def test_the_runner_reads_the_placement_with_its_repository(setup: Setup) -> Non
         "model": None,
         "effort": None,
         "target": None,
-        "workspace": {"clone": body["agent"]["handle"], "branch": "main", "repository": REPOSITORY},
+        "workspace": {
+            "clone": body["agent"]["handle"],
+            "branch": "main",
+            "repository": REPOSITORY,
+            "forge_kind": None,  # github.com is never on MAITY_FORGE_HOSTS (§15.8)
+        },
         "rejoin": False,
         "fresh_session": False,
         "keep_the_why": {"source": KTW_SKILL_SOURCE, "commit": KTW_SKILL_COMMIT},
@@ -250,6 +255,40 @@ def test_what_the_runner_does_not_offer_is_refused(
     assert (response.status_code, error(response)) == (409, code)
     if code == "harness_not_offered":
         assert response.json()["error"]["details"]["offered"][0]["id"] == "claude-code"
+
+
+def test_a_restart_on_a_tool_waiting_for_its_login_is_reported_with_login_needed(
+    setup: Setup,
+) -> None:
+    """A harness advertised as `available: false` with `reason: login_needed` (§15.3) is not
+    offered to a new spec, but a restart of a placement that is already there checks no offer,
+    so its new generation reaches the runner's start gate. The report that gate sends,
+    `harness_missing` with the detail `login_needed` (§15.7, §15.16), is taken and stored, and
+    the owner's notice names the login."""
+    body = placed(setup)
+    report(setup, body, 1)
+    waiting = {**CAPABILITIES["harnesses"][0], "available": False, "reason": "login_needed"}
+    capabilities = {**CAPABILITIES, "harnesses": [waiting]}
+    assert hello(setup.client, setup.runner, capabilities=capabilities).status_code == 200
+    one = f"/projects/maintainer/maity/placements/{body['id']}"
+    changed = setup.owner.patch(one, {"model": "opus"})
+    assert (changed.status_code, error(changed)) == (409, "harness_not_offered")
+    restarted = setup.owner.post(f"{one}/restart", {})
+    assert restarted.status_code == 200, restarted.text
+    assert restarted.json()["generation"] == body["generation"] + 1
+    failed = {"state": "failed", "reason": "harness_missing", "detail": "login_needed"}
+    taken = report(setup, restarted.json(), 2, **failed)
+    assert taken.status_code == 200, taken.text
+    reported = get(setup, body["id"])["reported"]
+    assert (reported["state"], reported["reason"], reported["detail"]) == (
+        "failed",
+        "harness_missing",
+        "login_needed",
+    )
+    items = setup.owner.get("/requests", params={"status": "all"}).json()["items"]
+    [notice] = [r for r in items if r["filed_by"] == "hub"]
+    assert notice["title"].endswith(" stopped: harness_missing")
+    assert " reported failed (harness_missing, login_needed) at " in notice["summary"]
 
 
 def advertise_efforts(s: Setup, efforts: list[str]) -> None:
@@ -1995,6 +2034,14 @@ def test_a_placement_its_proposer_leaves_behind_closes_when_they_leave(setup: Se
 
 def test_a_new_profile_cannot_have_a_handle_that_speaks_for_the_hub(setup: Setup) -> None:
     refused = place(setup, agent={"handle": "hub", "display_name": "Looks official"})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"handle": "reserved"}
+
+
+@pytest.mark.parametrize("handle", ["hum-0123456789ab", "agt-zyxwvtsrqpnm"])
+def test_a_new_profile_cannot_have_an_id_shaped_handle(setup: Setup, handle: str) -> None:
+    """A placement that creates a profile is held to the shape as every other path (§6.24)."""
+    refused = place(setup, agent={"handle": handle, "display_name": "Shaped"})
     assert refused.status_code == 400, refused.text
     assert refused.json()["error"]["details"]["fields"] == {"handle": "reserved"}
 

@@ -26,11 +26,18 @@ for `maity-hub-maria`.
 - Variable unset or empty: GitHub-hosted (`ubuntu-latest`). **Deleting the variable is the whole
   fallback**, no commit needed. Runs already queued for a self-hosted label keep it, so cancel and
   rerun them after deleting the variable.
-- Set: **only what runs on `main` uses the runners (a push, the `hub-mariadb` run that the last job of `ci.yml` starts after a push and its hourly run, and a hand start of it for a commit of `main`); every pull request runs on a hosted runner.** One
+- Set: **what runs on `main` uses the runners (a push, the `hub-mariadb` run that the last job of `ci.yml` starts after a push and its hourly run, and a hand start of it for a commit of `main`), and so does `hub-postgresql` of a pull request from a branch of this repository when `HUB_RUNNER_TYPES` names `pg`; every other pull request job, and every job of a pull request from a fork, runs on a hosted runner.** One
   runner per job type does one job at a time (about 12 minutes for the MariaDB job); with pull requests
   on it the queue grew to eleven jobs and the oldest waited an hour and a half, which held up `main`
   as well. On the hosted side pull requests run in parallel. This is about the queue, not about trust
   (next section): a pull request can change `ci.yml` itself.
+- Since 2026-12-25 (the owner's decision, context/process.md, the entry on same-repo pull requests) the `pg`
+  runners take the three shards of `hub-postgresql` of same-repo pull requests too, queued with `main`'s, one
+  shard at a time per machine. For pull requests an unset or empty `HUB_RUNNER_TYPES` does **not** mean all
+  three: only a list that names `pg` sends them there. Keep **one `pg` runner service per machine** (the
+  service binds the host port 5432). A machine that also carries the `maria` label then runs code of any
+  branch of this repository, agents' branches included, and whatever such a job leaves (caches, Docker images)
+  is there for `main`'s later jobs, `hub-mariadb` among them.
 
 ## The trust boundary, stated honestly
 

@@ -2,7 +2,7 @@
 the per-reader shape, and who it wakes.
 
 Kept apart from `ticker.py`, which writes items through `events`: `events` and
-`views` read through these functions on every read path, so this module imports
+`event_views` read through these functions on every read path, so this module imports
 neither of them. Who reads a decision is `inbox.may_read_in_project`, the project route's
 rule; `inbox` reads `events` through `proposals`, so it is imported where it is called.
 """

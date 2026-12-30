@@ -11,11 +11,11 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import cards, events, merged, not_listening
+from maity_hub import cards, events, not_listening
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_own_approvals_gate import (
@@ -391,7 +391,7 @@ def test_a_merge_wakes_no_outside_reviewer_as_the_done_authority(
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY["reviewer"],
+            cards.done_role_tokens("reviewer"),
             {"done_authority": "reviewer", "closed": False},
         )
     with migrated.connect() as conn:

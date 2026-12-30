@@ -197,9 +197,10 @@ lists the open personal requests about that project too, read from
 tab says; they keep the label, and their badge, card and mentions lead
 into nothing. Who asked, on whose behalf and to whom are named as
 everywhere: a link only for a member the request's project lists
-(801bc195). The hub has no
-project filter on `GET /requests` (§7), so the project's inbox filters
-what it reads; a failed read is said in the list's status line, never
+(801bc195). The project's inbox reads them with
+`GET /requests?status=open&personal=true` (since 2026-12-26,
+tsk-zvhhdv1z8w3k; before, all of `GET /requests`, every membership's
+list included) and keeps the ones about this project; a failed read is said in the list's status line, never
 shown as an empty list, since a list short of its tab is the bug this
 fixed. The list's own reload follows the inbox count of §18.2
 (`by_project`, `counts.inbox`), which counts those personal requests,
@@ -215,6 +216,18 @@ reads as a bug (the maintainer's report).
 **Rejected alternative:** the project's badge and links as for every
 other entry: they lead to an inbox without the request, or to a project
 the human cannot open.
+
+**2026-12-26 (tsk-zvhhdv1z8w3k):** `GET /requests` gained `personal` and
+`project` filters (§7), applied in the hub's SQL so pages stay full and the
+read costs the same however many projects the human is in (13 statements
+with 3 or 9 memberships, against 32 and 68 for the whole inbox,
+hub/tests/test_requests_filter.py). The member's project inbox asks for
+`personal=true` without `project=`: the line about personal requests of no
+project (below, "A project's inbox says how many…") is counted from the same
+answer, and `project=` would need a second read for it. Rejected: filtering
+the whole inbox in the browser, as before; and list items carrying the
+proposal inline, so the `GET /requests/{id}` read per open personal request
+would go — left out of the card's scope, the list still carries no proposal.
 
 ## A request the hub files itself is Maity's; the not-listening digest leads to one's agents
 
@@ -250,6 +263,31 @@ named in the digest can be resumed or ended only from one's agents.
 - Reading the bell's item on open, like a request's item: the bell would
   go quiet while the instances are still away, and the next hour's
   record would bring it back.
+
+## The hub's own label on a request is a badge, not the word Maity
+
+**Id:** fff3f6f5-e328-46b9-a939-8e38e9e22514
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-4t267a0r0272, 2026-12-14; web/js/inbox.js `hubBadge`; web/tools/smoke.js ("inbox: a request the hub filed carries the hub badge")
+**Revisit when:** the hub sends a field that says a request is its own in a form the dashboard can show as such, or the hub reserves display names
+**See:** inbox.md#a-request-the-hub-files-itself-is-maitys-the-not-listening-digest-leads-to-ones-agents — 967ed0c0-9e46-42cc-bd45-4fbc4ceae370 — as of 2026-12-14
+
+The asker of a request the hub filed itself (`asked_by` null, `filed_by` "hub") is drawn as a badge
+(`span.badge.by-hub`, `role="img"`, `aria-label` "Maity, on its own") in the list row and in the facts. The row's badge reads
+"Maity", the facts' reads "Maity, on its own". A member's display name stays plain text, so a member called
+"Maity" or "Maity, on its own" reads the same words but is never a badge. Sorting by asker still compares the
+text.
+
+**Reason:** the hub's label is a distinct marker, not only a name: the badge has a class and an `aria-label` of its
+own, and a display name is always plain text. The card asks for a distinct marker; that a badge is the way to give it
+is this entry's reading of it.
+
+**Rejected alternatives:**
+- Another wording, e.g. "Maity (hub)": it would still be text alone, not a distinct marker.
+- A hub rule for display names: it would be a change of the contract, not of the page.
+- Marking the member instead (a "member" badge on every agent asker): it adds a mark to every other row.
 
 ## A personal request may carry no project
 
@@ -455,6 +493,18 @@ that asked, as the count did first (tsk-7bdmppqfma8r): it counted an isolated
 or held agent's asks that the list hides, and none of a rejoined agent's old
 asks that the list shows by the profile; the count now joins the agent's
 current membership and the members' own rule (`agent_shown`).
+
+**2026-12-26 (tsk-zvhhdv1z8w3k):** `GET /requests` has a project filter now
+(§7, `personal` and `project`), one of this entry's revisit conditions. The
+dashed tab asks `status=all&personal=true&project=<owner>/<slug>`, so the
+hub sends only that project's personal requests; `outsideAsk` still decides
+which of them are the agent's asks. Re-checked the same day on the review of
+PR 2872, relayed by the lead: the filter only narrows the candidates the hub
+sends, and `outsideAsk` still enforces the narrower rule (an asker that is one
+of the reader's agents with trust `outside`, asking its own owner, none of the
+`NOT_AN_ASK` fields set), so the decision above stands. The hub filter the
+alternatives call out of scope is now the account list's own `personal` and
+`project` filters, not a route of the tab's.
 
 ## An outsider's claim request stands in the inbox from the bell's item, while its card says it still waits
 

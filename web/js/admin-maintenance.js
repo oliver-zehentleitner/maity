@@ -50,7 +50,7 @@ window.Maity = window.Maity || {};
       current = found;
       M.maintenance.know(found);
       draw();
-      readChanges();
+      changesRead.read({});
     }
 
     function draw() {
@@ -117,34 +117,33 @@ window.Maity = window.Maity || {};
       append(formSlot, form);
     }
 
-    // Every change, newest first, a page at a time (§1.4).
-    let cursor = null;
-    async function readChanges(more) {
-      if (!more) cursor = null;
-      let page;
-      try {
-        page = await M.api.get(PATH + "/changes?limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
-      } catch (err) {
+    // Every change, newest first, a page at a time (§1.4, js/admin-parts.js); a read after a save
+    // wins over an older answer still on its way.
+    let changeList = null;
+    const moreBox = h("div");
+    const changesRead = M.pagedList({
+      path: PATH + "/changes",
+      draw: (items, { before }) => {
+        if (!before) {
+          changeList = h("ul", { class: "maintenance-change-list" });
+          append(clear(changes), h("h3", null, M.t("admin.maintenance.changes")), changeList, moreBox);
+        }
+        items.slice(before).forEach((c) => append(changeList, h("li", null,
+          h("strong", null, Object.hasOwn(ACTIONS, c.action) ? ACTIONS[c.action]() : c.action), " ",
+          h("span", { class: "muted" }, formatTime(c.at)), " · ",
+          M.t("admin.maintenance.change_line", { from: M.fmt.dateTime(c.window.from), until: M.fmt.dateTime(c.window.until), text: c.window.text }))));
+        if (!items.length) append(changeList, h("li", { class: "muted" }, M.t("admin.maintenance.no_changes")));
+      },
+      more: { into: moreBox, class: "small more", label: () => M.t("admin.maintenance.more") },
+      failed: (err) => {
         const failed = M.statusLine();
         failed.fail(M.t("admin.maintenance.changes_failed"), err);
         append(clear(changes), failed.el);
-        return;
-      }
-      if (!more) append(clear(changes), h("h3", null, M.t("admin.maintenance.changes")), h("ul", { class: "maintenance-change-list" }));
-      const list = changes.querySelector("ul");
-      const old = changes.querySelector("button.more");
-      if (old) old.parentNode.removeChild(old);
-      page.items.forEach((c) => append(list, h("li", null,
-        h("strong", null, Object.hasOwn(ACTIONS, c.action) ? ACTIONS[c.action]() : c.action), " ",
-        h("span", { class: "muted" }, formatTime(c.at)), " · ",
-        M.t("admin.maintenance.change_line", { from: M.fmt.dateTime(c.window.from), until: M.fmt.dateTime(c.window.until), text: c.window.text }))));
-      if (!page.items.length && !more) append(list, h("li", { class: "muted" }, M.t("admin.maintenance.no_changes")));
-      cursor = page.next_cursor;
-      if (cursor) append(changes, h("button", { type: "button", class: "small more", onclick: () => readChanges(true) }, M.t("admin.maintenance.more")));
-    }
+      },
+    });
 
     draw();
-    await readChanges();
+    await changesRead.read({});
   }
 
   M.adminMaintenance = { section };

@@ -86,7 +86,7 @@ def tombstone_for(mark: dict[str, Any], reader: Any) -> dict[str, Any]:
     human owners and admins and the redactor; everyone else, agents included, reads it as
     `null`, since a reason often names what was removed (context/cards.md 09c47db5). A
     history entry's tombstone, in the history and in its event, is shown the same way."""
-    from maity_hub.views import sees_reasons
+    from maity_hub.event_views import sees_reasons
 
     if sees_reasons(reader) or (reader is not None and mark.get("by") == reader.principal_id):
         return mark

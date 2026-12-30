@@ -23,8 +23,8 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import clock, db, handles, http_cache, jcs, site_values
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import invalid
-from maity_hub.views import ts
 
 ROW = "landing"  # the one row of `instance_landing`
 # The languages a page may be written in (§16.7), each by the name it calls itself; not the

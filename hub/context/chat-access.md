@@ -109,3 +109,68 @@ deletion write items for other owners without taking those owners'
 items with theirs. That race predates this change and is not widened by
 it (each transaction still trims its owners before its own COMMIT);
 fixing it is not part of this card.
+
+## One judgement for a chat in a project and for a pair with no project, and an entry's mode read inside it
+
+**Id:** 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-k97k03nmyxvy (slice H1 of tsk-h4h8eymcwy11), docs/api.md §9.6 "Modes of an allow", and the build plan's note of 2026-12-22 on a judgement without a project; written while building the slice, 2026-12-29
+**Revisit when:** an agent chat (§9.8) judges a pair by something the entries of a project chat do not carry, a mode other than `manual` comes to act in a project, or the decision model gets a module of its own that the lists may import
+
+`chat_gate.judge`, `_allows` and `_denies` take `project_id` as a string
+or as None. None is a judgement with no project, which the agent chats
+of §9.8 will make; nothing calls it so yet. In `_denies` every subject
+is compared only where the entry has it, and the project only where
+both the entry and the judgement name one. In `_allows` a `project`
+entry never covers with no project, and an entry with `incoming:
+"manual"` covers nobody when there is a project and covers the pair
+when there is none.
+
+**Reason:** before this, `_denies` ended in `entry.project_id ==
+project_id`. With a project that is right. With None on both sides it
+is true for every deny entry that names a side, a human or an agent,
+since those have no project: any deny of the owner would have stopped
+every pair. The comparison is now guarded instead of relied on, so the
+later slices can call the same judgement and get the same deny and
+allow rules the group chats have, the deny that wins included. The
+mode sits in `_allows` because §9.6 says a `manual` entry "counts
+there as no entry": everything that asks whether an entry covers
+someone in a project (`settle`, `hold` and `gate`,
+`chat_rules._reach`) then sees it as absent, so the agent
+waits, the request is filed and `chat_rules_changed` goes out through
+the paths a removal already takes, with no second code path for the
+`PATCH`.
+
+**Rejected alternatives:**
+- A second judging function for agent chats beside `judge`: two
+  readings of the same entries that have to agree on what a deny and an
+  ended `until` mean, and the hazard above would be left in the first
+  for the next caller that passes None.
+- Refusing None in `judge` until §9.8 is built: it would keep the
+  hazard out of reach today and move the same change into the slice
+  that creates the chats, which is large already; here it comes with
+  tests of its own and changes no judgement made with a project.
+- Reading `manual` in `settle` and in `hold` separately, or treating
+  it as a deny: each reader would need the rule again and a new reader
+  could miss it; and a deny wins over every other allow, while a
+  `manual` entry beside a `direct` one must take nothing away in a
+  project.
+
+**The predicate:** `chat_access.decision_model_works` is the one place
+that answers whether an owner has a working decision model (§11.9), and
+it answers no for everyone until a model can be stored. It lives with
+the lists and not in a module of the decision model because that module
+does not exist yet and is built in another chain of slices; a file made
+here under its name would collide with theirs. The write's refusal of
+`screened` and `incoming_effective` both ask there, so the slice that
+makes it real replaces one body.
+
+**The views:** `chat_access.render` gives an entry as stored, with
+`incoming`; `shown` adds `incoming_effective` for the lists, a replay
+and the export. The history snapshots `render`, so an item cannot come
+to hold what the entry gave at some read (§9.6, "History": never
+`incoming_effective`). An item written before the field has no
+`incoming` in its stored data and is read as `direct`, as an entry
+stored before the field is; the stored item is not rewritten.

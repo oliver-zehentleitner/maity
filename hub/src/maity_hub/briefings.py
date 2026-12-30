@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import Connection, insert, select, update
 
 from maity_hub import tables as t
-from maity_hub.views import ts
+from maity_hub.clock import ts
 
 
 def record(

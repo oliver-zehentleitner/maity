@@ -161,6 +161,47 @@ def test_the_longest_key_wins_and_star_takes_the_rest() -> None:
     assert ticker.implementers(mapping, "13") == ["trust:admin"]
 
 
+def test_a_pull_requests_file_pages_are_bounded_by_every_entry(github: FakeGitHub) -> None:
+    """Full pages of entries that name no file, each page full: every entry counts toward the
+    300 the read takes, so it asks for three pages and ends, incomplete."""
+    for page in range(1, 20):
+        github.answers[f"/repos/acme/maity/pulls/8/files?per_page=100&page={page}"] = [7] * 100
+    assert READER.pull_files("acme/maity", 8) == ([], True)
+    assert sum(1 for call in github.calls if "/pulls/8/files" in call) == 3
+
+
+def test_an_entry_that_names_no_file_makes_the_list_incomplete(github: FakeGitHub) -> None:
+    github.answers["/repos/acme/maity/pulls/8/files?per_page=100&page=1"] = [
+        {"filename": "hub/a.py", "patch": ""},
+        {"previous_filename": "x"},
+    ]
+    files, truncated = READER.pull_files("acme/maity", 8)
+    assert ([f["path"] for f in files], truncated) == (["hub/a.py"], True)
+
+
+def test_deleted_lines_without_the_file_at_the_base_leave_the_sections_unknown(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """The contract file is not there at the base (a 404): its deleted lines cannot be placed,
+    so the sections are unknown, not the added lines' alone."""
+    enable(owner)
+    merged(github, 9, [{"filename": "docs/api.md", "patch": PATCH}])
+    content(github, "docs/api.md", MERGE_SHA, CONTRACT_AFTER)
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    assert items(owner)[0]["payload"]["contract"] == {"sections": [], "sections_unknown": True}
+
+
+def test_an_empty_filename_makes_the_list_incomplete(github: FakeGitHub) -> None:
+    """An empty filename names no file, as a missing one does: counted, and the short last page
+    no longer passes for a complete list."""
+    github.answers["/repos/acme/maity/pulls/8/files?per_page=100&page=1"] = [
+        {"filename": "hub/a.py", "patch": ""},
+        {"filename": "", "patch": ""},
+    ]
+    files, truncated = READER.pull_files("acme/maity", 8)
+    assert ([f["path"] for f in files], truncated) == (["hub/a.py"], True)
+
+
 # --- announcing --------------------------------------------------------------------------
 
 
@@ -875,3 +916,44 @@ def test_a_stewards_narrower_area_does_not_hide_the_wider_areas_owner(
     [truncated] = [i for i in items(owner) if i["payload"].get("paths_truncated")]
     assert reasons(truncated)[team["hub"].id] == ["area_owner:*"]
     assert reasons(truncated)[steward.id] == ["steward"]
+
+
+def test_a_merge_scan_reads_no_further_once_the_projects_source_changed(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The source changes after the first merge's files were read: the scan reads nothing
+    more with the old reader and keeps its cursor; the next scan announces the rest."""
+    enable(owner)
+    for number in (1, 2):
+        merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
+    # Asked at the scan's start and before each merge's reads: the first scan reads the first
+    # merge and stops before the second; the second scan reads the rest.
+    answers = iter([True, True, False, True, True])
+    monkeypatch.setattr(forge.Forge, "still_chosen", lambda _s, _p, _r: next(answers))
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    assert sorted(i["payload"]["merge"]["pr"] for i in items(owner)) == [1, 2]
+
+
+def test_deliveries_that_wait_for_one_scan_each_stay_on_the_merge_they_named(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """Deliveries for one project wait as one merge scan; each merge keeps the delivery that
+    named it, and one no delivery named is the probe's own (17.4 `origin.delivery`)."""
+    enable(owner)
+    for number in (1, 2, 3):
+        merged(github, number, [{"filename": "hub/a.py", "patch": ""}])
+    worker = probe.Worker(migrated, READER)  # never started: the test takes the job itself
+    worker.merges_now(project_id(migrated), "d-one", 1)
+    worker.merges_now(project_id(migrated), "d-three", 3)
+    worker.merges_now(project_id(migrated), "d-again", 1)  # the first stays
+    assert worker.jobs.qsize() == 1
+    job = worker.jobs.get_nowait()
+    assert job is not None
+    worker._do(job)
+    origins = {i["payload"]["merge"]["pr"]: i["payload"]["origin"] for i in items(owner)}
+    assert origins == {
+        1: {"via": "webhook", "delivery": "d-one"},
+        2: {"via": "probe", "delivery": None},
+        3: {"via": "webhook", "delivery": "d-three"},
+    }

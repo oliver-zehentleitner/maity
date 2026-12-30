@@ -20,9 +20,9 @@ from sqlalchemy import Connection, insert, or_, select, update
 
 from maity_hub import briefings, clock, events, project_roles, scopes
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import invalid
 from maity_hub.plain_text import plain
-from maity_hub.views import ts
 
 ACCOUNT, PROJECT = "account", "project"
 # The trusts a guide is written for (§6.28): never `owner`, whose guide is none (§5.2).

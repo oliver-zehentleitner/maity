@@ -27,11 +27,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import IO
 
-from maity import clonecheck
+from maity import clonecheck, fdwalk
 
-# Whether this system can open a name in a directory's descriptor without following a link:
-# the walk needs both. Windows has neither; there maity reads and writes no such file.
-WALKS = os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+# Whether this system can open a name in a directory's descriptor without following a link
+# (fdwalk.supported). Windows cannot; there maity reads and writes no such file.
+WALKS = fdwalk.supported()
 FOLDER = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
 # A directory on the way to the placement's scratch, opened only to be passed through: with
 # O_PATH (Linux) that needs the right to search it, not to read it. A harness's sandbox may
@@ -88,22 +88,24 @@ def _same(a: os.stat_result, b: os.stat_result) -> bool:
     return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
 
 
+def _refused(exc: fdwalk.StepError, given: str, what: str) -> Refused:
+    """What maity says for a name that could not be opened, by how its open failed (the name
+    itself is looked at when it fails, so a link is named as one)."""
+    if exc.kind == "link":
+        return Refused(f"{what} {given}: a link; name the file itself ({exc.name} is one)")
+    if exc.kind == "missing":
+        return Refused(f"{what} {given}: no such file")
+    if exc.kind == "not_dir":
+        return Refused(f"{what} {given}: {exc.name} is not a directory")
+    return Refused(f"{what} {given}: cannot be read ({exc.strerror})")
+
+
 def _open_at(directory: int, name: str, flags: int, given: str, what: str) -> int:
     """`name` opened in the directory `directory` without following a link."""
     try:
-        return os.open(name, flags | os.O_NOFOLLOW, dir_fd=directory)
-    except OSError as exc:
-        try:
-            link = stat.S_ISLNK(os.stat(name, dir_fd=directory, follow_symlinks=False).st_mode)
-        except OSError:
-            link = False
-        if link or exc.errno == errno.ELOOP:
-            raise Refused(f"{what} {given}: a link; name the file itself ({name} is one)") from None
-        if exc.errno == errno.ENOENT:
-            raise Refused(f"{what} {given}: no such file") from None
-        if exc.errno == errno.ENOTDIR:
-            raise Refused(f"{what} {given}: {name} is not a directory") from None
-        raise Refused(f"{what} {given}: cannot be read ({exc.strerror})") from None
+        return fdwalk.open_at(directory, name, flags)
+    except fdwalk.StepError as exc:
+        raise _refused(exc, given, what) from None
 
 
 @contextlib.contextmanager
@@ -147,13 +149,13 @@ def _walk(
         fd = os.open(os.sep, PASS)
         try:
             for name in root.parts[1:]:
-                inner = _open_at(fd, name, PASS, given, what)
-                os.close(fd)
-                fd = inner
+                # The new level is held before the one above it is let go (fdwalk.release).
+                previous, fd = fd, _open_at(fd, name, PASS, given, what)
+                fdwalk.release(previous)
                 if not stat.S_ISDIR(os.fstat(fd).st_mode):
                     raise Refused(f"{what} {given}: {name} is not a directory")
         except (Refused, OSError):
-            os.close(fd)
+            fdwalk.release(fd)
             raise Refused(
                 f"{what} {given}: the way to the placement's scratch ({root}) is not plain"
                 " directories; maity takes no path through it"
@@ -172,22 +174,28 @@ def _walk(
             git = os.stat(".git", dir_fd=fd, follow_symlinks=False)
         except OSError:
             git = None
+    last = len(path) - 1
+
+    def made(index: int, name: str) -> int | None:
+        return 0o700 if make is not None and name == make and index == last else None
+
+    def not_git(step: int, name: str) -> None:
+        if git is not None and _same(os.fstat(step), git):
+            raise Refused(
+                f"{what} {given}: a path under the clone's .git; under a runner placement"
+                " maity reads and writes no file there"
+            )
+
     try:
-        for index, name in enumerate(path):
-            if make is not None and name == make and index == len(path) - 1:
-                with contextlib.suppress(FileExistsError):
-                    os.mkdir(name, 0o700, dir_fd=fd)
-            inner = _open_at(fd, name, FOLDER, given, what)
-            os.close(fd)
-            fd = inner
-            if git is not None and _same(os.fstat(fd), git):
-                raise Refused(
-                    f"{what} {given}: a path under the clone's .git; under a runner placement"
-                    " maity reads and writes no file there"
-                )
-        yield fd
-    finally:
-        os.close(fd)
+        inner = fdwalk.descend(fd, path, made, not_git)
+    except fdwalk.StepError as exc:
+        raise _refused(exc, given, what) from None
+    finally:  # `inner` is held by now: a failing close of the root cannot leave it unowned
+        fdwalk.release(fd)
+    try:
+        yield inner
+    finally:  # nor one of the directory a descriptor the caller opened in it meanwhile
+        fdwalk.release(inner)
 
 
 def located(root: Path, given: str, what: str, scratch: Path | None) -> tuple[list[str], bool]:

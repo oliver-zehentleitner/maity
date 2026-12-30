@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
-from maity_hub import availability, clock
+from maity_hub import agent_owners, availability, clock
 from maity_hub import tables as t
 from maity_hub.cards import open_claims
 from maity_hub.db import insert_ignoring_duplicates
@@ -24,6 +24,7 @@ from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import circle, schedule
 from maity_hub.policy import CLOSED_STATES
+from maity_hub.principals import handles_of, member_id
 from maity_hub.scopes import OUTSIDE
 
 OPEN = ("answering", "statement", "exchange", "reporting")  # not yet final
@@ -237,6 +238,11 @@ def _refuse(code: str, message: str, details: dict[str, Any] | None = None) -> R
     return Refused(409, code, message, details)
 
 
+def load(conn: Connection, round_id: str) -> Any:
+    """The round by its id, one that exists (`NoResultFound` otherwise)."""
+    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+
+
 def current(conn: Connection, series_id: str) -> Any | None:
     """The series' round that is not yet final; rounds of different series run side by
     side (§20.1)."""
@@ -265,13 +271,8 @@ def _in_circle(conn: Connection, series: Any, members: list[Any]) -> set[int]:
         return {m.id for m in members}
     if series.circle == "humans":
         return {m.id for m in members if m.agent_id is None}
-    owners = dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_([m.agent_id for m in members if m.agent_id] or [""])
-            )
-        ).all()
-    )
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, [m.agent_id for m in members if m.agent_id])
     return {
         m.id
         for m in members
@@ -299,13 +300,11 @@ def _members(conn: Connection, project_id: str) -> list[Any]:
 
 
 def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+    return str(member_id(row))
 
 
 def _who(conn: Connection, rows: list[Any]) -> dict[int, dict[str, Any]]:
     """`{member_id, kind, handle}` per membership row."""
-    from maity_hub.views import handles_of
-
     handles = handles_of(conn, (_principal(r) for r in rows))
     return {
         r.id: {
@@ -467,7 +466,7 @@ def open_round(
         actor=actor,
         subject=("jour_fixe", round_id),
     )
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
+    return load(conn, round_id)
 
 
 def record_skip(

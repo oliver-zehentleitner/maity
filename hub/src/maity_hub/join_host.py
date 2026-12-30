@@ -57,7 +57,10 @@ def hostname(host: str) -> str:
 
 
 def requested_host(scope: Scope) -> str:
-    """The hostname the `Host` header names; `X-Forwarded-Host` is not read."""
+    """The hostname the first `Host` header names; `X-Forwarded-Host` is not read. Only the
+    name as the ASGI server passes it, `host` in lower case, is read: not `net.header_values`,
+    which matches a name in any case, so a case-preserving server cannot change which line
+    chooses the join host."""
     for name, value in scope.get("headers", []):
         if name == b"host":
             return hostname(value.decode("latin-1"))

@@ -27,6 +27,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import (
     URL,
+    ColumnElement,
     Connection,
     Engine,
     Insert,
@@ -64,6 +65,11 @@ metadata = MetaData(
     }
 )
 
+# The database's clock, for comparisons in SQL (the long-poll registry, the workers' claims).
+# The columns hold UTC without a zone (`UtcDateTime`): the database's `now()` compared with them
+# must be taken in UTC, or a server not on UTC shifts it by its offset.
+DB_NOW: ColumnElement[Any] = func.timezone("UTC", func.now())
+
 
 CONNECT_TIMEOUT_SECONDS = 5
 # A name that did not resolve is tried once more after this pause (and as much again, at
@@ -74,11 +80,13 @@ RESOLVE_PAUSE_SECONDS = 0.25
 # `pool_pre_ping`, which tests every connection as it is taken.
 POOL_RECYCLE_SECONDS = 1800
 # What a PostgreSQL connection says it is in `pg_stat_activity.application_name`: the serving
-# hub, its readiness probe, and every other command (`migrate`, `owner create`, ...).
+# hub, its readiness probe, every other command (`migrate`, `owner create`, ...), the wake-up
+# listener and the shared-counter pool. All start `maity-hub`, so `LIKE 'maity-hub%'` finds them.
 APPLICATION_SERVING = "maity-hub"
 APPLICATION_HEALTH = "maity-hub-health"
 APPLICATION_COMMAND = "maity-hub-cli"
 APPLICATION_LISTENER = "maity-hub-listener"
+APPLICATION_SHARED = "maity-hub-shared"
 # TCP keepalives of the listener's connection: a connection a NAT or the pod network drops
 # silently is noticed after about a minute (30 s idle, then 3 probes 10 s apart), so the
 # listener connects again instead of waiting for notices that never come.
@@ -332,7 +340,7 @@ def make_shared_engine(
                 pool_recycle=pool_recycle,
                 statement_timeout=statement_timeout,
                 idle_in_transaction_timeout=idle_in_transaction_timeout,
-                application_name="maity-shared",
+                application_name=APPLICATION_SHARED,
             )
     return shared
 
@@ -479,11 +487,29 @@ def read_transaction(engine: Engine) -> Iterator[Connection]:
 def snapshot(engine: Engine) -> Iterator[Connection]:
     """One transaction that reads one moment: REPEATABLE READ on the server engines, whose
     default is READ COMMITTED (`_engine_options`); a SQLite transaction is serializable
-    already. For a read whose parts must agree with each other: the notifications' items,
-    counts and positions (§18.2), an export's authorization and the records it decides on
-    (§2.9). The level goes back to the engine's when the connection returns to the pool."""
+    already. On SQLite it begins as a writing transaction does, with the write lock; a read
+    takes `read_snapshot`, which opens this on the server engines. The level goes back to the
+    engine's when the connection returns to the pool."""
     options = {} if engine.dialect.name == "sqlite" else {"isolation_level": "REPEATABLE READ"}
     with engine.connect().execution_options(**options) as conn, conn.begin():
+        yield conn
+
+
+@contextmanager
+def read_snapshot(engine: Engine) -> Iterator[Connection]:
+    """One transaction that only reads and reads one moment, for a read route whose parts must
+    agree with each other: the approved head of a pull request (§11.7), the notifications'
+    items, counts and positions (§18.2), an export's authorization and the records it decides
+    on (§2.9).
+
+    On SQLite it is `read_transaction`: a plain `BEGIN` under `query_only` reads one WAL
+    snapshot from its first read to its end and takes no write lock, so it holds up no writer
+    (hub/context/persistence.md). On the server engines it is `snapshot`: REPEATABLE READ,
+    since a `read_transaction` there is READ COMMITTED and each statement sees its own moment.
+    `snapshot` alone would begin SQLite's transaction as every writing one begins, with the
+    database's one write lock held for as long as the route reads."""
+    opened = read_transaction if engine.dialect.name == "sqlite" else snapshot
+    with opened(engine) as conn:
         yield conn
 
 

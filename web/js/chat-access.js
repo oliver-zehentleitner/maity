@@ -30,7 +30,18 @@ window.Maity = window.Maity || {};
     until: () => M.t("chat_access.history.field.until"),
     allowed: () => M.t("chat_access.history.field.allowed"),
     denied: () => M.t("chat_access.history.field.denied"),
+    incoming: () => M.t("chat_access.history.field.incoming"),
   };
+  // `incoming`, the mode of an allow entry (docs/api.md §9.6, "Modes of an allow"): its name and
+  // what it does, mildest first. `screened` needs a working decision model of the owner (§11.9),
+  // which none can have yet: it is shown and never chosen (the hub refuses it on every write).
+  const MODES = [
+    ["direct", () => M.t("chat_access.incoming.direct"), () => M.t("chat_access.incoming_hint.direct")],
+    ["manual", () => M.t("chat_access.incoming.manual"), () => M.t("chat_access.incoming_hint.manual")],
+    ["screened", () => M.t("chat_access.incoming.screened"), () => M.t("chat_access.incoming_hint.screened")],
+  ];
+  const NOT_YET = ["screened"];
+  const modeWords = (v) => { const found = MODES.find(([m]) => m === v); return found ? found[1]() : String(v); };
   const CHANGES = {
     "allow.created": () => M.t("chat_access.history.allow.created"),
     "allow.changed": () => M.t("chat_access.history.allow.changed"),
@@ -88,11 +99,26 @@ window.Maity = window.Maity || {};
     };
   }
 
-  function select(id, options, value) {
-    const el = h("select", { id }, options.map(([v, label]) => h("option", { value: v }, label)));
+  // `off`: the values shown and not to be chosen.
+  function select(id, options, value, off) {
+    const el = h("select", { id }, options.map(([v, label]) => h("option", { value: v, disabled: (off || []).includes(v) }, label)));
     // The first option where none is given, as a browser shows it (and the smoke test's DOM does not).
     el.value = value !== undefined ? value : options.length ? options[0][0] : "";
     return el;
+  }
+
+  // The mode of a side's allow entry: the select, what the chosen mode does under it, and the
+  // mode that cannot be chosen yet with its own words.
+  function incomingField(value) {
+    const id = uid("incoming"), hintId = uid("incoming-hint");
+    const el = select(id, MODES.map(([v, l]) => [v, l()]), value || "direct", NOT_YET);
+    el.setAttribute("aria-describedby", hintId);
+    const hint = h("p", { class: "hint chat-access-incoming-hint", id: hintId });
+    const show = () => { const found = MODES.find(([m]) => m === el.value); hint.textContent = found ? found[2]() : ""; };
+    el.addEventListener("change", show);
+    show();
+    const later = MODES.filter(([m]) => NOT_YET.includes(m)).map(([, l, said]) => h("p", { class: "muted chat-access-incoming-later" }, l() + ": " + said()));
+    return { el, nodes: h("div", { class: "field-stack chat-access-incoming" }, h("label", { for: id }, M.t("chat_access.incoming_label")), el, hint, later) };
   }
 
   function textField(label, value) {
@@ -114,12 +140,42 @@ window.Maity = window.Maity || {};
   function refusal(err) {
     const d = (err && err.details) || {};
     if (d.reason === "too_many_entries") return M.t("chat_access.refused.too_many");
+    const incoming = (d.fields || {}).incoming;
+    if (incoming === "not_for_project") return M.t("chat_access.refused.incoming_project");
+    if (incoming === "needs_decision_model") return M.t("chat_access.refused.incoming_model");
+    if (incoming === "format") return M.t("chat_access.refused.incoming_format");
     const codes = Object.values(d.fields || {});
     if (codes.includes("names_no_one")) return M.t("chat_access.refused.names_no_one");
     if (codes.includes("not_yours")) return M.t("chat_access.refused.not_yours");
     if (codes.includes("self")) return M.t("chat_access.refused.self");
     if (codes.includes("not_found")) return M.t("chat_access.refused.not_found");
     return null;
+  }
+
+  // Whom an entry names, in the lists' words, shared by the lists and the history. `names.agent(id)`
+  // gives an agent as "@handle", `names.person(id)` a person's handle without "@": the lists name by
+  // the handles they read, the history by its item's `names` (its deleted cases come first, its own).
+  const projectText = (p) => p.owner + "/" + p.slug;
+  const agentsText = (agents, agentName) => (agents === "all" ? M.t("chat_access.all_agents")
+    : (agents || []).map((id) => agentName(id)).join(", "));
+  // A side's agents an allow entry admits: all, none or those named.
+  const theirAgentsText = (theirs, agentName) => (theirs === "all" ? M.t("chat_access.their_all")
+    : theirs === "none" ? M.t("chat_access.their_none")
+      : M.t("chat_access.their_named", { agents: agentsText(theirs, agentName) }));
+
+  // What an allow entry admits: a side (the agents of it the entry names, its human or not) or a project.
+  function whom(e, names) {
+    if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
+    const handle = names.person(e.owner_id);
+    return [M.t("chat_access.side", { handle }), " · ", theirAgentsText(e.their_agents, names.agent), " · ",
+      e.their_human ? M.t("chat_access.human_yes", { handle }) : M.t("chat_access.human_no", { handle })];
+  }
+
+  function denied(e, names) {
+    if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
+    if (e.agent_id) return M.t("chat_access.deny.agent", { agent: names.agent(e.agent_id) });
+    if (e.human_id) return M.t("chat_access.deny.person", { handle: names.person(e.human_id) });
+    return M.t("chat_access.deny.side", { handle: names.person(e.owner_id) });
   }
 
   function part(ctx, profiles) {
@@ -132,8 +188,8 @@ window.Maity = window.Maity || {};
     let people = { humans: [], agents: [] };
     const ownName = (id) => { const a = profiles.find((p) => p.id === id); return a ? "@" + a.handle : id; };
     const agentName = (id) => { const a = people.agents.find((x) => x.id === id); return a ? "@" + a.handle : id; };
-    const agentsText = (agents) => (agents === "all" ? M.t("chat_access.all_agents") : agents.map(ownName).join(", "));
-    const projectText = (p) => p.owner + "/" + p.slug;
+    // The lists name a person by the entry's handle, else by the id.
+    const listNames = (e) => ({ agent: agentName, person: (id) => e.handle || id });
 
     async function load(words) {
       status.busy(M.t("chat_access.reading"));
@@ -147,27 +203,13 @@ window.Maity = window.Maity || {};
       }
     }
 
-    // What an allow entry admits: a side (the agents of it the entry names, its human or not) or a project.
-    function whom(e) {
-      if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
-      const theirs = e.their_agents === "all" ? M.t("chat_access.their_all")
-        : e.their_agents === "none" ? M.t("chat_access.their_none")
-          : M.t("chat_access.their_named", { agents: e.their_agents.map(agentName).join(", ") });
-      return [M.t("chat_access.side", { handle: e.handle || e.owner_id }), " · ", theirs, " · ",
-        e.their_human ? M.t("chat_access.human_yes", { handle: e.handle || e.owner_id }) : M.t("chat_access.human_no", { handle: e.handle || e.owner_id })];
-    }
-
+    // The end as the lists say it, measured against now; null for no time part. The hub computes
+    // `until` with every duration (§9.6), so one without it is no end to state: no time, not a broken one.
     function when(e) {
       if (!e.duration) return M.t("chat_access.for_good");
-      if (e.until && Date.parse(e.until) <= Date.now()) return M.t("chat_access.ended", { at: formatTime(e.until) });
+      if (!e.until) return null;
+      if (Date.parse(e.until) <= Date.now()) return M.t("chat_access.ended", { at: formatTime(e.until) });
       return M.t("chat_access.until", { at: formatTime(e.until) });
-    }
-
-    function denied(e) {
-      if (e.project) return M.t("chat_access.project", { project: projectText(e.project) });
-      if (e.agent_id) return M.t("chat_access.deny.agent", { agent: agentName(e.agent_id) });
-      if (e.human_id) return M.t("chat_access.deny.person", { handle: e.handle || e.human_id });
-      return M.t("chat_access.deny.side", { handle: e.handle || e.owner_id });
     }
 
     function remove(kind, e) {
@@ -201,6 +243,8 @@ window.Maity = window.Maity || {};
       const humanId = uid("human");
       const human = side ? h("input", { type: "checkbox", id: humanId }) : null;
       if (human) human.checked = !!e.their_human;
+      // A project entry covers no agent chat: it has no mode to choose (the hub takes `direct` alone).
+      const incoming = side ? incomingField(e.incoming) : null;
       const allowed = textField(M.t("chat_access.allowed"), e.allowed);
       const deniedText = textField(M.t("chat_access.denied"), e.denied);
       const durationId = duration.id;
@@ -209,7 +253,7 @@ window.Maity = window.Maity || {};
         agents.el,
         h("label", { for: durationId }, M.t("chat_access.duration_label")), duration,
         side ? [h("label", { for: theirId }, M.t("chat_access.their_agents", { handle: e.handle || e.owner_id })), their,
-          h("label", { class: "check", for: humanId }, human, " " + M.t("chat_access.their_human", { handle: e.handle || e.owner_id }))] : null,
+          h("label", { class: "check", for: humanId }, human, " " + M.t("chat_access.their_human", { handle: e.handle || e.owner_id })), incoming.nodes] : null,
         allowed.nodes, deniedText.nodes, error,
         h("div", { class: "actions" }, save, h("button", { type: "button", onclick: close }, M.t("chat_access.cancel"))), formStatus.el);
       form.addEventListener("submit", async (ev) => {
@@ -225,6 +269,7 @@ window.Maity = window.Maity || {};
         if (duration.value !== "keep") patch.duration = duration.value || null;
         if (their && their.value !== "keep" && their.value !== e.their_agents) patch.their_agents = their.value;
         if (human && human.checked !== !!e.their_human) patch.their_human = human.checked;
+        if (incoming && incoming.el.value !== (e.incoming || "direct")) patch.incoming = incoming.el.value;
         if (ruleOf(allowed) !== (e.allowed || null)) patch.allowed = ruleOf(allowed);
         if (ruleOf(deniedText) !== (e.denied || null)) patch.denied = ruleOf(deniedText);
         if (!Object.keys(patch).length) { close(); return; }
@@ -246,6 +291,15 @@ window.Maity = window.Maity || {};
     // The rows of the lists as drawn, by entry id: the history's Show the entry focuses one.
     const entryRows = new Map();
 
+    // A side's entry: its mode, and what it gives in an agent chat now (`incoming_effective`, the
+    // hub's reading with the owner's decision model as it is). A project entry has neither.
+    function modeLine(e) {
+      if (e.project || !e.incoming) return null;
+      const now = e.incoming_effective;
+      return h("p", { class: "muted chat-access-mode" }, M.t("chat_access.incoming_line", { mode: modeWords(e.incoming) }),
+        now ? [" · ", M.t("chat_access.incoming_effective", { team: modeWords(now.team), foreign: modeWords(now.foreign) })] : null);
+    }
+
     function allowRow(e) {
       const row = h("li", { class: "chat-access-entry", id: "chat-access-entry-" + e.id, tabindex: "-1" });
       entryRows.set(e.id, row);
@@ -256,9 +310,11 @@ window.Maity = window.Maity || {};
         append(slot, editForm(e, () => { clear(slot); edit.setAttribute("aria-expanded", "false"); edit.focus(); }));
         edit.setAttribute("aria-expanded", "true");
       } }, M.t("chat_access.edit"));
+      const end = when(e);
       append(row,
-        h("p", { class: "chat-access-whom" }, h("strong", null, whom(e))),
-        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents) }), " · ", when(e)),
+        h("p", { class: "chat-access-whom" }, h("strong", null, whom(e, listNames(e)))),
+        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents, ownName) }), end ? [" · ", end] : null),
+        modeLine(e),
         e.allowed ? h("p", null, M.t("chat_access.allowed_said"), " ", h("q", null, e.allowed)) : null,
         e.denied ? h("p", null, M.t("chat_access.denied_said"), " ", h("q", null, e.denied)) : null,
         h("div", { class: "actions" }, edit, remove("allow", e)), slot);
@@ -269,8 +325,8 @@ window.Maity = window.Maity || {};
       const row = h("li", { class: "chat-access-entry", id: "chat-access-entry-" + e.id, tabindex: "-1" });
       entryRows.set(e.id, row);
       append(row,
-        h("p", { class: "chat-access-whom" }, h("strong", null, denied(e))),
-        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents) }), " · ", M.t("chat_access.since", { at: formatTime(e.since) })),
+        h("p", { class: "chat-access-whom" }, h("strong", null, denied(e, listNames(e)))),
+        h("p", { class: "muted" }, M.t("chat_access.for_agents", { agents: agentsText(e.agents, ownName) }), " · ", M.t("chat_access.since", { at: formatTime(e.since) })),
         h("div", { class: "actions" }, remove("deny", e)));
       return row;
     }
@@ -330,16 +386,18 @@ window.Maity = window.Maity || {};
         h("label", { for: theirId }, M.t("chat_access.their_agents_new")), their,
         h("label", { class: "check", for: humanId }, human, " " + M.t("chat_access.their_human_new")));
       const duration = select(durationId, DURATIONS.map(([v, l]) => [v, l()]), "");
+      // A side's entry only, as `their`; after the duration, so the form's earlier selects keep their places.
+      const incoming = allow ? incomingField("direct") : null;
       const allowed = textField(M.t("chat_access.allowed"));
       const deniedText = textField(M.t("chat_access.denied"));
       const error = h("p", { class: "field-error", role: "alert" });
       const formStatus = M.statusLine();
       const save = h("button", { type: "submit" }, allow ? M.t("chat_access.add_allow") : M.t("chat_access.add_deny"));
-      subject.onChange((k) => { sideOnly.hidden = k !== "owner_id"; });
+      subject.onChange((k) => { sideOnly.hidden = k !== "owner_id"; if (incoming) incoming.nodes.hidden = k !== "owner_id"; });
       const form = h("form", { class: "inline-form chat-access-add field-stack", novalidate: true },
         h("h3", null, allow ? M.t("chat_access.new_allow") : M.t("chat_access.new_deny")),
         agents.el, subject.nodes,
-        allow ? [sideOnly, h("label", { for: durationId }, M.t("chat_access.duration_label")), duration, allowed.nodes, deniedText.nodes] : null,
+        allow ? [sideOnly, h("label", { for: durationId }, M.t("chat_access.duration_label")), duration, incoming.nodes, allowed.nodes, deniedText.nodes] : null,
         error, h("div", { class: "actions" }, save), formStatus.el);
       subject.show();
       form.addEventListener("submit", async (ev) => {
@@ -355,6 +413,8 @@ window.Maity = window.Maity || {};
         const sent = Object.assign({ agents: a }, s);
         if (allow) {
           if (subject.kind() === "owner_id") Object.assign(sent, { their_agents: their.value, their_human: human.checked });
+          // `direct` is the hub's default: sent only when another mode is chosen.
+          if (subject.kind() === "owner_id" && incoming.el.value !== "direct") sent.incoming = incoming.el.value;
           if (duration.value) sent.duration = duration.value;
           if (ruleOf(allowed)) sent.allowed = ruleOf(allowed);
           if (ruleOf(deniedText)) sent.denied = ruleOf(deniedText);
@@ -392,38 +452,34 @@ window.Maity = window.Maity || {};
       return "@" + item.names[id].handle;
     }
 
-    function agentsOf(item, agents) {
-      if (agents === "all") return M.t("chat_access.all_agents");
-      return (agents || []).map((id) => named(item, id)).join(", ");
+    // The item's names in the shape the shared words take: an agent as "@handle", a person bare.
+    const itemNames = (item) => ({ agent: (id) => named(item, id), person: (id) => (id ? named(item, id).replace(/^@/, "") : "") });
+    const agentsOf = (item, agents) => agentsText(agents, itemNames(item).agent);
+    const theirAgents = (item, theirs) => theirAgentsText(theirs, itemNames(item).agent);
+
+    // A deleted agent, person or side the entry names, said as deleted; null when none is.
+    function deletedWhom(item, e) {
+      if (e.project) return null;
+      const deny = item.list === "deny";
+      if (deny && e.agent_id) return goneIn(item, e.agent_id) ? M.t("chat_access.history.deleted_agent") : null;
+      const person = e.owner_id || e.human_id;
+      if (!person || !goneIn(item, person)) return null;
+      return deny && e.human_id ? M.t("chat_access.history.deleted_person") : M.t("chat_access.history.deleted_side");
     }
 
-    // The side's agents in the lists' words: all, none or those named.
-    const theirAgents = (item, theirs) => (theirs === "all" ? M.t("chat_access.their_all")
-      : theirs === "none" ? M.t("chat_access.their_none")
-        : M.t("chat_access.their_named", { agents: agentsOf(item, theirs) }));
-
-    // The entry as it was, in the lists' words, its people by the item's names.
+    // The entry as it was, in the lists' words, its people by the item's names; the deleted cases first.
     function asItWas(item, e) {
       if (!e) return null;
-      const person = e.owner_id || e.human_id;
-      const handle = person ? named(item, person).replace(/^@/, "") : "";
-      const gone = person && goneIn(item, person);
-      let whomText;
-      if (e.project) whomText = M.t("chat_access.project", { project: projectText(e.project) });
-      else if (item.list === "deny" && e.agent_id && goneIn(item, e.agent_id)) whomText = M.t("chat_access.history.deleted_agent");
-      else if (item.list === "deny" && e.agent_id) whomText = M.t("chat_access.deny.agent", { agent: named(item, e.agent_id) });
-      else if (gone && item.list === "deny" && e.human_id) whomText = M.t("chat_access.history.deleted_person");
-      else if (gone) whomText = M.t("chat_access.history.deleted_side");
-      else if (item.list === "deny" && e.human_id) whomText = M.t("chat_access.deny.person", { handle });
-      else if (item.list === "deny") whomText = M.t("chat_access.deny.side", { handle });
-      else {
-        whomText = [M.t("chat_access.side", { handle }), " · ", theirAgents(item, e.their_agents), " · ",
-          e.their_human ? M.t("chat_access.human_yes", { handle }) : M.t("chat_access.human_no", { handle })].join("");
-      }
-      // The time as the lists say it, its end included, so a renewal differs from what it was.
+      const whomText = deletedWhom(item, e)
+        || (item.list === "deny" ? denied(e, itemNames(item)) : [].concat(whom(e, itemNames(item))).join(""));
+      // The time as the lists say it, its end included, so a renewal differs from what it was. Not the
+      // lists' `when`: an item is a past state, and `when` measures "ended" against now, which would
+      // misstate an old entry; the history also keeps the duration.
       const time = item.list !== "allow" ? "" : " · " + (!e.duration ? M.t("chat_access.for_good")
         : e.until ? durationWords(e.duration) + " · " + M.t("chat_access.until", { at: formatTime(e.until) }) : durationWords(e.duration));
-      return [h("p", { class: "muted" }, whomText, " · ", M.t("chat_access.for_agents", { agents: agentsOf(item, e.agents) }), time),
+      // The mode as stored (the hub reads `direct` into an item written before it); none for a project entry.
+      const mode = item.list === "allow" && !e.project && e.incoming ? " · " + M.t("chat_access.incoming_line", { mode: modeWords(e.incoming) }) : "";
+      return [h("p", { class: "muted" }, whomText, " · ", M.t("chat_access.for_agents", { agents: agentsOf(item, e.agents) }), time, mode),
         e.allowed ? h("p", null, M.t("chat_access.allowed_said"), " ", h("q", null, e.allowed)) : null,
         e.denied ? h("p", null, M.t("chat_access.denied_said"), " ", h("q", null, e.denied)) : null];
     }

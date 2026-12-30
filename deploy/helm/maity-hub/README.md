@@ -308,6 +308,54 @@ extraEnv:
   - {name: MAITY_AGENT_FIREWALL, value: "on"}
 ```
 
+The decision model's three settings (`MAITY_DECISION_MODEL`, default `any`,
+`MAITY_DECISION_MODEL_HOSTS`, default empty, and
+`MAITY_DECISION_MODEL_THRESHOLD`, default `0.9`, the default for the owners
+who set no threshold of their own and not a floor) have no value of their own
+here either; what each does is in
+[`hub/README.md`](../../../hub/README.md#configuration):
+
+```yaml
+extraEnv:
+  - {name: MAITY_DECISION_MODEL, value: openrouter}
+  # a stricter default yes than 0.9, for owners who set no threshold of their own:
+  # - {name: MAITY_DECISION_MODEL_THRESHOLD, value: "0.95"}
+  # or, under `any`, a model on the operator's own network:
+  # - {name: MAITY_DECISION_MODEL_HOSTS, value: "model.corp.example"}
+```
+
+A decision model is called with `https` on port 443, the hosted router or an
+owner's endpoint: with `networkPolicy.egress.enabled`, keep
+`networkPolicy.egress.https` on, or every check fails as `unreachable` and the
+messages it would check are held for their owners.
+
+In this release the three settings are read and shown in the settings list,
+but nothing calls a decision model yet; the agent chats that use it come in a
+later change.
+
+## GitLab
+
+The chart has no value of its own for the operator's read list either.
+Unset, it is `gitlab.com=gitlab`; to read a self-managed GitLab as well, list
+every host in `extraEnv` (a list you set is the whole list, and set to `""`
+it reads no GitLab, `gitlab.com` included):
+
+```yaml
+extraEnv:
+  - {name: MAITY_FORGE_HOSTS, value: "gitlab.com=gitlab,git.corp.example=gitlab"}
+```
+
+A listed host is read on a private, shared or unique local address too, at
+`https://{host}/api/v4` on port 443: with `networkPolicy.egress.enabled`,
+keep `networkPolicy.egress.https` on. A project's token is stored with the
+instance key, so `secretKey.existingSecret` is needed. A GitLab that sends
+webhooks to a hub on a local or private address needs its admin's step
+first (Admin → Settings → Network → Outbound requests, preferably with only
+the hub's host on the allowlist), or GitLab refuses the webhook with
+"Requests to the local network are not allowed". The project's steps, and
+the known limits (no path prefix, no certificate from an internal CA), are
+in [`docs/install/README.md`, "Reading GitLab"](../../../docs/install/README.md#reading-gitlab).
+
 ## Client addresses
 
 The hub rate-limits logins and joins per client address, and it takes that

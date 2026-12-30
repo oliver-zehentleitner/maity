@@ -426,16 +426,31 @@ def test_only_a_human_owner_covers_it(
         assert cover.may_take_request(conn, project, row, members[owner.id], members[second.id])
 
 
+@pytest.mark.parametrize("savepoint", [False, True], ids=["engine", "savepoint"])
+@pytest.mark.parametrize("lost", ["raises", "false"])
 def test_a_retried_transaction_spends_the_go_again(
-    owner: flow.Human, proxy: Proxy, monkeypatch: pytest.MonkeyPatch
+    owner: flow.Human,
+    proxy: Proxy,
+    monkeypatch: pytest.MonkeyPatch,
+    lost: str,
+    savepoint: bool,
 ) -> None:
+    """The key write loses once, by an IntegrityError or by `_store` answering False: the
+    whole transaction, the spent go included, rolls back and runs again, and the go is spent
+    by the second run. `savepoint` takes the key write MariaDB and MySQL take on any engine
+    (`idempotency._UPSERTS`)."""
+    if savepoint:
+        monkeypatch.setattr(idempotency, "_UPSERTS", frozenset())
     request_id = _go(owner, proxy, method="POST", path=TICKER, query=None, body=ITEM)
     store = idempotency._store
     failures = [IntegrityError("taken", {}, Exception("taken"))]
 
     def fails_once(*args: Any, **kwargs: Any) -> Any:
         if failures:
-            raise failures.pop()
+            failure = failures.pop()
+            if lost == "false":
+                return False
+            raise failure
         return store(*args, **kwargs)
 
     monkeypatch.setattr(idempotency, "_store", fails_once)

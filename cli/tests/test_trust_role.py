@@ -33,7 +33,7 @@ def test_without_the_header_the_canonical_string_keeps_its_seven_lines() -> None
 
 
 def test_the_on_request_line_comes_before_the_body_hash_when_the_header_is_sent() -> None:
-    text = sign.canonical_string("POST", "/api/v1/x", "", "17", "n", b"", "req-0091")
+    text = sign.canonical_string("POST", "/api/v1/x", "", "17", "n", b"", on_request="req-0091")
     assert text.split("\n") == [
         "MAITY-HMAC-V1", "POST", "/api/v1/x", "", "17", "n", "req-0091", EMPTY_SHA]  # fmt: skip
 
@@ -41,7 +41,7 @@ def test_the_on_request_line_comes_before_the_body_hash_when_the_header_is_sent(
 def test_sign_headers_sends_the_header_only_with_a_request() -> None:
     key = sign.SigningKey("crd-1", b"k" * 32)
     assert "Maity-On-Request" not in sign.sign_headers(key, "POST", "/api/v1/x", "", b"", 1)
-    signed = sign.sign_headers(key, "POST", "/api/v1/x", "", b"", 1, "req-0091")
+    signed = sign.sign_headers(key, "POST", "/api/v1/x", "", b"", 1, on_request="req-0091")
     assert signed["Maity-On-Request"] == "req-0091"
     plain = sign.sign_headers(key, "POST", "/api/v1/x", "", b"", 1)
     assert signed["Maity-Signature"] != plain["Maity-Signature"]

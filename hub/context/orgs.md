@@ -68,6 +68,7 @@ replaces the placeholder.
 **Evidence:** confirmed
 **Source:** `docs/api.md` §6.26 "One organisation, one lock"; the implementation of tsk-whe4wv1jpsae (PR 1)
 **Revisit when:** a project can be owned by an organisation (the project locks and the order organisation row, then project then come in), or a change of an organisation's members is made outside `orgs`
+**See:** auth.md#the-deletion-locks-every-project-and-organisation-it-locks-later-in-its-first-sorted-pass — 7835ed73-66eb-4f79-b235-c03b8c254cd0 — as of 2026-12-22
 
 Every change of who belongs to an organisation and in which role (`PATCH` and `DELETE` of a
 member, the organisation's own `PATCH` and `DELETE`) reads the caller's role again after
@@ -79,8 +80,9 @@ second call, running after the first, finds its caller no owner any more and get
 (`org_role`), not `org_last_owner`. A caller who is not a member gets `not_found` on every
 route, before and after the lock, and so does a handle that names nothing.
 The deletion of an account takes its place in that order: `account_deletion.confirm` locks
-the account first, then every organisation it belongs to in the order of their ids
-(`orgs.lock_all_of`), then the projects of its namespace, and only then checks `blocker`, which refuses
+the account first, then (`account_deletion.lock_first`) every organisation and then every project
+whose lock the deletion takes later, each set in the order of its ids (which ones: auth.md, the
+deletion's first sorted pass), and only then checks `blocker`, which refuses
 with `org_last_owner` (`details.orgs`, the handles) for an organisation of which it is the only
 owner, at `POST /me/deletion` as at the link's `POST`. Its memberships in organisations end with
 the deletion, and the invitations it sent that are still open are withdrawn; the organisations
@@ -367,7 +369,17 @@ names an organisation that does not exist: otherwise the transfer would tell tha
 this id exists. Only a `member` of it, who knows it, gets `org_role`. `owner_org_id` is read before
 the locks (`membership()`), so after `lock_project` the routes check that the owning organisation is
 still the one they locked and stop with `409 project_moved` if it is not; the other order (the new
-organisation after the project) would break the organisation-then-project rule.
+organisation after the project) would break the organisation-then-project rule. The project routes do
+this through one helper, `orgs.lock_for(conn, mine, also=, orgs_first=, relock=)`: the owning
+organisation and `also` (the transfer's receiver) in id order, then the project, then the check. A
+rename takes it with the organisations (it reads the namespace), any other `PATCH` of the project
+without (`orgs_first=False`: the project's lock alone, nothing asked of its owner); the repository
+confirmation and the forge token's removal with the owning organisation alone, the removal then
+reading the caller's membership again under the locks and answering `project_moved` too when its name
+now names another project. Each route passes the project lock it imported (`relock`), so the name a
+test replaces stays the route's. The project route's answer and withdrawal of a request keep their
+own copy for now (they read the membership row again, `routes.requests._locked`), as does the
+personal route's `_locked_personal`.
 
 **Rejected alternatives:**
 - `403 org_role` for every non-owner of the receiving organisation: a way to find which organisations exist.
@@ -540,7 +552,7 @@ confirm without an extra role.
 **Evidence:** inferred
 **Source:** the review of #1080, read from the code; no concurrency test reproduced it
 
-`avatars.lock_owner` takes the `org` row for an `org-…` id, and the route's check locks it before it reads the role. Before any picture exists there is no `avatar_image` row to lock, and the lock on `human` found nothing for such an id: two first uploads could both insert, one failing on the primary key, and an upload alongside `DELETE /orgs/{org}` could leave a picture of the deleted organisation behind, as that deletion removes the picture under the same row's lock.
+`principal_locks.lock_principal` (`avatars.lock_owner` until tsk-ca78d2xnvqkr) takes the `org` row for an `org-…` id, and the route's check locks it before it reads the role. Before any picture exists there is no `avatar_image` row to lock, and the lock on `human` found nothing for such an id: two first uploads could both insert, one failing on the primary key, and an upload alongside `DELETE /orgs/{org}` could leave a picture of the deleted organisation behind, as that deletion removes the picture under the same row's lock.
 
 An organisation's picture sends no `avatar_changed`: that event goes to the projects where the member holds a membership (§8.2), and an organisation is no member. A project of the organisation shows the new picture on the next load.
 

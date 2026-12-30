@@ -69,12 +69,7 @@ window.Maity = window.Maity || {};
 
   const live = (m) => (m.instances || []).filter((i) => !i.revoked_at);
 
-  const STATE_WORDS = {
-    online: () => M.t("chat.presence.online"), away: () => M.t("chat.presence.away"),
-    offline: () => M.t("chat.presence.offline"), dormant: () => M.t("org.fleet.dormant"),
-    paused: () => M.t("chat.presence.paused"), revoked: () => M.t("chat.presence.revoked"),
-  };
-  const stateWord = (state) => (Object.hasOwn(STATE_WORDS, state) ? STATE_WORDS[state]() : state);
+  const stateWord = (state) => M.words.word("presence", state);
   // The tree's lists keep their list semantics, which list-style: none drops in Safari (A2290).
   const list = (attrs, kids) => h("ul", Object.assign({ role: "list" }, attrs), kids);
 
@@ -174,7 +169,7 @@ window.Maity = window.Maity || {};
   // an agent that reports to someone else's shows that as a stub, and nothing more of the other side.
   function drawTree(ctx, scope) {
     if (scope === "own") {
-      const mine = (ctx.members || []).filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at);
+      const mine = (ctx.members || []).filter((m) => M.trust.ownAgent(ctx, m, { live: true }));
       if (!mine.length) return h("p", { class: "muted org-empty" }, M.t("org.fleet.empty"));
       const tree = buildTree(mine);
       const own = new Set(mine.map((m) => m.id));

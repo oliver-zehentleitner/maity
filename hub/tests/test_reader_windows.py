@@ -13,7 +13,7 @@ from sqlalchemy import Engine, select
 from maity_hub import events, longpoll
 from maity_hub import tables as t
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_isolation import isolate
 from tests.test_restricted_text import _set
 from tests.test_restricted_text import get as get_restricted
@@ -144,7 +144,7 @@ def test_a_wait_for_an_agent_reads_the_bridges_windows_as_of_its_pass(
             meanwhile["after"] = _tell(owner, served.agent_id, "after")
         real(waiter)
 
-    monkeypatch.setattr(longpoll.registry, "enter", lifted_meanwhile)
+    patch_method_of(monkeypatch, longpoll.registry, "enter", lifted_meanwhile)
     read = _seqs(
         _get(make_client(), bridge, f"{PROJECT}/events?after={before}&wait=1&for={served.agent_id}")
     )

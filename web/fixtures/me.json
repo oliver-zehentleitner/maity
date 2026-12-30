@@ -15,7 +15,10 @@
     "public_agents": "public_projects",
     "start_tabs": null,
     "starred": [],
-    "experiment_notice_understood_at": null
+    "first_steps": null,
+    "seen_release": null,
+    "experiment_notice_understood_at": null,
+    "address_confirmation": null
   },
   "deletion": null,
   "projects": [

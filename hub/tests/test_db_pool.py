@@ -390,6 +390,37 @@ def test_a_postgres_connection_says_who_it_is() -> None:
     assert captured_connect_args(health)["application_name"] == "maity-hub-health"
 
 
+def test_every_pool_names_itself_with_the_hub_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """All five pools, read off what each engine hands the driver: one `maity-hub%` filter on
+    `pg_stat_activity` finds them all, and each role still has a name of its own."""
+    monkeypatch.setattr(db, "_shared_engines", {})
+    url = "postgresql+psycopg://u:p@localhost/h"
+    serving = db.make_engine(url, application_name=db.APPLICATION_SERVING)
+    health = db.make_health_engine(serving)
+    shared = db.make_shared_engine(serving)
+    assert health is not None and shared is not None
+    engines = {
+        "serving": serving,
+        "health": health,
+        "command": db.make_engine(url),
+        "listener": db.make_listener_engine(url),
+        "shared": shared,
+    }
+    try:
+        names = {role: captured_connect_args(e)["application_name"] for role, e in engines.items()}
+    finally:
+        for engine in engines.values():
+            engine.dispose()
+    assert names == {
+        "serving": "maity-hub",
+        "health": "maity-hub-health",
+        "command": "maity-hub-cli",
+        "listener": "maity-hub-listener",
+        "shared": "maity-hub-shared",
+    }
+    assert db.APPLICATION_SHARED == "maity-hub-shared"
+
+
 def test_the_serving_hub_names_its_connections(settings: Settings) -> None:
     from maity_hub.app import serving_engine
 
@@ -404,6 +435,13 @@ def test_mariadb_and_sqlite_get_no_application_name(tmp_path: Any) -> None:
     assert "application_name" not in captured_connect_args(
         db.make_health_engine(mariadb) or mariadb, "pymysql"
     )
+    # No shared-counter pool off PostgreSQL, so no fifth name either.
+    sqlite_url = f"sqlite:///{tmp_path}/x.db"
+    sqlite = db.make_engine(sqlite_url, application_name="x")
+    assert db.make_shared_engine(mariadb) is None and db.make_shared_engine(sqlite) is None
+    options = db._engine_options(sqlite_url, 2, 0, 60, 0, 0, "x")
+    assert options["connect_args"] == {"check_same_thread": False}
+    sqlite.dispose()
 
 
 def test_the_hubs_name_wins_over_one_in_the_database_url() -> None:

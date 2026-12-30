@@ -33,7 +33,7 @@ from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address, outbox
 from maity_hub.notifications import preferences, records
-from maity_hub.notifications.address import void_pending_address
+from maity_hub.notifications.address import holder_of, is_verified, void_pending_address
 from maity_hub.routes import auth
 from maity_hub.routes.auth import Strict
 from maity_hub.routes.email_sign_in import _anonymous
@@ -117,9 +117,7 @@ def _eligible(conn: Connection, hub: Settings, human_id: str) -> tuple[Any, Any]
         human is None
         or not _active(human)
         or not second_factor.has_password(human)
-        or row is None
-        or row.address_status != "verified"
-        or row.address is None
+        or not is_verified(row)
         or not preferences.preferences(conn, human_id)["email"]["password_reset"]
         or not sign_in_settings.view(conn, hub)["password_reset_available"]
     ):
@@ -145,11 +143,7 @@ def deliver(
     if not address.valid(given.strip()):
         return
     with engine.begin() as conn:
-        human_id = conn.execute(
-            select(t.notification_settings.c.human_id).where(
-                t.notification_settings.c.address_normalized == address.normalized(given)
-            )
-        ).scalar()
+        human_id = holder_of(conn, address.normalized(given))
         if human_id is None:
             return
         # The account's lock first, shared, as the link's `POST` takes it (`_live`): the mail

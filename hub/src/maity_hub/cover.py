@@ -16,32 +16,21 @@ from sqlalchemy import Connection, and_, or_, select, update
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.access import Membership
-from maity_hub.cards import CLOSED, open_claims
+from maity_hub.cards import CLOSED, done_scopes, open_claims
 from maity_hub.errors import ApiError
 from maity_hub.events import Actor, emit
+from maity_hub.principals import member_id, principal_id
 from maity_hub.scopes import counts_as, has_scope, in_admin_team
 
 HELD = ("in_progress", "blocked", "review")  # the cards a member holds that cover moves
 
 
 def _principal(row: Any) -> str:
-    return str(row.agent_id or row.human_id)
+    return str(member_id(row))
 
 
 def _kind(row: Any) -> str:
     return "agent" if row.agent_id else "human"
-
-
-def _handle(conn: Connection, row: Any) -> str:
-    if row.agent_id:
-        found = conn.execute(
-            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == row.agent_id)
-        ).scalar_one()
-    else:
-        found = conn.execute(
-            select(t.human.c.handle).where(t.human.c.id == row.human_id)
-        ).scalar_one()
-    return str(found)
 
 
 def cover_order(conn: Connection, project: Any, row: Any) -> list[Any]:
@@ -114,7 +103,7 @@ def may_substitute(member: Any) -> bool:
     """Whether this membership may be a cover's substitute, as it stands now (§6.12): it
     takes cards, and is no outsider's agent, no proxy and no steward. The one rule of the
     cover order when a cover starts and of area routing while it runs (`routed`)."""
-    from maity_hub import outsiders  # its imports reach the views this module is read by
+    from maity_hub import outsiders  # its imports reach member_views, which reads this module
 
     return (
         takes_cards(member)
@@ -150,16 +139,6 @@ def available(conn: Connection, project: Any, rows: list[Any], now: datetime) ->
 # --- who may take what -----------------------------------------------------------------------
 
 
-# The scopes that hold each done authority (§6.4): a substitute holding one of them never
-# takes a `review` card it would then review or test itself.
-DONE_SCOPES = {
-    "reviewer": ("tasks:review",),
-    "tester": ("tasks:test",),
-    "reviewer_and_tester": ("tasks:review", "tasks:test"),
-    "admin": ("tasks:admin",),
-}
-
-
 def may_take_card(conn: Connection, project: Any, card: Any, sub: Any) -> bool:
     """A card with an open takeover (an objection hold included) stays with the covered
     member: the takeover's `from` is not rewritten under it (§6.12, §6.19). Never its own
@@ -171,7 +150,9 @@ def may_take_card(conn: Connection, project: Any, card: Any, sub: Any) -> bool:
         return False
     if card.status != "review":
         return True
-    held = DONE_SCOPES.get(project.done_authority, ())
+    # A substitute holding one of the scopes that hold the done authority never takes a
+    # `review` card it would then review or test itself (§6.4).
+    held = done_scopes(project.done_authority)
     return not any(has_scope(sub.trust, sub.role_base, _kind(sub), scope) for scope in held)
 
 
@@ -390,7 +371,6 @@ def _move_card(
 
 def _announce_card(conn: Connection, project: Any, card_id: str, actor: Actor | None) -> None:
     from maity_hub.routes.tasks import audience  # tasks reads availability for its gate
-    from maity_hub.views import principal_id
 
     card = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
     emit(

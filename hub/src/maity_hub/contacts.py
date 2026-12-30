@@ -15,9 +15,9 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import clock, handles, write_guard
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, not_found
 from maity_hub.ratelimit import Limiter
-from maity_hub.views import ts
 
 PER_DAY = 100
 DAY = 24 * 3600
@@ -63,7 +63,14 @@ def target(conn: Connection, me: str, handle: str, *, active: bool) -> str:
     ).first()
     if human is None or human.deleted_at is not None:
         raise not_found()
-    shown = human.suspended_at is None and human.account_status == "active"
+    from maity_hub import unconfirmed
+
+    # An unconfirmed account answers as one that waits for approval: as nobody (§2.11.4).
+    shown = (
+        human.suspended_at is None
+        and human.account_status == "active"
+        and not unconfirmed.is_unconfirmed(conn, human_id)
+    )
     if not shown and (active or not has(conn, me, human_id)):
         raise not_found()
     return human_id

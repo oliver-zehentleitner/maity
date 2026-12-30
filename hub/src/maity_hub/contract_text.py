@@ -371,6 +371,38 @@ def check_file(fg: forge.Forge, repository: str, ref: str, path: str) -> None:
             raise ContractTextError(SETTING, "not_markdown")
 
 
+def _head_sha(
+    fg: forge.Forge, repository: str, branch: str, field: str, spend: Spend | None
+) -> str:
+    """The commit at the head of `branch` (`_head`), `not_found_on_forge` under `field` when
+    the forge has no such branch."""
+    head = _head(fg, repository, branch, spend)
+    if not head["found"]:
+        raise ContractTextError(field, "not_found_on_forge")
+    sha: str = head["head_sha"]
+    return sha
+
+
+def _markdown(
+    fg: forge.Forge, repository: str, path: str, ref: str, field: str
+) -> tuple[bytes, str]:
+    """The file at `path` and `ref`, its bytes and its UTF-8 text. Under `field`:
+    `too_large` past FILE_CAP, `not_found_on_forge` when the forge has no such file,
+    `not_text` when it is not UTF-8."""
+    try:
+        data = fg.file_at(repository, path, ref, FILE_CAP)
+    except ValueError as error:
+        if str(error) == "too large":
+            raise ContractTextError(field, "too_large") from None
+        raise ContractTextError(field, "not_found_on_forge") from None
+    if data is None:
+        raise ContractTextError(field, "not_found_on_forge")
+    try:
+        return data, data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ContractTextError(field, "not_text") from None
+
+
 def read(
     fg: forge.Forge,
     repository: str,
@@ -384,26 +416,12 @@ def read(
     answer; `ContractTextError` when there is nothing to show. `spend` is called once,
     before the first read of the forge, and not at all when kept reads answer."""
     spend = spent_once(spend)
-    head = _head(fg, repository, branch, spend)
-    if not head["found"]:
-        raise ContractTextError("contract.path", "not_found_on_forge")
-    ref: str = head["head_sha"]
+    ref = _head_sha(fg, repository, branch, "contract.path", spend)
 
     def fetch() -> dict[str, Any]:
         if spend is not None:
             spend()
-        try:
-            data = fg.file_at(repository, path, ref, FILE_CAP)
-        except ValueError as error:
-            if str(error) == "too large":
-                raise ContractTextError("contract.path", "too_large") from None
-            raise ContractTextError("contract.path", "not_found_on_forge") from None
-        if data is None:
-            raise ContractTextError("contract.path", "not_found_on_forge")
-        try:
-            markdown = data.decode("utf-8")
-        except UnicodeDecodeError:
-            raise ContractTextError("contract.path", "not_text") from None
+        _, markdown = _markdown(fg, repository, path, ref, "contract.path")
         found = find_section(markdown, section)
         return {
             "path": path,
@@ -434,27 +452,13 @@ def read_whole(
     reason = setting_error(path)
     if reason is not None:  # a setting stored before the rule: the read checks it too
         raise ContractTextError(SETTING, reason)
-    head = _head(fg, repository, branch, spend)
-    if not head["found"]:
-        raise ContractTextError(SETTING, "not_found_on_forge")
-    ref: str = head["head_sha"]
+    ref = _head_sha(fg, repository, branch, SETTING, spend)
 
     def fetch() -> dict[str, Any]:
         if spend is not None:
             spend()
         check_file(fg, repository, ref, path)
-        try:
-            data = fg.file_at(repository, path, ref, FILE_CAP)
-        except ValueError as error:
-            if str(error) == "too large":
-                raise ContractTextError(SETTING, "too_large") from None
-            raise ContractTextError(SETTING, "not_found_on_forge") from None
-        if data is None:
-            raise ContractTextError(SETTING, "not_found_on_forge")
-        try:
-            markdown = data.decode("utf-8")
-        except UnicodeDecodeError:
-            raise ContractTextError(SETTING, "not_text") from None
+        data, markdown = _markdown(fg, repository, path, ref, SETTING)
         digest = hashlib.sha256()
         for part in (repository.encode(), path.encode(), data):
             digest.update(len(part).to_bytes(8, "big") + part)

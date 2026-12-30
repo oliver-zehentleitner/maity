@@ -307,3 +307,47 @@ def test_what_a_stopped_writer_left_is_not_written_by_the_next(
         listening.stop(every=True)
         listening._open.clear()
         listening._rows.clear()
+
+
+# --- a background write that fails logs its cause (tsk-mpqqc07cww6v, item 6) ----------------
+
+
+class _Broken:
+    """An engine whose every transaction fails, as a database that went away."""
+
+    def begin(self) -> None:
+        raise RuntimeError("the database went away")
+
+
+def _warned_with_cause(caplog: pytest.LogCaptureFixture, text: str) -> bool:
+    found = [r for r in caplog.records if r.levelname == "WARNING" and text in r.getMessage()]
+    return len(found) == 1 and found[0].exc_info is not None
+
+
+def test_a_failed_removal_of_this_processs_rows_logs_its_cause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The module's own lists, replaced whole and given back after the test.
+    monkeypatch.setattr(listening, "_engine", [_Broken()])
+    monkeypatch.setattr(listening, "_thread", [None])
+    monkeypatch.setattr(listening, "_stopping", [None])
+    monkeypatch.setattr(listening, "_starts", [0])
+    with caplog.at_level("WARNING", logger=listening.log.name):
+        listening.stop(every=True)
+    assert _warned_with_cause(caplog, "could not remove this process's rows")
+
+
+def test_a_failed_registry_write_logs_its_cause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    stopping = threading.Event()
+
+    def heartbeat(_engine: object) -> None:
+        stopping.set()  # one pass of the writer, then it ends
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(listening, "_heartbeat", heartbeat)
+    listening._writes.put(("beat", "", ""))
+    with caplog.at_level("WARNING", logger=listening.log.name):
+        listening._write(_Broken(), stopping)  # type: ignore[arg-type]
+    assert _warned_with_cause(caplog, "could not write; the heartbeat retries")

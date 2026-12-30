@@ -20,11 +20,11 @@ from sqlalchemy import Connection, select, update
 
 from maity_hub import chat_gate, clock, group_chats
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import invalid
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.jourfixe import circle, rounds
-from maity_hub.jourfixe.answers import refused
-from maity_hub.views import principal_ids
+from maity_hub.jourfixe.answers import refused, state_error
+from maity_hub.principals import member_id, principal_ids
 
 PROPOSALS_PER_TOPIC, PROPOSALS_MAX = 5, 20
 # §1.7, in bytes of UTF-8; the models cap the characters, these the bytes.
@@ -42,17 +42,9 @@ def too_long(caps: list[tuple[str, str | None, int]]) -> None:
 FURTHER_MAX = 3
 
 
-def _state(round_row: Any, step: str | None, message: str) -> ApiError:
-    return ApiError(409, "jour_fixe_state", message, {"status": round_row.status, "step": step})
-
-
 def _ended(step: dict[str, Any], now: datetime) -> bool:
     """The step's window is over."""
     return now >= datetime.fromisoformat(step["closes_at"])
-
-
-def _reload(conn: Connection, round_id: str) -> Any:
-    return conn.execute(select(t.jour_fixe_round).where(t.jour_fixe_round.c.id == round_id)).one()
 
 
 def _window(round_row: Any) -> timedelta:
@@ -69,7 +61,7 @@ def participants_now(conn: Connection, round_rows: list[Any]) -> dict[str, set[s
         return {}
     project_ids = {r.project_id for r in round_rows}
     active = {
-        (r.project_id, r.agent_id or r.human_id)
+        (r.project_id, member_id(r))
         for r in conn.execute(
             select(
                 t.membership.c.project_id, t.membership.c.agent_id, t.membership.c.human_id
@@ -116,9 +108,7 @@ def _admitted(conn: Connection, round_row: Any) -> list[str]:
     if not round_row.conversation_id:
         return found
     waiting = {
-        group_chats.principal(s)
-        for s in group_chats.stays(conn, round_row.conversation_id)
-        if s.waiting
+        member_id(s) for s in group_chats.stays(conn, round_row.conversation_id) if s.waiting
     }
     return [m for m in found if m not in waiting]
 
@@ -152,14 +142,8 @@ def _post_message(
     # The participants, and every human owner, or an owner's series' `circle_owner`, who
     # reads along (§20.5); a waiting agent as `waiting:` (§9.6).
     audience = [*group_chats.audience(current), *circle.owners(round_row)]
-    author = principal_ids(conn, [actor.membership_id] if actor and actor.membership_id else [])
-    chat_gate.boundary(  # where a chat text may cross the owner boundary (§9.6)
-        conn,
-        round_row.project_id,
-        next(iter(author.values()), ""),
-        body,
-        chat_gate.sides_of(conn, current),
-    )
+    # where a chat text may cross the owner boundary (§9.6)
+    chat_gate.boundary(conn, round_row.project_id, body)
     payload = {
         "type": "chat",
         "to": conversation.id,
@@ -228,14 +212,14 @@ def submit_statement(
     conn: Connection, round_row: Any, mine: Any, topics: list[dict[str, Any]], actor: Actor
 ) -> Any:
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     if not _is_moderator(conn, round_row, mine):
         raise refused("not_moderator", "only the round's moderator writes the statement")
     if chat_gate.moderator_held(conn, round_row.conversation_id, mine.id):
         raise refused("waiting", "the moderator waits for its owner's yes (§9.6)")
     first = round_row.steps[0] if round_row.steps else None
     if round_row.status != "statement" or first is None or _ended(first, clock.now()):
-        raise _state(round_row, "statement", "the statement step is not open")
+        raise state_error(round_row, "the statement step is not open", step="statement")
     too_long(
         [("summary", topic.get("summary"), SUMMARY_BYTES) for topic in topics]
         + [("items", i["text"], ITEM_BYTES) for topic in topics for i in topic.get("items", [])]
@@ -298,8 +282,8 @@ def submit_statement(
             }
         )
     )
-    _close_current(conn, _reload(conn, round_row.id))
-    return _reload(conn, round_row.id)
+    _close_current(conn, rounds.load(conn, round_row.id))
+    return rounds.load(conn, round_row.id)
 
 
 # --- posts (§20.5 steps 2–4 and further steps) ------------------------------------------------
@@ -317,7 +301,7 @@ def submit_post(
     conn: Connection, round_row: Any, mine: Any, body: dict[str, Any], actor: Actor
 ) -> dict[str, Any]:
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     step = current_step(round_row)
     if (
         round_row.status != "exchange"
@@ -325,7 +309,7 @@ def submit_post(
         or step["kind"] != body["step"]
         or _ended(step, clock.now())
     ):
-        raise _state(round_row, step["kind"] if step else None, "that step is not open")
+        raise state_error(round_row, "that step is not open", step=step["kind"] if step else None)
     me = mine.principal_id
     if round_row.conversation_id and chat_gate.waiting(conn, round_row.conversation_id, mine.id):
         raise chat_gate.refuse_waiting()  # as in any chat it waits in (§9.6, §20.5)
@@ -337,7 +321,7 @@ def submit_post(
         raise invalid({"topic_id": "unknown_topic"})
     posts = round_row.posts or []
     if any(p["step_n"] == step["n"] and p["topic_id"] == topic_id and p["by"] == me for p in posts):
-        raise _state(round_row, step["kind"], "one post per topic in a step")
+        raise state_error(round_row, "one post per topic in a step", step=step["kind"])
     to = list(dict.fromkeys(body.get("to") or []))
     if to and step["kind"] not in ("response", "further"):
         raise invalid({"to": "responses_only"}, "only a response or a further step addresses")
@@ -364,7 +348,6 @@ def submit_post(
         "id": post_id,
         "step": step["kind"],
         "step_n": step["n"],
-        "kind": step["kind"],
         "topic_id": topic_id,
         "by": me,
         "to": to,
@@ -401,7 +384,7 @@ def add_step(
     topics: list[str] | None,
 ) -> Any:
     lock_project(conn, round_row.project_id)
-    round_row = _reload(conn, round_row.id)
+    round_row = rounds.load(conn, round_row.id)
     if not _is_moderator(conn, round_row, mine):
         raise refused("not_moderator", "only the round's moderator adds a step")
     if chat_gate.moderator_held(conn, round_row.conversation_id, mine.id):
@@ -416,7 +399,7 @@ def add_step(
         or any(s["opened_at"] is None for s in further)
         or len(further) >= FURTHER_MAX
     ):
-        raise _state(round_row, step["kind"] if step else None, "no further step now")
+        raise state_error(round_row, "no further step now", step=step["kind"] if step else None)
     current = _participants(conn, round_row)
     named = list(dict.fromkeys(members)) if members is not None else current
     if not named or not set(named) <= set(current):
@@ -440,7 +423,7 @@ def add_step(
         .where(t.jour_fixe_round.c.id == round_row.id)
         .values(steps=[*steps, pending])
     )
-    return _reload(conn, round_row.id)
+    return rounds.load(conn, round_row.id)
 
 
 # --- the clock: steps close, the next opens, the exchange closes ------------------------------

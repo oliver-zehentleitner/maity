@@ -3,8 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import Any
 
 TRUSTS = ("owner", "admin", "member", "guest")
+# The trusts only a human's membership holds (§2.3, the trust table's "Who"): a join, an
+# invitation or a PATCH that gives one to an agent is `invalid` (`humans_only`).
+HUMAN_TRUSTS = ("owner",)
+# The trusts a proxy holds (§2.3, the role table's `proxy` row, "with its trust `admin`"): a
+# join or a PATCH that leaves a proxy at another trust is `invalid`
+# (`proxy_needs_admin`), and `GET …/roles` shows no proxy grant for any other trust.
+PROXY_TRUSTS = ("admin",)
+# A proxy is an agent (§2.3 "The proxy", the maintainer's decision of 2026-12-22): an
+# invitation naming the role, or a PATCH that gives it to a human or keeps a human in it, is
+# `invalid` (`proxy_is_for_agents`), and accepting an invitation that names it is `forbidden`.
+PROXY_IS_FOR_AGENTS = "proxy_is_for_agents"
 # An outsider's agent (§2.3 "Outside", §3.1 "An outsider's agent"): a trust of its own, never
 # in `TRUSTS`, the list a PATCH, an invitation or any other join may set. Only the outsider's
 # join gives it (`outsiders`), and nothing changes it afterwards. A check that names a trust
@@ -162,6 +174,39 @@ def role_scopes(role: str) -> list[str]:
     """A built-in role's own scopes in the contract's order, as the role table of §2.3 gives
     them: no trust's and none a proxy is opened for (`_granted`)."""
     return [scope for scope in SCOPES if scope in _ROLE_SCOPES[role]]
+
+
+def trust_adds() -> list[dict[str, Any]]:
+    """`GET …/roles` `trusts` (§2.3): what each trust adds on top of a role's own scopes, read
+    from the grants themselves (`scopes_for`, `listed_scopes`), never from a list of its own.
+    A trust that adds nothing (`member`, `guest`) is left out. `adds` is what a human's
+    membership gains in any role but `proxy`; `agent` the same for an agent's, with the scopes
+    it holds only within ᵃ in `limited`, or null where only a human holds the trust; and
+    `proxy_adds` what the trust gives a proxy, or null where no proxy holds it
+    (`PROXY_TRUSTS`, the fact that refuses a proxy at another trust)."""
+    roles = [role for role in ROLES if role != "proxy"]
+
+    def gained(trust: str, kind: str, listed: bool = False) -> set[str]:
+        held = listed_scopes if listed else scopes_for
+        return {s for role in roles for s in held(trust, role, kind) if s not in _ROLE_SCOPES[role]}
+
+    def ordered(found: set[str]) -> list[str]:
+        return [scope for scope in SCOPES if scope in found]
+
+    answer: list[dict[str, Any]] = []
+    for trust in TRUSTS:
+        adds = gained(trust, "human")
+        if not adds:
+            continue
+        agent = None
+        if trust not in HUMAN_TRUSTS:
+            listed = gained(trust, "agent", listed=True)
+            agent = {"adds": ordered(listed), "limited": ordered(listed - gained(trust, "agent"))}
+        proxy = None
+        if trust in PROXY_TRUSTS:
+            proxy = ordered(set(scopes_for(trust, "proxy", "agent")) - set(_ROLE_SCOPES["proxy"]))
+        answer.append({"name": trust, "adds": ordered(adds), "agent": agent, "proxy_adds": proxy})
+    return answer
 
 
 def scopes_for(trust: str, role: str, kind: str) -> list[str]:

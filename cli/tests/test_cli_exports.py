@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from maity import cli, parser, session
+from maity import cli, exitmap, parser, session
 
 CLI = Path(__file__).resolve().parents[1]
 TESTS = CLI / "tests"
@@ -44,6 +44,9 @@ def test_each_name_is_importable_from_maity_cli(name: str) -> None:
 
 def test_the_re_exports_are_the_defining_modules_objects() -> None:
     assert cli.VersionAction is parser.VersionAction
+    # The old private names of what both mains now call in exitmap (tsk-j7f8dfd7ehfw).
+    assert cli._utf8_streams is exitmap.utf8_streams
+    assert cli._explain is exitmap.explain
     for name in sorted(RUNNER_READS):
         if name.startswith("EXIT_"):
             assert getattr(cli, name) is getattr(session, name), name

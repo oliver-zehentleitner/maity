@@ -7,6 +7,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -249,6 +250,108 @@ def test_a_big_vector_becomes_a_handle(
     handle = bell(owner, limit=0)["next_after"]
     monkeypatch.setattr(positions, "MAX_LENGTH", 4096)
     assert bell(owner, after=handle)["items"] == []
+
+
+def _stored(engine: Engine, human_id: str) -> list[Any]:
+    p = t.notification_position.c
+    with engine.connect() as conn:
+        return list(conn.execute(select(p.id, p.last_used_at).where(p.human_id == human_id)))
+
+
+def _age(engine: Engine, handle: str, days: int = 10) -> Any:
+    """Move the handle's last use back, and say to when, as stored."""
+    p = t.notification_position.c
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.notification_position)
+            .where(p.id == handle)
+            .values(last_used_at=clock.now() - timedelta(days=days))
+        )
+        return conn.execute(select(p.last_used_at).where(p.id == handle)).scalar_one()
+
+
+def test_a_stored_position_is_written_and_each_use_moves_its_last_use(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bell reads in a transaction that only reads; the vector it stores and the last use
+    of a handle it opens are written after it (`positions.Later`). The row is there once the
+    answer is, and every use, `after` and `up_to` alike, moves its last use, from which
+    retention keeps it 30 days."""
+    monkeypatch.setattr(positions, "MAX_LENGTH", 40)
+    token = bell(owner, limit=0)["next_after"]
+    monkeypatch.setattr(positions, "MAX_LENGTH", 4096)
+    [row] = _stored(migrated, owner.id)
+    aged = _age(migrated, row.id)
+    assert bell(owner, after=token, limit=0)["items"] == []
+    [used] = _stored(migrated, owner.id)  # an inline position this time: no second row
+    assert used.last_used_at > aged
+    aged = _age(migrated, row.id)
+    marked = owner.post(f"{N}/read", {"up_to": token})
+    assert marked.status_code == 200, marked.text
+    [used] = _stored(migrated, owner.id)
+    assert used.last_used_at > aged
+
+
+@pytest.mark.parametrize("route", ["after", "up_to"])
+@pytest.mark.parametrize("unused_days", [31, 10])
+def test_a_handle_the_sweep_deletes_before_its_touch_does_not_open(
+    make_client: ClientFactory,
+    owner: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    unused_days: int,
+) -> None:
+    """The snapshot reads a stored position; the hourly sweep commits its delete before the
+    last use is written after the snapshot. A handle unused past 30 days is then gone: the
+    call answers the position that no longer opens, as one the snapshot had not found, and an
+    `up_to` mark marks nothing. A handle used within 30 days stays and is touched as before."""
+    from maity_hub.notifications import retention
+
+    agent = flow.agent(make_client, owner)
+    said = agent.post(
+        "/projects/maintainer/maity/events",
+        {"kind": "message", "type": "notice", "to": "all", "body": "@maintainer look"},
+    )
+    assert said.status_code in (200, 201), said.text
+    monkeypatch.setattr(positions, "MAX_LENGTH", 40)
+    token = bell(owner, limit=0)["next_after"]  # covers the mention
+    monkeypatch.setattr(positions, "MAX_LENGTH", 4096)
+    [row] = _stored(migrated, owner.id)
+    aged = _age(migrated, row.id, days=unused_days)
+    swept: list[int] = []
+    # Inside the snapshot, once it has opened the handle: the sweep commits in between.
+    step = "_answer" if route == "after" else "_chosen"
+    real = getattr(notifications, step)
+
+    def then_sweep(*args: Any, **kwargs: Any) -> Any:
+        found = real(*args, **kwargs)
+        swept.append(retention.prune(migrated)["notification_position"])
+        return found
+
+    def use() -> Any:
+        if route == "after":
+            return owner.get(N, params={"after": token, "limit": 0})
+        return owner.post(f"{N}/read", {"up_to": token})
+
+    monkeypatch.setattr(notifications, step, then_sweep)
+    answer = use()
+    monkeypatch.setattr(notifications, step, real)
+    mentions = bell(owner)["counts"]["mention"]
+    if unused_days > 30:
+        assert swept == [1]
+        assert answer.status_code == 400, answer.text
+        assert answer.json()["error"]["details"]["fields"] == {route: "position"}, answer.text
+        assert _stored(migrated, owner.id) == []
+        assert mentions == 1  # nothing marked
+        again = use()  # the snapshot itself finds no handle now: the answer of before
+        assert (answer.status_code, answer.json()) == (again.status_code, again.json())
+        return
+    assert swept == [0]
+    assert answer.status_code == 200, answer.text
+    [used] = _stored(migrated, owner.id)
+    assert used.last_used_at > aged
+    assert mentions == (1 if route == "after" else 0)
 
 
 def test_mark_all_read_skips_security_items(

@@ -791,3 +791,191 @@ def test_a_pull_request_the_forge_does_not_have_blocks_as_not_found(
     assert [b for b in _blocking(owner, card) if b.get("pr")] == [
         {"reason": "pr_not_found", "pr": 77}
     ]
+
+
+# --- every write that can change readiness rechecks it (hub/context/releases.md) -------------
+# One test per write kind: each one turns an open release ready or back by that write alone,
+# so a write the recheck passes over leaves `ready_announced` or `release_ready` behind.
+
+
+def _announced(engine: Engine, card: dict[str, Any]) -> bool:
+    with engine.connect() as conn:
+        data = conn.execute(select(t.card.c.release_data).where(t.card.c.id == card["id"])).scalar()
+    return bool((data or {}).get("ready_announced"))
+
+
+def _shipped_ready(owner: flow.Human, migrated: Engine) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A release, ready and announced, that ships one done card with a merged pull request."""
+    _empty_checklist(owner)
+    shipped = task(owner)
+    _set(migrated, shipped, status="done")
+    _reported(migrated, shipped, 5)
+    _observe(migrated, 5)
+    card = release(owner, depends_on=[shipped["id"]])
+    assert _announced(migrated, card) and len(_events(migrated, "release_ready")) == 1
+    return shipped, card
+
+
+def test_a_patch_that_closes_a_shipped_card_turns_the_release_ready(
+    owner: flow.Human, migrated: Engine, probe: None
+) -> None:
+    _empty_checklist(owner)
+    shipped = task(owner)
+    _reported(migrated, shipped, 5)
+    _observe(migrated, 5)
+    card = release(owner, depends_on=[shipped["id"]])
+    assert _blocking(owner, card) == [{"reason": "task_open", "task": shipped["id"]}]
+    _set(migrated, shipped, status="review")
+    done = owner.patch(f"/projects/maintainer/maity/tasks/{shipped['id']}", {"status": "done"})
+    assert done.status_code == 200, done.text
+    [announced] = _events(migrated, "release_ready")
+    assert announced.payload["release"] == card["id"]
+
+
+def test_a_report_that_closes_a_shipped_card_turns_the_release_ready(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, probe: None
+) -> None:
+    _empty_checklist(owner)
+    worker = flow.agent(make_client, owner, role="admin")
+    shipped = task(owner)
+    card = release(owner, depends_on=[shipped["id"]])
+    assert _blocking(owner, card) == [{"reason": "task_open", "task": shipped["id"]}]
+    path = f"/projects/maintainer/maity/tasks/{shipped['id']}"
+    assert worker.post(f"{path}/claim", {}).status_code == 200
+    report = {
+        "summary": "Built it",
+        "head": SHA,
+        "branch": "main",
+        "remote_head": SHA,
+        "pr_status": "none",
+        "why": {"none": "nothing to keep"},  # §6.23
+        "done": True,
+    }
+    closed = worker.post(f"{path}/report", report)
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "done"
+    [announced] = _events(migrated, "release_ready")
+    assert announced.payload["release"] == card["id"]
+
+
+def test_a_cancelled_shipped_card_still_blocks_the_release(
+    owner: flow.Human, migrated: Engine, probe: None
+) -> None:
+    """Only `done` ships (`releases.readiness`): a cancel, by `PATCH` or moderation's `remove`,
+    takes an open card to another state that blocks, and a closed card is never cancelled."""
+    _empty_checklist(owner)
+    shipped = task(owner)
+    card = release(owner, depends_on=[shipped["id"]])
+    path = f"/projects/maintainer/maity/tasks/{shipped['id']}"
+    cancelled = owner.patch(path, {"status": "cancelled"})
+    assert cancelled.status_code == 200, cancelled.text
+    assert _blocking(owner, card) == [{"reason": "task_open", "task": shipped["id"]}]
+    assert _events(migrated, "release_ready") == []
+
+
+def test_a_patch_of_the_release_card_turns_it_back_and_ready(
+    owner: flow.Human, migrated: Engine, probe: None
+) -> None:
+    shipped, card = _shipped_ready(owner, migrated)
+    other = task(owner)
+    path = f"/projects/maintainer/maity/tasks/{card['id']}"
+    added = owner.patch(path, {"depends_on": [shipped["id"], other["id"]]})
+    assert added.status_code == 200, added.text
+    assert not _announced(migrated, card)
+    removed = owner.patch(path, {"depends_on": [shipped["id"]]})
+    assert removed.status_code == 200, removed.text
+    assert _announced(migrated, card) and len(_events(migrated, "release_ready")) == 2
+
+
+def test_a_ships_with_edge_on_a_card_outside_the_release_turns_it_back_and_ready(
+    owner: flow.Human, migrated: Engine, probe: None
+) -> None:
+    shipped, card = _shipped_ready(owner, migrated)
+    partner = task(owner)  # neither shipped nor shipping: only its edge counts
+    path = f"/projects/maintainer/maity/tasks/{partner['id']}"
+    linked = owner.patch(path, {"ships_with": [shipped["id"]]})
+    assert linked.status_code == 200, linked.text
+    assert not _announced(migrated, card)
+    unlinked = owner.patch(path, {"ships_with": []})
+    assert unlinked.status_code == 200, unlinked.text
+    assert _announced(migrated, card) and len(_events(migrated, "release_ready")) == 2
+
+
+def test_a_card_created_with_a_ships_with_edge_turns_the_release_back(
+    owner: flow.Human, migrated: Engine, probe: None
+) -> None:
+    shipped, card = _shipped_ready(owner, migrated)
+    partner = task(owner, ships_with=[shipped["id"]])
+    assert not _announced(migrated, card)
+    owner.patch(f"/projects/maintainer/maity/tasks/{partner['id']}", {"ships_with": []})
+    assert _announced(migrated, card) and len(_events(migrated, "release_ready")) == 2
+
+
+def test_a_write_to_a_card_the_release_does_not_read_changes_nothing(
+    owner: flow.Human, migrated: Engine, probe: None
+) -> None:
+    _, card = _shipped_ready(owner, migrated)
+    other = task(owner)
+    path = f"/projects/maintainer/maity/tasks/{other['id']}"
+    assert owner.patch(path, {"title": "Renamed"}).status_code == 200
+    _set(migrated, other, status="review")
+    assert owner.patch(path, {"status": "done"}).status_code == 200
+    assert _announced(migrated, card) and len(_events(migrated, "release_ready")) == 1
+
+
+def test_only_a_write_readiness_reads_computes_the_open_release(
+    owner: flow.Human, migrated: Engine, probe: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A card write pays for the open release's `_live` (its pull requests, groups and probe
+    check) only when it wrote something that computation reads (hub/context/releases.md)."""
+    shipped, card = _shipped_ready(owner, migrated)
+    other = task(owner)
+    calls: list[str] = []
+    live = releases._live
+
+    def counted(conn: Any, release_card: Any, fg: Any, *rest: Any) -> dict[str, Any]:
+        calls.append(release_card.id)
+        return live(conn, release_card, fg, *rest)
+
+    monkeypatch.setattr(releases, "_live", counted)
+
+    def count(write: Any) -> int:
+        calls.clear()
+        response = write()
+        assert response.status_code in (200, 201), response.text
+        return len(calls)
+
+    path = "/projects/maintainer/maity/tasks"
+    assert count(lambda: owner.patch(f"{path}/{other['id']}", {"title": "Renamed"})) == 0
+    assert count(lambda: owner.post(path, {"title": "Another card"})) == 0
+    assert count(lambda: owner.patch(f"{path}/{shipped['id']}", {"title": "Renamed"})) == 1
+    linked = {"ships_with": [shipped["id"]]}
+    assert count(lambda: owner.patch(f"{path}/{other['id']}", linked)) == 1
+    assert count(lambda: owner.post(path, {"title": "x", "ships_with": [other["id"]]})) == 1
+
+
+def test_a_recheck_keeps_the_probe_source_its_readiness_rested_on(
+    owner: flow.Human, migrated: Engine, probe: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`recheck` samples `probe_configured` once and judges readiness on that same sample:
+    a source choice can change it between two reads, and a `probe_seen` that differs from
+    what readiness used would let a later card write pass over the change for good."""
+    _empty_checklist(owner)
+    card = release(owner)  # configured, ready and announced at creation
+    assert _announced(migrated, card)
+    answers = iter([False, True, True])  # a second read would see the source come back
+    samples: list[bool] = []
+
+    def flipping(*_: Any) -> bool:
+        samples.append(next(answers))
+        return samples[-1]
+
+    monkeypatch.setattr(releases, "probe_configured", flipping)
+    with migrated.begin() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar()
+        releases.recheck(conn, project_id, None)  # type: ignore[arg-type]
+    assert samples == [False]
+    with migrated.connect() as conn:
+        stored = select(t.card.c.release_data).where(t.card.c.id == card["id"])
+        data: dict[str, Any] = conn.execute(stored).scalar() or {}
+    assert (data.get("probe_seen"), data.get("ready_announced")) == (False, False)

@@ -56,7 +56,9 @@ NOT_LISTS = {
     "/agents/{}/soul": "one text",
     "/auth/device-codes/{}": "one code",
     "/auth/device-login": "one code's state",
-    "/auth/methods": "the sign-in methods, from the settings",
+    "/auth/methods": "the sign-in methods, from the settings; `providers`: at most two (§2.11.1)",
+    "/auth/oauth/signup": "the browser's one sign-up draft (§2.11.3)",
+    "/auth/oauth/{}/callback": "a page or a redirect (§2.11.2)",
     "/auth/pages/{}": "one page",
     "/auth/second-factor": "the caller's factor",
     "/auth/session": "the caller's session",
@@ -73,11 +75,17 @@ NOT_LISTS = {
     "/me/briefings": "the account's texts, one per key of a fixed set (§6.28)",
     "/me/cross-chats/{}": "one chat",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
+    "/me/forge/credentials/{}": (
+        "one credential; `scopes`, `repositories` (at most 50), `warnings`: its own; "
+        "`assignments` (at most 20 per agent), `defaults` (at most 200): the ones that name it"
+    ),
     "/me/notification-settings": "a setting; `kinds`: the catalog",
+    "/me/public-note": "one text",
     "/me/soul": "one text",
     "/openapi.json": "the schema",
     "/orgs/{}": "one org",
     "/projects/{}/{}": "one project; `aliases`: its own",
+    "/projects/{}/{}/attachments/usage": "the caller's share; `by_human`, `names`: one read each",
     "/projects/{}/{}/attachments/{}": "one attachment",
     "/projects/{}/{}/attachments/{}/content": "a file",
     "/projects/{}/{}/banner": "a picture",
@@ -85,7 +93,9 @@ NOT_LISTS = {
     "/projects/{}/{}/contract": "a text",
     "/projects/{}/{}/contribution": "what the project allows; `outside_roles`: the policy's own",
     "/projects/{}/{}/conversations/{}": "one chat; `participants`: its own",
+    "/projects/{}/{}/duties/{}": "one duty",
     "/projects/{}/{}/events/{}": "one event",
+    "/projects/{}/{}/forge/token": "a setting; `scopes`: the token's own, as GitLab named them",
     "/projects/{}/{}/forge/webhook": "a setting",
     "/projects/{}/{}/jour-fixe/rounds/{}": "one round",
     "/projects/{}/{}/keep-the-why": "the project's Keep the Why state, read from a stored export",
@@ -97,8 +107,13 @@ NOT_LISTS = {
     "/projects/{}/{}/members/{}/preferences": "one member's settings",
     "/projects/{}/{}/placements/{}": "one placement",
     "/projects/{}/{}/probe": "the forge's state",
+    "/projects/{}/{}/pulls/{}/approved-head": (
+        "one pull request's approved head; `approvals` is one card's few, one per member"
+    ),
     "/projects/{}/{}/requests/{}": "one request",
-    "/projects/{}/{}/roles": "`builtin`: the catalog; `custom`: the project's own few",
+    "/projects/{}/{}/roles": (
+        "`builtin`: the catalog; `custom`: the project's own few; `trusts`: the hub's own grants"
+    ),
     "/projects/{}/{}/rules": "a text",
     "/projects/{}/{}/takeovers/{}": "one takeover",
     "/projects/{}/{}/tasks/{}": "one card; its edges, links and mentions are its own",
@@ -123,12 +138,16 @@ LIST_KEYS: dict[str, set[str]] = {
     "/admin/statistics": {"days"},
     "/admin/statistics/campaigns": {"campaigns", "rows", "variants"},
     "/agents/{}": {"aliases", "memberships"},
+    "/auth/methods": {"providers"},
     "/avatars/motifs": {"motifs"},
     "/me/forge": {"links"},
+    "/me/forge/credentials/{}": {"assignments", "defaults", "repositories", "scopes", "warnings"},
     "/me/notification-settings": {"kinds"},
     "/projects/{}/{}": {"aliases"},
+    "/projects/{}/{}/attachments/usage": {"by_human"},
     "/projects/{}/{}/contribution": {"outside_roles"},
     "/projects/{}/{}/conversations/{}": {"participants"},
+    "/projects/{}/{}/forge/token": {"scopes"},
     "/projects/{}/{}/members/{}": {
         "aliases",
         "areas",
@@ -142,7 +161,8 @@ LIST_KEYS: dict[str, set[str]] = {
         "placements",
         "shared_environment",
     },
-    "/projects/{}/{}/roles": {"builtin", "custom"},
+    "/projects/{}/{}/pulls/{}/approved-head": {"approvals"},  # one card's, one per member (§11.7)
+    "/projects/{}/{}/roles": {"builtin", "custom", "trusts"},
     "/projects/{}/{}/tasks/{}": {
         "claim_requests",  # at most one waiting request (§6.4)
         "depends_on",
@@ -376,7 +396,7 @@ def _lists_unnamed(
 
 
 def test_a_route_of_not_lists_answers_no_list_unnamed(
-    make_client: ClientFactory, migrated: Engine
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every NOT_LISTS route, read by a project's owner and by its agent on a small project
     (a card, the agent's chat): a route the two cannot read with 200 is not checked here."""
@@ -398,9 +418,15 @@ def test_a_route_of_not_lists_answers_no_list_unnamed(
         "member_id": agent.id,
         "conversation_id": agent.id,
         "card_id": factory.card(migrated, project_id, mine),
+        "number": "7",  # `…/pulls/{number}/approved-head` answers 200 for any number in range
     }
     app: Any = owner.client.app
     assert _lists_unnamed(app.routes, ids, (owner, agent)) == {}
+    # A route read with anything but 200 is skipped in silence, so that the approved-head read
+    # is really read is shown apart: without its `LIST_KEYS` entry the guard names its list.
+    route = "/projects/{}/{}/pulls/{}/approved-head"
+    monkeypatch.delitem(LIST_KEYS, route)
+    assert _lists_unnamed(app.routes, ids, (owner, agent)) == {route: {"approvals"}}
 
 
 def test_a_new_list_route_without_a_test_fails_the_guard(tmp_path: Path) -> None:

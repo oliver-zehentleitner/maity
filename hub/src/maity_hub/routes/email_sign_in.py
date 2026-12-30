@@ -36,6 +36,7 @@ from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, forbidden, rate_limited
 from maity_hub.mail import address, outbox
 from maity_hub.notifications import preferences, tokens
+from maity_hub.notifications.address import holder_of, is_verified
 from maity_hub.routes import auth, device_codes
 from maity_hub.text_language import text_language
 
@@ -133,9 +134,7 @@ def _eligible(conn: Connection, hub: Settings, human_id: str, epoch: int | None 
         human is None
         or human.account_status not in ("active", "pending")  # a pending account too (§2.7.5)
         or human.suspended_at is not None  # no way in for a suspended account (§16.8)
-        or row is None
-        or row.address_status != "verified"
-        or row.address is None
+        or not is_verified(row)
         or (epoch is not None and epoch != row.epoch)
         or not preferences.preferences(conn, human_id)["email"]["sign_in_link"]
         or not sign_in_settings.view(conn, hub)["email_link_available"]
@@ -167,11 +166,7 @@ def deliver(
     if not address.valid(given.strip()):
         return
     with engine.begin() as conn:
-        human_id = conn.execute(
-            select(t.notification_settings.c.human_id).where(
-                t.notification_settings.c.address_normalized == address.normalized(given)
-            )
-        ).scalar()
+        human_id = holder_of(conn, address.normalized(given))
         if human_id is None:
             return
         _lock(conn, human_id)

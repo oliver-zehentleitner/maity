@@ -42,7 +42,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         {
             "max_placements", "member_agents_max", "max_open_claims", "max_instances",
             "max_agents_per_human", "max_instances_per_human", "max_orgs_per_human",
-            "max_projects_per_owner",
+            "max_projects_per_owner", "max_attachment_storage_per_human",
         },
     ),  # fmt: skip
     "/admin/instance": (
@@ -58,6 +58,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/me/chat-access/history": PAGE,  # §9.6 "History": newest first, paged (§1.4)
     "/me/contact-of": PAGE,
     "/me/contacts": PAGE,
+    "/me/identities": ("| `GET /me/identities` | human |", {"items"}),  # §2.11.5
     "/projects/{}/{}": (
         "### 6.1 Project",
         {
@@ -73,6 +74,10 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         {"roles", "guides"},
     ),
     "/projects/{}/{}/claim-requests": PAGE,  # §6.5 "What waits for a confirmer"
+    "/projects/{}/{}/forge/token": (
+        "| `GET /projects/{owner}/{slug}/forge/token` |",
+        {"configured", "url", "set_at", "set_by", "expires_at", "scopes", "last_result"},
+    ),
     "/projects/{}/{}/contribution": (
         "What is built so far answers `{agent_owners, outside_roles,",
         {
@@ -83,11 +88,18 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/projects/{}/{}/limits": ("**The overview.**", {"project", "agents", "runners"}),
     "/projects/{}/{}/members": PAGE,
     "/projects/{}/{}/outsiders": PAGE,  # §3.1 "The outsiders of a project", by handle
+    "/projects/{}/{}/pulls/{}/approved-head": (
+        "### 11.7 The approved head of a pull request",
+        {
+            "pr", "card", "report_head", "observed", "needed", "counted", "approved_head",
+            "approvals", "reason",
+        },
+    ),  # fmt: skip
     "/projects/{}/{}/requests": PAGE,
     "/projects/{}/{}/roles": (
         '`GET` with `project:read` answers `{"builtin": [{name, description, guide, scopes}], '
-        '"custom": […]}`',
-        {"builtin", "custom", "version"},
+        '"custom": […], "trusts": [{name, adds, agent, proxy_adds}]}`',
+        {"builtin", "custom", "trusts", "version"},
     ),
     "/projects/{}/{}/tasks": PAGE,
 }
@@ -98,6 +110,10 @@ KNOWN_GAPS: dict[str, set[str]] = {}
 
 # GET routes under /api/v1/ that answer no contract shape, each with its reason.
 OUTSIDE = {
+    "/auth/oauth/{}/callback",  # a page or a `303` for the browser, no JSON shape (§2.11.2)
+    # Answers only a browser with a sign-up draft's cookie, which this test's caller has not;
+    # its keys are checked in test_oauth_signup (§2.11.3).
+    "/auth/oauth/signup",
     "/openapi.json",  # the machine form of the routes, not an answer the contract shapes (§12)
 }
 
@@ -126,6 +142,7 @@ PENDING = {
     "/admin/users",
     "/agents",
     "/agents/{}",
+    "/agents/{}/forge-credentials",  # needs a profile's id; checked in test_forge_assignments
     "/agents/{}/soul",
     "/agents/{}/soul/versions",
     "/auth/device-codes/{}",
@@ -155,10 +172,14 @@ PENDING = {
     "/me/cross-chats/{}/messages",
     "/me/export",
     "/me/forge",
+    "/me/forge/credential-defaults",  # checked whole in test_forge_assignments
+    "/me/forge/credentials",  # its key is checked in test_forge_credentials
+    "/me/forge/credentials/{}",  # needs a credential's id; checked in test_forge_credentials
     "/me/notification-settings",
     "/me/notifications",
     "/me/preferences",
     "/me/preferences/versions",
+    "/me/public-note",  # an agent's own route; the human caller here is `agents_only`
     "/me/reports",
     "/me/soul",
     "/me/soul/versions",
@@ -169,6 +190,7 @@ PENDING = {
     "/people/{}",
     "/projects",
     "/projects/{}/{}/attachments",
+    "/projects/{}/{}/attachments/usage",
     "/projects/{}/{}/attachments/{}",
     "/projects/{}/{}/attachments/{}/content",
     "/projects/{}/{}/banner",
@@ -177,6 +199,10 @@ PENDING = {
     "/projects/{}/{}/conversations",
     "/projects/{}/{}/conversations/{}",
     "/projects/{}/{}/conversations/{}/messages",
+    "/projects/{}/{}/duties",  # §21.5; their shapes are checked in test_duties
+    "/projects/{}/{}/duties/{}",
+    "/projects/{}/{}/duties/{}/occurrences",
+    "/projects/{}/{}/duty-occurrences",
     "/projects/{}/{}/events",
     "/projects/{}/{}/events/{}",
     "/projects/{}/{}/forge/webhook",
@@ -290,6 +316,7 @@ def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
 def _answer(owner: flow.Human, path: str) -> dict[str, Any]:
     concrete = path.replace("/projects/{}/{}", "/projects/maintainer/maity", 1)
     concrete = concrete.replace("/users/{}", f"/users/{owner.id}", 1)  # the admin's own account
+    concrete = concrete.replace("/pulls/{}", "/pulls/7", 1)  # any number in range answers (§11.7)
     assert "{}" not in concrete, f"{path}: say here which ids the test calls it with"
     response = owner.get(concrete)
     assert response.status_code == 200, response.text

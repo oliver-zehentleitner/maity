@@ -9,6 +9,9 @@ window.Maity = window.Maity || {};
 
 (function (M) {
   const { h, append, clear, safeUrl } = M.dom;
+  // Markdown as the hub's own page for the same text draws it (§16.9): its renderer has no
+  // tables, so a table's lines stay text here too, until it has.
+  const md = (text) => M.markdown(text, null, { tables: false });
 
   const VIEWS = [
     { path: "", get label() { return M.t("nav.overview"); } },
@@ -104,15 +107,16 @@ window.Maity = window.Maity || {};
     return (letter || String(slug || "").slice(0, 1)).toUpperCase();
   }
 
-  // A forge the repository button names by its own name; any other reads "Repository".
-  const FORGE_HOSTS = { "github.com": "GitHub", "gitlab.com": "GitLab" };
   const HOST = /^https:\/\/(?:www\.)?([^/?#:]+)(?::\d+)?([^?#]*)/i;
-  // GitHub's mark (Octicons, MIT), as app.js draws it beside a repository; drawn as nodes, the
-  // dashboard's policy refuses an inline style.
-  const GITHUB_MARK = "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0016 8c0-4.42-3.58-8-8-8z";
-  function githubMark() {
+  // The forges the repository button names (§16.9 `repository_platform`, the hub's, since only it
+  // knows the operator's list that names a self-hosted GitLab); any other is null.
+  const PLATFORMS = ["github", "gitlab"];
+  // The forge's mark, the one app.js draws beside a repository in the member view (M.forgeMarkPath:
+  // GitHub's, GitLab's, a branch for any other forge), read when the hero is drawn; drawn as nodes,
+  // the dashboard's policy refuses an inline style.
+  function forgeMark(platform) {
     return M.dom.svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false", class: "ico" },
-      M.dom.svg("path", { d: GITHUB_MARK, fill: "currentColor" }));
+      M.dom.svg("path", { d: M.forgeMarkPath(platform || "other"), fill: "currentColor" }));
   }
 
   // A project link's short word for the link row: a page of the repository by the dashboard's own
@@ -142,16 +146,20 @@ window.Maity = window.Maity || {};
     const letter = () => h("span", { class: `${cls} ini`, "aria-hidden": "true" }, monogram(p.name, p.handle));
     const pic = typeof p.picture === "string" && p.picture ? `${p.picture}${p.picture.includes("?") ? "&" : "?"}s=${px > 32 ? 128 : 64}` : null;
     if (!pic) return letter();
+    return imageOr({ class: cls, src: pic, alt: "", width: String(px), height: String(px), decoding: "async" }, letter);
+  }
+  // An <img> of `attrs`, which turns into `fallback()` when it does not load, or that from the
+  // start where h() refuses its address (h() allows only the hub's own images). The caller keeps
+  // its own attributes, size and fallback; js/person.js draws its pictures with it too.
+  function imageOr(attrs, fallback) {
     try {
-      const img = h("img", { class: cls, src: pic, alt: "", width: String(px), height: String(px), decoding: "async" });
-      img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(letter(), img); });
+      const img = h("img", attrs);
+      img.addEventListener("error", () => { if (img.parentNode) img.parentNode.replaceChild(fallback(), img); });
       return img;
     } catch (refused) {
-      return letter(); // not an address the page may load (h() allows only the hub's own images)
+      return fallback();
     }
   }
-  // Whether a member of the project's lists is an agent: by its page, which the hub builds.
-  const agentPages = (d) => new Set((d.agents || []).map((a) => a.page));
 
   // Who is online, as the hub counts them (`online`), and who of them it names: their pictures as
   // a stack, the first STACK of them, and how many more.
@@ -164,13 +172,12 @@ window.Maity = window.Maity || {};
     const said = online.humans > 0 && online.agents > 0 ? M.t("visitor.now.both", { people, agents })
       : M.t("visitor.now.one", { who: online.humans > 0 ? people : agents });
     const named = online.named || [];
-    const bots = agentPages(d);
     const more = named.length - STACK;
     return h("div", { class: "ph-live" },
       h("p", { class: "eyebrow" }, M.t("visitor.now")),
       h("p", { class: "big" }, h("i", { class: "dot", "aria-hidden": "true" }), said),
       named.length ? h("div", { class: "stack" }, named.slice(0, STACK).map((p) => {
-        const pic = face(p, bots.has(p.page) ? "ag" : "hu", 30);
+        const pic = face(p, isAgentPage(p.page) ? "ag" : "hu", 30);
         return M.route.isRoute(p.page) ? h("a", { href: p.page, title: p.name, "aria-label": p.name }, pic)
           : h("span", { role: "img", title: p.name, "aria-label": p.name }, pic);
       }), more > 0 ? h("span", { class: "more", title: M.t("visitor.now.more.label", { count: more }) }, M.t("visitor.now.more", { count: more })) : null) : null,
@@ -196,11 +203,9 @@ window.Maity = window.Maity || {};
     const all = d.people.map((p) => [p, "hu"]).concat(d.agents.map((a) => [a, "ag"]));
     if (!all.length) return null;
     const up = new Set(((d.online && d.online.named) || []).map((p) => p.page));
-    const people = d.people.length ? M.t("visitor.now.people", { count: d.people.length }) : null;
-    const agents = d.agents.length ? M.t("visitor.now.agents", { count: d.agents.length }) : null;
     return h("section", { class: "sec team-cards" }, h("div", { class: "wrap" },
       h("div", { class: "sec-h" }, h("h2", null, M.t("nav.members")),
-        h("p", { class: "muted" }, people && agents ? M.t("visitor.team.both", { people, agents }) : people || agents),
+        h("p", { class: "muted" }, headcount(d.people.length, d.agents.length)),
         typeof d.members === "number" ? h("a", { class: "more-l", href: base + "/team" }, M.t("visitor.team.all", { count: d.members })) : null),
       h("div", { class: "mgrid" }, all.slice(0, TEAM_CARDS).map(([p, kind]) => memberCard(p, kind, up.has(p.page))))));
   }
@@ -257,10 +262,12 @@ window.Maity = window.Maity || {};
     const overview = answer.kind === "project";
     const title = overview ? d.name : answer.kind === "card" ? d.title : slug;
     const repo = overview && d.repository_url ? safeUrl(d.repository_url) : null;
-    const host = repo ? (HOST.exec(repo) || [])[1] : null;
-    const forge = host ? FORGE_HOSTS[host.toLowerCase()] : null;
-    const repoButton = repo ? h("a", { class: "btn btn-secondary", href: repo, rel: "nofollow ugc", title: repo },
-      forge === "GitHub" ? githubMark() : null, forge || M.t("project.link.repository")) : null;
+    // "Repository" whatever the forge, as in the member view (tsk-wknmz9j3ae8z); the forge's mark,
+    // and its name for a screen reader, as the stored page has them (public_design.hero).
+    const platform = PLATFORMS.includes(d.repository_platform) ? d.repository_platform : null;
+    const repoButton = repo ? h("a", { class: "btn btn-secondary", href: repo, rel: "nofollow ugc", title: repo,
+      "aria-label": platform ? M.t("project.link.repository_on", { forge: M.forgeName(platform) }) : null },
+      forgeMark(platform), M.t("project.link.repository")) : null;
     const links = overview ? d.links.map((url) => {
       const safe = safeUrl(url);
       return safe ? h("a", { href: safe, rel: "nofollow ugc", title: safe }, shortLabel(safe, repo)) : null;
@@ -275,7 +282,7 @@ window.Maity = window.Maity || {};
           answer.kind === "card" ? null : h("span", { class: "pmark", "aria-hidden": "true" }, monogram(overview ? d.name : "", slug)),
           h("h1", null, title),
           overview ? h("span", { class: "chip state" }, M.dom.word("project", d.state)) : null),
-        overview && d.about ? h("div", { class: "sub about" }, M.markdown(d.about)) : null,
+        overview && d.about ? h("div", { class: "sub about" }, md(d.about)) : null,
         h("div", { class: "cta" }, cta, repoButton),
         links.length ? h("p", { class: "plinks" }, links.flatMap((a, i) => (i ? [" · ", a] : [a]))) : null,
         reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null),
@@ -319,10 +326,13 @@ window.Maity = window.Maity || {};
       const found = /^@([^@/]+)@([a-z0-9.-]+)$/i.exec(n);
       return found ? "https://" + found[2] + "/@" + encodeURIComponent(found[1]) : null;
     },
-    bluesky: (n) => "https://bsky.app/profile/" + encodeURIComponent(n),
+    // A did:plc name keeps its colons, as the hub's address writes it; every other character of a
+    // name the hub stores (a DNS name, or did:plc: and base32) encodes to itself.
+    bluesky: (n) => "https://bsky.app/profile/" + encodeURIComponent(n).replace(/%3A/g, ":"),
     linkedin: (n) => "https://www.linkedin.com/in/" + encodeURIComponent(n),
   };
-  // The networks in the order the dashboard names them (js/person.js), each by its own word.
+  // The networks in the order the dashboard names them, each by its own word, and a person's links'
+  // rel (§16.9 "A person's links"): the one copy, js/person.js reads both (M.visitorParts, below).
   const NETWORKS = [["github", () => M.t("person.network.github")], ["gitlab", () => M.t("person.network.gitlab")],
     ["x", () => M.t("person.network.x")], ["mastodon", () => M.t("person.network.mastodon")],
     ["bluesky", () => M.t("person.network.bluesky")], ["linkedin", () => M.t("person.network.linkedin")],
@@ -438,7 +448,7 @@ window.Maity = window.Maity || {};
       return [
         h("p", { class: "muted" }, M.dom.word("project", d.state)),
         outsideAgents(d, base),
-        d.about ? h("div", { class: "about" }, M.markdown(d.about)) : null,
+        d.about ? h("div", { class: "about" }, md(d.about)) : null,
         d.repository_url ? h("p", null, external(d.repository_url)) : null,
         d.links.map((url) => h("p", null, external(url))),
         d.people.length ? [h("h2", null, M.t("visitor.people")), names(d.people)] : null,
@@ -474,13 +484,13 @@ window.Maity = window.Maity || {};
         h("p", null, h("span", { class: "card-id" }, d.id), " ", h("span", { class: "label-tag" }, COLUMNS[d.status] || d.status),
           d.label ? [" ", h("span", { class: "label-tag" }, M.dom.word("label", d.label))] : null,
           d.holder ? [" ", holderLabel(d.holder)] : null),
-        d.body && d.body.trim() ? h("div", { class: "about" }, M.markdown(d.body)) : null,
+        d.body && d.body.trim() ? h("div", { class: "about" }, md(d.body)) : null,
         d.notes && d.notes.length ? [h("h2", null, M.t("cardpanel.notes")), h("ol", { class: "card-notes" }, d.notes.map((n) => h("li", { "data-note": n.id },
           h("p", { class: "muted" }, holderLabel(n.author), " · ", M.dom.formatTime(n.created_at), NOTE_STATES[n.state] ? " · " + NOTE_STATES[n.state] : "",
             // The edit mark as the hub's own page has it (§16.9, a card's page): the editor named as a holder, the date,
             // the reason; never the old text, and none on a removed note.
             n.edited && !n.redacted ? [" · ", editMark(n.edited)] : null),
-          n.redacted ? h("p", { class: "muted" }, M.t("jfa.redacted")) : h("div", { class: "about" }, M.markdown(n.body || "")))))] : null,
+          n.redacted ? h("p", { class: "muted" }, M.t("jfa.redacted")) : h("div", { class: "about" }, md(n.body || "")))))] : null,
       ];
     },
     team(d, base, framed) {
@@ -720,4 +730,8 @@ window.Maity = window.Maity || {};
   }
 
   M.visitor = { page };
+  // For the signed-in person view (js/person.js, which reads it when it draws): the networks, the
+  // links' rel and the picture's mechanics, so that each is written once. Not M.profileParts: that
+  // is js/account.js's profile card part.
+  M.visitorParts = { NETWORKS, REL_ME, imageOr };
 })(window.Maity);

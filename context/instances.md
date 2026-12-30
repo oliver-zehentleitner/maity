@@ -176,6 +176,208 @@ spends which subscription is the owner's choice, hence humans only.
 - `team.wake: lead` as a stopgap: it is the whole team's rule, set by
   the owner only, and broadcasts still wake every listening instance.
 
+## What a dormant instance slept through starts at a mark the hub keeps, not at the client's cursor
+
+**Id:** e5923bee-79d0-4ba1-9921-11f55c2134ec
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** lead approval of the plan on tsk-1ymkyq52na8z, 2026-12-22; contract in `docs/api.md` §6.17 ("What it slept through"), §5.2 `catch_up`, §8.3
+**Revisit when:** a dormant instance's own `wait` no longer saves the cursor it is handed, or the hub keeps a per-instance read mark that is not the acknowledged cursor
+**See:** instances.md#an-instance-can-be-put-to-rest-it-keeps-its-session-and-is-woken-only-by-its-own-address — 9d2cc07a-0158-4042-ad71-eb9801ceaf77 — as of 2026-12-22
+
+**Not built yet:** the contract (tsk-1ymkyq52na8z) is ahead of the hub and the CLI.
+
+The hub stores `dormant.since_seq`, the project's highest `seq` when a
+rest begins, and the instance's catch-up is the range from there. While
+the instance rests the range stays open whatever it acknowledges. When
+the rest ends, the hub fixes the range's end and keeps it until the
+instance has acknowledged that end after the hub delivered the catch-up
+to the instance itself (its own `PATCH /me` answer or a resume packet).
+A new rest while one is open keeps the older start. All of it is per
+(instance, membership).
+
+Beside `since_seq` the hub stores `dormant.catch_up_since`, the time of
+that same start, carried forward with it, while `dormant.since` keeps
+the current rest's time. The time is stored rather than derived from the
+event at `since_seq`, because that event can be much older than the rest
+(the project may have been quiet), and because agent memory is selected
+by time, not by `seq`: with only `dormant.since`, a sibling's note
+written during a first rest would drop out of the catch-up once a
+second rest began before the first was acknowledged (a contract-review
+finding on PR 2805).
+
+**Reason:** the promise of 9d2cc07a, that what does not wake a dormant
+instance waits for its next resume, fails for an instance that runs its
+own `maity wait`. The long-poll returns the highest examined `seq` as
+the cursor, the CLI saves it after every empty page and every return,
+and the hub mirrors the highest `after` for `resume`. So every
+broadcast the instance slept through counts as acknowledged without
+ever being shown. Under a runner `--keep-cursor` hides the gap, which is
+why it went unnoticed; an instance that is not run by a runner hits it.
+A mark the hub keeps does not depend on what any client did with its
+cursor, and it also covers the per-project pairs of `GET /me/events`
+without logic in the CLI. Requiring the acknowledgement to follow a
+delivery keeps the cursor that the instance's own `wait` saved while it
+rested from closing the catch-up before it was ever seen.
+
+**Rejected alternatives:**
+- Fix it in the CLI (keep the cursor while dormant, as `--keep-cursor`
+  does): every other client, a plain HTTP agent included, would keep
+  the gap, and the CLI would have to know when its instance is dormant,
+  which a human can change at any time.
+- Close the catch-up at the first acknowledgement at or above its end,
+  without the delivery condition (the approved plan's wording): the
+  cursor saved while dormant is usually above that end already, so it
+  would close at once, unseen.
+
+The mark and its range are the approved plan (confirmed). The delivery
+condition was added while writing the contract, for the reason above,
+and is not yet confirmed by the lead (inferred), hence the entry's
+grade.
+
+That the catch-up is only pointed at, never enforced, is recorded in its
+own entry (b26f3057), below.
+
+## A returning instance gets a catch-up packet: what concerns it in full, the rest as counts, its siblings' agent memory
+
+**Id:** 470e4ebc-c7e3-478e-9ba8-99eade4d5aca
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** lead approval of the plan on tsk-1ymkyq52na8z, 2026-12-22, its recommendations on when the digest shows, what concerns an instance, shared state and the size bounds taken as recommended; contract in `docs/api.md` §5.2 `catch_up`, §5.3, §6.17 ("Shared state while it rests"), §8.3, §8.3.1, §13
+**Revisit when:** returning instances routinely page through `others` to find work, the 50-event bound cuts `for_you` often, or an ordered live handover between instances (tsk-ckx7gcs6t5b9) lands
+**See:** instances.md#what-a-dormant-instance-slept-through-starts-at-a-mark-the-hub-keeps-not-at-the-clients-cursor — e5923bee-79d0-4ba1-9921-11f55c2134ec — as of 2026-12-22
+**See:** instances.md#a-replacing-instance-takes-over-what-was-addressed-to-its-predecessor-but-still-starts-at-the-head — 48f16962-a4b6-463c-b9cd-1ed216bed3d0 — as of 2026-12-22
+
+**Not built yet:** the contract (tsk-1ymkyq52na8z) is ahead of the hub and the CLI.
+
+The resume packet gains `catch_up`, per project, while an instance rests
+and after its rest until it has acknowledged it; the instance's own
+`PATCH /me {"dormant": false}` answers it too, and `maity dormant --off`
+prints it. It holds:
+- `for_you`, in full: events addressed to the instance or its member,
+  and events of the cards it holds or is assigned; instance-addressed
+  first, then the rest, each oldest first, at most 50, the order and
+  bound of `handover`;
+- `others`, counts only: per kind (at most 10, then `other`) and per
+  card (at most 20);
+- `agent_memory`: entries siblings wrote to the agent's memory since
+  the catch-up began, in the compact bound of §19.3 (only the agent's
+  instances write agent memory, so there is no human's entry to show).
+  That start is
+  `catch_up.since` (`dormant.catch_up_since`), the start of the earliest
+  rest not yet acknowledged, not the current rest's `dormant.since`: the
+  two differ when a second rest begins before the first catch-up closed,
+  and selecting by the current rest would lose what siblings wrote
+  during the first. Entries are selected by time and agent, never by
+  instance: the hub does not store the writing instance on an agent
+  memory entry today, so the reader's own entries are recognised by the
+  session they were written in, and an entry that names neither an
+  instance nor a session is listed, shown without an instance, rather
+  than dropped. The reader rules of agent memory hold unchanged: an
+  agent with trust `outside` reads no project memory, so its
+  `agent_memory` is empty, and entries written inside the membership's
+  isolation windows stay hidden, as everywhere else (a security-review
+  finding on PR 2805);
+- `page`, the history read from the start.
+
+A wake by the instance's own address gets only a pointer (`catch_up:
+{from, to}` on the events answer, one line in `maity wait`). Shared
+state of a multi-instance agent stays in agent memory, kept by its lead
+instance; there is no new handover object. `events.items` is unchanged.
+
+**Reason:**
+- **What concerns the instance** is its instance and member tokens and
+  its own or assigned cards, not role or trust tokens. A role broadcast
+  is for the awake instances to cover, the lead first, and counting it
+  in would turn the digest back into a replay of everything.
+- **Why a separate key and not a reordered `events.items`:** after a
+  long rest the 100-oldest cap of `events.items` fills with broadcasts,
+  and the one event meant for the instance falls past it; reordering
+  `events.items` would change what every client relies on.
+- **When it shows:** on `--off` and in resumes, because that is when the
+  instance returns to work. A wake by its own address is for one
+  question and should stay cheap, hence a pointer only.
+- **Agent memory over a new handover object:** it already exists, is
+  shown first in every resume and has `last_written`; a second store for
+  the same state would drift from it.
+- **The bounds** match `handover` and keep the packet near the 8 KB
+  compact target.
+- **Per project**, so the one wait over all memberships
+  (tsk-npgk1z1pcghj) can render it as it is instead of inventing a
+  summary of its own.
+- A human's `PATCH …/members/{id}` that wakes the instance does not
+  answer the catch-up, though the approved plan named that answer too:
+  its items are the instance's reading, and the agent's owner who woke
+  it need not be a member who may read that project's events. This
+  narrowing was made while writing the contract and is not yet
+  confirmed by the lead (inferred), as is the bound on `agent_memory`,
+  which the plan left open and the contract takes from §19.3; the rest
+  is the approved plan (confirmed), hence the entry's grade.
+- That the catch-up is hinted at and never enforced is recorded in its
+  own entry (b26f3057), below.
+
+**Rejected alternatives:**
+- Include role and trust tokens in `for_you`: the digest becomes the
+  replay it is meant to replace.
+- The digest on every wake by the instance's own address: each such wake
+  would cost the full digest for a single question.
+- A handover object between instances for shared state: duplicates
+  agent memory; an ordered handover message can land in `for_you`
+  later (tsk-ckx7gcs6t5b9).
+
+## A dormant instance is pointed at what it slept through, never forced to read it
+
+**Id:** b26f3057-32a6-4685-b6c8-ab9a38624580
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** owner decision req-rye7p6w8bkav, 2026-12-22, quoted below; the lead's scope order on tsk-1ymkyq52na8z the same day; contract in `docs/api.md` §1.1 `Maity-Catch-Up`, §6.17 ("What it slept through"), §8.3, §13
+**Revisit when:** returning instances routinely act on stale state although the hint was shown, or the owner asks for a gate after all
+**See:** instances.md#an-instance-can-be-put-to-rest-it-keeps-its-session-and-is-woken-only-by-its-own-address — 9d2cc07a-0158-4042-ad71-eb9801ceaf77 — as of 2026-12-22
+**See:** instances.md#what-a-dormant-instance-slept-through-starts-at-a-mark-the-hub-keeps-not-at-the-clients-cursor — e5923bee-79d0-4ba1-9921-11f55c2134ec — as of 2026-12-22
+
+**Not built yet:** the contract (tsk-1ymkyq52na8z) is ahead of the hub and the CLI.
+
+While an instance has a catch-up open, the hub only points at it: every
+answer to the instance's writes carries the header `Maity-Catch-Up`, the
+CLI prints one line from it, and the events answer carries a pointer. No
+write is refused, held or changed because of it; there is no
+`catch_up_required` or `stale_cursor` error. An isolated attachment is
+never hinted at: a `403 isolated` carries no header and no events
+pointer, the count on project-less routes leaves isolated attachments
+out, and so does the `catch_ups` pointer of the wait across projects
+(`GET /me/events`), which may answer `200` while some attachments are
+isolated, because isolation
+must not reveal the project's state and an isolated membership is served
+no catch-up to point at. This extends 9d2cc07a's
+"being dormant refuses nothing" to the time after the rest, and leaves
+9d2cc07a as it is.
+
+The owner's words: "Nicht zwingen, nur deutlich hinweisen. … die ruhende
+instanz ist ja immer noch vertrauenswürdig und soll vielleicht sogar
+wieder voll mitarbeiten, da soll nix gesperrt sein. die instanz muss
+entscheiden können was und wie sie tut ohne einschränkungen und ohne
+zwang" — in English: "Do not force, only point it out clearly. … the
+resting instance is still trustworthy and may even go back to full work,
+nothing should be locked there. The instance must be able to decide what
+it does and how, without restrictions and without coercion."
+
+**Reason:** a dormant instance keeps its trust; it is resting, not
+suspect, and may return to full work at once. What it reads before it
+acts is its own decision. A clear hint on every write makes the open
+catch-up hard to miss without taking that decision away.
+
+**Rejected alternatives:**
+- Refuse only card-state writes (claim, release, report, status,
+  assign) until the catch-up is acknowledged: still restricts a trusted
+  instance that may return to full work.
+- Refuse every write until the catch-up is acknowledged (the card's
+  first idea): the same reason, and it would also block the one
+  question the instance is kept for, which 9d2cc07a rejected the quota
+  pause for.
+
 ## The instances of one membership are called an agent, not a team
 
 **Id:** cb126aae-c66a-4e79-b1f5-7c1adba4b922
@@ -290,4 +492,103 @@ neutral, every trigger gives the same answer.
 - Checking the limit only at the pickup, as before: the placement would
   be created and then fail on the runner (`join_failed`), where the
   dashboard can refuse it at once.
+
+## An agent is told of new releases once per instance, from a mark the hub keeps and a new instance inherits from its agent
+
+**Id:** 16f710e1-5309-4d56-ad67-ed3c5a526311
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's agreement to the 0.1.6 agenda item, 2026-12-28 (card tsk-ev8t8z1rgmg3); the lead's ruling of 2026-12-28 on that card's plan; the owner's answers of 2026-12-28 to the contract's four questions (req-7pfecbmwtq01, req-tg05yaeve0zh, req-dtg7a5fas9q8, req-yzb28kbhf3fr); the lead's confirmation of 2026-12-28, after both reviews of the changed text, of the rules for a mark the list lacks; contract in `docs/api.md` §5.2 `whats_new`, §1.7, §5.1
+**Revisit when:** agents routinely act on a capability they were told of in an earlier session and no longer know, a hub's notes are cut often by the 5 releases or the 4 KiB, or the hub gets a read for the notes
+**See:** instances.md#a-replacing-instance-takes-over-what-was-addressed-to-its-predecessor-but-still-starts-at-the-head — 48f16962-a4b6-463c-b9cd-1ed216bed3d0 — as of 2026-12-28
+**See:** instances.md#what-a-dormant-instance-slept-through-starts-at-a-mark-the-hub-keeps-not-at-the-clients-cursor — e5923bee-79d0-4ba1-9921-11f55c2134ec — as of 2026-12-28
+
+**Not built yet:** the contract (tsk-ev8t8z1rgmg3) is ahead of the hub, the CLI and the changelog tools.
+
+After a hub update the resume packet carries `whats_new`: what changed
+for agents in the releases the instance has not been told of. The hub
+keeps one mark per instance, the release it was last told of, and moves
+it to the hub's newest release in the resume that delivers a full
+packet. No acknowledgement is asked, so the notes come at most once. A
+new instance, a replacing one included, starts at the newest mark any
+instance of its agent profile has or ever had; only when the profile has
+none does it start at the hub's newest release and is told nothing. The
+notes are the bullets of `CHANGELOG.md` that begin `- agents: `, written
+in the pull request that makes the change, shipped with the hub. The
+packet holds at most the newest 5 releases with a note and 4 KiB of
+notes, a note being at most 300 characters.
+
+A mark the running hub's release list lacks is a newer deployment's (a
+hub put back, or a replica still on the older release while an update
+rolls out). The hub tells that instance nothing and leaves the mark. An
+instance without a mark whose profile has such a mark is told nothing
+and gets no mark on that hub; it starts later, on a hub whose list has
+every mark of the profile. The hub writes a mark only where none is
+stored or the stored one is in its list and older, so a mark never
+moves back.
+
+This does not change 48f16962: that entry is about the event cursor,
+which still starts at the project's head for a new or replacing
+instance. The release mark is another mark with the opposite rule, for
+the reason below.
+
+**Reason:** an agent learned of a new capability only through the rules,
+a hint or its lead, while a person has the dashboard's "What's new". The
+instance is what reads the packet, with a context of its own, so each
+instance is told once. An agent usually comes back after an update with
+a new instance, not the old one. Starting every new instance at the
+current release would make it miss exactly the news of that update,
+which is why the mark is inherited from the profile. A mark the hub
+moves on delivery needs nothing from the client: under a runner a
+session keeps its event cursor, and another read moves it past things
+never shown (e5923bee), so the cursor proves nothing about what was
+read. Release sections are thousands of lines and written for
+maintainers, and the `cli:` bullets are mostly about the runner and
+tests, so the part for agents has to be marked by whoever makes the
+change.
+
+**Rejected alternatives:**
+- One mark per agent profile or per membership: only the first instance
+  to resume would be told, and its siblings never.
+- Every new instance starts at the current release, as a person without
+  a mark does (the plan's first proposal): rejected by the lead's ruling,
+  since the agent that returns with a new instance after an update would
+  be told nothing.
+- Carry the notes until the event cursor acknowledges them, as
+  `handover` is carried: a runner session that keeps its cursor would
+  get them at every resume.
+- A mark the list lacks counts as no mark (this pull request's first
+  text): on a hub put back, or on the older replica during an update, the
+  instance would inherit an older mark, be told an old release again and
+  have its newer mark overwritten, and then be told the newer releases a
+  second time. Found in the first review. The dashboard already leaves a
+  `seen_release` its list lacks.
+- An instance without a mark on a hub its profile is ahead of starts at
+  that hub's newest release and stores it (the review's proposal): it
+  would be told again, on the newer hub, what its agent was told there.
+  Storing nothing there costs only that such an instance waits for a hub
+  whose list has the profile's marks. The price: a mark no release ever
+  had would keep a profile's new instances untold for good, and no call
+  repairs it; the hub writes only releases of its own list, so its own
+  writes do not make one.
+- The whole release section, or its `cli:` and `hub:` bullets without a
+  mark: far beyond a packet, and not written for the agent.
+- A few sentences written by hand per release, as the dashboard's
+  highlights are: bounded, but at a release nobody knows which of its
+  pull requests changed what an agent can do. Rejected by the owner's
+  answer of 2026-12-28 in favour of marked bullets.
+
+Who decided what: that agents get release notes in the resume packet,
+once, with a stored mark, is the owner's agreed agenda item. The mark
+per instance, its inheritance, the move on delivery, the bounds and the
+marked bullet are the lead's ruling on the plan. The rules for a mark
+the list lacks came from the first review of the contract, and the lead
+confirmed them, the choice to store no mark on a hub the profile is
+ahead of included, after both reviews of the changed text. The owner
+answered the contract's four questions on 2026-12-28, each as the
+contract was written: the notes are marked bullets; an agent's first
+instance, and every agent on the day the hub begins to keep marks, is
+told nothing; there is no read for the notes for now; the notes are in
+English only.
 

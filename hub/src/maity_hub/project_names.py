@@ -19,6 +19,7 @@ from sqlalchemy import Connection, String, cast, select, update
 from maity_hub import (
     agent_owners,
     events,
+    forge_project_tokens,
     inbox,
     limits,
     moderation,
@@ -59,46 +60,46 @@ def withdraw_open(conn: Connection, project_id: str, actor: Actor | None, reason
         close_request(conn, row.id, "withdrawn", actor, reason=reason)
 
 
-def withdraw_into(conn: Connection, org_id: str, reason: str) -> None:
-    """Withdraw every open transfer into the organisation, whichever project it moves (§6.26,
-    §16.8): its suspension and its deletion end them. The organisation's row is locked by the
-    caller, before the projects' (`lock_project`) as everywhere."""
-    from maity_hub.routes.requests import close_request
-
+def _transfers_where(conn: Connection, key: str, value: str) -> list[Any]:
+    """The open transfers, of any project, whose proposal's `key` is `value`: their requests'
+    rows (`id`, `project_id`, `proposal`), oldest first. The text match only narrows the read;
+    the proposal's own `kind` and `key` decide."""
     rows = conn.execute(
         select(t.request.c.id, t.request.c.project_id, t.request.c.proposal)
         .where(
             t.request.c.status == "open",
             t.request.c.proposal.is_not(None),
-            cast(t.request.c.proposal, String).contains(org_id, autoescape=True),
-        )
-        .order_by(t.request.c.created_at, t.request.c.id)
-    ).all()
-    for row in rows:
-        proposal = row.proposal or {}
-        if proposal.get("kind") != KIND or proposal.get("to") != org_id:
-            continue
-        events.lock_project(conn, row.project_id)
-        close_request(conn, row.id, "withdrawn", None, reason=reason)
-
-
-def started_by(conn: Connection, human_id: str) -> list[Any]:
-    """The open transfers into an organisation that `human_id` started: their requests' rows
-    (`id`, `project_id`, `proposal`), oldest first."""
-    rows = conn.execute(
-        select(t.request.c.id, t.request.c.project_id, t.request.c.proposal)
-        .where(
-            t.request.c.status == "open",
-            t.request.c.proposal.is_not(None),
-            cast(t.request.c.proposal, String).contains(human_id, autoescape=True),
+            cast(t.request.c.proposal, String).contains(value, autoescape=True),
         )
         .order_by(t.request.c.created_at, t.request.c.id)
     ).all()
     return [
         row
         for row in rows
-        if (row.proposal or {}).get("kind") == KIND and (row.proposal or {}).get("by") == human_id
+        if (row.proposal or {}).get("kind") == KIND and (row.proposal or {}).get(key) == value
     ]
+
+
+def _withdraw_where(conn: Connection, key: str, value: str, reason: str) -> None:
+    """Withdraw the open transfers `_transfers_where` finds, each under its project's lock."""
+    from maity_hub.routes.requests import close_request
+
+    for row in _transfers_where(conn, key, value):
+        events.lock_project(conn, row.project_id)
+        close_request(conn, row.id, "withdrawn", None, reason=reason)
+
+
+def withdraw_into(conn: Connection, org_id: str, reason: str) -> None:
+    """Withdraw every open transfer into the organisation, whichever project it moves (§6.26,
+    §16.8): its suspension and its deletion end them. The organisation's row is locked by the
+    caller, before the projects' (`lock_project`) as everywhere."""
+    _withdraw_where(conn, "to", org_id, reason)
+
+
+def started_by(conn: Connection, human_id: str) -> list[Any]:
+    """The open transfers into an organisation that `human_id` started: their requests' rows
+    (`id`, `project_id`, `proposal`), oldest first."""
+    return _transfers_where(conn, "by", human_id)
 
 
 def withdraw_started_by(conn: Connection, human_id: str, reason: str) -> None:
@@ -106,11 +107,7 @@ def withdraw_started_by(conn: Connection, human_id: str, reason: str) -> None:
     consent requests to the owners are theirs, and nobody is left to stand behind them. The
     organisations' and the projects' rows are locked by the caller, in that order, in the
     deletion's first pass (`account_deletion.lock_first`)."""
-    from maity_hub.routes.requests import close_request
-
-    for row in started_by(conn, human_id):
-        events.lock_project(conn, row.project_id)
-        close_request(conn, row.id, "withdrawn", None, reason=reason)
+    _withdraw_where(conn, "by", human_id, reason)
 
 
 def announce(
@@ -174,17 +171,35 @@ def _receiver(conn: Connection, project_id: str, human_id: str) -> Any:
     ).first()
 
 
-def authority(conn: Connection, mine: Membership) -> None:
-    """Who transfers a project: its namespace owner, a human; for a project of an organisation
-    any owner of it (§6.25, §6.26)."""
+def require_namespace_owner(
+    conn: Connection, mine: Membership, *, humans: str | None, others: str
+) -> None:
+    """Only the project's namespace owner, a human; for a project of an organisation any owner
+    of it (§6.25, §6.26). In this order: an agent is `humans_only` with `humans` (None: the
+    route admits humans only already, and asks nothing here); for an organisation's project a
+    role other than `owner` is `org_role` (`orgs.role_of`, one read); for a human's project anyone
+    but its owner is `forbidden` with `others`, no scope named. Each route says in its own words
+    what only the namespace owner does, and asks it where it did: the transfer
+    (`authority`), the repository confirmation, the public page and the GitLab token."""
     project = mine.project
-    if mine.kind != "human":
-        raise humans_only("a project is transferred by a human")
+    if humans is not None and mine.kind != "human":
+        raise humans_only(humans)
     if project.owner_org_id is not None:
         if orgs.role_of(conn, project.owner_org_id, mine.row.human_id) != "owner":
             raise orgs.org_role()
     elif mine.row.human_id != project.owner_id:
-        raise forbidden(message="only the project's namespace owner transfers it")
+        raise forbidden(message=others)
+
+
+def authority(conn: Connection, mine: Membership) -> None:
+    """Who transfers a project: its namespace owner, a human; for a project of an organisation
+    any owner of it (§6.25, §6.26)."""
+    require_namespace_owner(
+        conn,
+        mine,
+        humans="a project is transferred by a human",
+        others="only the project's namespace owner transfers it",
+    )
 
 
 def transfer(
@@ -294,7 +309,7 @@ def _transfer_to_org(
             mine,
             caller,
             f"Take over {full} into {org.handle}",
-            _org_summary(mine.principal_id, full, org.handle, project.repository_url),
+            _summary(mine.principal_id, full, project.repository_url, org.handle),
             proposal,
             to_human=owner_id,
             org_id=org_id,
@@ -304,24 +319,19 @@ def _transfer_to_org(
     return first
 
 
-def _summary(asker: str, full: str, repository_url: str | None) -> str:
-    """The consent request's text. It names the repository, so the receiver sees what
-    confirming it for their own forge access would grant (§11.4)."""
-    text = f"{asker} asks you to become the namespace owner of {full}."
+def _summary(asker: str, full: str, repository_url: str | None, org: str | None = None) -> str:
+    """The consent request's text, to the receiving human or, with `org`, to an owner of the
+    receiving organisation. It names the repository, so the receiver sees what confirming it
+    for their own forge access would grant (§11.4), and says that the project is not public
+    under the new name until they say so."""
+    if org is None:
+        text = f"{asker} asks you to become the namespace owner of {full}."
+        access = "your forge access applies to it only once you confirm it."
+    else:
+        text = f"{asker} asks you to take {full} into the organisation {org}."
+        access = "forge access applies only once confirmed."
     if repository_url is not None:
-        text += (
-            f" Its repository is {repository_url}; your forge access applies to it"
-            " only once you confirm it."
-        )
-    return text + " The project's public page is turned off by the move."
-
-
-def _org_summary(asker: str, full: str, org: str, repository_url: str | None) -> str:
-    """The consent request to an owner of the receiving organisation: it names the repository
-    and says that the project is not public under the new name until they say so."""
-    text = f"{asker} asks you to take {full} into the organisation {org}."
-    if repository_url is not None:
-        text += f" Its repository is {repository_url}; forge access applies only once confirmed."
+        text += f" Its repository is {repository_url}; {access}"
     return text + " The project's public page is turned off by the move."
 
 
@@ -347,6 +357,8 @@ def move_to(conn: Connection, project: Any, to: str, actor: Actor | None, by: st
     # nothing read with the old owner's grants is answered under the new one: now and again
     # after the commit
     wakeups.forget_repository_everywhere(conn, project.id)
+    # a GitLab token was set by the old namespace owner, for the old owner's grant (§17.4.1)
+    forge_project_tokens.unbind(conn, project.id, actor, by)
     moved = conn.execute(select(t.project).where(t.project.c.id == project.id)).one()
     org_projects.moved(
         conn, moved, sending, moved.owner_org_id, to if to.startswith("hum-") else None, by

@@ -219,7 +219,7 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FakeApp:
 def repo(monkeypatch: pytest.MonkeyPatch) -> FakeForge:
     fake = FakeForge()
     monkeypatch.setattr(
-        forge.Forge, "_send", lambda self, path, query=None: fake.send(self, path, query)
+        forge.Forge, "_send", lambda self, path, query=None, **_: fake.send(self, path, query)
     )
     return fake
 

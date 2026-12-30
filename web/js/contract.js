@@ -20,16 +20,44 @@ window.Maity = window.Maity || {};
   const DEFAULT_PATH = "docs/api.md";
   const pathOf = (project) => ((project && project.settings) || {}).contract_path || DEFAULT_PATH;
 
-  // The hub's reasons the file is not shown (§6.8 "The setting"), in words
-  // from the catalog; any other code as it comes.
+  // The hub's reasons the file or a card's section of it is not shown (§6.8,
+  // "The setting" and a card's section), in words from the catalog; any
+  // other code as it comes. One table for this view and a card's section
+  // (js/contract-panel.js).
   const WHY = {
-    not_found_on_forge: () => M.t("contract.whole.why.not_found_on_forge"),
+    unset: () => M.t("contract.why.unset"),
+    not_found_on_forge: () => M.t("contract.why.not_found_on_forge"),
+    not_found_in_file: () => M.t("contract.why.not_found_in_file"),
+    ambiguous_in_file: () => M.t("contract.why.ambiguous_in_file"),
     not_markdown: () => M.t("contract.whole.why.not_markdown"),
-    too_large: () => M.t("contract.whole.why.too_large"),
-    not_text: () => M.t("contract.whole.why.not_text"),
+    too_large: () => M.t("contract.why.too_large"),
+    not_text: () => M.t("contract.why.not_text"),
     probe_not_configured: () => M.t("contract.why.probe_not_configured"),
     probe_unavailable: () => M.t("contract.why.probe_unavailable"),
   };
+
+  // Why nothing is shown: where the file (or the card's section) was looked
+  // for, the reason in words and the hub's code, then Refresh. Never an
+  // older text. `err`: the refusal, whose message stands for a code the
+  // table does not know.
+  function unresolved(where, code, err, refresh) {
+    return h("p", { class: "flag contract-unresolved" },
+      M.tn("contract.unresolved", { where: h("code", null, where), why: Object.hasOwn(WHY, code) ? WHY[code]() : err.message || code, code: h("code", null, code) }),
+      " ", refresh());
+  }
+
+  // What was read: the path at its commit, when, the forge's page for the
+  // file, then Refresh. `whole`: a link into this view, which a card's
+  // section puts before Refresh.
+  function meta(s, refresh, whole) {
+    const url = safeUrl(s.url);
+    return h("p", { class: "muted contract-meta" },
+      M.tn("contract.meta.at", { path: s.path, ref: h("code", null, String(s.ref || "").slice(0, 7)) }),
+      " · ", M.t("contract.meta.read", { ago: formatAgo(s.fetched_at, M.api.now()) }),
+      url ? [" · ", h("a", { href: url, rel: "noopener noreferrer", target: "_blank" }, M.t("contract.meta.file"))] : null,
+      whole ? [" · ", whole] : null,
+      " · ", refresh());
+  }
 
   // The line separators the hub's reader splits on (Python's
   // `str.splitlines`), each one line break here, so that a heading's `line`
@@ -62,14 +90,9 @@ window.Maity = window.Maity || {};
   }
 
   function draw(ctx, body, s, refresh) {
-    const url = safeUrl(s.url);
     const anchors = new Map((s.toc || []).map((e) => [e.line, { level: e.level, anchor: e.anchor }]));
     append(clear(body),
-      h("p", { class: "muted contract-meta" },
-        M.tn("contract.meta.at", { path: s.path, ref: h("code", null, String(s.ref || "").slice(0, 7)) }),
-        " · ", M.t("contract.meta.read", { ago: formatAgo(s.fetched_at, M.api.now()) }),
-        url ? [" · ", h("a", { href: url, rel: "noopener noreferrer", target: "_blank" }, M.t("contract.meta.file"))] : null,
-        " · ", refresh()),
+      meta(s, refresh, null),
       h("div", { class: "contract-whole" },
         (s.toc || []).length ? tocList(ctx, s.toc) : null,
         h("div", { class: "md contract-text" }, M.markdown(String(s.text || "").replace(BREAKS, "\n"), null, { anchors }))));
@@ -87,10 +110,7 @@ window.Maity = window.Maity || {};
       try {
         s = await M.api.get(ctx.base + "/contract");
       } catch (err) {
-        const code = reason(err);
-        append(clear(body), h("p", { class: "flag contract-unresolved" },
-          M.tn("contract.unresolved", { where: h("code", null, path), why: Object.hasOwn(WHY, code) ? WHY[code]() : err.message || code, code: h("code", null, code) }),
-          " ", refresh()));
+        append(clear(body), unresolved(path, reason(err), err, refresh));
         return;
       }
       draw(ctx, body, s, refresh);
@@ -102,5 +122,5 @@ window.Maity = window.Maity || {};
     await read(true);
   };
 
-  M.contractView = { pathOf, DEFAULT_PATH };
+  M.contractView = { pathOf, DEFAULT_PATH, meta, unresolved };
 })(window.Maity);

@@ -12,7 +12,7 @@ from sqlalchemy import Engine, select
 from maity_hub import clock, public_pages, swarm
 from maity_hub import tables as t
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_public_projects_team import World, shown
 from tests.test_public_projects_team import world as world  # noqa: F401  (the fixture)
 
@@ -265,7 +265,7 @@ def test_the_medians_are_pooled_over_the_projects_and_the_counters_summed(
             public_prs=[({second_member}, day)] * 2,
         ),
     }
-    monkeypatch.setattr(swarm.CACHE, "get", lambda conn, project_id: windows[project_id])
+    patch_method_of(monkeypatch, swarm.CACHE, "get", lambda conn, project_id: windows[project_id])
     with migrated.begin() as conn:
         public_pages.touch(conn, "project", second_id)
     text = agent_page(world) or ""

@@ -383,6 +383,21 @@ def test_a_worker_serves_with_the_hubs_server(monkeypatch: pytest.MonkeyPatch) -
     assert worker.config.factory is True and worker.config.workers == 2
 
 
+def test_uvicorns_worker_still_keeps_its_server_where_ours_puts_it() -> None:
+    """`_WorkerProcess.server` replaces uvicorn's property and fills uvicorn's private `_server`.
+    An upgrade that renames either would leave a worker serving with uvicorn's own server, or
+    failing in the child: this test fails first. Built by uvicorn's own `__init__`, not by hand
+    as in the test above."""
+    config = cli._config(_settings(), "maity_hub.serving:app", 2)
+    uvicorns = multiprocess.Process(config, [])
+    assert "_server" in vars(uvicorns) and uvicorns._server is None
+    # uvicorn reads the server through the property ours overrides (`target`, `pong`).
+    assert isinstance(vars(multiprocess.Process).get("server"), property)
+    worker = _worker({})
+    assert "_server" in vars(worker) and worker._server is None
+    assert type(worker.server) is _Server and worker._server is worker.server
+
+
 # --- one hub, two processes, PostgreSQL -------------------------------------------------------
 
 

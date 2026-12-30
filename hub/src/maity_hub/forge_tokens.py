@@ -16,7 +16,7 @@ from sqlalchemy import Connection, delete, insert, select, update
 
 from maity_hub import clock, forge, github_app, secretbox
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import invalid
 from maity_hub.notifications import records
 
 FORGE = "github"
@@ -87,9 +87,3 @@ def view(conn: Connection, human_id: str) -> dict[str, Any]:
         "status": row.status,
         "checked_at": clock.rfc3339(row.checked_at),
     }
-
-
-def require_key(key: bytes | None) -> bytes:
-    if key is None:
-        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
-    return key

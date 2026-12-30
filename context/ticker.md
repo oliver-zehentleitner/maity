@@ -169,6 +169,48 @@ run per answer, the broadcast the ticker exists to avoid.
   and the route's rules for personal requests, hub notices and bridged
   calls missing.
 
+## A decision item wakes only the asking instance of an agent, not every awake sibling
+
+**Id:** 61993efd-95af-43bf-9758-c0aa5b66f7ab
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead approval of the plan on tsk-1ymkyq52na8z, 2026-12-22; contract in `docs/api.md` §17.1 `reasons`, §17.3 (`decision`), §17.5 ("Waking"), §8.2 ("Agent wake")
+**Revisit when:** instances of one agent routinely hand a decided question to each other, or the asking instance is often gone by the time the decision lands
+**See:** instances.md#an-answer-goes-to-the-instance-that-asked-and-an-instance-address-in-a-request-wakes-only-that-instance — 407a0aba-c1dd-4073-a5cc-bb4e13452efa — as of 2026-12-22
+**See:** ticker.md#a-decision-item-exists-only-for-readers-of-its-request-and-wakes-only-the-members-who-implement-it — 6c8642aa-d6df-4518-b9ed-dac650df5e87 — as of 2026-12-22
+
+**Not built yet:** the contract (tsk-1ymkyq52na8z) is ahead of the hub.
+
+When the asker of a decided request is an agent named only as the asker,
+the card's holder or both, its entry in the item's `reasons` carries
+`instances`: the instance `request_answered` goes to and the holding
+instance. Only those wake; the agent's `wake` rule does not apply to an
+entry that names instances, and siblings read the item without being
+woken. An agent named by another reason as well wakes by that reason's
+rule, except the assignee: for this narrowing, as for a merge item, the
+assignee counts only while nobody holds the card. Claiming a card keeps
+it assigned to the holding agent, so in the usual workflow (assigned,
+claimed by one instance, that instance asks) the agent is asker, holder
+and assignee at once, and counting the assignee would wake every awake
+sibling again (a contract-review finding on PR 2805). Today neither the
+asking nor the holding instance is named on a decision item.
+
+**Reason:** the same as 407a0aba for `request_answered`: the instance
+that asked holds the context the decision is for. Today the ticker names
+the asker as a member with `wake: true` and no `instances`, and every
+awake instance of the agent wakes on it, past the agent's `wake` rule,
+while the ticker is on; each wake is a model run. The merge item already
+narrows a holder to its holding instances the same way, so the decision
+takes the existing mechanism rather than a new one.
+
+**Rejected alternatives:**
+- Leave the asker as a member token woken by the agent's `wake` rule:
+  under `lead` or `next_free` that can be an instance that never saw the
+  question, as 407a0aba found for the answer itself.
+- Keep waking every awake instance (today's behaviour): wakes the whole
+  agent for a question one instance asked.
+
 ## Merges are announced only by the hub; a manual merge post is refused
 
 **Id:** 657e8d51-360b-4c94-bf3e-30a24ec6dc33

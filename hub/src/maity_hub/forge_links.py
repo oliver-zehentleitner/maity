@@ -229,7 +229,13 @@ def link(
             raise LinkError("installation_linked")
         login = existing.account_login
         if existing.status != "removed":
-            _replace_after_check(conn, existing, replacing)
+            try:
+                _replace_after_check(conn, existing, replacing)
+            except Kept:
+                if app is not None and existing.status != "active":
+                    # The check wrote it `active` again: a recovery, as in `refresh`.
+                    wakeups.forget_refusal_everywhere(conn, app, existing.installation_id)
+                raise
             assert replacing is not None  # `_replace_after_check` asked for the check otherwise
             login = replacing[1].login or login
         _drop(conn, existing, login)
@@ -245,6 +251,10 @@ def link(
         if updated.rowcount != 1:  # held under its row lock: a link that went is no relink
             raise forge.ForgeUnavailableError("the link changed while it was written")
         records.forge_access_changed(conn, human_id, "app", "linked", columns["account_login"])
+        if app is not None:
+            # A relink asks the forge again: a mint refused before it is not answered from
+            # what was kept (§11.4), here and on every replica.
+            wakeups.forget_token_everywhere(conn, app, existing.installation_id)
         return existing.id
     link_id = new_id("forge_link")
     try:
@@ -264,6 +274,8 @@ def link(
         # as `installation_linked`, since it may be the caller's own (review A2545 #10).
         raise forge.ForgeUnavailableError("the installation was linked meanwhile") from None
     records.forge_access_changed(conn, human_id, "app", "linked", columns["account_login"])
+    if app is not None:
+        wakeups.forget_token_everywhere(conn, app, found["id"])  # as a relink (above)
     return link_id
 
 
@@ -537,6 +549,9 @@ def refresh(engine: Engine, app: GitHubApp, link: Any) -> Any | None:
         status = apply_check(conn, link.id, check, at)
         if check.outcome is not None and status not in ("active", STALE):
             wakeups.forget_token_everywhere(conn, app, link.installation_id)
+        elif status not in (None, STALE) and status != link.status:
+            # A recovery: a refused mint kept while it was not `active` is asked again.
+            wakeups.forget_refusal_everywhere(conn, app, link.installation_id)
         return current(conn, link)
 
 
@@ -563,7 +578,7 @@ def shown(app: GitHubApp | None, row: Any) -> tuple[list[str], str | None]:
     if row.status == "suspended" and not retry_due(row):
         return [], None
     if row.status != "active":  # only a new mint says it is back, not a token held from before
-        github_app.forget_token(app.app_id, row.installation_id)
+        github_app.drop_token(app.app_id, row.installation_id)  # a kept refusal stays
     try:
         repositories = app.repositories(row.installation_id, REPOSITORIES_SHOWN)
         return repositories, ("active" if row.status != "active" else None)

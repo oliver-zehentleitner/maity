@@ -116,7 +116,7 @@ window.Maity = window.Maity || {};
     async function mark(body) {
       let answer;
       try {
-        answer = await M.api.post("/me/notifications/read", body);
+        answer = await M.sessions.markRead(body);
       } catch (err) {
         status.fail(M.t("waiting.not_marked"), err);
         return false;
@@ -141,8 +141,7 @@ window.Maity = window.Maity || {};
         if (cursor === null) top = answer.next_after || null;
         const page = (answer.items || []).filter(M.notify.known);
         if (!sessions && page.some((x) => x.kind === "security" && !x.read)) {
-          const listed = await M.api.get("/auth/sessions?ended=true").then((r) => r.items, () => null);
-          sessions = listed ? { list: listed, current: listed.find((x) => x.current) || null } : null;
+          sessions = M.sessions ? await M.sessions.current().then((current) => ({ current }), () => null) : null;
         }
         if (disposed) return;
         items = items.concat(page);

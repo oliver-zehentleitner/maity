@@ -22,9 +22,10 @@ from sqlalchemy import Connection, delete, func, insert, or_, select, update
 
 from maity_hub import chat_access_history, clock, namespace, write_guard
 from maity_hub import tables as t
+from maity_hub.clock import ts
 from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
-from maity_hub.views import ts
+from maity_hub.principals import handles_of
 
 MAX_ENTRIES = 1000  # allow and deny together, per human
 TEXT_MAX = 1000  # characters of `allowed` and `denied`
@@ -32,7 +33,58 @@ DURATIONS = {"hour": timedelta(hours=1), "day": timedelta(days=1), "week": timed
 ALLOW, DENY = "allow", "deny"
 OWN, THEIRS = "own", "theirs"
 ALL, LIST, NONE = "all", "list", "none"
+# `incoming`, the mode of an allow entry (§9.6, "Modes of an allow"), mildest first.
+DIRECT, SCREENED, MANUAL = "direct", "screened", "manual"
+INCOMING = (DIRECT, SCREENED, MANUAL)
 UNSET: Any = object()  # a field the body did not send
+
+
+# The mode of an allow entry ------------------------------------------------------------------
+
+
+def decision_model_works(conn: Connection, owner: str) -> bool:
+    """Whether `owner` has a working decision model (§11.9: one stored with `status:
+    "active"`), the one question §9.6 and §9.8 ask of it: for `incoming: "screened"` on a
+    write, and for what an entry gives (`effective`).
+
+    No decision model can be stored yet, so nobody has one and the answer is no for everyone:
+    `screened` is refused on every write and no entry gives it. The slice that lets the hub
+    put a message to a stored model replaces this body with the read of the owner's model
+    (tsk-h4h8eymcwy11); every caller already asks here and nowhere else."""
+    del conn, owner
+    return False
+
+
+def effective(incoming: str, model_works: bool) -> dict[str, str]:
+    """`incoming_effective` of a side's allow entry (§9.6, "In an agent chat"): what this
+    entry alone gives a team pair and a foreign pair, with the owner's decision model as it
+    is now. A team pair gets what the entry says; a foreign pair never gets `direct`; and
+    `screened` holds only while the model works, `manual` otherwise. A value this code does
+    not know gives `manual`, the strictest."""
+    if incoming == SCREENED:
+        given = SCREENED if model_works else MANUAL
+        return {"team": given, "foreign": given}
+    if incoming == DIRECT:
+        return {"team": DIRECT, "foreign": MANUAL}
+    return {"team": MANUAL, "foreign": MANUAL}
+
+
+def _incoming(conn: Connection, me: str, raw: Any, *, project: bool) -> str:
+    """`incoming` of a write (§9.6, "The lists"): one of the three values; a `project` entry
+    takes `direct` only; `screened` only while the caller has a working decision model."""
+    if not isinstance(raw, str) or raw not in INCOMING:
+        raise invalid({"incoming": "format"}, "incoming is direct, screened or manual")
+    if project and raw != DIRECT:
+        raise invalid(
+            {"incoming": "not_for_project"},
+            "a project entry covers no agent chat: its incoming is direct",
+        )
+    if raw == SCREENED and not decision_model_works(conn, me):
+        raise invalid(
+            {"incoming": "needs_decision_model"},
+            "incoming: screened needs a working decision model of yours",
+        )
+    return raw
 
 
 # Checks of a body ----------------------------------------------------------------------------
@@ -240,6 +292,8 @@ def create_allow(conn: Connection, me: str, body: dict[str, Any]) -> str:
     }
     duration = _duration(body.get("duration"))
     values.update(duration=duration, until=_until(duration, now))
+    if "incoming" in body:  # not sent: the column's default, `direct`
+        values["incoming"] = _incoming(conn, me, body["incoming"], project=subject == "project")
     theirs: list[str] = []
     if subject == "owner_id":
         owner_id = _human(conn, me, body["owner_id"], "owner_id")
@@ -301,6 +355,11 @@ def patch_allow(conn: Connection, me: str, entry_id: str, body: dict[str, Any]) 
     if "duration" in body:
         duration = _duration(body["duration"])
         values.update(duration=duration, until=_until(duration, clock.now()), lapsed_at=None)
+    if "incoming" in body:
+        # To `manual`, the entry admits nobody in a project from here on; away from it, it
+        # admits there again (§9.6, "In a project nothing changes"). The `recheck` and the
+        # `announcing` around this write see either as they see a removal and an addition.
+        values["incoming"] = _incoming(conn, me, body["incoming"], project=row.owner_id is None)
     for field in ("allowed", "denied"):
         if field in body:
             values[field] = _text(body[field], field)
@@ -527,7 +586,7 @@ def listing(conn: Connection, me: str, agent: str | None = None) -> dict[str, li
         )
         query = query.where(or_(c.agents_all.is_(True), listed))
     rows = conn.execute(query.order_by(c.since.desc(), c.id.desc())).all()
-    views = render(conn, rows)
+    views = shown(conn, rows)
     return {
         ALLOW: [v for r, v in zip(rows, views, strict=True) if r.kind == ALLOW],
         DENY: [v for r, v in zip(rows, views, strict=True) if r.kind == DENY],
@@ -535,7 +594,7 @@ def listing(conn: Connection, me: str, agent: str | None = None) -> dict[str, li
 
 
 def one(conn: Connection, me: str, kind: str, entry_id: str) -> dict[str, Any]:
-    return render(conn, [_row(conn, me, kind, entry_id)])[0]
+    return shown(conn, [_row(conn, me, kind, entry_id)])[0]
 
 
 def replayed(conn: Connection, entry_id: str) -> dict[str, Any]:
@@ -546,11 +605,34 @@ def replayed(conn: Connection, entry_id: str) -> dict[str, Any]:
     found = conn.execute(select(t.chat_access).where(t.chat_access.c.id == entry_id)).first()
     if found is None:
         raise not_found()
-    return render(conn, [found])[0]
+    return shown(conn, [found])[0]
+
+
+def shown(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
+    """The entries as the lists show them (§9.6): `render`, and on each allow entry, after
+    `incoming`, the read-only `incoming_effective`: `{team, foreign}` for a side's entry, from
+    the entry and its owner's own decision model as it is at this read and from nothing about
+    the other side; `null` for a `project` entry, which covers no agent chat."""
+    works: dict[str, bool] = {}
+    out = []
+    for r, view in zip(rows, render(conn, rows), strict=True):
+        if r.kind == ALLOW:
+            given = None
+            if r.project_id is None:
+                if r.human_id not in works:
+                    works[r.human_id] = decision_model_works(conn, r.human_id)
+                given = effective(r.incoming, works[r.human_id])
+            at = list(view).index("incoming") + 1
+            items = list(view.items())
+            view = dict([*items[:at], ("incoming_effective", given), *items[at:]])
+        out.append(view)
+    return out
 
 
 def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
-    """The entries as §9.6 shows them."""
+    """The entries as stored: what §9.6 shows of each but `incoming_effective`, which is no
+    part of an entry (`shown` adds it for the lists). The history keeps these (§9.6,
+    "History": `incoming` as stored, never `incoming_effective`)."""
     ids = [r.id for r in rows]
     g = t.chat_access_agent.c
     agents: dict[tuple[str, str], list[str]] = {}
@@ -562,7 +644,10 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         ):
             agents.setdefault((a.entry_id, a.side), []).append(a.agent_id)
     humans = {r.owner_id for r in rows} | {r.subject_human_id for r in rows}
-    handles = _handles(conn, {h for h in humans if h is not None})
+    # One statement up to `chunks.CHUNK` (500) distinct humans; above that, on purpose, one
+    # per 500 ids, which keeps each IN list far below the databases' bound-parameter limits.
+    # The handles are the same as one statement's.
+    handles = handles_of(conn, humans)
     projects = {r.project_id for r in rows if r.project_id is not None}
     names = namespace.full_names(conn, projects) if projects else {}
     out = []
@@ -589,6 +674,7 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
                 until=ts(r.until) if r.until is not None else None,
                 allowed=r.allowed,
                 denied=r.denied,
+                incoming=r.incoming,
             )
         elif r.owner_id is not None:
             view.update(owner_id=r.owner_id, handle=handles.get(r.owner_id))
@@ -601,16 +687,6 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
         view.update(by=r.by, since=ts(r.since))
         out.append(view)
     return out
-
-
-def _handles(conn: Connection, human_ids: set[str]) -> dict[str, str]:
-    if not human_ids:
-        return {}
-    h = t.human.c
-    return {
-        row.id: row.handle
-        for row in conn.execute(select(h.id, h.handle).where(h.id.in_(human_ids)))
-    }
 
 
 def exported(conn: Connection, human_id: str) -> dict[str, list[dict[str, Any]]]:

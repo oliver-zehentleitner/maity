@@ -54,21 +54,16 @@ window.Maity = window.Maity || {};
   // again by its participants, never by its title.
   async function open(ctx, member) {
     if (member.owner_id === ctx.me.id) { M.route.go(ctx.link("chat", member.id)); return; }
-    const page = await M.api.getAll(ctx.base + "/conversations");
-    const existing = page.items.find((c) => c.kind === "group" && !c.closed_at && c.access === "participant"
-      && Array.isArray(c.participants) && c.participants.length === 2
-      && c.participants.some((p) => p.member_id === ctx.me.id)
-      && c.participants.some((p) => p.member_id === member.id));
-    const chat = existing || await M.api.post(ctx.base + "/conversations",
-      { title: M.t("lead.chat_title"), participants: [member.id] });
-    M.route.go(ctx.link("chat", chat.id));
+    await openGroup(ctx, [member], M.t("lead.chat_title"));
   }
 
   // Every project's targets, for the header outside a project: each
   // project's view and members read once per page drawn (per ctx), so the
   // counts' refresh asks nothing again. The members come from M.membersOnce,
   // which the all-projects inbox reads from too, so where both need a
-  // project's list it is read once (tsk-f78z1dvbs26a).
+  // project's list it is read once (tsk-f78z1dvbs26a). A project that cannot
+  // be read is kept with its failure, so the header says it is missing from
+  // the button rather than leaving it out silently (tsk-vtgb0dxefkrn).
   const everywhereOf = new WeakMap();
   function targetsEverywhere(ctx) {
     if (!everywhereOf.has(ctx)) {
@@ -80,23 +75,33 @@ window.Maity = window.Maity || {};
           const pctx = { ...ctx, slug: p.full_name, base, project, members: page.items, memberById,
             nameOf: (id) => (memberById[id] || {}).display_name || id,
             link: (view, id) => ctx.projectLink(p.full_name, view, id) };
-          return targets(pctx).map((member) => ({ ctx: pctx, member, project: p }));
-        } catch (err) { return []; }
-      })).then((lists) => [].concat(...lists)));
+          return { list: targets(pctx).map((member) => ({ ctx: pctx, member, project: p })), failed: [] };
+        } catch (err) { return { list: [], failed: [{ project: p, err }] }; }
+      })).then((parts) => ({ list: [].concat(...parts.map((x) => x.list)), failed: [].concat(...parts.map((x) => x.failed)) })));
     }
     return everywhereOf.get(ctx);
   }
 
-  // A group chat of exactly the reader and these agents, an open one
-  // reused, else made (§9.2), titled as in open(); their owners can read along.
-  async function openGroup(ctx, members) {
+  // The projects whose leads could not be read, said in the header beside the
+  // button (or where none is drawn): one line, the first failure's reason.
+  function readFailed(found) {
+    const failed = (found && found.failed) || [];
+    if (!failed.length) return null;
+    return h("p", { class: "send-status failed lead-read-failed", role: "status" },
+      M.t("lead.read_failed", { projects: M.fmt.list(failed.map((f) => f.project.name || f.project.full_name)), reason: failed[0].err.message }));
+  }
+
+  // A group chat of exactly the reader and these agents, an open one the
+  // reader takes part in reused, else made (§9.2) with this title; their
+  // owners can read along. open() comes here for another owner's agent.
+  async function openGroup(ctx, members, title) {
     const want = new Set([ctx.me.id].concat(members.map((m) => m.id)));
     const page = await M.api.getAll(ctx.base + "/conversations");
     const existing = page.items.find((c) => c.kind === "group" && !c.closed_at && c.access === "participant"
       && Array.isArray(c.participants) && c.participants.length === want.size
       && c.participants.every((p) => want.has(p.member_id)));
     const chat = existing || await M.api.post(ctx.base + "/conversations",
-      { title: M.t("lead.group_title"), participants: members.map((m) => m.id) });
+      { title, participants: members.map((m) => m.id) });
     M.route.go(ctx.link("chat", chat.id));
   }
 
@@ -154,7 +159,7 @@ window.Maity = window.Maity || {};
           list.filter((t) => t.project.full_name === p.slug).forEach((t) => items.push({ label: name(t), onSelect: () => once(() => open(t.ctx, t.member)) }));
           if (p.members.length > 1) {
             items.push({ label: M.t("lead.group") + (found.multiProject ? " · " + p.name : ""),
-              onSelect: () => once(() => openGroup(p.ctx, p.members)) });
+              onSelect: () => once(() => openGroup(p.ctx, p.members, M.t("lead.group_title"))) });
           }
         });
         return items;
@@ -168,11 +173,11 @@ window.Maity = window.Maity || {};
   // project's outside one (then each named with its project).
   async function found(ctx) {
     // An outsider of a public project (§2.3) has no chat there: nobody to reach from its views.
-    if (!ctx.me || ctx.me.kind !== "human" || M.trust.outsider(ctx)) return { list: [], multiProject: false };
-    if (ctx.scope === "project") return { list: targets(ctx).map((member) => ({ ctx, member, project: ctx.project })), multiProject: false };
-    const list = await targetsEverywhere(ctx);
-    return { list, multiProject: new Set(list.map((t) => t.project.full_name)).size > 1 };
+    if (!ctx.me || ctx.me.kind !== "human" || M.trust.outsider(ctx)) return { list: [], multiProject: false, failed: [] };
+    if (ctx.scope === "project") return { list: targets(ctx).map((member) => ({ ctx, member, project: ctx.project })), multiProject: false, failed: [] };
+    const { list, failed } = await targetsEverywhere(ctx);
+    return { list, multiProject: new Set(list.map((t) => t.project.full_name)).size > 1, failed };
   }
 
-  M.leadChat = { resolve, targets, open, openGroup, found, leadControl };
+  M.leadChat = { resolve, targets, open, openGroup, found, leadControl, readFailed };
 })(window.Maity);

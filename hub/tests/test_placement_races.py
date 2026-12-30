@@ -54,7 +54,7 @@ def _reserving(s: Setup, handle: str) -> list[str]:
 
 def _no_agent_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     """`max_agents_per_human` off for every account: `create_profile` then does not lock the
-    owner's `human` row for its count (`_refuse_over_agents`)."""
+    owner's `human` row for its count (`limits.refuse_over`)."""
     original = limits.for_account
 
     def for_account(

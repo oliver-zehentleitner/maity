@@ -104,6 +104,17 @@ def hub_step_up_routes(extra: dict[str, str] | None = None) -> set[str]:
                 for target in node.targets:
                     if isinstance(target, ast.Name):
                         prefixes[target.id] = str(prefix)
+        # A route's path named by a module-level string (`PATH = "/projects/…/forge/token"`,
+        # `@router.put(PATH)`), as routes/forge_token.py writes it.
+        paths: dict[str, str] = {
+            target.id: node.value.value
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
         for node in tree.body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -122,14 +133,16 @@ def hub_step_up_routes(extra: dict[str, str] | None = None) -> set[str]:
                     and isinstance(deco.func.value, ast.Name)
                     and deco.func.value.id in prefixes
                     and deco.args
-                    and isinstance(deco.args[0], ast.Constant)
                 ):
+                    first = deco.args[0]
+                    if isinstance(first, ast.Constant):
+                        path = str(first.value)
+                    elif isinstance(first, ast.Name) and first.id in paths:
+                        path = paths[first.id]
+                    else:
+                        continue
                     routes.append(
-                        (
-                            key,
-                            deco.func.attr.upper(),
-                            prefixes[deco.func.value.id] + str(deco.args[0].value),
-                        )
+                        (key, deco.func.attr.upper(), prefixes[deco.func.value.id] + path)
                     )
     asking = {GATE}
     while True:

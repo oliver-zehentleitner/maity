@@ -108,7 +108,7 @@ def request(conn: Connection, hub: Settings, caller: Any, human_id: str, reason:
             "x": int(expires.timestamp()),
         },
     )
-    admin_handle = second_factor._handle(conn, caller.principal_id)
+    admin_handle = handles.of_human_required(conn, caller.principal_id)
     language = text_language(conn, human_id)
     words = catalog.section("second_factor_reset", language)
     outbox.enqueue(
@@ -169,7 +169,7 @@ def page(conn: Connection, hub: Settings, token: str) -> dict[str, str] | None:
     return {
         "handle": human.handle,
         "display_name": human.display_name,
-        "admin": second_factor._handle(conn, row.requested_by),
+        "admin": handles.of_human_required(conn, row.requested_by),
         "reason": row.reason,
         "language": text_language(conn, row.human_id),
     }
@@ -188,7 +188,7 @@ def take_effect(conn: Connection, hub: Settings, token: str) -> bool:
     ).rowcount
     if claimed != 1:
         return False
-    _reset(conn, row.human_id, second_factor._handle(conn, row.requested_by))
+    _reset(conn, row.human_id, handles.of_human_required(conn, row.requested_by))
     return True
 
 

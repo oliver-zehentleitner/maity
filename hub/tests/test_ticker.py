@@ -1001,6 +1001,37 @@ def test_the_area_filter_looks_at_paths_too(owner: flow.Human, migrated: Engine)
     assert [i["text"] for i in listed(owner, "?area=hub")] == ["paths only"], "hub and hub/ alike"
 
 
+def test_every_item_carries_held_as_an_empty_list(owner: flow.Human, migrated: Engine) -> None:
+    """`held` stays in the wire payload (§17.1), always `[]`: no item holds an agent (§17.6),
+    and no `held:` token is written, for the hub's own item and a manual post alike."""
+    with events.transaction(migrated) as conn:
+        project = conn.execute(select(t.project)).one()
+        own = ticker.write(
+            conn,
+            project.id,
+            kind="rename",
+            text="a rename",
+            url=None,
+            audience=ticker.Audience(),
+            origin="hub",
+        )
+    assert own is not None
+    posted = note(owner, text="a note")
+    assert posted["payload"]["held"] == []
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.event.c.payload, t.event.c.audience).where(
+                t.event.c.seq.in_([own, posted["seq"]])
+            )
+        ).all()
+    assert len(rows) == 2
+    for row in rows:
+        assert "held" in row.payload and row.payload["held"] == []
+        assert not [token for token in row.audience if token.startswith("held:")]
+    served = owner.get(f"/projects/maintainer/maity/events?after={own - 1}").json()["items"]
+    assert [i["payload"]["held"] for i in served if i["kind"] == "ticker"] == [[], []]
+
+
 def test_after_pages_carry_a_cursor_while_more_follow(owner: flow.Human) -> None:
     seqs = [note(owner, text=f"n{n}", areas=["/"])["seq"] for n in range(3)]
     first = owner.get(f"/projects/maintainer/maity/ticker?after={seqs[0] - 1}&limit=2").json()

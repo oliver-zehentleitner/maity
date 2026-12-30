@@ -167,6 +167,58 @@ def test_an_owner_made_later_joins_every_project_archived_ones_included(
     assert member.get(f"{ORG}/live").status_code in (200, 403, 404)
 
 
+def test_a_human_proxy_made_an_owner_becomes_a_coder_and_stays_one(
+    make_client: ClientFactory, migrated: Engine, owner: flow.Human
+) -> None:
+    """§6.26, §2.3: a proxy is an agent, so a human who is a proxy from before the rule and is
+    raised to trust `owner` becomes a coder in the same change (one `member_updated`, `changed:
+    ["role", "role_base", "trust"]`, a rules bump); when the link ends only the trust comes
+    back, so they stay a coder, at trust `admin`."""
+    _, people = team(make_client, migrated, owner)
+    assert create(owner, "live").status_code in (200, 201)
+    admin = people["admin"]
+    joined = owner_joined(migrated)
+    with migrated.begin() as conn:
+        pid = conn.execute(select(t.project.c.id).where(t.project.c.slug == "live")).scalar_one()
+        conn.execute(
+            t.membership.insert().values(
+                project_id=pid,
+                human_id=admin.id,
+                trust="admin",
+                role="proxy",
+                role_base="proxy",
+                areas=["/"],
+                capabilities=[],
+                joined_at=joined,
+                joined_seq=newest_seq(conn, pid),
+                last_seen_at=joined,
+            )
+        )
+    rules_before = owner.get(f"{ORG}/live").json()["rules_version"]
+
+    def updates() -> list[dict[str, Any]]:
+        return [
+            e["payload"]
+            for e in owner.get(f"{ORG}/live/events", params={"limit": 200}).json()["items"]
+            if e["kind"] == "member_updated" and e["payload"].get("handle") == "team-admin"
+        ]
+
+    assert owner.patch(f"/orgs/oz-team/members/{admin.id}", {"role": "owner"}).status_code == 200
+    shown = members(owner, "live")["team-admin"]
+    assert (shown["trust"], shown["role"], shown["role_base"]) == ("owner", "coder", "coder")
+    [raised] = updates()
+    assert raised["changed"] == ["role", "role_base", "trust"]
+    assert (raised["trust"], raised["role"]) == ("owner", "coder")
+    assert owner.get(f"{ORG}/live").json()["rules_version"] == rules_before + 1
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.membership).where(t.membership.c.human_id == admin.id)).one()
+    assert (row.org_keep, row.org_keep_trust) == ("raised", "admin")
+    assert owner.patch(f"/orgs/oz-team/members/{admin.id}", {"role": "member"}).status_code == 200
+    back = members(owner, "live")["team-admin"]
+    assert (back["trust"], back["role"], back["org_owner"]) == ("admin", "coder", False)
+    assert updates()[-1]["changed"] == ["trust"]
+
+
 def owner_joined(engine: Engine) -> Any:
     with engine.connect() as conn:
         return conn.execute(select(t.membership.c.joined_at)).scalars().first()

@@ -13,22 +13,20 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import capabilities, config
-from .asuser import SSH_UNREACHABLE, AsUser, Ssh, Unreachable, shell_join
+from .asuser import AsUser, Ssh, shell_join
 from .tmux import Tmux, attach_words
 
-LOGS = "logs"
+LOGS = "logs"  # the pane logs, under the agents' files directory
 AGENT_FILES = ".maity-runner"  # under the remote user's home on an ssh host
 # ssh's ControlPath must fit a Unix socket path on the runner's host: adapters.SOCKET_PATH_MAX.
 CONTROL_SUFFIX = 17  # `.` + 16 random characters: ssh binds the master's socket under this first
-SANDBOX_TOOLS = ("bwrap", "socat")
-# Each argument with where the host's PATH finds it (empty when nowhere); names are data.
 # A path the runner puts into a command line and a settings file as it is.
 REMOTE_PATH = re.compile(r"^/[A-Za-z0-9._/+-]*$")
-WHICH = 'for b; do printf "%s\\t%s\\n" "$b" "$(command -v -- "$b")"; done'
 
 
 @dataclass
@@ -110,7 +108,7 @@ def local(
     """The `local` target of the local backend (both layouts); `backend` replaces its tmux
     server (tests, and `stop-all`'s own)."""
     assert cfg.local is not None  # noqa: S101 - config.parse guarantees it for kind = local
-    as_user = AsUser(cfg.local.agent_user if cfg.local.layout == "agent_user" else None)
+    as_user = cfg.local.as_user()
     path = capabilities.agent_path(cfg, os.environ.get("PATH", ""))
     tools = {h: capabilities.sandbox_available(cfg.harnesses[h], path, as_user, cfg.tools_dir)
              for h in cfg.harnesses}  # fmt: skip
@@ -118,6 +116,7 @@ def local(
     def version(harness_id: str) -> str | None:
         return probes[harness_id].version if harness_id in probes else None
 
+    state = {h: capabilities.sandbox_state(h, tools[h], version(h)) for h in tools}
     # The agents' home, as Supervisor._agents_home reads it: looked up once here.
     agents_home = config.home_of(as_user.user) if as_user.user else Path.home()
     if backend is None:
@@ -141,8 +140,8 @@ def local(
         agents_home=agents_home,
         tmux_socket=cfg.local.tmux_socket,
         probes=probes,
-        sandbox={h: tools[h] and capabilities.sandbox_version_ok(h, version(h)) for h in tools},
-        held={h for h in tools if capabilities.sandbox_held(h, tools[h], version(h))},
+        sandbox={h: on for h, (on, _) in state.items()},
+        held={h for h, (_, held) in state.items() if held},
         backend=backend,
     )
 
@@ -190,11 +189,7 @@ def pin_maity(as_user: AsUser, agent_path: str) -> AsUser:
     else a session's PATH holds. OSError when the host has none (the host is set up wrong)."""
     if not isinstance(as_user, Ssh):
         return as_user  # here: this interpreter, by its absolute path (AsUser.maity)
-    done = as_user.run(["sh", "-c", WHICH, "sh", "maity"], env={"PATH": agent_path})
-    if done.returncode == SSH_UNREACHABLE:
-        raise Unreachable(done.stderr.strip()[:200])
-    paths = dict(line.split("\t", 1) for line in done.stdout.splitlines() if "\t" in line)
-    found = paths.get("maity", "")
+    found = capabilities.which_paths(as_user, ["maity"], agent_path).get("maity", "")
     if not found.startswith("/") or not REMOTE_PATH.fullmatch(found):
         raise OSError(f"{as_user.name}: `maity` is not on agent_path ({agent_path}) as a plain"
                       " absolute path; the runner refuses the host")  # fmt: skip
@@ -206,50 +201,44 @@ def probe_remote(
 ) -> tuple[dict[str, capabilities.Probe], dict[str, bool], set[str]]:
     """The harness binaries and sandbox tools as the host's own PATH finds them, through
     one fixed `sh -c` template whose arguments are the configured binary names; with the
-    harnesses whose sandbox is off for their version alone (capabilities.sandbox_held)."""
+    harnesses whose sandbox is off for their version alone (capabilities.sandbox_held). As
+    the local probe reads them, but on the host's PATH throughout (the Codex trial too), at
+    the remote timeouts, with no cache. A timeout reads as the local probe reads it: the
+    version `version_failed`, the trial off."""
     found: dict[str, capabilities.Probe] = {}
-    names = sorted({h.binary for h in harnesses.values() if h.binary} | set(SANDBOX_TOOLS))
-    done = as_user.run(["sh", "-c", WHICH, "sh", *names], env={"PATH": agent_path})
-    if done.returncode == SSH_UNREACHABLE:
-        raise Unreachable(done.stderr.strip()[:200])
-    paths = dict(line.split("\t", 1) for line in done.stdout.splitlines() if "\t" in line)
+    linux = capabilities.LINUX_SANDBOX_TOOLS  # every ssh host is Linux
+    names = sorted({h.binary for h in harnesses.values() if h.binary} | set(linux))
+    paths = capabilities.which_paths(as_user, names, agent_path)
+    env = {"PATH": agent_path}
     for harness in harnesses.values():
+        path = paths.get(harness.binary or "", "")
         if harness.id == "stub":
             found[harness.id] = capabilities.Probe(None, None, None)
-            continue
-        path = paths.get(harness.binary or "", "")
-        if not path:
+        elif not path:
             found[harness.id] = capabilities.Probe(None, None, "binary_not_found")
-            continue
-        version = as_user.run([path, "--version"], env={"PATH": agent_path}, timeout=15)
-        lines = (version.stdout or version.stderr).strip().splitlines()
-        if version.returncode != 0 or not lines:
-            found[harness.id] = capabilities.Probe(path, None, "version_failed")
-            continue
-        match = capabilities.VERSION.search(lines[0])
-        text = capabilities.ascii_text(match.group(0) if match else lines[0], 80)
-        found[harness.id] = capabilities.Probe(path, text, None)
-    tools = all(paths.get(tool) for tool in SANDBOX_TOOLS)
+        else:
+            timeout = capabilities.REMOTE_VERSION_TIMEOUT
+            try:
+                found[harness.id] = capabilities.version_of(as_user, path, agent_path, timeout)
+            except subprocess.TimeoutExpired:
+                found[harness.id] = capabilities.Probe(path, None, "version_failed")
+    tools = all(paths.get(tool) for tool in linux)
     sandbox: dict[str, bool] = {}
     held: set[str] = set()
+
+    def codex() -> bool:
+        binary = found["codex"].path
+        try:
+            return binary is not None and capabilities.codex_starts(as_user, binary, env)
+        except subprocess.TimeoutExpired:
+            return False
+
     for harness in harnesses.values():
-        if harness.id == "antigravity":  # off until agy's own sandbox is seen starting
-            sandbox[harness.id] = False  # (capabilities.sandbox_available)
-        elif harness.id == "codex":  # tried on the host, as the local target tries it here
-            codex = found[harness.id].path
-            sandbox[harness.id] = (
-                codex is not None
-                and as_user.run(
-                    [codex, "sandbox", "--", "true"], env={"PATH": agent_path}, timeout=30
-                ).returncode
-                == 0
-            )
-        else:
-            sandbox[harness.id] = (
-                harness.id == "claude-code"
-                and tools
-                and capabilities.sandbox_version_ok(harness.id, found[harness.id].version)
-            )
-            if capabilities.sandbox_held(harness.id, tools, found[harness.id].version):
-                held.add(harness.id)
+        available = capabilities.sandbox_switch(harness.id, codex, lambda: tools)
+        on, off_for_version = capabilities.sandbox_state(
+            harness.id, available, found[harness.id].version
+        )
+        sandbox[harness.id] = on
+        if off_for_version:
+            held.add(harness.id)
     return found, sandbox, held

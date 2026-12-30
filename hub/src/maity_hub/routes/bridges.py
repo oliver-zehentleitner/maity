@@ -19,8 +19,8 @@ from maity_hub.errors import ApiError, forbidden, humans_only, not_found
 from maity_hub.events import lock_project
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
+from maity_hub.principals import principal_id
 from maity_hub.tables import BRIDGE_PURPOSE
-from maity_hub.views import principal_id
 
 router = APIRouter(route_class=ProjectRoute)
 

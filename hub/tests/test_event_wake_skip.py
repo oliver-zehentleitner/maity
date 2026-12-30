@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -27,7 +28,7 @@ from maity_hub.auth import credentials
 from maity_hub.ids import new_id
 from maity_hub.routes import events as events_route
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, patch_method_of
 from tests.test_bridge_reads import PROJECT, _get, _pair, _project
 from tests.test_event_quiet_passes import FAST, _is_look, _until_waiting
 from tests.test_group_chats import create, say
@@ -504,7 +505,9 @@ def _hook(
     before: Callable[[int], None] | None = None,
     after: Callable[[int], None] | None = None,
 ) -> None:
-    """Calls `before(n)` and `after(n)` around the n-th call of `owner_of.name`."""
+    """Calls `before(n)` and `after(n)` around the n-th call of `owner_of.name`. `owner_of` is
+    a class or a module, or one object (`longpoll.registry`), whose method is then patched on
+    its class for that object alone, so nothing of it stays on the object."""
     real = getattr(owner_of, name)
     calls = [0]
 
@@ -517,7 +520,10 @@ def _hook(
             after(calls[0])
         return result
 
-    monkeypatch.setattr(owner_of, name, hooked)
+    if isinstance(owner_of, (type, ModuleType)):
+        monkeypatch.setattr(owner_of, name, hooked)
+    else:
+        patch_method_of(monkeypatch, owner_of, name, hooked)
 
 
 def _final_reads(

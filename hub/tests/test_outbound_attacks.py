@@ -107,6 +107,75 @@ def test_slowloris_headers_exceed_total_deadline(monkeypatch: pytest.MonkeyPatch
     assert elapsed < 3.0, f"header slowloris ran {elapsed:.1f}s past a 2 s deadline: {outcome}"
 
 
+def test_a_declared_length_over_the_cap_is_refused_before_the_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§11.1: refused at once when the declared length is over the cap, not after waiting
+    for the body (which here never comes)."""
+    monkeypatch.setattr(outbound, "TIMEOUT", 3.0)
+
+    def declare_and_wait(conn: socket.socket) -> None:
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 10485760\r\n\r\n")
+        time.sleep(4)
+
+    server = Server(declare_and_wait)
+    wire(monkeypatch, server)
+    start = time.monotonic()
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=1024)
+    elapsed = time.monotonic() - start
+    server.close()
+    assert refused.value.reason == "too_large"
+    assert elapsed < 1.0
+
+
+def test_a_dripped_tls_handshake_ends_at_the_reads_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The deadline holds for the connection and the handshake together: a server that
+    starts a TLS record and then sends one byte at a time, each well inside a per-recv
+    timeout, is cut off by the watchdog at the read's deadline."""
+    monkeypatch.setattr(outbound, "TIMEOUT", 1.5)
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = listener.getsockname()[1]
+    stop = threading.Event()
+
+    def drip() -> None:
+        conn, _ = listener.accept()
+        with contextlib.suppress(OSError):
+            conn.sendall(b"\x16\x03\x03\x40\x00")  # a handshake record of 16 KiB, announced
+            for _ in range(60):  # 6 s at most, so a regression fails rather than hangs
+                if stop.is_set():
+                    break
+                conn.sendall(b"\x00")
+                time.sleep(0.1)
+        conn.close()
+
+    threading.Thread(target=drip, daemon=True).start()
+    monkeypatch.setattr(outbound, "PORT", port)
+    monkeypatch.setattr(outbound, "resolver", lambda host: [PUBLIC])
+    monkeypatch.setattr(
+        outbound,
+        "connector",
+        lambda host, address, timeout: outbound._connect(
+            host, ipaddress.ip_address("127.0.0.1"), timeout
+        ),
+    )
+    start = time.monotonic()
+    try:
+        with pytest.raises(outbound.Refused) as refused:
+            outbound.read("https://example.org/x", cap=1024)
+    finally:
+        stop.set()
+        listener.close()
+    elapsed = time.monotonic() - start
+    assert refused.value.reason == "timeout"
+    assert elapsed < 2.5, f"the handshake ran {elapsed:.1f}s past a 1.5 s deadline"
+    assert getattr(outbound._current, "watch", None) is None
+
+
 def test_slowloris_body_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(outbound, "TIMEOUT", 2.0)
 
@@ -195,11 +264,13 @@ def test_truncated_gzip_and_multi_member(monkeypatch: pytest.MonkeyPatch) -> Non
         server = Server(send)
         wire(monkeypatch, server)
         try:
-            a = outbound.read("https://example.org/x", cap=1024 * 1024)
-            print(name, "ANSWER", a.status, len(a.body))
-        except outbound.Refused as r:
-            print(name, "REFUSED", r.reason)
-        server.close()
+            # The transfer is whole (its declared length came): the stream itself is no gzip
+            # as asked, which is this answer's own fault, never a host that did not answer.
+            with pytest.raises(outbound.Refused) as refused:
+                outbound.read("https://example.org/x", cap=1024 * 1024)
+            assert (refused.value.reason, refused.value.undecodable) == ("unavailable", True), name
+        finally:
+            server.close()
 
 
 def test_redirects_reuse_checked_address_and_never_resolve_again(

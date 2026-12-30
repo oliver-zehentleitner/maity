@@ -150,8 +150,11 @@ window.Maity = window.Maity || {};
   }
 
   // What a member's row and an own agent's card on Agents share (js/agents-page.js):
-  // the rulebook, the credentials, the picture, the pause and the removal, each
-  // written through act. view: {status, keyed, edits, open, reload, redraw}.
+  // the boss, the role, the expert's fields, the rulebook, the credentials, the rest,
+  // the bridges, the pause and the removal, each written through act. The picture and
+  // the profile's deletion are the profile card's part (js/account.js profileParts):
+  // here `picturePart` feeds it the profile read from GET /agents/{id}, while Agents passes
+  // the profile it holds. view: {status, keyed, edits, open, reload, redraw}.
   function memberParts(ctx, view) {
     const { status, keyed, edits, open } = view;
     const reload = () => view.reload();
@@ -223,8 +226,10 @@ window.Maity = window.Maity || {};
 
     // One's own agent, as a human: its rulebook, credentials and picture are theirs (§6.18, §6.10).
     // An outsider (docs/api.md §2.3) sets nothing here, not even for an agent of their own: the
-    // project's own views of it are read-only for them.
-    const ownAgent = (m) => M.trust.writes(ctx) && m.kind === "agent" && ctx.me.kind === "human" && m.owner_id === ctx.me.id;
+    // project's own views of it are read-only for them. Not `live` on purpose: the admin's row of a
+    // removed agent of one's own keeps its picture and rulebook, and the parts that must not act on
+    // it check removed_at themselves. The list's own gates ask `ownLive` (tsk-7q3epb5b70ww).
+    const ownAgent = (m) => M.trust.managesOwn(ctx, m);
 
     // An agent's credentials, read when its row first opens and kept across
     // redraws; a failed read costs that row its list, not the view.
@@ -262,35 +267,34 @@ window.Maity = window.Maity || {};
     }
 
     // One's own agent's picture (§6.10: the profile's owner sets it). The
-    // member list has no avatar_source, one's agent profiles have: read once
-    // when the first such row opens, kept across redraws.
+    // member list has no avatar_source, the agent's profile has: read by
+    // itself (GET /agents/{id}, §6.3, the owner's, a deleted one included)
+    // when its row first opens, kept across redraws. A profile gone is the
+    // read's error, a deleted one is said as such (tsk-7q3epb5b70ww).
     const profileOf = new Map();
-    let profiles = null;
-    const ownProfile = (id) => {
-      profiles = profiles || M.api.getAll("/agents").then((r) => r.items);
-      return profiles.then((items) => items.find((a) => a.id === id) || {});
-    };
+    const ownProfile = (id) => M.api.get("/agents/" + encodeURIComponent(id));
     function picturePart(m) {
-      if (!ownAgent(m) || !M.pictureEditor) return null;
+      if (!ownAgent(m) || !M.profileParts) return null;
       const slot = h("div", { class: "member-picture" });
       const changed = (answer, words) => {
         profileOf.set(m.id, Object.assign({}, profileOf.get(m.id), answer));
         act(M.t("members.picture.changing"), words, () => Promise.resolve(answer), null);
       };
       const fill = (profile) => append(clear(slot), h("h4", { class: "member-picture-title" }, M.t("members.picture")),
+        // The picture and the deletion (§6.10, §6.3), the profile card's part (js/account.js profileParts).
         profile.error ? M.errorBox(profile.error)
-          : M.pictureEditor(Object.assign({}, m, profile), "/agents/" + encodeURIComponent(m.id) + "/avatar", false, changed),
-        // Deleting the profile (§6.3): its owner only, as the picture.
-        !profile.error && M.profileDelete ? M.profileDelete(Object.assign({}, m, profile), (answer, words) => {
-          open.delete(m.id);
-          profileOf.delete(m.id);
-          act(M.t("members.deleting"), words, () => Promise.resolve(answer), null);
-        }) : null);
+          : profile.deleted_at ? h("p", { class: "muted member-picture-deleted" }, M.t("members.picture.deleted", { handle: profile.handle }))
+          : M.profileParts(Object.assign({}, m, profile), changed, (answer, words) => {
+            open.delete(m.id);
+            profileOf.delete(m.id);
+            act(M.t("members.deleting"), words, () => Promise.resolve(answer), null);
+          }));
       const known = profileOf.get(m.id);
       if (known && !known.then) { fill(known); return slot; }
       append(slot, h("p", { class: "muted" }, M.t("members.picture.reading")));
       const reading = known || ownProfile(m.id)
-        .then((a) => ({ avatar_url: a.avatar_url, avatar_source: a.avatar_source, avatar_motif: a.avatar_motif || null, handle: a.handle || m.handle, memberships: a.memberships || [] }), (error) => ({ error }))
+        .then((a) => ({ avatar_url: a.avatar_url, avatar_source: a.avatar_source, avatar_motif: a.avatar_motif || null, handle: a.handle || m.handle, memberships: a.memberships || [],
+          deleted_at: a.deleted_at || null }), (error) => ({ error }))
         .then((got) => { profileOf.set(m.id, got); return got; });
       profileOf.set(m.id, reading);
       reading.then((got) => { if (slot.isConnected !== false) fill(got); });
@@ -602,7 +606,7 @@ window.Maity = window.Maity || {};
       const memberBase = (list) => list.filter((x) => M.trust.MEMBER_ROLES.includes(x.base));
       let own = memberBase(M.trust.projectRoles(ctx, (list) => { own = memberBase(list); if (own.length) fill(); }));
       const fill = () => {
-        const offered = M.trust.offered(ctx, M.trust.MEMBER_ROLES).concat(own.map((x) => x.name));
+        const offered = M.trust.offeredRoles(ctx, null, { member: true }).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
         M.trust.fillRoles(pick, offered, pick.value || M.trust.currentValue(m), M.trust.currentValue(m), own, m);
       };
@@ -632,6 +636,8 @@ window.Maity = window.Maity || {};
       if (m.kind !== "agent" || !Array.isArray(m.bridges)) return null;
       const mine = ownAgent(m);
       const byId = ctx.memberById || {};
+      // Not M.trust.ownAgent (tsk-kgph82yystd8): this asks only for the owner of whatever member
+      // a bridge names, with no kind check, and a removed one still counts; kept as it is.
       const owns = (id) => !!byId[id] && byId[id].owner_id === ctx.me.id;
       const serving = m.bridging_for || [];
       if (!mine && !ctx.canAdmin && !m.bridges.some((c) => owns(c.member_id)) && !serving.some((c) => owns(c.member_id))) return null;
@@ -707,7 +713,22 @@ window.Maity = window.Maity || {};
         : h("span", { class: "ok" }, done));
     }
 
-    return { pausedText, act, ownAgent, credentialsPart, picturePart, teamForm, pausePart, dormantPart, isolatePart, removePart, reportsToPart, rolePart, expertPart, bridgesPart };
+    // The owner's preferences switch (§19.4), where the hub sends the field: one condition for the Members
+    // row and the Agents card (tsk-kgph82yystd8). The admin's Members row asks it for one's own agent only.
+    function preferencesPart(m) {
+      return M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null;
+    }
+
+    // What its owner sets on one's own agent, in this order wherever it stands together: whom it reports to,
+    // its role, an expert's fields (§2.3, §3.1, §6.2), each part with its own conditions. The Members row
+    // without members:admin and the Agents card draw it; the admin's Members row has the edit form instead
+    // and the expert's fields alone. Each place keeps its own set and order around it (tsk-kgph82yystd8).
+    function ownerSets(m, memberPath) {
+      return [reportsToPart(m, memberPath), rolePart(m, memberPath), expertPart(m, memberPath)];
+    }
+
+    return { pausedText, act, ownAgent, credentialsPart, picturePart, teamForm, pausePart, dormantPart, isolatePart, removePart, reportsToPart, rolePart, expertPart, bridgesPart,
+      preferencesPart, ownerSets };
   }
   M.memberParts = memberParts;
   M.presenceNodes = presenceNodes;
@@ -816,6 +837,13 @@ window.Maity = window.Maity || {};
     const edits = new Map();
     const P = memberParts(ctx, { status, keyed, edits, open, reload, redraw });
     const { act, pausedText, ownAgent } = P;
+    // One's own agent that is still a member: the list's Manage, Only my agents and the link to one's
+    // own agents ask it, as Agents lists active agents only. A removed one is a look back, no management
+    // (tsk-7q3epb5b70ww); an admin's Manage stays, by members:admin.
+    const ownLive = (m) => ownAgent(m) && !m.removed_at;
+    // Who may open a row's Manage now: an admin, or the owner of a live agent. A row left open from
+    // before (the agent removed since) draws no panel and is closed (tsk-7q3epb5b70ww).
+    const mayManage = (m) => ctx.canAdmin || ownLive(m);
 
     // The Keep the Why commitment (docs/api.md §6.23), per instance: when it
     // confirmed, or by when it is to; past that without a confirmation a
@@ -920,13 +948,15 @@ window.Maity = window.Maity || {};
       const memberPath = ctx.base + "/members/" + encodeURIComponent(m.id);
       const self = m.id === ctx.me.id;
       // Without members:admin, one's own agent's row holds what its owner
-      // sets (§2.3, §6.18, §19.4): whom it reports to, its rulebook, its
-      // preferences switch.
+      // sets (§2.3, §6.18, §19.4): whom it reports to, its preferences
+      // switch, its rulebook, its credentials (as on its Agents card, for a
+      // live membership of one's own), its bridges and its rest, in the
+      // order the admin's row and the Agents card use (tsk-3y3p7k819gs9).
       if (!ctx.canAdmin) {
         return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" },
-          P.reportsToPart(m, memberPath), P.rolePart(m, memberPath), P.expertPart(m, memberPath),
-          M.preferences && "owner_preferences" in m ? M.preferences.ownerToggle(ctx, m) : null,
-          P.teamForm(m, memberPath), P.dormantPart(m, memberPath), P.bridgesPart(m, memberPath)));
+          P.ownerSets(m, memberPath), P.preferencesPart(m),
+          P.teamForm(m, memberPath), ownAgent(m) && !m.removed_at ? P.credentialsPart(m) : null,
+          P.bridgesPart(m, memberPath), P.dormantPart(m, memberPath)));
       }
       const parts = [editForm(m, memberPath, self)];
       if (m.kind === "agent" && M.agentParts) {
@@ -937,7 +967,7 @@ window.Maity = window.Maity || {};
       // form, a human's as an agent's.
       parts.push(P.expertPart(m, memberPath));
       if (m.kind === "agent") {
-        if (ownAgent(m) && M.preferences && "owner_preferences" in m) parts.push(M.preferences.ownerToggle(ctx, m));
+        if (ownAgent(m)) parts.push(P.preferencesPart(m));
         parts.push(P.picturePart(m), P.teamForm(m, memberPath), P.credentialsPart(m), P.bridgesPart(m, memberPath), P.pausePart(m, memberPath), P.dormantPart(m, memberPath), P.isolatePart(m, memberPath), blockPart(m));
       }
       parts.push(P.removePart(m, memberPath, self, () => { if (self) M.route.go("/all"); }));
@@ -955,22 +985,20 @@ window.Maity = window.Maity || {};
       // or the role proxy, and lowering an owner, only from an owner (owner_only):
       // a non-owner is not offered them. The member's own trust and role stay
       // offered (a project role included), so saving other fields never changes them.
-      const trustOffered = (ctx.isOwner ? M.trust.TRUSTS : M.trust.owner(m) ? ["owner"] : ["member", "guest"])
-        .filter((t) => t !== "owner" || m.kind === "human");
-      if (m.trust && !trustOffered.includes(m.trust)) trustOffered.push(m.trust);
+      const trustOffered = M.trust.offeredTrusts(ctx, m.kind === "human" ? "human" : "agent", { edit: true, current: m });
       const trust = keyed("trust:" + m.id, h("select", { id: id("trust") }, trustOffered.map((t) => h("option", { value: t }, M.trust.trustWord(t)))));
       trust.value = draft.trust !== undefined ? draft.trust : m.trust;
       const role = keyed("role:" + m.id, h("select", { id: id("role") }));
       // The role proxy goes with trust admin only (proxy_needs_admin): with any
       // other trust it is not offered, and a proxy whose trust changes becomes a coder.
+      // A human is offered it only as a proxy from before the rule (proxy_is_for_agents).
       // The project's own roles follow the built-in ones, on any base (§2.3).
       let own = M.trust.projectRoles(ctx, (list) => { own = list; fillRoles(); });
       const fillRoles = () => {
         // A kept project role's member starts on its keep choice (M.trust.currentValue).
         const current = M.trust.currentValue(m);
         const wanted = role.value || (draft.role !== undefined ? draft.role : current);
-        const proxyOk = trust.value === "admin" && (ctx.isOwner || m.role === "proxy");
-        const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || proxyOk)).concat(own.map((x) => x.name));
+        const offered = M.trust.offeredRoles(ctx, trust.value, { current: m }).concat(own.map((x) => x.name));
         if (m.role && m.role !== "proxy" && !offered.includes(m.role)) offered.push(m.role);
         M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? current : "coder", own, m);
       };
@@ -1117,6 +1145,7 @@ window.Maity = window.Maity || {};
               columns.map((c) => h("th", { scope: "col", role: "columnheader" }, c.title)),
               acts ? h("th", { scope: "col", role: "columnheader" }, M.t("members.col.actions")) : null)),
             h("tbody", { role: "rowgroup" }, list.map((m) => {
+              if (open.has(m.id) && !mayManage(m)) { open.delete(m.id); edits.delete(m.id); }
               const expanded = open.has(m.id);
               const rowId = "member-manage-" + m.id;
               const row = h("tr", { class: "member" + (m.paused ? " paused" : "") + (m.id === wanted ? " wanted" : ""), role: "row", "data-member": m.id },
@@ -1127,7 +1156,7 @@ window.Maity = window.Maity || {};
                   return td;
                 }),
                 !acts ? null : h("td", { class: "member-actions", "data-label": M.t("members.col.actions"), role: "cell" }, chatLink(m),
-                  !ctx.canAdmin && !P.ownAgent(m) ? null : keyed("manage:" + m.id, h("button", {
+                  !mayManage(m) ? null : keyed("manage:" + m.id, h("button", {
                     type: "button",
                     class: "small",
                     "aria-expanded": expanded ? "true" : "false",
@@ -1169,7 +1198,7 @@ window.Maity = window.Maity || {};
       // Two tables, humans and agents, in the hub's order; the levels by trust are the
       // Organisation tree's only (the maintainer, 2026-11-01). Only my agents keeps one's own agents.
       const humans = mineOnly ? [] : items.filter((m) => m.kind === "human");
-      const agents = items.filter((m) => m.kind === "agent" && (!mineOnly || ownAgent(m)));
+      const agents = items.filter((m) => m.kind === "agent" && (!mineOnly || ownLive(m)));
       const role = { title: M.t("members.col.role"), cell: (m) => [M.trust.words(m), expertLine(m) ? [h("br"), expertLine(m)] : null] };
       const presence = { title: M.t("members.col.presence"), presence: true, cell: (m) => presenceNodes(m, ctx.canAdmin, ctx) };
       const joined = { title: M.t("members.col.joined"), cell: (m) => formatTime(m.joined_at) };
@@ -1191,18 +1220,23 @@ window.Maity = window.Maity || {};
       }
       M.dom.keepImages(box, fresh);
       append(clear(box), Array.from(fresh.childNodes));
+      agentsLink();
     }
 
-    const ownHere = ctx.me.kind === "human" && items.some(ownAgent);
     // Bringing someone in (the maintainer, 2026-10-31): a person on the invitations page with this project
     // chosen, an agent on this project's Agents with the join panel open (2026-11-01). A guest brings no agent (§3.1).
-    append(root, M.teamHead(ctx, "team"),
-      h("p", { class: "muted" }, M.t("members.hint", { project: ctx.project.name || ctx.slug }),
-        ctx.canAdmin ? [" ", M.t("members.hint.admin")] : null,
+    // Drawn with the list, so a removal the refresh brings changes it too (tsk-7q3epb5b70ww).
+    const linkSlot = h("span", { class: "members-agents-link" });
+    function agentsLink() {
+      const ownHere = ctx.me.kind === "human" && items.some(ownLive);
       // A guest brings no agent (§3.1): no way there said to them.
       // Nor an outsider, who joins no agent to a project they are no member of.
-      M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
-        ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null),
+      append(clear(linkSlot), M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
+        ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null);
+    }
+    append(root, M.teamHead(ctx, "team"),
+      h("p", { class: "muted" }, M.t("members.hint", { project: ctx.project.name || ctx.slug }),
+        ctx.canAdmin ? [" ", M.t("members.hint.admin")] : null, linkSlot),
       status.el, box);
     // The blocked people for the filter; the members are shown whatever this read answers.
     await reloadBlocked();
@@ -1222,10 +1256,11 @@ window.Maity = window.Maity || {};
     ctx.every(PRESENCE_MS, async () => {
       try {
         const fresh = (await M.api.getAll(ctx.base + "/members")).items;
-        const ids = (list) => list.map((m) => m.id).sort().join(" ");
+        // Each member's id with its removal: one removed since (it stays listed, a look back) counts as a change.
+        const ids = (list) => list.map((m) => m.id + "@" + (m.removed_at || "")).sort().join(" ");
         const same = ids(fresh) === ids(items);
         items = fresh;
-        // Someone joined or left: redraw (focus kept); else presence in place.
+        // Someone joined, left or was removed: redraw (focus kept); else presence in place.
         // The page's member list follows, so every name on it — a global
         // name where a handle is now shared (§6.3) — agrees with the rows.
         if (!same) {

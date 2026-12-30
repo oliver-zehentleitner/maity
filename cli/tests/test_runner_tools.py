@@ -268,6 +268,38 @@ def test_a_rollback_while_an_update_runs_is_refused_and_overwrites_nothing(
     assert (done.version, done.previous_version) == ("1.1.0", "1.2.0")
 
 
+def test_the_tool_lock_fails_fast_without_wait_and_waits_with_it(tmp_path: Path) -> None:
+    """Held from another open file, as another process holds it: without `wait` Busy at once
+    with the tool named; with `wait` the lock is taken once the holder lets go."""
+    import fcntl
+    import os
+    import threading
+
+    (tmp_path / "codex").mkdir()
+    fd = os.open(tmp_path / "codex" / tools.LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    inside = threading.Event()
+
+    def waiter() -> None:
+        with tools.locked(tmp_path, "codex"):
+            inside.set()
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(tools.Busy) as busy:
+            with tools.locked(tmp_path, "codex", wait=False):
+                pass
+        assert str(busy.value) == "codex: an install or update is running"
+        thread = threading.Thread(target=waiter, daemon=True)
+        thread.start()
+        assert not inside.wait(0.3)  # still waiting while the lock is held
+    finally:
+        os.close(fd)
+    assert inside.wait(10)
+    thread.join(10)
+    with tools.locked(tmp_path, "codex", wait=False):  # released again on exit
+        pass
+
+
 def test_a_version_that_does_not_run_is_removed_and_reported(
     tmp_path: Path, fake: FakeInstaller
 ) -> None:

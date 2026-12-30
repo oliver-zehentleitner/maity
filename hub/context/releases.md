@@ -28,6 +28,26 @@ announces a release that this very write made ready, then freezes
 serves what was frozen: it is the record of what shipped, and later edges,
 observations or cards do not change it (docs/api.md §6.7).
 
+Which card write "can change an input" is decided from what the write
+touched, in `releases.recheck` (`written`, `edges`). A write rechecks when
+it wrote the release card, a card the release ships, or `ships_with`
+edges, because groups reach past the release. A write to any other card
+returns after the open-release select. The probe, a checklist tick, a
+repository change and a GitLab project token set or removed always
+recheck. The probe source can also change where nothing rechecks, for
+example a source choice made on a read, a transfer, or a token the forge
+rejects. For those, the release keeps the last `probe_configured` it saw
+(`probe_seen` in its data), and any card write rechecks once that value
+differs. That keeps the catch-up the unconditional call gave, at the cost
+of one project read. Rejected alternative: call `recheck`
+after every card write and compute `_live` once per transaction,
+memoised on the connection, for `_refuse_unready`, `close` and `recheck`
+to share. A title edit on an unrelated card would still pay for the
+whole release, and `_refuse_unready` judges the card as it will be
+stored, so it sees another state than `close` does. When in doubt a
+write rechecks: a missed `release_ready` costs more than a spare
+computation.
+
 **Reason:** the event is written in the same transaction as the change
 that caused it, so it is never lost and never doubled, and readiness on
 the card cannot drift from what the reader computes.

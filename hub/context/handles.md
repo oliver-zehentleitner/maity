@@ -153,7 +153,7 @@ for every rule of §6.24 unchanged.
 **Evidence:** confirmed
 **Source:** the coordinating agent's decision on card tsk-cxs48sjv3mdp, 2026-12-06 ("A": one defensive hub test whose name says the rows are hand-made, the contract naming the key as a safeguard, no behaviour change); code reading at c0496f38; `docs/api.md` §8.6 ("Aliases", "Members only")
 **See:** handles.md#a-rename-and-a-creation-take-a-lock-on-the-handle-they-want-not-one-on-the-whole-scope — ddfd0481-7a0a-4ebd-8a33-fc5e5c2787e1 — as of 2026-12-07
-**Revisit when:** a route moves a profile to another owner: its alias rows keep the old owner's id as their `scope`, so the new owner's scope would not see them and one long form could then find two of the new owner's profiles
+**See:** https://github.com/oliver-zehentleitner/maity — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 `mentions.resolve` and the cross-project chat's `cross_chats._resolve` refuse a long form `@owner/handle` that
 finds several members, under the key `owner/handle` as written, with the agents' current global names. No write
@@ -162,7 +162,7 @@ of the hub produces that case today. The decision is confirmed; that the case ca
 live alias and an open placement's reservation of the owner alike; `handles.rename` is the only writer of an
 alias row and files the old handle in the transaction that gives the new one, and it removes an alias row when
 its own id takes the handle back; a human's handles and aliases are unique among all humans, and a deleted
-account keeps both taken; and no route changes a profile's owner. A deleted agent profile is the one case that
+account keeps both taken; and a profile's owner never changes. A deleted agent profile is the one case that
 releases names: `DELETE /agents/{id}` retires its aliases (`handles.retire`, `live` cleared), so they leave the
 owner's scope with its handle and another profile of that owner may take them. That cannot produce the case
 either: `delete_profile` removes every active membership and takes the profile out of its cross-project chats

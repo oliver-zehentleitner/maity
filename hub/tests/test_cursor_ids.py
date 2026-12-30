@@ -85,6 +85,28 @@ def test_a_cursor_whose_id_no_driver_binds_is_invalid(
     assert refused.json()["error"]["details"]["fields"] == {"cursor": "invalid"}
 
 
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("", True),
+        ("tsk-x", True),
+        ("tsk-\U0001f600x", True),  # an astral character: JSON's surrogate pair, decoded
+        ("\U0010ffff", True),
+        (chr(0xE000), True),  # a private-use character next to the surrogates
+        ("tsk-\x00x", False),
+        ("tsk-\ud800x", False),  # a lone high half
+        ("tsk-\udfffx", False),  # a lone low half
+        # Both halves, as two characters: UTF-8 takes neither.
+        (f"tsk-{chr(0xD83D)}{chr(0xDE00)}x", False),
+        (None, False),
+        (["tsk-x"], False),
+    ],
+)
+def test_a_bindable_text_is_one_without_a_nul_or_a_surrogate(text: Any, expected: bool) -> None:
+    """`paging.bindable`: what a driver binds as text, on every database (tsk-tjjgzhepgpdp)."""
+    assert paging.bindable(text) is expected
+
+
 # --- the cursor's time (tsk-vve8mbd2hh9x) ---------------------------------------------------
 #
 # A time cursor whose time has no zone, or lies out of the datetime range once in UTC, is

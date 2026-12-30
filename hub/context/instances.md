@@ -738,3 +738,85 @@ later `last_seen_at` is the session that was in use.
 - Prefer an open session outright in the shared read: a behaviour change for the digest, which then
   never reports `session_ended` for an open session that started before an ended one; that only
   happens after a hub clock steps back, and was left as it is.
+
+## One mention resolver for both chat kinds; which memberships an instance mention may name stays a parameter
+
+**Id:** fe98514b-2699-48f8-8491-3b27e30c560f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-s8ss5vewfjg8 (audit tsk-hgnbapyw7hnh), the lead's order to keep any difference between the two copies explicit or report it; code reading at 571af8f4; `hub/tests/test_mention_routes.py` (`test_an_instance_attached_only_elsewhere`); docs/api.md §8.6, §9.5, §6.17
+**See:** instances.md#an-instance-mention-resolves-to-any-live-instance-a-paused-one-included-a-malformed-suffix-is-a-boundary-a-well-formed-unknown-id-voids-the-mention — c0e6530a-5ee3-4f19-bad7-739619f7d468 — as of 2026-12-14
+**Revisit when:** §9.5 says which project's instances a cross-project chat's instance mention names, or a cross-project chat gets a project of its own
+
+`mentions.resolve` and `cross_chats._resolve` each read their members (a project's active
+members, a cross-project chat's current participants) and hand them to one core,
+`mentions.resolve_among`, which holds §8.6's rule once: aliases, the human with that current
+handle first, `ambiguous_mention`, instances and their successors through one
+`mentions.known_instances`, and the caps. One `mentions.charge(conn, limiter, key, count)` counts
+pings on a membership's budget and on a cross-project chat owner's. The two copies differed in one
+rule, and it is kept as the core's `memberships` argument: a project's text names an instance of
+the agent's membership in that project (the membership ids it read), a cross-project chat one of
+any of the agent's active memberships (a select of them, so no statement is added).
+
+**Reason:** a change to the mention rule had to be made twice and nothing held the copies equal.
+The instance scope was not unified because the copies answered differently on the same input and
+the card asked for no behaviour change; the cross-project chat is no project's, so "this
+project's memberships" has no meaning there, and whether it should name only one project's
+instances is the contract's to say.
+
+**Rejected alternatives:**
+- Pass `{member_id: membership ids}` read in Python for the cross-project chat as well: one more
+  statement on every cross-project post that names an instance.
+- Narrow the cross-project chat to one project's memberships (or widen the group chat to all): a
+  behaviour change a clean-up does not make.
+
+## An owner who may act without being a member is found by one of two helpers: one raises, one falls through
+
+**Id:** a06e847d-923d-4132-825a-38f1f80dea5f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-12ar0qkfg95p (clean-up audit), the survey of the copies at 36c6cb4f and the lead's order to keep every difference a helper would erase; docs/api.md §2.3, §3.1 ("Who changes it", "The owner changes the role"), §6.2, §6.17, §6.18, §19.4
+**Revisit when:** one of the owner's own ways around `members:admin` in `PATCH …/members/{id}` should answer `not_found` instead of leaving the call to the ordinary rules, or the briefing reads should read the caller's membership in the same order
+
+Several routes let the human who owns an agent act on its membership whether or not they are a
+member of the project. They begin the same way: resolve the project, read the member, ask
+`instances.owns_agent`, read the caller's membership or none (`access.membership_or_none`). That
+start is written twice, in `instances`, for the two answers the routes give when the caller is not
+the owner:
+
+- `instances.owner_or_member` **raises**: the owner (member or not) or a member gets through, the
+  caller's membership with it (`reader`, None for an owner outside the project); anyone else, and a
+  member id that does not exist, is `not_found` (§2.3). Used by `team_target` (`team`,
+  `owner_preferences`, `discuss_first`), `patch_dormant` and `_subagents`, which then tells an owner
+  outside the project `join_rule`.
+- `instances.owned_target` **falls through**: `(project, target)` when the caller owns the agent,
+  else None, and the `PATCH` goes on to the ordinary rules, which answer it as they always did,
+  `members:admin` included. Used by `_owner_lifts_line_pause`, `_owner_sets_role` (which tells an
+  owner outside the project `join_rule`) and `_owner_sets_reports_to`. It reads no membership: the
+  line pause's own reads (the instance, its pause) come first, so each caller reads it where it did.
+
+`Change.of_owner(project, caller, membership_id)` is the change such an owner makes, the owner the
+actor (`line.owner_actor`), for the lifted pause, the owner's `reports_to` and the owner's removal
+of an outsider's agent; `join_rule()` is the one refusal of the two routes that give it.
+
+Two reads that begin the same way are left as they are, because a helper would change their
+statements: `list_briefings` reads no membership for the owner, and `read_briefing` reads the
+caller's membership before the member. They use `access.member_row_or_none` and
+`access.membership_or_none` only.
+
+**Reason:** the start was written seven times, and the copies differed in what they answer to a
+caller who is not the owner. A hook of the `PATCH` that answered `not_found` there would take the
+ordinary rules' answer from every admin and member who sends `role`, `reports_to` or a `paused:
+null` for someone else's agent; a route that falls through where it should refuse would show a
+stranger that the project exists. One helper with a flag for that would hide the difference at
+each call; two names keep it in sight.
+
+**Rejected alternatives:**
+- One helper returning `(project, target, reader | None)` for the hooks too: `_owner_lifts_line_pause`
+  would read the membership before its instance and pause checks, one statement more on every call
+  that the hook then leaves to the ordinary rules.
+- `owner_or_member` for `list_briefings` and `read_briefing`: one more read for the owner in the
+  first, the reads in another order in the second, where the card asked for no change at all.
+- A flag on one helper choosing raise or fall through: the same two behaviours behind one name.

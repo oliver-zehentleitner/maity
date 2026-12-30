@@ -204,10 +204,9 @@ def test_the_projects_tell_one_agents_direct_chats_apart(
     assert there[0]["meat_proxy_chat"] is None and there[0]["meat_proxy"] is False
 
 
-def test_the_export_names_the_choices_and_the_deletion_takes_them(
+def test_the_export_names_the_choices(
     owner: flow.Human, agent: flow.Agent, migrated: Engine
 ) -> None:
-    from maity_hub import account_deletion  # noqa: F401  (the deletion's own test is below)
     from maity_hub.routes import me
 
     assert put(owner, agent.id, True).status_code == 204

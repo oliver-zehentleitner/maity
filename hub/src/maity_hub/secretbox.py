@@ -130,7 +130,7 @@ def derive(base: bytes, purpose: str) -> bytes:
 def stored_fallback(conn: Connection, name: str) -> bytes | None:
     """The fallback key stored under `name` (a name registered with
     `instance_settings.register_secret`), or None while it is not made yet."""
-    stored = store.sealed(conn, name)
+    stored = store.stored_key(conn, name)
     return stored if stored is not None and len(stored) == KEY_BYTES else None
 
 
@@ -153,14 +153,14 @@ def prepare_fallback(engine: Engine, secret_key: bytes | None, name: str) -> Non
     stored needs it, so it would only be key material lying in the database."""
     if secret_key is not None:
         with engine.begin() as conn:
-            if store.sealed(conn, name) is not None:
-                store.put_sealed(conn, name, None, None)
+            if store.stored_key(conn, name) is not None:
+                store.remove_stored_key(conn, name)
         return
     with engine.begin() as conn:
-        if store.sealed(conn, name) is not None:
+        if store.stored_key(conn, name) is not None:
             return
     try:
         with engine.begin() as conn:
-            store.add_sealed(conn, name, os.urandom(KEY_BYTES))
+            store.add_stored_key(conn, name, os.urandom(KEY_BYTES))
     except IntegrityError:
         pass  # another request or replica made it first; its key stands

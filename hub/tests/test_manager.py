@@ -313,6 +313,33 @@ def test_a_reviewers_pause_and_edge_wait_for_a_humans_go(
     assert seat.status_code == 202, seat.text
 
 
+def _handle(engine: Engine, agent_id: str) -> str:
+    with engine.connect() as conn:
+        found: str = conn.execute(
+            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == agent_id)
+        ).scalar_one()
+    return found
+
+
+def test_a_managers_consent_request_names_members_by_handle(
+    owner: flow.Human, team: dict[str, Any], migrated: Engine, make_client: ClientFactory
+) -> None:
+    """§2.3 naming rule: the request a human reads names the member and the manager by their
+    handles, never by member id (tsk-kj17zr6m1mv2 item 4)."""
+    manager = team["manager"]
+    reviewer = flow.agent(make_client, owner, role="reviewer", reports_to=manager.id).id
+    name, boss = _handle(migrated, reviewer), _handle(migrated, manager.id)
+    assert reviewer not in name and manager.id not in boss
+    paused = member(manager, reviewer, {"paused": {"reason": "too many cards"}}).json()
+    assert paused["title"] == f"Pause {name}"
+    summary = f"{boss} asks, as the manager of {name}, for this change of its membership."
+    assert paused["summary"] == summary
+    moved = member(manager, reviewer, {"reports_to": team["first"].id}).json()
+    assert moved["title"] == f"Change {name}'s lead"
+    assert reviewer not in moved["title"] + moved["summary"]
+    assert manager.id not in moved["summary"]
+
+
 def test_an_isolated_managers_change_is_refused_at_the_go(
     owner: flow.Human, team: dict[str, Any], migrated: Engine
 ) -> None:

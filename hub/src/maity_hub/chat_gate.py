@@ -41,7 +41,7 @@ from typing import Any
 from sqlalchemy import Connection, false, insert, null, select, true, update
 from sqlalchemy.sql.elements import ColumnElement
 
-from maity_hub import chat_access, chat_access_history, clock
+from maity_hub import agent_owners, chat_access, chat_access_history, clock
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from maity_hub.ids import new_id
@@ -126,26 +126,15 @@ class Verdict:
     denied: bool
 
 
-def owners_of(conn: Connection, agent_ids: Iterable[str]) -> dict[str, str]:
-    wanted = {a for a in agent_ids if a}
-    if not wanted:
-        return {}
-    return dict(
-        conn.execute(
-            select(t.agent_profile.c.id, t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id.in_(wanted)
-            )
-        ).all()
-    )
-
-
 def parties(conn: Connection, current: list[Any]) -> list[Party]:
     """The chat's participants and the bridges serving them across owners, each once."""
     from maity_hub import group_chats  # group_chats calls this module
 
     carried = group_chats.carriers(conn, [s.membership_id for s in current])
     bridges = [b for s in current for b in carried.get(s.membership_id, [])]
-    owners = owners_of(conn, [*(s.agent_id for s in current), *bridges])
+    ids = [a for a in (*(s.agent_id for s in current), *bridges) if a]  # a human stay: none
+    # In chunks of 500 by design (one statement up to 500 ids): under bind-parameter limits.
+    owners = agent_owners.owners_of(conn, ids)
     found: dict[str, Party] = {}
     for s in current:
         if s.agent_id:
@@ -180,13 +169,20 @@ def _names_agent(entry: Any, entries: _Entries, agent_id: str) -> bool:
     return bool(entry.agents_all) or agent_id in entries.own[entry.id]
 
 
-def _allows(entry: Any, entries: _Entries, party: Party, project_id: str, now: Any) -> bool:
+def _allows(entry: Any, entries: _Entries, party: Party, project_id: str | None, now: Any) -> bool:
+    """Whether the allow entry covers `party`, met in `project_id` or, with None, in no project
+    (an agent chat, §9.8). With no project only a side's entry can cover: a `project` entry
+    names a project and never matches None. In a project an entry with `incoming: "manual"`
+    covers nobody and counts as no entry (§9.6, "In a project nothing changes"): the chat mode
+    is a mode of the agent chat alone. With no project it covers the pair as any other."""
     if entry.kind != chat_access.ALLOW:
         return False
     if entry.until is not None and entry.until <= now:
         return False  # an allow entry whose `until` has passed covers nothing
     if entry.project_id is not None:
-        return bool(entry.project_id == project_id)
+        return project_id is not None and bool(entry.project_id == project_id)
+    if project_id is not None and entry.incoming == chat_access.MANUAL:
+        return False
     if entry.owner_id != party.side:
         return False
     if party.kind == "human":
@@ -196,14 +192,22 @@ def _allows(entry: Any, entries: _Entries, party: Party, project_id: str, now: A
     return entry.their_agents == chat_access.LIST and party.member_id in entries.theirs[entry.id]
 
 
-def _denies(entry: Any, party: Party, project_id: str) -> bool:
+def _denies(entry: Any, party: Party, project_id: str | None) -> bool:
+    """Whether the deny entry names `party`, its side, or the project it is met in. Each
+    subject is compared only where the entry has it: an entry that names no project never
+    matches a judgement made with no project (`project_id` None), and one that names a
+    project never matches there either."""
     if entry.kind != chat_access.DENY:
         return False
     return bool(
-        entry.owner_id == party.side
+        (entry.owner_id is not None and entry.owner_id == party.side)
         or (entry.subject_human_id is not None and entry.subject_human_id == party.member_id)
         or (entry.subject_agent_id is not None and entry.subject_agent_id == party.member_id)
-        or entry.project_id == project_id
+        or (
+            entry.project_id is not None
+            and project_id is not None
+            and entry.project_id == project_id
+        )
     )
 
 
@@ -212,9 +216,10 @@ def judge(
     owner: str,
     met: list[Party],
     entries: _Entries,
-    project_id: str,
+    project_id: str | None,
 ) -> Verdict:
-    """The verdict on one agent of `owner` meeting `met` in a chat of `project_id`."""
+    """The verdict on one agent of `owner` meeting `met` in a chat of `project_id`, or, with
+    None, in no project: there only the entries that name a side, a human or an agent count."""
     others = [p for p in met if p.side != owner]
     if not others:
         return Verdict(None, False)
@@ -251,7 +256,7 @@ def refuse_denied(conn: Connection, conversation: Any, current: list[Any], agent
     if not ON:
         return
     met = parties(conn, current)
-    owner = owners_of(conn, [agent_id])[agent_id]
+    owner = agent_owners.owners_of(conn, [agent_id])[agent_id]
     if judge(agent_id, owner, met, _entries(conn, [owner])[owner], conversation.project_id).denied:
         raise ApiError(
             403,
@@ -268,7 +273,7 @@ def lock_for_yes(conn: Connection, owner: str, project_id: str, agent_ids: Itera
     That is the order a write under `/me/chat-access` takes them in (`chat_access._lock`, then
     `recheck`), so `owner_yes` counts and writes the owner's entries under the human's lock and
     the `recheck` after it takes no project lock out of order. Without such an agent, nothing."""
-    if owner not in owners_of(conn, agent_ids).values():
+    if owner not in agent_owners.owners_of(conn, [a for a in agent_ids if a]).values():
         return
     from maity_hub import events
 
@@ -285,7 +290,7 @@ def owner_yes(conn: Connection, conversation: Any, current: list[Any], agent_id:
     if not ON:
         return
     met = parties(conn, current)
-    owner = owners_of(conn, [agent_id])[agent_id]
+    owner = agent_owners.owners_of(conn, [agent_id])[agent_id]
     sides: dict[str, tuple[list[str], bool]] = {}
     for party in met:
         if party.side == owner:
@@ -590,17 +595,13 @@ def switch_on(engine: Any) -> int:
     return len(chats)
 
 
-def sides_of(conn: Connection, current: list[Any]) -> list[str]:
-    """The sides of a chat now: the human of each, in the order first met."""
-    return list(dict.fromkeys(p.side for p in parties(conn, current)))
-
-
-def boundary(conn: Connection, project_id: str, author: str, body: str, sides: list[str]) -> None:
+def boundary(conn: Connection, project_id: str, body: str) -> None:
     """Where a chat text may come to cross the owner boundary (§9.6): every path that stores a
     `chat` message calls this after validating it and before storing it, whatever the sides
-    at that moment. The check of such texts for dangerous content is to sit here (a later
-    card); today nothing is checked and every message passes."""
-    del conn, project_id, author, body, sides
+    at that moment. The check of such texts for dangerous content is to sit here (card
+    tsk-5xqzz2scmebr); today nothing is checked and every message passes. The callers pass
+    nothing they would have to read for it: the check, when it comes, reads what it needs."""
+    del conn, project_id, body
 
 
 def hold(
@@ -639,7 +640,9 @@ def gate(
     if not ON or mine.trust in LEAD_TRUSTS:
         return audience, []
     author = mine.principal_id
-    side = owners_of(conn, [author]).get(author, author) if mine.row.agent_id else author
+    side = (
+        agent_owners.owners_of(conn, [author]).get(author, author) if mine.row.agent_id else author
+    )
     m = t.membership.c
     rows = conn.execute(
         select(

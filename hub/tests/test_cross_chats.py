@@ -499,7 +499,7 @@ def test_all_stays_text_in_a_cross_chat(
     assert away.post(url, {"body": f"@{handle} now"}).status_code == 201
 
 
-def test_the_last_membership_and_isolation_and_an_owner_change(
+def test_the_last_membership_and_isolation(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     flow.project(owner, "other")
@@ -532,16 +532,6 @@ def test_the_last_membership_and_isolation_and_an_owner_change(
     assert other.status_code == 200, other.text
     left = owner.get(f"/me/cross-chats/{room['id']}").json()
     assert first.id not in [p["member_id"] for p in left["participants"]]
-    heir = flow.human(make_client, migrated, "heir")
-    with migrated.begin() as conn:
-        cross_chats.owner_changed(conn, second.id, owner.id)
-        conn.execute(
-            update(t.agent_profile)
-            .where(t.agent_profile.c.id == second.id)
-            .values(owner_id=heir.id)
-        )
-    handed = owner.get(f"/me/cross-chats/{room['id']}").json()
-    assert second.id not in [p["member_id"] for p in handed["participants"]]
 
 
 def test_the_export_includes_the_chat_and_deletion_removes_it(

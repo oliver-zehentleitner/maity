@@ -95,6 +95,19 @@ def account_overrides(
     return found
 
 
+def project_overrides(conn: Connection, project_ids: list[str], name: str) -> dict[str, Any]:
+    """The override row of `name` on each of several projects, by project id: a project with
+    no row is not in the answer. One statement for every `chunks.CHUNK` ids, none for none."""
+    lo = t.limit_override.c
+    found: dict[str, Any] = {}
+    for ids in chunks(project_ids):
+        for row in conn.execute(
+            select(t.limit_override).where(lo.project_id.in_(ids), lo.name == name)
+        ):
+            found[row.project_id] = row
+    return found
+
+
 def _number(value: object) -> int:
     from maity_hub import limits
 

@@ -14,9 +14,9 @@ from starlette.concurrency import run_in_threadpool
 from maity_hub import attachment_store, idempotency, paging, reports
 from maity_hub import tables as t
 from maity_hub.admin import require_instance_admin
+from maity_hub.clock import ts
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import forbidden, invalid, not_found
-from maity_hub.views import ts
 
 router = APIRouter()
 

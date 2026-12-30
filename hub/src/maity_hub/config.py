@@ -8,12 +8,12 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
-from maity_hub import github_app, secretbox
+from maity_hub import github_app, policy, secretbox
 from maity_hub.github_app import GitHubApp
 from maity_hub.mail import environment as mail_environment
 from maity_hub.mail.environment import MailEnvironment
@@ -33,9 +33,19 @@ _COMMIT = re.compile(r"[0-9a-fA-F]{40}")
 _WILDCARD_HOSTS = {"0.0.0.0", "::"}
 
 # Settings whose empty value is a value, not unset: MAITY_WEB_DIR set and empty serves no
-# dashboard (the chart's `config.dashboard: false`). Kept in `Settings.environment` when empty,
-# so the admin's overview shows it as set (§16.14, settings_overview).
-EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR"})
+# dashboard (the chart's `config.dashboard: false`); MAITY_FORGE_HOSTS set and empty is an
+# empty read list, `gitlab.com` included (§17.4.1). Kept in `Settings.environment` when
+# empty, so the admin's overview shows it as set (§16.14, settings_overview).
+EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR", "MAITY_FORGE_HOSTS"})
+
+# MAITY_FORGE_HOSTS while it is unset: GitLab's own host is read (§16.14, §17.4.1).
+DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
+
+# MAITY_DECISION_MODEL (§16.14): `any`, the default, is the router and an owner's own endpoint.
+DECISION_MODELS = ("off", "openrouter", "any")
+# MAITY_DECISION_MODEL_THRESHOLD (§16.14), decision_model.THRESHOLD: the default for owners who
+# set no threshold of their own (§11.9), not a floor.
+DECISION_MODEL_THRESHOLD = 0.9
 
 
 class ConfigError(ValueError):
@@ -54,6 +64,16 @@ class AttachmentS3:
     region: str | None = None
     access_key_id: str | None = field(default=None, repr=False)
     secret_access_key: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
+class ProviderClient:
+    """`MAITY_SIGN_IN_<PROVIDER>_CLIENT_ID` and `…_CLIENT_SECRET` (§2.11.1): a sign-in
+    provider's client, both set or the client is missing. Neither is ever in a repr, a log or
+    an answer."""
+
+    client_id: str = field(repr=False)
+    client_secret: str = field(repr=False)
 
 
 # The CLI as published on PyPI (§3.2); a fork points MAITY_CLI_INSTALL at its own.
@@ -79,10 +99,10 @@ class Settings:
     # MAITY_FORGE_INSTANCE_NAMESPACES: the operator's own namespaces, in lower case, the only
     # ones the instance token reads for (§11.4); empty: it serves no project.
     forge_instance_namespaces: frozenset[str] = frozenset()
-    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). It
-    # names the hosts a forge read built later may request; nothing reads one yet, and it
-    # never chooses a link's kind (§6.1).
-    forge_hosts: tuple[tuple[str, str], ...] = ()
+    # MAITY_FORGE_HOSTS: the operator's read list, `(host, kind)` sorted by host (§16.14). A
+    # project whose host it lists with kind `gitlab` is read as GitLab (§17.4.1); it never
+    # chooses a link's kind (§6.1). Unset: `gitlab.com=gitlab`; set and empty: no host.
+    forge_hosts: tuple[tuple[str, str], ...] = (("gitlab.com", "gitlab"),)
     # MAITY_JOIN_URL: a second hostname that serves the agent join only (§1.1).
     join_url: str | None = None
     # MAITY_CLI_INSTALL: the one line that installs the CLI, wherever the hub tells an
@@ -152,6 +172,14 @@ class Settings:
     sign_in_device_code: bool | None = None
     sign_in_email_link: bool | None = None
     sign_in_password_reset: bool | None = None
+    # MAITY_SIGN_IN_GITHUB, MAITY_SIGN_IN_GITLAB: a sign-in provider's switch when the
+    # environment sets it (§2.11.1, §2.6.6); None leaves it to the instance admin (default off).
+    sign_in_github: bool | None = None
+    sign_in_gitlab: bool | None = None
+    # MAITY_SIGN_IN_GITHUB_CLIENT_*, MAITY_SIGN_IN_GITLAB_CLIENT_*: the providers' clients,
+    # None while either half is unset (§2.11.1).
+    sign_in_github_client: ProviderClient | None = field(default=None, repr=False)
+    sign_in_gitlab_client: ProviderClient | None = field(default=None, repr=False)
     # MAITY_ON_RUNNER_REVOKE: what revoking a runner does to its agents where a project
     # says `inherit` (§15.3, §16): keep, stop, or stop_floor (stop, and a project's keep
     # is refused).
@@ -188,6 +216,10 @@ class Settings:
     # MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT (§16.5, §8.7): bytes of attachments one project
     # may store, from 1 MiB to 1 PiB, or `unlimited`; None leaves it to the instance admin.
     max_attachment_storage_per_project: int | str | None = None
+    # MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN (§16.5, §8.7.1): bytes of attachments one human,
+    # their agents' uploads included, may store in one project, from 1 MiB to 1 PiB, or
+    # `unlimited`; None leaves it to the instance admin.
+    max_attachment_storage_per_human: int | str | None = None
     # MAITY_MAX_ALIASES (§16.5, §6.24): the aliases one human, organisation, agent profile or
     # project may hold, 1–8 and never `unlimited`; None leaves it to the instance admin.
     max_aliases: int | None = None
@@ -211,6 +243,15 @@ class Settings:
     # owner's yes; off (the default), chats and messages reach as before the gate, while the
     # allow and deny entries stay editable (req-5tngzfgp3nne o2).
     agent_firewall: bool = False
+    # MAITY_DECISION_MODEL (`off`, `openrouter`, `any`, §16.14, §11.9): which decision models
+    # owners may have their agents' incoming messages checked by. MAITY_DECISION_MODEL_HOSTS:
+    # the hosts an owner's endpoint may be called on at a private, shared or unique local
+    # address, read only under `any` and empty otherwise. MAITY_DECISION_MODEL_THRESHOLD: the
+    # probability from which a model of the decisions form (JEV) says a message is harmless,
+    # for the owners who set no threshold of their own: a default from 0.5 to 1, no floor.
+    decision_model: str = "any"
+    decision_model_hosts: tuple[str, ...] = ()
+    decision_model_threshold: float = DECISION_MODEL_THRESHOLD
     # MAITY_ROUTE_LIMITS: limits on single routes the operator sets in an emergency, counted per
     # client address in each process; empty, no route has one beyond its own (§1.7).
     route_limits: tuple[RouteLimit, ...] = ()
@@ -233,7 +274,7 @@ class Settings:
         """The join URL's hostname, lower case and without a trailing dot, or None."""
         if self.join_url is None:
             return None
-        return (urlsplit(self.join_url).hostname or "").lower().rstrip(".")
+        return _host(urlsplit(self.join_url).hostname)
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -242,6 +283,7 @@ class Settings:
         public_url = env.get("MAITY_PUBLIC_URL")
         web_dir_env = env.get("MAITY_WEB_DIR")
         public = (public_url or derive_public_url(host, port)).rstrip("/")
+        decision_model = parse_choice(env, "MAITY_DECISION_MODEL", DECISION_MODELS, "any")
         return cls(
             database_url=normalize_database_url(
                 env.get("MAITY_DATABASE_URL", DEFAULT_DATABASE_URL)
@@ -270,7 +312,8 @@ class Settings:
             forge_instance_namespaces=parse_namespaces(
                 env.get("MAITY_FORGE_INSTANCE_NAMESPACES", "")
             ),
-            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", "")),
+            # Unset takes the default; set and empty (or only spaces) is an empty list (§16.14).
+            forge_hosts=parse_forge_hosts(env.get("MAITY_FORGE_HOSTS", DEFAULT_FORGE_HOSTS)),
             allow_plain_http=parse_flag(
                 env.get("MAITY_ALLOW_PLAIN_HTTP", ""), "MAITY_ALLOW_PLAIN_HTTP"
             ),
@@ -279,27 +322,24 @@ class Settings:
             avatar_decode_seconds=parse_number(
                 env, "MAITY_AVATAR_DECODE_SECONDS", 5.0, minimum=0.5, maximum=120
             ),
-            avatar_decode_memory_mb=int(
-                parse_number(env, "MAITY_AVATAR_DECODE_MEMORY_MB", 512, minimum=128, maximum=8192)
+            # Whole numbers, refused with a fraction (`parse_whole`): `2.9` workers were 2.
+            avatar_decode_memory_mb=parse_whole(
+                env, "MAITY_AVATAR_DECODE_MEMORY_MB", 512, 128, 8192
             ),
-            avatar_decodes=int(parse_number(env, "MAITY_AVATAR_DECODES", 2, minimum=1, maximum=64)),
+            avatar_decodes=parse_whole(env, "MAITY_AVATAR_DECODES", 2, 1, 64),
             attachment_store=parse_attachment_store(env),
             attachment_dir=parse_attachment_dir(env),
             attachment_s3=parse_attachment_s3(env),
-            workers=int(parse_number(env, "MAITY_WORKERS", 1, minimum=1, maximum=64)),
-            replicas=int(parse_number(env, "MAITY_REPLICAS", 1, minimum=1, maximum=100)),
-            db_pool_size=int(parse_number(env, "MAITY_DB_POOL_SIZE", 16, minimum=1, maximum=500)),
-            db_max_overflow=int(
-                parse_number(env, "MAITY_DB_MAX_OVERFLOW", 16, minimum=0, maximum=500)
-            ),
+            workers=parse_whole(env, "MAITY_WORKERS", 1, 1, 64),
+            replicas=parse_whole(env, "MAITY_REPLICAS", 1, 1, 100),
+            db_pool_size=parse_whole(env, "MAITY_DB_POOL_SIZE", 16, 1, 500),
+            db_max_overflow=parse_whole(env, "MAITY_DB_MAX_OVERFLOW", 16, 0, 500),
             db_async_pool_size=(
-                int(parse_number(env, "MAITY_DB_ASYNC_POOL_SIZE", 1, minimum=1, maximum=500))
+                parse_whole(env, "MAITY_DB_ASYNC_POOL_SIZE", 1, 1, 500)
                 if env.get("MAITY_DB_ASYNC_POOL_SIZE", "").strip()
                 else None
             ),
-            db_pool_recycle=int(
-                parse_number(env, "MAITY_DB_POOL_RECYCLE", 1800, minimum=0, maximum=86400)
-            ),
+            db_pool_recycle=parse_whole(env, "MAITY_DB_POOL_RECYCLE", 1800, 0, 86400),
             db_statement_timeout=parse_number(
                 env, "MAITY_DB_STATEMENT_TIMEOUT", 30.0, minimum=0, maximum=3600
             ),
@@ -317,10 +357,17 @@ class Settings:
             sign_in_device_code=parse_switch(env, "MAITY_SIGN_IN_DEVICE_CODE"),
             sign_in_email_link=parse_switch(env, "MAITY_SIGN_IN_EMAIL_LINK"),
             sign_in_password_reset=parse_switch(env, "MAITY_SIGN_IN_PASSWORD_RESET"),
+            sign_in_github=parse_provider_switch(env, "github"),
+            sign_in_gitlab=parse_provider_switch(env, "gitlab"),
+            sign_in_github_client=parse_provider_client(env, "github"),
+            sign_in_gitlab_client=parse_provider_client(env, "gitlab"),
             on_runner_revoke=parse_choice(
-                env, "MAITY_ON_RUNNER_REVOKE", ("keep", "stop", "stop_floor"), "keep"
+                env, "MAITY_ON_RUNNER_REVOKE", policy.INSTANCE_RULES, "keep"
             ),
-            ktw_skill_source=parse_skill_source(env.get("MAITY_KTW_SKILL_SOURCE", "")),
+            # Unset is the skill's published tree.
+            ktw_skill_source=parse_skill_url(
+                "MAITY_KTW_SKILL_SOURCE", env.get("MAITY_KTW_SKILL_SOURCE", ""), KTW_SKILL_SOURCE
+            ),
             ktw_skill_commit=parse_skill_commit(
                 env.get("MAITY_KTW_SKILL_SOURCE", ""), env.get("MAITY_KTW_SKILL_COMMIT", "")
             ),
@@ -356,12 +403,24 @@ class Settings:
             max_attachment_storage_per_project=parse_limit(
                 env, "MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT"
             ),
+            max_attachment_storage_per_human=parse_limit(
+                env, "MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN"
+            ),
             # No `unlimited` for these two: other bounds rest on 8 aliases (§6.25), and the
             # stars are at most 1000 (§16.5).
             max_aliases=parse_bounded(env, "MAITY_MAX_ALIASES"),
             max_starred_per_human=parse_bounded(env, "MAITY_MAX_STARRED_PER_HUMAN"),
             max_reads_per_minute=parse_limit(env, "MAITY_MAX_READS_PER_MINUTE"),
             agent_firewall=parse_choice(env, "MAITY_AGENT_FIREWALL", ("on", "off"), "off") == "on",
+            decision_model=decision_model,
+            decision_model_hosts=(
+                parse_decision_model_hosts(env.get("MAITY_DECISION_MODEL_HOSTS", ""))
+                if decision_model == "any"
+                else ()
+            ),
+            decision_model_threshold=parse_decision_model_threshold(
+                env.get("MAITY_DECISION_MODEL_THRESHOLD", "")
+            ),
             route_limits=parse_route_limits(env.get("MAITY_ROUTE_LIMITS", "")),
             public_page_limit=parse_rate(env, "MAITY_PUBLIC_PAGE_LIMIT", (60, 60)),
             badge_limit=parse_rate(env, "MAITY_BADGE_LIMIT", (60, 60)),
@@ -376,9 +435,28 @@ class Settings:
         )
 
 
-def parse_skill_source(value: str) -> str:
-    """Unset is the skill's published tree; anything but an https URL stops the hub."""
-    return parse_skill_url("MAITY_KTW_SKILL_SOURCE", value, KTW_SKILL_SOURCE)
+def _host(name: str | None) -> str:
+    """A host name as two of them are compared: lower case, without the root's trailing dot;
+    empty for none."""
+    return (name or "").lower().rstrip(".")
+
+
+def _origin(value: str) -> SplitResult | None:
+    """`value` split, when it is a scheme, a host, an optional port and at most a closing `/`;
+    None with a user, a password, a path, a query or a fragment, or without a host. A malformed
+    address or port raises `ValueError`. The scheme is the caller's to judge."""
+    parts = urlsplit(value)
+    _ = parts.port  # a port that is not a number raises here
+    if (
+        not parts.hostname
+        or parts.username is not None
+        or parts.password is not None
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    return parts
 
 
 def parse_skill_commit(source: str, value: str) -> str:
@@ -470,19 +548,10 @@ def parse_s3_endpoint(value: str, allow_http: bool) -> str | None:
         return None
     name = "MAITY_ATTACHMENT_S3_ENDPOINT"
     try:
-        parts = urlsplit(value)
-        _ = parts.port  # a port that is not a number raises here
+        parts = _origin(value)
     except ValueError:
         raise ConfigError(f"{name} must be an https URL") from None
-    if (
-        not parts.hostname
-        or any(c.isspace() for c in value)
-        or parts.username is not None
-        or parts.password is not None
-        or parts.query
-        or parts.fragment
-        or parts.path not in ("", "/")
-    ):
+    if parts is None or parts.hostname is None or any(c.isspace() for c in value):
         raise ConfigError(f"{name} must be an https URL without a path, such as https://s3.example")
     if parts.scheme == "https":
         return value.rstrip("/")
@@ -514,7 +583,7 @@ def cluster_internal(host: str) -> bool:
     private address, `localhost`, a name of one label (a service in the same namespace
     or a compose network) or a Kubernetes service name. Anything that resolves through
     public DNS is not."""
-    host = host.lower().rstrip(".")
+    host = _host(host)
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
@@ -613,14 +682,30 @@ def parse_number(
     return number
 
 
+def _whole(value: str, minimum: int, maximum: int) -> int | None:
+    """`value` as a whole number within its range, written in the digits `0` to `9` alone: no
+    sign, no fraction (`2.9`, `2.0`), no exponent, no digit of another script (`isdigit` alone
+    also takes `²`, which `int` refuses, and `٢`, which it reads as 2). None for anything else.
+    The one digit check of `parse_whole`, `parse_limit` and `parse_bounded`, each with its own
+    message (as `net.content_length` reads its header)."""
+    if not (value.isascii() and value.isdigit()):
+        return None
+    try:
+        number = int(value)
+    except ValueError:  # over Python's limit on the digits of a decimal string
+        return None
+    return number if minimum <= number <= maximum else None
+
+
 def parse_whole(env: dict[str, str], name: str, default: int, minimum: int, maximum: int) -> int:
     """A whole number within its range; unset is the default, anything else stops the hub."""
     value = env.get(name, "").strip()
     if not value:
         return default
-    if not value.isdigit() or not minimum <= int(value) <= maximum:
+    number = _whole(value, minimum, maximum)
+    if number is None:
         raise ConfigError(f"{name} must be a whole number from {minimum} to {maximum}")
-    return int(value)
+    return number
 
 
 # The range of each cap of the admin section Limits (§16.5), one table for the environment
@@ -634,6 +719,7 @@ CAP_RANGES: dict[str, tuple[int, int]] = {
     "max_aliases": (1, 8),
     "max_starred_per_human": (1, 1000),
     "max_attachment_storage_per_project": (1024**2, 1024**5),
+    "max_attachment_storage_per_human": (1024**2, 1024**5),
     "max_reads_per_minute": (60, 100000),
     "max_attachment_storage": (1024**3, 1024**5),
 }
@@ -653,9 +739,10 @@ def parse_limit(env: dict[str, str], name: str) -> int | str | None:
     if value == "unlimited":
         return value
     low, high = _cap_range(name)
-    if not value.isdigit() or not low <= int(value) <= high:
+    number = _whole(value, low, high)
+    if number is None:
         raise ConfigError(f"{name} must be a number from {low} to {high}, or unlimited")
-    return int(value)
+    return number
 
 
 def parse_bounded(env: dict[str, str], name: str) -> int | None:
@@ -666,9 +753,10 @@ def parse_bounded(env: dict[str, str], name: str) -> int | None:
     if not value:
         return None
     low, high = _cap_range(name)
-    if not value.isdigit() or not low <= int(value) <= high:
+    number = _whole(value, low, high)
+    if number is None:
         raise ConfigError(f"{name} must be a number from {low} to {high}")
-    return int(value)
+    return number
 
 
 @dataclass(frozen=True)
@@ -779,19 +867,10 @@ def parse_join_url(value: str, public_url: str) -> str | None:
     if not value:
         return None
     try:
-        parts = urlsplit(value)
-        parts.port  # noqa: B018  a malformed port raises here
+        parts = _origin(value)
     except ValueError:
         raise ConfigError(f"MAITY_JOIN_URL is not a URL: {value!r}") from None
-    if (
-        parts.scheme != "https"
-        or not parts.hostname
-        or parts.username is not None
-        or parts.password is not None
-        or parts.path not in ("", "/")
-        or parts.query
-        or parts.fragment
-    ):
+    if parts is None or parts.scheme != "https":
         raise ConfigError(f"MAITY_JOIN_URL must be https://<host> with no path, got {value!r}")
     # The value goes into a shell line unquoted (`join_line`), so the check is on the exact
     # string returned, not on what `urlsplit` makes of it: it drops tabs and line breaks
@@ -801,9 +880,7 @@ def parse_join_url(value: str, public_url: str) -> str | None:
             "MAITY_JOIN_URL's host must be a host name (letters, digits and hyphens per label)"
             f" or an IP address, got {value!r}"
         )
-    if parts.hostname.lower().rstrip(".") == (urlsplit(public_url).hostname or "").lower().rstrip(
-        "."
-    ):
+    if _host(parts.hostname) == _host(urlsplit(public_url).hostname):
         raise ConfigError("MAITY_JOIN_URL must name another host than MAITY_PUBLIC_URL")
     return value.rstrip("/")
 
@@ -842,6 +919,49 @@ def parse_forge_hosts(value: str) -> tuple[tuple[str, str], ...]:
             )
         found[host] = kind
     return tuple(sorted(found.items()))
+
+
+def parse_decision_model_hosts(value: str) -> tuple[str, ...]:
+    """`MAITY_DECISION_MODEL_HOSTS` (§16.14): comma separated hosts, written as those of
+    `MAITY_FORGE_HOSTS` are: a DNS name in lower case as §6.1 takes it, each host once, spaces
+    around an entry ignored. Unset or empty: no host. Anything else stops the start."""
+    from maity_hub import forge
+
+    found: list[str] = []
+    for entry in value.split(","):
+        host = entry.strip()
+        if not host:
+            continue
+        if not forge.dns_host(host) or host in found:
+            raise ConfigError(
+                f"MAITY_DECISION_MODEL_HOSTS: {host!r} is not a lower-case DNS host named once"
+            )
+        found.append(host)
+    return tuple(sorted(found))
+
+
+_PROBABILITY = re.compile(r"[0-9]*\.?[0-9]+")
+
+
+def parse_decision_model_threshold(value: str) -> float:
+    """`MAITY_DECISION_MODEL_THRESHOLD` (§16.14): a decimal number from 0.5 to 1, both
+    included, the range of an owner's own threshold (`decision_model.OWNER_THRESHOLD_MIN` to
+    `OWNER_THRESHOLD_MAX`), written in the digits `0` to `9` and at most one `.` (`0.9`, `.95`,
+    `1`), spaces around it ignored. Unset or empty: `DECISION_MODEL_THRESHOLD`. Anything else
+    stops the start, a sign, an exponent, `nan` and `inf` among it; read whatever
+    `MAITY_DECISION_MODEL` is."""
+    from maity_hub import decision_model
+
+    text = value.strip()
+    if not text:
+        return DECISION_MODEL_THRESHOLD
+    number = float(text) if text.isascii() and _PROBABILITY.fullmatch(text) else None
+    low, high = decision_model.OWNER_THRESHOLD_MIN, decision_model.OWNER_THRESHOLD_MAX
+    if number is None or not low <= number <= high:
+        raise ConfigError(
+            f"MAITY_DECISION_MODEL_THRESHOLD must be a decimal number from {low:g} to {high:g}"
+        )
+    return number
 
 
 def parse_networks(value: str) -> tuple[IPNetwork, ...]:
@@ -897,6 +1017,42 @@ def parse_sealed_verifiers_only(env: dict[str, str]) -> bool:
             "MAITY_SEALED_VERIFIERS_ONLY=1 needs MAITY_SEAL_VERIFIERS=1 and MAITY_SECRET_KEY"
         )
     return only
+
+
+# Each sign-in provider's switch and the two names of its client (§2.11.1).
+SIGN_IN_PROVIDERS = {
+    "github": (
+        "MAITY_SIGN_IN_GITHUB",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_ID",
+        "MAITY_SIGN_IN_GITHUB_CLIENT_SECRET",
+    ),
+    "gitlab": (
+        "MAITY_SIGN_IN_GITLAB",
+        "MAITY_SIGN_IN_GITLAB_CLIENT_ID",
+        "MAITY_SIGN_IN_GITLAB_CLIENT_SECRET",
+    ),
+}
+
+
+def parse_provider_client(env: dict[str, str], provider: str) -> ProviderClient | None:
+    """The provider's client id and secret, trimmed; None while either is unset or only
+    spaces (the client is then `missing`, §2.11.1)."""
+    _, id_name, secret_name = SIGN_IN_PROVIDERS[provider]
+    client_id = env.get(id_name, "").strip()
+    client_secret = env.get(secret_name, "").strip()
+    if not client_id or not client_secret:
+        return None
+    return ProviderClient(client_id, client_secret)
+
+
+def parse_provider_switch(env: dict[str, str], provider: str) -> bool | None:
+    """A provider's switch (§2.11.1): set to `1` while its client is incomplete, the hub does
+    not start, as for an invalid setting (§16.2)."""
+    name, id_name, secret_name = SIGN_IN_PROVIDERS[provider]
+    value = parse_switch(env, name)
+    if value and parse_provider_client(env, provider) is None:
+        raise ConfigError(f"{name}=1 needs {id_name} and {secret_name}")
+    return value
 
 
 def parse_switch(env: dict[str, str], name: str) -> bool | None:

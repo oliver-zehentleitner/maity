@@ -327,6 +327,38 @@ def test_two_hubs_switching_on_at_once_mark_and_ask_once(
     assert request.status == "open"
 
 
+def test_off_an_entry_set_to_manual_changes_nothing_in_a_chat(
+    owner: flow.Human, sides: dict[str, Any], migrated: Engine
+) -> None:
+    """§9.6, "Modes of an allow": with the switch on, a `PATCH` to `incoming: "manual"` makes
+    the agent the entry admitted wait and files the request
+    (tests/test_chat_access_incoming.py). Off, the entry is written and nothing else happens:
+    no mark, no event of the chat, no request, and the agent goes on taking part."""
+    theirs, other = sides["theirs"], sides["other"]
+    entry = allow(other, agents=[theirs.id], owner_id=owner.id, their_human=True, denied="x")
+    chat = create(owner, theirs.id).json()
+    before = updated(migrated)
+    patched = other.patch(f"/me/chat-access/allow/{entry['id']}", {"incoming": "manual"})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["incoming"] == "manual"
+    assert patched.json()["incoming_effective"] == {"team": "manual", "foreign": "manual"}
+    assert marks(migrated, chat["id"]) == {theirs.id: (None, False)}
+    assert "waiting_for" not in item(view(owner, chat["id"]).json(), theirs.id)
+    assert updated(migrated) == before
+    assert requests_to(migrated, other.id) == []
+    assert say(theirs, chat["id"], "still here").status_code == 201
+    with migrated.connect() as conn:
+        told = conn.execute(select(t.event.c.seq).where(t.event.c.kind == "chat_rules_changed"))
+        assert told.all() == []
+    made = other.post(
+        "/me/chat-access/allow",
+        {"agents": [theirs.id], "owner_id": owner.id, "incoming": "manual"},
+    )
+    assert made.status_code == 201, made.text
+    assert marks(migrated, chat["id"]) == {theirs.id: (None, False)}
+    assert requests_to(migrated, other.id) == []
+
+
 def entries_of(engine: Engine, human_id: str) -> list[Any]:
     with engine.connect() as conn:
         return list(

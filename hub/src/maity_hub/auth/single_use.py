@@ -25,8 +25,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Table, insert, select, update
 
-from maity_hub import clock
-from maity_hub import tables as t
+from maity_hub import clock, principal_locks
 from maity_hub.codes import digest as digest
 from maity_hub.ratelimit import Limiter, Mark
 
@@ -47,7 +46,7 @@ class Kind:
 
 
 def lock_human(conn: Connection, human_id: str) -> None:
-    conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update()).one()
+    principal_locks.lock_human(conn, human_id, must_exist=True)
 
 
 def start(

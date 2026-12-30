@@ -25,7 +25,14 @@ from typing import Any
 
 from sqlalchemy import Connection, delete, insert, select, update
 
-from maity_hub import briefing_layers, briefing_texts, clock, namespace, proposals
+from maity_hub import (
+    briefing_layers,
+    briefing_texts,
+    clock,
+    namespace,
+    principal_locks,
+    proposals,
+)
 from maity_hub import tables as t
 from maity_hub.briefing_layers import HELD_LAYERS, Source
 
@@ -84,7 +91,7 @@ def lock_humans(conn: Connection, human_ids: Any) -> list[str]:
     A later lock of a row locked here is the transaction's own. Returns the ids in order."""
     ordered = sorted(set(human_ids))
     for human_id in ordered:
-        conn.execute(select(t.human.c.id).where(t.human.c.id == human_id).with_for_update())
+        principal_locks.lock_human(conn, human_id)
     return ordered
 
 

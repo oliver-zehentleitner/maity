@@ -11,14 +11,13 @@ admin's setting or the operator's environment opens it.
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import Connection, func, select
 
-from maity_hub import clock, shared_counts, site_values
+from maity_hub import clock, ratelimit, shared_counts, site_values
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.errors import invalid
@@ -334,58 +333,56 @@ def patch(
 
 
 class Dropped:
-    """Requests the background step dropped, for `requests_dropped_last_hour`."""
+    """Requests the background step dropped, for `requests_dropped_last_hour`: every
+    replica's, summed, on PostgreSQL (replicas.md 2bd65fec). `add` forgets what is past the
+    hour too: nobody may read the count for days. In the process an hour-old drop still
+    counts (`edge_in`); across replicas the count is the sliding estimate, rounded."""
 
     def __init__(self) -> None:
-        self._at: list[float] = []
-        self._lock = threading.Lock()
+        self._counter = ratelimit.Counter("registration.dropped", 3600, edge_in=True)
 
     def add(self) -> None:
-        if shared_counts.active():  # every replica's drops, summed (replicas.md 2bd65fec)
-            shared_counts.add("registration.dropped", "instance", 3600)
-            return
-        now = time.monotonic()
-        with self._lock:
-            self._drop_before(now - 3600)  # here too: nobody may read the count for days
-            self._at.append(now)
+        self._counter.add("instance")
 
     def last_hour(self) -> int:
-        if shared_counts.active():
-            return round(shared_counts.read("registration.dropped", "instance", 3600).estimate())
-        with self._lock:
-            self._drop_before(time.monotonic() - 3600)
-            return len(self._at)
+        return round(self._counter.read("instance").estimate())
 
-    def _drop_before(self, cutoff: float) -> None:
-        if self._at and self._at[0] < cutoff:  # in order: the oldest is first
-            self._at = [at for at in self._at if at >= cutoff]
+    def reset(self) -> None:
+        self._counter.reset()
 
 
 class Breaker:
     """More than `limit` requests in a minute across the instance stops every request
-    for a minute (§2.7.3); every request counts, refused or not."""
+    for a minute (§2.7.3); every request counts, refused or not, and the one that goes over
+    is refused itself. In the process a request exactly a minute old has left."""
 
     def __init__(self) -> None:
-        self._at: list[float] = []
-        self._open_until = 0.0
+        self._requests = ratelimit.Counter("registration.breaker", 60)
+        self._shut = ratelimit.Breaker("registration.breaker.open", 60)
+        # In the process the count, the trip and the answer are one step: a request that
+        # counted within the limit is not refused by a trip of a later one (its own decision
+        # was made). Across replicas each is a statement of its own, as it always was.
         self._lock = threading.Lock()
 
     def hit(self, limit: int) -> int:
-        """Seconds to wait when tripped, else 0. Across replicas on PostgreSQL: the requests
-        of every replica count, and a trip shuts all of them (replicas.md 2bd65fec)."""
+        """Seconds to wait when tripped, else 0, in whole seconds past the shut's end. Across
+        replicas on PostgreSQL: the requests of every replica count, and a trip shuts all of
+        them (replicas.md 2bd65fec)."""
+        moment = self._shut.now()  # before the count, the moment of the trip and the wait
         if shared_counts.active():
-            moment = time.time()
-            window = shared_counts.add("registration.breaker", "instance", 60)
-            if not shared_counts.fits(window, limit):
-                shared_counts.set_until("registration.breaker.open", "instance", moment + 60)
-            shut = shared_counts.until("registration.breaker.open", "instance")
-            return int(shut - moment) + 1 if moment < shut else 0
-        now = time.monotonic()
+            return self._decide(limit, moment)
         with self._lock:
-            self._at = [at for at in self._at if at > now - 60] + [now]
-            if len(self._at) > limit:
-                self._open_until = max(self._open_until, now + 60)
-            return int(self._open_until - now) + 1 if now < self._open_until else 0
+            return self._decide(limit, moment)
+
+    def _decide(self, limit: int, moment: float) -> int:
+        if not shared_counts.fits(self._requests.add("instance"), limit):
+            self._shut.trip(moment)
+        shut_for = self._shut.shut_for(moment)
+        return int(shut_for) + 1 if shut_for > 0 else 0
+
+    def reset(self) -> None:
+        self._requests.reset()
+        self._shut.reset()
 
 
 DROPPED = Dropped()

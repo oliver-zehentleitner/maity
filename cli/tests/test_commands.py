@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import stat
-import sys
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -1226,8 +1225,7 @@ def test_outside_a_clone_the_error_names_maity_state_dir(
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))  # a sandbox's /tmp/.git
     with pytest.raises(state.StateError) as info:
         state.resolve_state_dir()
-    sep = "\\" if sys.platform == "win32" else "/"
-    assert state.state_dir_example(f"<hub host>{sep}<agent-handle>") in str(info.value)
+    assert state.state_dir_example("<hub host>", "<agent-handle>") in str(info.value)
 
 
 def test_wait_over_the_cap_comes_in_two_calls_each_event_once(
@@ -1404,7 +1402,9 @@ def test_roles_lists_the_built_in_and_the_projects_own(
     assert out.splitlines() == [
         "built-in roles",
         "  coder: writes code",
+        "    scopes: tasks:claim",
         "  reviewer: reviews",
+        "    scopes: none",
         "project roles",
         "  translator (permissions of writer): translates\\x1b[31m the docs",
     ], out
@@ -1419,8 +1419,12 @@ def test_roles_guide_is_quoted_under_its_role(
     assert cli.main(["roles", "--guide"]) == session_module.EXIT_OK
     lines = capsys.readouterr().out.splitlines()
     at = lines.index("  coder: writes code")
-    assert lines[at + 1 : at + 3] == ["    > Small PRs.", "    > One card each."]
-    assert lines[lines.index("  reviewer: reviews") + 1] == "project roles"
+    assert lines[at + 1 : at + 4] == [
+        "    scopes: tasks:claim",
+        "    > Small PRs.",
+        "    > One card each.",
+    ]
+    assert lines[lines.index("  reviewer: reviews") + 2] == "project roles"
     assert lines[-1] == "    > Keep the terms."
 
 
@@ -1438,6 +1442,100 @@ def test_roles_without_own_and_as_json(
     fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, answer)
     assert cli.main(["roles", "--json"]) == session_module.EXIT_OK
     assert json.loads(capsys.readouterr().out) == answer
+
+
+GOVERNANCE = ["members:admin", "tasks:review", "tasks:admin", "requests:answer", "project:admin"]
+TRUSTS = [
+    {"name": "owner", "adds": GOVERNANCE, "agent": None, "proxy_adds": None},
+    {"name": "admin", "adds": GOVERNANCE, "proxy_adds": ["requests:answer"],
+     "agent": {"adds": ["members:admin", "tasks:admin\x1b[2J"], "limited": ["members:admin"]}},
+]  # fmt: skip
+
+
+def test_roles_shows_the_scopes_per_role_and_what_each_trust_adds(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """tsk-dt17w52jpepm: under the prose, each role's scopes (a project role's are its base's,
+    as `builtin` lists them) and what trust `owner` and `admin` add, all as the hub sent them;
+    `--json` carries `trusts` unchanged."""
+    answer = {
+        "builtin": [
+            {"name": "ops", "description": "deploys", "guide": "Ship it.",
+             "scopes": ["project:read", "tasks:write", "ticker:post"]},
+            {"name": "writer", "description": "", "guide": None, "scopes": ["project:read"]},
+        ],
+        "custom": [{"name": "translator", "base": "writer", "description": "", "guide": ""},
+                   {"name": "legal", "base": "reviewer", "description": "", "guide": ""}],
+        "trusts": TRUSTS,
+        "version": 2,
+    }  # fmt: skip
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, answer)
+    assert cli.main(["roles"]) == session_module.EXIT_OK
+    out = capsys.readouterr().out
+    adds = "members:admin, tasks:review, tasks:admin, requests:answer, project:admin"
+    assert out.splitlines() == [
+        "built-in roles",
+        "  ops: deploys",
+        "    scopes: project:read, tasks:write, ticker:post",
+        "  writer",
+        "    scopes: project:read",
+        "project roles",
+        "  translator (permissions of writer)",
+        "    scopes: project:read",
+        "  legal (permissions of reviewer)",  # a base the answer does not list: no scopes line
+        "trusts",
+        f"  owner adds: {adds}",
+        "    an agent: never holds this trust",
+        "    a proxy: never holds this trust",  # no proxy holds trust owner: no relay grant
+        f"  admin adds: {adds}",
+        "    an agent: members:admin (limited), tasks:admin\\x1b[2J",
+        "    a proxy: requests:answer",
+    ], out
+    assert cli.main(["roles", "--json"]) == session_module.EXIT_OK
+    assert json.loads(capsys.readouterr().out)["trusts"] == TRUSTS
+
+
+def test_roles_from_a_hub_without_scopes_or_trusts_prints_the_prose_alone(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An older hub, or a broken answer: no `scopes` and no `trusts` give no such lines, and
+    parts of the wrong type are skipped, never a crash."""
+    old = {
+        "builtin": [{"name": "coder", "description": "writes code", "guide": None}],
+        "custom": [{"name": "translator", "base": "coder", "description": ""}],
+    }
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, old)
+    assert cli.main(["roles"]) == session_module.EXIT_OK
+    assert capsys.readouterr().out.splitlines() == [
+        "built-in roles",
+        "  coder: writes code",
+        "project roles",
+        "  translator (permissions of coder)",
+    ]
+    broken = {
+        "builtin": [{"name": ["coder"], "scopes": "project:read"}],
+        "custom": [{"name": "x", "base": ["coder"]}],
+        "trusts": [{"name": "admin", "adds": "all", "agent": {"adds": "x", "limited": 3},
+                    "proxy_adds": "requests:answer"},
+                   {"name": "owner", "proxy_adds": {"no": 1}}, "owner"],
+    }  # fmt: skip
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, broken)
+    assert cli.main(["roles"]) == session_module.EXIT_OK
+    assert capsys.readouterr().out.splitlines() == [
+        "built-in roles",
+        "  ['coder']",
+        "project roles",
+        "  x (permissions of ['coder'])",
+        "trusts",
+        "  admin adds: -",
+        "    an agent: none",
+        "  owner adds: -",
+    ]
+    # A list that is no list at all, a number or an object, is none (tsk-yr565xr4kr7a).
+    wrong = {"builtin": 7, "custom": {"name": "x"}, "trusts": 123}
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/roles")] = lambda seen: (200, wrong)
+    assert cli.main(["roles"]) == session_module.EXIT_OK
+    assert capsys.readouterr().out.splitlines() == ["built-in roles", "project roles: none"]
 
 
 def test_an_exact_placement_id_wins_and_ambiguity_is_refused(

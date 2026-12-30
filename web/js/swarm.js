@@ -4,8 +4,9 @@
 // window's counts per member and in all, cards and merges per day, the
 // messages — with
 // a 7/30/90-day switch. Everything is derived by the hub; the section only
-// draws it. There is no Swarm tab and no public swarm page: a public
-// project's page carries its reduced numbers (§16.9).
+// draws it. It is the Overview's Swarm tab (overview/swarm, js/overview.js);
+// the project's row of tabs has no Swarm tab, and there is no public swarm
+// page: a public project's page carries its reduced numbers (§16.9).
 "use strict";
 
 window.Maity = window.Maity || {};

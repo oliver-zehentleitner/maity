@@ -403,6 +403,7 @@ nobody loses good standing by the change.
 **Evidence:** confirmed
 **Source:** the plan for card tsk-8qs95xq2b2yt as the lead approved it (2026-11-02); docs/api.md §5.3 ("The owner's digest"), §18.1 and §18.4
 **See:** claims.md#a-holder-that-stops-is-told-to-the-member-it-reports-to-and-nothing-is-released — 99ee4554-1f1e-4e21-b751-48481dcd94c0 — as of 2026-11-03
+**See:** members.md#an-agent-profiles-owner-never-changes-there-is-no-hand-over-of-agents — 2543fb47-3b68-4b7c-9d61-af3fd1e9e19b — as of 2026-12-22
 
 The hourly digest lists, besides instances that are not listening, every *stalled
 holder*: an instance that holds cards and has made no call since its latest session's
@@ -442,7 +443,7 @@ what its page showed, and an answer from a stale page is `request_not_open`. The
 is at most one withdrawal and one filing per human and hour; each filing is a new inbox
 item, mailed at once under the default `inbox` `immediate` and listed in the bell
 (`docs/api.md` §5.3, §18.1, §18.4). The records belong to
-the human who answered, since a new owner of the profile has seen nothing. A running
+the human who answered. A running
 episode also stays silenced by its own start, since a busy instance keeps calling and
 the owner already saw that episode. Eight review rounds each found a transition the
 prose missed, so the rule is now one test with a table of the cases.
@@ -464,7 +465,8 @@ Entries with keys and continuation rules, drafts four and five: each patch to ho
 entry continues reopened another transition; the record of the last call replaces
 them. Recording the state at the answer, the sixth draft: calls between the last
 rewrite and the answer were silenced unseen. Records per instance alone, also the
-sixth draft: a new owner inherited the old owner's silence. Recording the request's
+sixth draft: a new owner inherited the old owner's silence (moot since an agent
+profile's owner never changes, 2543fb47). Recording the request's
 latest rewrite, the seventh draft: a rewrite in place reaches no open page, so the
 owner answered an older version and an instance added since was silenced unseen. A
 version token in the answer body: a new field on the answer route shared by every

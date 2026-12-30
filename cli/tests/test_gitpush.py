@@ -9,6 +9,7 @@ hands every other command to the real git.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import shlex
@@ -501,6 +502,32 @@ def test_the_runner_records_the_repository_and_its_path_for_claude_code(
     assert not (ctx.clone / ".git" / "maity" / gitpush.PUSH).exists()
 
 
+def test_a_gitlab_subgroup_project_is_recorded_and_pushed_to_by_its_whole_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2 to 22 segments off github.com and bitbucket.org, as the hub stores a repository: the
+    record holds the whole path and the push goes to its https URL (tsk-7rerkwkedrzp)."""
+    monkeypatch.setenv("PATH", "/usr/bin")
+    ctx = context(tmp_path, "claude-code", "https://gitlab.example/g/sub/name.git")
+    assert adapters.push_record(ctx) == "gitlab.example/g/sub/name\n/usr/bin\n"
+    assert gitpush.url_of("gitlab.example/g/sub/name") == "https://gitlab.example/g/sub/name.git"
+    assert gitpush.url_of(REPOSITORY) == f"https://{REPOSITORY}.git"
+    deep = "gitlab.example/" + "/".join(f"g{i}" for i in range(1, 22)) + "/n"  # 22 segments
+    assert gitpush.plain_repository(deep)
+    assert gitpush.url_of(deep) == f"https://{deep}.git"
+
+
+@pytest.mark.parametrize(
+    "repository",
+    ["github.com/o/sub/n", "bitbucket.org/o/sub/n", "gitlab.example/g",
+     "gitlab.example/" + "/".join(f"g{i}" for i in range(1, 23)) + "/n",  # 23 segments
+     "gitlab.example/g/-/n", "gitlab.example/g//n", "gitlab.example:2222/g/sub/n",
+     "gitlab.example/g/./n"],
+)  # fmt: skip
+def test_a_path_the_hub_does_not_store_is_no_push_record(repository: str) -> None:
+    assert not gitpush.plain_repository(repository)
+
+
 @pytest.mark.parametrize(
     ("harness_id", "repository"),
     [("codex", REPOSITORY), ("opencode", REPOSITORY), ("antigravity", REPOSITORY),
@@ -521,3 +548,57 @@ def test_a_former_push_record_is_cleared_at_the_next_start(tmp_path: Path) -> No
     (ctx.agent_dir / "git" / gitpush.PUSH).write_text("github.com/o/other\n/bin\n")
     adapters.launch(ctx)
     assert (ctx.agent_dir / "git" / gitpush.PUSH).read_text() == ""
+
+
+# The forge kind (tsk-hbe2rrx3h2ja): a GitHub push record is the two lines it always was; a
+# GitLab one has a first line `gitlab`; anything else is not one the runner writes.
+
+
+def test_a_github_push_record_is_the_two_lines_it_always_was(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert placed["record"].read_text() == f"{REPOSITORY}\n{Path(placed['gh']).parent}\n"
+    assert cli.main(["git", "push"]) == 0
+    (push,) = calls(placed, "push")
+    assert URL in push["argv"]
+    assert f"pushed {BRANCH} to {REPOSITORY}" in capsys.readouterr().out
+
+
+def test_a_push_record_of_kind_gitlab_is_refused_before_git_runs(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """gh's login is GitHub's; a repository the runner lists as GitLab's, with no `push_ssh`
+    record beside it (test_gitpush_ssh.py has the push with one), is refused in words, not
+    tried with gh's credential helper."""
+    placed["record"].write_text(f"gitlab\ngitlab.com/g/p\n{Path(placed['gh']).parent}\n")
+    err = refused(["git", "push"], capsys)
+    assert "the runner offers no push key for this clone's repository" in err
+    assert "(gitlab.com/g/p, which it records as gitlab)" in err and "push_ssh" in err
+    assert calls(placed, "push") == [] and calls(placed, "ls-remote") == []
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        f"github\n{REPOSITORY}\n/bin\n",  # `github` is never a first line
+        "github\n",
+        "gitlab\n",
+        "gitlab\ngitlab.com/g/p\n",
+        "bitbucket\ngithub.com/o/n\n/bin\n",
+    ],
+)
+def test_any_other_push_record_is_not_one_the_runner_writes(
+    placed: dict[str, Any], content: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text(content)
+    err = refused(["git", "push"], capsys)
+    assert f"the runner's record {gitpush.PUSH} is not one it writes" in err
+    assert calls(placed, "push") == []
+
+
+def test_the_runner_records_a_gitlab_repository_with_the_gitlab_line(tmp_path: Path) -> None:
+    ctx = context(tmp_path, "claude-code", "https://gitlab.com/g/p")
+    # Without `[forges]`' word in the context (Context.forge), GitHub's two-line form.
+    assert adapters.push_record(ctx).splitlines()[0] == "gitlab.com/g/p"
+    ctx = dataclasses.replace(ctx, forge=ghpr.GITLAB)
+    assert adapters.push_record(ctx).splitlines()[:2] == ["gitlab", "gitlab.com/g/p"]

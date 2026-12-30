@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
+from sqlalchemy import ColumnElement, Connection, Label, Update, and_, or_, select, true, update
 from starlette.requests import Request
 
 from maity_hub import availability, clock, ids, read_limits, request_stats, timing
@@ -173,6 +173,12 @@ class Caller:
     project_id: str | None = None
     harness: str | None = None
     model: str | None = None
+    # The agent session's `supervisor` (§15.11), read with the session by `_present`; set when
+    # the session opens and never changed, so the events wait takes it from here.
+    supervisor: str | None = None
+    # The session's stored call for events (`events_at`, §5.3), read with it by `_present`, so
+    # a call for events writes it only when it is due (`not_listening.called`).
+    events_at: datetime | None = field(default=None, compare=False)
     runner_id: str | None = None
     bridge: Bridged | None = None  # a bridge calling as this agent (`Maity-For`, §2.3)
     on_request: OnRequest | None = None  # a proxy's go for this call, signed (§2.3)
@@ -389,22 +395,35 @@ def require_secure_transport(origin: Origin, allow_plain_http: bool) -> None:
         raise ApiError(403, "insecure_transport", "credentials and cookies travel over TLS only")
 
 
-# The one call a cookie session may make from another site (§2.1): the forge sends the
-# browser back to the App's setup (§11.4), and there its single-use `state`, bound to the
-# session, stands in for the check. Read on the raw request path, as `ISOLATED_MAY` is, so
-# only the path the forge's redirect sends matches (hub/context/auth.md e3a7c1d5).
-CROSS_SITE_NAVIGATIONS = Calls(("GET", "/forge/github/setup"))
+# The calls a cookie may come with from another site (§2.1): the forge sends the browser back
+# to the App's setup (§11.4), and there its single-use `state`, bound to the session, stands in
+# for the check; a sign-in provider sends it back to the callback (§2.11.2), where the `state`
+# and the flow's own cookie do. Read on the raw request path, as `ISOLATED_MAY` is, so only the
+# path the redirect sends matches (hub/context/auth.md e3a7c1d5).
+CROSS_SITE_NAVIGATIONS = Calls(
+    ("GET", "/forge/github/setup"),
+    ("GET", "/auth/oauth/{provider}/callback"),  # a provider the hub has not is `not_found`
+)
+
+
+def cross_site_navigation(method: str, raw_path: str, headers: Any) -> bool:
+    """Whether a request is one of `CROSS_SITE_NAVIGATIONS` as the browser's top-level
+    navigation: never a `fetch`, a form's `POST`, a frame or a `HEAD`. A raw path with a `%` is
+    no such call: a template's parameter matches `[^/]+`, which a percent-encoded spelling
+    (`git%68ub`) passes, and no redirect of a forge or provider sends one (§2.1)."""
+    return (
+        "%" not in raw_path
+        and CROSS_SITE_NAVIGATIONS.admits_api(method, raw_path)
+        and headers.get("sec-fetch-mode") == "navigate"
+        and headers.get("sec-fetch-dest") == "document"
+    )
 
 
 def _cross_site_allowed(facts: RequestFacts) -> bool:
     """Whether a `cross-site` request may still use the cookie: a call of
     `CROSS_SITE_NAVIGATIONS` and the browser's top-level navigation, never a `fetch`, a
     form's `POST`, a frame or a `HEAD`."""
-    return (
-        CROSS_SITE_NAVIGATIONS.admits_api(facts.method, facts.raw_path.decode("latin-1"))
-        and facts.headers.get("sec-fetch-mode") == "navigate"
-        and facts.headers.get("sec-fetch-dest") == "document"
-    )
+    return cross_site_navigation(facts.method, facts.raw_path.decode("latin-1"), facts.headers)
 
 
 def _cookie_headers(facts: RequestFacts) -> None:
@@ -496,6 +515,23 @@ def _cookie(
     )
 
 
+UNCONFIRMED = "address_unconfirmed"  # the label `unconfirmed.refuse_waiting` reads
+
+
+def unconfirmed_column(human_id: ColumnElement[Any]) -> Label[bool]:
+    """Whether the account `human_id` names is unconfirmed (§2.11.4), as one more column of the
+    caller's own read: a correlated EXISTS on `unconfirmed_account`'s primary key, no join and
+    no statement of its own (the lead's ruling, seq 329922). Here rather than in `unconfirmed`,
+    which imports this module through the address lifecycle."""
+    return (
+        select(t.unconfirmed_account.c.human_id)
+        .where(t.unconfirmed_account.c.human_id == human_id)
+        .correlate_except(t.unconfirmed_account)
+        .exists()
+        .label(UNCONFIRMED)
+    )
+
+
 def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
     """The session `id_hash` names with its human, read in one statement (tsk-6srccd2r1h62);
     `unauthenticated` unless it is live and its account not deleted (§2.9)."""
@@ -509,6 +545,11 @@ def _live_session(conn: Connection, id_hash: str, now: datetime) -> Any:
             t.human.c.deleted_at.label("human_deleted_at"),
             t.human.c.account_status.label("human_account_status"),
             admin.c.id.is_not(None).label("human_is_instance_admin"),
+            # Whether the account is unconfirmed, for the `address_unconfirmed` gate (§2.11.4,
+            # `unconfirmed.refuse_waiting`): a correlated EXISTS on `unconfirmed_account`'s
+            # primary key, in this read as the admin flag above, so the gate adds no statement
+            # to a call (the lead's ruling, seq 329922).
+            unconfirmed_column(t.human.c.id),
         )
         .join(t.human, t.human.c.id == t.human_session.c.human_id)
         .outerjoin(admin, and_(admin.c.id == t.human.c.id, admin.c.id == instance_admin_id_query()))
@@ -548,6 +589,31 @@ def live_session_clause(now: datetime) -> ColumnElement[bool]:
         session.expires_at > now,
         session.last_seen_at > now - SESSION_IDLE - SEEN_EVERY,  # latest_call() + SESSION_IDLE
     )
+
+
+def still_holds(caller: Caller) -> ColumnElement[bool]:
+    """The caller's agent credential (if it has one) not revoked and its dashboard session (if
+    it has one) not ended, as one SQL boolean: a missing row holds nothing. A bridge's is its
+    own credential. For an agent credential or a dashboard session only: a runner's credential
+    lives in `runner_credential` and would never hold. No expiry, `revoke_due_at` or
+    `agent_session.live`, unlike `live_session_clause`: a held wait ends with a revoke or a
+    sign-out, never at the session's expiry."""
+    held: list[ColumnElement[bool]] = []
+    if caller.credential_id is not None:
+        credential = t.credential.c
+        held.append(
+            select(credential.id)
+            .where(credential.id == caller.credential_id, credential.revoked_at.is_(None))
+            .exists()
+        )
+    if caller.human_session is not None:
+        session = t.human_session.c
+        held.append(
+            select(session.id_hash)
+            .where(session.id_hash == caller.human_session, session.ended_at.is_(None))
+            .exists()
+        )
+    return and_(true(), *held)
 
 
 def session_expires_at(row: Any) -> datetime:
@@ -663,8 +729,8 @@ def _signed(conn: Connection, facts: RequestFacts, credential_id: str) -> Caller
         timestamp,
         nonce,
         facts.body,
-        facts.headers.get("maity-for"),
-        facts.headers.get("maity-on-request"),
+        on_request=facts.headers.get("maity-on-request"),
+        for_member=facts.headers.get("maity-for"),
     )
     verifier = _verifier(row)
     if verifier is None or not credentials.signature_matches(verifier, canonical, signature):
@@ -788,6 +854,12 @@ def _credential(conn: Connection, credential_id: str, epoch: bool = False) -> An
             t.credential.c.last_used_via,
             t.agent_profile.c.owner_id,
             signing_required.label("signing_required"),
+            # Whether the owner's account is unconfirmed, for the `address_unconfirmed` gate
+            # (§2.11.4, `unconfirmed.refuse_waiting`): a correlated EXISTS on
+            # `unconfirmed_account`'s primary key, folded into this read so the gate adds no
+            # statement to an agent's call (the bound of test_agent_call_statements; the lead's
+            # ruling, seq 329922).
+            unconfirmed_column(t.agent_profile.c.owner_id),
             *known_since,
         )
         .select_from(t.credential)
@@ -1100,6 +1172,8 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
             t.agent_session.c.harness,
             t.agent_session.c.model,
             t.agent_session.c.last_seen_at,
+            t.agent_session.c.supervisor,
+            t.agent_session.c.events_at,
         ).where(
             t.agent_session.c.credential_id == credential_id,
             t.agent_session.c.live.is_(True),
@@ -1178,6 +1252,8 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
         session_id=session.id if session else None,
         harness=session.harness if session else None,
         model=session.model if session else None,
+        supervisor=session.supervisor if session else None,
+        events_at=session.events_at if session else None,
     )
 
 

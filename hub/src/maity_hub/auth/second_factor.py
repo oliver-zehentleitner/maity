@@ -14,13 +14,12 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Connection, delete, false, func, insert, or_, select, true, update
 
-from maity_hub import admin, clock, secretbox, shared_counts, write_guard
+from maity_hub import admin, clock, handles, secretbox, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import mail_factor, passwords, sessions, totp
 from maity_hub.auth.caller import Caller, account_status_of, session_expires_at
@@ -29,9 +28,15 @@ from maity_hub.auth.sign_in_settings import second_factor_policy
 from maity_hub.chunks import slices
 from maity_hub.config import Settings
 from maity_hub.db import xact_lock
-from maity_hub.errors import ApiError, invalid, rate_limited, unauthenticated
+from maity_hub.errors import (
+    ApiError,
+    invalid,
+    rate_limited,
+    require_secret_key,
+    unauthenticated,
+)
 from maity_hub.notifications import records, tokens
-from maity_hub.ratelimit import Attempt, Limiter
+from maity_hub.ratelimit import Attempt, Counter, Limiter
 from maity_hub.text_language import text_language
 
 SECOND_STEP = timedelta(minutes=5)  # a second-factor session's life
@@ -54,10 +59,10 @@ DAILY_LIMIT = "daily_limit"
 UNLOCK_PURPOSE = "second_factor_unlock"
 
 ENROLMENTS_BY_HUMAN = Limiter(5, 60 * 60, name="auth.second_factor.ENROLMENTS_BY_HUMAN")
-# Wrong codes per second-factor session: (count, first seen), pruned once a session's
-# five minutes are over.
-_wrong_in_session: dict[str, tuple[int, float]] = {}
 WRONG_IN_SESSION = "auth.second_factor.wrong_in_session"  # its bucket across replicas
+# Wrong codes per second-factor session, by its hash, over the longest session's life: no
+# session outlives the window, so every wrong code of a live session counts.
+WRONG_CODES_IN_SESSION = Counter(WRONG_IN_SESSION, SESSION_LIFE.total_seconds())
 
 SECRET_FIELD = "second_factor.secret"
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
@@ -87,6 +92,19 @@ ENROLMENT_CALLS = Calls(
     ("GET", "/auth/second-factor"),
     ("POST", "/auth/second-factor/totp"),
     ("POST", "/auth/second-factor/totp/confirm"),
+)
+# An unconfirmed account's enrolment session also reaches its address's confirmation, so that
+# neither waits on the other (§2.8.5, §2.11.4); a confirmed account's does not.
+UNCONFIRMED_ENROLMENT_CALLS = Calls(
+    ("POST", "/me/address-confirmation"),
+    ("POST", "/me/address-confirmation/confirm"),
+)
+# The two ways out of a `via: email` second-factor session of an unconfirmed account without
+# TOTP, so an address that was taken or never arrives does not hold the identity (§2.8.2,
+# §2.11.4); each takes the password in its body.
+UNCONFIRMED_SECOND_STEP_CALLS = Calls(
+    ("POST", "/me/address-confirmation"),
+    ("POST", "/me/deletion"),
 )
 
 
@@ -139,12 +157,22 @@ def must_enrol(
         # lost fails closed at the second step.
         if mail_factor.address_of(conn, human_id) is not None:
             return False
+        if _unconfirmed(conn, human_id):
+            # Never "never had one": its mail factor goes to the unconfirmed address, which an
+            # enrolment on the first factor alone would skip (§2.8.8, §2.11.3).
+            return False
         return reset or not mail_factor.ever_had_address(conn, human_id)
     if reset:
         return True
     return current == "required_admins" and (
         admin.is_instance_admin(conn, human_id) or owns_a_project(conn, human_id)
     )
+
+
+def _unconfirmed(conn: Connection, human_id: str) -> bool:
+    from maity_hub import unconfirmed  # here: `unconfirmed` imports from the auth package
+
+    return unconfirmed.is_unconfirmed(conn, human_id)
 
 
 def asks(conn: Connection, hub: Settings, human_id: str, *, current: str | None = None) -> bool:
@@ -235,12 +263,42 @@ def gate(conn: Connection, hub: Settings, caller: Caller, method: str, path: str
         raise SessionEnded(row.id_hash, by)
     # A path without `/api/v1` is read as one below it; only API routes come here.
     below = path.removeprefix(API)
+    if current == "second_factor" and _way_out(conn, hub, row, method, below):
+        return  # replacing the address, or the deletion, with the password (§2.11.4)
     if current == "second_factor" and not SECOND_STEP_CALLS.admits(method, below):
         raise refused("second_factor_required", "this session owes the second factor")
     if current == "enrolment" and _moved_call(conn, caller, row, method, below):
         return  # a session in good standing moved into enrolment keeps "This was me" (§2.8.5)
+    if current == "enrolment" and _unconfirmed_call(conn, row, method, below):
+        return  # its address's confirmation (§2.11.4)
     if current == "enrolment" and not ENROLMENT_CALLS.admits(method, below):
         raise refused("second_factor_enrolment_required", "set up the second factor first")
+
+
+def _unconfirmed_call(conn: Connection, row: Any, method: str, path: str) -> bool:
+    """Whether the call is one of an unconfirmed account's two confirmation calls, which its
+    enrolment session reaches (§2.8.5, §2.11.4)."""
+    if not UNCONFIRMED_ENROLMENT_CALLS.admits(method, path):
+        return False
+    return _unconfirmed(conn, row.human_id)
+
+
+def _way_out(conn: Connection, hub: Settings, row: Any, method: str, path: str) -> bool:
+    """Whether the call is one of the two ways out a `via: email` second-factor session of an
+    unconfirmed account without TOTP reaches, each with the password in its body (§2.8.2,
+    §2.11.4); never from a `via: totp` session, nor for a confirmed account."""
+    if not UNCONFIRMED_SECOND_STEP_CALLS.admits(method, path):
+        return False
+    return via(conn, hub, row.human_id) == mail_factor.VIA and _unconfirmed(conn, row.human_id)
+
+
+def is_way_out(conn: Connection, hub: Settings, caller: Caller) -> bool:
+    """Whether the caller is such a second-factor session (§2.11.4, "From a second-factor
+    session"): the route then takes the password in the body as its proof."""
+    row = caller.session_row
+    if caller.kind != "human" or row is None or row.state != "second_factor":
+        return False
+    return via(conn, hub, row.human_id) == mail_factor.VIA and _unconfirmed(conn, row.human_id)
 
 
 def _moved_call(conn: Connection, caller: Caller, row: Any, method: str, path: str) -> bool:
@@ -294,10 +352,12 @@ def begin(
     user_agent: str | None,
     approved_by: str | None = None,
     next_route: str | None = None,
+    provider: str | None = None,
 ) -> tuple[str, str, str, str]:
     """The session a completed first factor gets: (cookie value, CSRF token, public id,
     state). An enrolled human's goes to the second step; one the policy wants enrolled
-    to enrolment; everyone else's is a full sign-in at once (§2.8.2, §2.8.5)."""
+    to enrolment; everyone else's is a full sign-in at once (§2.8.2, §2.8.5). `provider` names
+    the sign-in provider of `method: provider` (§2.11.3)."""
     if asks(conn, hub, human_id):
         chosen = "second_factor"
     elif must_enrol(conn, hub, human_id):
@@ -313,6 +373,7 @@ def begin(
         approved_by=approved_by,
         state=chosen,
         next_route=next_route if chosen != "full" else None,
+        provider=provider,
     )
     if chosen == "second_factor" and via(conn, hub, human_id) == mail_factor.VIA:
         _first_mail(conn, hub, public_id)
@@ -339,9 +400,7 @@ def _first_mail(conn: Connection, hub: Settings, public_id: str) -> None:
 
 
 def _key(hub: Settings) -> bytes:
-    if hub.secret_key is None:
-        raise ApiError(409, "secret_key_missing", "the instance has no MAITY_SECRET_KEY")
-    return hub.secret_key
+    return require_secret_key(hub.secret_key)
 
 
 def _open(hub: Settings, sealed: bytes) -> bytes:
@@ -514,7 +573,7 @@ def check(
                 conn,
                 human_id,
                 "recovery_code_used",
-                _handle(conn, human_id),
+                handles.of_human_required(conn, human_id),
                 recovery_codes_left=recovery_codes_left(conn, human_id),
             )
             return "recovery_code"
@@ -684,15 +743,21 @@ def unlock(conn: Connection, hub: Settings, token: str) -> bool:
 
 
 def _check_mail(
-    conn: Connection, hub: Settings, row: Any, code: str | None, token: str | None
+    conn: Connection,
+    hub: Settings,
+    row: Any,
+    code: str | None,
+    token: str | None,
+    *,
+    refuse: bool = False,
 ) -> str | None:
     """`email` when the mailed code or token is right, None when wrong, counted against the
     human's limit like any wrong code (§2.8.6, §2.8.8). Only for a human without TOTP, under the
-    `email` policy."""
+    `email` policy. `refuse` counts it wrong whatever it is: a blocked unconfirmed address."""
     with Attempt(WRONG_BY_HUMAN, row.human_id) as attempt:
         if policy(conn, hub) != "email" or via(conn, hub, row.human_id) != mail_factor.VIA:
             return None
-        if mail_factor.check(conn, hub, row, code=code, token=token):
+        if not refuse and mail_factor.check(conn, hub, row, code=code, token=token):
             return mail_factor.VIA
         attempt.wrong()
         return None
@@ -724,24 +789,15 @@ def refuse_losing_the_address(conn: Connection, hub: Settings, human_id: str) ->
 def _count_wrong(id_hash: str) -> int:
     """The wrong codes of a second-factor session, this one included: across replicas on
     PostgreSQL (replicas.md 2bd65fec), counted over the current and the previous window of
-    the session's five minutes, which counts at least every wrong code of the session."""
-    if shared_counts.active():
-        window = shared_counts.add(WRONG_IN_SESSION, id_hash, SESSION_LIFE.total_seconds())
-        return window.current + window.previous
-    now = time.monotonic()
-    if len(_wrong_in_session) > 1024:
-        horizon = now - SESSION_LIFE.total_seconds()
-        for key in [k for k, (_, first) in _wrong_in_session.items() if first < horizon]:
-            del _wrong_in_session[key]
-    count, first = _wrong_in_session.get(id_hash, (0, now))
-    _wrong_in_session[id_hash] = (count + 1, first)
-    return count + 1
+    the longest second-factor session's life (`SESSION_LIFE`, a mail session's 15 minutes),
+    which counts at least every wrong code of the session; in
+    the process exactly, under a lock, so two wrong codes at once both count."""
+    window = WRONG_CODES_IN_SESSION.add(id_hash)
+    return window.current + window.previous
 
 
 def _forget_wrong(id_hash: str) -> None:
-    _wrong_in_session.pop(id_hash, None)
-    if shared_counts.active():
-        shared_counts.clear(WRONG_IN_SESSION, id_hash)
+    WRONG_CODES_IN_SESSION.clear(id_hash)
 
 
 def code_invalid() -> ApiError:
@@ -771,7 +827,14 @@ def verify(
     row = _session(conn, caller.human_session)
     human_id = row.human_id
     second_step = row.state == "second_factor"
+    confirming: str | None = None
     if email_code is not None or email_token is not None:
+        from maity_hub import unconfirmed  # here: `unconfirmed` imports from the auth package
+
+        if second_step and policy(conn, hub) == "email":
+            # An unconfirmed account's verify also confirms its address (§2.11.3): the
+            # address's lock before the session's code is read and used, the global order.
+            confirming = unconfirmed.lock_for_factor(conn, hub, human_id)
         used = _check_mail(
             conn,
             hub,
@@ -779,7 +842,17 @@ def verify(
             email_code,
             # a step-up takes the code only, never the link's token (§2.8.8)
             email_token if second_step else None,
+            # a blocked address is refused as a wrong code, a code issued before the block too
+            refuse=confirming is not None and unconfirmed.blocked_for_factor(conn, confirming),
         )
+        if used is not None and confirming is not None:
+            outcome = unconfirmed.confirm_by_factor(conn, human_id, confirming)
+            if outcome == "taken":
+                raise ApiError(
+                    409, "conflict", "another account has this address", {"reason": "address_taken"}
+                )
+            if outcome == "wrong":
+                used = None
     else:
         used = check(
             conn,
@@ -856,7 +929,7 @@ def require_proof(conn: Connection, caller: Caller) -> Any:
             raise refused("reauthentication_required", "give your password again first")
         return row
     if not sessions.good_standing(row, account_status=human.account_status):
-        raise refused("not_in_good_standing", "only a session in good standing may do this")
+        raise sessions.not_in_good_standing("only a session in good standing may do this")
     if now - row.created_at < TRUSTED_AGE:
         raise refused("session_too_new", "this session is too new for this")
     return row
@@ -964,7 +1037,7 @@ def confirm(conn: Connection, hub: Settings, caller: Caller, code: str) -> dict[
             .where(t.human_session.c.id_hash == row.id_hash)
             .values(second_factor_at=now, state="full")
         )
-    changed(conn, human_id, "enrolled", _handle(conn, human_id))
+    changed(conn, human_id, "enrolled", handles.of_human_required(conn, human_id))
     return {"recovery_codes": codes, "completion": completion}
 
 
@@ -978,7 +1051,7 @@ def regenerate(conn: Connection, hub: Settings, caller: Caller) -> list[str]:
         raise ApiError(409, "conflict", "no second factor is enrolled")
     codes = _new_recovery_codes(conn, key, human_id)
     _move_generation(conn, human_id)
-    changed(conn, human_id, "recovery_codes", _handle(conn, human_id))
+    changed(conn, human_id, "recovery_codes", handles.of_human_required(conn, human_id))
     return codes
 
 
@@ -1003,7 +1076,7 @@ def disable(conn: Connection, hub: Settings, caller: Caller) -> None:
         & (t.human_session.c.id_hash != caller.human_session),
         "second_factor_disabled",
     )
-    changed(conn, human_id, "disabled", _handle(conn, human_id))
+    changed(conn, human_id, "disabled", handles.of_human_required(conn, human_id))
 
 
 def remove(conn: Connection, human_id: str, *, reset: bool = False) -> None:
@@ -1060,10 +1133,6 @@ def _move_generation(conn: Connection, human_id: str) -> None:
         .where(t.second_factor.c.human_id == human_id)
         .values(generation=t.second_factor.c.generation + 1)
     )
-
-
-def _handle(conn: Connection, human_id: str) -> str:
-    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar_one())
 
 
 # --- telling the human -------------------------------------------------------------------

@@ -263,6 +263,17 @@ def test_ending_early_ends_the_window_now(admin: flow.Human, now: Clock) -> None
     assert latest["window"]["until"] == rfc(FROM + timedelta(minutes=5))
 
 
+def test_the_view_the_broadcast_and_a_change_share_the_window_s_fields() -> None:
+    """`{from, until, text}` in that order, the times as RFC 3339 in UTC: the part the
+    window's view, its broadcast and the admin's change list have in common."""
+    found = maintenance.window_fields(FROM, UNTIL, "DB")
+    assert list(found.items()) == [
+        ("from", "2026-11-02T13:00:00Z"),
+        ("until", "2026-11-02T13:30:00Z"),
+        ("text", "DB"),
+    ]
+
+
 def test_the_changes_are_paged(admin: flow.Human, now: Clock) -> None:
     for minutes in range(3):
         now.set(START + timedelta(seconds=minutes))

@@ -14,13 +14,14 @@ import difflib
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, Select, insert, select, update
 
 from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.board import notes
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
+from maity_hub.principals import member_id
 
 # The card columns a member's write changes that the history records.
 RECORDED = (
@@ -43,7 +44,14 @@ def diff(before: str | None, after: str | None) -> str:
 
 
 def _entry(
-    conn: Connection, card_id: str, field: str, before: Any, after: Any, actor: Actor, at: Any
+    conn: Connection,
+    card_id: str,
+    field: str,
+    before: Any,
+    after: Any,
+    actor: Actor,
+    at: Any,
+    override: dict[str, Any] | None = None,
 ) -> str:
     entry_id = new_id("history")
     link = (after or before) if field == "links" else None
@@ -63,6 +71,7 @@ def _entry(
             after=after,
             diff=diff(before, after) if field in DIFFED else None,
             redacted=False,
+            override=override,
         )
     )
     return entry_id
@@ -76,12 +85,14 @@ def record(
     *,
     shown: dict[str, tuple[Any, Any]] | None = None,
     extra: Iterable[tuple[str, Any, Any]] = (),
+    override: dict[str, Any] | None = None,
 ) -> list[str]:
     """An entry per recorded column in `changed` (the card row as it was in `before`)
     and per `(field, before, after)` in `extra` (edges, `contract.state`, `.path` and
     `.section`, links), all with the same `at`. `shown` gives `(before, after)` as the
     history shows a column whose stored value is not the shown one (a member id for
-    `assigned_to`)."""
+    `assigned_to`). `override` (`{gate, reason, merged_head}`, §6.4 "The override") is kept
+    on the `status` entry and on no other."""
     at = clock.now()
     shown = shown or {}
     ids = [
@@ -92,6 +103,7 @@ def record(
             *shown.get(field, (getattr(before, field), changed[field])),
             actor,
             at,
+            override if field == "status" else None,
         )
         for field in RECORDED
         if field in changed
@@ -118,13 +130,10 @@ def stamp(conn: Connection, entry_ids: Sequence[str], seq: int) -> None:
 # --- reading ---------------------------------------------------------------------------------
 
 
-def members(conn: Connection, membership_ids: Iterable[int | None]) -> dict[int, dict[str, Any]]:
-    """`{member_id, handle, kind}` per membership row: an entry's actor without its
-    session, a note's author."""
-    ids = {i for i in membership_ids if i is not None}
-    if not ids:
-        return {}
-    found = conn.execute(
+def member_select(ids: Iterable[int]) -> Select[Any]:
+    """The statement `members` reads its rows with, joined to the agent's profile and the
+    human; `group_chats.people` adds the owner to it."""
+    return (
         select(
             t.membership.c.id,
             t.membership.c.agent_id,
@@ -137,17 +146,27 @@ def members(conn: Connection, membership_ids: Iterable[int | None]) -> dict[int,
         .outerjoin(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
         .outerjoin(t.human, t.human.c.id == t.membership.c.human_id)
         .where(t.membership.c.id.in_(ids))
-    ).all()
+    )
+
+
+def member_entry(row: Any) -> dict[str, Any]:
+    """`{member_id, handle, kind}` of a row of `member_select`; a deleted account shows no
+    handle and `deleted: true` (§2.9)."""
     return {
-        row.id: {
-            "member_id": row.agent_id or row.human_id,
-            "handle": row.agent_handle or row.human_handle,
-            "kind": "agent" if row.agent_id else "human",
-            # A deleted account shows no handle (§2.9).
-            **({"handle": None, "deleted": True} if row.human_deleted_at is not None else {}),
-        }
-        for row in found
+        "member_id": member_id(row),
+        "handle": row.agent_handle or row.human_handle,
+        "kind": "agent" if row.agent_id else "human",
+        **({"handle": None, "deleted": True} if row.human_deleted_at is not None else {}),
     }
+
+
+def members(conn: Connection, membership_ids: Iterable[int | None]) -> dict[int, dict[str, Any]]:
+    """`{member_id, handle, kind}` per membership row: an entry's actor without its
+    session, a note's author."""
+    ids = {i for i in membership_ids if i is not None}
+    if not ids:
+        return {}
+    return {row.id: member_entry(row) for row in conn.execute(member_select(ids)).all()}
 
 
 def view(row: Any, actors: dict[int, dict[str, Any]], reader: Any = None) -> dict[str, Any]:
@@ -174,7 +193,28 @@ def view(row: Any, actors: dict[int, dict[str, Any]], reader: Any = None) -> dic
         shown["redacted"] = True
     else:
         shown.update(before=row.before, after=row.after, diff=row.diff)
+    if row.override:
+        shown["override"] = _override(row, reader)
     return shown
+
+
+def _override(row: Any, reader: Any) -> dict[str, Any]:
+    """The override of a `status` entry as `reader` reads it (§6.15). A member reads `gate`,
+    `merged_head` and `reason`, the reason as the tombstone once the entry is redacted. A
+    reader the probe's reads are kept from (`access.observation_hidden`; no reader counts as
+    one) reads `gate` alone, redacted or not: neither the head, nor the admin's text, nor a
+    tombstone in its place."""
+    from maity_hub import access  # access reads the modules the board is built on
+
+    stored = row.override
+    if reader is None or access.observation_hidden(reader):
+        return {"gate": stored.get("gate")}
+    reason = notes.tombstone_for(row.redaction, reader) if row.redacted else stored.get("reason")
+    return {
+        "gate": stored.get("gate"),
+        "reason": reason,
+        "merged_head": stored.get("merged_head"),
+    }
 
 
 # --- redaction -------------------------------------------------------------------------------
@@ -197,11 +237,16 @@ def tombstone(reason: str, by: str) -> dict[str, Any]:
 def redact(conn: Connection, row: Any, mark: dict[str, Any]) -> bool:
     """Tombstone one entry, and the same field values in the event of its write. One
     conditional UPDATE decides between two redactions at once: only the winner writes
-    the event's values, and only it announces (it returns True)."""
+    the event's values, and only it announces (it returns True). An entry's `override`
+    loses its `reason`, a human's text, and keeps `gate` and `merged_head` (§6.15)."""
+    values: dict[str, Any] = {}
+    if row.override:
+        # Written once with the entry and changed only here, under the same condition.
+        values["override"] = {k: v for k, v in row.override.items() if k != "reason"}
     won = conn.execute(
         update(t.card_history)
         .where(t.card_history.c.id == row.id, t.card_history.c.redacted.is_(False))
-        .values(before=None, after=None, diff=None, redacted=True, redaction=mark)
+        .values(before=None, after=None, diff=None, redacted=True, redaction=mark, **values)
     ).rowcount
     if won != 1:
         return False

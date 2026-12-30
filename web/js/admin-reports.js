@@ -72,23 +72,12 @@ window.Maity = window.Maity || {};
     statusPick.value = "open";
     const typePick = h("select", { id: "reports-type" }, TYPES.map(([v, l]) => h("option", { value: v }, l())));
     typePick.value = "";
-    let items = [];
-    let next = null;
-    let seq = 0;
-    let shownFilter = null;
     let openId = null;
 
     const filterNow = () => ({ status: statusPick.value, type: typePick.value });
-    const query = (filter, cursor) => {
-      const p = new URLSearchParams();
-      p.set("status", filter.status);
-      if (filter.type) p.set("type", filter.type);
-      p.set("limit", String(PAGE));
-      if (cursor) p.set("cursor", cursor);
-      return "/admin/reports?" + p.toString();
-    };
 
     function draw() {
+      const items = paged.items;
       clear(list);
       if (!items.length) { append(list, h("p", { class: "muted" }, M.t("reports.none"))); }
       else {
@@ -99,26 +88,16 @@ window.Maity = window.Maity || {};
           h("span", { class: "muted" }, " · " + stateText(r) + " · " + formatTime(r.created_at)
             + (r.reporter && r.reporter.handle ? " · @" + r.reporter.handle : ""))))));
       }
-      clear(more);
-      if (next) append(more, h("button", { type: "button", onclick: () => load(shownFilter, next) }, M.t("reports.more")));
     }
 
-    async function load(filter, cursor) {
-      const mine = ++seq;
-      status.busy(M.t("reports.reading"));
-      try {
-        const page = await M.api.get(query(filter, cursor));
-        if (mine !== seq) return;
-        items = cursor ? items.concat(page.items) : page.items;
-        next = page.next_cursor;
-        shownFilter = filter;
-        draw();
-        status.done();
-      } catch (err) {
-        if (mine !== seq) return;
-        status.fail(M.t("reports.unread"), err);
-      }
-    }
+    // Paged by the hub's cursor; a newer filter wins over an older answer still on its way (js/admin-parts.js).
+    const paged = M.pagedList({
+      path: "/admin/reports", params: (filter) => ({ status: filter.status, type: filter.type }), limit: PAGE, draw,
+      more: { into: more, label: () => M.t("reports.more") },
+      busy: () => status.busy(M.t("reports.reading")),
+      done: () => status.done(),
+      failed: (err) => status.fail(M.t("reports.unread"), err),
+    });
 
     async function open(id) {
       openId = id;
@@ -162,7 +141,7 @@ window.Maity = window.Maity || {};
             save.disabled = false;
             return;
           }
-          await load(shownFilter || filterNow(), null);
+          await paged.read(paged.filter || filterNow());
           await open(r.id);
           append(detail, h("p", { class: "ok", role: "status" }, M.t("reports.resolved", { action: words(ACTIONS, action) })));
         },
@@ -179,16 +158,16 @@ window.Maity = window.Maity || {};
         form));
     }
 
-    statusPick.addEventListener("change", () => { openId = null; clear(detail); load(filterNow(), null); });
-    typePick.addEventListener("change", () => { openId = null; clear(detail); load(filterNow(), null); });
+    statusPick.addEventListener("change", () => { openId = null; clear(detail); paged.read(filterNow()); });
+    typePick.addEventListener("change", () => { openId = null; clear(detail); paged.read(filterNow()); });
 
     append(root, h("h2", null, M.t("reports.title")),
       h("p", { class: "muted" }, M.t("reports.intro")),
-      h("div", { class: "users-filter" },
+      h("div", { class: "admin-filter" },
         h("label", { for: "reports-status" }, M.t("reports.show")), statusPick,
         h("label", { for: "reports-type" }, M.t("reports.of_type")), typePick),
       status.el, list, more, detail);
-    await load(filterNow(), null);
+    await paged.read(filterNow());
     if (openId0) await open(openId0);
   }
 

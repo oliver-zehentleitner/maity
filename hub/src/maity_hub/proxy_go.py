@@ -25,10 +25,12 @@ VALID_FOR = timedelta(hours=24)
 _GATED = frozenset(GOVERNANCE) - {"requests:answer"}
 
 
-def gated(scope: str, kind: str) -> bool:
-    """Whether the go opens this scope for a proxy. What only a human holds stays closed to
-    an agent proxy, with or without one: it stays an agent."""
-    return scope in _GATED and (kind == "human" or scope not in HUMAN_ONLY)
+def gated(scope: str) -> bool:
+    """Whether the go opens this scope for a proxy. A proxy is an agent (§2.3): what only a
+    human holds stays closed to it, with or without one. A human who holds the role from
+    before the rule never carries a go (only an agent's signed call does), so the scope stays
+    closed to them as well (`scopes_for`)."""
+    return scope in _GATED and scope not in HUMAN_ONLY
 
 
 @dataclass(eq=False)

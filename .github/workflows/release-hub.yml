@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -112,3 +112,69 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  # The GitHub release of the tag, once the package is on PyPI. Its text is
+  # docs/upgrade/<version>.release.md where the tag has that file, as it is;
+  # otherwise tools/release_notes.py makes it from the tag's changelog, What's
+  # new and upgrade page. A final version is marked latest only when it is higher
+  # than the release marked latest now (or there is none); a pre-release never is.
+  # A release that exists already is left as it is, so a re-run changes nothing.
+  # One group for every hub tag: two versions never read the latest mark and create
+  # their releases at the same time. (GitHub keeps one run waiting per group.)
+  github-release:
+    needs: [publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: github-release-hub
+      cancel-in-progress: false
+    permissions:
+      contents: write # gh release create
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        # Each $(...) is a plain assignment, so a failing command stops the step (bash -e);
+        # only "release not found" counts as no release, any other error of gh stops it.
+        run: |
+          version="${TAG#v}"
+          if seen="$(gh release view "$TAG" --json tagName 2>&1)"; then
+            echo "release $TAG exists, left as it is"
+            exit 0
+          fi
+          case "$seen" in
+            *"release not found"*) ;;
+            *) echo "::error::gh release view $TAG: $seen"; exit 1 ;;
+          esac
+          python3 tools/release_notes.py hub "$version" --ref HEAD --repo "$GITHUB_REPOSITORY" \
+            > "$RUNNER_TEMP/notes.md"
+          title="$(python3 tools/release_notes.py hub "$version" --part title)"
+          # The release marked latest now, from stdout alone: an older version run late or
+          # again leaves the mark, and output that is no tag counts as not higher.
+          latest_err="$RUNNER_TEMP/latest.err"
+          if latest_now="$(gh release view --json tagName --jq .tagName 2> "$latest_err")"; then
+            :
+          elif grep -q "release not found" "$latest_err"; then
+            latest_now=""
+          else
+            echo "::error::reading the latest release: $(cat "$latest_err")"
+            exit 1
+          fi
+          flags_line="$(python3 tools/release_notes.py hub "$version" --part flags \
+            --latest-now "$latest_now")"
+          read -r -a flags <<< "$flags_line"
+          if [ "${#flags[@]}" -eq 0 ]; then
+            echo "::error::no release flags for $TAG"
+            exit 1
+          fi
+          gh release create "$TAG" --verify-tag --title "$title" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

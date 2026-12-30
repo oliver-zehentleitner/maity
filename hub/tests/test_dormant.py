@@ -147,6 +147,41 @@ def test_another_owners_instance_rests_only_with_its_owner_s_go(
     assert _credential_by_id(migrated, credential.id).dormant_since is not None
 
 
+def test_who_rests_an_instance_through_the_members_patch(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.17, §2.3: the agent's owner rests it whether a member of the project or not; to a
+    human who is neither its owner nor a member the project does not exist, a member without
+    `members:admin` is refused by that scope, an unknown member id is `not_found` to an admin,
+    and an agent learns first that it is a human's call."""
+    friend = flow.human(make_client, migrated, "friend")
+    lent = factory.agent(migrated, _project(migrated), friend.id)
+    credential = _lent_credential(migrated, lent)
+    path, body = f"{MEMBERS}/{lent.agent_id}", {"dormant": True, "instance": credential.instance}
+    stranger = flow.human(make_client, migrated, "stranger")
+    for refused in (stranger.patch(path, body), stranger.patch(f"{MEMBERS}/agt-none", body)):
+        assert refused.status_code == 404, refused.text
+        assert refused.json()["error"]["code"] == "not_found"
+    colleague = flow.human(make_client, migrated, "colleague")
+    factory.membership(migrated, _project(migrated), "coder", trust="member", human_id=colleague.id)
+    scoped = colleague.patch(path, body)
+    assert scoped.status_code == 403, scoped.text
+    assert scoped.json()["error"]["details"] == {"scope": "members:admin"}
+    unknown = owner.patch(f"{MEMBERS}/agt-none", body)
+    assert unknown.status_code == 404, unknown.text
+    agent = flow.agent(make_client, owner)
+    by_agent = agent.patch(path, body)
+    assert by_agent.status_code == 403, by_agent.text
+    assert by_agent.json()["error"] == {
+        "code": "forbidden",
+        "message": "an instance rests through PATCH /me, and only the owner sets another",
+        "details": {"reason": "humans_only"},
+    }
+    done = friend.patch(path, body)  # its owner, no member of the project: nothing to read
+    assert done.status_code == 204, done.text
+    assert _credential_by_id(migrated, credential.id).dormant_since is not None
+
+
 def _lent_credential(engine: Engine, lent: Any) -> Any:
     with engine.connect() as conn:
         return conn.execute(

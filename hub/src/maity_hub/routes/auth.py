@@ -11,13 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, select, update
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import account_deletion, avatars, clock, paths, write_guard
+from maity_hub import account_deletion, avatars, clock, paths, unconfirmed, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import (
     anonymous,
     device_codes,
     email_links,
     mail_factor,
+    oauth_signups,
     password_limits,
     password_resets,
     passwords,
@@ -46,10 +47,10 @@ from maity_hub.errors import (
     unauthenticated,
 )
 from maity_hub.mail import address as addresses
+from maity_hub.member_views import human_member
 from maity_hub.notifications import records
 from maity_hub.notifications.address import void_pending_address
 from maity_hub.ratelimit import Attempt, Limiter
-from maity_hub.views import human_member
 
 router = APIRouter(prefix="/auth")
 
@@ -260,6 +261,15 @@ def logout(request: Request, caller: HumanCaller) -> JSONResponse:
         answer = {"member": member_of(conn, caller.principal_id)} if complete else {}
     response = JSONResponse(answer)
     _clear_cookies(response, request)
+    # The browser's provider sign-up draft goes with its session: the cookie, on its own path,
+    # so the draft can no longer be used and is deleted at its expiry (§2.1, §2.11.3).
+    response.delete_cookie(
+        oauth_signups.COOKIE,
+        path=oauth_signups.COOKIE_PATH,
+        secure=origin_of(request).tls,
+        httponly=True,
+        samesite="strict",
+    )
     return response
 
 
@@ -323,9 +333,15 @@ def session_body(conn: Connection, settings: Settings, caller: Caller) -> dict[s
     row = conn.execute(
         select(t.human_session).where(t.human_session.c.id_hash == caller.human_session)
     ).one()
+    # An unconfirmed account's deadline and whether an `address_taken` left it without an
+    # address (§2.11.4); the key only for such an account.
+    waiting = unconfirmed.session_view(conn, row.human_id)
+    extra: dict[str, Any] = {"unconfirmed": waiting} if waiting is not None else {}
     owed = second_factor.session_view(conn, settings, row)
     if owed is not None:
-        return owed  # no member before the step is done (§2.8.2)
+        if owed.get("via") == "email":
+            extra = {"unconfirmed": waiting}  # `null` for a confirmed account (§2.8.2)
+        return {**owed, **extra}  # no member before the step is done (§2.8.2)
     return {
         "member": member_of(conn, caller.principal_id),
         "csrf_token": row.csrf_token,
@@ -333,6 +349,7 @@ def session_body(conn: Connection, settings: Settings, caller: Caller) -> dict[s
         "session_id": row.public_id,
         # The dashboard offers "join link via <join host>" only when one is set.
         "join_url": settings.join_url,
+        **extra,
     }
 
 

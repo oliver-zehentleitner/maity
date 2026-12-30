@@ -131,7 +131,11 @@ checkout is not among them, or when the card's last report names another
 pull request that the probe has not seen merged or closed. The message
 names the way out: check out that pull request's branch, or its merged
 head after a merge with the branch deleted, and report from there. A
-report with `--no-code` reads no card.
+report with `--no-code` reads no card. A pull request is named by its host,
+its repository and its number (since 2026-12-12, review of PR #2620): the
+same repository path and number on another host, a GitLab project moved
+to another host or a GitHub Enterprise host gh reads, is another pull
+request and never the card's.
 
 **Reason:** the facts were right for the checkout and wrong for the card:
 nothing in the report was typed, it described another pull request. The

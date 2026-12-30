@@ -130,8 +130,9 @@ def canonical_string(
     timestamp: str,
     nonce: str,
     body: bytes,
-    for_member: str | None = None,
+    *,
     on_request: str | None = None,
+    for_member: str | None = None,
 ) -> str:
     """The string a request signs (§2.2). `Maity-On-Request` adds its line, the bare request
     id, then `Maity-For` its own, `for:` and the value, before the body hash; without a header

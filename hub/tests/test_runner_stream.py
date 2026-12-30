@@ -256,6 +256,7 @@ def test_hello_opens_a_session_and_answers_the_packet(
             "full_name": "maintainer/maity",
             "name": "Maity",
             "repository": "https://github.com/oliver-zehentleitner/maity",
+            "forge_kind": None,
         }
     ]
     assert packet["placements"] == []
@@ -618,6 +619,25 @@ def test_hello_refuses_what_it_cannot_show_or_trust(
     payload = {"client": "maity-cli/0.3.0", "capabilities": CAPABILITIES, **body}
     response = send(make_client(), runner, "POST", "/api/v1/runner/hello", payload)
     assert (response.status_code, error(response)) == (400, "invalid")
+
+
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        ("binary_not_found", 200),
+        ("version_failed", 200),
+        ("login_needed", 200),  # a tool the runner installed, waiting for its owner's login
+        ("installer_failed", 400),  # a reason of `tools[]` (§15.16), none of a harness
+    ],
+)
+def test_an_unavailable_harness_is_taken_with_a_reason_of_the_capacity_report(
+    make_client: ClientFactory, owner: flow.Human, reason: str, status: int
+) -> None:
+    """§15.3: `harnesses[].reason` is `binary_not_found`, `version_failed` or `login_needed`."""
+    runner = paired(make_client, owner)
+    waiting = {**CAPABILITIES["harnesses"][0], "available": False, "reason": reason}
+    response = hello(make_client(), runner, capabilities={**CAPABILITIES, "harnesses": [waiting]})
+    assert response.status_code == status, response.text
 
 
 @pytest.mark.parametrize(

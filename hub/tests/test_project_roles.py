@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import events, guide, merged, project_roles, scopes
+from maity_hub import cards, events, guide, project_roles, scopes
 from maity_hub import tables as t
-from maity_hub.views import principal_id
+from maity_hub.principals import principal_id
 from tests import flow
 from tests.conftest import ClientFactory
 
@@ -168,7 +169,7 @@ def test_the_list_shows_every_built_in_role_with_its_description_guide_and_scope
     # A guest reads it too, and sees the role's own scopes, not what its trust leaves it.
     guest = flow.agent(make_client, owner, trust="guest", role="coder")
     answer = guest.get(f"{BASE}/roles").json()
-    assert set(answer) == {"builtin", "custom", "version"}
+    assert set(answer) == {"builtin", "custom", "trusts", "version"}
     assert [r["name"] for r in answer["custom"]] == ["legal"]
     builtin = answer["builtin"]
     assert [r["name"] for r in builtin] == list(guide.DESCRIPTION)
@@ -192,6 +193,96 @@ def test_the_list_shows_every_built_in_role_with_its_description_guide_and_scope
         "ticker:post",
         "agents:propose",
     ]
+
+
+def contract_table(header: str) -> list[list[str]]:
+    """The rows of the §2.3 table under `header`, each as its cells."""
+    lines = CONTRACT.read_text(encoding="utf-8").splitlines()
+    rows = []
+    for line in lines[lines.index(header) + 2 :]:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip().strip("|").split(" | ")])
+    return rows
+
+
+def contract_grants(roles: list[str]) -> dict[str, Any]:
+    """What §2.3's scope table ("Scope | Granted by") grants, read clause by clause: the scopes
+    of each role, the scopes each trust adds with the mark it carries (ʰ, ᵃ or none), and the
+    scope a proxy holds as relay. `roles`: every built-in role, for "every role"."""
+    by_role: dict[str, set[str]] = {role: set() for role in roles}
+    by_trust: dict[str, dict[str, str]] = {}
+    proxy: set[str] = set()
+    for first, granted in contract_table("| Scope | Granted by |"):
+        found = re.match(r"`([^`]+)`", first)
+        assert found, first
+        scope = found.group(1)
+        for clause in (c.strip() for c in granted.split(";")):
+            named = re.findall(r"`([^`]+)`", clause)
+            if clause.startswith(("every trust, every role", "every role")):
+                for role in set(roles) - set(named):  # "every role but `expert`"
+                    by_role[role].add(scope)
+            elif clause.startswith(("role ", "roles ")):
+                for role in named:
+                    by_role[role].add(scope)
+            elif clause.startswith(("trust ", "`admin`")):
+                for trust, mark in re.findall(r"`(owner|admin)`(?: ([ʰᵃ]))?", clause):
+                    by_trust.setdefault(trust, {})[scope] = mark
+                if "a proxy only as relay" in clause:
+                    proxy.add(scope)
+    return {"roles": by_role, "trusts": by_trust, "proxy": proxy}
+
+
+def test_the_roles_answer_says_what_the_contracts_scope_table_grants(
+    owner: flow.Human,
+) -> None:
+    """tsk-dt17w52jpepm: the scopes per role and what trust `owner` and `admin` add, as `GET
+    …/roles` answers them, are what §2.3's scope table and trust table print; the hub reads
+    them from the grants it checks, so a change on either side fails here."""
+    answer = owner.get(f"{BASE}/roles").json()
+    builtin = {r["name"]: r["scopes"] for r in answer["builtin"]}
+    table = contract_grants(list(builtin))
+    # Guards against a parse that finds too little: every scope of the hub is a row.
+    assert {s for row in table["trusts"].values() for s in row} | {
+        s for held in table["roles"].values() for s in held
+    } == set(scopes.SCOPES)
+    for role, held in builtin.items():
+        assert set(held) == table["roles"][role], role
+        assert held == [s for s in scopes.SCOPES if s in held]  # the hub's order
+    who = {row[0].strip("`"): row[1] for row in contract_table("| Trust | Who | What it grants |")}
+    names = [entry["name"] for entry in answer["trusts"]]
+    assert names == [trust for trust in who if trust in table["trusts"]] == ["owner", "admin"]
+    # The trusts a proxy holds, as the role table's `proxy` row names them ("with its trust
+    # `admin`"): the same fact the hub refuses a proxy at any other trust by (PROXY_TRUSTS).
+    role_table = contract_table("| Role | What the member does | Its scopes |")
+    [proxy_row] = [row for row in role_table if row[0] == "`proxy`"]
+    proxy_trusts = set(re.findall(r"with its trust `(\w+)`", proxy_row[2]))
+    assert proxy_trusts == set(scopes.PROXY_TRUSTS) == {"admin"}
+    for entry in answer["trusts"]:
+        marks = table["trusts"][entry["name"]]
+        assert set(entry) == {"name", "adds", "agent", "proxy_adds"}
+        assert set(entry["adds"]) == set(marks), entry["name"]
+        if entry["name"] in proxy_trusts:
+            assert entry["proxy_adds"] == sorted(table["proxy"]) == ["requests:answer"]
+        else:  # no proxy holds the trust: no proxy grant to show (`owner`)
+            assert entry["proxy_adds"] is None, entry["name"]
+        if who[entry["name"]] == "humans only":
+            assert entry["agent"] is None, entry["name"]
+            continue
+        agent = entry["agent"]
+        assert set(agent["adds"]) == {s for s, mark in marks.items() if mark != "ʰ"}
+        assert set(agent["limited"]) == {s for s, mark in marks.items() if mark == "ᵃ"}
+    by_name = {entry["name"]: entry for entry in answer["trusts"]}
+    # The field feedback: an ops agent with trust admin creates cards (its role's `tasks:write`)
+    # and holds `tasks:admin` from its trust, but no human-only scope.
+    assert "tasks:write" in builtin["ops"]
+    assert "tasks:admin" in by_name["admin"]["agent"]["adds"]
+    assert "project:admin" not in by_name["admin"]["agent"]["adds"]
+    assert by_name["admin"]["agent"]["limited"] == ["members:admin"]
+    # The review finding: no proxy holds trust owner, so the owner row offers a proxy nothing;
+    # the relay grant stays under admin.
+    assert by_name["owner"]["proxy_adds"] is None
+    assert by_name["admin"]["proxy_adds"] == ["requests:answer"]
 
 
 def test_a_project_role_is_assigned_and_has_exactly_its_bases_scopes(
@@ -288,7 +379,7 @@ def test_a_merge_wakes_a_project_role_on_the_done_authoritys_base(
             conn,
             project_id,
             "task_merged",
-            merged.AUTHORITY["reviewer"],
+            cards.done_role_tokens("reviewer"),
             {"done_authority": "reviewer", "closed": False},
         )
     with migrated.connect() as conn:
@@ -362,3 +453,34 @@ def test_an_open_cards_needs_keeps_the_role_in_use(owner: flow.Human) -> None:
     closed = owner.patch(f"{BASE}/tasks/{made.json()['id']}", {"status": "cancelled"})
     assert closed.status_code == 200, closed.text
     assert put(owner, []).status_code == 200
+
+
+def test_a_role_is_looked_up_by_name_first_match_as_stored() -> None:
+    """`base_of` and `custom_of` read the stored list as it is: the first entry of a name
+    wins, the entry itself comes back (not a copy), and a name the list lacks is None."""
+    first = {"name": "legal", "base": "reviewer", "description": ""}
+    second = {"name": "legal", "base": "writer", "description": ""}
+    kept = {"name": "marketing", "base": "coder", "description": ""}
+    project = SimpleNamespace(roles=[first, second, kept])
+    nothing: Any = None
+    assert project_roles.custom_of(project, "legal") is first
+    assert project_roles.custom_of(project, "legal", "reviewer") is first
+    assert project_roles.base_of(project, "legal") == "reviewer"
+    assert project_roles.custom_of(project, "translator") is None
+    assert project_roles.base_of(project, "translator") is None
+    assert project_roles.custom_of(project, nothing) is None
+    assert project_roles.base_of(project, nothing) is None
+    # A built-in role is itself; a project role that kept its name only with another base.
+    assert project_roles.base_of(project, "coder") == "coder"
+    assert project_roles.custom_of(project, "coder") is None
+    assert project_roles.base_of(project, "marketing") == "marketing"
+    assert project_roles.custom_of(project, "marketing") is None
+    assert project_roles.custom_of(project, "marketing", "marketing") is None
+    assert project_roles.custom_of(project, "marketing", "coder") is kept
+    # A built-in name the list lacks, held with another base: no project role.
+    assert project_roles.custom_of(project, "writer", "coder") is None
+    # No roles stored at all.
+    bare = SimpleNamespace(roles=None)
+    assert project_roles.custom_of(bare, "legal") is None
+    assert project_roles.base_of(bare, "legal") is None
+    assert project_roles.base_of(bare, "reviewer") == "reviewer"

@@ -23,10 +23,12 @@ from sqlalchemy.exc import NoResultFound
 from maity_hub import attachment_store, clock, events, image_tools, worker_runs
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.chunks import chunks
+from maity_hub.clock import ts
 from maity_hub.config import Settings
 from maity_hub.errors import ApiError, invalid, rate_limited, require_open
+from maity_hub.principals import principal_ids
 from maity_hub.ratelimit import Limiter, Mark
-from maity_hub.views import principal_ids, ts
 
 PENDING_COUNT = 20  # pending uploads per membership ...
 PENDING_BYTES = 100 * 1024 * 1024  # ... and their bytes
@@ -41,6 +43,9 @@ VOLUME = Limiter(1600, RATE_WINDOW, name="attachments.VOLUME")
 _TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$")
 # Pending uploads show another member's admin these fields only (§8.7).
 HIDDEN = ("name", "type", "kind", "sha256", "width", "height")
+# A row of the files view the caller may not read carries these as null (§8.7.1): where the
+# message is says what chat it is in. `reduced` builds that row from its own fields alone.
+UNREADABLE = (*HIDDEN, "message_seq", "conversation_id")
 
 
 def file_type(declared: str) -> str:
@@ -144,6 +149,22 @@ def used(conn: Connection, project_id: str | None = None) -> int:
     return int(conn.execute(query).scalar() or 0)
 
 
+def used_by(conn: Connection, project_ids: Sequence[str]) -> dict[str, int]:
+    """`used` for several projects, by project id: one grouped statement for every
+    `chunks.CHUNK` ids, none for none; a project with no attachment counts 0."""
+    found = dict.fromkeys(project_ids, 0)
+    a = t.attachment.c
+    for part in chunks(project_ids):
+        rows = conn.execute(
+            select(a.project_id, func.coalesce(func.sum(a.size), 0))
+            .where(a.deleted_at.is_(None), a.project_id.in_(part))
+            .group_by(a.project_id)
+        )
+        for project_id, size in rows:
+            found[project_id] = int(size or 0)
+    return found
+
+
 def pending_of(conn: Connection, membership_id: int) -> tuple[int, int]:
     """(count, bytes) of a membership's pending uploads."""
     count, size = conn.execute(
@@ -156,7 +177,68 @@ def pending_of(conn: Connection, membership_id: int) -> tuple[int, int]:
     return int(count), int(size)
 
 
-QUOTA_OF = {"project": "project", "pending": "membership", "instance": "instance"}
+def counted_to() -> Any:
+    """The human each membership's uploads count to (§8.7.1): the human's own membership, or
+    the owner of the agent profile a membership is for, a deleted profile's owner included
+    (its uploads still hold their bytes). A column to select beside `attachment`, joined by
+    `with_counted`."""
+    return func.coalesce(t.membership.c.human_id, t.agent_profile.c.owner_id)
+
+
+def with_counted(query: Any) -> Any:
+    """`query` on `attachment` joined to the uploading membership and its agent profile, so
+    that `counted_to()` names the human."""
+    return query.join(t.membership, t.membership.c.id == t.attachment.c.uploaded_by).outerjoin(
+        t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id
+    )
+
+
+def human_of(conn: Connection, membership_row: Any) -> str:
+    """The human a membership's uploads count to: its own human, or its agent's owner."""
+    if membership_row.human_id is not None:
+        return str(membership_row.human_id)
+    owner = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == membership_row.agent_id)
+    ).scalar_one()
+    return str(owner)
+
+
+def used_by_human(conn: Connection, project_id: str, human_id: str) -> int:
+    """Bytes a human's share holds in a project (§8.7.1): what the human's membership and the
+    memberships of the agent profiles the human owns uploaded there, counted as `used`
+    counts the project's."""
+    total = conn.execute(
+        with_counted(
+            select(func.coalesce(func.sum(t.attachment.c.size), 0)).select_from(t.attachment)
+        ).where(
+            t.attachment.c.project_id == project_id,
+            t.attachment.c.deleted_at.is_(None),
+            counted_to() == human_id,
+        )
+    ).scalar()
+    return int(total or 0)
+
+
+def by_human(conn: Connection, project_id: str) -> list[dict[str, Any]]:
+    """Every human with at least one stored attachment in a project, their agents' counted to
+    them, with bytes and count, the largest share first (§8.7.1 `by_human`)."""
+    human = counted_to().label("human")
+    size = func.sum(t.attachment.c.size).label("used")
+    rows = conn.execute(
+        with_counted(select(human, size, func.count().label("files")).select_from(t.attachment))
+        .where(t.attachment.c.project_id == project_id, t.attachment.c.deleted_at.is_(None))
+        .group_by(human)
+    ).all()
+    shown = [{"human": r.human, "used": int(r.used or 0), "count": int(r.files)} for r in rows]
+    return sorted(shown, key=lambda r: (-r["used"], r["human"]))
+
+
+QUOTA_OF = {
+    "project": "project",
+    "pending": "membership",
+    "instance": "instance",
+    "human": "human's share",
+}
 
 
 def quota_error(scope: str, **details: Any) -> ApiError:
@@ -249,6 +331,80 @@ def view(conn: Connection, rows: list[Any], *, whole: bool = True) -> list[dict[
             item["expires_at"] = expires_at(row)
         if not whole:
             item |= dict.fromkeys(HIDDEN)
+        shown.append(item)
+    return shown
+
+
+def readable_ids(conn: Connection, mine: Membership, rows: Sequence[Any]) -> set[str]:
+    """The ids of `rows` a member reads, as `readable` judges each (§8.7), with one read of
+    their messages and one batch of `events.hidden_redactions`, so a list costs the same
+    statements for 3 rows as for 30. For a member's own membership only: an owner outside
+    the project reads through `readable`."""
+    shown = {
+        r.id
+        for r in rows
+        if r.message_seq is None and r.deleted_at is None and r.uploaded_by == mine.id
+    }
+    messages: dict[int, Any] = {}
+    for part in chunks(r.message_seq for r in rows if r.message_seq is not None):
+        found = conn.execute(
+            select(t.event).where(t.event.c.seq.in_(part), t.event.c.project_id == mine.project.id)
+        )
+        messages.update((e.seq, e) for e in found if not e.redacted)
+    if not messages:
+        return shown
+    seen = reader_row(mine)
+    hidden = events.hidden_redactions(conn, list(messages.values()), seen)
+    carried = bool(getattr(mine, "bridged", False))  # a bridge's read for an agent (§2.3)
+    for row in rows:
+        message = messages.get(row.message_seq) if row.message_seq is not None else None
+        if message is not None and events.readable_by(
+            message, seen, mine.principal_id, hidden, carried=carried
+        ):
+            shown.add(row.id)
+    return shown
+
+
+def reduced(row: Any, uploaded_by: str | None) -> dict[str, Any]:
+    """A row the caller may not read, as the files view lists it and as an owner's deletion of
+    it answers (§8.7.1): its id, uploader (`uploaded_by`, the principal), size and times,
+    `UNREADABLE` as null, `readable: false`, and `expires_at` while pending. Built from these
+    fields alone, never from the whole attachment."""
+    item: dict[str, Any] = {
+        "id": row.id,
+        "size": row.size,
+        "uploaded_by": uploaded_by,
+        "uploaded_at": ts(row.uploaded_at),
+        "deleted_at": ts(row.deleted_at),
+        **dict.fromkeys(UNREADABLE),
+        "readable": False,
+    }
+    if row.message_seq is None and row.deleted_at is None:
+        item["expires_at"] = expires_at(row)
+    return item
+
+
+def listed(conn: Connection, rows: list[Any], readable_ids: set[str]) -> list[dict[str, Any]]:
+    """The rows of the files view (§8.7.1): the attachment of §8.7 with `conversation_id` (the
+    chat its message was posted in, null for a project message or a pending upload) and
+    `readable`; a row whose id is not in `readable_ids` is `reduced`."""
+    whole = [r for r in rows if r.id in readable_ids]
+    chats: dict[int, str | None] = {}
+    for part in chunks(r.message_seq for r in whole if r.message_seq is not None):
+        found = conn.execute(
+            select(t.event.c.seq, t.event.c.conversation_id).where(t.event.c.seq.in_(part))
+        )
+        chats.update((r.seq, r.conversation_id) for r in found)
+    views = dict(zip((r.id for r in whole), view(conn, whole), strict=True))
+    members = principal_ids(conn, (r.uploaded_by for r in rows if r.id not in views))
+    shown = []
+    for row in rows:
+        item = views.get(row.id)
+        if item is None:
+            shown.append(reduced(row, members.get(row.uploaded_by)))
+            continue
+        item["conversation_id"] = chats.get(row.message_seq)
+        item["readable"] = True
         shown.append(item)
     return shown
 
@@ -515,7 +671,12 @@ def sweep(
     older than a transaction can be. Returns what it removed, by kind. Without `expiring` it
     leaves the rows alone and only cleans `store`: `copy-to-s3` cleans the bucket that way
     while the hub still serves from the volume, whose own sweep expires the rows. Without
-    `apply` (and without `expiring`) it removes nothing and counts what it would remove."""
+    `apply` (and without `expiring`) it removes nothing and counts what it would remove.
+
+    The tombstoned bytes and the strays are both found from the store's listing, its keys read
+    against their rows `ROWS_PER_LOOK` at a time (`_rows_named`): a pass costs one read per that
+    many blobs the store holds, and the store and the project's lock are asked only for a blob
+    without a row. Tombstones whose bytes are gone, and live rows, cost nothing more."""
     if expiring and not apply:
         raise ValueError("a sweep that expires rows cannot only count")
     done = {"expired": 0, "tombstoned": 0, "orphans": 0}
@@ -532,21 +693,8 @@ def sweep(
             if expiring
             else []
         )
-        tombstoned = conn.execute(
-            select(t.attachment.c.id, t.attachment.c.project_id).where(
-                t.attachment.c.deleted_at.is_not(None)
-            )
-        ).all()
     if expiring:
         done["expired"] = expire(engine, store, candidates, cutoff)
-    for row in tombstoned:  # a tombstone never comes back: its bytes can go without a lock
-        if stop is not None and stop.is_set():
-            return done
-        key = attachment_store.key_of(row.project_id, row.id)
-        if store.age(key, time.time()) is not None:
-            if apply:
-                store.delete(key)
-            done["tombstoned"] += 1
     for project in store.projects():
         # A folder no project has is skipped before its keys are read: its blobs are not the
         # hub's, and one the hub cannot read (`lost+found`, 0700 root) would fail the pass.
@@ -555,12 +703,43 @@ def sweep(
         if known is None:
             _left_alone(project)
             continue
-        for key in store.keys(project):
-            if stop is not None and stop.is_set():
-                return done
-            if remove_stray(engine, store, key, apply=apply):
-                done["orphans"] += 1
+        keys = store.keys(project)
+        for start in range(0, len(keys), ROWS_PER_LOOK):
+            batch = keys[start : start + ROWS_PER_LOOK]
+            rows = _rows_named(engine, batch)
+            for key in batch:
+                if stop is not None and stop.is_set():
+                    return done
+                row = rows.get(key.partition("/")[2])
+                if row is None:
+                    if remove_stray(engine, store, key, apply=apply):
+                        done["orphans"] += 1
+                elif row.deleted_at is not None and row.project_id == project:
+                    # A tombstone never comes back: its bytes can go without a lock.
+                    if apply:
+                        store.delete(key)
+                    done["tombstoned"] += 1
+                # A live row names it: kept, as `remove_stray` keeps it, without its lock.
     return done
+
+
+# The blobs of one project whose rows are read in one statement (`sweep`).
+ROWS_PER_LOOK = 500
+
+
+def _rows_named(engine: Engine, keys: Sequence[str]) -> dict[str, Any]:
+    """The rows the keys name, by attachment id, in one unlocked read. A key whose row is live
+    is kept, a tombstone's bytes go, and only a key without a row goes through `remove_stray`,
+    whose look under the project's lock decides. Keeping a key removes nothing, so a row read
+    here that is deleted before the next pass only leaves its blob to that pass."""
+    ids = [key.partition("/")[2] for key in keys]
+    with engine.connect() as conn:
+        found = conn.execute(
+            select(t.attachment.c.id, t.attachment.c.project_id, t.attachment.c.deleted_at).where(
+                t.attachment.c.id.in_(ids)
+            )
+        ).all()
+    return {row.id: row for row in found}
 
 
 class Worker(worker_runs.SweepWorker):

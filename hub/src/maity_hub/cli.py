@@ -19,7 +19,7 @@ from types import FrameType
 from typing import Any
 
 import uvicorn
-from sqlalchemy import exists, insert, inspect, literal, select
+from sqlalchemy import Engine, exists, insert, inspect, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from uvicorn.config import STARTUP_FAILURE
 from uvicorn.supervisors import multiprocess
@@ -189,6 +189,26 @@ def main(argv: list[str] | None = None) -> int:
     return _serve(settings)
 
 
+def _current_engine(settings: Settings) -> Engine | int:
+    """The engine of a command that needs the schema at its head, or the exit code once it said
+    why there is none: a database that cannot be opened, or one `maity-hub migrate` has not
+    brought up to date. An engine that fails the check is disposed here; one that is returned is
+    the caller's to dispose."""
+    try:
+        engine = make_engine(settings.database_url)
+    except (SQLAlchemyError, ImportError) as error:
+        return _database_error(settings, error)
+    try:
+        require_current_schema(engine)
+    except SchemaNotCurrentError as error:
+        engine.dispose()
+        return _fail(str(error), EXIT_FAILURE)
+    except (SQLAlchemyError, ImportError) as error:
+        engine.dispose()
+        return _database_error(settings, error)
+    return engine
+
+
 def _copy_to_s3(settings: Settings, *, apply: bool) -> int:
     """From the volume to the bucket, before the hub runs on `s3` alone; idempotent, so it runs
     once while the hub still serves from the volume and once more after it stopped."""
@@ -200,9 +220,10 @@ def _copy_to_s3(settings: Settings, *, apply: bool) -> int:
         )
     source = attachment_store.LocalStore(settings.attachment_dir)
     target = attachment_store.S3Store(settings.attachment_s3)
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
-        engine = make_engine(settings.database_url)
-        require_current_schema(engine)
         done = attachment_store.copy_local_to_s3(
             source,
             target,
@@ -214,10 +235,10 @@ def _copy_to_s3(settings: Settings, *, apply: bool) -> int:
         # still on the volume deletes only there), as the hub's sweep under `s3` removes them;
         # without `--apply` only counted.
         cleaned = _clean_bucket(engine, target, apply=apply)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
     except (SQLAlchemyError, ImportError) as error:
         return _database_error(settings, error)
+    finally:
+        engine.dispose()
     verb, removed = ("copied", "removed from") if apply else ("to copy", "to remove from")
     print(
         f"{verb}: {done['copied']}, already there: {done['present']}, "
@@ -291,16 +312,17 @@ def _loadtest_purge(settings: Settings, *, apply: bool) -> int:
     why = _loadtest_refusal(settings)
     if why is not None:
         return _fail(f"refused: {why}", EXIT_CONFIG)
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
-        engine = make_engine(settings.database_url)
-        require_current_schema(engine)
         counted = loadtest.purge(engine, change=apply)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
     except loadtest.Refused as error:
         return _fail(f"refused: {error}", EXIT_FAILURE)
     except (SQLAlchemyError, ImportError) as error:
         return _database_error(settings, error)
+    finally:
+        engine.dispose()
     for name, count in counted.items():
         print(f"{name}: {count}")
     print(
@@ -317,19 +339,17 @@ def _loadtest_seed(settings: Settings, humans: int, out: Path) -> int:
         return _fail("--humans: 0 or more", EXIT_CONFIG)
     if out.exists():  # before the database is asked anything; again when it is created
         return _fail(f"refused: {out} exists", EXIT_CONFIG)
-    try:
-        engine = make_engine(settings.database_url)
-        require_current_schema(engine)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
-    except (SQLAlchemyError, ImportError) as error:
-        return _database_error(settings, error)
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
         # sealed as the hub seals them
         verifiers.configure(settings.secret_key, settings.seal_verifiers)
         made = loadtest.seed(engine, humans, out)
     except FileExistsError:
         return _fail(f"refused: {out} exists", EXIT_CONFIG)
+    finally:
+        engine.dispose()
     print(f"seeded {made} humans into {out}")
     return 0
 
@@ -370,13 +390,9 @@ def _owner_create(
         return _fail("no password given, or the two entries differ", EXIT_CONFIG)
     if len(password) < MIN_LENGTH:
         return _fail(f"a password has at least {MIN_LENGTH} characters", EXIT_CONFIG)
-    try:
-        engine = make_engine(settings.database_url)
-        require_current_schema(engine)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
-    except (SQLAlchemyError, ImportError) as error:
-        return _database_error(settings, error)
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
         addresses.prepare(engine, settings.secret_key)  # before the lock's transaction
         with engine.begin() as conn:
@@ -445,13 +461,9 @@ def _second_factor_reset(settings: Settings, handle: str) -> int:
     """The operator's reset (§2.8.3): at once, the enrolment and the recovery codes gone,
     every session of the human ended, the record and the mail as for any reset, `by:
     operator`."""
-    try:
-        engine = make_engine(settings.database_url)
-        require_current_schema(engine)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
-    except (SQLAlchemyError, ImportError) as error:
-        return _database_error(settings, error)
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
         with engine.begin() as conn:
             try:
@@ -471,13 +483,9 @@ def _second_factor_reset(settings: Settings, handle: str) -> int:
 def _unsuspend(settings: Settings, handle: str) -> int:
     """The operator lifts a suspension (§16.8); nothing comes back by itself: the account
     signs in again, and its agents and runners join and pair again."""
-    try:
-        engine = make_engine(settings.database_url)
-        require_current_schema(engine)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
-    except (SQLAlchemyError, ImportError) as error:
-        return _database_error(settings, error)
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
         # A process without the app renders the page it brings back (docs: public-pages.md).
         public_pages.configure(settings)
@@ -583,18 +591,14 @@ def _seal_verifiers(settings: Settings, dry_run: bool = False) -> int:
             "refused: sealing is off; set MAITY_SEAL_VERIFIERS=1 and MAITY_SECRET_KEY first",
             EXIT_CONFIG,
         )
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
-        engine = make_engine(settings.database_url)
-    except (SQLAlchemyError, ImportError) as error:
-        return _database_error(settings, error)
-    try:
-        require_current_schema(engine)
         if dry_run or key is None:
             counted = verifiers.count(engine)
         else:
             counted = verifiers.seal_and_count(engine, key)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
     except SQLAlchemyError as error:
         return _database_error(settings, error)
     finally:
@@ -630,15 +634,11 @@ def _rekey(settings: Settings, dry_run: bool = False) -> int:
         return _fail(
             "refused: MAITY_SECRET_KEY is not set: there is no key to rekey to", EXIT_CONFIG
         )
+    engine = _current_engine(settings)
+    if isinstance(engine, int):
+        return engine
     try:
-        engine = make_engine(settings.database_url)
-    except (SQLAlchemyError, ImportError) as error:
-        return _database_error(settings, error)
-    try:
-        require_current_schema(engine)
         report = rekey.run(engine, settings.secret_key, settings.secret_key_old, dry_run=dry_run)
-    except SchemaNotCurrentError as error:
-        return _fail(str(error), EXIT_FAILURE)
     except SQLAlchemyError as error:
         return _database_error(settings, error)
     finally:

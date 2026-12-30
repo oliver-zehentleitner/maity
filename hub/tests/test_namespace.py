@@ -139,6 +139,7 @@ def test_the_one_owner_join_names_projects_and_aliases_of_either_owner(migrated:
     [
         "tasks", "members", "team", "forge", "logo", "keep-the-why", "transfer", "me", "repository",
         "briefings",  # §6.28's project route
+        "pulls",  # §11.7's project route
     ],  # fmt: skip
 )
 def test_a_slug_is_never_a_route_word(owner: flow.Human, slug: str) -> None:

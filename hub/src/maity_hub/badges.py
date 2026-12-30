@@ -10,7 +10,7 @@ from sqlalchemy import Connection, func, select
 from maity_hub import instance_counts
 from maity_hub import tables as t
 from maity_hub.badge_template import ANIMATED_TEMPLATE, TEMPLATE
-from maity_hub.views import member_views
+from maity_hub.member_views import member_views
 
 # Verdana 11 px advances in hundredths, from web/brand/BADGE.md.
 ADVANCES = {

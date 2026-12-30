@@ -225,7 +225,7 @@ window.Maity = window.Maity || {};
     function outside(e) { if (!box.contains(e.target)) close(false); }
     let items = [];
     let pinned = [];
-    let sessions = [];
+    let cur = null;
     let top = null;
     let unreadOnly = false;
     // A change made in the panel: the counts and the bell again, the panel
@@ -271,7 +271,6 @@ window.Maity = window.Maity || {};
     // a sign-in is no alert, its "This was me" is on the banner and in
     // Security → Sessions (§2.6.5).
     function pinnedRow(x) {
-      const cur = sessions.find((y) => y.current) || null;
       const mark = M.sessions && M.sessions.mayMark(cur, x, null);
       const run = (busy, fn, words) => async () => {
         status.busy(busy);
@@ -288,7 +287,7 @@ window.Maity = window.Maity || {};
         h("span", { class: "muted" }, " · " + formatAgo(x.at)), " ",
         mark ? h("button", { type: "button", class: "small", "aria-label": M.t("bell.mark_read.label", { what: x.title }),
             onclick: run(M.t("bell.marking"), async () => {
-              const answer = await M.api.post("/me/notifications/read", { ids: [x.id] });
+              const answer = await M.sessions.markRead({ ids: [x.id] });
               const left = (answer.skipped || []).find((y) => y.id === x.id);
               if (left) throw Object.assign(new Error(skippedWhy(left.reason)), { details: {} });
             }, M.t("bell.marked_read")) }, M.t("bell.mark_read")) : null);
@@ -343,8 +342,7 @@ window.Maity = window.Maity || {};
         pinned = (answer.pinned || []).filter(known);
         top = answer.next_after || null;
         // Every pinned alert is judged against the current session (§18.3).
-        sessions = pinned.length
-          ? (await M.api.get("/auth/sessions?ended=true").catch(() => ({ items: [] }))).items || [] : [];
+        cur = pinned.length && M.sessions ? await M.sessions.current().catch(() => null) : null;
       } catch (err) {
         items = [];
         pinned = [];

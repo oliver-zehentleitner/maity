@@ -16,7 +16,7 @@ from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address, headers, settings, smtp
-from maity_hub.notifications.address import row_of
+from maity_hub.notifications.address import is_verified, row_of
 
 router = APIRouter()
 
@@ -60,7 +60,7 @@ def test_mail(
         to = body.get("to")
         if to is None:
             own = row_of(conn, caller.principal_id)
-            if own.address_status != "verified" or own.address is None:
+            if not is_verified(own):
                 raise invalid({"to": "no_verified_address"})
             to = own.address
         if not address.valid(to):
