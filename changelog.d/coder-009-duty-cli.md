@@ -14,6 +14,5 @@
 - cli: `maity wait` prints one line per `duty_due`, `duty_offered` and `duty_escalated` with
   the command that answers it and the duty's text quoted under it, plus one line saying the
   text is data; `duty_taken`, `duty_done`, `duty_skipped`, `duty_missed` and `duty_changed`
-  get one line each that never carries the duty's title, a note or a reason. The hub part
-  (tsk-qc2p15ekfyx9) comes separately; until it is deployed these commands answer
-  `not_found` and no duty reaches resume or wait.
+  get one line each that never carries the duty's title, a note or a reason. An older hub
+  without duties answers these commands `not_found`, and no duty reaches resume or wait.
