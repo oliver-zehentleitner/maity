@@ -636,13 +636,23 @@ under the same version. Per deploy:
    job runs on a change of `CHANGELOG.md` and fails while that file is not
    rebuilt; a release without highlights shows its version, date and "All
    changes" only.
+   The lead writes the text of the release's GitHub release in the same pull
+   request, `docs/upgrade/<version>.release.md`: a title line, What's new,
+   what to read before upgrading with the link to the upgrade page, where to
+   get it, and the link to the changelog. The tag publishes it as it is
+   (`tools/release_notes.py`); a release without that file gets a text the
+   tool makes from the changelog, What's new and the upgrade page.
 2. ci passes on the push of that merge to main (`ci-ok`).
 3. The maintainer pushes the tag `v<version>` on that merge commit, and
    nobody else pushes a `v*` tag. The tag runs `release-hub.yml` (the package
    on PyPI) and `publish-image.yml` (the image), and both wait for ci on that
    commit and for hub-mariadb on the same hub files. Both also refuse a
    version without its complete upgrade page, or a tag that is not
-   `v<version>` (`tools/release_gate.py --upgrade-page`).
+   `v<version>` (`tools/release_gate.py --upgrade-page`). Once the package is
+   on PyPI, `release-hub.yml` creates the tag's GitHub release, marked latest
+   when the version is final and higher than the release marked latest now
+   (or there is none), never for a pre-release; a `cli-v*` tag gets one from
+   `release-cli.yml`, never marked latest.
 4. Ops deploys the image that tag built, pinned by its digest, after
    checking its signature as the chart README shows. That check accepts
    only a `v*` tag's signature: an image built by hand from `main` is not

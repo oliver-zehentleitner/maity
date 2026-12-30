@@ -319,6 +319,12 @@ class Listing(unittest.TestCase):
         self.assertIn("docs/upgrade/README.md does not link 0.1.0a9.md", found)
         self.assertIn('add the list line "- [0.1.0a9](0.1.0a9.md)" to docs/upgrade/README.md', found)
 
+    def test_a_release_body_needs_no_list_line(self):
+        with Tree() as root:
+            body = root / "docs" / "upgrade" / "0.1.0a9.release.md"
+            body.write_text("maity hub 0.1.0a9\n", encoding="utf-8")
+            self.assertEqual(u.unlisted(root), [])
+
     def refused(self, readme):
         with Tree(readme=readme) as root:
             (found,) = u.unlisted(root)
@@ -521,10 +527,15 @@ class Template(unittest.TestCase):
 
     def test_every_version_page_in_the_repository_is_complete(self):
         # Each page passed when its release was folded; the parser's rules must not refuse it later.
-        for page in sorted((ROOT / "docs" / "upgrade").glob("*.md")):
-            if page.name != "README.md":
-                with self.subTest(page=page.name):
-                    self.assertEqual(u.problems(ROOT, page.stem), [])
+        for page in u.version_pages(ROOT / "docs" / "upgrade"):
+            with self.subTest(page=page.name):
+                self.assertEqual(u.problems(ROOT, page.stem), [])
+
+    def test_a_release_body_is_no_version_page(self):
+        with Tree() as root:
+            folder = root / "docs" / "upgrade"
+            (folder / "0.1.0a9.release.md").write_text("maity hub 0.1.0a9\n", encoding="utf-8")
+            self.assertEqual([p.name for p in u.version_pages(folder)], ["0.1.0a9.md"])
 
     def test_the_repository_passes_check_as_ci_runs_it(self):
         code, out = run_main(ROOT)
