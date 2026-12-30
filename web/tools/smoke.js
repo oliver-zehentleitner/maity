@@ -28438,7 +28438,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // its footer in the product line's place.
   // Signed out for this step, as a visitor is: the sign-in in the frame first.
   const viChromeGet = win.Maity.api.get;
-  win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.resolve(frModel({}))
+  win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.resolve(frModel({ public_pages: true }))
     : p === "/auth/session" && viSignedOut ? Promise.reject(new win.Maity.api.ApiError("signed out", 401, p, "unauthenticated")) : viChromeGet(p));
   let viSignedOut = true;
   win.Maity.api.endSession();
