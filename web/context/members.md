@@ -547,6 +547,35 @@ body and could not show a guest's role or a reviewer with trust admin.
 Offering every choice and saying the hub's refusal afterwards: a form
 that offers what it will refuse.
 
+## An owner refused a role by the join rule is told the role tried and what it allows, in one whole sentence per role
+
+**Id:** a6c90984-2fbf-4f17-b400-5e7d3d84c55a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's decision req-rsdcvzx59379 = A on the review of #1472 (notes nte-k52821ezmgc6 and nte-gvwxh2qsw9t2, card tsk-xb9s1nrxchs2), built in #2930; the lead's order on that card for the whole sentences; web/js/members.js (`JOIN_RULE`, `joinRuleWords`)
+**Revisit when:** the roles a member join may give change (`M.trust.MEMBER_ROLES`, `MEMBER_RULE_ROLES` in the hub), or the hub's join_rule refusal names what was refused itself
+**See:** members.md#trust-and-role-are-shown-and-chosen-as-the-hub-keeps-them-what-only-an-owner-may-grant-is-not-offered-to-others — b71cebbf-56d9-4f65-aef9-cbb4ab5131a1 — as of 2026-12-31
+
+An agent's owner who changes its role, and could not let it join with that role now, is refused
+by the hub (§3.1, `details.reason` `join_rule`). The owner-role panel says the role tried and what
+it allows, in one catalog sentence per role a member join may give (twelve:
+`members.owner_role.join_rule.<role>`), each with the words of that role's help text, and one
+sentence for a project role that names it and the built-in role it is based on. Where the role is
+neither, or the panel did not read the project's roles, the plain sentence of before stands
+(`members.owner_role.refused_join_rule`), as it does for every other caller.
+
+**Reason:** the owner chose A, a text that names what the chosen role allows, one per role. Each
+is a whole sentence rather than the plain sentence with the role's help text put in. The lead's
+order gives this as the choice. The grammar is inferred, from the reviews of #2930: a help text
+is a fragment written to stand under the picker, and put into another sentence it would need a
+different case, word order or particle in several of the ten languages (Korean and German show
+it), which a placeholder cannot give.
+
+**Rejected alternatives:** the plain sentence alone, which tells the owner nothing about the role
+they tried (what the decision's other options were is not recorded here: unknown); one sentence
+with the role's label and help text put in as placeholders, for the grammar above.
+
 ## A member's Activity reads the hub's latest 5000 events and says so
 
 **Id:** 4c3f8949-c8df-4c99-bb0c-08dc47205eed

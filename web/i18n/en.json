@@ -2602,7 +2602,7 @@
   "landing.json.no_title": "The page had no title: its title is empty in the editor.",
   "landing.json.no_description": "The page had no description: its description is empty in the editor.",
   "landing.json.no_title_description": "The page had neither a title nor a description: both are empty in the editor.",
-  "landing.json.shape":"neither the landing page's body (with pages) nor one page (with sections)",
+  "landing.json.shape": "neither the landing page's body (with pages) nor one page (with sections)",
   "landing.json.wrong_kind": "the footer and variants must be objects and campaigns a list",
   "landing.language.add": "Add the language",
   "landing.language.default": "Default language",

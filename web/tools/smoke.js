@@ -14648,10 +14648,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && /\.msg-seq::before \{ content: "#"; \}/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
     "chat: a message shows its seq after its time, the # drawn by the stylesheet " + (onItMeta && text(onItMeta)));
   // A screen reader hears a word for the number (review of #1311): the "#"'s alternative text is the
-  // seq's data-label, the copy stays the number alone; the plain "#" rule stays for browsers without it.
+  // seq's data-label and a space (generated text runs into the number unspaced: "message 4202", not
+  // "message4202"), the copy stays the number alone; the plain "#" rule stays for browsers without it.
   expect(onItMeta && onItMeta.querySelector(".msg-seq").getAttribute("data-label") === "message"
-    && /\.msg-seq::before \{ content: "#" \/ attr\(data-label\); \}/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
-    "chat: the seq's # reads as the word message to a screen reader");
+    && /\.msg-seq::before \{ content: "#" \/ attr\(data-label\) " "; \}/.test(fs.readFileSync(path.join(WEB, "css/app.css"), "utf8")),
+    "chat: the seq's # reads as the word message and a space to a screen reader");
   expect(feedPaths[0] && /after=\d+&wait=0&limit=200$/.test(feedPaths[0]), "the feed reads from the head with wait=0");
   feed = [chatEvent];
   await fireIntervals(); await tick();
