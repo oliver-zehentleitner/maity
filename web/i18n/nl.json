@@ -3344,7 +3344,7 @@
   "memory.show_deleted": "Verwijderde items tonen",
   "memory.soul.conflict": "de ziel is veranderd naar versie {current} sinds je versie {base} las. Je tekst blijft in het veld en de huidige staat eronder; Opslaan schrijft nu de jouwe over versie {current}.",
   "memory.soul.current": "De ziel zoals ze nu is, versie {version}:",
-  "memory.soul.none":"Nog geen ziel geschreven.",
+  "memory.soul.none": "Nog geen ziel geschreven.",
   "memory.soul.save": "De ziel opslaan",
   "memory.soul.saved": "Opgeslagen.",
   "memory.soul.saving": "Opslaan…",

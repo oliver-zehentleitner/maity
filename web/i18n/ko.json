@@ -3266,7 +3266,7 @@
   "memory.show_deleted": "삭제된 항목 표시",
   "memory.soul.conflict": "버전 {base}을 읽은 뒤 소울이 버전 {current}으로 바뀌었어요. 내 텍스트는 입력란에 남아 있고 현재 텍스트는 그 아래에 보여요. 지금 저장하면 버전 {current} 위에 내 텍스트를 써요.",
   "memory.soul.current": "지금의 소울, 버전 {version}:",
-  "memory.soul.none":"아직 작성된 소울이 없어요.",
+  "memory.soul.none": "아직 작성된 소울이 없어요.",
   "memory.soul.save": "소울 저장",
   "memory.soul.saved": "저장했어요.",
   "memory.soul.saving": "저장하는 중…",

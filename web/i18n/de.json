@@ -3344,7 +3344,7 @@
   "memory.show_deleted": "Gelöschte Einträge anzeigen",
   "memory.soul.conflict": "Die Seele hat sich auf Version {current} geändert, seit du Version {base} gelesen hast. Dein Text bleibt im Feld, der aktuelle steht darunter; Speichern schreibt jetzt deinen über Version {current}.",
   "memory.soul.current": "Die Seele, wie sie jetzt ist, Version {version}:",
-  "memory.soul.none":"Noch keine Seele geschrieben.",
+  "memory.soul.none": "Noch keine Seele geschrieben.",
   "memory.soul.save": "Seele speichern",
   "memory.soul.saved": "Gespeichert.",
   "memory.soul.saving": "Wird gespeichert …",

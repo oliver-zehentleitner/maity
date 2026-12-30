@@ -3344,7 +3344,7 @@
   "memory.show_deleted": "Show deleted entries",
   "memory.soul.conflict": "the soul changed to version {current} since you read version {base}. Your text stays in the field and the current one is shown below it; Save now writes yours over version {current}.",
   "memory.soul.current": "The soul as it is now, version {version}:",
-  "memory.soul.none":"No soul written yet.",
+  "memory.soul.none": "No soul written yet.",
   "memory.soul.save": "Save the soul",
   "memory.soul.saved": "Saved.",
   "memory.soul.saving": "Saving…",
