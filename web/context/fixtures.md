@@ -193,3 +193,41 @@ so waits, timeouts and "a minute later" cases behave as before.
   compare drawn text.
 - A clock pinned around the outsider block alone: the other windows would tip one by one.
 - A clock frozen at one instant: the waits and expiry cases need time to pass.
+
+## A fixture dataset for manual checks is loaded on request by `?dataset=`, over the default fixtures, and stays out of the default bundle
+
+**Id:** a9559405-d40e-4e4a-95c9-fe5f7aeba00f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-sptbjst8cwgt, from the deviation noted in #2891 (tsk-mnkb8rrg6a6a): the approved-head views could be reached only inside the smoke run
+**Revisit when:** fixture mode becomes possible on an http origin, or a dataset needs to change fixture files of more than whole files (for example add to a list without replacing it)
+**See:** fixtures.md#fixture-mode-only-on-file-an-https-origin-never-loads-the-fixtures — beba53ac-5380-42e4-bae7-fbc33afe83ed — as of 2026-12-30
+
+`web/fixtures/datasets/<name>.json` holds whole fixture files keyed as in the default bundle
+(`maity/tasks.json`, ...). `tools/check.py --write` bundles every dataset into
+`fixtures/datasets/datasets.js` (`window.MAITY_FIXTURE_DATASETS`) and leaves `fixtures/datasets/`
+out of `fixtures/fixtures.js`. `js/api.js` loads that bundle only on `file://` and only when the
+page address carries `?dataset=<name>`, and lays the named dataset over its copy of the default
+fixtures; an unknown name changes nothing. `approved-head` sets `head_approvals` to 2, marks
+tsk-0005 merged on an unapproved head, and gives tsk-0003 a history entry with an override and
+tsk-0012 one whose reason was removed. How to load it is in `web/README.md`, "Fixture mode".
+
+**Reason:** #2891 left the fixture card and the override entries out because new default fixture
+data shifts counts that smoke cases assert. A dataset loaded only on request leaves the default
+set, and so every count, as it is. `head_approvals` is 2 because the fixture reader is a human
+who reviews, and the reader's own move counts as one approval of the merged head, so with 1 the
+move to Done would pass and the form would not open. The dataset sits under `fixtures/`, which the
+image build leaves out (`deploy/Dockerfile.dockerignore`), and the query is read only in fixture
+mode, which exists on `file://` alone, so nothing of it reaches a served dashboard.
+
+**Rejected alternatives:**
+- Adding the card and the entries to the default fixtures and adjusting the smoke counts, as the
+  plan of #2891 had it: changes the default set the card asks to keep, and every later fixture
+  change would carry those cases.
+- A second fixture project directory: it would show up in the project list and counts of the
+  default set.
+- Keeping the dataset inside `fixtures.js` under keys the page skips: the default bundle grows
+  and is parsed on every fixture page load, and a skipped key is easy to mistake for a project.
+- A separate bundle per dataset, loaded by name: one bundle for all datasets keeps the loader
+  simple while there are few.
