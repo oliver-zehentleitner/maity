@@ -132,9 +132,15 @@ def test_an_agent_keeps_its_own_duties_but_not_one_set_by_others(
 
 @pytest.mark.parametrize(
     ("owner_value", "reason"),
-    [("role:developer", "role_not_built"), ("member:nobody", "not_a_member")],
+    [
+        ("role:nosuchrole", "unknown_role"),
+        ("role:proxy", "proxy"),
+        ("role:expert", "expert"),
+        ("role:steward", "steward"),
+        ("member:nobody", "not_a_member"),
+    ],
 )
-def test_an_owner_c1_does_not_hold_is_invalid(
+def test_an_invalid_owner_is_refused(
     owner: flow.Human, agent: flow.Agent, now: list[datetime], owner_value: str, reason: str
 ) -> None:
     refused = create(owner, body(agent.id, now, owner=owner_value))
@@ -462,7 +468,7 @@ def test_a_delete_answers_the_duty_as_it_was_and_skips_its_pending_occurrence(
     assert [e.payload["change"] for e in kinds(migrated, "duty_changed")] == ["created", "deleted"]
 
 
-def test_another_owners_admin_is_refused_until_c3_but_may_delete(
+def test_another_owners_admin_gets_202_consent_and_may_disable_or_delete(
     owner: flow.Human,
     agent: flow.Agent,
     make_client: ClientFactory,
@@ -473,15 +479,25 @@ def test_another_owners_admin_is_refused_until_c3_but_may_delete(
     with migrated.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
     factory.membership(migrated, project_id, "admin", human_id=admin.id, last_seen_at=clock.now())
-    refused = create(admin, body(agent.id, now))
-    assert refused.status_code == 403
-    assert reason_of(refused) == "cross_owner"
+    pending_create = create(admin, body(agent.id, now))
+    assert pending_create.status_code == 202, pending_create.text
+    req = pending_create.json()
+    assert req["class"] == "consent"
+    assert req["while_open"] == "wait"
+    assert req["task_id"] is None
+    assert req["title"].startswith("Set a duty for ")
+    # Nothing created yet until the owner says go.
+    assert owner.get(f"{BASE}/duties").json()["items"] == []
     duty = create(owner, body(agent.id, now)).json()
-    edit = admin.patch(f"{BASE}/duties/{duty['id']}", {"remind_minutes": 60, "reason": "slower"})
-    assert edit.status_code == 403
-    assert reason_of(edit) == "cross_owner"
+    pending_edit = admin.patch(
+        f"{BASE}/duties/{duty['id']}", {"remind_minutes": 60, "reason": "slower"}
+    )
+    assert pending_edit.status_code == 202, pending_edit.text
+    assert pending_edit.json()["title"].startswith("Change a duty of ")
+    # Disable-only PATCH and DELETE take effect on the call (§21.1).
     off = admin.patch(f"{BASE}/duties/{duty['id']}", {"enabled": False, "reason": "stop it"})
     assert off.status_code == 200, off.text
+    assert off.json()["enabled"] is False
     assert delete(admin, duty["id"], {"reason": "gone"}).status_code == 200
 
 

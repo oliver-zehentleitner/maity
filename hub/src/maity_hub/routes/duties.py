@@ -1,8 +1,4 @@
-"""The agent calendar's endpoints (docs/api.md §21.5): duties and their occurrences.
-
-C1 builds member duties. A `role:` owner is `invalid` (`role_not_built`), `take` answers
-`invalid` (`not_offered`) since no occurrence is offered yet, and `offered_to=me` lists
-nothing: the role duties' offer is C3."""
+"""The agent calendar's endpoints (docs/api.md §21.5): duties and their occurrences."""
 
 from __future__ import annotations
 
@@ -120,17 +116,20 @@ idempotency.register(
 # --- duties -----------------------------------------------------------------------------------
 
 
-def _owner_filter(conn: Connection, mine: Membership, value: str) -> Any:
-    """`owner`: `member:me`, `member:<id>` or `role:<role>` (none until C3)."""
+def _owner_filter(conn: Connection, mine: Membership, value: str) -> tuple[str, Any]:
+    """`owner`: `member:me`, `member:<id>` or `role:<role>`."""
     if value.startswith("role:"):
-        return None
+        role = value.removeprefix("role:")
+        if not role:
+            raise invalid({"owner": "format"})
+        return ("role", role)
     if not value.startswith("member:"):
         raise invalid({"owner": "format"})
     principal = value.removeprefix("member:")
     if principal == "me":
-        return mine.id
+        return ("member", mine.id)
     row = duties.active_member(conn, mine.project.id, principal)
-    return -1 if row is None else row.id
+    return ("member", -1 if row is None else row.id)
 
 
 @router.get("/projects/{owner}/{slug}/duties")
@@ -148,10 +147,11 @@ def list_duties(
         c = t.duty.c
         query = select(t.duty).where(c.project_id == mine.project.id)
         if owner_filter is not None:
-            owner_id = _owner_filter(conn, mine, owner_filter)
-            if owner_id is None:
-                return JSONResponse({"items": [], "next_cursor": None})
-            query = query.where(c.owner_member_id == owner_id)
+            kind, value = _owner_filter(conn, mine, owner_filter)
+            if kind == "role":
+                query = query.where(c.owner_role == value)
+            else:
+                query = query.where(c.owner_member_id == value)
         if enabled is not None:
             query = query.where(c.enabled.is_(enabled))
         if _outside(mine):
@@ -167,7 +167,9 @@ def list_duties(
         next_cursor = (
             paging.cursor(page[-1].created_at, page[-1].id, bound) if len(rows) > limit else None
         )
-        owners = principal_ids(conn, [row.owner_member_id for row in page])
+        owners = principal_ids(
+            conn, [row.owner_member_id for row in page if row.owner_member_id is not None]
+        )
         return JSONResponse(
             {"items": [duties.view(conn, row, owners) for row in page], "next_cursor": next_cursor}
         )
@@ -178,8 +180,14 @@ def create_duty(slug: str, body: DutyIn, request: Request, caller: AnyCaller) ->
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
         project = events.lock_project(conn, mine.project.id)
-        row = duties.create(conn, project, mine, _given(body), caller.actor(mine.id))
-        return idempotency.Outcome(201, "duty", row.id, duties.view(conn, row))
+        result = duties.create(conn, project, mine, _given(body), caller.actor(mine.id), caller)
+        if isinstance(result, duties.PendingConsent):
+            from maity_hub.routes.requests import load_request
+
+            return idempotency.Outcome(
+                202, "request", result.request_id, load_request(conn, result.request_id)
+            )
+        return idempotency.Outcome(201, "duty", result.id, duties.view(conn, result))
 
     return idempotency.run(engine_of(request), request, caller, action)
 
@@ -205,8 +213,16 @@ def patch_duty(
         mine = membership(conn, caller, slug)
         project = events.lock_project(conn, mine.project.id)
         row = _visible_duty(conn, mine, duty_id, lock=True)
-        row = duties.update_duty(conn, project, row, mine, _given(body), caller.actor(mine.id))
-        return idempotency.Outcome(200, "duty", row.id, duties.view(conn, row))
+        result = duties.update_duty(
+            conn, project, row, mine, _given(body), caller.actor(mine.id), caller
+        )
+        if isinstance(result, duties.PendingConsent):
+            from maity_hub.routes.requests import load_request
+
+            return idempotency.Outcome(
+                202, "request", result.request_id, load_request(conn, result.request_id)
+            )
+        return idempotency.Outcome(200, "duty", result.id, duties.view(conn, result))
 
     return idempotency.run(engine_of(request), request, caller, action)
 
@@ -252,7 +268,9 @@ def _occurrence_page(
         query = query.where(or_(c.due_at < after_at, and_(c.due_at == after_at, c.id < after_id)))
     rows = conn.execute(query.order_by(c.due_at.desc(), c.id.desc()).limit(limit + 1)).all()
     page = rows[:limit]
-    holders = principal_ids(conn, [row.holder_member_id for row in page])
+    holders = principal_ids(
+        conn, [row.holder_member_id for row in page if row.holder_member_id is not None]
+    )
     if with_text:
         found = {
             row.id: row
@@ -312,10 +330,22 @@ def list_occurrences(
         if offered_to is not None and offered_to != "me":
             raise invalid({"offered_to": "format"})
         wanted = _states(state)
-        if _outside(mine) or offered_to is not None:
-            return JSONResponse({"items": [], "next_cursor": None})  # no offer until C3
+        if _outside(mine):
+            return JSONResponse({"items": [], "next_cursor": None})
         c = t.duty_occurrence.c
         query = select(t.duty_occurrence).where(c.project_id == mine.project.id)
+        if offered_to is not None:
+            candidates = conn.execute(
+                select(c.id, c.offered_to).where(
+                    c.project_id == mine.project.id,
+                    c.holder_member_id.is_(None),
+                    c.state == "pending",
+                )
+            ).all()
+            matched = [r.id for r in candidates if mine.principal_id in (r.offered_to or [])]
+            if not matched:
+                return JSONResponse({"items": [], "next_cursor": None})
+            query = query.where(c.id.in_(matched))
         if holder is not None:
             if holder == "me":
                 query = query.where(c.holder_member_id == mine.id)
@@ -326,7 +356,7 @@ def list_occurrences(
             query = query.where(c.state.in_(wanted))
         if duty is not None:
             query = query.where(c.duty_id == duty)
-        bound = paging.scope(holder=holder, state=state, duty=duty)
+        bound = paging.scope(holder=holder, offered_to=offered_to, state=state, duty=duty)
         return JSONResponse(_occurrence_page(conn, mine, query, bound, limit, cursor, True))
 
 
@@ -400,9 +430,14 @@ def snooze(
 
 @router.post("/projects/{owner}/{slug}/duty-occurrences/{occurrence_id}/take")
 def take(slug: str, occurrence_id: str, request: Request, caller: AnyCaller) -> JSONResponse:
-    """A member duty's occurrence is offered to nobody (§21.5); a role's offer is C3."""
-
-    def refuse(conn: Connection, mine: Membership, row: Any) -> Any:
-        raise invalid({"occurrence": "not_offered"})
-
-    return _occurrence_action(request, caller, slug, occurrence_id, refuse)
+    """Atomic take of an offered role duty occurrence (§21.2, §21.5)."""
+    instance = caller.bridge.instance if caller.bridge is not None else caller.instance
+    return _occurrence_action(
+        request,
+        caller,
+        slug,
+        occurrence_id,
+        lambda conn, mine, row: occurrences.take(
+            conn, mine, row, caller.actor(mine.id), instance=instance
+        ),
+    )

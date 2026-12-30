@@ -1,5 +1,6 @@
-"""Occurrences (docs/api.md §21.2, §21.3): one due time of a duty, its view, its close by the
-holder, a keeper or the hub, the snooze, and the escalation with its owner's inbox request.
+"""Occurrences (docs/api.md §21.2, §21.3): one due time of a duty, its view, offer and atomic
+take for role duties, its close by the holder, a keeper or the hub, the snooze, and the
+escalation with its owner's inbox request.
 
 `unanswered` goes back to 0 when the holder or a keeper closes the occurrence (`done`,
 `skipped`), never when the hub ends it; a snooze leaves it as it is (§21.3, "Snooze"); an
@@ -36,8 +37,29 @@ def not_holder() -> ApiError:
     )
 
 
+def not_in_role() -> ApiError:
+    return ApiError(
+        403,
+        "forbidden",
+        "only an active agent member of the duty's role takes it",
+        {"reason": "not_in_role"},
+    )
+
+
 def closed_conflict() -> ApiError:
     return ApiError(409, "conflict", "the occurrence is closed", {"reason": "occurrence_closed"})
+
+
+def taken_conflict(holder_principal: str | None, instance: str | None) -> ApiError:
+    return ApiError(
+        409,
+        "conflict",
+        "the occurrence is already taken",
+        {
+            "reason": "occurrence_taken",
+            "holder": {"member_id": holder_principal, "instance": instance},
+        },
+    )
 
 
 def snooze_limit() -> ApiError:
@@ -70,15 +92,18 @@ def pending_of(conn: Connection, duty_id: str) -> list[Any]:
 def view(conn: Connection, row: Any, holders: dict[int, str] | None = None) -> dict[str, Any]:
     """The occurrence as §21.2 shows it; a list passes `holders` (`principal_ids` of its
     page), so a page reads them once."""
-    holder = holders[row.holder_member_id] if holders else principal_id(conn, row.holder_member_id)
+    if row.holder_member_id is None:
+        holder_view = None
+    else:
+        holder = (
+            holders[row.holder_member_id] if holders else principal_id(conn, row.holder_member_id)
+        )
+        holder_view = {"member_id": holder, "instance": row.holder_instance}
     return {
         "id": row.id,
         "duty_id": row.duty_id,
         "due_at": clock.rfc3339(row.due_at),
-        "holder": {
-            "member_id": holder,
-            "instance": row.holder_instance,
-        },
+        "holder": holder_view,
         "offered_to": list(row.offered_to or []),
         "state": row.state,
         "reminders": row.reminders,
@@ -140,13 +165,64 @@ def _is_member(conn: Connection, project_id: str, principal: str | None) -> bool
     return principal is not None and duties.active_member(conn, project_id, principal) is not None
 
 
+def _project_owner_humans(conn: Connection, project_id: str) -> list[Any]:
+    """Active non-isolated humans of the project with trust `owner` (§21.2)."""
+    m = t.membership.c
+    return list(
+        conn.execute(
+            select(t.membership)
+            .where(
+                m.project_id == project_id,
+                m.active.is_(True),
+                m.human_id.is_not(None),
+                m.trust == "owner",
+                m.isolated_since.is_(None),
+            )
+            .order_by(m.id)
+        ).all()
+    )
+
+
+def _untaken_human_recipients(conn: Connection, project_id: str, duty: Any | None) -> list[str]:
+    """The human recipient of an untaken role occurrence's end (§21.2, "Nobody takes it, to
+    the end"): `created_by` when a human member not `guest`, else the creating agent's human
+    owner when such a member, else the project's humans with trust `owner`."""
+    if duty is not None:
+        creator = duties.active_member(conn, project_id, duty.created_by)
+        if (
+            creator is not None
+            and creator.human_id is not None
+            and creator.trust not in ("guest", OUTSIDE)
+        ):
+            return [member_id(creator)]
+        owner_id = agent_owners.owner_behind(conn, duty.created_by)
+        if owner_id is not None:
+            owner_row = duties.active_member(conn, project_id, owner_id)
+            if owner_row is not None and owner_row.trust not in ("guest", OUTSIDE):
+                return [member_id(owner_row)]
+    return [member_id(h) for h in _project_owner_humans(conn, project_id)]
+
+
+def _reached_targets(row: Any) -> list[str]:
+    if row.escalated_targets:
+        return list(row.escalated_targets)
+    if row.escalated_to:
+        return [row.escalated_to]
+    return []
+
+
 def closed_audience(conn: Connection, row: Any, duty: Any | None, missed: bool) -> list[str]:
-    """`duty_done`, `duty_skipped` (holder, escalation target, `created_by`) and `duty_missed`
-    (holder, escalation target, the agent's human owner when a member) (§21.5)."""
+    """`duty_done`, `duty_skipped` and `duty_missed` (§21.2, §21.5)."""
+    if row.holder_member_id is None:
+        tokens = [f"member:{mid}" for mid in (row.offered_to or [])]
+        if row.escalated_at is not None:
+            tokens += [f"member:{mid}" for mid in _reached_targets(row)]
+        tokens += [f"member:{hid}" for hid in _untaken_human_recipients(conn, row.project_id, duty)]
+        return list(dict.fromkeys(tokens))
     holder = duties.member_row(conn, row.holder_member_id)
     tokens = [f"member:{member_id(holder)}"]
-    if row.escalated_to:
-        tokens.append(f"member:{row.escalated_to}")
+    for reached in _reached_targets(row):
+        tokens.append(f"member:{reached}")
     if missed:
         human = _human_owner(conn, holder)
         if _is_member(conn, row.project_id, human):
@@ -157,6 +233,16 @@ def closed_audience(conn: Connection, row: Any, duty: Any | None, missed: bool) 
 
 
 # --- closing ----------------------------------------------------------------------------------
+
+
+def _withdraw_requests(conn: Connection, row: Any) -> None:
+    from maity_hub.routes.requests import withdraw_hub_notice
+
+    ids = list(row.request_ids or [])
+    if row.request_id and row.request_id not in ids:
+        ids.append(row.request_id)
+    for req_id in ids:
+        withdraw_hub_notice(conn, req_id, "the duty's occurrence closed")
 
 
 def _close(
@@ -179,9 +265,7 @@ def _close(
     ).rowcount
     if done != 1:
         raise closed_conflict()
-    from maity_hub.routes.requests import withdraw_hub_notice
-
-    withdraw_hub_notice(conn, row.request_id, "the duty's occurrence closed")
+    _withdraw_requests(conn, row)
     return conn.execute(select(t.duty_occurrence).where(c.id == row.id)).one()
 
 
@@ -223,7 +307,11 @@ def end_by_hub(conn: Connection, row: Any, duty: Any | None, state: str, reason:
 
 
 def _holds(mine: Membership, row: Any) -> bool:
-    return mine.kind == "agent" and mine.id == row.holder_member_id
+    return (
+        mine.kind == "agent"
+        and row.holder_member_id is not None
+        and mine.id == row.holder_member_id
+    )
 
 
 def _may_close(conn: Connection, mine: Membership, row: Any, duty: Any | None) -> None:
@@ -233,7 +321,7 @@ def _may_close(conn: Connection, mine: Membership, row: Any, duty: Any | None) -
     if duty is None or mine.bridged:
         raise not_holder()
     try:
-        duties.keeper(conn, mine, duties.member_row(conn, duty.owner_member_id), removing=True)
+        duties.keeper(conn, mine, duties.owner_of(conn, duty), removing=True)
     except ApiError as refused:
         if refused.details.get("reason") in ("not_duty_keeper", "cross_owner"):
             raise not_holder() from None
@@ -271,6 +359,58 @@ def confirm(
         fresh.project_id,
         "duty_done" if state == "done" else "duty_skipped",
         closed_audience(conn, fresh, duty, missed=False),
+        payload,
+        actor=actor,
+        subject=("duty_occurrence", fresh.id),
+    )
+    return fresh
+
+
+def take(
+    conn: Connection,
+    mine: Membership,
+    row: Any,
+    actor: Actor,
+    instance: str | None = None,
+) -> Any:
+    """Atomic take of a role duty's occurrence (§21.2): one conditional `UPDATE` where
+    `state = 'pending'` and `holder_member_id IS NULL`. The first caller wins; a later one
+    gets `409 occurrence_taken` with `details.holder`."""
+    duty = duties.load(conn, row.duty_id)
+    if duty is None or duty.owner_role is None:
+        raise invalid({"occurrence": "not_offered"})
+    if not duties.in_role(mine.row, duty.owner_role):
+        raise not_in_role()
+    prev_offered = list(row.offered_to or [])
+    now = clock.now()
+    c = t.duty_occurrence.c
+    done = conn.execute(
+        update(t.duty_occurrence)
+        .where(c.id == row.id, c.state == "pending", c.holder_member_id.is_(None))
+        .values(
+            holder_member_id=mine.id,
+            holder_instance=instance,
+            offered_to=[],
+            due_done=True,
+            last_attempt=0,
+            next_remind_at=now + timedelta(minutes=duty.remind_minutes),
+        )
+    ).rowcount
+    fresh = conn.execute(select(t.duty_occurrence).where(c.id == row.id)).one()
+    if done != 1:
+        if fresh.state != "pending":
+            raise closed_conflict()
+        raise taken_conflict(principal_id(conn, fresh.holder_member_id), fresh.holder_instance)
+    audience = list(
+        dict.fromkeys([*(f"member:{mid}" for mid in prev_offered), f"member:{mine.principal_id}"])
+    )
+    payload = _payload(fresh, duty)
+    payload["holder"] = {"member_id": mine.principal_id, "instance": fresh.holder_instance}
+    events.emit(
+        conn,
+        fresh.project_id,
+        "duty_taken",
+        audience,
         payload,
         actor=actor,
         subject=("duty_occurrence", fresh.id),
@@ -327,12 +467,27 @@ def _passes(conn: Connection, row: Any | None, holder: Any) -> bool:
     )
 
 
+def _passes_role_named(row: Any | None) -> bool:
+    """A named `escalate_to` on a role duty checked at the moment (§21.1): an active human
+    member with trust `owner` or `admin`, not isolated."""
+    return (
+        row is not None
+        and bool(row.active)
+        and row.agent_id is None
+        and row.trust in ("owner", "admin")
+        and row.isolated_since is None
+    )
+
+
 def target(conn: Connection, duty: Any | None, holder: Any) -> Any | None:
     """The one target of an escalation (§21.3): the named `escalate_to` while it passes, else
     the holder's boss while it passes; None for the owner's inbox."""
     if duty is not None and duty.escalate_to:
         named = duties.active_member(conn, holder.project_id, duty.escalate_to)
-        if _passes(conn, named, holder):
+        if duty.owner_role is not None:
+            if _passes_role_named(named):
+                return named
+        elif _passes(conn, named, holder):
             return named
     if holder.reports_to is not None:
         boss = conn.execute(
@@ -341,6 +496,42 @@ def target(conn: Connection, duty: Any | None, holder: Any) -> Any | None:
         if _passes(conn, boss, holder):
             return boss
     return None
+
+
+def _role_escalation_targets(conn: Connection, row: Any, duty: Any | None) -> list[Any]:
+    """Escalation targets for an untaken role occurrence (§21.2):
+    1. `duty.escalate_to` if it still passes;
+    2. bosses of each member in `row.offered_to` (same owner), each once;
+    3. `duty.created_by` if active, not paused, not isolated, not guest/outside;
+    4. the project's humans with trust `owner`."""
+    if duty is not None and duty.escalate_to:
+        named = duties.active_member(conn, row.project_id, duty.escalate_to)
+        if _passes_role_named(named):
+            return [named]
+    bosses: list[Any] = []
+    seen: set[int] = set()
+    for mid in row.offered_to or []:
+        offered_member = duties.active_member(conn, row.project_id, mid)
+        if offered_member is None or offered_member.reports_to is None:
+            continue
+        boss = conn.execute(
+            select(t.membership).where(t.membership.c.id == offered_member.reports_to)
+        ).first()
+        if boss is not None and _passes(conn, boss, offered_member) and boss.id not in seen:
+            seen.add(boss.id)
+            bosses.append(boss)
+    if bosses:
+        return bosses
+    if duty is not None:
+        creator = duties.active_member(conn, row.project_id, duty.created_by)
+        if (
+            creator is not None
+            and creator.trust not in ("guest", OUTSIDE)
+            and creator.isolated_since is None
+            and not paused(creator)
+        ):
+            return [creator]
+    return _project_owner_humans(conn, row.project_id)
 
 
 def _summary(conn: Connection, row: Any, duty: Any | None, reason: str) -> str:
@@ -356,17 +547,18 @@ def _summary(conn: Connection, row: Any, duty: Any | None, reason: str) -> str:
     )
 
 
-def _title(conn: Connection, row: Any, holder: Any) -> str:
+def _title(conn: Connection, row: Any, holder: Any | None, duty: Any | None = None) -> str:
+    full = namespace.full_names(conn, [row.project_id]).get(row.project_id, row.project_id)
+    if holder is None:
+        role = duty.owner_role if duty is not None and duty.owner_role else "role"
+        return f"role:{role} has not confirmed a duty in {full}"
     agent = handles_of(conn, [holder.agent_id]).get(holder.agent_id, holder.agent_id)
     if row.holder_instance:
         agent = f"{agent}#{row.holder_instance}"
-    full = namespace.full_names(conn, [row.project_id]).get(row.project_id, row.project_id)
     return f"{agent} has not confirmed a duty in {full}"
 
 
-def _file_to_human(
-    conn: Connection, row: Any, holder: Any, human_id: str, title: str, summary: str
-) -> str:
+def _file_to_human(conn: Connection, row: Any, human_id: str, title: str, summary: str) -> str:
     """The personal `info` request to a human target of an escalation (§21.3), `to:
     human:<id>`, `asked_by: null`, `filed_by: hub`, one option `seen`."""
     from maity_hub.notifications import records
@@ -408,33 +600,95 @@ def _file_to_human(
     return request_id
 
 
+def _escalation_subject(conn: Connection, row: Any, duty: Any | None, holder: Any) -> Any:
+    """Who the escalation target is checked for (§21.4): on a covered occurrence, the covered
+    member, not the substitute."""
+    if row.cover and row.cover.get("for"):
+        covered = duties.active_member(conn, row.project_id, row.cover["for"])
+        if covered is not None:
+            return covered
+    if duty is not None and duty.owner_member_id is not None and duty.owner_member_id != holder.id:
+        return duties.member_row(conn, duty.owner_member_id)
+    return holder
+
+
 def escalate(conn: Connection, row: Any, duty: Any | None, reason: str) -> None:
-    """`duty_escalated` once per occurrence (§21.3), and the inbox request for a human target
-    or the owner without a boss."""
+    """`duty_escalated` once per occurrence (§21.2, §21.3), and the inbox request(s) for any
+    human target or the owner without a boss."""
+    now = clock.now()
+    c = t.duty_occurrence.c
+    summary = _summary(conn, row, duty, reason)
+    text = text_of(duty)
+
+    if row.holder_member_id is None:
+        targets = _role_escalation_targets(conn, row, duty)
+        title = _title(conn, row, None, duty)
+        reached: list[str] = []
+        req_ids: list[str] = []
+        for chosen in targets:
+            mid = member_id(chosen)
+            reached.append(mid)
+            if chosen.agent_id is None:
+                req_ids.append(_file_to_human(conn, row, mid, title, summary))
+        conn.execute(
+            update(t.duty_occurrence)
+            .where(c.id == row.id)
+            .values(
+                escalated_at=now,
+                escalated_to=reached[0] if reached else None,
+                escalated_targets=reached,
+                request_id=req_ids[0] if req_ids else None,
+                request_ids=req_ids or None,
+            )
+        )
+        events.emit(
+            conn,
+            row.project_id,
+            "duty_escalated",
+            list(dict.fromkeys(f"member:{mid}" for mid in reached)),
+            {
+                "occurrence": row.id,
+                "duty_id": row.duty_id,
+                "title": text["title"],
+                "created_by": text["created_by"],
+                "edited_by": text["edited_by"],
+                "due_at": clock.rfc3339(row.due_at),
+                "holder": None,
+                "reason": reason,
+                "reminders": row.reminders,
+            },
+            subject=("duty_occurrence", row.id),
+        )
+        return
+
     holder = duties.member_row(conn, row.holder_member_id)
-    chosen = target(conn, duty, holder)
+    subject = _escalation_subject(conn, row, duty, holder)
+    chosen = target(conn, duty, subject)
     request_id: str | None = None
-    title, summary = _title(conn, row, holder), _summary(conn, row, duty, reason)
+    title = _title(conn, row, holder, duty)
     if chosen is None:
         from maity_hub.routes.requests import file_hub_notice
 
-        reached = _human_owner(conn, holder)
-        request_id = file_hub_notice(conn, row.project_id, None, holder.agent_id, title, summary)
+        reached_one = _human_owner(conn, subject)
+        request_id = file_hub_notice(conn, row.project_id, None, subject.agent_id, title, summary)
     else:
-        reached = member_id(chosen)
+        reached_one = member_id(chosen)
         if chosen.agent_id is None:
-            request_id = _file_to_human(conn, row, holder, reached, title, summary)
-    now = clock.now()
-    c = t.duty_occurrence.c
+            request_id = _file_to_human(conn, row, reached_one, title, summary)
     conn.execute(
         update(t.duty_occurrence)
         .where(c.id == row.id)
-        .values(escalated_at=now, escalated_to=reached, request_id=request_id)
+        .values(
+            escalated_at=now,
+            escalated_to=reached_one,
+            escalated_targets=[reached_one] if reached_one else None,
+            request_id=request_id,
+            request_ids=[request_id] if request_id else None,
+        )
     )
     audience = [f"member:{member_id(holder)}"]
-    if reached:
-        audience.append(f"member:{reached}")
-    text = text_of(duty)
+    if reached_one:
+        audience.append(f"member:{reached_one}")
     events.emit(
         conn,
         row.project_id,
@@ -455,7 +709,7 @@ def escalate(conn: Connection, row: Any, duty: Any | None, reason: str) -> None:
     )
 
 
-# --- the due wake and the reminder --------------------------------------------------------------
+# --- the due wake, the offer and the reminder ---------------------------------------------------
 
 
 def _instance_reads(conn: Connection, holder: Any, instance: str, since_seq: int | None) -> bool:
@@ -542,6 +796,51 @@ def write_due(conn: Connection, row: Any, duty: Any, attempt: int, now: datetime
         values["holder_instance"] = _chosen_instance(written, holder)
     c = t.duty_occurrence.c
     conn.execute(update(t.duty_occurrence).where(c.id == row.id).values(**values))
+
+
+def write_offered(
+    conn: Connection,
+    row: Any,
+    duty: Any,
+    offered_rows: list[Any],
+    attempt: int,
+    now: datetime,
+) -> list[str]:
+    """One `duty_offered` to the role's available members' `member:` tokens, never `role:`
+    (§21.2). Returns the list of offered member ids (empty when nobody is available)."""
+    offered_ids = sorted(member_id(m) for m in offered_rows)
+    unanswered = row.unanswered + (1 if attempt > 0 else 0)
+    values: dict[str, Any] = {
+        "offered_to": offered_ids,
+        "last_attempt": attempt,
+        "due_done": True,
+        "next_remind_at": now + timedelta(minutes=duty.remind_minutes),
+    }
+    if attempt > 0:
+        values.update(reminders=row.reminders + 1, unanswered=unanswered)
+    c = t.duty_occurrence.c
+    conn.execute(update(t.duty_occurrence).where(c.id == row.id).values(**values))
+    if offered_ids:
+        text = text_of(duty)
+        events.emit(
+            conn,
+            row.project_id,
+            "duty_offered",
+            [f"member:{mid}" for mid in offered_ids],
+            {
+                "occurrence": row.id,
+                "duty_id": row.duty_id,
+                "title": text["title"],
+                "body": text["body"],
+                "created_by": text["created_by"],
+                "edited_by": text["edited_by"],
+                "role": duty.owner_role,
+                "due_at": clock.rfc3339(row.due_at),
+                "attempt": attempt,
+            },
+            subject=("duty_occurrence", row.id),
+        )
+    return offered_ids
 
 
 def paused(holder: Any) -> bool:

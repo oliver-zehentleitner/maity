@@ -219,6 +219,13 @@ def uses(conn: Connection, project: Any, name: str) -> list[str]:
         found.append("memory")
     if name in policy_module.outside_roles(project):  # what an outsider's agent may hold (§6.1)
         found.append("outside_roles")
+    if conn.execute(
+        select(t.duty.c.id).where(
+            t.duty.c.project_id == project.id,
+            t.duty.c.owner_role == name,
+        )
+    ).first():
+        found.append("duties")
     return found
 
 

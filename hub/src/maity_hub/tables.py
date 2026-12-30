@@ -2322,6 +2322,7 @@ duty = Table(
     _id(primary_key=True),
     _ref("project_id", "project.id", nullable=False),
     _membership_ref("owner_member_id"),
+    Column("owner_role", String(24)),
     Column("title", String(TITLE), nullable=False),
     Column("body", Text),
     Column("schedule", JSON_VALUE, nullable=False),
@@ -2341,6 +2342,7 @@ duty = Table(
     Column("updated_at", UtcDateTime, nullable=False),
     Column("version", Integer, nullable=False),
     Index("ix_duty_project_owner", "project_id", "owner_member_id", "enabled"),
+    Index("ix_duty_project_role", "project_id", "owner_role", "enabled"),
     **MYSQL_TABLE,
 )
 
@@ -2357,7 +2359,7 @@ duty_occurrence = Table(
     _ref("project_id", "project.id", nullable=False),
     Column("duty_id", String(ID), nullable=False),
     Column("due_at", UtcDateTime, nullable=False),
-    _membership_ref("holder_member_id", nullable=False),
+    _membership_ref("holder_member_id"),
     Column("holder_instance", String(INSTANCE)),
     Column("offered_to", JSON_VALUE, nullable=False),
     Column("state", String(16), nullable=False),  # pending, done, skipped, missed
@@ -2368,12 +2370,14 @@ duty_occurrence = Table(
     Column("next_remind_at", UtcDateTime),
     Column("escalated_at", UtcDateTime),
     Column("escalated_to", String(ID)),  # the member id the escalation reached
+    Column("escalated_targets", JSON_VALUE),  # all member ids reached on escalation
     Column("last_attempt", Integer),
     Column("due_done", Boolean, nullable=False),
     Column("last_due_seq", BIG_ID),
     Column("cover", JSON_VALUE),
     Column("closed", JSON_VALUE),
     Column("request_id", String(ID)),
+    Column("request_ids", JSON_VALUE),  # all inbox requests filed on escalation
     Column("created_at", UtcDateTime, nullable=False),
     UniqueConstraint("duty_id", "due_at", name="uq_duty_occurrence_duty_due"),
     Index("ix_duty_occurrence_state_remind", "state", "next_remind_at"),
