@@ -92,20 +92,25 @@ window.Maity = window.Maity || {};
 
   // Follow / Unfollow on another human's view (§6.29): PUT / DELETE /people/{handle}/contact.
   // One-way, humans only, private to the two, no count and no notification.
-  function followControl(handle, initial) {
+  function followControl(handle, initial, name) {
     let following = !!initial;
     const row = h("div", { class: "person-follow" });
     const status = M.statusLine();
     const path = "/people/" + encodeURIComponent(handle) + "/contact";
-    function draw() {
+    // A redraw replaces the button that was pressed, so the focus goes on to the new one.
+    function draw(keepFocus) {
       clear(row);
+      let btn;
       if (following) {
-        const btn = h("button", { type: "button", class: "small person-unfollow", onclick: () => toggle(false, btn) }, M.t("person.unfollow"));
+        btn = h("button", { type: "button", class: "small person-unfollow", "aria-label": M.t("person.unfollow.label", { name }),
+          onclick: () => toggle(false, btn) }, M.t("person.unfollow"));
         append(row, h("span", { class: "person-following-badge" }, M.t("person.following")), btn);
       } else {
-        const btn = h("button", { type: "button", class: "person-follow-btn", onclick: () => toggle(true, btn) }, M.t("person.follow"));
+        btn = h("button", { type: "button", class: "person-follow-btn", "aria-label": M.t("person.follow.label", { name }),
+          onclick: () => toggle(true, btn) }, M.t("person.follow"));
         append(row, btn);
       }
+      if (keepFocus) btn.focus();
     }
     async function toggle(next, btn) {
       btn.disabled = true;
@@ -115,13 +120,13 @@ window.Maity = window.Maity || {};
         else await M.api.del(path);
         following = next;
         status.done();
-        draw();
+        draw(document.activeElement === btn || document.activeElement === document.body);
       } catch (err) {
         status.fail(next ? M.t("person.follow.failed") : M.t("person.unfollow.failed"), err);
         btn.disabled = false;
       }
     }
-    draw();
+    draw(false);
     return { el: row, status: status.el };
   }
 
@@ -131,11 +136,25 @@ window.Maity = window.Maity || {};
     const list = h("ul", { class: "follow-list" });
     const status = M.statusLine();
     const more = h("div", { class: "follow-more" });
+    const heading = h("h3", { tabindex: "-1" }, opts.title);
     const section = h("section", { class: "follow-section " + opts.cls },
-      h("h3", null, opts.title),
+      heading,
       h("p", { class: "hint" }, opts.hint),
       status.el, list, more);
     let cursor = null;
+    let loading = false;
+    const items = () => list.querySelectorAll("li.follow-item");
+    // The empty state once nothing is left to show and no further page can bring a row.
+    const showEmpty = () => {
+      if (!items().length && !cursor && !list.querySelector("li.empty")) append(list, h("li", { class: "muted empty" }, opts.none));
+    };
+    // Where the focus goes when the element that held it is gone: the next row's Unfollow (or its
+    // link), else the previous row's, else Load more, else the section's heading.
+    const focusFrom = (next, prev) => {
+      const inRow = (li) => (li && li.classList.contains("follow-item") ? li.querySelector("button.follow-unfollow") || li.querySelector("a") : null);
+      const to = inRow(next) || inRow(prev) || more.querySelector("button") || heading;
+      to.focus();
+    };
     const row = (item) => {
       const li = h("li", { class: "follow-item", "data-handle": item.handle },
         picture(item, 28),
@@ -147,14 +166,21 @@ window.Maity = window.Maity || {};
         const btn = h("button", {
           type: "button",
           class: "small follow-unfollow",
+          "aria-label": M.t("person.unfollow.label", { name: item.display_name || item.handle }),
           onclick: async () => {
             btn.disabled = true;
             status.busy(M.t("person.unfollow.saving"));
             try {
               await M.api.del("/people/" + encodeURIComponent(item.handle) + "/contact");
+              const hadFocus = li.contains(document.activeElement);
+              // The neighbouring rows, read before the removal (the smoke's DOM has no previousSibling).
+              const rows = list.childNodes.filter((n) => n.nodeType === 1);
+              const at = rows.indexOf(li);
+              const next = rows[at + 1] || null, prev = at > 0 ? rows[at - 1] : null;
               li.remove();
               status.done();
-              if (!list.querySelector("li.follow-item") && !cursor) append(list, h("li", { class: "muted empty" }, opts.none));
+              showEmpty();
+              if (hadFocus || document.activeElement === document.body) focusFrom(next, prev);
             } catch (err) {
               status.fail(M.t("person.unfollow.failed"), err);
               btn.disabled = false;
@@ -166,20 +192,37 @@ window.Maity = window.Maity || {};
       return li;
     };
     async function load() {
+      // One page at a time: a second press of Load more while it loads would read the same cursor
+      // again and append the page twice.
+      if (loading) return;
+      loading = true;
+      const pressed = more.querySelector("button");
+      if (pressed) pressed.disabled = true;
       status.busy(opts.reading);
       let page;
       try {
         page = await M.api.get(opts.endpoint + "?limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
       } catch (err) {
         status.fail(opts.failed, err);
+        if (pressed) pressed.disabled = false;
+        loading = false;
         return;
       }
       status.done();
-      if (!cursor && !page.items.length) append(list, h("li", { class: "muted empty" }, opts.none));
+      const hadFocus = !!pressed && (document.activeElement === pressed || document.activeElement === document.body);
+      const before = items();
+      const last = before.length ? before[before.length - 1] : null;
       append(list, page.items.map(row));
       cursor = page.next_cursor;
       clear(more);
       if (cursor) append(more, h("button", { type: "button", class: "small", onclick: () => load() }, opts.more));
+      showEmpty();
+      if (hadFocus) {
+        const again = more.querySelector("button");
+        if (again) again.focus();
+        else focusFrom(last ? last.nextSibling : list.firstChild, last);
+      }
+      loading = false;
     }
     return { el: section, load };
   }
@@ -241,7 +284,7 @@ window.Maity = window.Maity || {};
           h("h2", { class: "person-name" }, p.display_name || p.handle),
           h("p", { class: "muted" }, org ? M.t("person.handle.organisation", { handle: p.handle })
             : own ? M.t("person.handle.you", { handle: p.handle }) : M.t("person.handle", { handle: p.handle })))));
-    const follow = !org && !own && ctx.me && ctx.me.kind === "human" ? followControl(p.handle, p.contact) : null;
+    const follow = !org && !own && ctx.me && ctx.me.kind === "human" ? followControl(p.handle, p.contact, p.display_name || p.handle) : null;
     const publicAt = "/" + encodeURIComponent(p.handle);
     const viewPublic = p.page_served ? h("p", null, h("a", { class: "button-link", href: publicAt + "?as=public", target: "_blank", rel: "noopener" }, M.t("person.view_public"))) : null;
     append(root,

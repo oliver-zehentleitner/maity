@@ -5936,8 +5936,8 @@
     "text": "ca4be985eac83c30"
   },
   "followers.hint": {
-    "en": "380e564b3ee39807",
-    "text": "ae641c61b7e2e89b"
+    "en": "3ef17e19f5cb8273",
+    "text": "ee1002ae589a814a"
   },
   "followers.more": {
     "en": "7a9c3041ba5bccca",
@@ -5960,8 +5960,8 @@
     "text": "a612cf85f21ed1be"
   },
   "following.hint": {
-    "en": "a5ce4e1997f32254",
-    "text": "942baa11e12ccbd1"
+    "en": "790f7581bfd0d974",
+    "text": "16558db8d3c45fd6"
   },
   "following.more": {
     "en": "7a9c3041ba5bccca",
@@ -15039,6 +15039,10 @@
     "en": "5e0ed1ccbaf34d51",
     "text": "444efe837c45f706"
   },
+  "person.follow.label": {
+    "en": "41af7ad69f3bdb28",
+    "text": "81036f1ccbc4223f"
+  },
   "person.follow.saving": {
     "en": "9c5da7b0b62826a2",
     "text": "30404da068f50e89"
@@ -15150,6 +15154,10 @@
   "person.unfollow.failed": {
     "en": "50b8f0c0d63ea624",
     "text": "05a86be867561c90"
+  },
+  "person.unfollow.label": {
+    "en": "017cf52ae15ff2a7",
+    "text": "41a6c2b353520898"
   },
   "person.unfollow.saving": {
     "en": "b1870effc5ddfe86",
