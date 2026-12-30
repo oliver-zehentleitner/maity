@@ -341,6 +341,83 @@ def test_a_yes_to_a_request_about_a_held_message_writes_the_entry_for_the_pair(
     assert posted(mine, chat, "two")["delivery"]["reason"] == "manual"
 
 
+def without_an_entry(
+    anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot
+) -> str:  # noqa: F811
+    """An open chat of a foreign pair, both agents admitted, in which no allow entry of the
+    receiving owner covers the pair any more: every message for `theirs` is `no_entry`."""
+    chat = foreign_chat(anna, ben, mine, theirs)
+    [entry] = ben.get("/me/chat-access").json()["allow"]
+    assert ben.delete(f"/me/chat-access/allow/{entry['id']}").status_code == 204
+    return chat
+
+
+def test_the_requests_item_stays_after_a_release_or_a_drop_until_the_owner_answers(
+    anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine  # noqa: F811
+) -> None:
+    """The request counts a `no_entry` message by a stored item, the chat's id and the
+    message's `seq`. A release or a drop of the message leaves the item, also over the next
+    time the request is brought up to date; the owner's answer ends the request."""
+    from maity_hub import chat_request
+
+    chat = without_an_entry(anna, ben, mine, theirs)
+    first, second = posted(mine, chat, "first words"), posted(mine, chat, "second words")
+    request = the_request(migrated, ben.id)
+
+    def counted() -> list[tuple[str, str, int]]:
+        [found] = requests(migrated, ben.id)
+        assert found.id == request.id
+        return [(h["type"], h["conversation_id"], h["seq"]) for h in found.proposal["held"]]
+
+    both = [("agent_chat", chat, 1), ("agent_chat", chat, 2)]
+    assert counted() == both
+    decided(ben, chat, first["id"])
+    decided(ben, chat, second["id"], "drop")
+    assert [r.state for r in rows(migrated, chat)] == ["delivered", "dropped"]
+    assert counted() == both
+    with events.transaction(migrated) as conn:  # as any write of Ben's lists or chats does
+        chat_request.sync(conn, ben.id)
+    assert counted() == both
+    shown_request = ben.get(f"/requests/{request.id}")
+    assert shown_request.json()["chat_access_request"]["agent_chats"] == [chat]
+    assert shown_request.json()["chat_access_request"]["agents"] == [
+        {"id": theirs.id, "handle": theirs.id, "waiting": False, "held": True}
+    ]
+    for message in (first, second):
+        assert message["id"] not in shown_request.text and message["body"] not in shown_request.text
+    assert answer(ben, request.id, reply_id="no").status_code == 200
+    assert requests(migrated, ben.id) == []
+    assert stored(migrated, chat).is_open is True  # and neither message moved
+    assert [r.state for r in rows(migrated, chat)] == ["delivered", "dropped"]
+
+
+def test_a_no_to_a_request_that_counts_only_a_held_message_leaves_the_chat_and_the_message(
+    anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine  # noqa: F811
+) -> None:
+    """`no` closes the agent chats in which an agent waits. In this one the agent is admitted
+    and the request counts a held message alone: the chat stays open and the message held, for
+    its owner to release or drop, and the next message without an entry asks again."""
+    chat = without_an_entry(anna, ben, mine, theirs)
+    made = posted(mine, chat, "held words")
+    request = the_request(migrated, ben.id)
+    assert answer(ben, request.id, reply_id="no").status_code == 200
+    assert requests(migrated, ben.id) == []
+    still = stored(migrated, chat)
+    assert still.is_open is True and still.closed_at is None and still.closed_reason is None
+    assert [(r.state, r.reason) for r in rows(migrated, chat)] == [("held", "no_entry")]
+    assert ben.get("/me/chat-access").json()["deny"] == []
+    for owner in (anna, ben):
+        assert shown(owner, chat)["closed_at"] is None
+    nothing_of(theirs, chat, made, migrated)
+    again = posted(mine, chat, "more words")
+    assert again["delivery"]["reason"] == "no_entry"
+    asked = the_request(migrated, ben.id)
+    assert asked.id != request.id
+    assert [h["seq"] for h in asked.proposal["held"]] == [2]
+    # The message the owner said no about is theirs to release all the same.
+    assert decided(ben, chat, made["id"])["delivery"]["state"] == "delivered"
+
+
 def test_a_foreign_pair_under_a_direct_entry_is_held(
     anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine  # noqa: F811
 ) -> None:
@@ -483,6 +560,78 @@ def test_a_deny_entry_found_at_the_judgement_closes_the_chat(
     assert count(migrated, t.agent_chat_message) == 0 and pointers(migrated) == []
 
 
+def test_the_chat_a_deny_entry_closes_is_closed_in_a_transaction_after_the_posts(
+    anna: flow.Human,  # noqa: F811
+    ben: flow.Human,  # noqa: F811
+    mine: Bot,  # noqa: F811
+    mate: Bot,  # noqa: F811
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The transaction of the post that found the deny entry has ended, with nothing stored,
+    when the chat is closed, and the closing has a connection of its own."""
+    chat = team_chat(anna, ben, mine, mate)
+    assert deny(ben, agents=[mate.id], owner_id=anna.id).status_code == 201
+    with migrated.begin() as conn:  # as if the entry's own pass had not seen the chat
+        conn.execute(
+            update(t.agent_chat)
+            .where(t.agent_chat.c.id == chat)
+            .values(is_open=True, closed_at=None, closed_reason=None, closed_by=None)
+        )
+    seen: list[tuple[str, Any, bool]] = []
+    post_, close = agent_chat_messages.post, agent_chat_messages.close_denied
+
+    def posting(conn: Any, *args: Any) -> Any:
+        seen.append(("post", conn, False))
+        return post_(conn, *args)
+
+    def closing(conn: Any, chat_id: str, by: str) -> None:
+        # What the post's connection is doing by now, and what it left behind, read on this
+        # one: SQLite has one writer, and this connection is it.
+        seen.append(("close", conn, seen[0][1].closed or not seen[0][1].in_transaction()))
+        assert agent_chat_messages.agent_chats.find(conn, chat).is_open is True
+        assert conn.execute(select(t.agent_chat_message.c.id)).all() == []
+        close(conn, chat_id, by)
+
+    monkeypatch.setattr(agent_chat_messages, "post", posting)
+    monkeypatch.setattr(agent_chat_messages, "close_denied", closing)
+    assert error(post(mine, chat, "into the deny"), 409)["details"] == {"closed_reason": "declined"}
+    assert [name for name, _, _ in seen] == ["post", "close"]
+    assert seen[1][1] is not seen[0][1] and seen[1][2] is True
+    assert stored(migrated, chat).closed_reason == "declined"
+
+
+@pytest.mark.parametrize("who", ["receiver", "writer"])
+def test_the_entries_come_before_the_suspension(
+    who: str,
+    anna: flow.Human,  # noqa: F811
+    ben: flow.Human,  # noqa: F811
+    mine: Bot,  # noqa: F811
+    theirs: Bot,  # noqa: F811
+    migrated: Engine,
+) -> None:
+    """A pair under `manual`, and one without an entry, is held with that reason also while an
+    owner's account is suspended: `suspended` is the reason only of a message that would
+    otherwise have been delivered."""
+    chat = foreign_chat(anna, ben, mine, theirs)
+    owner = ben if who == "receiver" else anna
+    suspend(migrated, owner)
+    under_manual = posted(mine, chat, "under manual")
+    assert under_manual["delivery"]["reason"] == "manual"
+    suspend(migrated, owner, on=False)
+    [entry] = ben.get("/me/chat-access").json()["allow"]
+    assert ben.delete(f"/me/chat-access/allow/{entry['id']}").status_code == 204
+    suspend(migrated, owner)
+    without = posted(mine, chat, "without an entry")
+    assert without["delivery"]["reason"] == "no_entry"
+    assert [(r.state, r.reason) for r in rows(migrated, chat)] == [
+        ("held", "manual"),
+        ("held", "no_entry"),
+    ]
+    assert [m["delivery"]["reason"] for m in page(ben, chat)["items"]] == ["manual", "no_entry"]
+    assert [h["seq"] for h in the_request(migrated, ben.id).proposal["held"]] == [2]
+
+
 # Limits ----------------------------------------------------------------------------------------
 
 
@@ -555,6 +704,33 @@ def test_the_post_limit_is_the_profiles_in_the_chat_over_all_its_instances(
     assert (
         count(migrated, t.agent_chat_message, t.agent_chat_message.c.conversation_id == chat) == 4
     )
+
+
+@pytest.mark.parametrize("refusal", ["closed", "held_limit"])
+def test_a_post_refused_after_its_body_is_one_the_post_limit_counts(
+    refusal: str,
+    anna: flow.Human,  # noqa: F811
+    ben: flow.Human,  # noqa: F811
+    mine: Bot,  # noqa: F811
+    theirs: Bot,  # noqa: F811
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The limit is taken once the body validates, before the chat's state is looked at: a
+    post refused for a closed chat or with `held_limit` has used one of the thirty."""
+    monkeypatch.setattr(agent_chat_messages.POSTS, "limit", 3)
+    chat = foreign_chat(anna, ben, mine, theirs)
+    if refusal == "closed":
+        assert anna.delete(f"/me/agent-chats/{chat}").status_code == 200
+        status, taken = 409, 0
+    else:
+        monkeypatch.setattr(agent_chat_messages, "NOT_FINAL_MAX", 1)
+        assert posted(mine, chat)["seq"] == 1
+        status, taken = 403, 1
+    for _ in range(3 - taken):
+        assert post(mine, chat).status_code == status
+    assert error(post(mine, chat), 429)["code"] == "rate_limited"
+    assert len(rows(migrated, chat)) == taken
 
 
 def test_held_limit(
@@ -849,6 +1025,52 @@ def test_pages_by_seq_show_the_receiver_no_gap_it_could_count(
     }
     for who in (anna, ben, mine, theirs):  # nothing is under review yet: no draft anywhere
         assert page(who, chat, "?drafts=true") == {"items": [], "next_cursor": None}
+
+
+def test_a_query_value_without_its_type_or_range_is_invalid_before_the_chat_is_looked_at(
+    anna: flow.Human,  # noqa: F811
+    ben: flow.Human,  # noqa: F811
+    mine: Bot,  # noqa: F811
+    theirs: Bot,  # noqa: F811
+    mate: Bot,  # noqa: F811
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """On `GET …/messages` a value of the query that has not its type or range is `invalid`
+    for every caller, whether the chat is theirs, another's, one in which their agent waits,
+    or none: before `not_found`. How the parts go together is answered after `not_found`."""
+    chat = opened(anna, mine, theirs)["id"]  # `theirs` waits
+    stranger = flow.human(make_client, migrated, "carl")
+    malformed = {
+        "?after=x": "after",
+        "?after=-1": "after",
+        "?before=0": "before",
+        "?before=x": "before",
+        "?limit=0": "limit",
+        "?limit=201": "limit",
+        "?limit=many": "limit",
+        "?unread=perhaps": "unread",
+        "?drafts=perhaps": "drafts",
+    }
+    for who, chat_id, reads_it in (
+        (anna, chat, True),
+        (mine, chat, True),
+        (theirs, chat, False),
+        (mate, chat, False),
+        (stranger, chat, False),
+        (mine, "ach-nosuchchat00", False),
+        (ben, "ach-nosuchchat00", False),
+    ):
+        for query, field in malformed.items():
+            refused = error(who.get(path(chat_id, query)), 400)
+            assert refused["code"] == "invalid", (who, query)
+            assert list(refused["details"]["fields"]) == [field], (who, query)
+        # Two values that are each well formed and do not go together: the chat comes first.
+        together = who.get(path(chat_id, "?after=1&before=3"))
+        if reads_it:
+            assert error(together, 400)["details"]["fields"] == {"before": "with_after"}
+        else:
+            assert error(together, 404)["code"] == "not_found", (who, chat_id)
 
 
 def test_a_release_of_an_older_message_and_unread_returning_it_once(

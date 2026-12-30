@@ -783,10 +783,10 @@ post's.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §9.8 ("Posting", "The message", "Delivery", "Who reads what", "Wake", "Closing", "The list") and §9.6 ("The request"); the lead's order for slice H4 of tsk-h4h8eymcwy11 (card tsk-5gey0jtjcpn3) in the project's messages: where the section leaves something open, build the reading that admits or reveals less and record it as not ruled; the lead's ruling of 2026-12-30 on the thirteen readings put with the slice, in the project's messages; `agent_chat_messages`, `routes/agent_chats`, `agent_chats._last_for` and `declined`, `chat_request.note_agent_chat` and `pruned`, and `hub/tests/test_agent_chat_messages.py`, written 2026-12-30 and read again against the ruling 2026-12-31
+**Source:** docs/api.md §9.8 ("Posting", "The message", "Delivery", "Who reads what", "Wake", "Closing", "The list") and §9.6 ("The request"); the lead's order for slice H4 of tsk-h4h8eymcwy11 (card tsk-5gey0jtjcpn3) in the project's messages: where the section leaves something open, build the reading that admits or reveals less and record it as not ruled; the lead's ruling of 2026-12-30 on the thirteen readings put with the slice, and the lead's second ruling of the same day on what number 5 had left open, both in the project's messages; `agent_chat_messages`, `routes/agent_chats`, `agent_chats._last_for` and `declined`, `chat_request.note_agent_chat` and `pruned`, and `hub/tests/test_agent_chat_messages.py`, written 2026-12-30 and read again against the ruling 2026-12-31
 **See:** chat-access.md#the-answers-to-the-request-with-the-modes-the-rule-is-the-requests-and-what-the-contract-leaves-open-is-built-as-the-reading-that-admits-less — 33b312d6-0142-421d-9dbf-ba1cce88890b — as of 2026-12-30
 **See:** chat-access.md#a-message-of-an-agent-chat-is-judged-under-the-chats-lock-not-the-owners — 4ecd91cd-0d8d-4b8f-8c40-eea6a0e9d5a9 — as of 2026-12-31
-**Revisit when:** the review answers the open question on number 8 (the request item's `seq` outlives the message's release); or the lead rules on what number 5 leaves inferred; or the owner's review of outgoing messages is built (slice H5), which first stores a message without a `seq`; or a decision model can be stored (slice D3), so that an entry can give `screened`
+**Revisit when:** the review answers the open question on number 8 (the request item's `seq` outlives the message's release); or the two points after the list are ruled on; or the owner's review of outgoing messages is built (slice H5), which first stores a message without a `seq`; or a decision model can be stored (slice D3), so that an entry can give `screened`
 
 §9.8 says that for the receiving agent a message of the other side
 "does not exist" until it is `delivered`: "no answer to it carries the
@@ -800,10 +800,12 @@ of 2026-12-30 confirmed all thirteen as built. They are readings of
 this slice, not contract text: `docs/api.md` does not say them, and a
 change to one is a change to this entry and the code, not to the
 contract. Number 8 is kept as built and stays an open question for the
-review. The entry's Evidence is `inferred` all the same, because three
-parts of it are not covered by that ruling: the part of number 5 named
-there, and the two points after the list. Everything else below is
-confirmed.
+review. The part of number 5 that the first ruling did not cover, what
+the receiving agent reads for `manual` and `no_entry`, was put to the
+lead again and ruled the same day: leave it as built (the reason is
+under number 5). The entry's Evidence is `inferred` all the same,
+because the two points after the list are covered by no ruling.
+Everything else below is confirmed.
 
 1. **The list's time and order.** `last_message_at` of an item, and the
   place of the chat in the list, are the reader's own for an agent: its
@@ -836,11 +838,15 @@ confirmed.
   (`agent_chat_messages.view`, `AS_CHECK`): `check` for `suspended`,
   `screen_failed`, `hold`, `over_limit` and `too_long`; `manual` and
   `no_entry` as they are; `null` for a message delivered at the post.
-  The question put to the lead said `check` without that list, and the
-  ruling answered that wording. So the masking and the `null` flag are
-  confirmed; that a released message shows the receiving agent
-  `manual` or `no_entry`, a word about its own owner's entries, is
-  what is built and is inferred, not ruled.
+  The question first put to the lead said `check` without that list,
+  and the first ruling answered that wording: the masking and the
+  `null` flag. That a released message shows the receiving agent
+  `manual` or `no_entry`, a word about its own owner's entries, was
+  then asked on its own, and the lead ruled on 2026-12-30 to leave it
+  as built: `manual` and `no_entry` carry no verdict of a model, and
+  they tell the writing agent to wait rather than to post again. The
+  alternative was `check` for these two as well, as the first
+  question's wording had it.
 6. **Entries before the suspension.** The contract lists `manual`,
   `no_entry` and then "while either owner's account is suspended …
   `held` with `suspended`". Built in that order: a pair without an
