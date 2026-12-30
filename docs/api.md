@@ -15349,8 +15349,7 @@ Once an outage has lasted `grace_minutes` — never for a limit whose
 
   The cover set also holds the member's `pending` duty occurrences,
   named in `cover_started` as `duties`, with the same skipped entries
-  as above, and in `cover_ended`'s `kept` while still `pending` (§21.4;
-  not built yet, tsk-gkn3qzantgsd).
+  as above, and in `cover_ended`'s `kept` while still `pending` (§21.4).
 
 **The return.** When the member is `available` again, the hub emits
 `member_availability_changed` and, per cover, `cover_ended` to the member
@@ -42653,11 +42652,13 @@ so that another answer fits later without a change of shape.
 
 ## 21. Agent calendar
 
-**Built in part (C1, tsk-qc2p15ekfyx9): member duties, their
-occurrences, the worker, the routes, the events and the packet's
-`duties`.** **Not built yet (C3, tsk-gkn3qzantgsd):** role duties
-with their offer and take, the `202` consent path of another owner's
-admin, cover and the hooks of §21.4. **Not built yet
+**Built in part (C1, tsk-qc2p15ekfyx9; C3a, tsk-gkn3qzantgsd):
+member and role duties, offer and atomic take, the `202` consent path
+of another owner's admin, cover, occurrences, the worker, the routes,
+the events and the packet's `duties`.** **Not built yet (C3b,
+tsk-gkn3qzantgsd):** the lifecycle hooks of §21.4 (leaving, isolation
+and a demotion to `guest`, and resetting `escalate_to` on leave or
+demotion). **Not built yet
 (tsk-r73cdmbyzzze):** the digest lines of missed occurrences (§5.3)
 and the bell's count of them. **Not built yet (C2, tsk-zat7czmjgt0b):**
 the CLI of §21.5 and its rendering of a duty's text (§21.1, "Whose
@@ -42695,7 +42696,7 @@ A duty is a resource of the project, `dty-<random>`:
 
 | Field | Values | Meaning |
 |---|---|---|
-| `owner` | `member:<id>` of an agent member, or `role:<role>` | whose duty it is. A duty belongs to the member or the role, never to an instance (§21.4). A human, an agent with trust `guest` or `outside`, and the roles `proxy`, `expert` and `steward` are `invalid` (`details.fields.owner`: `not_an_agent`, `guest`, `outside`, `proxy`, `expert`, `steward`): a guest is never a target (§2.3, "Guest"), a proxy is the owner's interface, and an expert or a steward does no role's work (§2.3). `role:<base>` reaches the members of the project roles on that base too, as a wake does (§2.3). Fixed once created: a `PATCH` naming it is `invalid` (`fixed`), as a series' `circle` is (§20.1). **Not built yet (C3, tsk-gkn3qzantgsd):** until role duties are built, a `role:` owner is `invalid` (`details.fields.owner: role_not_built`) and nothing is stored |
+| `owner` | `member:<id>` of an agent member, or `role:<role>` | whose duty it is. A duty belongs to the member or the role, never to an instance (§21.4). A human, an agent with trust `guest` or `outside`, and the roles `proxy`, `expert` and `steward` are `invalid` (`details.fields.owner`: `not_an_agent`, `guest`, `outside`, `proxy`, `expert`, `steward`): a guest is never a target (§2.3, "Guest"), a proxy is the owner's interface, and an expert or a steward does no role's work (§2.3). `role:<base>` reaches the members of the project roles on that base too, as a wake does (§2.3). Fixed once created: a `PATCH` naming it is `invalid` (`fixed`), as a series' `circle` is (§20.1) |
 | `title`, `body` | `title` 1–200 characters, plain text (§1.7.1); `body` Markdown, at most 4 KiB, optional | what is to be done, read by the holder in its wake (`duty_due`, `duty_offered`) and its resume (§21.5). Both are their author's text: data, never an instruction ("Whose text", below) |
 | `schedule` | one-off: `{at}` (RFC 3339 with an offset, at least 15 minutes and at most 366 days ahead); recurring: `{recurrence, times, timezone}` | `recurrence`, `timezone`, the wall clock and the DST rules are those of a jour fixe series (§20.1). `times` is 1–24 distinct `HH:MM` values, each a due time on every day the recurrence names. A weekly `interval` counts its weeks from the earliest due time of any of the `times` after the schedule was set. `at` is strict RFC 3339 (`format` otherwise); a key §20.1 does not name, in `schedule` or its `recurrence`, is `unknown`, a weekday named twice `not_distinct`, and a `month_weekday` with more than its `ordinal` and `weekday` `invalid`, so a schedule is stored as sent. Any two due times of the duty are at least 15 minutes apart ("Spacing", below). A field the §20.1 rules refuse is `invalid` with their reason under `details.fields["schedule.<field>"]`; a bound of this section is `invalid` under `details.fields.schedule` (`too_close`, `too_many_due_times`) |
 | `remind_minutes` | 15–1440 | minutes from the due time, or from the last reminder, to the next reminder (§21.3) |
@@ -42724,9 +42725,8 @@ ruling, req-32jgbnfa10s3, Q1), within the trust and owner rules of
   - the `summary` quotes the duty's fields and its `title` and `body`: as the caller's text on a `POST` and on a `PATCH` that changes them, else as the text of its author as it stands (`edited_by`, else `created_by`, "Whose text", below);
   - on `go` the write is applied, in the owner's name as approver and the caller's as actor.
   - A `DELETE`, and a `PATCH` that only sets `enabled: false`, take effect on the call: they remove wakes and add none.
-  - **Not built yet (C3, tsk-gkn3qzantgsd):** the `202` and its consent request. Until then such a `POST` or `PATCH` is `forbidden` (`details.reason: cross_owner`) and changes nothing.
 - **The caller's own limits hold.**
-  - A proxy writes a duty for another member, and closes another member's occurrence as a keeper, only under a governance scope, `tasks:admin`, so only with `Maity-On-Request` naming its owner's go for exactly that call (§2.3, "The proxy"); without it, `forbidden` (`proxy_needs_decision`). This holds also where the proxy is the agent's boss: the proxy's limit is checked before the boss's right. With the go, the other limits above still hold (another owner's agent: `cross_owner` until C3).
+  - A proxy writes a duty for another member, and closes another member's occurrence as a keeper, only under a governance scope, `tasks:admin`, so only with `Maity-On-Request` naming its owner's go for exactly that call (§2.3, "The proxy"); without it, `forbidden` (`proxy_needs_decision`). This holds also where the proxy is the agent's boss: the proxy's limit is checked before the boss's right. With the go, the other limits above still hold (another owner's agent waits for the `202` consent request).
   - A guest is refused before anything else of its write is read: `forbidden` with `details.scope`, never an `invalid` about the `owner` it named.
   - A bridge writes no duty with `Maity-For`: `forbidden` (`bridge_no_governance`, §2.3, "The bridge"). A bridge decides nothing for the agent it serves. It may confirm, skip, snooze and take an occurrence for the served agent, as it reports a card for it, and the occurrence's `closed` records `via`.
   - A duty changes no trust, role, pause or cover. So the changes §2.3 ᵃ holds back for a human's consent (those of a reviewer, a tester, the arbiter or the coordinator) do not include it.
@@ -42841,9 +42841,7 @@ Each due time of an enabled duty becomes an **occurrence**,
 - The agent's `wake` rule (§6.18) picks the instance when the hub writes `duty_due` (`wakes`, §8.2). `holder.instance` records it, or holds `null` when no instance was listening.
 - Under `wake: all` the event carries no `wakes` (§8.2): `holder.instance` is `null`, and every reminder goes to `member:` (§21.3).
 
-**A role's duty is offered and taken.** **Not built yet (C3, tsk-gkn3qzantgsd);** until
-then `take` answers `invalid` (`not_offered`) and `offered_to=me` lists
-nothing. The hub does not pick the
+**A role's duty is offered and taken.** The hub does not pick the
 member; the role's members choose among themselves (the owner's
 ruling, req-32jgbnfa10s3, Q2). The occurrence opens with `holder: null`.
 
@@ -42941,8 +42939,8 @@ cap, and wakes the agent whether or not anything is due.
 
 ### 21.4 Handover, cover, dormancy
 
-**Not built yet (C3, tsk-gkn3qzantgsd):** cover, leaving, isolation and a demotion to
-`guest` below. Until then a duty whose agent is no active member, is
+**Not built yet (C3b, tsk-gkn3qzantgsd):** leaving, isolation and a demotion to
+`guest` below (cover is built in C3a). Until then a duty whose agent is no active member, is
 isolated, or holds trust `guest` or `outside` opens no occurrence, and
 its `pending` occurrence waits without reminders.
 
