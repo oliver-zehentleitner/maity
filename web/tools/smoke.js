@@ -26266,10 +26266,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mmSoul = () => main.querySelector("details.soul");
     expect(mmSoul() && !byId("soul-" + mmSoul().getAttribute("data-soul")).value, "memory: a soul row for one's own agent");
     const mmSid = mmSoul().getAttribute("data-soul");
+    const mmSave = () => btn(mmSoul(), "Save the soul");
+    // Save waits for the read (tsk-aathrwaz3qdn): a write before it would replace a soul nobody here has seen.
+    const mmUnread = mmSave() && mmSave().disabled === true;
     mmSoul().open = true; mmSoul().dispatch("toggle"); for (let k = 0; k < 4; k++) await tick();
-    expect(text(mmSoul()).includes("No soul written yet"), "memory: an agent without a soul says so");
+    expect(text(mmSoul()).includes("No soul written yet") && mmUnread && mmSave().disabled === false,
+      "memory: an agent without a soul says so; Save is offered once the soul is read");
+    const mmPut = win.Maity.api.put;
+    const mmPuts = [];
+    win.Maity.api.put = (p, b) => { mmPuts.push([p, b]); return mmPut(p, b); };
     byId("soul-" + mmSid).value = "Small pull requests."; mmSoul().querySelector("form.soul-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
-    expect(text(mmSoul()).includes("Version 1") && text(mmSoul()).includes("Saved."), "memory: saving makes a version");
+    expect(text(mmSoul()).includes("Version 1") && text(mmSoul()).includes("Saved.")
+      && JSON.stringify(mmPuts[0]) === JSON.stringify(["/agents/" + mmSid + "/soul", { markdown: "Small pull requests.", base_version: 0 }]),
+      "memory: saving makes a version, written on the version read (base_version) " + JSON.stringify(mmPuts));
+    // Another write comes first (the agent, another tab): the save is refused with 409, nothing changes; the
+    // soul is read again and shown below the field, the owner's text stays, and Save then writes on the current version.
+    await mmPut("/agents/" + mmSid + "/soul", { markdown: "Written elsewhere.", base_version: 1 });
+    byId("soul-" + mmSid).value = "Mine.";
+    mmSoul().querySelector("form.soul-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const mmCurrent = mmSoul().querySelector(".soul-current");
+    const mmSaid = text(mmSoul().querySelector(".send-status"));
+    expect(mmPuts.length === 2 && mmPuts[1][1].base_version === 1
+      && mmSaid === "Not done: the soul changed to version 2 since you read version 1. Your text stays in the field and the current one is shown below it; Save now writes yours over version 2."
+      && mmCurrent && !mmCurrent.hidden && text(mmCurrent).includes("The soul as it is now, version 2:") && text(mmCurrent).includes("Written elsewhere.")
+      && byId("soul-" + mmSid).value === "Mine." && text(mmSoul()).includes("Version 2") && mmSave().disabled === false,
+      "memory: a stale save says the versions, shows the current soul and keeps the owner's text " + JSON.stringify([mmSaid, mmPuts]));
+    mmSoul().querySelector("form.soul-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.put = mmPut;
+    expect(mmPuts.length === 3 && mmPuts[2][1].base_version === 2 && text(mmSoul()).includes("Version 3") && text(mmSoul()).includes("Saved.")
+      && mmSoul().querySelector(".soul-current").hidden && byId("soul-" + mmSid).value === "Mine.",
+      "memory: saved again after the conflict, on the current version; the current soul's box is gone " + JSON.stringify(mmPuts));
     // A failed read of the earlier versions is one sentence, the reason at its {reason} (#1498).
     win.Maity.api.get = (p, o) => (/\/versions$/.test(p) ? Promise.reject(new Error("boom")) : mmGet(p, o));
     const mmEarlier = mmSoul().querySelector("details.soul-earlier");

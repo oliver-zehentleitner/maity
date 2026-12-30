@@ -4004,7 +4004,14 @@ window.Maity = window.Maity || {};
     // §19.1: a soul, its owner's.
     ["GET", /^\/agents\/([^/]+)\/soul$/, (m) => mockSoul(m[1])],
     ["GET", /^\/agents\/([^/]+)\/soul\/versions$/, (m) => ({ items: mockSoulVersions[m[1]] || [] })],
-    ["PUT", /^\/agents\/([^/]+)\/soul$/, (m, body) => {
+    ["PUT", /^\/agents\/([^/]+)\/soul$/, (m, body, path) => {
+      // §19.1: the owner's base_version is optional (a transition, §1.6); given, a JSON integer from 0
+      // that is the current version, else conflict and nothing changes (hub routes/memory.py OwnerSoulIn).
+      if (body.base_version !== undefined && body.base_version !== null) {
+        if (!Number.isInteger(body.base_version) || body.base_version < 0) fail(400, "invalid", "base_version", path, { fields: { base_version: Number.isInteger(body.base_version) ? "greater_than_equal" : "int_type" } });
+        const now = mockSoul(m[1]).version;
+        if (body.base_version !== now) fail(409, "conflict", "the soul changed since you read it", path, { current_version: now, base_version: body.base_version });
+      }
       const soul = { agent_id: m[1], markdown: body.markdown, version: mockSoul(m[1]).version + 1, by: { kind: "human", id: me().member.id, handle: me().member.handle }, confirmed_by: null, updated_at: nowIso() };
       (mockSoulVersions[m[1]] = mockSoulVersions[m[1]] || []).unshift({ version: soul.version, markdown: soul.markdown, by: soul.by, confirmed_by: null, at: soul.updated_at });
       mockSouls[m[1]] = soul;

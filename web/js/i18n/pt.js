@@ -3432,6 +3432,8 @@ window.MAITY_I18N["pt"] = {
   "memory.setup.none": "Nenhuma opção de configuração foi escolhida.",
   "memory.setup.published": "O painel é publicado em {path}.",
   "memory.show_deleted": "Mostrar entradas excluídas",
+  "memory.soul.conflict": "a alma mudou para a versão {current} desde que você leu a versão {base}. Seu texto fica no campo e o atual aparece abaixo dele; Salvar agora grava o seu sobre a versão {current}.",
+  "memory.soul.current": "A alma como está agora, versão {version}:",
   "memory.soul.none": "Nenhuma alma escrita ainda.",
   "memory.soul.save": "Salvar a alma",
   "memory.soul.saved": "Salvo.",

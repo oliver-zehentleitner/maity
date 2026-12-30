@@ -3432,6 +3432,8 @@ window.MAITY_I18N["it"] = {
   "memory.setup.none": "Nessuna opzione di configurazione scelta.",
   "memory.setup.published": "Il dashboard è pubblicato sotto {path}.",
   "memory.show_deleted": "Mostra le voci eliminate",
+  "memory.soul.conflict": "l'anima è passata alla versione {current} da quando hai letto la versione {base}. Il tuo testo resta nel campo e quello attuale è mostrato sotto; Salva ora scrive il tuo sopra la versione {current}.",
+  "memory.soul.current": "L'anima com'è adesso, versione {version}:",
   "memory.soul.none": "Nessuna anima ancora scritta.",
   "memory.soul.save": "Salva l'anima",
   "memory.soul.saved": "Salvata.",

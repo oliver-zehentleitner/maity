@@ -3355,6 +3355,8 @@ window.MAITY_I18N["zh-Hans"] = {
   "memory.setup.none": "未选择任何设置选项。",
   "memory.setup.published": "控制台已发布在 {path} 下。",
   "memory.show_deleted": "显示已删除的条目",
+  "memory.soul.conflict": "你读取版本 {base} 之后，灵魂已变为版本 {current}。你的文本仍在输入框中，当前文本显示在其下方；现在保存会把你的文本写在版本 {current} 之上。",
+  "memory.soul.current": "当前的灵魂，版本 {version}：",
   "memory.soul.none": "尚未写下灵魂。",
   "memory.soul.save": "保存灵魂",
   "memory.soul.saved": "已保存。",
