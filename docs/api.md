@@ -5470,18 +5470,19 @@ order (built, parts 2a and 2b):
 1. **No verified primary address at the provider** (§2.11.2, "The
    address"): the page says "Your <provider> account has no verified
    address, so it cannot create an account here. Sign in another way and
-   link it under Account → Sign-in" (`404 not_found`). Nothing is
-   stored.
+   link it under Your account → Security → Sign-in" (`404 not_found`).
+   Nothing is stored.
 2. **Mail is incomplete or disabled (§16.2)**, the check §2.7.1's step 1
    makes before it looks at any account: the page says "No Maity account
    uses this <provider> account. Sign in another way and link it under
-   Account → Sign-in" (`404 not_found`). Nothing is stored and no account
-   is looked up, so an instance without mail discloses nothing.
+   Your account → Security → Sign-in" (`404 not_found`). Nothing is stored
+   and no account is looked up, so an instance without mail discloses
+   nothing.
 3. **The address is the verified address of an account (§18.4)**, an
    account of any status (active, waiting for approval or suspended):
    the page says "This address already has an account here. Sign in as
-   usual and link <provider> under Account → Sign-in" (`409 conflict`
-   with `details.reason: address_has_account`, the status the `POST`
+   usual and link <provider> under Your account → Security → Sign-in"
+   (`409 conflict` with `details.reason: address_has_account`, the status the `POST`
    that loses the race under `open` gives with the same text, below; one
    page keeps one status wherever it appears). Nothing is
    created and nothing is mailed. This is a named exception to the
