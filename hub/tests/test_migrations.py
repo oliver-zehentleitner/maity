@@ -4238,3 +4238,95 @@ def test_agent_duties_adds_three_empty_tables_and_its_downgrade_drops_them(
             )
         downgrade(engine, _before(engine, rev))
         assert not names & set(inspect(engine).get_table_names())
+
+
+def test_invitation_once_records_each_pair_of_the_invitations_by_handle_once(
+    engine: Engine,
+) -> None:
+    """20261230120000 (§3.4, follow H2; the lead's ruling Q3): every (inviter, person) that an
+    existing invitation by handle names gets one `invitation_once` row at the pair's first
+    invitation, however that invitation ended. An invitation by address records nothing, nor
+    does a pair with a deleted account. Run again, the backfill adds nothing and keeps a time
+    recorded already. Every stored invitation reads `exempt` false, and the downgrade drops
+    the table and both columns."""
+    import importlib.util
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete, insert, inspect, select, update
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261230120000_invitation_once"
+    path = files("maity_hub") / "migrations" / "versions" / f"{rev}.py"
+    spec = importlib.util.spec_from_file_location("m_invitation_once", str(path))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    migrate(engine)
+    ids = {h: factory.human(engine, h) for h in ("ann", "ben", "cat", "dan", "eve")}
+    project_id = factory.project(engine, "p", owner_id=ids["ann"])
+    downgrade(engine, _before(engine, rev))
+    assert "invitation_once" not in inspect(engine).get_table_names()
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(update(t.human).where(t.human.c.id == ids["dan"]).values(deleted_at=start))
+        common = {
+            "project_id": project_id, "trust": "member", "role": "coder",
+            "expires_at": start + timedelta(days=1),
+        }  # fmt: skip
+
+        def invitation(n: int, by: str, to: str | None, **more: Any) -> None:
+            bound = {"handle": to, "invitee_id": ids[to]} if to is not None else {}
+            conn.execute(
+                insert(t.invitation).values(
+                    id=f"inv-{n}", token_hash=str(n), created_by=ids[by],
+                    created_at=start + timedelta(hours=n), **common, **bound, **more,
+                )
+            )  # fmt: skip
+
+        invitation(2, "ann", "ben", declined_at=start + timedelta(hours=3))  # the second first
+        invitation(1, "ann", "ben", used_at=start, used_by=ids["ben"])
+        invitation(3, "ann", "cat", revoked_at=start + timedelta(hours=4))
+        invitation(4, "ben", "cat")  # open
+        invitation(5, "ann", None, address="x@example.org")  # by address: names nobody
+        invitation(6, "ann", "dan")  # the person's account is deleted
+        invitation(7, "dan", "eve")  # the inviter's account is deleted
+
+    def recorded() -> dict[tuple[str, str], str]:
+        with engine.connect() as conn:
+            rows = conn.execute(select(t.invitation_once)).all()
+        names = {v: k for k, v in ids.items()}
+        return {(names[r.inviter_id], names[r.invitee_id]): str(r.at)[:16] for r in rows}
+
+    def at(hours: int) -> str:
+        return (start + timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M")
+
+    expected = {("ann", "ben"): at(1), ("ann", "cat"): at(3), ("ben", "cat"): at(4)}
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert recorded() == expected
+        with engine.connect() as conn:
+            exempt = conn.execute(select(t.invitation.c.exempt)).scalars().all()
+        assert exempt == [False] * 7
+        columns = {c["name"] for c in inspect(engine).get_columns("org_invitation")}
+        assert "exempt" in columns
+        # Run again, it adds nothing, and a recorded pair keeps its time.
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.invitation_once)
+                .where(t.invitation_once.c.inviter_id == ids["ben"])
+                .values(at=start + timedelta(days=5))
+            )
+            module.backfill(conn)
+        assert recorded() == {**expected, ("ben", "cat"): at(5 * 24)}
+        with engine.begin() as conn:  # a pair lost since is recorded again
+            once = t.invitation_once.c
+            conn.execute(delete(t.invitation_once).where(once.inviter_id == ids["ben"]))
+            module.backfill(conn)
+        assert recorded() == expected
+        downgrade(engine, _before(engine, rev))
+        assert "invitation_once" not in inspect(engine).get_table_names()
+        for table in ("invitation", "org_invitation"):
+            assert "exempt" not in {c["name"] for c in inspect(engine).get_columns(table)}

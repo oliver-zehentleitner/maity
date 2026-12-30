@@ -784,6 +784,13 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     conn.execute(delete(t.campaign_origin).where(t.campaign_origin.c.human_id == human_id))
     conn.execute(delete(t.conversation_pin).where(t.conversation_pin.c.human_id == human_id))
     contacts.forget(conn, human_id)  # both ways (§6.29)
+    # That the account invited a person by handle once, or was invited once (§3.4).
+    once = t.invitation_once.c
+    conn.execute(
+        delete(t.invitation_once).where(
+            (once.inviter_id == human_id) | (once.invitee_id == human_id)
+        )
+    )
     chat_access.forget_human(conn, human_id)  # the lists, and every entry naming them (§9.6)
     conn.execute(
         delete(t.conversation_meat_proxy).where(t.conversation_meat_proxy.c.human_id == human_id)

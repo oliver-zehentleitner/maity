@@ -254,6 +254,9 @@ EXPORT_LEAVES_OUT = {
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",
     "idempotency_key": _BOOKKEEPING,
     "instance_attachment": f"an agent instance's projects: {_WORKING_STATE}",
+    # The record that the account invited a person by handle once, or was invited once (§2.9,
+    # §3.4): it names the invitee, as `invitations` names none.
+    "invitation_once": "names another person; left out by name (§2.9)",
     "not_listening_seen": f"what the digest's `seen` silences (§5.3): {_BOOKKEEPING}",
     "instance_landing": _INSTANCE,
     "instance_legal": _INSTANCE,
