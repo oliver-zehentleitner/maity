@@ -957,12 +957,15 @@ window.Maity = window.Maity || {};
       else status.el.focus();
     }
 
+    // A board left for another view (boardLeft) reads nothing more, and a read that answers after
+    // it was left draws nothing on the detached view: every caller of reload is covered here.
     async function reload(focusKey, inPanel) {
+      if (boardLeft) return;
       const read = ++reads;
       const limits = {};
       CLOSED_GROUPS.forEach((s) => { limits[s] = Math.min(PAGE_MAX, Math.max(CLOSED_PAGE, boardItems.filter((t) => t.status === s).length)); });
       const fresh = await readList(null, limits);
-      if (!apply(read)) return;
+      if (boardLeft || !apply(read)) return;
       boardItems = fresh.cards;
       closedNext = fresh.next;
       readSettled(null, null);

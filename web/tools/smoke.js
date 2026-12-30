@@ -7334,6 +7334,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ov.leftMove.status = ovCard.status;
       ov.leftPlace = await ovLeft(async () => { await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick(); },
         async () => { bArrow("tsk-0007", "up").click(); await tick(); });
+      // A reload in flight when the board is left (tsk-d1z8x9qw12jy): the move is made and the board's read of its
+      // cards is held, the board left, then that read answers. Nothing is drawn on the view that stands, nothing takes
+      // the focus, and no search or draw runs on the detached board.
+      ovReset(true);
+      ovPolicy({ head_approvals: 0 });
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      {
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        let holding = false, heldReads = 0;
+        const cards = (p) => holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p);
+        win.Maity.api.get = (p, o) => (cards(p) ? (heldReads++, held.then(() => ovGetWas(p, o))) : ovGetWas(p, o));
+        win.Maity.api.getAll = (p, ...rest) => (cards(p) ? (heldReads++, held.then(() => ovGetAllWas(p, ...rest))) : ovGetAllWas(p, ...rest));
+        holding = true;
+        await bPick("tsk-0005", "card-move", "Move to Done");
+        for (let k = 0; k < 4; k++) await tick();
+        const heldBefore = heldReads;
+        holding = false;
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        let focused = 0;
+        const focusWas = bProto.focus;
+        bProto.focus = function () { focused++; return focusWas.call(this); };
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        release(); for (let k = 0; k < 10; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        bProto.focus = focusWas;
+        win.Maity.api.get = ovGetWas; win.Maity.api.getAll = ovGetAllWas;
+        ov.leftReload = { held: heldBefore > 0, status: ovCard.status, focused, thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+      }
     } catch (err) { ovCrash = err; } finally {
       ovReset(false);
       ovFx["maity/project.json"].policy = ovWas.policy;
@@ -7395,6 +7429,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "board: a board left while a move is out reads its cards no more once the move is made, and leaves the view that stands alone " + JSON.stringify(ov.leftMove));
     expect(ovQuiet(ov.leftPlace),
       "board: a board left while a place is out reads its cards no more when the hub refuses it as stale, and leaves the view that stands alone " + JSON.stringify(ov.leftPlace));
+    expect(!!ov.leftReload && ov.leftReload.held && ov.leftReload.status === "done" && !ov.leftReload.focused && !ov.leftReload.thrown.length && ov.leftReload.untouched,
+      "board: a reload in flight when the board is left draws nothing once its read answers, moves no focus, and leaves the view that stands alone "
+      + JSON.stringify(ov.leftReload));
     // The board as the cases below expect it: drawn again from the fixtures put back. Twice: the first drawing comes
     // back to the card whose panel was open (js/board.js `lastBoard`) and marks it, the second knows of none.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
