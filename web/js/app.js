@@ -1355,7 +1355,9 @@ window.Maity = window.Maity || {};
     if (!cueSized) {
       cueSized = new window.ResizeObserver((entries) => {
         entries.forEach((entry) => {
-          if (entry.target.isConnected === false) return;
+          // A row that left the page (a sign-in, an error page, a header drawn without it) is let go
+          // as soon as the observer reports it, not only at the next header with a fade (review of #2115).
+          if (entry.target.isConnected === false) { cueSized.unobserve(entry.target); cueRows.delete(entry.target); return; }
           // The rows of the tabs and of the views are watched by the same observer (fitViews), a frame
           // later; the fade only sets a mask, which sizes nothing, so it follows at once.
           if (entry.target.classList.contains("views-row") || entry.target.classList.contains("switcher-row")) fitSoon(entry.target);
@@ -2352,13 +2354,15 @@ window.Maity = window.Maity || {};
     return takeable(one.read) ? one.read.answer : null;
   }
   // A drawing that returns before the context (the root and the sign-in, which lead on, the
-  // second factor's own address, a public page's `?report` that leads a member to the Overview)
+  // second factor's own address and its mail's link, a public page's `?report` that leads a member to the Overview)
   // waits for no head: asked at its boot, one would be wasted, and a visitor's sign-in would ask
   // one that can only answer 401. The drawing it leads on to asks its own (tsk-zf3wd9t5gjab).
   function headless(first, firstWhere) {
     if (first === null || first === "login") return true;
     const path = M.route.current().path;
     if (path === "/sign-in/second-factor") return true;
+    // The mail's link of the second factor (js/second-factor.js) returns before the context too.
+    if (M.secondFactor && M.secondFactor.isMailLink()) return true;
     return first === "project" && reportLeadsOn(firstWhere, path);
   }
   // A public page's Report coming back signed in (`?report`, §16.9) at a page of the project that
