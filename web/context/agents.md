@@ -993,6 +993,55 @@ entry names an agent by id only, so the same lists give its handle.
 - A page of its own in the account: rejected, the entries are per agent and
   the agents' tabs are where an owner looks for them.
 
+## The Chat access page sets the mode of a side's allow entry; Screened stays disabled until an owner can set up a decision model
+
+**Id:** 25fcf919-88a5-4848-aff2-f4a6a488e81d
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-rnf0d72pqm4e (W1); docs/api.md §9.6 ("Modes of an allow", "The lists", "History")
+**Revisit when:** a decision model can be stored and Screened becomes available (D3, W4), or a project entry gets a mode of its own
+**See:** agents.md#who-may-chat-with-ones-agents-is-a-tab-of-agents-whom-an-entry-names-is-chosen-among-the-members-of-ones-projects — 5be40abe-674f-412a-b4a4-7cfec2ff960d — as of 2026-12-29
+
+The add and edit forms of a side's allow entry have a select for
+incoming, with a hint that follows the chosen mode. Direct is the
+default. A new Direct entry sends no incoming, because Direct is the
+hub's default, and an edit sends incoming only when the owner changed
+it, as with the other fields, so saving another field never rewrites the
+mode. The new form places the select after the duration so that the
+earlier selects keep their places. Screened is shown disabled, with its
+own explanation, so the owner sees that the mode exists and why it
+cannot be chosen yet. A project entry has no such field, since it covers
+no agent chat and the hub refuses another mode on it. The list shows
+`incoming_effective` as the hub answers it, and the history shows the
+stored incoming of the entry and of its previous state, never an
+effective value.
+
+**Reason:** changing an existing entry to Manual removes what that entry
+admitted in a project, and changing it back admits it again; sending only
+a changed mode keeps unrelated edits from touching that access. Reading
+the effective mode from the hub keeps one judgement of the owner's
+decision model.
+
+**Rejected alternatives:**
+- Hiding Screened until it works: the owner would not learn that the
+  mode is coming or what it needs.
+- Always sending the mode on create and edit: it changes the default
+  request and can overwrite a mode stored by another write when the owner
+  edits something else.
+- Computing the effective mode in the page: the page would duplicate the
+  hub's rule.
+- Putting a separate mode choice on project entries: the hub refuses it.
+
+**Known workarounds:**
+- Screened is disabled by a fixed list in the page, `NOT_YET`, because no
+  owner can store a decision model yet. W4 replaces that fixed list with
+  the state of the owner's decision model.
+- In the smoke test, the DOM shim gives a checkbox no checked value until
+  one is set, while a browser starts unticked; the Manual case sets it to
+  false before submitting so that the request matches a browser's.
+
 ## The firewall history sits under the lists on the Chat access tab; a request is named by its id, not linked
 
 **Id:** bcfb497a-fda1-4ace-aa3c-115dcf3af5a6

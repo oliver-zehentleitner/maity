@@ -776,3 +776,103 @@ def test_a_route_may_choose_only_the_image_caching(chosen: bytes | None, result:
     if chosen is not None:
         given.append((b"cache-control", chosen))
     assert asyncio.run(_headers_of(given))[b"cache-control"] == result
+
+
+# --- a read with a deadline of its own (`timeout`, the decision model's call, §11.9) ---------
+
+
+def test_without_a_timeout_a_read_resolves_first_in_its_own_thread_as_it_always_did(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old path, unchanged for every read that passes no `timeout`: the name is resolved
+    in the calling thread before the deadline starts, so a resolution longer than `TIMEOUT`
+    does not cut the read, and the answer is the one `_one` made."""
+    monkeypatch.setattr(outbound, "TIMEOUT", 0.3)
+    threads: list[threading.Thread] = []
+
+    def resolve(host: str) -> list[Any]:
+        threads.append(threading.current_thread())
+        time.sleep(0.5)
+        return [PUBLIC]
+
+    sockets: list[FakeSocket] = []
+
+    def connect(host: str, address: Any, timeout: float) -> FakeSocket:
+        assert timeout > 0.2  # the deadline started after the resolution
+        sockets.append(FakeSocket(response()))
+        return sockets[-1]
+
+    monkeypatch.setattr(outbound, "resolver", resolve)
+    monkeypatch.setattr(outbound, "connector", connect)
+    answer = outbound.read("https://example.org/x", cap=100)
+    assert answer == outbound.Answer(200, answer.headers, b"hello")
+    assert answer.operator_network is False
+    assert threads == [threading.current_thread()]
+
+
+def test_with_a_timeout_the_deadline_covers_the_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+    threads: list[threading.Thread] = []
+
+    def resolve(host: str) -> list[Any]:
+        threads.append(threading.current_thread())
+        release.wait(5)
+        return [PUBLIC]
+
+    monkeypatch.setattr(outbound, "resolver", resolve)
+    started = time.monotonic()
+    try:
+        with pytest.raises(outbound.Refused) as refused:
+            outbound.read("https://example.org/x", cap=100, timeout=0.2)
+    finally:
+        release.set()
+    assert refused.value.reason == "timeout"
+    assert time.monotonic() - started < 2
+    assert threads and threads[0] is not threading.current_thread()
+
+
+def test_with_a_timeout_a_read_gets_what_the_resolution_left(net: Net) -> None:
+    net.answers.append(response())
+    assert outbound.read("https://example.org/x", cap=100, timeout=5).body == b"hello"
+    assert net.resolved == ["example.org"]
+    net.addresses["example.org"] = [ipaddress.ip_address("127.0.0.1")]
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100, timeout=5)
+    assert refused.value.reason == "address_refused"
+
+
+def test_a_resolution_error_under_a_timeout_is_the_resolvers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def resolve(host: str) -> list[Any]:
+        raise outbound.Refused("unavailable")
+
+    monkeypatch.setattr(outbound, "resolver", resolve)
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100, timeout=5)
+    assert refused.value.reason == "unavailable"
+
+
+def test_the_answer_says_when_it_needed_the_operators_list(net: Net) -> None:
+    net.addresses["git.internal.example"] = [ipaddress.ip_address("10.0.0.5")]
+    net.answers += [response(), response()]
+    private = outbound.read("https://git.internal.example/x", cap=100, operator_host=True)
+    assert (private.status, private.body, private.operator_network) == (200, b"hello", True)
+    public = outbound.read("https://example.org/x", cap=100, operator_host=True)
+    assert public.operator_network is False
+
+
+@pytest.mark.parametrize("timeout", [float("nan"), float("inf"), float("-inf")])
+def test_a_timeout_that_is_not_finite_is_refused_before_anything_starts(
+    monkeypatch: pytest.MonkeyPatch, net: Net, timeout: float
+) -> None:
+    started: list[Any] = []
+    monkeypatch.setattr(threading, "Thread", lambda *a, **kw: started.append(kw))
+    net.answers.append(response())
+    with pytest.raises(outbound.Refused) as refused:
+        outbound.read("https://example.org/x", cap=100, timeout=timeout)
+    assert refused.value.reason == "timeout"
+    assert started == []
+    assert net.resolved == [] and net.connected == []

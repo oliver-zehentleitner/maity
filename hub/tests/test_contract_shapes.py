@@ -199,6 +199,10 @@ PENDING = {
     "/projects/{}/{}/conversations",
     "/projects/{}/{}/conversations/{}",
     "/projects/{}/{}/conversations/{}/messages",
+    "/projects/{}/{}/duties",  # §21.5; their shapes are checked in test_duties
+    "/projects/{}/{}/duties/{}",
+    "/projects/{}/{}/duties/{}/occurrences",
+    "/projects/{}/{}/duty-occurrences",
     "/projects/{}/{}/events",
     "/projects/{}/{}/events/{}",
     "/projects/{}/{}/forge/webhook",
