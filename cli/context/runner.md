@@ -12401,3 +12401,45 @@ is not established and the runner assumes they do not; that Claude
 Code's sandbox denies the file while `maity` outside it reads it rests
 on the same mechanism as the push key file's deny and the clone's
 credential, and was not run for this file.
+## Plain-call hook allows `#`, `<<` and the other quote character strictly inside closed quotes
+
+**Id:** d967647b-dc7c-4ce7-be6c-f8192ff995d7
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**See:** runner.md#a-placed-claude-code-agents-maity-line-is-one-plain-call-held-to-that-by-a-hook — 63492c65-e6bf-4fd8-9a73-5a599f11707e — as of 2026-12-30
+**Revisit when:** the plain-call hook changes its quoting or word-splitting rules, or `maity runner` is removed from the CLI
+
+On a held, plain `maity` call (`_placement(command) == "held"` and
+`plain(command)`), `plaincall` now skips `#` and `<<` when a quote-state
+scan (`read_whole(..., allow_quoted=True)`) confirms they stand strictly
+inside closed single or double quotes, and when `calls_runner` reads a
+quoted word again it treats the quote character that is literal inside that
+word's own quotes (`'` inside double quotes, `"` inside single quotes,
+`_literal_quote`) as ordinary text while still splitting words, checking
+every word for `maity`, `runner` and `maity-runner`, and enforcing
+`_NESTING`. Everything else stays refused: real comments, heredocs,
+newlines, unclosed quotes, `$'...'`, `$"..."`, backslash-escaped `#`
+outside quotes (`maity say x see\ #12`), prefixed lines, and `runner`
+anywhere after `maity` including behind `--`.
+
+**Reason:** ordinary `maity` calls carrying natural-language messages such
+as `maity say x 'see #12'`, `maity say x 'a << b'` or
+`maity say x "it's merged"` are one plain call in Bash, yet `read_whole`
+previously ignored quoting and `calls_runner`'s nested `_split` treated an
+unpaired apostrophe or double quote inside quoted text as an unclosed quote.
+Scoping the relaxation strictly to held, plain calls keeps every non-held,
+prefixed, and unmodelled line on the conservative default and preserves the
+real-Bash differential invariant that no line Bash runs `maity` from gets
+through unless it is one plain call and `runner` stays unreachable.
+
+**Rejected alternatives:**
+- Relaxing `read_whole` globally for all lines: would weaken the refusal of
+  prefixed lines that name `maity` (such as `x 'a #b' maity`) and lines
+  with braces checked by `_unmodelled`.
+- Also allowing backslash-escaped `#` outside quotes (`maity say x see\ #12`):
+  rejected to keep the relaxation strictly to text inside closed quotes; an
+  escaped hash stays refused with a must-refuse test.
+- Skipping `calls_runner`'s read-again of quoted words on held plain calls:
+  would stop checking words inside quoted arguments for `runner` or
+  `maity-runner` and weaken defense in depth.

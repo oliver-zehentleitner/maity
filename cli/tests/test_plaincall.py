@@ -2805,3 +2805,147 @@ def test_a_line_without_the_runner_package_is_not_a_runner_call(command: str) ->
 
 def test_the_runner_reason_names_both_commands() -> None:
     assert "`maity runner` and `maity-runner`" in plaincall.RUNNER_REFUSED
+
+
+# Harmless quoted text on a held, plain `maity` call (tsk-n9242e5cecez): `#`, `<<` and the
+# other quote character strictly inside closed quotes are literal text in Bash.
+QUOTED_HARMLESS_PASS = [
+    "maity say x 'see #12'",
+    'maity say x "see #12"',
+    "maity say x 'a << b'",
+    'maity say x "a << b"',
+    "maity say x 'a <<'",
+    'maity say x "a <<"',
+    'maity say x "it\'s merged"',
+    'maity say x "don\'t stop"',
+    "maity say x 'it\"s merged'",
+    'maity say x "it\'s #12 << here"',
+    "maity say x 'it\"s #12 << here'",
+    'maity say x --summary="it\'s merged"',
+    "maity say x --summary='see #12'",
+    'NO_COLOR=1 maity say x "it\'s merged"',
+    "TZ=UTC maity say x 'see #12'",
+    'maity say x "it\'s \'fine\' here"',
+    "maity say x 'it\"s \"fine\" here'",
+    'maity say x "it\'s a {foo,bar} test"',
+    'maity say x "it\'s a \\"quoted\\" word"',
+    "maity say x \\\\'see #12'",
+]
+
+# Narrow boundary: backslash-escaped `#` / escaped quotes, real comments, heredocs, newlines,
+# unclosed quotes, `$'...'`, `$"..."`, non-plain lines, prefixed lines and `runner` inside
+# or alongside quoted text all stay refused.
+QUOTED_HARMLESS_STILL_REFUSED = [
+    # Escaped hash and escaped quotes outside closed quotes stay refused.
+    "maity say x see\\ #12",
+    "maity say x \\ #12",
+    "maity say x \\'see #12\\'",
+    'maity say x \\"see #12\\"',
+    "maity say x \\\\\\'see #12\\'",
+    # Real comments, heredocs, newlines, unclosed quotes, ANSI/locale quoting, non-plain.
+    "maity status # note",
+    "maity say x 'see #12' # note",
+    'maity say x "see #12" # note',
+    "git status # 'see #12' maity",
+    "maity say x 'see #12' <<EOF",
+    "maity say x 'see #12'\necho hi",
+    "maity say x 'unclosed #12",
+    'maity say x "unclosed #12',
+    "maity say x $'see #12'",
+    'maity say x $"see #12"',
+    'maity say x "a \\"b c"',
+    'maity say x "it\'s merged" | cat',
+    'maity say x "it\'s merged" && echo ok',
+    'maity say x "it\'s $(id)"',
+    'FOO=1 maity say x "it\'s merged"',
+    "FOO=1 maity say x 'see #12'",
+    "echo 'see #12' && maity status",
+    "x 'a #b' maity",
+    'echo "it\'s merged"',
+    # `runner` and `maity-runner` stay refused inside or alongside quoted text.
+    "maity say x 'see #12 runner'",
+    'maity say x "see #12 runner"',
+    'maity say x "it\'s runner"',
+    "maity say x 'it\"s runner'",
+    'maity say x "don\'t call \'runner\'"',
+    "maity say x 'say \"runner\" now'",
+    "maity say x 'say \"a runner\" now'",
+    'maity say x "it\'s merged" runner',
+    "maity say x 'a << runner'",
+    'maity say x "it\'s {a,runner} test"',
+    'maity say x "it\'s maity-runner"',
+    "maity say x 'it\"s maity_runner'",
+    "sh -c 'maity \"runner\" status'",
+    'bash -c "maity \'runner\' status"',
+]
+
+# `runner` stays unreachable behind `--`, including with quoted `#`, `<<` or apostrophes.
+RUNNER_BEHIND_DOUBLE_DASH = [
+    "maity -- runner",
+    "maity -- runner status",
+    "maity '--' runner",
+    'maity "--" runner',
+    "maity -- 'runner'",
+    'maity -- "runner"',
+    "maity -- -- runner",
+    "maity --for x -- runner",
+    "NO_COLOR=1 maity -- runner",
+    "/usr/bin/maity -- runner",
+    "maity -- runner 'see #12'",
+    'maity -- runner "it\'s merged"',
+    "maity -- runner 'a << b'",
+    "maity say x 'see #12' -- runner",
+    'maity say x "it\'s merged" -- runner',
+    "maity -- 'see #12' runner",
+    'maity -- "it\'s merged" runner',
+    'maity -- "a << b" runner',
+]
+
+
+@pytest.mark.parametrize("command", QUOTED_HARMLESS_PASS)
+def test_harmless_quoted_text_on_plain_maity_call_passes(command: str) -> None:
+    assert plaincall.refusal(bash(command)) is None
+
+
+@pytest.mark.parametrize("command", QUOTED_HARMLESS_STILL_REFUSED)
+def test_escaped_hash_comments_and_runner_in_quoted_text_stay_refused(command: str) -> None:
+    assert plaincall.refusal(bash(command)) is not None
+
+
+@pytest.mark.parametrize("command", RUNNER_BEHIND_DOUBLE_DASH)
+def test_runner_behind_double_dash_stays_refused(command: str) -> None:
+    assert plaincall.refusal(bash(command)) == runner_refusal(command)
+
+
+@pytest.mark.skipif(BASH is None, reason="needs Bash 5.2 or later on the path (not on Windows)")
+def test_quoted_text_and_double_dash_bash_differential(tmp_path: Path) -> None:
+    """Real-Bash differential over quoted `#`, `<<`, apostrophes, double quotes, escaped
+    `#` and `-- runner`: no line that Bash runs `maity` from gets through unless it is one
+    plain call, and no `-- runner` or `runner` line gets through at all."""
+    quoted_args = [
+        "say x 'see #12'",
+        'say x "see #12"',
+        "say x 'a << b'",
+        'say x "a << b"',
+        'say x "it\'s merged"',
+        "say x 'it\"s merged'",
+        'say x "it\'s #12 << here"',
+        "say x 'see #12' # trailing",
+        "say x see\\ #12",
+        "say x \\'see #12\\'",
+        "say x 'see #12' | cat",
+        'say x "it\'s merged" && true',
+        "-- runner",
+        "-- runner status",
+        "-- runner 'see #12'",
+        'say x "it\'s merged" -- runner',
+        "say x 'see #12 runner'",
+        'say x "it\'s runner"',
+    ]
+    lines = [prefix + "maity " + args for prefix in ALLOWED_PREFIXES for args in quoted_args]
+    opened, ran, _ = bash_runs_maity(lines, tmp_path)
+    assert opened == [], BASH_NAME
+    assert ran == len(lines), ran
+    for line in lines:
+        if "runner" in line or "# trailing" in line or "see\\ #12" in line or "\\'see" in line:
+            assert plaincall.refusal(bash(line)) is not None, line
