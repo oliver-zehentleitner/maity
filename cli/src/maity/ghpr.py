@@ -300,15 +300,16 @@ def record_kind(lines: list[str]) -> tuple[str, list[str]]:
 def github_only(lines: list[str], command: str, record: str) -> list[str]:
     """A record's lines after its kind line (`record_kind`); Refused, naming the forge, when the
     runner recorded the clone's repository as another forge's than GitHub's: `command` takes gh's
-    login and speaks gh's API, which a GitLab project has neither of."""
+    login and speaks gh's API, which a GitLab project has neither of. The one GitLab command
+    maity has is the placed lead's merge (glabmr), which the refusal names."""
     kind, rest = record_kind(lines)
     if kind == GITHUB:
         return rest
     where = f" ({rest[0]})" if rest and repourl.recorded(rest[0]) else ""
     raise Refused(
         f"{command} works on GitHub only; the runner records this clone's repository{where} as "
-        f"{kind} (its {record} record): maity has no {kind} commands yet, and neither gh nor "
-        "glab runs here"
+        f"{kind} (its {record} record): maity's one {kind} command is a placed lead's "
+        "maity glab mr merge, and neither gh nor glab runs here"
     )
 
 
@@ -650,7 +651,7 @@ def merge_command(
         )
     if not args.subject.strip() or not args.subject.isprintable():
         raise Refused("--subject: one line of text")
-    body = _lead_body(args, root, opened).encode("utf-8")
+    body = lead_body(args, root, opened).encode("utf-8")
     if reads_of is None:
         raise Refused("the merge needs the project's policy from the hub")
     decision = approvedhead.decide(reads_of(root, opened), int(args.selector), args.head_commit)
@@ -682,7 +683,7 @@ def _edit_command(
         if not args.title.strip() or not args.title.isprintable():
             raise Refused("--title: one line of text")
         fields["title"] = args.title
-    fields["body"] = _lead_body(args, root, opened)
+    fields["body"] = lead_body(args, root, opened)
     selector = _selector(args, root)
     number = selector if NUMBER.fullmatch(selector) else pr_number(gh, repository, selector)
     host, owner, name = owner_name(repository)
@@ -871,7 +872,7 @@ def check_attribution(body: bytes) -> None:
             )
 
 
-def _lead_body(args: argparse.Namespace, root: Path, opened: clonecheck.Opened | None) -> str:
+def lead_body(args: argparse.Namespace, root: Path, opened: clonecheck.Opened | None) -> str:
     """A merge's or an edit's body (`_body`) as text, without its footer lines
     (`strip_footer`); how many went is said on stderr, so the lead sees it."""
     try:

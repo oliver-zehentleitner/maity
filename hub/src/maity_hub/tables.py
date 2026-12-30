@@ -314,6 +314,13 @@ pending_registration = Table(
     Column("created_at", UtcDateTime, nullable=False),
     Column("expires_at", UtcDateTime, nullable=False),
     Column("voided_at", UtcDateTime),
+    # A registration made through a sign-in provider (§2.11.3): the identity its completion
+    # links, and the handle and display name its sign-up page asked for; null otherwise.
+    Column("provider", String(16)),
+    Column("provider_user_id", String(255)),
+    Column("provider_login", String(255)),
+    Column("handle", String(HANDLE)),
+    Column("display_name", String(TITLE)),
     **MYSQL_TABLE,
 )
 
@@ -656,6 +663,26 @@ oauth_flow = Table(
     **MYSQL_TABLE,
 )
 
+# A sign-up draft (docs/api.md §2.11.3, step 4), one per browser: keyed by the `sha256` of the
+# cookie `maity_signup`, with the identity the callback found (the provider, its user id and the
+# login name), the address the provider reported, the flow's checked `next`, and its expiry 10
+# minutes away. `used_at` is set once, by the conditional update of the `POST` that uses it.
+oauth_signup = Table(
+    "oauth_signup",
+    metadata,
+    Column("cookie_hash", String(HEX_SHA256), primary_key=True),
+    Column("provider", String(16), nullable=False),
+    Column("provider_user_id", String(255), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("address", String(254), nullable=False),
+    Column("next_path", String(512), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("expires_at", UtcDateTime, nullable=False),
+    Column("used_at", UtcDateTime),
+    Index("ix_oauth_signup_expires_at", "expires_at"),
+    **MYSQL_TABLE,
+)
+
 # A provider identity linked to an account (docs/api.md §2.11.6): the provider, its user id,
 # which never changes and alone matches the identity, and the login name, only shown. Nothing
 # else: no token, no address. One identity belongs to one account, and an account holds at most
@@ -672,6 +699,62 @@ sign_in_identity = Table(
     Column("last_used_at", UtcDateTime),
     UniqueConstraint("provider", "provider_user_id", name="uq_sign_in_identity_user"),
     UniqueConstraint("human_id", "provider", name="uq_sign_in_identity_human_provider"),
+    **MYSQL_TABLE,
+)
+
+# An identity id this human has already unlinked (docs/api.md §2.11.5): kept so a repeated
+# `DELETE /me/identities/{id}` of the caller's own unlinked id answers 204 while an unknown or
+# another account's id answers `not_found`. Deleted with the account; never exported.
+sign_in_identity_unlinked = Table(
+    "sign_in_identity_unlinked",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("unlinked_at", UtcDateTime, nullable=False),
+    Index("ix_sign_in_identity_unlinked_human", "human_id"),
+    **MYSQL_TABLE,
+)
+
+# An account made under `open` through a sign-in provider, until its address is confirmed
+# (docs/api.md §2.11.4). The address reserves nothing: `address_normalized` is not unique, and
+# a claim of the address by any account voids it here (`address_taken`, address null). The
+# open confirmation is one link (its nonce) and one code (its `sha256`), both until
+# `link_expires_at`; five wrong codes void them. The row goes at the confirm.
+unconfirmed_account = Table(
+    "unconfirmed_account",
+    metadata,
+    _ref("human_id", "human.id", primary_key=True),
+    Column("provider", String(16)),
+    Column("address", String(254)),
+    Column("address_normalized", String(254)),
+    Column("address_taken", Boolean, nullable=False, server_default=false()),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("deadline", UtcDateTime, nullable=False),
+    Column("link_nonce", String(32)),
+    Column("code_hash", String(HEX_SHA256)),
+    Column("link_expires_at", UtcDateTime),
+    Column("wrong_codes", Integer, nullable=False, server_default="0"),
+    Column("updated_at", UtcDateTime, nullable=False),
+    # When the reminder 24 hours before the deadline went (or was skipped): it goes once.
+    Column("reminded_at", UtcDateTime),
+    # When the account asked for its own deletion while a moderation hold stood: the account
+    # is locked from then on, and the sweep deletes it once nothing is open (§2.11.4).
+    Column("deletion_requested_at", UtcDateTime),
+    Index("ix_unconfirmed_account_address", "address_normalized"),
+    Index("ix_unconfirmed_account_deadline", "deadline"),
+    **MYSQL_TABLE,
+)
+
+# One row per account a registration made, whatever became of the account since: the hourly
+# budget `max_new_accounts_per_hour` counts the accounts made in the hour, so a deletion gives
+# no place back (docs/api.md §2.11.3, §16.4). No account is named; rows older than two hours
+# are deleted by the registration sweep.
+account_made = Table(
+    "account_made",
+    metadata,
+    Column("id", BIG_ID, primary_key=True, autoincrement=True),
+    Column("made_at", UtcDateTime, nullable=False),
+    Index("ix_account_made_made_at", "made_at"),
     **MYSQL_TABLE,
 )
 
@@ -1929,6 +2012,9 @@ card_history = Table(
     Column("event_seq", BIG_ID),
     Column("redacted", Boolean, nullable=False),
     Column("redaction", JSON_VALUE),  # the tombstone of §8.5 once redacted
+    # `{gate, reason, merged_head}` on the `status` entry of a move to `done` made with
+    # `head_override` (§6.4 "The override"); a redaction removes `reason`.
+    Column("override", JSON_VALUE),
     Index("ix_card_history_card_at", "card_id", "at", "id"),
     Index("ix_card_history_link", "link_id"),
     **MYSQL_TABLE,
@@ -2219,6 +2305,91 @@ jour_fixe_tag = Table(
     _ref("round_id", "jour_fixe_round.id", nullable=False),
     Column("tag", String(HEX_SHA256), nullable=False),
     PrimaryKeyConstraint("round_id", "tag"),
+    **MYSQL_TABLE,
+)
+
+# --- the agent calendar (§21) ----------------------------------------------------------
+#
+# A duty (§21.1): a member duty of one agent membership (`owner_member_id`); a role duty is
+# not built yet (C3), so the column is never null in C1. `schedule` is `{at}` or
+# `{recurrence, times, timezone}`; `anchor` is where its due times count from (as
+# `jour_fixe_series.anchor`), `last_slot` the last due time the worker handled. `self_set`:
+# the agent set it for itself (`created_by` its own id), fixed at create, which decides the
+# bounds of §21.1. A deleted duty's row goes; its occurrences keep `duty_id` (§21.2).
+duty = Table(
+    "duty",
+    metadata,
+    _id(primary_key=True),
+    _ref("project_id", "project.id", nullable=False),
+    _membership_ref("owner_member_id"),
+    Column("title", String(TITLE), nullable=False),
+    Column("body", Text),
+    Column("schedule", JSON_VALUE, nullable=False),
+    Column("anchor", UtcDateTime, nullable=False),
+    Column("last_slot", UtcDateTime),
+    Column("next_due_at", UtcDateTime, index=True),
+    Column("remind_minutes", Integer, nullable=False),
+    Column("escalate_after", Integer, nullable=False),
+    Column("max_snoozes", Integer, nullable=False),
+    Column("escalate_to", String(ID)),  # a member id; null is `reports_to`
+    Column("enabled", Boolean, nullable=False),
+    Column("self_set", Boolean, nullable=False),
+    Column("created_by", String(ID), nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Column("edited_by", String(ID)),
+    Column("edited_at", UtcDateTime),
+    Column("updated_at", UtcDateTime, nullable=False),
+    Column("version", Integer, nullable=False),
+    Index("ix_duty_project_owner", "project_id", "owner_member_id", "enabled"),
+    **MYSQL_TABLE,
+)
+
+# An occurrence (§21.2): one due time of a duty. `duty_id` has no foreign key, since a deleted
+# duty's occurrences keep it. UNIQUE (duty_id, due_at) is the worker's idempotency key.
+# `last_attempt` is the `attempt` of the last `duty_due` written (null: none yet), `due_done`
+# whether the due step ran (its `duty_due`, or for a paused holder its escalation), and
+# `last_due_seq` that event's seq, which the ack test of §21.3 compares with the session's
+# cursor. `request_id` is the owner's inbox request of an escalation, withdrawn on close.
+duty_occurrence = Table(
+    "duty_occurrence",
+    metadata,
+    _id(primary_key=True),
+    _ref("project_id", "project.id", nullable=False),
+    Column("duty_id", String(ID), nullable=False),
+    Column("due_at", UtcDateTime, nullable=False),
+    _membership_ref("holder_member_id", nullable=False),
+    Column("holder_instance", String(INSTANCE)),
+    Column("offered_to", JSON_VALUE, nullable=False),
+    Column("state", String(16), nullable=False),  # pending, done, skipped, missed
+    Column("reminders", Integer, nullable=False),
+    Column("unanswered", Integer, nullable=False),
+    Column("snoozes", Integer, nullable=False),
+    Column("missed_slots", Integer, nullable=False),
+    Column("next_remind_at", UtcDateTime),
+    Column("escalated_at", UtcDateTime),
+    Column("escalated_to", String(ID)),  # the member id the escalation reached
+    Column("last_attempt", Integer),
+    Column("due_done", Boolean, nullable=False),
+    Column("last_due_seq", BIG_ID),
+    Column("cover", JSON_VALUE),
+    Column("closed", JSON_VALUE),
+    Column("request_id", String(ID)),
+    Column("created_at", UtcDateTime, nullable=False),
+    UniqueConstraint("duty_id", "due_at", name="uq_duty_occurrence_duty_due"),
+    Index("ix_duty_occurrence_state_remind", "state", "next_remind_at"),
+    Index("ix_duty_occurrence_holder", "project_id", "holder_member_id", "state"),
+    **MYSQL_TABLE,
+)
+
+# The 15-minute gate on the wakes of an agent's own duties (§21.1, "Wakes from an agent's own
+# duties"): when the last `duty_due` of them went to the member. Kept off `membership`.
+duty_wake = Table(
+    "duty_wake",
+    metadata,
+    _ref("project_id", "project.id", nullable=False),
+    _membership_ref("membership_id", nullable=False),
+    Column("last_at", UtcDateTime, nullable=False),
+    PrimaryKeyConstraint("project_id", "membership_id"),
     **MYSQL_TABLE,
 )
 
@@ -2593,6 +2764,11 @@ chat_access = Table(
     # When the hub saw `until` pass and let the agents it admitted wait again (§9.6); a
     # `PATCH` that sends `duration` clears it.
     Column("lapsed_at", UtcDateTime),
+    # An allow entry's mode (§9.6, "Modes of an allow"): direct, screened, manual. `direct` is
+    # what an entry stored before the column reads as, and what an insert that names none
+    # stores. Read for an agent chat (§9.8); in a project only `manual` matters, which admits
+    # nobody there (`chat_gate._allows`). A deny entry carries the default, unread.
+    Column("incoming", String(8), nullable=False, server_default="direct"),
     Index("ix_chat_access_human", "human_id", "kind", "since"),
     Index("ix_chat_access_until", "kind", "lapsed_at", "until"),
     Index("ix_chat_access_owner", "owner_id"),
@@ -2611,6 +2787,7 @@ chat_access = Table(
         "kind = 'deny' OR (subject_human_id IS NULL AND subject_agent_id IS NULL)",
         name="allow_subject",
     ),
+    CheckConstraint("incoming IN ('direct', 'screened', 'manual')", name="incoming"),
     **MYSQL_TABLE,
 )
 
@@ -3433,6 +3610,74 @@ forge_project_token = Table(
     Column("scopes", JSON_VALUE, nullable=False),
     Column("last_result", String(16), nullable=False),
     Index("ix_forge_project_token_set_by", "set_by"),
+    **MYSQL_TABLE,
+)
+
+# A human's forge write credential (docs/api.md §11.8): the owner's own, of no project, which
+# the owner assigns to their agents. The token sealed with MAITY_SECRET_KEY (`secretbox`,
+# `forge_credentials.field`), never in an answer, an event, a record or the export.
+# `token_type`, `login`, `scopes` and `expires_at` as the forge reported them at the last
+# check. `repositories` null (every repository) or a list of stored repository URLs. A
+# deleted credential's row goes: nothing of its token stays.
+forge_credential = Table(
+    "forge_credential",
+    metadata,
+    _id(primary_key=True),
+    _ref("human_id", "human.id", nullable=False),
+    Column("name", String(80), nullable=False),
+    Column("memo", Text),
+    Column("forge", String(16), nullable=False),  # github, gitlab
+    Column("host", String(255), nullable=False),
+    Column("kind", String(16), nullable=False),  # token
+    Column("token_type", String(32), nullable=False),
+    Column("login", String(255), nullable=False),
+    Column("scopes", JSON_VALUE),
+    Column("expires_at", UtcDateTime),
+    Column("repositories", JSON_VALUE),
+    Column("status", String(16), nullable=False),  # active, rejected, expired
+    Column("token_sealed", LargeBinary, nullable=False),
+    # A random value written with every stored token: names that token apart from any other,
+    # so a later check's answer lands only on the token it asked about (rekey leaves it).
+    Column("generation", String(32), nullable=False),
+    Column("checked_at", UtcDateTime, nullable=False),
+    Column("set_at", UtcDateTime, nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_credential_human_id", "human_id", "created_at"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an agent profile's forge write credential assignments (docs/api.md §11.8): one
+# of its owner's credentials, for one project by its id (a rename or a transfer keeps it) or
+# for every project (`project_id` null). The whole set is written by `PUT
+# /agents/{id}/forge-credentials`; it goes with the profile's deletion and the credential's.
+forge_assignment = Table(
+    "forge_assignment",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("agent_id", "agent_profile.id", nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    _ref("project_id", "project.id"),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_assignment_agent_id", "agent_id"),
+    Index("ix_forge_assignment_credential_id", "credential_id"),
+    **MYSQL_TABLE,
+)
+
+# An entry of an owner's forge write credential defaults (docs/api.md §11.8): for the owner's
+# own agents holding `role` (a membership role of the project, compared exactly) in the
+# project, one of the owner's credentials. Written whole by `PUT
+# /me/forge/credential-defaults`; it goes with the credential's deletion and the account's.
+forge_default = Table(
+    "forge_default",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    _ref("human_id", "human.id", nullable=False),
+    _ref("project_id", "project.id", nullable=False),
+    Column("role", String(24), nullable=False),
+    _ref("credential_id", "forge_credential.id", nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    Index("ix_forge_default_human_id", "human_id"),
+    Index("ix_forge_default_credential_id", "credential_id"),
     **MYSQL_TABLE,
 )
 

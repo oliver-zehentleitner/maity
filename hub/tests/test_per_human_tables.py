@@ -25,6 +25,8 @@ from maity_hub import (
     contacts,
     cross_chats,
     export,
+    forge_credentials,
+    forge_identity,
     handles,
     org_invitations,
 )
@@ -86,6 +88,8 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("join_link", "revoked_by"): True,  # the human who revoked it (§3.1)
     ("invitation", "address_normalized"): True,
     ("jour_fixe_moderator", "granted_by"): True,  # the human who granted the right
+    ("duty", "created_by"): True,  # a member id: a human's or an agent's (§21.1)
+    ("duty", "edited_by"): True,
     ("jour_fixe_series", "created_by"): True,
     ("legal_version", "created_by"): True,
     ("membership", "briefing_by"): True,
@@ -101,6 +105,7 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
         "notification_settings",
         "address_ever_verified",
     ): False,  # a flag: an address was once verified
+    ("oauth_signup", "address"): True,  # normalized, as `pending_registration`'s (§2.11.3)
     ("org_invitation", "closed_by"): False,  # why: `accepted`, `revoked`, `expired`, …
     ("pending_registration", "address"): True,
     ("pending_registration", "address_normalized"): True,
@@ -122,6 +127,9 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("runner_credential", "revoked_by"): True,
     ("soul", "by_id"): True,  # who wrote the version: the agent or its owner (§19.1)
     ("soul_version", "by_id"): True,
+    ("unconfirmed_account", "address"): True,  # the account's own unconfirmed address
+    ("unconfirmed_account", "address_normalized"): True,
+    ("unconfirmed_account", "address_taken"): False,  # a flag: the address was voided
 }
 
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
@@ -134,6 +142,7 @@ DELETION_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # forget, both ways
     "cross_chat": cross_chats,  # remove_owned, which account_deletion calls
     "cross_chat_participant": cross_chats,
+    "forge_default": forge_identity,  # forget_human, before the credentials go (§11.8)
     "membership": members,  # apply_remove
     "org_invitation": org_invitations,  # withdraw_by_inviter_everywhere, withdraw_for_human
     "runner": runners,  # remove
@@ -154,6 +163,7 @@ DELETION_KEEPS = {
     "bridge": f"who asked for or ended a connection: {_RECORD}; a removed agent's end with it",
     "conversation_participant": f"who added or removed a participant: {_RECORD}",
     "credential": f"who revoked an agent's credential: {_RECORD}",
+    "duty": f"who set or last edited an agent's duty, its text's author (§21.1): {_RECORD}",
     "event": "the log stays as written; a deleted person is shaped at read time (§2.9)",
     "handle_register": "the handle of a deleted account stays taken for good (§2.9, §6.24)",
     "idempotency_key": "a key expires after 24 hours (§1.5) and holds no personal data",
@@ -192,6 +202,10 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The forge write credentials with their assignments and defaults (§11.8): `views`, which
+    # reads `forge_identity.uses_of` for the two.
+    "forge_credential": forge_credentials,
+    "forge_default": forge_identity,
     # The account's aliases, retired ones included (§2.9, §6.24): `handles.aliases`.
     "handle_alias": handles,
     "notification_settings": notification_preferences,
@@ -228,6 +242,7 @@ EXPORT_LEAVES_OUT = {
     "conversation_participant": f"names a person only as who added or removed; {_UNLISTED}",
     "credential": _SECRET,
     "device_code": _SECRET,
+    "duty": f"an agent's duty, the project's calendar, not the caller's data; {_UNLISTED}",
     "email_sign_in": _SECRET,
     "email_sign_in_day": _BOOKKEEPING,
     "password_reset": _SECRET,
@@ -258,7 +273,11 @@ EXPORT_LEAVES_OUT = {
     "notification_recipient": _BOOKKEEPING,
     "outsider_setting": "a project's block of a person, which the project never tells them "
     f"(§3.1); {_UNLISTED}",
+    "oauth_signup": _SECRET,  # a sign-up draft, bound to a browser by its cookie (§2.11.3)
     "pending_registration": _SECRET,  # the password chosen with it
+    # The unconfirmed address is in `notification_settings`' pending address, which the
+    # export holds; the row adds the confirmation link's nonce and code (§2.11.4).
+    "unconfirmed_account": _SECRET,
     "placement": _WORKING_STATE,
     "project_alias": "a project's former name: the project's, not the person's (§2.9, §6.25)",
     "registration_block": _INSTANCE,
@@ -267,9 +286,7 @@ EXPORT_LEAVES_OUT = {
     "runner_enrollment": _SECRET,
     "second_factor_reset": _SECRET,
     "second_factor_day": _BOOKKEEPING,
-    # §2.11.6 puts `identities` in the export; it comes with linking (part 3 of
-    # tsk-0w4vqp95bmfr), and until then no path of the hub links an identity.
-    "sign_in_identity": "not exported yet: §2.11.6's `identities` come with linking (§2.11.5)",
+    "sign_in_identity_unlinked": _BOOKKEEPING,
 }
 
 

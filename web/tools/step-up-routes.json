@@ -8,6 +8,12 @@
       "route": "POST /me/deletion"
     },
     {
+      "route": "POST /me/identities/{provider}/start"
+    },
+    {
+      "route": "DELETE /me/identities/{identity_id}"
+    },
+    {
       "route": "POST /auth/password"
     },
     {
@@ -40,6 +46,28 @@
     },
     {
       "route": "PUT /me/forge/github/token"
+    },
+    {
+      "route": "POST /me/forge/credentials"
+    },
+    {
+      "route": "PATCH /me/forge/credentials/{credential_id}",
+      "body": "repositories",
+      "when": "a change of repositories"
+    },
+    {
+      "route": "PUT /me/forge/credentials/{credential_id}/token"
+    },
+    {
+      "route": "DELETE /me/forge/credentials/{credential_id}"
+    },
+    {
+      "route": "PUT /agents/{agent_id}/forge-credentials",
+      "when": "a change of the set"
+    },
+    {
+      "route": "PUT /me/forge/credential-defaults",
+      "when": "a change of the set"
     },
     {
       "route": "POST /runners/enrollments",

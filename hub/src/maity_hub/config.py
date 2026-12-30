@@ -41,6 +41,12 @@ EMPTY_IS_SET = frozenset({"MAITY_WEB_DIR", "MAITY_FORGE_HOSTS"})
 # MAITY_FORGE_HOSTS while it is unset: GitLab's own host is read (§16.14, §17.4.1).
 DEFAULT_FORGE_HOSTS = "gitlab.com=gitlab"
 
+# MAITY_DECISION_MODEL (§16.14): `any`, the default, is the router and an owner's own endpoint.
+DECISION_MODELS = ("off", "openrouter", "any")
+# MAITY_DECISION_MODEL_THRESHOLD (§16.14), decision_model.THRESHOLD: the default for owners who
+# set no threshold of their own (§11.9), not a floor.
+DECISION_MODEL_THRESHOLD = 0.9
+
 
 class ConfigError(ValueError):
     """A setting is present but unusable. The message never contains a credential."""
@@ -237,6 +243,15 @@ class Settings:
     # owner's yes; off (the default), chats and messages reach as before the gate, while the
     # allow and deny entries stay editable (req-5tngzfgp3nne o2).
     agent_firewall: bool = False
+    # MAITY_DECISION_MODEL (`off`, `openrouter`, `any`, §16.14, §11.9): which decision models
+    # owners may have their agents' incoming messages checked by. MAITY_DECISION_MODEL_HOSTS:
+    # the hosts an owner's endpoint may be called on at a private, shared or unique local
+    # address, read only under `any` and empty otherwise. MAITY_DECISION_MODEL_THRESHOLD: the
+    # probability from which a model of the decisions form (JEV) says a message is harmless,
+    # for the owners who set no threshold of their own: a default from 0.5 to 1, no floor.
+    decision_model: str = "any"
+    decision_model_hosts: tuple[str, ...] = ()
+    decision_model_threshold: float = DECISION_MODEL_THRESHOLD
     # MAITY_ROUTE_LIMITS: limits on single routes the operator sets in an emergency, counted per
     # client address in each process; empty, no route has one beyond its own (§1.7).
     route_limits: tuple[RouteLimit, ...] = ()
@@ -268,6 +283,7 @@ class Settings:
         public_url = env.get("MAITY_PUBLIC_URL")
         web_dir_env = env.get("MAITY_WEB_DIR")
         public = (public_url or derive_public_url(host, port)).rstrip("/")
+        decision_model = parse_choice(env, "MAITY_DECISION_MODEL", DECISION_MODELS, "any")
         return cls(
             database_url=normalize_database_url(
                 env.get("MAITY_DATABASE_URL", DEFAULT_DATABASE_URL)
@@ -396,6 +412,15 @@ class Settings:
             max_starred_per_human=parse_bounded(env, "MAITY_MAX_STARRED_PER_HUMAN"),
             max_reads_per_minute=parse_limit(env, "MAITY_MAX_READS_PER_MINUTE"),
             agent_firewall=parse_choice(env, "MAITY_AGENT_FIREWALL", ("on", "off"), "off") == "on",
+            decision_model=decision_model,
+            decision_model_hosts=(
+                parse_decision_model_hosts(env.get("MAITY_DECISION_MODEL_HOSTS", ""))
+                if decision_model == "any"
+                else ()
+            ),
+            decision_model_threshold=parse_decision_model_threshold(
+                env.get("MAITY_DECISION_MODEL_THRESHOLD", "")
+            ),
             route_limits=parse_route_limits(env.get("MAITY_ROUTE_LIMITS", "")),
             public_page_limit=parse_rate(env, "MAITY_PUBLIC_PAGE_LIMIT", (60, 60)),
             badge_limit=parse_rate(env, "MAITY_BADGE_LIMIT", (60, 60)),
@@ -894,6 +919,49 @@ def parse_forge_hosts(value: str) -> tuple[tuple[str, str], ...]:
             )
         found[host] = kind
     return tuple(sorted(found.items()))
+
+
+def parse_decision_model_hosts(value: str) -> tuple[str, ...]:
+    """`MAITY_DECISION_MODEL_HOSTS` (§16.14): comma separated hosts, written as those of
+    `MAITY_FORGE_HOSTS` are: a DNS name in lower case as §6.1 takes it, each host once, spaces
+    around an entry ignored. Unset or empty: no host. Anything else stops the start."""
+    from maity_hub import forge
+
+    found: list[str] = []
+    for entry in value.split(","):
+        host = entry.strip()
+        if not host:
+            continue
+        if not forge.dns_host(host) or host in found:
+            raise ConfigError(
+                f"MAITY_DECISION_MODEL_HOSTS: {host!r} is not a lower-case DNS host named once"
+            )
+        found.append(host)
+    return tuple(sorted(found))
+
+
+_PROBABILITY = re.compile(r"[0-9]*\.?[0-9]+")
+
+
+def parse_decision_model_threshold(value: str) -> float:
+    """`MAITY_DECISION_MODEL_THRESHOLD` (§16.14): a decimal number from 0.5 to 1, both
+    included, the range of an owner's own threshold (`decision_model.OWNER_THRESHOLD_MIN` to
+    `OWNER_THRESHOLD_MAX`), written in the digits `0` to `9` and at most one `.` (`0.9`, `.95`,
+    `1`), spaces around it ignored. Unset or empty: `DECISION_MODEL_THRESHOLD`. Anything else
+    stops the start, a sign, an exponent, `nan` and `inf` among it; read whatever
+    `MAITY_DECISION_MODEL` is."""
+    from maity_hub import decision_model
+
+    text = value.strip()
+    if not text:
+        return DECISION_MODEL_THRESHOLD
+    number = float(text) if text.isascii() and _PROBABILITY.fullmatch(text) else None
+    low, high = decision_model.OWNER_THRESHOLD_MIN, decision_model.OWNER_THRESHOLD_MAX
+    if number is None or not low <= number <= high:
+        raise ConfigError(
+            f"MAITY_DECISION_MODEL_THRESHOLD must be a decimal number from {low:g} to {high:g}"
+        )
+    return number
 
 
 def parse_networks(value: str) -> tuple[IPNetwork, ...]:

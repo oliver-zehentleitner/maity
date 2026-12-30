@@ -39,7 +39,7 @@ The runner never reads `MAITY_STATE_DIR`: its state lives under
 ```sh
 maity-runner pair https://<hub>/r/<token> --code K3PF-9QZD-1MWA   # or --code-file - (stdin)
 maity-runner check                                               # exits 1 on any error
-maity-runner check --explain                                     # every key's default
+maity-runner check --explain                                     # what is required, and defaults
 ```
 
 `pair` exchanges the single-use code for the runner's credential and
@@ -218,7 +218,8 @@ Which forge a repository is on is this file's to say, never the hub's:
 Every host not listed is GitHub's. `github.com` cannot be listed and
 `gitlab.com` cannot be given another kind. A GitLab repository's
 `pull_requests` and `push` records get a first line `gitlab` (GitHub's
-records stay as they were); `maity gh` refuses a GitLab repository, and
+records stay as they were); `maity gh` refuses a GitLab repository
+(the lead's merge there is `maity glab mr merge`, with a token file, below), and
 `maity git push` refuses one that has no push key (below), and `check` warns about a host that is GitLab by its
 name but not listed, and about a glab login in the agents' home. Update
 `maity` on every target first or together with the runner, then list a
@@ -329,6 +330,88 @@ and the project's repository URL on the hub, without one, and give the
 ssh port in `[forge_ssh]`. Other harnesses (opencode, agy), Claude
 Code and Codex without their sandbox, and ssh hosts get no push key yet; `check` and
 the log say so for each.
+
+A GitLab repository's lead merges with `maity glab mr merge`, which calls
+GitLab's API itself with a token it reads at each call from a file the
+grant names:
+
+```toml
+[repositories."gitlab.example.org/group/sub/name"]
+pull_requests = true
+lead = true
+forge_token_file = "/etc/maity-runner/tokens/group-sub-name.token"
+```
+
+- `forge_token_file`: the path of the token file where the agents run (on
+  an ssh host, a path of that host), exactly as it is written into the
+  record: absolute, no empty, `.` or `..` segment, no `/` at its end,
+  printable characters only, at most 4096 bytes; `~` is not expanded. Only
+  for a repository on a host `[forges]` lists as GitLab; anything else is
+  a configuration error. A token in an environment variable is not built:
+  `forge_token_env` is refused in words.
+- The file: one line with the token (printable ASCII without a space, at
+  most 2048 characters), a regular file of at most 4096 bytes that the
+  agents' user can read, the path itself no link.
+
+At each start of a placement that gets the lead record (`pull_requests`
+and `lead`, any harness but Codex, local and ssh targets, with or without
+a sandbox), the runner writes the record `forge_token` beside it in
+`agents/<placement id>/git`: `v1`, then `file <path>`. The record names
+the file and never holds the token, and the runner does not open the file
+at a start. Without the key, or without the lead record, the record is
+written empty, which clears one an earlier start left. The start prompt
+of such a placement names `maity glab mr merge` for the project's lead,
+and `serve` logs `forge token: file, kept out of the session's sandbox`,
+`forge token: file, readable by every command of the session` or
+`forge token: none (…)` with the reason; no log line holds the path or
+the token.
+
+`maity` reads a token file as the agents' user, so every process of that
+user outside a sandbox can read it too: the harness itself, an
+unsandboxed session, any session on a harness without a sandbox. The
+runner keeps the file out of a sandbox's reach and does no more: every
+grant's token file is among the paths each sandbox is denied, as the push
+key files are. Under Claude Code's sandbox that keeps the file from the
+session's commands, since `maity` runs outside it; on opencode, and in
+Claude Code without its sandbox, every command of the session can read
+the file. On agy the runner names the file among the paths that harness
+is denied, but whether that keeps a session's command from the file is
+not established, so the file counts as readable by every command there
+too. Choose the token's kind, scope and role with that in mind;
+a project access token of the one project reaches least. The runner warns
+and does not refuse, and neither it nor the hub limits which kind of
+token it is or how many repositories one file serves.
+
+`maity-runner check` reads each token file as the merge command reads it,
+as the agents' user (in-process where the agents run as the runner's
+user, through sudo where they have a user of their own), and says what it
+finds. Every finding is a warning, never an error: the file is missing,
+not readable by the agents' user, a link, no regular file, larger than
+4096 bytes, or not exactly one line with a token; group or others can
+read or write it; the grant lacks `pull_requests` or `lead`; the repository entry has a port,
+which the merge command refuses. Once per runner it says who can read a
+token file: every process of the agents' user outside a sandbox, the
+`single` layout, each harness. A file on an ssh host is not looked at.
+No line of `check` holds the token or any part of it.
+
+The warning about group or others is one line per file. It says who can
+do what (`group can read`, `others can read and write`) with the mode in
+octal; an execute bit alone is no finding. Its remedy depends on who owns
+the file. `check` knows the owner, not who is in the file's group, so for
+another user's file the line names the prerequisite before the command:
+
+- The agents' user owns the file: `chmod 600 <path>` keeps it to that
+  user.
+- Another user owns it (root, say): first make the file's group one whose
+  only member is the agents' user, then `chmod 640 <path>` gives the read
+  to that group alone. Without that group the command
+  takes the read of the agents' user away, and the line says so.
+  When the group's read is all the mode gives, the line names no command:
+  every member of that group reads the token, so keep the group to the
+  agents' user alone.
+- `check` could not tell who owns it: both ways, each with its condition.
+
+The path in a printed command is quoted for a shell.
 
 For agents that open their pull requests themselves, set `pull_requests`:
 
@@ -475,6 +558,13 @@ boundary either. Without `lead = true` they are refused, as they are without
 `pull_requests`, which `maity-runner check` warns about. The repository,
 the environment and the empty directory are those of `pr create`. A
 Codex placement gets no `lead`, as it gets no `pull_requests`.
+
+On a GitLab repository none of these commands runs. The lead's merge
+there is `maity glab mr merge`
+([CLI README](https://github.com/oliver-zehentleitner/maity/blob/main/cli/README.md#maity-glab)).
+It needs `forge_token_file` in the repository's grant beside
+`pull_requests` and `lead` (above); without the key every call is refused
+and nothing is merged.
 
 Open gaps:
 

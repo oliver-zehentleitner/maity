@@ -17,8 +17,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import insert, select
+from sqlalchemy import delete, insert, select
 
+from maity_hub import chat_access_history
 from maity_hub import tables as t
 from maity_hub.access import membership
 from maity_hub.auth.caller import Caller
@@ -28,6 +29,7 @@ from maity_hub.routes.requests import file_personal
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_attachments import put
+from tests.test_chat_access import profile
 from tests.test_placements import REPOSITORY, Setup, allow_instances, placed, report
 from tests.test_runner_stream import attach, hello
 from tests.test_runners import paired
@@ -227,6 +229,7 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
     foreign = _foreign_agent(migrated, project_id, make_client)
     asked = _ok(owner.post(f"{base}/tasks", {"title": "Asked"}))
     _waiting_claim(migrated, project_id, asked["id"], foreign)
+    _chat_access(migrated, owner, agent.id)
     ids = {
         "project": "maintainer/maity",
         "agent": agent.id,
@@ -272,6 +275,38 @@ def _waiting_claim(engine: Any, project_id: str, card_id: str, agent_id: str) ->
                 requested_at=now - timedelta(minutes=5),
                 lapses_at=now + timedelta(hours=1),
             )
+        )
+
+
+def _chat_access(engine: Any, owner: flow.Human, agent_id: str) -> None:
+    """The owner's lists and history as the fixture hub seeds them (web/js/api.js, §9.6): an
+    allow for a side, a deny of another owner's agent, and in the history an answer, the
+    allow's item and a deny of a person removed again. The people are new ones, named in no
+    project, so the other answers stay as they are."""
+    side = factory.human(engine, "chatside")
+    person = factory.human(engine, "chatperson")
+    theirs = profile(engine, side, "chatside-a")
+    blocked = _ok(owner.post("/me/chat-access/deny", {"agents": "all", "agent_id": theirs}))
+    # The fixture's history has no item for its deny of an agent.
+    with transaction(engine) as conn:
+        h = t.chat_access_history.c
+        conn.execute(delete(t.chat_access_history).where(h.entry_id == blocked["id"]))
+    rules = {"allowed": "the shop's frontend", "denied": "nothing about releases"}
+    body = {"agents": [agent_id], "owner_id": side, "their_agents": "all", "their_human": False}
+    allowed = _ok(owner.post("/me/chat-access/allow", body | rules))
+    gone = _ok(owner.post("/me/chat-access/deny", {"agents": "all", "human_id": person}))
+    assert owner.delete(f"/me/chat-access/deny/{gone['id']}").status_code == 204
+    with transaction(engine) as conn, chat_access_history.flushing(conn):
+        chat_access_history.answered(
+            conn,
+            owner.id,
+            request_id=new_id("request"),
+            side=side,
+            reply_id="allow_always",
+            withdrawn=False,
+            agents=[agent_id],
+            body=rules,
+            entries=[allowed["id"]],
         )
 
 

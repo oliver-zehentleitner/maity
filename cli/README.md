@@ -1185,8 +1185,75 @@ not say, nothing is merged: the command prints `maity: not merged: …`
 with the reason and exits 4.
 [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
 has the details. On a repository the runner lists as GitLab (its
-`[forges]`, gitlab.com built in), `maity gh` refuses and says so; maity
-has no GitLab merge request commands yet.
+`[forges]`, gitlab.com built in), `maity gh` refuses and says so; the one
+GitLab command is the lead's merge, `maity glab mr merge` (next section).
+
+## `maity glab`
+
+A placed lead's merge of a GitLab merge request, on its own clone's
+project only: the project the runner recorded for the clone. It is maity's
+own command and calls GitLab's API itself; GitLab's `glab` CLI does not
+run in a placed session. One shape (`maity glab --help`):
+
+```
+maity glab mr merge <iid> [--match-head-commit <sha>] --subject <text> (--body <text> | --body-file <file>)
+```
+
+The command reads its token source from a record of the runner's,
+`forge_token`, which the runner writes at each start of a placement whose
+repository grant names a token file (`forge_token_file`, beside
+`pull_requests` and `lead`). Without that key every call ends with "the
+runner names no token source for this clone's repository".
+[`runner/README.md`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/README.md)
+has the key, what the file must hold,
+and what an admin should weigh when choosing a token: `maity` reads the
+file as the agents' user, so every process of that user outside a sandbox
+can read it too.
+
+The merge is a squash merge by iid (`!<iid>`), under the same grants as
+`maity gh pr merge`: `pull_requests = true` and `lead = true` in the
+repository's grant on the runner, and a member whose role the hub names
+`manager` (or a project role built on it), asked at each call. It asks the
+hub which head it may merge, exactly as `maity gh pr merge` does: while
+the project asks for no approved head, it merges the head you name and
+`--match-head-commit` is required; once it asks for one
+(`policy.head_approvals` above 0), it merges only the head the hub names
+as approved, and a `--match-head-commit` that names another head is
+refused. Either way the head is sent to GitLab as the merge call's `sha`,
+so GitLab itself refuses once the source branch has moved off it. The
+squash commit's message is `--subject`, an empty line and the body, with
+the body's footer lines left out as for a pull request.
+
+Before the merge call maity reads the project and the merge request and
+merges nothing unless all of this holds: the project is still at the
+recorded path, merges by fast-forward (`merge_method` is `ff`), allows
+squashing and has no merge train; the merge request is this project's,
+open, no draft, its head is the head to merge, and GitLab names it
+`mergeable`. A target branch that has moved (`need_rebase`), a pipeline
+that has not succeeded (`ci_must_pass`) and unresolved discussions each
+have a message of their own. maity never rebases on the server, never
+sets a merge for later, and leaves the source branch as it is.
+
+The token is read at each call from the source the `forge_token` record
+names. The record holds two lines, `v1` and then `file <absolute path>`
+or `env <NAME>`; it names the source and never holds the token. This
+version reads a `file` source: one line with the token, in a regular file
+that is opened once and not through a symbolic link. An `env` record is
+refused in words as a source it does not read yet. The token is sent only
+to `https://<host>/api/v4` of the recorded project's host, with the
+server checked against the system's trust store (`SSL_CERT_FILE` and
+`SSL_CERT_DIR` are not read) and no redirect followed, and it is in no
+output of the command: where an answer of GitLab's repeats the token, in
+whatever spelling, the output has `<forge token>` in its place.
+
+On success it prints `merged !<iid> at <sha> as <squash commit>` and
+exits 0. When GitLab says the merge request is merged and names no full
+commit id for the squash commit, the line ends after `<sha>`, the exit
+code is still 0, and a line on stderr says that the merge is made and
+that the answer named no commit id maity can show. A check that does not hold exits 4 and says `nothing merged`;
+`maity: not merged: …` is the hub's answer, as for a pull request. A merge
+call that GitLab refused or did not answer exits 1, and says when the
+merge may have taken effect all the same.
 
 ## `maity git push`
 
@@ -1287,7 +1354,7 @@ The tests run real git against a bare remote, a fake `gh` on an isolated
 the signature with its own implementation of the contract.
 
 Locally they need no database and no running hub. `make test` runs them in
-one process (the dev set has no pytest-xdist), which stays within a shared
-machine's limits (`CONTRIBUTING.md`, "Local test environment"). Run them from
+one process (the dev set has no pytest-xdist), which keeps the run small on
+a machine others use too (`CONTRIBUTING.md`, "Local test environment"). Run them from
 the `.venv` that `make dev` builds: it has `build`, without which the sdist
 tests in `tests/test_versioninfo.py` fail.

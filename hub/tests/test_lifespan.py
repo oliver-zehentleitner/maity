@@ -18,6 +18,7 @@ from maity_hub import (
     attachments,
     availability,
     commitment,
+    forge_recheck,
     idempotency,
     images,
     invitations,
@@ -36,6 +37,7 @@ from maity_hub import (
 )
 from maity_hub.auth import known_sources
 from maity_hub.config import Settings
+from maity_hub.duties import worker as duties
 from maity_hub.jourfixe import worker as jour_fixe
 from maity_hub.mail import outbox
 from maity_hub.notifications import mailer
@@ -53,9 +55,11 @@ STARTS = [
     "reports",
     "sources",
     "keys",
+    "forge_credentials",
     "org_invitations",
     "handle_invitations",
     "jour_fixe",
+    "duties",
     "takeovers",
     "mail",
     "sweeper",
@@ -77,10 +81,12 @@ STOPS = [
     "sweeper",
     "mail",
     "takeovers",
+    "duties",
     "jour_fixe",
     "reports",
     "sources",
     "keys",
+    "forge_credentials",
     "org_invitations",
     "handle_invitations",
     "registrations",
@@ -102,9 +108,11 @@ CLASSES: dict[str, type] = {
     "reports": reports.Worker,
     "sources": known_sources.Worker,
     "keys": idempotency.Worker,
+    "forge_credentials": forge_recheck.Worker,
     "org_invitations": org_invitations.Worker,
     "handle_invitations": invitations.Worker,
     "jour_fixe": jour_fixe.Worker,
+    "duties": duties.Worker,
     "takeovers": takeovers.Worker,
     "mail": outbox.Worker,
     "sweeper": attachments.Worker,

@@ -257,6 +257,40 @@ def test_what_the_runner_does_not_offer_is_refused(
         assert response.json()["error"]["details"]["offered"][0]["id"] == "claude-code"
 
 
+def test_a_restart_on_a_tool_waiting_for_its_login_is_reported_with_login_needed(
+    setup: Setup,
+) -> None:
+    """A harness advertised as `available: false` with `reason: login_needed` (§15.3) is not
+    offered to a new spec, but a restart of a placement that is already there checks no offer,
+    so its new generation reaches the runner's start gate. The report that gate sends,
+    `harness_missing` with the detail `login_needed` (§15.7, §15.16), is taken and stored, and
+    the owner's notice names the login."""
+    body = placed(setup)
+    report(setup, body, 1)
+    waiting = {**CAPABILITIES["harnesses"][0], "available": False, "reason": "login_needed"}
+    capabilities = {**CAPABILITIES, "harnesses": [waiting]}
+    assert hello(setup.client, setup.runner, capabilities=capabilities).status_code == 200
+    one = f"/projects/maintainer/maity/placements/{body['id']}"
+    changed = setup.owner.patch(one, {"model": "opus"})
+    assert (changed.status_code, error(changed)) == (409, "harness_not_offered")
+    restarted = setup.owner.post(f"{one}/restart", {})
+    assert restarted.status_code == 200, restarted.text
+    assert restarted.json()["generation"] == body["generation"] + 1
+    failed = {"state": "failed", "reason": "harness_missing", "detail": "login_needed"}
+    taken = report(setup, restarted.json(), 2, **failed)
+    assert taken.status_code == 200, taken.text
+    reported = get(setup, body["id"])["reported"]
+    assert (reported["state"], reported["reason"], reported["detail"]) == (
+        "failed",
+        "harness_missing",
+        "login_needed",
+    )
+    items = setup.owner.get("/requests", params={"status": "all"}).json()["items"]
+    [notice] = [r for r in items if r["filed_by"] == "hub"]
+    assert notice["title"].endswith(" stopped: harness_missing")
+    assert " reported failed (harness_missing, login_needed) at " in notice["summary"]
+
+
 def advertise_efforts(s: Setup, efforts: list[str]) -> None:
     claude = {**CAPABILITIES["harnesses"][0], "efforts": efforts}
     capabilities = {**CAPABILITIES, "harnesses": [claude, *CAPABILITIES["harnesses"][1:]]}

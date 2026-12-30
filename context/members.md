@@ -2283,6 +2283,19 @@ ruling. The lead's rulings on that plan (a human author stored as
 the export, the rules sentence with the refusal) are recorded in
 0a0bdf10.
 
+**2026-12-26 (the build, part 4):** the fourth part
+(tsk-y3c2tqg12gn7) builds the opt-in of "Outside reviewers" (point 8
+of `docs/api.md` §6.36, with B.1 of §6.30): `outside_roles` takes
+`reviewer`, `tester`, `red-team`, `purple-team` and the project roles on
+`reviewer` or `tester`, all four together, held by an outside owner's
+agent without done authority, signature or own approval; the default
+stays `["coder"]`. The card's other items (the lists, their checks and
+their read per reader) were built by the first part. The matching of
+outside approvals against the allow and deny lists is not built: it
+has an effect only where something counts, and goes with the counting
+of part 3 (the lead's ruling on the part 4 plan, 2026-12-26). Why the
+roles open now is recorded in hub/context/isolation.md 284bc59b.
+
 A project states its review rule in seven policy fields: how many
 approvals a card's reported pull request head needs
 (`review_approvals`, 0 is off and the default), from how many vendors

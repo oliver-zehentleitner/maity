@@ -27,6 +27,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.auth import sign_in_settings
 from maity_hub.chunks import chunks
 from maity_hub.deleted_accounts import deleted, deleted_person
 from maity_hub.mentions import reaches as mention_reaches
@@ -960,6 +961,27 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
+        elif row.type in ("identity_linked", "identity_unlinked"):
+            provider_id = str(data.get("provider") or "")
+            items.append(
+                Item(
+                    kind="security",
+                    at=row.at,
+                    record=row.n,
+                    title=_cut(
+                        where.say(
+                            row.type,
+                            provider=sign_in_settings.LABELS.get(provider_id, provider_id),
+                            login=str(data.get("login") or ""),
+                            **seen_of(where.language, data),
+                        )
+                    ),
+                    target={"type": "settings", "id": "security"},
+                    url=_url(where, "/account/security"),
+                    read=row.read_at is not None,
+                    record_type=row.type,
+                )
+            )
         elif row.type == "email_address_changed":
             items.append(
                 Item(
@@ -997,18 +1019,48 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
             change = data.get("change")
             if change not in records.FORGE_SECURITY:
                 continue  # a record, no notification (§18.1)
+            credential = data.get("credential")
+            default = data.get("default")
+            agent = data.get("agent")
+            if (
+                change in records.DEFAULT_TITLES
+                and isinstance(credential, dict)
+                and (isinstance(default, dict))
+            ):
+                # A default set or removed (§11.8): the credential, the role, the project.
+                title = where.say(
+                    records.DEFAULT_TITLES[change],
+                    name=credential.get("name") or "",
+                    role=default.get("role") or "",
+                    project=default.get("project") or "",
+                )
+            elif change in ("assigned", "unassigned") and isinstance(credential, dict):
+                # An assignment (§11.8): the credential, the agent, the project or all.
+                title = where.say(
+                    records.WRITE_CREDENTIAL_TITLES[change],
+                    name=credential.get("name") or "",
+                    agent=(agent.get("handle") if isinstance(agent, dict) else None) or "",
+                    project=data.get("project") or where.say("all_projects"),
+                )
+            elif change in records.WRITE_CREDENTIAL_TITLES and isinstance(credential, dict):
+                # A forge write credential's change (§11.8): its name and login.
+                title = where.say(
+                    records.WRITE_CREDENTIAL_TITLES[change],
+                    name=credential.get("name") or "",
+                    login=data.get("login") or where.say("an_account"),
+                )
+            else:
+                title = where.say(
+                    "forge_not_admin" if change == "not_admin" else "forge_added",
+                    login=data.get("login") or where.say("an_account"),
+                    source=data.get("source"),
+                )
             items.append(
                 Item(
                     kind="security",
                     at=row.at,
                     record=row.n,
-                    title=_cut(
-                        where.say(
-                            "forge_not_admin" if change == "not_admin" else "forge_added",
-                            login=data.get("login") or where.say("an_account"),
-                            source=data.get("source"),
-                        )
-                    ),
+                    title=_cut(title),
                     target={"type": "settings", "id": "forge"},
                     url=_url(where, "/settings/forge"),
                     read=row.read_at is not None,

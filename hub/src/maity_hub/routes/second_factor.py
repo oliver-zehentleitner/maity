@@ -16,6 +16,7 @@ from maity_hub import tables as t
 from maity_hub.auth import mail_factor, second_factor, sessions
 from maity_hub.deps import HumanCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, unauthenticated
+from maity_hub.mail import address as addresses
 from maity_hub.routes.auth import member_of, set_session_cookies
 
 router = APIRouter(prefix="/auth")
@@ -108,6 +109,9 @@ def turn_off(request: Request, caller: HumanCaller) -> JSONResponse:
 def verify(body: Verify, request: Request, caller: HumanCaller) -> JSONResponse:
     current = _session(caller)
     hub = settings_of(request)
+    if body.email_code is not None or body.email_token is not None:
+        # The verify that confirms an unconfirmed address takes its lock (§2.11.3).
+        addresses.prepare(engine_of(request), hub.secret_key)
     with engine_of(request).begin() as conn:
         row = conn.execute(
             select(t.human_session).where(t.human_session.c.id_hash == current)

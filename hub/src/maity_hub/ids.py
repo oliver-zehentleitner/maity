@@ -39,6 +39,7 @@ PREFIXES = {
     "notification_position": "npos",
     "link": "lnk",
     "forge_link": "fgl",
+    "forge_credential": "fcr",  # a human's forge write credential (§11.8)
     "chat_access": "cha",
     "chat_access_history": "chh",
     "history": "hst",
@@ -58,6 +59,8 @@ PREFIXES = {
     "maintenance_change": "mnc",
     "claim_request": "clr",  # an outsider's claim request (§6.5; the lead's ruling Q18)
     "sign_in_identity": "idn",  # a sign-in provider's identity linked to an account (§2.11.5)
+    "duty": "dty",  # an agent's duty in the calendar (§21.1)
+    "duty_occurrence": "doc",  # one due time of a duty (§21.2)
 }
 
 

@@ -622,6 +622,25 @@ def test_hello_refuses_what_it_cannot_show_or_trust(
 
 
 @pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        ("binary_not_found", 200),
+        ("version_failed", 200),
+        ("login_needed", 200),  # a tool the runner installed, waiting for its owner's login
+        ("installer_failed", 400),  # a reason of `tools[]` (§15.16), none of a harness
+    ],
+)
+def test_an_unavailable_harness_is_taken_with_a_reason_of_the_capacity_report(
+    make_client: ClientFactory, owner: flow.Human, reason: str, status: int
+) -> None:
+    """§15.3: `harnesses[].reason` is `binary_not_found`, `version_failed` or `login_needed`."""
+    runner = paired(make_client, owner)
+    waiting = {**CAPABILITIES["harnesses"][0], "available": False, "reason": reason}
+    response = hello(make_client(), runner, capabilities={**CAPABILITIES, "harnesses": [waiting]})
+    assert response.status_code == status, response.text
+
+
+@pytest.mark.parametrize(
     ("value", "code"),
     [
         (42, "datetime_type"),

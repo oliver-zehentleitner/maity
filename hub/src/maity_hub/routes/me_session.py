@@ -27,6 +27,7 @@ from maity_hub import (
     environment,
     events,
     first_steps,
+    forge_identity,
     group_chats,
     handles,
     handover,
@@ -57,6 +58,7 @@ from maity_hub import (
     subagents,
     ticker,
     told,
+    unconfirmed,
     vendors,
 )
 from maity_hub import tables as t
@@ -66,6 +68,7 @@ from maity_hub.cards import open_claims
 from maity_hub.clock import ts
 from maity_hub.db import retrying
 from maity_hub.deps import AgentCaller, AnyCaller, engine_of, settings_of
+from maity_hub.duties import packet as duty_packet
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, unauthenticated
 from maity_hub.event_views import event_views
 from maity_hub.forge import Forge
@@ -766,6 +769,8 @@ def _packet(
             # Who stands below it, as the member answers count it (§6.2): what a lead resumes to.
             "manages": instance_counts.manages(members, views, [mine.row.id])[mine.row.id],
             "placement": _placement_block(conn, mine.id, caller.credential_id),
+            # Its own resolved forge write credential here, never a memo or a token (§11.8).
+            "forge_identity": forge_identity.own_identity(conn, mine.row),
         },
         "team": siblings,
         "project": {
@@ -814,6 +819,7 @@ def _packet(
         "chat_rules": chat_rules.packet(conn, caller.agent_id, mine.project.id),
         "peers": peers,
         "operations": operations(project, mine.trust, mine.role_base, full_name),
+        "duties": duty_packet.block(conn, mine),  # §21.5; empty lists for `outside`
     }
     return packet if member_parts else _from_outside(conn, packet, mine)
 
@@ -1084,6 +1090,12 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
                 {"meat_proxy": "conflicts_with_parts"}, "off, and a part on, in one request"
             )
         assert caller.human_id is not None
+        # An unconfirmed account renames nothing, so no alias is taken, and turns nothing
+        # public: its profile and presence stay off until it is confirmed (§2.11.4).
+        if (
+            body.handle is not None or body.public_profile is True or body.public_presence is True
+        ) and unconfirmed.is_unconfirmed(conn, caller.human_id):
+            raise unconfirmed.refusal()
         if body.handle is not None:  # a human renames themselves (§6.24)
             alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(conn, caller.human_id, None, body.handle, alias_limit=alias_limit)

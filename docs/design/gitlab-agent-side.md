@@ -2,7 +2,11 @@
 
 **Status: proposal, not adopted, except Q1 and Q3; Q2 is decided in
 another form than this file describes.** Card tsk-3557n384pvqd
-("design first"). Of gap 1 nothing is built; gaps 3 and 4 are
+("design first"). Of gap 1 the lead's merge is built (card
+tsk-4tsssng2mzkt: `maity glab mr merge`, with a token `maity` reads from a
+file the repository's grant names on the runner; `docs/runners.md`,
+"GitLab repositories", and Q3 below say what is built and what is not),
+the other merge request commands are not; gaps 3 and 4 are
 (cards 1, 2 and 2b); gap 2, the push, is built in the form Q2 was decided
 in, for sandboxed Claude Code placements on a local target
 (`docs/runners.md`, "GitLab repositories"). Three questions went to the owner
@@ -960,6 +964,24 @@ the operator of the GitLab test bed (self-managed EE 19.6.3, free
 feature set), who chose (A) on 2026-12-15 after merging its first two
 merge requests that way. (B) and
 (C) are rejected, for the reasons given under each below.
+
+**Built** (card tsk-4tsssng2mzkt): `maity glab mr merge` as (A) describes
+it, with the checks before the call and the head always sent as the
+call's `sha`; which head is merged follows `policy.head_approvals` as for
+`maity gh pr merge`. The token is not the one Q2's options describe: the
+owner decided on 2026-12-25 that `maity` reads it itself, from a file the
+agent's admin names per repository in the runner's grant
+(`forge_token_file`), with no limit by the hub or the command on the
+token's kind; the runner writes the `forge_token` record that names the
+file, keeps the file out of every sandbox's reach, and warns in `check`
+instead of refusing (`docs/runners.md`, "GitLab repositories";
+`cli/context/runner.md`, entry e4a1b9ac-2859-4d3e-9f35-36380e151069).
+**Not built:** the check after the merge that (A) names below (that the
+target's new head has the old target head as its one parent). The gate is
+the refusal before the call; why the check was left out is recorded in
+`cli/context/runner.md`, entry 2451810b-cb45-47ba-a039-689eefe09eb0. No
+name or status of GitLab's in the command has been run against a GitLab
+yet.
 
 - **(A), chosen: `PUT …/merge_requests/{iid}/merge` with `sha=<head>`** (GitLab
   answers 409 when the source branch's head is not that sha), `squash=true`,

@@ -104,6 +104,7 @@ ROUTE_WORDS = frozenset(
     {
         "attachments", "banner", "briefings", "claim-requests", "contribution", "conversations",
         "credentials",
+        "duties", "duty-occurrences",  # §21.5's project routes
         "events", "forge", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
         "me", "members", "memory", "messages", "outsiders", "placements", "probe", "pulls",
         "repository", "requests",

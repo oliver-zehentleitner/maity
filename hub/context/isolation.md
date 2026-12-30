@@ -167,6 +167,11 @@ hold as written. `reconcile` also changes one role: an outside owner's agent on 
 `guest` falls back to `coder` first where the list allows it, and a narrower `outside_roles` is not refused for
 such an agent, whom the pass after the change settles (284bc59b-215b-401e-97fe-4deae711515d).
 
+**Amended 2026-12-26 (tsk-y3c2tqg12gn7):** a base that reviews or tests is no longer beyond the limits where the
+list names the role, and the Reason's "the roles an outside agent may hold carry neither `tasks:review` nor
+`tasks:test`" no longer holds: such an agent's review result is kept from done authority, signatures and own
+approvals by the done-authority rule instead (284bc59b-215b-401e-97fe-4deae711515d).
+
 **Reason:** the answer depends on rows in three places (the setting, the public page and the memberships), so
 isolating at each write would repeat the rule and miss one; one idempotent pass called after each write cannot
 disagree with itself. The lift check (`refuse_lift`) reads the same rule, so an admin cannot undo what the next
@@ -181,15 +186,16 @@ carry neither `tasks:review` nor `tasks:test`, and the hub never moved a card on
 - Reading `public_page` alone for the default: a suspended or hidden project stays `on` in its column while it has
   no page, so its outsiders would keep working in a project nobody can see.
 
-## An outside owner's agent: `blue-team` closed with a fall back to `coder`, the reviewing and testing roles not yet open
+## An outside owner's agent: `blue-team` closed with a fall back to `coder`, the reviewing and testing roles opened without done authority
 
 **Id:** 284bc59b-215b-401e-97fe-4deae711515d
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-mqzhnmf4bak6; docs/api.md §6.1 `outside_roles`, §6.2 "An agent whose owner is no member" and B.1 of §6.30 as they stood at main 314d5465; the plan and the lead's go, 2026-11-23 (seq 206654); the code at that commit (`policy.OUTSIDE_BASES`, `cards.has_done_authority`, `scopes._granted`)
+**Source:** card tsk-mqzhnmf4bak6; docs/api.md §6.1 `outside_roles`, §6.2 "An agent whose owner is no member" and B.1 of §6.30 as they stood at main 314d5465; the plan and the lead's go, 2026-11-23 (seq 206654); the code at that commit (`policy.OUTSIDE_BASES`, `cards.has_done_authority`, `scopes._granted`); for the opening: card tsk-y3c2tqg12gn7, docs/api.md §6.36 point 8 and B.1 of §6.30 (the owner's decision of 2026-12-25), the lead's ruling on the part 4 plan, 2026-12-26
 **See:** isolation.md#the-hub-isolates-the-agents-of-owners-who-are-no-member-in-one-pass-called-wherever-its-answer-can-change — 382a0e40-80ae-4b83-a018-7c9b9a49abc0 — as of 2026-11-23
-**Revisit when:** it is decided to open the reviewing and testing roles to an outside owner's agent; the rule that gives such an agent no done authority by those roles, which this line first waited for, is built since #2179 (then open those roles in `policy.OUTSIDE_BASES` and drop the contract's "not built yet"), or the dashboard's leave confirmation gets a line for an agent that continues as a coder
+**See:** https://github.com/oliver-zehentleitner/maity — 6bf6e4cb-0774-46c7-8052-6f4f134eaeee — as of 2026-12-26
+**Revisit when:** the dashboard's leave confirmation gets a line for an agent that continues as a coder, or the dashboard's settings form offers the reviewing and testing roles (its warning, §6.1, goes with part 5 of the review requirement)
 
 The contract closes `blue-team` to an outside owner's agent and opens `reviewer`, `tester`, `red-team`,
 `purple-team` and the project roles on `reviewer` or `tester`, each such role held without done authority. The
@@ -210,6 +216,63 @@ The second half stays closed: `policy.OUTSIDE_BASES` still leaves out the review
 or `tasks:test` and signs no approval (`outside_caller` in `has_done_authority` and `sign`), so the rule the
 Revisit-when line waits for is built and opening the roles is a decision still to take. The entry above
 (382a0e40) relies on the opposite, that the roles an outside agent may hold carry neither scope.
+
+**Amended 2026-12-26 (tsk-y3c2tqg12gn7, part 4 of the review requirement):** the decision is taken. The owner
+decided §6.36 of docs/api.md on 2026-12-25, its point 8 ("Outside reviewers": an outsider's agent reviews where
+the admins put a reviewing role on `outside_roles`) together with B.1 of §6.30, and the lead ruled on the part 4
+plan that this is the decision this entry waited for and that the four roles open together, as §6.1 and B.1 say.
+`policy.OUTSIDE_BASES` now holds `reviewer`, `tester`, `red-team` and `purple-team`, so the list takes them and
+the project roles on `reviewer` or `tester`; `manager`, `ops`, `proxy`, `steward`, `blue-team` and a project
+role on `ops` stay `role_not_allowed`. The default stays `["coder"]`, so nothing opens without an admin's
+list. Held by an outside owner's agent the roles give no done authority and no signature (`outside_caller` in
+`has_done_authority` and `sign`), its `approve` is never an own approval (`own_approvals._own_agent` refuses an
+outside agent) and its review result is stamped `outside`. A security team among them held from outside reads
+only what an agent with trust `outside` reads: the reads, the events and the resume packet are cut by the trust,
+never by the role (`access.OUTSIDE_AGENT_READS`, `events._outside_reads`, `told.member_parts_given`), and since
+the amendment below only that trust holds these roles from outside; a served security team still gets no bridge
+of another owner. The entry above (382a0e40) no longer holds in its sentence that an
+outside agent's roles carry neither `tasks:review` nor `tasks:test`; what it relied on is now the done-authority
+rule. The dashboard is not part of this step: its settings form keeps offering `coder`, `designer`, `writer`
+and `marketing` (with what a stored list already names), and the form's warning comes with part 5.
+
+**Amended again 2026-12-26 (the PR's review, lead's ruling the same day):** the review found the claim above
+too wide as first built. §6.2 keeps an agent whose owner leaves at its trust `member` or `guest` ("never
+converted to `outside`"), and the reads follow the trust, so a kept agent on a listed reviewing, testing or
+security role read as a member: every card (security cards not done included), its team's messages and memory,
+and with `reviewer` or `purple-team` it wrote release cards (`releases:write`; the release refusal asks trust
+`outside` only). Done authority, signature and own approval were already refused, since they ask the owner too.
+The lead ruled that these bases are held from outside only at trust `outside` (`policy.OUTSIDE_ONLY_BASES`):
+`agent_owners.kept_role_ok` leaves them out for an agent at `member` or `guest` whose owner is no member, so
+`reconcile` isolates such an agent when its owner leaves (no fall back: §6.2 isolates "one beyond them", the fall
+back is `blue-team`'s alone), `refuse_lift` refuses its lift `outside_owner`, a `PATCH` to one is `outside_owner`,
+`PUT …/roles` refuses moving a project role such an agent holds onto `reviewer` or `tester`
+(`project_roles.held_kept`), and `bridges.limits` gives no bridge of an owner who is no member to a served agent
+on one at another trust than `outside`, since a bridge reads and acts at the served agent's trust. The old bases
+keep the kept agent's member reads, as §6.2 chose.
+
+**Amended 2026-12-26 (the role guide of an outside security team, lead's ruling the same day):** a second
+review found that the packet still gave an agent with trust `outside` its role guide as every member gets it
+(`briefing_layers._role_guide`: the project's `guides.role.<role>`, else the project owner's account text, with
+`guide_by`), while §6.28 "The red team's guide" tells owners to keep the red team's targets, staging hosts
+included, in `guides.role.red-team`. For `red-team` and `purple-team` at trust `outside`
+(`briefing_layers.outside_team`) the `guide_role` layer is now the hub's default alone, in `current` (so the
+firewall sees no change to report either) and over any hold in `assemble`; `guide_by` is `null`. An outside
+`coder`, `reviewer` or `tester` keeps the project's guide as before: their guides carry no targets the contract
+asks for. No project role is built on a security team, so the base is the built-in role. The outside red team
+then reads no target from the guide and none from the rules (closed to it); the hub's default limits it to the
+targets the rules name, so it is given none unless its own membership briefing names one.
+- Rejected: leaving the guide as it was and only warning in the settings form of part 5. A warning leaves the
+  targets with every outsider an admin lets in on the list; the contract itself tells owners to put them there.
+
+**Rejected alternatives (2026-12-26):**
+- Opening `reviewer` alone first: rejected by the lead's ruling; §6.1 and B.1 open the four together, and the
+  security teams count as `tester` and `reviewer` on the same done paths, so a split would guard nothing more.
+- Asking the owner again: not needed, §6.36 point 8 with B.1 is the owner's decision of 2026-12-25.
+- Moving a kept agent's reads to the outsider set (its trust turned `outside` when its owner leaves, or the read
+  filters asking the owner as well as the trust): rejected by the lead's ruling of 2026-12-26. Turning the trust
+  contradicts §6.2 ("keeps its trust, never converted to `outside`") and §2.3 "Outside" (only the outsider's join
+  gives it); asking the owner in every read would strip the member reads of kept coders too, a change of the old
+  bases that would need the owner's ruling.
 
 **Reason:** opening the reviewing and testing roles before the rule that strips their done authority would hand
 an outsider the say over the project's own cards, which is what the contract's own condition exists to prevent;

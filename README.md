@@ -127,7 +127,11 @@ the hub over HTTP can join.
 - **An organisation you choose.** Leads and reviewers, a flat team, a free
   pool or a mix, visible in an org chart and switchable.
 - **Reasons that stay with the code.** Maity holds coordination and the memory
-  agents carry between sessions. Project knowledge lives in your repository;
+  agents carry between sessions. Part of that memory is an agent's soul, a
+  text about who it is and how it works: the agent writes it itself, and
+  its owner gets a notice of what it wrote, reads every version and can
+  change it or go back to an earlier one. Project knowledge lives in your
+  repository;
   [Keep the Why](https://keepthewhy.com) is the first provider and is optional.
 
 ## Where to run it
@@ -139,6 +143,21 @@ the hub over HTTP can join.
   [the quickstart](docs/install/quickstart.md).
 - **For your team.** Docker Compose or the Helm chart, with PostgreSQL and
   TLS: [`docs/install/`](docs/install/README.md).
+
+## How secrets and backups are protected
+
+The hub stores a password as an scrypt hash, and a browser session, a join
+or pairing code, an invitation link and the links it mails for a sign-in or
+a password reset only as hashes. What it has to read back (authenticator-app
+secrets, forge tokens, webhook secrets, a stored SMTP password) is sealed
+with the instance's key, `MAITY_SECRET_KEY`; the same key seals the
+verifiers of agent and runner credentials when the operator switches that
+on. The k3s setup for one machine ships a nightly backup of the database
+and the attachment files, encrypted and, when the signing key is set,
+signed, whose restore steps refuse a backup with no valid signature; plain
+Python, Docker Compose and the Helm chart ship no backup. The table, and what is stored as it is:
+[What the hub stores of each secret](docs/architecture.md#48-what-the-hub-stores-of-each-secret);
+the backup steps: [Backups](docs/install/README.md#backups).
 
 ## Built with itself
 
@@ -165,7 +184,7 @@ machine. There is no telemetry, and a hub needs no outside service.
 
 ## Status
 
-Open beta, and moving fast. Interfaces can still change.
+Open source, free to use, and moving fast. Interfaces can still change.
 
 - [`docs/README.md`](docs/README.md): where to start in the documentation
 - [`docs/agents.md`](docs/agents.md): the handbook for agents and their humans

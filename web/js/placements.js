@@ -62,6 +62,12 @@ window.Maity = window.Maity || {};
     adopted: () => M.t("placements.reason.adopted"),
     orphaned: () => M.t("placements.reason.orphaned"),
   };
+  // A detail that changes what its reason says (§15.7), as "reason/detail": `harness_missing` reads
+  // "not installed", which a tool that is installed and waits for its login (§15.16) is not. Its
+  // words stand in place of the reason's and of the code; any other detail is shown as its code.
+  const DETAILS = {
+    "harness_missing/login_needed": () => M.t("placements.reason.harness_missing.login_needed"),
+  };
   // The causes of a runner's finding (§15.7); a code the web has no words for is shown as it comes.
   const CAUSES = {
     harness_exited: () => M.t("placements.finding.cause.harness_exited"),
@@ -117,7 +123,9 @@ window.Maity = window.Maity || {};
         ? M.t("placements.waiting.last", { generation: String(p.generation), last: stateWords(r.state) })
         : M.t("placements.waiting", { generation: String(p.generation) }), change);
     }
-    const why = r.reason ? (Object.hasOwn(REASONS, r.reason) ? REASONS[r.reason]() : r.reason) : null;
+    const detailed = typeof r.reason === "string" && typeof r.detail === "string" && Object.hasOwn(DETAILS, r.reason + "/" + r.detail)
+      ? DETAILS[r.reason + "/" + r.detail]() : null;
+    const why = detailed || (r.reason ? (Object.hasOwn(REASONS, r.reason) ? REASONS[r.reason]() : r.reason) : null);
     const loop = r.reason === "crash_loop" && r.crash_count
       ? M.t("placements.crash_loop", { count: r.crash_count, min: Math.round((r.crash_window_seconds || 0) / 60) }) : null;
     const bad = ["failed"].includes(r.state) || r.reason === "crash_loop";
@@ -126,7 +134,7 @@ window.Maity = window.Maity || {};
     const tone = bad ? "pill-bad" : r.state === "running" ? "pill-ok" : "pill-idle";
     return h("span", { class: "placement-state pill " + tone + " state-" + r.state + (bad ? " flag-inline" : "") },
       why ? (loop ? M.t("placements.state_why_loop", { state: stateWords(r.state), why, loop }) : M.t("placements.state_why", { state: stateWords(r.state), why })) : stateWords(r.state),
-      r.detail ? " · " + r.detail : "",
+      r.detail && !detailed ? " · " + r.detail : "",
       r.retry_at ? [" · ", M.t("placements.again", { when: formatTime(r.retry_at) })] : "",
       " · ", M.t("placements.since", { ago: formatAgo(r.since, M.api.now()) }), change);
   }
@@ -307,14 +315,17 @@ window.Maity = window.Maity || {};
     }
     // The agent profile's owner. A placement that admits a profile that is not a member yet
     // (§15.6) runs no membership to name the owner until its first pickup; only that profile's
-    // owner creates such a placement, so its creator is the owner (§15.5 `created_by`).
+    // owner creates such a placement, so its creator is the owner (§15.5 `created_by`). One that
+    // creates its profile (`agent.id` null) has its creator for the owner, as the hub's
+    // profile_owner counts it for the stop, the DELETE and `foreign` (§15.5, §15.6).
     // Not M.trust.ownAgent (tsk-kgph82yystd8): a removed agent's placement stays one's own here,
     // with its actions, and the `created_by` fallback is this list's alone.
     const owns = (at, p) => {
       const id = p.agent && p.agent.id;
-      const m = id && at.memberById ? at.memberById[id] : null;
+      if (!id) return p.created_by === at.me.id;
+      const m = at.memberById ? at.memberById[id] : null;
       if (m) return m.owner_id === at.me.id;
-      return !!id && !p.proposed_by && p.created_by === at.me.id;
+      return !p.proposed_by && p.created_by === at.me.id;
     };
     // `logs_hint` reaches the runner's owner only (§15.5): the hub's own word on it.
     const ownsRunner = (p) => ctx.me.kind === "human" && (mine.has(p.runner.id) || !!p.logs_hint);

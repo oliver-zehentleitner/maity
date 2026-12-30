@@ -239,10 +239,30 @@ def held_outside(conn: Connection, project: Any, name: str) -> bool:
     return any(agent_owners.bound_by_outside_roles(conn, project, row) for row in rows)
 
 
+def held_kept(conn: Connection, project: Any, name: str) -> bool:
+    """Whether an active agent with trust `member` or `guest` whose owner is no member holds
+    the project role `name` (§6.2, a kept agent): such an agent may not move onto one of
+    `policy.OUTSIDE_ONLY_BASES` (`agent_owners.kept_role_ok`)."""
+    from maity_hub import agent_owners
+
+    rows = conn.execute(
+        select(t.membership).where(
+            t.membership.c.project_id == project.id,
+            t.membership.c.active.is_(True),
+            t.membership.c.agent_id.is_not(None),
+            t.membership.c.role == name,
+            t.membership.c.role_base != name,
+            t.membership.c.trust.in_(agent_owners.OUTSIDE_TRUST),
+        )
+    ).all()
+    return any(agent_owners.is_outside(conn, project, row) for row in rows)
+
+
 def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any) -> None:
     """The memberships of a role whose base a `PUT` changed take the new base, in the
     same transaction (§2.3); a signature a new base no longer gives goes (§6.4), and so does
-    a review lead seat the new base may not hold (§6.2)."""
+    a review lead seat the new base may not hold (§6.2), and a connection across owners the
+    new base puts beyond the limits (§2.3, "The bridge")."""
     old = {r["name"]: r["base"] for r in of(project)}
     moved = [r for r in new if r["name"] in old and old[r["name"]] != r["base"]]
     if not moved:
@@ -267,6 +287,11 @@ def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any
     from maity_hub import seats  # seats imports availability and rules, which read this module
 
     seats.rebased(conn, project.id, actor)  # a review lead whose base no longer reviews (§6.2)
+    from maity_hub import bridges
+
+    # A connection across owners the new base puts beyond the limits ends, as after a role
+    # `PATCH` or a policy change (§2.3, "The bridge"): read from the rows as they are now.
+    bridges.after_policy_change(conn, project.id, actor)
 
 
 def _case(moved: list[dict[str, Any]]) -> Any:
