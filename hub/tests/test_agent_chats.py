@@ -757,11 +757,12 @@ def test_an_account_with_an_unconfirmed_address_writes_nothing_and_finds_no_chat
 def test_no_message_exists_or_is_posted_whatever_the_owners_answer(
     anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
 ) -> None:
-    """Until the messages are built (§9.8, "Not built yet"): an allow answer on a foreign pair
-    admits the agent and delivers nothing, since no route takes a message
-    (`test_contract_routes.NOT_ROUTED` lists the five) and nothing writes one."""
+    """Until the messages are built (§9.8, "Not built yet"): the owner's yes on a foreign pair
+    (`chat_mode`, the one a request about such a chat alone takes, §9.6) admits the agent and
+    delivers nothing, since no route takes a message (`test_contract_routes.NOT_ROUTED` lists
+    the five) and nothing writes one."""
     view = opened(anna, mine, theirs)
-    assert answer(ben, the_request(migrated, ben.id).id, reply_id="allow_day").status_code == 200
+    assert answer(ben, the_request(migrated, ben.id).id, reply_id="chat_mode").status_code == 200
     path = f"/me/agent-chats/{view['id']}/messages"
     for agent in (mine, theirs):
         assert agent.send("POST", path, {"body": "hello"}).status_code in (404, 405)
@@ -770,16 +771,18 @@ def test_no_message_exists_or_is_posted_whatever_the_owners_answer(
     assert stored(migrated, view["id"]).last_message_at is None
 
 
-def test_the_other_owner_allows_and_the_agent_is_admitted(
+def test_the_other_owner_says_yes_and_the_agent_is_admitted(
     anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
 ) -> None:
+    """§9.8, "The answer": "`chat_mode` and an allow reply admit the agent". For a foreign
+    pair's chat alone the yes is `chat_mode` (`test_chat_request_modes.py` has each reply)."""
     view = opened(anna, mine, theirs)
     request = the_request(migrated, ben.id)
     shown_request = ben.get(f"/requests/{request.id}").json()
     assert shown_request["chat_access_request"]["agents"] == [
         {"id": theirs.id, "handle": theirs.id, "waiting": True, "held": False}
     ]
-    assert answer(ben, request.id, reply_id="allow_day").status_code == 200
+    assert answer(ben, request.id, reply_id="chat_mode").status_code == 200
     after = shown(ben, view["id"])
     assert [p["waiting"] for p in after["participants"]] == [False, False]
     assert after["participants"][1]["joined_at"] is not None
@@ -823,42 +826,8 @@ def written(who: flow.Human) -> list[dict[str, Any]]:
     return [i["entry"] for i in history(who) if i.get("change") == "created"]
 
 
-@pytest.mark.parametrize(
-    ("reply", "duration"), [("allow_always", None), ("allow_day", "day"), ("allow_hour", "hour")]
-)
-@pytest.mark.parametrize("reach", [None, {"their_agents": "all", "their_human": True}])
-def test_an_allow_reply_about_a_foreign_pairs_agent_chat_alone_writes_manual(
-    reply: str,
-    duration: str | None,
-    reach: dict[str, Any] | None,
-    anna: flow.Human,
-    ben: flow.Human,
-    mine: Bot,
-    theirs: Bot,
-    api: str,
-    web: str,
-    migrated: Engine,
-) -> None:
-    """§9.8, "The answer": the yes to an agent chat with an agent outside the team is a yes to
-    that chat. Its entry admits there and counts as no entry in a project (§9.6, "In a project
-    nothing changes"), with a time or without one, whatever reach the answer names."""
-    view = opened(anna, mine, theirs)
-    body = {} if reach is None else {"chat_access": reach}
-    assert answer(ben, the_request(migrated, ben.id).id, reply_id=reply, **body).status_code == 200
-    [entry] = ben.get("/me/chat-access").json()["allow"]
-    assert (entry["incoming"], entry["duration"]) == ("manual", duration)
-    assert entry["incoming_effective"] == {"team": "manual", "foreign": "manual"}
-    assert entry["agents"] == [theirs.id]
-    [made] = written(ben)
-    assert made["id"] == entry["id"] and made["incoming"] == "manual"
-    # Admitted in the agent chat, as before.
-    after = shown(theirs, view["id"])
-    assert after["access"] == "participant"
-    assert [p["waiting"] for p in after["participants"]] == [False, False]
-    assert gate(migrated, ben, theirs, mine, None) == []
-    # And in no project: not in a group chat, not for a work message, of either one's project.
-    for project in (api, web):
-        assert gate(migrated, ben, theirs, mine, project) == [anna.id]
+# What a request about agent chats takes, reply by reply, with the reach of each entry it
+# writes: tests/test_chat_request_modes.py.
 
 
 def test_an_allow_reply_about_a_team_pairs_agent_chat_writes_direct(
@@ -873,108 +842,6 @@ def test_an_allow_reply_about_a_team_pairs_agent_chat_writes_direct(
     assert shown(mate, view["id"])["participants"][1]["incoming"] == "direct"
     assert gate(migrated, ben, mate, mine, None) == []
     assert gate(migrated, ben, mate, mine, web) == []  # as an entry admits in a project
-
-
-def test_an_allow_reply_about_a_team_and_a_foreign_agent_chat_writes_one_manual_entry(
-    anna: flow.Human,
-    ben: flow.Human,
-    mine: Bot,
-    mate: Bot,
-    web: str,
-    make_client: ClientFactory,
-    migrated: Engine,
-) -> None:
-    """A reply writes one entry per ticked agent (§9.6), so an agent asked about for two agent
-    chats, one with a team agent and one with a foreign one, gets one entry for both, and the
-    strictest mode: it admits in both chats and nobody in a project."""
-    far = Bot(make_client, migrated, anna, str(flow.project(anna, "far")["id"]))
-    team, foreign = opened(anna, mine, mate), opened(anna, far, mate)
-    assert (team["foreign"], foreign["foreign"]) == (False, True)
-    assert answer(ben, the_request(migrated, ben.id).id, reply_id="allow_always").status_code == 200
-    [entry] = ben.get("/me/chat-access").json()["allow"]
-    assert entry["incoming"] == "manual"
-    assert sorted(entry["their_agents"]) == sorted([mine.id, far.id])
-    for chat in (team, foreign):
-        seen = shown(mate, chat["id"])["participants"][1]
-        assert (seen["waiting"], seen["incoming"]) == (False, "manual")
-    assert gate(migrated, ben, mate, mine, web) == [anna.id]
-
-
-@pytest.mark.parametrize("held", [True, False], ids=["a-message-held", "none-held"])
-def test_an_allow_reply_is_direct_for_an_agent_with_a_held_work_message_beside_its_agent_chat(
-    held: bool,
-    anna: flow.Human,
-    ben: flow.Human,
-    mine: Bot,
-    web: str,
-    settings: Settings,
-    make_client: ClientFactory,
-    migrated: Engine,
-) -> None:
-    """§9.6, "The request": an allow reply to a request in which "a work message is held, is
-    taken as it is today". An agent of a foreign pair with a work message held for it on the
-    request, beside its agent chat, gets `direct`; the same agent with none held, `manual`.
-    A work message is held only with the switch on."""
-    if not settings.agent_firewall:
-        pytest.skip("with the switch off no work message is held")
-    outside = Bot(make_client, migrated, ben, web, trust="outside")  # foreign with `mine`
-    if held:
-        sent = mine.send(  # a member's text: an owner's own is a lead's and is not gated
-            "POST",
-            "/projects/anna/web/events",
-            {"kind": "message", "type": "notice", "to": outside.id, "body": "hi"},
-        )
-        assert sent.status_code == 201, sent.text
-        assert sent.json()["payload"]["held"] == [outside.id]
-    view = opened(anna, mine, outside)
-    assert view["foreign"] is True
-    request = the_request(migrated, ben.id)
-    assert [h["agents"] for h in request.proposal["held"]] == ([[outside.id]] if held else [])
-    assert answer(ben, request.id, reply_id="allow_always").status_code == 200
-    [entry] = ben.get("/me/chat-access").json()["allow"]
-    assert entry["agents"] == [outside.id]
-    assert entry["incoming"] == ("direct" if held else "manual")
-    assert gate(migrated, ben, outside, mine, web) == ([] if held else [anna.id])
-    seen = shown(outside, view["id"])["participants"][1]
-    assert (seen["waiting"], seen["incoming"]) == (False, "manual")  # never direct for the pair
-
-
-def test_an_allow_reply_is_manual_only_for_the_agent_asked_about_for_agent_chats_alone(
-    anna: flow.Human,
-    ben: flow.Human,
-    mine: Bot,
-    theirs: Bot,
-    web: str,
-    settings: Settings,
-    make_client: ClientFactory,
-    migrated: Engine,
-) -> None:
-    """§9.6, "The request": "An allow reply to a request in which an agent waits in a project's
-    chat, or a work message is held, is taken as it is today and admits there as today, an
-    outsider's agent included". So the entry for an agent that also waits in a project's chat
-    stays `direct`, and the one for an agent of the same request that is asked about for an
-    agent chat alone is `manual`. An agent waits in a project's chat only with the switch on."""
-    if not settings.agent_firewall:
-        pytest.skip("with the switch off no agent waits in a project's chat")
-    outside = Bot(make_client, migrated, ben, web, trust="outside")  # foreign with `mine`
-    made = anna.post(
-        "/projects/anna/web/conversations",
-        {"title": "Release", "participants": [mine.id, outside.id]},
-    )
-    assert made.status_code == 201, made.text
-    assert gate(migrated, ben, outside, mine, web) == [anna.id]
-    both = opened(anna, mine, outside)
-    alone = opened(anna, mine, theirs)
-    assert both["foreign"] is True and alone["foreign"] is True
-    assert answer(ben, the_request(migrated, ben.id).id, reply_id="allow_always").status_code == 200
-    modes = {e["agents"][0]: e["incoming"] for e in ben.get("/me/chat-access").json()["allow"]}
-    assert modes == {outside.id: "direct", theirs.id: "manual"}
-    assert gate(migrated, ben, outside, mine, web) == []  # admitted there, as today
-    assert gate(migrated, ben, theirs, mine, web) == [anna.id]
-    for chat, agent in ((both, outside), (alone, theirs)):
-        seen = shown(agent, chat["id"])
-        assert seen["participants"][1]["waiting"] is False
-        assert seen["participants"][1]["incoming"] == "manual"  # never direct for a foreign pair
 
 
 @pytest.mark.parametrize("reply", ["no", "block"])

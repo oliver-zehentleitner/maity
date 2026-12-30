@@ -37,6 +37,14 @@ request for a side an agent waits for in one, with the gate on or off. With the 
 proposal says how the request and the agent chats met (`OFF`): one filed then is about the agent
 chats alone, and the stored marks of the project chats are no subjects of it; one from before
 that an agent chat joined says so until that chat is gone and its text no longer names it.
+
+The answer knows two kinds of yes (§9.6, "The request"). An allow reply writes one entry per
+ticked agent, `direct` unless the answer names another mode. `chat_mode` is the yes to the
+request's agent chats alone: one `manual` entry per ticked agent that is in one of them, for the
+other agents of those chats, and for what the request asks about in a project it acts as `no`.
+A request that is about agent chats alone, each of its agents in a foreign pair with the side
+(`_foreign_alone`), takes an allow reply only while the answering owner has a working decision
+model, and then as `screened`.
 """
 
 from __future__ import annotations
@@ -68,7 +76,7 @@ from maity_hub.principals import handles_of
 KIND = "chat_access"
 DECLINED = "declined"
 DURATION = {"allow_hour": "hour", "allow_day": "day", "allow_week": "week", "allow_always": None}
-OPTIONS = [
+OPTIONS: list[dict[str, Any]] = [
     {"id": "allow_hour", "label": "Allow for an hour", "detail": None},
     {"id": "allow_day", "label": "Allow for a day", "detail": None},
     {"id": "allow_week", "label": "Allow for a week", "detail": None},
@@ -76,6 +84,14 @@ OPTIONS = [
     {"id": "no", "label": "No", "detail": "the waiting agents leave those chats"},
     {"id": "block", "label": "Block", "detail": "a deny entry for that side"},
 ]
+# The reply a request offers beside `OPTIONS` while it is about an agent chat (§9.8): the yes to
+# those chats alone, each message held for the owner's release (§9.6, "Modes of an allow").
+CHAT_MODE = chat_access_history.CHAT_MODE
+CHAT_MODE_OPTION: dict[str, Any] = {
+    "id": CHAT_MODE,
+    "label": "Chat mode",
+    "detail": "in the agent chats each message waits for your release",
+}
 _DEFERRED = "chat_request.deferred"
 # A proposal's key while the gate is off and an agent chat (§9.8) moved the request; taken out
 # again by the first write with the gate on, where every request is about all that waits.
@@ -228,13 +244,90 @@ def _marked(conn: Connection, owner: str, proposal: dict[str, Any]) -> Waiting:
     return _stored_waiting(conn, owner)
 
 
+class Subjects(NamedTuple):
+    """What an open request is about now, as one read of it: per agent of the owner the chats of
+    a project in which it waits for the request's side (`stays`), per agent the agent chats in
+    which it waits for it (`chats`), and the messages held for the side that the request counts,
+    each cut to the owner's live agents (`held`)."""
+
+    stays: dict[str, list[Any]]
+    chats: dict[str, list[Any]]
+    held: list[dict[str, Any]]
+
+    @property
+    def agents(self) -> list[str]:
+        """The request's agents: those waiting for its side, then those held for it."""
+        held = _held_agents({"held": self.held})
+        return list(dict.fromkeys([*self.stays, *self.chats, *held]))
+
+    @property
+    def agent_chats(self) -> list[str]:
+        """The ids of the agent chats the request is about."""
+        return sorted({c.conversation_id for listed in self.chats.values() for c in listed})
+
+    @property
+    def project_chats(self) -> bool:
+        """Whether an agent of the request waits in a project's chat or a work message is held
+        for one (§9.6, `project_chats`)."""
+        return bool(self.stays) or bool(self.held)
+
+
+NOTHING = Subjects({}, {}, [])  # what a closed request is about
+
+
+def _subjects(conn: Connection, request: Any) -> Subjects:
+    owner, side = request.to_human, request.proposal["side"]
+    return Subjects(
+        dict(_marked(conn, owner, request.proposal).get(side, {})),
+        dict(_agent_chats(conn, owner).get(side, {})),
+        pruned(conn, owner, request.proposal)["held"],
+    )
+
+
 def agents_of(conn: Connection, request: Any) -> list[str]:
     """The request's agents now: those waiting for its side, then those held for it."""
-    side = request.proposal["side"]
-    waiting = list(_marked(conn, request.to_human, request.proposal).get(side, {}))
-    chats = list(_agent_chats(conn, request.to_human).get(side, {}))
-    held = _held_agents(pruned(conn, request.to_human, request.proposal))
-    return list(dict.fromkeys([*waiting, *chats, *held]))
+    return _subjects(conn, request).agents
+
+
+def _foreign(conn: Connection, side: str, about: Subjects) -> bool:
+    """`foreign` of a request (§9.6): whether every waiting and held agent is in a foreign pair
+    with the side ("Team and foreign"). An agent is in one when one of the side's members it
+    meets on the request is foreign to it now: the other agent of an agent chat, the side's
+    agents and its human in a project's chat where it waits, the author of a message held for
+    it. One foreign pair is enough for the agent, the reading that refuses more (`_foreign_alone`;
+    hub/context/chat-access.md). False for a request about nothing."""
+    from maity_hub import chat_gate
+
+    met: dict[str, set[str]] = {agent: set() for agent in about.agents}
+    for agent, chats in about.chats.items():
+        met[agent].update(c.other_id for c in chats)
+    stays = [s for listed in about.stays.values() for s in listed]
+    rooms = _rooms(conn, dict.fromkeys(s.conversation_id for s in stays), side) if stays else {}
+    for s in stays:
+        theirs, human = rooms[s.conversation_id]
+        met[s.agent_id].update(theirs)
+        if human:
+            met[s.agent_id].add(side)
+    for h in about.held:
+        for agent in h["agents"]:
+            met[agent].add(h["author"])
+    if not met:
+        return False
+    members = set(met).union(*met.values())
+    team = chat_gate.team_projects(conn, members - {side})
+    if side in members:
+        team[side] = chat_gate.team_projects_of_human(conn, side)
+    return all(
+        any(not (team.get(agent, set()) & team.get(other, set())) for other in others)
+        for agent, others in met.items()
+    )
+
+
+def _foreign_alone(conn: Connection, side: str, about: Subjects) -> bool:
+    """Whether the request is about agent chats alone and all its agents are in foreign pairs
+    with the side (§9.6: `foreign: true` and `project_chats: false`): the one case in which an
+    allow reply is not taken as written (`_mode`)."""
+    return bool(about.chats) and not about.project_chats and _foreign(conn, side, about)
 
 
 def _agent_chats(conn: Connection, owner: str) -> dict[str, dict[str, list[Any]]]:
@@ -299,6 +392,17 @@ class Waits(NamedTuple):
     chats: Waiting
 
 
+def _read(conn: Connection, owner: str) -> Waits:
+    """Who of the owner's agents waits now, for a caller that has not read it."""
+    return Waits(_waiting(conn, owner), _agent_chats(conn, owner))
+
+
+def _options(now: Waits, side: str) -> list[dict[str, Any]]:
+    """The replies the request offers: `chat_mode` beside the others while an agent of the
+    owner waits for the side in an agent chat, the one case in which it is taken (§9.6)."""
+    return [*OPTIONS, CHAT_MODE_OPTION] if now.chats.get(side) else list(OPTIONS)
+
+
 def _texts(
     conn: Connection,
     owner: str,
@@ -312,7 +416,7 @@ def _texts(
     else read here; the chats' people, the projects' names and the handles are read once
     each, for all the chats."""
     if now is None:
-        now = Waits(_waiting(conn, owner), _agent_chats(conn, owner))
+        now = _read(conn, owner)
     waiting = now.stays.get(side, {})
     chats = now.chats.get(side, {})
     held = proposal.get("held", [])
@@ -396,7 +500,8 @@ def _insert(
     proposal: dict[str, Any],
     waiting: Waits | None = None,
 ) -> None:
-    title, summary = _texts(conn, owner, side, proposal, waiting)
+    now = waiting or _read(conn, owner)
+    title, summary = _texts(conn, owner, side, proposal, now)
     conn.execute(
         insert(t.request).values(
             {
@@ -406,7 +511,7 @@ def _insert(
                 "class": "consent",
                 "title": title,
                 "summary": summary,
-                "options": OPTIONS,
+                "options": _options(now, side),
                 "priority": "normal",
                 "to_kind": "human",
                 "to_human": owner,
@@ -432,13 +537,15 @@ def _refresh(
 
     if chat_gate.ON:  # about all that waits again, whatever it was while the gate was off
         proposal = {key: value for key, value in proposal.items() if key != OFF}
-    title, summary = _texts(conn, row.to_human, proposal["side"], proposal, waiting)
-    if summary == row.summary and proposal == row.proposal:
+    now = waiting or _read(conn, row.to_human)
+    title, summary = _texts(conn, row.to_human, proposal["side"], proposal, now)
+    options = _options(now, proposal["side"])
+    if summary == row.summary and proposal == row.proposal and options == row.options:
         return
     conn.execute(
         update(t.request)
         .where(t.request.c.id == row.id)
-        .values(summary=summary, proposal=proposal, title=title)
+        .values(summary=summary, proposal=proposal, title=title, options=options)
     )
 
 
@@ -655,62 +762,75 @@ def check_answer(row: Any, reply_id: str | None, body: dict[str, Any] | None) ->
         return
     if (row.proposal or {}).get("kind") != KIND:
         raise invalid({"chat_access": "not_a_chat_request"})
-    if reply_id not in DURATION:
+    if reply_id not in DURATION and reply_id != CHAT_MODE:
         raise invalid({"chat_access": "allow_only"}, "chat_access goes with an allow reply")
+    if "incoming" not in body:
+        return
+    if reply_id == CHAT_MODE:
+        raise invalid(
+            {"chat_access.incoming": "allow_only"},
+            "chat_mode is a mode already: incoming goes with an allow reply",
+        )
+    if body["incoming"] == chat_access.MANUAL:
+        raise invalid(
+            {"chat_access.incoming": "use_chat_mode"},
+            "the reply chat_mode is the way to answer with incoming: manual",
+        )
 
 
-def _their_agents(conn: Connection, request: Any, agent: str) -> list[str]:
-    """The side's agents in the chats where `agent` waits for it, and the side's agents whose
-    messages are held for it."""
-    side = request.proposal["side"]
-    found: list[str] = []
-    for s in _marked(conn, request.to_human, request.proposal).get(side, {}).get(agent, []):
-        found.extend(_people_in(conn, s.conversation_id, side)[0])
-    for c in _agent_chats(conn, request.to_human).get(side, {}).get(agent, []):
-        found.append(c.other_id)
-    for h in request.proposal.get("held", []):
-        if agent in h["agents"] and h["author_kind"] == "agent":
-            found.append(h["author"])
-    found = list(dict.fromkeys(found))
-    live = _live(conn, side, found)  # an author deleted or given away since is admitted no more
-    return [a for a in found if a in live]
+def takes(row: Any, reply_id: str | None) -> bool:
+    """Whether `reply_id` is a reply of this kind's request that its stored options may not
+    list: `chat_mode`, offered only while the request is about an agent chat (`_options`). The
+    answer to it is this module's, `no_agent_chat` on a request about none (`_mode`), not the
+    route's `not_a_reply`."""
+    return (row.proposal or {}).get("kind") == KIND and reply_id == CHAT_MODE
 
 
-def _for_a_foreign_agent_chat_alone(conn: Connection, request: Any, agent: str) -> bool:
-    """Whether the request asks about `agent` for agent chats alone (no chat of a project in
-    which it waits for the side, no message held for it) and one of those chats is with an
-    agent it is a foreign pair with now (§9.6, "Team and foreign"). The entry of an allow
-    reply is then `manual`: it admits in the agent chat, where the hub delivers nothing under
-    `direct` to a foreign pair anyway, and counts as no entry in a project, so the yes to an
-    agent chat is no yes to that agent in a project's chats or for its work messages."""
-    from maity_hub import chat_gate
-
+def _mode(
+    conn: Connection, request: Any, reply_id: str, body: dict[str, Any], about: Subjects
+) -> str:
+    """`incoming` of the entries the answer writes (§9.6, "The request"), or the refusal of
+    the reply. `chat_mode` writes `manual`, and only on a request that is about an agent chat.
+    An allow reply writes what the answer names, `direct` when it names none. One request
+    takes less (`_foreign_alone`): without a working decision model of the answering owner no
+    allow reply at all, with one `screened`, also when the answer names none, and never
+    `direct`. The value itself is checked as on the lists (`chat_access._incoming`)."""
     owner, side = request.to_human, request.proposal["side"]
-    if _marked(conn, owner, request.proposal).get(side, {}).get(agent):
-        return False
-    if any(agent in h["agents"] for h in request.proposal.get("held", [])):
-        return False
-    chats = _agent_chats(conn, owner).get(side, {}).get(agent, [])
-    return any(not chat_gate.team_pair(conn, agent, c.other_id) for c in chats)
+    if reply_id == CHAT_MODE:
+        if not about.chats:
+            raise invalid(
+                {"reply_id": "no_agent_chat"}, "chat_mode answers a request about an agent chat"
+            )
+        return chat_access.MANUAL
+    wanted = body.get("incoming", chat_access.DIRECT)
+    if _foreign_alone(conn, side, about):
+        works = chat_access.decision_model_works(conn, owner)
+        if not works or ("incoming" in body and wanted == chat_access.DIRECT):
+            raise invalid(
+                {"incoming": "needs_decision_model"},
+                "an agent chat outside your agents' project teams takes chat_mode, no or block,"
+                " and an allow reply only as screened by a working decision model of yours",
+            )
+        wanted = body.get("incoming", chat_access.SCREENED)
+    return chat_access._incoming(conn, owner, wanted, project=False)
 
 
-def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) -> list[str]:
-    """The entries of an allow reply, one per ticked agent with something to admit it for;
-    their ids. Each is `direct`, as an entry is that names no mode, but the one for an agent
-    the request asks about for a foreign pair's agent chat alone, which is `manual`."""
-    owner, side = request.to_human, request.proposal["side"]
-    mine = agents_of(conn, request)
-    ticked = body.get("agents", mine)
-    stray = [a for a in ticked if a not in mine]
-    if stray:
+def _ticked(body: dict[str, Any], about: Subjects) -> list[str]:
+    """The ticks of the answer (`chat_access.agents`): by default every agent of the request."""
+    mine = about.agents
+    ticked = list(body.get("agents", mine))
+    if any(a not in mine for a in ticked):
         raise invalid(
             {"chat_access.agents": "not_on_this_request"},
             "chat_access.agents names only the request's waiting and held agents",
         )
-    human = body.get("their_human", False)
-    # The reach and the rules are checked here, before any entry: an answer that writes none
-    # (no tick, or nothing to admit a ticked agent for) still records them in its history
-    # item (§9.6 "History"), which takes only what an entry would take (#1988, zxjn A1433).
+    return ticked
+
+
+def _check_reach_and_rules(conn: Connection, side: str, body: dict[str, Any]) -> None:
+    """The reach and the rules, checked before any entry: an answer that writes none (no tick,
+    or nothing to admit a ticked agent for) still records them in its history item (§9.6
+    "History"), which takes only what an entry would take (#1988, zxjn A1433)."""
     if body.get("their_agents") is not None:
         # The side's `account_lock` before its agents' rows, the order every write keeps
         # (`write_guard`, `chat_access._human`): else a deletion of that side deadlocks with
@@ -720,11 +840,46 @@ def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) 
     for field in ("allowed", "denied"):
         if field in body:
             chat_access._text(body[field], field)
+
+
+def _their_agents(conn: Connection, side: str, about: Subjects, agent: str) -> list[str]:
+    """The side's agents in the chats where `agent` waits for it, and the side's agents whose
+    messages are held for it."""
+    found: list[str] = []
+    for s in about.stays.get(agent, []):
+        found.extend(_people_in(conn, s.conversation_id, side)[0])
+    found.extend(_in_agent_chats(about, agent))
+    for h in about.held:
+        if agent in h["agents"] and h["author_kind"] == "agent":
+            found.append(h["author"])
+    found = list(dict.fromkeys(found))
+    live = _live(conn, side, found)  # an author deleted or given away since is admitted no more
+    return [a for a in found if a in live]
+
+
+def _in_agent_chats(about: Subjects, agent: str) -> list[str]:
+    """The other agents of the request's agent chats in which `agent` waits, each once."""
+    return list(dict.fromkeys(c.other_id for c in about.chats.get(agent, [])))
+
+
+def _allow(
+    conn: Connection,
+    request: Any,
+    reply_id: str,
+    body: dict[str, Any],
+    about: Subjects,
+    ticked: list[str],
+    incoming: str,
+) -> list[str]:
+    """The entries of an allow reply, one per ticked agent with something to admit it for,
+    each with the answer's mode (`_mode`); their ids."""
+    owner, side = request.to_human, request.proposal["side"]
+    human = body.get("their_human", False)
     written: list[str] = []
     for agent in dict.fromkeys(ticked):
         reach = body.get("their_agents")
         if reach is None:
-            listed = _their_agents(conn, request, agent)
+            listed = _their_agents(conn, side, about, agent)
             if not listed and not human:
                 continue  # nothing of that side to admit it for: it goes on waiting
             reach = listed or chat_access.NONE
@@ -734,9 +889,8 @@ def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) 
             "their_agents": reach,
             "their_human": human,
             "duration": DURATION[reply_id],
+            "incoming": incoming,
         }
-        if _for_a_foreign_agent_chat_alone(conn, request, agent):
-            entry["incoming"] = chat_access.MANUAL
         for field in ("allowed", "denied"):
             if field in body:
                 entry[field] = body[field]
@@ -744,15 +898,65 @@ def _allow(conn: Connection, request: Any, reply_id: str, body: dict[str, Any]) 
     return written
 
 
-def _decline(conn: Connection, request: Any, reason: str) -> None:
+def _chat_mode(
+    conn: Connection, request: Any, body: dict[str, Any], about: Subjects, ticked: list[str]
+) -> list[str]:
+    """The entries of `chat_mode` (§9.6): one per ticked agent that is in one of the request's
+    agent chats, without an end and `manual`, covering the other agents of those chats and
+    nobody else, never the side's human; their ids. A reach the answer names can only cut that
+    down (`their_agents` as a list or `"none"`), and `their_human` adds nothing: this reply is
+    about the agent chats alone (hub/context/chat-access.md). An agent left with nobody to be
+    admitted for gets no entry and goes on waiting, as with an allow reply."""
+    owner, side = request.to_human, request.proposal["side"]
+    reach = body.get("their_agents")
+    written: list[str] = []
+    for agent in dict.fromkeys(ticked):
+        others = _in_agent_chats(about, agent)
+        if reach == chat_access.NONE:
+            others = []
+        elif isinstance(reach, list):
+            others = [a for a in others if a in reach]
+        live = _live(conn, side, others) if others else set()
+        others = [a for a in others if a in live]
+        if not others:
+            continue
+        entry = {
+            "agents": [agent],
+            "owner_id": side,
+            "their_agents": others,
+            "their_human": False,
+            "duration": None,
+            "incoming": chat_access.MANUAL,
+        }
+        for field in ("allowed", "denied"):
+            if field in body:
+                entry[field] = body[field]
+        written.append(chat_access.create_allow(conn, owner, entry))
+    return written
+
+
+def _decline(
+    conn: Connection,
+    request: Any,
+    reason: str,
+    *,
+    only: Iterable[str] | None = None,
+    close_agent_chats: bool = True,
+) -> None:
     """The waiting agents leave every chat in which they wait for the request's side; none
     while the gate is off, where no agent waits. An agent chat in which one of them waits
-    closes (§9.8, "Closing"), with the gate on or off."""
+    closes (§9.8, "Closing"), with the gate on or off. For `chat_mode`, which acts as `no` for
+    what the request asks about in a project and for its ticked agents: with `only`, those
+    agents alone leave, and no agent chat closes."""
     from maity_hub import agent_chats, group_chats
 
     side = request.proposal["side"]
-    agent_chats.declined(conn, request.to_human, side)
-    for stays in _waiting(conn, request.to_human).get(side, {}).values():
+    if close_agent_chats:
+        agent_chats.declined(conn, request.to_human, side)
+    leaving = None if only is None else set(only)
+    for agent, stays in _waiting(conn, request.to_human).get(side, {}).items():
+        if leaving is not None and agent not in leaving:
+            continue
         for s in stays:
             chat = group_chats.find(conn, s.project_id, s.conversation_id)
             membership = conn.execute(
@@ -768,10 +972,17 @@ def _decline(conn: Connection, request: Any, reason: str) -> None:
 
 @chat_access_history.flushes
 def settle(conn: Connection, s: proposals.Settlement) -> None:
-    """The owner's answer (§9.6): an allow reply writes one entry per ticked agent, `no` lets
-    the waiting agents leave, `block` writes a deny entry. Then each chat of the owner's agents
-    is settled again, and a side still waited for gets a new request at once. The hub's own
-    withdrawal applies nothing; the owner's counts as `no`."""
+    """The owner's answer (§9.6): an allow reply writes one entry per ticked agent, `chat_mode`
+    one `manual` entry per ticked agent in an agent chat and lets the ticked agents leave the
+    chats of a project in which they wait, `no` lets the waiting agents leave, `block` writes a
+    deny entry. Then each chat of the owner's agents is settled again, and a side still waited
+    for gets a new request at once. The hub's own withdrawal applies nothing; the owner's
+    counts as `no`.
+
+    A reply is refused before anything is written, in this order: the reply itself and its
+    mode (`_mode`: `no_agent_chat`, `needs_decision_model`, the value of `incoming`), the
+    ticks (`not_on_this_request`), the reach and the rules. The contract names no order; the
+    ticks, the reach and the rules keep the order they had."""
     from maity_hub import chat_gate
 
     request = conn.execute(select(t.request).where(t.request.c.id == s.request.id)).one()
@@ -786,11 +997,19 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     with deferred(conn), chat_access_history.caused(cause):
         with chat_rules.announcing(conn, owner):  # takes the owner's row first (`_lock`)
             entries: list[str] = []
-            if reply in DURATION:
-                ticked = list(body.get("agents", agents_of(conn, request)))
-                entries = _allow(conn, request, str(reply), body)
+            incoming: str | None = None
+            about = _subjects(conn, request)
+            if reply in DURATION or reply == CHAT_MODE:
+                incoming = _mode(conn, request, str(reply), body, about)
+                ticked = _ticked(body, about)
+                _check_reach_and_rules(conn, side, body)
+                if reply == CHAT_MODE:
+                    entries = _chat_mode(conn, request, body, about, ticked)
+                    _decline(conn, request, DECLINED, only=ticked, close_agent_chats=False)
+                else:
+                    entries = _allow(conn, request, str(reply), body, about, ticked, incoming)
             else:
-                ticked = agents_of(conn, request)
+                ticked = about.agents
                 if reply == "block":
                     if ticked:
                         entries = [
@@ -810,6 +1029,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
                 agents=ticked,
                 body=body,
                 entries=entries,
+                incoming=incoming,
             )
             chat_gate.recheck(conn, owner)
         sync(conn, owner)
@@ -817,17 +1037,21 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
 
 def _view(conn: Connection, request: Any, proposal: dict[str, Any]) -> dict[str, Any]:
     """What the inbox draws its checkboxes from: the side, and the agents waiting or held for
-    it now (each ticked by default), with whether the side's human is in one of their chats."""
+    it now (each ticked by default), with whether the side's human is in one of their chats;
+    and what says which replies will be taken (`_mode`): `foreign`, `decision_model`,
+    `agent_chats` and `project_chats`. A closed request is about nothing: no agent, no chat,
+    and so neither `foreign` nor `project_chats`."""
     side = proposal["side"]
-    open_ = request.status == "open"
-    agents = agents_of(conn, request) if open_ else []
-    waiting = _marked(conn, request.to_human, proposal).get(side, {}) if open_ else {}
+    about = _subjects(conn, request) if request.status == "open" else NOTHING
+    # An agent chat has no human in it: only a project's chat can hold the side's human.
     human_in = any(
-        _people_in(conn, s.conversation_id, side)[1] for stays in waiting.values() for s in stays
+        _people_in(conn, s.conversation_id, side)[1]
+        for stays in about.stays.values()
+        for s in stays
     )
-    if open_:  # an agent chat has no human in it: it adds agents that wait, nothing else
-        waiting = {**_agent_chats(conn, request.to_human).get(side, {}), **waiting}
-    held = set(_held_agents(pruned(conn, request.to_human, proposal))) if open_ else set()
+    waiting = {*about.stays, *about.chats}
+    held = set(_held_agents({"held": about.held}))
+    agents = about.agents
     names = _handles(conn, {side, *agents})
     return {
         "chat_access_request": {
@@ -837,6 +1061,10 @@ def _view(conn: Connection, request: Any, proposal: dict[str, Any]) -> dict[str,
                 for a in agents
             ],
             "their_human_in_chat": human_in,
+            "foreign": _foreign(conn, side, about),
+            "decision_model": chat_access.decision_model_works(conn, request.to_human),
+            "agent_chats": about.agent_chats,
+            "project_chats": about.project_chats,
         }
     }
 

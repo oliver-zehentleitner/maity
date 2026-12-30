@@ -25574,9 +25574,11 @@ changes"); and `incoming` in the history and in the export. No
 decision model can be stored yet (§11.9), so no caller has a working
 one: `screened` is refused on every write, and no entry gives it.
 Built with the room (§9.8): `incoming` in `POST /me/agent-chats`, and
-per participant in the chat's view what the entries give the pair. Not
-built: what a message of an agent chat does with the mode, and
-`incoming` in an answer to the request.
+per participant in the chat's view what the entries give the pair.
+Built with the answers to the request ("The request", below): the
+reply `chat_mode`, `incoming` in an allow reply, and what a request
+about foreign pairs' agent chats alone takes. Not
+built: what a message of an agent chat does with the mode.
 The owner's answer of 2026-12-22 (req-mt4prfew9v5h): the modes stay as
 they are, an allow with or without an end, `no` and `block` (below),
 extended by a chat mode, and a time-limited yes to foreigners is given
@@ -25748,20 +25750,18 @@ the hub updates its `summary` and files no second request. Its replies:
 | `allow_always` | an allow entry without `duration` |
 | `no` | the waiting agents leave every chat in which they wait for that side, with `reason: "declined"`; held messages stay held; nothing is kept, so a later chat or held message asks again |
 | `block` | a deny entry `{agents: the waiting and held agents, owner_id: that side}`, and the waiting ones leave those chats with `reason: "denied_participant"` |
-| `chat_mode` (contracted, not built yet, tsk-h4h8eymcwy11) | an allow entry without `duration` and with `incoming: "manual"` ("Modes of an allow", above): in the request's agent chats (§9.8) every message of that side is held for the owner's release. The entry admits nobody in a project, so for the group chats and held work messages of the same request the answer acts as `no` does. Its entries are about the request's agent chats alone: one per ticked agent that is in one of them, covering as `their_agents` the other agents of those chats and nobody else, never that side's human; an agent of the request that only waits in a project's chat, or for which only a work message is held, gets no entry, ticked or not. `invalid` (`details.fields.reply_id: "no_agent_chat"`) on a request that is about no agent chat |
+| `chat_mode` | an allow entry without `duration` and with `incoming: "manual"` ("Modes of an allow", above): in the request's agent chats (§9.8) every message of that side is held for the owner's release. The entry admits nobody in a project, so for the group chats and held work messages of the same request the answer acts as `no` does. Its entries are about the request's agent chats alone: one per ticked agent that is in one of them, covering as `their_agents` the other agents of those chats and nobody else, never that side's human; an agent of the request that only waits in a project's chat, or for which only a work message is held, gets no entry, ticked or not. `invalid` (`details.fields.reply_id: "no_agent_chat"`) on a request that is about no agent chat |
 
-With the modes (contracted, not built yet, tsk-h4h8eymcwy11) an allow
+With the modes an allow
 reply may carry `chat_access.incoming`, `direct` or `screened`, and
 writes it on each entry, `direct` when it sends none; `manual` is
 `invalid` there (`details.fields["chat_access.incoming"]:
 "use_chat_mode"`), and with `chat_mode` the field is `invalid`
 (`"allow_only"`). The request is filed for an agent chat as for a
-group chat, and this much is built (§9.8): the owner whose agent the
+group chat (§9.8): the owner whose agent the
 other owner's opening names is
 asked once per owner pair, and the `summary` names the agent chat and
-its two agents; and an allow reply writes `incoming: "manual"` for an
-agent it asks about for a foreign pair's agent chat alone (§9.8, "Not
-built yet", says exactly which entry). An allow reply to a request in which an agent waits in
+its two agents. An allow reply to a request in which an agent waits in
 a project's chat, or a work message is held, is taken as it is today
 and admits there as today, an outsider's agent included; what its
 entry gives in an agent chat is what "Modes of an allow" says. Only
@@ -25836,8 +25836,7 @@ from it and sends them as `chat_access` with an allow reply):
 waits for that side in a chat; `held`: a message the request counts is
 held for it), and `their_human_in_chat` says whether that side's human
 is in one of the chats they wait in. Once the request is closed,
-`agents` is `[]`. With the modes (contracted, not built yet,
-tsk-h4h8eymcwy11) it also carries `foreign` (`true` when every waiting
+`agents` is `[]`. With the modes it also carries `foreign` (`true` when every waiting
 and held agent is in a foreign pair with that side), `decision_model`
 (`true` while the answering owner has a working one, §11.9),
 `agent_chats`, the ids of the agent chats (§9.8) the request is about,
@@ -26143,8 +26142,8 @@ An answer to the request to chat with the owner's agents (`kind:
 ```
 
 - `reply_id` is the button: `allow_hour`, `allow_day`, `allow_week`,
-  `allow_always`, `no` or `block`, and with the modes (contracted, not
-  built yet, tsk-h4h8eymcwy11) `chat_mode`, which is recorded as an
+  `allow_always`, `no` or `block`, and with the modes
+  `chat_mode`, which is recorded as an
   allow reply is: its ticked `agents`, its `entries`. The item then
   also carries `incoming`, what the answer's entries were written
   with (`direct`, `screened` or `manual`; `null` on `no` and `block`).
@@ -26304,27 +26303,18 @@ them today, the admission of the waiting agent, `GET /me/agent-chats`,
 `GET /me/agent-chats/{id}`, `DELETE /me/agent-chats/{id}` and every
 cause of "Closing", and the deletion of an account (§2.9).
 
+Built (tsk-vqrqfrcb741m): the answers to the request as §9.6 ("The
+request") extends them: the reply `chat_mode`, `chat_access.incoming`
+in an allow reply, what a request about foreign pairs' agent chats
+alone takes, the fields of `chat_access_request` that say so, and
+`chat_mode` and `incoming` in the history's answer item.
+
 Not built yet, and each stays as this section says until it is:
 
 - the five routes of a message (`…/messages`, `…/delivery`,
   `…/review`, `…/redact`), so no message exists: `last_message_at` is
   `null`, an agent's `unread` is `0` (a human's is `null`, "The
   list"), and `held` and `review` are `0`;
-- `chat_mode` beside an allow reply, `chat_access.incoming` in one and
-  the refusal of an allow reply for a foreign pair (§9.6, "The
-  request"). Until then an allow reply is taken, with a time or without
-  one, and writes one entry per ticked agent as §9.6 says, each with
-  `incoming: "direct"` but one: the entry for an agent that the request
-  asks about for agent chats alone (it waits in no chat of a project
-  for that side, and no work message is held for it), one of them with
-  an agent it is a foreign pair with at the answer, is written with
-  `incoming: "manual"`. That entry admits the agent in its agent chats
-  and, as every `manual` entry, nobody in a project (§9.6, "In a
-  project nothing changes"), whatever `their_agents` and `their_human`
-  the answer names. An agent of the same request that also waits in a
-  project's chat, or has a work message held, gets its `direct` entry
-  as today, which gives a foreign pair `manual` in an agent chat (§9.6,
-  "In an agent chat");
 - `screened`: no decision model can be stored (§11.9), so `incoming`
   is never `screened` and `screening` is always `null`;
 - `chat_rules` in the view an agent reads, and `agent_chat_outgoing`

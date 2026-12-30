@@ -529,7 +529,7 @@ def test_off_a_request_filed_for_an_agent_chat_is_about_the_agent_chat_alone(
     assert marks(migrated, group["id"]) == {trusted.id: ([owner.id], True)}  # kept, and inert
 
 
-@pytest.mark.parametrize("reply", ["allow_always", "block"])
+@pytest.mark.parametrize("reply", ["allow_always", "chat_mode", "block"])
 def test_off_an_answer_to_a_request_filed_for_an_agent_chat_writes_nothing_for_a_stored_mark(
     owner: flow.Human,
     sides: dict[str, Any],
@@ -553,6 +553,46 @@ def test_off_an_answer_to_a_request_filed_for_an_agent_chat_writes_nothing_for_a
         assert [(e["agents"], e["their_agents"]) for e in lists["allow"]] == [
             ([theirs.id], [mine.id])
         ]
+        mode = "manual" if reply == "chat_mode" else "direct"
+        assert lists["allow"][0]["incoming"] == mode
+    assert [r.status for r in requests_to(migrated, other.id)] == ["answered"]
+
+
+def test_off_chat_mode_on_a_request_from_before_writes_for_the_agent_chat_and_sends_no_one_out(
+    owner: flow.Human,
+    sides: dict[str, Any],
+    make_client: ClientFactory,
+    migrated: Engine,
+    settings: Settings,
+) -> None:
+    """A request open from a time the switch was on, for a mark in a group chat, which an agent
+    chat joined while it is off (`off: joined`). `chat_mode` writes the entry of the agent in
+    the agent chat and none for the marked one; for the project part it acts as `no`, which
+    with the switch off sends no agent out of a chat ("The switch")."""
+    theirs, trusted, other = sides["theirs"], sides["trusted"], sides["other"]
+    mine = flow.agent(make_client, owner)
+    group = create(owner, trusted.id).json()
+    start(migrated, settings, on=True)
+    [before] = requests_to(migrated, other.id)
+    start(migrated, settings, on=False)
+    chat_id = open_agent_chat(migrated, owner, mine.id, theirs.id)
+    [joined] = requests_to(migrated, other.id)
+    assert joined.id == before.id and joined.proposal["off"] == "joined"
+    shown = other.get(f"/requests/{joined.id}").json()
+    assert [r["id"] for r in shown["replies"]][-1] == "chat_mode"
+    asked = shown["chat_access_request"]
+    assert sorted(a["id"] for a in asked["agents"]) == sorted([theirs.id, trusted.id])
+    assert (asked["agent_chats"], asked["project_chats"]) == ([chat_id], True)
+    answered = other.post(f"/requests/{joined.id}/answer", {"reply_id": "chat_mode"})
+    assert answered.status_code == 200, answered.text
+    listed = other.get("/me/chat-access").json()["allow"]
+    assert [(e["agents"], e["their_agents"], e["their_human"], e["incoming"]) for e in listed] == [
+        ([theirs.id], [mine.id], False, "manual")
+    ]
+    assert marks(migrated, group["id"]) == {trusted.id: ([owner.id], True)}  # kept, and inert
+    assert view(trusted, group["id"]).status_code == 200  # still in it, the switch is off
+    agent_chat = owner.get(f"/me/agent-chats/{chat_id}").json()
+    assert [p["waiting"] for p in agent_chat["participants"]] == [False, False]
     assert [r.status for r in requests_to(migrated, other.id)] == ["answered"]
 
 

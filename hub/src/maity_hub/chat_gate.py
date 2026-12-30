@@ -281,6 +281,23 @@ def team_projects(conn: Connection, agent_ids: Iterable[str]) -> dict[str, set[s
     return found
 
 
+def team_projects_of_human(conn: Connection, human_id: str) -> set[str]:
+    """`team_projects` for a human: the projects in which the human holds such a membership.
+    §9.6 defines a team pair for an agent and a member on another side, so the human of a side
+    is one too; only the request's `foreign` asks it of a human (`chat_request._foreign`)."""
+    m = t.membership.c
+    return set(
+        conn.execute(
+            select(m.project_id).where(
+                m.human_id == human_id,
+                m.active.is_(True),
+                m.isolated_since.is_(None),
+                m.trust != "outside",
+            )
+        ).scalars()
+    )
+
+
 def team_pair(conn: Connection, agent_id: str, other_id: str) -> bool:
     """Whether two agents are a team pair now (§9.6, "Team and foreign", the one definition):
     there is a project in which both hold an active membership that is not isolated, neither

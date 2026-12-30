@@ -1105,7 +1105,7 @@ which is not the one that caused it. The hub's jobs run for every change under `
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** a review of the pull request of card tsk-hrfndky5v6xh, 2026-12-29 (the test failed there on Python 3.14.4 and passed on 3.12.15); `hub/pyproject.toml` (`requires-python = ">=3.12"`); `_body` in `hub/src/maity_hub/routes/agent_chats.py` and the two tests in `hub/tests/test_agent_chats.py`; the run on Python 3.13.5 in the implementation session, 2026-12-29
+**Source:** two review runs of the pull request of card tsk-hrfndky5v6xh, 2026-12-29 (the test failed there on Python 3.14.4 and passed on 3.12.15); `hub/pyproject.toml` (`requires-python = ">=3.12"`); `_body` in `hub/src/maity_hub/routes/agent_chats.py` and the two tests in `hub/tests/test_agent_chats.py`; the run on Python 3.13.5 in the implementation session, 2026-12-29
 **Revisit when:** the hub bounds the depth of a JSON body itself before it parses, or the lowest supported Python parses any depth the body limit lets through
 
 A route that parses its body with `json.loads` answers the parser's
@@ -1124,10 +1124,14 @@ the list as no object, although the route was right on each. With the
 error forced, the branch is tested on every version; with the real body
 held only to the refusal, a 500 on any version still fails.
 
-**What is confirmed and what is inferred:** that 3.14 parses the body
-is the reviewer's observation and was not repeated here; that 3.13.5
-raises the error, and that both tests fail with a 500 when the route
-does not catch it, was seen in the implementation session.
+**The versions seen:** for 20,000 nested arrays Python 3.12.15 and
+3.13.5 raise `RecursionError`, and 3.14.4 parses them.
+
+**What is confirmed and what is inferred:** that 3.14.4 parses the body
+and 3.12.15 raises the error was seen in two review runs of the pull
+request and was not repeated here; that 3.13.5 raises the error, and
+that both tests fail with a 500 when the route does not catch it, was
+seen in the implementation session.
 
 **Rejected alternatives:**
 - Only the real body, with either refusal accepted: on a version that

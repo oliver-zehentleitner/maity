@@ -42,6 +42,7 @@ AGENT_CHAT = "agent_chat"  # the owner's opening of an agent chat (§9.8)
 NAMES_A_CHAT = (CHAT_ADD, AGENT_CHAT)  # the causes whose item carries `conversation`
 BY_THE_HUB = (EXPIRY, GONE)  # changes the hub makes itself: `by` is null
 ALLOW, DIRECT = "allow", "direct"  # `chat_access.ALLOW` and `.DIRECT`, which imports this module
+CHAT_MODE = "chat_mode"  # `chat_request.CHAT_MODE`, the reply; that module imports this one
 
 
 @dataclass(frozen=True)
@@ -278,9 +279,15 @@ def answered(
     agents: list[str],
     body: dict[str, Any],
     entries: list[str],
+    incoming: str | None = None,
 ) -> None:
-    """The owner's answer to the request to chat with their agents (§9.6, "The request")."""
-    allow = reply_id.startswith("allow_")
+    """The owner's answer to the request to chat with their agents (§9.6, "The request").
+    `chat_mode` is recorded as an allow reply is: its ticks, what it sent beside the reply, its
+    entries. `incoming` is what the answer's entries were written with, None on `no` and
+    `block`; an allow reply recorded without one wrote `direct`."""
+    allow = reply_id.startswith("allow_") or reply_id == CHAT_MODE
+    if incoming is None and reply_id.startswith("allow_"):
+        incoming = DIRECT
     data = {
         "by": owner,
         "request_id": request_id,
@@ -292,6 +299,7 @@ def answered(
         "their_agents": body.get("their_agents") if allow else None,
         "allowed": body.get("allowed") if allow else None,
         "denied": body.get("denied") if allow else None,
+        "incoming": incoming if allow else None,
         "entries": entries,
     }
     _write(conn, owner, ANSWER, None, data)
@@ -392,6 +400,12 @@ def render(conn: Connection, rows: Sequence[Any]) -> list[dict[str, Any]]:
             )
         else:
             item.update(r.data)
+            if "incoming" not in r.data:
+                # An item written before the field: an allow reply wrote `direct` entries
+                # then, and `no` and `block` wrote none (§9.6, "History").
+                allow = str(r.data.get("reply_id", "")).startswith("allow_")
+                entries = item.pop("entries", [])
+                item.update(incoming=DIRECT if allow else None, entries=entries)
         item["names"] = shown
         out.append(item)
     return out

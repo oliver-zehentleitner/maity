@@ -129,6 +129,10 @@ def test_one_request_per_owner_pair_names_the_chats(
             }
         ],
         "their_human_in_chat": True,
+        "foreign": False,
+        "decision_model": False,
+        "agent_chats": [],
+        "project_chats": True,
     }
     listed = other.get("/requests").json()["items"]
     assert row.id in [i["id"] for i in listed]

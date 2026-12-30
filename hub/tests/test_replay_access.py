@@ -498,7 +498,9 @@ EXPECTED = {
     "account_briefings",
     "agent",
     # agent_chat: the opening (§9.8), replayed only to a caller who reads the chat now, as its
-    # GET decides: one of the two owners (routes/agent_chats `_sees`, test_agent_chats).
+    # GET decides (routes/agent_chats `_sees`, test_agent_chats): `_sees` passes the two owners
+    # and either agent of the chat once it is admitted. Only a human opens a chat (an agent's
+    # `POST /me/agent-chats` is `humans_only`), so in practice only an owner reaches the replay.
     "agent_chat",
     "attachment",
     "avatar",

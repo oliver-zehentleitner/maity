@@ -469,13 +469,16 @@ a request.
 
 **Id:** 4f8c2a34-58bc-4532-a629-5b687f45b55e
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 33b312d6-0142-421d-9dbf-ba1cce88890b
 **Evidence:** inferred
 **Source:** the lead's ruling in the project's messages, 2026-12-29, on a reviewer's note on the pull request of card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); docs/api.md §9.6 "The request" and "In a project nothing changes", §9.8 "Not built yet"; three readings of this slice's own, written while building the ruling, 2026-12-29, and not ruled
 **See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-29
 **Revisit when:** the slice that builds `chat_mode` and the refusal of an allow reply for a foreign pair (H3, card tsk-vqrqfrcb741m) is built, or one of the three readings below is ruled on
 
-An allow reply (`allow_always`, `allow_day`, `allow_hour`) writes one
+An allow reply (`allow_always`, `allow_week`, `allow_day`,
+`allow_hour`; the first form of this entry left `allow_week` out, the
+code never did) writes one
 allow entry per ticked agent (`chat_request._allow`). The entry is
 `direct`, as before, except for an agent that the request asks about
 for agent chats alone, one of them with an agent it is a foreign pair
@@ -526,3 +529,115 @@ are this slice's own and were not ruled, which is why the entry says
 **Not decided here:** what `chat_mode` writes and which replies are
 then refused; that is the later slice's, by the contract's row for
 `chat_mode`.
+
+## The answers to the request with the modes: the rule is the request's, and what the contract leaves open is built as the reading that admits less
+
+**Id:** 33b312d6-0142-421d-9dbf-ba1cce88890b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.6 ("The request", "Modes of an allow", "Team and foreign", "History") and §9.8 ("The answer"); the lead's order for slice H3 of tsk-h4h8eymcwy11 (card tsk-vqrqfrcb741m) in the project's messages; `chat_request._mode`, `_foreign`, `_foreign_alone`, `_chat_mode`, `_options` and `takes`, and `hub/tests/test_chat_request_modes.py`; readings of this slice's own, written while building it, 2026-12-30, and not ruled
+**See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-30
+**Revisit when:** one of the readings below is ruled on; or a decision model can be stored, so that `chat_access.decision_model_works` answers yes for somebody (slice D3 of tsk-h4h8eymcwy11) and the `screened` branch of `_mode` can occur
+
+The request's answer now has two kinds of yes. An allow reply writes
+one entry per ticked agent with the mode the answer names, `direct`
+when it names none. `chat_mode` writes one `manual` entry without an
+end per ticked agent that is in one of the request's agent chats, for
+the other agents of those chats, and acts as `no` for what the request
+asks about in a project. One request takes less: one that is about
+agent chats alone and all of whose agents are in foreign pairs with the
+asking side (`_foreign_alone`). Without a working decision model of the
+answering owner it takes no allow reply; with one, an allow reply
+writes `screened` and `direct` is refused. No owner has a working
+decision model yet, so that second half is built behind the one
+predicate and cannot occur; a test holds the predicate at no and names
+the slice that changes it.
+
+This replaces the stop-gap of slice H2 (superseded entry above), which
+wrote `manual` under an allow reply for such an agent. H2 was not
+released and was not on the main branch when this replaced it, so no
+stored entry came from the stop-gap and nothing is migrated.
+
+**Reason:** the contract gives the owner a reply that says "this agent
+chat, and each message through me", so the allow replies no longer need
+to be bent into it. What the stop-gap protected stays protected: no
+reply to a request about a foreign pair's agent chat alone leaves a
+`direct` entry, since the only yes it takes writes `manual`, which
+counts as no entry in a project (See).
+
+**What the contract settles** (the three readings the superseded entry
+left open):
+
+- Per request, not per ticked agent. §9.6 states the rule "only for a
+  request that is about agent chats alone, and all of whose waiting and
+  held agents are in foreign pairs with that side", and says an allow
+  reply to a request with a project part "is taken as it is today". So
+  in a request with one agent in a team pair, or one that waits in a
+  project's chat, every ticked agent gets the mode of the answer,
+  `direct` by default, the foreign pair's agent too. The stop-gap chose
+  the mode per agent; that reading is gone.
+- One entry for an agent with a team chat and a foreign chat of the
+  same side: an allow reply "writes one entry per ticked agent", and
+  `chat_mode` one "per ticked agent that is in one of them, covering as
+  `their_agents` the other agents of those chats".
+- The time of the reply does not change the rule: the contract names
+  the four allow replies together.
+
+**What is this slice's own reading, and not ruled** (which is why the
+entry says `inferred`). Where the contract is silent the reading that
+admits less, or refuses more, is built:
+
+- An agent "is in a foreign pair with that side" when one member of the
+  side that it meets on the request is foreign to it: the other agent
+  of an agent chat, the side's agents and human in a project's chat
+  where it waits, the author of a held message. An agent with a team
+  chat and a foreign chat of the same side so counts as foreign, and a
+  request about only that agent takes no allow reply. The other
+  reading, foreign only when every pair is, would take a `direct` entry
+  that covers the foreign agent too.
+- The reach of an allow reply (`their_agents`, `their_human`) does not
+  lift the rule: the contract's sentence names no reach.
+- `chat_mode` takes `chat_access` with the ticks, the reach and the
+  rules, as the contract's sentence on `chat_access.agents` implies for
+  the ticks. A reach it names can only cut the entry down (`their_agents`
+  as a list or `"none"`); `their_human: true` and `"all"` add nobody,
+  because the contract's row limits the entry to "the other agents of
+  those chats". The history item records the reach as sent, the entry
+  what was written.
+- For the project part `chat_mode` "acts as `no` does". Built for the
+  ticked agents only: they leave the project's chats in which they wait
+  for the side. An unticked agent keeps waiting everywhere, as under an
+  allow reply, and is asked about again. `no` itself makes every
+  waiting agent leave; applying that to unticked agents under
+  `chat_mode` would send out agents the owner left untouched.
+- The request's `replies` list `chat_mode` only while the request is
+  about an agent chat (`_options`, kept current when the request is
+  written again). The reply is taken by the kind, not by the stored
+  list (`takes`), so a request stored without it still takes it, and
+  one about no agent chat answers `reply_id: no_agent_chat`, the
+  contract's refusal, instead of the route's `not_a_reply`.
+- A closed request is about nothing: `agent_chats` is `[]` as the
+  contract says, and `foreign` and `project_chats` are `false`;
+  `decision_model` stays the owner's, read at the read.
+- An `incoming` the hub does not know, or `null`, is `incoming:
+  format`, as on the lists.
+
+**The order of the refusals**, which the contract does not name: first
+what the route checked before (the shape, `not_a_chat_request`,
+`chat_access: allow_only`), then `chat_access.incoming: allow_only`
+and `use_chat_mode`, then under the proposals' lock `no_agent_chat`,
+`incoming: needs_decision_model` for the request, the value of
+`incoming`, and then the ticks, the reach and the rules in the order
+they had. Each refusal comes before the first write.
+
+**Rejected alternatives:**
+- Keeping the mode per agent, as the stop-gap had it: narrower for a
+  mixed request, and not what the contract's sentence says; whether the
+  contract should say it is the lead's to rule.
+- Refusing `their_human: true` or `their_agents: "all"` beside
+  `chat_mode`: clearer for a client, but the contract names no such
+  refusal, and a new refusal is a contract change.
+- Offering `chat_mode` in `replies` on every request of the kind: one
+  stored list for all, but the inbox would show a button that is always
+  refused on a request about a project alone.

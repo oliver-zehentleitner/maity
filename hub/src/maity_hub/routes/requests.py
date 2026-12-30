@@ -132,15 +132,17 @@ class ForwardIn(Strict):
 
 
 class ChatAccessIn(Strict):
-    """What the owner sets beside an allow reply to the request to chat with their agents
-    (§9.6): the ticked agents (never `"all"`), the reach on the other side, its human, and
-    the rules for the entries the answer writes."""
+    """What the owner sets beside an allow reply or `chat_mode` to the request to chat with
+    their agents (§9.6): the ticked agents (never `"all"`), the reach on the other side, its
+    human, the rules for the entries the answer writes, and with an allow reply their mode
+    (`incoming`, checked by `chat_request`, which names its refusals)."""
 
     agents: list[str] | None = Field(default=None, max_length=1000)
     their_agents: Literal["all", "none"] | list[str] | None = None
     their_human: bool | None = None
     allowed: str | None = None
     denied: str | None = None
+    incoming: str | None = Field(default=None, max_length=64)
 
 
 class AnswerIn(Written):
@@ -2227,7 +2229,8 @@ def _check_answer(row: Any, body: AnswerIn) -> None:
     if not given or {"talk", "reply_id"} <= given:
         raise invalid({"answer": "reply_id_or_text_or_talk"})
     reply_ids = {r["id"] for r in replies(klass(row), row.options, action=row.action is not None)}
-    if body.reply_id is not None and body.reply_id not in reply_ids:
+    offered = body.reply_id in reply_ids or chat_request.takes(row, body.reply_id)
+    if body.reply_id is not None and not offered:
         raise invalid({"reply_id": "not_a_reply"})
     if rule is not None and rule.reply_required and body.reply_id is None:
         raise invalid({"reply_id": "required"}, "this request is answered with one of its replies")
