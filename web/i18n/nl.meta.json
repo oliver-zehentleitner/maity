@@ -3915,6 +3915,10 @@
     "en": "1b81c00229c08ac9",
     "text": "a0f4979a39d66152"
   },
+  "chat_access.history.field.incoming": {
+    "en": "0b425813366e00ea",
+    "text": "68ee6b73fbf5b357"
+  },
   "chat_access.history.field.their_agents": {
     "en": "81e06a9ab40e1970",
     "text": "99abbec43a9edbed"
@@ -4015,6 +4019,42 @@
     "en": "f02fb23b6554d532",
     "text": "7cea8e41b623e2b2"
   },
+  "chat_access.incoming.direct": {
+    "en": "f53724b729d72f78",
+    "text": "f53724b729d72f78"
+  },
+  "chat_access.incoming.manual": {
+    "en": "387082cd5f118bed",
+    "text": "0677b19f6b8fcb00"
+  },
+  "chat_access.incoming.screened": {
+    "en": "ee3033dc53951740",
+    "text": "4f56d8ebe8cf150f"
+  },
+  "chat_access.incoming_effective": {
+    "en": "7ace9e98e3b747b6",
+    "text": "565d2422f57ba91e"
+  },
+  "chat_access.incoming_hint.direct": {
+    "en": "1b34cb73195b6da5",
+    "text": "91e0f247cc52818d"
+  },
+  "chat_access.incoming_hint.manual": {
+    "en": "80219a25c8ea1dba",
+    "text": "254c70aab33ddc0a"
+  },
+  "chat_access.incoming_hint.screened": {
+    "en": "286d5b680249630e",
+    "text": "7ba27e04ae357b08"
+  },
+  "chat_access.incoming_label": {
+    "en": "789d73da6a353e43",
+    "text": "d5fba574ed960dcd"
+  },
+  "chat_access.incoming_line": {
+    "en": "c617004fa77586f1",
+    "text": "9fb3a0ad48bba89f"
+  },
   "chat_access.new_allow": {
     "en": "0c89b2ecd91be86d",
     "text": "70d90d81b9828787"
@@ -4062,6 +4102,18 @@
   "chat_access.reading": {
     "en": "41ace7f688e49189",
     "text": "f78df8b682e8ae0d"
+  },
+  "chat_access.refused.incoming_format": {
+    "en": "1ad956f676355df0",
+    "text": "420957b752c45b69"
+  },
+  "chat_access.refused.incoming_model": {
+    "en": "9ce5349600971915",
+    "text": "4acacdc738f35e71"
+  },
+  "chat_access.refused.incoming_project": {
+    "en": "f48560b1d44a91f2",
+    "text": "4fd50eae1a475297"
   },
   "chat_access.refused.names_no_one": {
     "en": "801c92d4d602926c",
