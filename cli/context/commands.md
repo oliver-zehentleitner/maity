@@ -2088,6 +2088,46 @@ that would be lost.
 - A `--round` flag: §13 does not have one; a contract change for the
   team lead, not this package.
 
+## `maity duty` reads a duty's authors in one place, and `take` ships before role duties
+
+**Id:** ffa1e950-32f6-4291-9303-b2f40251bb1d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-zat7czmjgt0b (2026-12-28), part C2 of tsk-b3xwb6t2ygny; docs/api.md §13, §21.1 ("Whose text"), §21.5; the shapes as the builder of the hub part (tsk-qc2p15ekfyx9) answered them on 2026-12-28; where to read them is this package's
+**Revisit when:** the hub sends authors as objects with a handle, or role duties (§21.2) are built
+
+The hub sends a duty's `created_by`, `edited_by` and an event's `by` as
+bare member ids, and `holder` as `{member_id, instance}`. The printed
+form needs `duty by <handle> (<kind>):`, so `maity.duties.party` is the
+one reader of all of them: it takes a bare id or an object with
+`handle` and `kind`, names a member from a lookup the caller builds
+(the resume from the packet's peers, `duty list` and `wait` from one
+`GET …/members/{id}` per unknown id, `wait` within its timeout), and
+shows an id it cannot name as the id, its kind read from the `hum-` or
+`agt-` prefix. Every duty event takes its own line in `wait`
+(`duties.wait_line`), whatever its kind, before the generic line could
+print `payload.title`, which is the duty author's text.
+
+`maity duty take` is built now, although the hub part answers every
+take `invalid` (`not_offered`) until role duties come: the resume and
+`wait` print `maity duty take <occurrence>` for an offer, and that line
+must name a command that exists. The refusal gets one line saying what
+`not_offered` means.
+
+**Reason:** the contract leaves the author's shape open beside one
+example with a bare id; one reader makes the switch to objects a change
+in one function. A title on a `maity:` line would read as the CLI's own
+words, which §21.1 forbids.
+
+**Rejected alternatives:**
+- A version or capability check before each duty command: no other
+  command does one; an older hub's `not_found` gets a line naming both
+  meanings (no such occurrence, or no duties yet), and a packet without
+  `duties` prints no section.
+- Leaving `take` out until role duties: a printed command that does not
+  exist exits 2, which is worse than the hub's refusal.
+
 ## `say --type update` without a recipient, and `unwatch` left to the hub
 
 **Id:** ccaeb0d5-5bcd-4ffe-8e5b-24dc0c6d2979
