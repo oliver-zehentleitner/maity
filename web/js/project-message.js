@@ -47,13 +47,21 @@ window.Maity = window.Maity || {};
     });
     await cards.start();
     const others = ctx.members.filter((m) => m.id !== ctx.me.id);
+    // The project's own roles after the built-in ones (§2.3 "Project roles": a role is taken
+    // wherever one is, a request's `to` among them), each with its base; those that arrive after
+    // the picker is drawn are added to it, and a choice made meanwhile stays.
+    const roleGroup = h("optgroup", { label: M.t("projectmessage.to.role") },
+      M.trust.ROLES.map((r) => h("option", { value: "role:" + r }, M.t("projectmessage.to.every_role", { role: M.trust.roleLabel(r).toLowerCase() }))));
+    const ownRoles = (list) => list.forEach((x) => roleGroup.appendChild(h("option", { value: "role:" + x.name, title: M.trust.roleHelp(x.name, list) },
+      M.t("projectmessage.to.every_role", { role: M.trust.roleLabel(x.name, list) }))));
+    ownRoles(M.trust.projectRoles(ctx, ownRoles));
     const to = h("select", { id: "message-to" },
       h("option", { value: "all" }, M.t("projectmessage.to.all")),
       // §8.4: trust:owner, trust:admin or a role (§2.3).
       h("optgroup", { label: M.t("projectmessage.to.trust") },
         h("option", { value: "trust:owner" }, M.t("projectmessage.to.trust_owner")),
         h("option", { value: "trust:admin" }, M.t("projectmessage.to.trust_admin"))),
-      h("optgroup", { label: M.t("projectmessage.to.role") }, M.trust.ROLES.map((r) => h("option", { value: "role:" + r }, M.t("projectmessage.to.every_role", { role: M.trust.roleLabel(r).toLowerCase() })))),
+      roleGroup,
       h("optgroup", { label: M.t("projectmessage.to.member") }, others.map((m) => h("option", { value: m.id }, M.t("projectmessage.to.member_option", { name: m.display_name, handle: M.dom.handleOf(ctx, m) })))));
     to.value = "all";
     const type = h("select", { id: "message-type" }, TYPES.map(([v, l]) => h("option", { value: v }, l())));

@@ -8514,6 +8514,69 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const owrJoinRoles = byId("join-role") ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")) : [];
   expect(owrJoinRoles.slice(-2).join() === "popelwerfer,deployer" && owrJoinRoles.includes("ops"),
     "own roles: Add any agent by members:admin offers every own role, one on ops included " + JSON.stringify(owrJoinRoles));
+  // The other role pickers take them too (tsk-pxz9wnx7qad2): a message's To, onboarding's check-in and the
+  // role memory, after the built-in ones and with their base. deployer is held by no member, so it can come
+  // only from the project's roles; popelwerfer is Agent D's now.
+  {
+    const orpLastBuiltIn = win.Maity.trust.ROLES[win.Maity.trust.ROLES.length - 1];
+    const orpOptions = (id) => (byId(id) ? byId(id).querySelectorAll("option") : []);
+    const orpValues = (id) => orpOptions(id).map((o) => o.getAttribute("value"));
+    const orpOpt = (id, v) => orpOptions(id).find((o) => o.getAttribute("value") === v);
+    const orpPosts = [];
+    const orpPost = win.Maity.api.post;
+    win.Maity.api.post = (p, b) => { orpPosts.push([p, b]); return orpPost(p, b); };
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 4; k++) await tick();
+    const orpTo = orpValues("message-to"), orpAfter = orpTo.indexOf("role:" + orpLastBuiltIn);
+    expect(orpAfter > 0 && orpTo[orpAfter + 1] === "role:popelwerfer" && orpTo[orpAfter + 2] === "role:deployer"
+      && text(orpOpt("message-to", "role:popelwerfer")) === "Every popelwerfer (permissions of Coder)"
+      && orpOpt("message-to", "role:popelwerfer").getAttribute("title") === "throws popels"
+      && orpOpt("message-to", "role:deployer").getAttribute("title") === "a role of this project, with the permissions of Ops",
+      "own roles: a message's To offers the project's own roles after the built-in ones, with their base " + JSON.stringify(orpTo));
+    byId("message-to").value = "role:deployer"; byId("message-body").value = "Deploy at noon.";
+    main.querySelector("form.message-form").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    const orpSent = orpPosts.filter((x) => /\/events$/.test(x[0]));
+    expect(orpSent.length === 1 && orpSent[0][1].to === "role:deployer" && text(main).includes("Sent to") && !text(main).includes("Not sent"),
+      "own roles: a message to an own role is sent with its token, and the fixture hub takes it " + JSON.stringify(orpSent));
+    win.Maity.api.post = orpPost;
+
+    // Onboarding: the check-in offers them, and saves one; a stored one reads as itself, not as unavailable.
+    const orpPatches = [];
+    const orpPatch = win.Maity.api.patch;
+    win.Maity.api.patch = (p, b) => { orpPatches.push([p, b]); return orpPatch(p, b); };
+    await go("#/maintainer/maity/board"); await projectSettings("members"); for (let k = 0; k < 4; k++) await tick();
+    const orpCheckIn = orpValues("onboarding-target"), orpCheckAfter = orpCheckIn.indexOf("role:" + orpLastBuiltIn);
+    expect(orpCheckAfter > 0 && orpCheckIn[orpCheckAfter + 1] === "role:popelwerfer" && orpCheckIn[orpCheckAfter + 2] === "role:deployer"
+      && text(orpOpt("onboarding-target", "role:deployer")) === "Role: deployer (permissions of Ops)",
+      "own roles: onboarding's check-in offers the project's own roles after the built-in ones, with their base " + JSON.stringify(orpCheckIn));
+    byId("onboarding-target").value = "role:deployer";
+    main.querySelector("form.project-onboarding").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    const orpSaved = orpPatches.filter((x) => x[0] === "/projects/maintainer/maity" && x[1].settings && x[1].settings.onboarding);
+    await go("#/maintainer/maity/board"); await projectSettings("members"); for (let k = 0; k < 4; k++) await tick();
+    expect(orpSaved.length === 1 && orpSaved[0][1].settings.onboarding.check_in_with === "role:deployer"
+      && byId("onboarding-target").value === "role:deployer" && text(orpOpt("onboarding-target", "role:deployer")) === "Role: deployer (permissions of Ops)"
+      && !orpValues("onboarding-target").filter((v) => v === "role:deployer").slice(1).length && !/Unavailable member/.test(text(byId("onboarding-target"))),
+      "own roles: onboarding saves an own role as the check-in and shows it as itself when opened again " + JSON.stringify([orpSaved, byId("onboarding-target") && byId("onboarding-target").value]));
+    await orpPatch("/projects/maintainer/maity", { settings: { onboarding: { check_in_with: "coordinator" } } });
+    win.Maity.api.patch = orpPatch;
+
+    // Role memory: both pickers offer them, with their base; a new entry is written to one.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/memory"); for (let k = 0; k < 6; k++) await tick();
+    const orpMemory = orpValues("memory-role"), orpMemoryAfter = orpMemory.indexOf(orpLastBuiltIn);
+    expect(orpMemoryAfter > 0 && orpMemory[orpMemoryAfter + 1] === "popelwerfer" && orpMemory[orpMemoryAfter + 2] === "deployer"
+      && text(orpOpt("memory-role", "deployer")) === "deployer (permissions of Ops)" && text(orpOpt("memory-role", "popelwerfer")) === "popelwerfer (permissions of Coder)"
+      && orpMemory.filter((v) => v === "popelwerfer").length === 1
+      && JSON.stringify(orpValues("memory-add-role")) === JSON.stringify(orpMemory),
+      "own roles: the role memory's pickers offer the project's own roles after the built-in ones, with their base, each once " + JSON.stringify([orpMemory, orpValues("memory-add-role")]));
+    const orpMemPosts = [];
+    win.Maity.api.post = (p, b) => { orpMemPosts.push([p, b]); return orpPost(p, b); };
+    if (byId("memory-add-store")) { byId("memory-add-store").value = "role"; byId("memory-add-store").dispatch("change"); }
+    byId("memory-add-role").value = "deployer"; byId("memory-add-text").value = "Deploys wait for the release card.";
+    main.querySelector("form.memory-add").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const orpMemSent = orpMemPosts.filter((x) => /\/memory$/.test(x[0]));
+    expect(orpMemSent.length === 1 && orpMemSent[0][1].store === "role" && orpMemSent[0][1].role === "deployer",
+      "own roles: an entry is written to an own role's memory " + JSON.stringify(orpMemPosts));
+    win.Maity.api.post = orpPost;
+  }
   win.Maity.api.patch = owrPatch;
   await owrPatch("/projects/maintainer/maity/members/agt-d", { role: "coder" });
   await roPutNow([]);

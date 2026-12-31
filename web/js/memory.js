@@ -44,7 +44,30 @@ window.Maity = window.Maity || {};
     const more = h("div");
     const status = M.statusLine();
     const governs = M.trust.governs(ctx);
-    const roles = [...new Set(M.trust.ROLES.concat(ctx.members.map((m) => m.role).filter(Boolean)))];
+    // The roles whose memory can be read or written: the built-in ones, the project's own ones
+    // with their base (§2.3 "Project roles": a role is taken wherever one is, the role memory
+    // among them), then any other role a member holds. The own roles that arrive after the
+    // pickers are drawn are added to them, and what is chosen in each stays.
+    let own = [];
+    let roles = [];
+    const rolePickers = [];
+    const rolesNow = () => [...new Set(M.trust.ROLES.concat(own.map((x) => x.name), ctx.members.map((m) => m.role).filter(Boolean)))];
+    const fillRole = (select, wanted) => {
+      append(clear(select), roles.map((r) => h("option", { value: r, title: M.trust.roleHelp(r, own) || null }, M.trust.roleLabel(r, own))));
+      select.value = roles.includes(wanted) ? wanted : roles[0];
+    };
+    const rolePicker = (id, wanted) => {
+      const select = h("select", { id });
+      rolePickers.push(select);
+      fillRole(select, wanted);
+      return select;
+    };
+    own = M.trust.projectRoles(ctx, (list) => {
+      own = list;
+      roles = rolesNow();
+      rolePickers.forEach((select) => fillRole(select, select.value));
+    });
+    roles = rolesNow();
     const field = (id, label, control) => h("div", { class: "field" }, h("label", { for: id }, label), control);
 
     const store = h("select", { id: "memory-store" }, h("option", { value: "" }, M.t("memory.store.all")),
@@ -52,8 +75,7 @@ window.Maity = window.Maity || {};
     const agents = ctx.members.filter((m) => m.kind === "agent" && (ctx.canAdmin || m.owner_id === ctx.me.id));
     const team = h("select", { id: "memory-team" }, h("option", { value: "" }, M.t("memory.team.all")),
       agents.map((m) => h("option", { value: m.id }, m.display_name)));
-    const role = h("select", { id: "memory-role" }, roles.map((r) => h("option", { value: r }, M.trust.roleLabel(r))));
-    role.value = ctx.role && roles.includes(ctx.role) ? ctx.role : roles[0];
+    const role = rolePicker("memory-role", ctx.role);
     const q = h("input", { id: "memory-q", type: "search", maxlength: "200", autocomplete: "off" });
     const deleted = h("input", { id: "memory-deleted", type: "checkbox" });
     const teamField = field("memory-team", M.t("memory.team"), team);
@@ -75,7 +97,7 @@ window.Maity = window.Maity || {};
     };
 
     const whereOf = (e) => (e.store === "team" ? M.t("memory.where.team", { name: ctx.nameOf(e.member_id) })
-      : e.store === "role" ? M.t("memory.where.role", { role: M.trust.roleLabel(e.role) }) : M.t("memory.where.community"));
+      : e.store === "role" ? M.t("memory.where.role", { role: M.trust.roleLabel(e.role, own) }) : M.t("memory.where.community"));
 
     function row(e) {
       const li = h("li", { class: e.deleted ? "muted" : null, "data-entry": e.id });
@@ -156,8 +178,7 @@ window.Maity = window.Maity || {};
       const targets = (ctx.role || governs ? ["role"] : []).concat(ctx.canAdmin ? ["community"] : []);
       if (!targets.length) return null;
       const where = h("select", { id: "memory-add-store" }, targets.map((s) => h("option", { value: s }, storeLabel(s))));
-      const addRole = h("select", { id: "memory-add-role" }, roles.map((r) => h("option", { value: r }, M.trust.roleLabel(r))));
-      addRole.value = role.value;
+      const addRole = rolePicker("memory-add-role", role.value);
       const roleBox = field("memory-add-role", M.t("memory.role"), addRole);
       const show = () => { roleBox.hidden = where.value !== "role" || !governs; };
       where.addEventListener("change", show);
