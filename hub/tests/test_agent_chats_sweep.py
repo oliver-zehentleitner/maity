@@ -1,7 +1,8 @@
 """docs/api.md §9.8, "Closing": the sweep that closes an agent chat one of whose agents holds
 no active membership (`agent_chats.sweep`), with which reason, what it leaves alone, and
-where it runs; and that removes a chat both of whose owners' accounts are deleted, as the
-second deletion does (§2.9).
+where it runs; and the removal of a chat both of whose owners' accounts are deleted, as the
+second deletion does (§2.9): an open one by that sweep, a closed one by the pass of its own
+that the worker asks for once an hour (`agent_chats.remove_of_two_deleted`).
 
 The state it is for is the one two ends at the same moment leave: the membership is ended,
 the chat is open. The tests make it by ending the membership through its route while the close
@@ -16,10 +17,11 @@ import logging
 import threading
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert
+from sqlalchemy import Engine, insert, select, text
 
 from maity_hub import account_deletion, agent_chats, chat_gate, clock, events, not_listening
 from maity_hub import tables as t
@@ -107,7 +109,62 @@ def statements(engine: Engine, call: Any, *starts: str) -> list[str]:
 
 
 def writes(engine: Engine, call: Any) -> list[str]:
-    return statements(engine, call, "INSERT", "UPDATE", "DELETE")
+    """The writes of `call`, but for the row of a worker's claim, which only PostgreSQL
+    writes (`worker_runs`)."""
+    written = statements(engine, call, "INSERT", "UPDATE", "DELETE")
+    return [s for s in written if "worker_run" not in s]
+
+
+REMOVAL = "agent-chats-removal"  # the claim of the hourly pass
+
+
+def swept(engine: Engine) -> int:
+    """One pass with the hourly removal due: the sweep, then the removal under its claim with
+    no interval to wait for, the two the worker's tick runs. How many chats both closed or
+    removed."""
+    closed = agent_chats.sweep(engine)
+    removed = agent_chats.remove_of_two_deleted(engine, 0.0)
+    assert removed is not None  # no other pod holds the pass
+    return closed + removed
+
+
+class Passes:
+    """The worker's passes by a clock the test sets: the worker reads the time of its hourly
+    removal from `time.monotonic`, which is `now` here, and `later` lets that time go by, on
+    the database's clock too where the claim compares it (PostgreSQL). `tick` runs one pass
+    and returns the reads for two deleted accounts it made."""
+
+    def __init__(self, engine: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.engine, self.now = engine, 1000.0
+        self._reads: list[list[str]] = []
+        monkeypatch.setattr(not_listening, "time", SimpleNamespace(monotonic=lambda: self.now))
+        real = agent_chats._of_two_deleted
+
+        def finding(conn: Any, after: str, limit: int) -> list[str]:
+            ids = real(conn, after, limit)
+            self._reads.append(ids)
+            return ids
+
+        monkeypatch.setattr(agent_chats, "_of_two_deleted", finding)
+        self.worker = not_listening.Worker(engine, interval=0)
+
+    def tick(self) -> list[list[str]]:
+        self._reads.clear()
+        assert self.worker.tick() is True
+        return list(self._reads)
+
+    def later(self, seconds: float) -> None:
+        self.now += seconds
+        if self.engine.dialect.name == "postgresql":
+            with self.engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "UPDATE worker_run"
+                        " SET started_at = started_at - make_interval(secs => :s)"
+                        " WHERE name = :n"
+                    ),
+                    {"s": seconds, "n": REMOVAL},
+                )
 
 
 # What it closes --------------------------------------------------------------------------------
@@ -440,7 +497,7 @@ def test_an_open_chat_of_two_deleted_accounts_is_removed_as_the_second_deletion_
     assert is_open(migrated, by_sweep)  # neither deletion closed or removed it
     written_in(migrated, by_sweep, mine, theirs)
     assert rows_of(migrated, by_sweep) == [1, 1, 2, 1]
-    assert agent_chats.sweep(migrated) == 1
+    assert agent_chats.sweep(migrated) == 1  # the sweep alone: no hourly removal ran
     assert left(by_sweep, anna, ben) == expected
     assert [r[1] for r in asked(dora, cara)] == ["withdrawn"]
     assert [r[1] for r in asked(ben, anna)] == ["the account was deleted"]
@@ -458,9 +515,9 @@ def test_a_closed_chat_of_two_deleted_accounts_is_removed_and_no_other_closed_ch
     migrated: Engine,
 ) -> None:
     """The chat two deletions at the same moment leave: closed with `account_deleted`, both
-    accounts deleted, kept. It is removed with its messages and read marks; a closed chat one
-    of whose owners is deleted and one of two live owners stay as they are. A second run
-    writes nothing."""
+    accounts deleted, kept. The sweep leaves it, and the hourly removal removes it with its
+    messages and read marks; a closed chat one of whose owners is deleted and one of two live
+    owners stay as they are. A second run writes nothing."""
     cara, dora = (flow.human(make_client, migrated, name) for name in ("cara", "dora"))
     hers = Bot(make_client, migrated, cara, factory.project(migrated, "ops", owner_id=cara.id))
     its = Bot(make_client, migrated, dora, factory.project(migrated, "lab", owner_id=dora.id))
@@ -477,13 +534,14 @@ def test_a_closed_chat_of_two_deleted_accounts_is_removed_and_no_other_closed_ch
     with migrated.connect() as conn:  # the sweep's read finds the one chat and no other
         assert agent_chats._of_two_deleted(conn, "", 100) == [chat]
 
-    assert agent_chats.sweep(migrated) == 1
+    assert agent_chats.sweep(migrated) == 0 and rows_of(migrated, chat) == [1, 1, 2, 1]
+    assert swept(migrated) == 1
     assert rows_of(migrated, chat) == [0, 0, 0, 0]
     for chat_id, before in zip((of_live_owners, of_one_deleted), kept, strict=True):
         assert tuple(stored(migrated, chat_id)) == before
         assert rows_of(migrated, chat_id) == [0, 0, 2, 1]
-    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
-    assert agent_chats.sweep(migrated) == 0
+    assert writes(migrated, lambda: swept(migrated)) == []
+    assert swept(migrated) == 0
 
 
 @pytest.mark.parametrize("closed_by", ["the-deletion", "an-owner-before-it"])
@@ -499,8 +557,8 @@ def test_a_closed_chat_one_of_whose_owners_is_deleted_is_left_as_it_is(
     reason = "account_deleted" if closed_by == "the-deletion" else "closed_by_owner"
     assert row.is_open is None and row.closed_reason == reason
     asked = [tuple(r) for r in requests(migrated, ben.id, None)]
-    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
-    assert agent_chats.sweep(migrated) == 0
+    assert writes(migrated, lambda: swept(migrated)) == []
+    assert swept(migrated) == 0
     assert tuple(stored(migrated, chat)) == tuple(row)
     assert rows_of(migrated, chat) == [0, 0, 2, 1]
     assert [tuple(r) for r in requests(migrated, ben.id, None)] == asked
@@ -533,7 +591,7 @@ def test_a_chat_removed_before_the_sweep_reaches_it_is_left_without_an_error(
 
     monkeypatch.setattr(agent_chats, "_of_two_deleted", finding)
     with caplog.at_level(logging.ERROR, "maity_hub.agent_chats"):
-        assert agent_chats.sweep(migrated) == 0
+        assert swept(migrated) == 0
     assert found == [[chat]] and rows_of(migrated, chat) == [0, 0, 0, 0]
     assert [r for r in caplog.records if r.name == "maity_hub.agent_chats"] == []
 
@@ -560,11 +618,11 @@ def test_the_chats_of_two_deleted_accounts_are_removed_a_batch_at_a_time_and_a_f
 
     with monkeypatch.context() as broken, caplog.at_level(logging.ERROR, "maity_hub.agent_chats"):
         broken.setattr(agent_chats, "_remove", failing)
-        assert agent_chats.sweep(migrated) == 4
+        assert swept(migrated) == 4
     logged = [r.getMessage() for r in caplog.records if r.name == "maity_hub.agent_chats"]
     assert logged == [f"the agent chat sweep could not remove {chats[1]}"]
     assert [rows_of(migrated, chat_id)[3] for chat_id in chats] == [0, 1, 0, 0, 0]
-    assert agent_chats.sweep(migrated) == 1  # the next run takes it
+    assert swept(migrated) == 1  # the next removal takes it
     assert count(migrated, t.agent_chat) == 0 and count(migrated, t.agent_chat_participant) == 0
 
 
@@ -580,7 +638,8 @@ def test_two_deletions_at_the_same_moment_leave_a_closed_chat_and_the_sweep_remo
     stands before its closes (`_close_all`) when the other gets there. Then one closes the
     chat and commits, the other finds it closed and removes nothing, since it read the other
     owner as not deleted: the chat is closed with `account_deleted`, both accounts are
-    deleted, and it is kept. The sweep removes it. Skipped on SQLite, which has one writer."""
+    deleted, and it is kept. The sweep's hourly removal removes it, made due here. Skipped on
+    SQLite, which has one writer."""
     from tests.concurrency import FINISH_WITHIN, meet
 
     meeting = meet(monkeypatch, agent_chats, "_close_all", before=True, engine=migrated)
@@ -608,10 +667,12 @@ def test_two_deletions_at_the_same_moment_leave_a_closed_chat_and_the_sweep_remo
     gone = (t.human.c.id.in_([anna.id, ben.id]), t.human.c.deleted_at.is_not(None))
     assert count(migrated, t.human, *gone) == 2
 
-    assert agent_chats.sweep(migrated) == 1
+    assert agent_chats.sweep(migrated) == 0  # closed: not the minute's sweep's
+    assert rows_of(migrated, chat) == [0, 0, 2, 1]
+    assert agent_chats.remove_of_two_deleted(migrated, 0.0) == 1  # the hourly removal, due
     assert rows_of(migrated, chat) == [0, 0, 0, 0]
-    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
-    assert agent_chats.sweep(migrated) == 0
+    assert writes(migrated, lambda: swept(migrated)) == []
+    assert swept(migrated) == 0
 
 
 # The read again under the lock -----------------------------------------------------------------
@@ -779,15 +840,21 @@ def test_the_statements_of_a_run_do_not_grow_with_the_open_chats(
     make_client: ClientFactory,
     migrated: Engine,
 ) -> None:
-    """A run that finds nothing reads twice, the open chats and the chats of two deleted
-    accounts, whatever is open and whatever has closed; and what closing one chat costs does
-    not depend on the chats beside it. The closed chats of live owners are not touched."""
+    """A run that finds nothing reads once, the open chats, whatever is open and whatever has
+    closed; with the hourly removal due it reads once more, the chats of two deleted
+    accounts: two reads, beside the writes of the claim's own row on PostgreSQL. And what
+    closing one chat costs does not depend on the chats beside it. The closed chats of live
+    owners are not touched."""
 
     def run() -> int:
         return count_statements(migrated, lambda: agent_chats.sweep(migrated))
 
     def reads() -> int:
         return len(statements(migrated, lambda: agent_chats.sweep(migrated), "SELECT"))
+
+    def due() -> int:
+        """The reads of a pass with the removal due."""
+        return len(statements(migrated, lambda: swept(migrated), "SELECT"))
 
     def closing_one() -> int:
         gone = Bot(make_client, migrated, anna, web)
@@ -805,11 +872,11 @@ def test_the_statements_of_a_run_do_not_grow_with_the_open_chats(
     several(make_client, migrated, anna, ben, mine, api, 1)
     closed = closed_ones(1)
     quiet, one = run(), closing_one()
-    assert reads() == 2
+    assert reads() == 1 and due() == 2
     several(make_client, migrated, anna, ben, mine, api, 3)
     closed += closed_ones(4)
     rows = [tuple(stored(migrated, chat_id)) for chat_id in closed]
-    assert run() == quiet and reads() == 2
+    assert run() == quiet and reads() == 1 and due() == 2
     assert closing_one() == one
     assert count(migrated, t.agent_chat, t.agent_chat.c.is_open.is_(True)) == 4
     assert [tuple(stored(migrated, chat_id)) for chat_id in closed] == rows
@@ -838,3 +905,160 @@ def test_the_workers_pass_runs_the_sweep(
         monkeypatch.setattr(chat_gate, "sweep", broken)
     assert not_listening.Worker(migrated, interval=0).tick() is True
     assert stored(migrated, view["id"]).closed_reason == "membership_removed"
+
+
+# The hourly removal: when the worker asks for it ---------------------------------------------
+
+
+def closed_of_two_deleted(make_client: ClientFactory, engine: Engine) -> str:
+    """A closed chat of the agents of two more owners, both accounts deleted, kept: what two
+    deletions at the same moment leave."""
+    cara, dora = (flow.human(make_client, engine, name) for name in ("cara", "dora"))
+    hers = Bot(make_client, engine, cara, factory.project(engine, "ops", owner_id=cara.id))
+    its = Bot(make_client, engine, dora, factory.project(engine, "lab", owner_id=dora.id))
+    chat = str(opened(cara, hers, its)["id"])
+    closed_by_one_deletion_only(engine, cara, dora)
+    assert stored(engine, chat).is_open is None and rows_of(engine, chat) == [0, 0, 2, 1]
+    return chat
+
+
+def test_a_pass_within_the_hour_skips_the_read_for_two_deleted_accounts(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker's first tick asks for the removal, and no tick asks again before the hour is
+    over; then one does, and again none. A quiet pass with the removal sends one SELECT more
+    than one without, the read for two deleted accounts. A closed chat of two deleted
+    accounts is left by every pass within the hour and removed by the one after it."""
+    passes = Passes(migrated, monkeypatch)
+    assert passes.worker.removal_interval == agent_chats.REMOVAL_INTERVAL == 3600.0
+
+    def selects(reads: list[list[str]]) -> int:
+        sent = statements(migrated, lambda: reads.extend(passes.tick()), "SELECT")
+        return len(sent)
+
+    assert passes.tick() == [[]]  # the first tick: due
+    chat = closed_of_two_deleted(make_client, migrated)
+    within: list[list[str]] = []
+    quiet = selects(within)
+    passes.later(3599.0)
+    assert selects(within) == quiet and within == []  # no read, a minute or an hour less one
+    assert rows_of(migrated, chat) == [0, 0, 2, 1]  # and the chat is kept
+    passes.later(1.0)
+    assert passes.tick() == [[chat]] and rows_of(migrated, chat) == [0, 0, 0, 0]
+    assert passes.tick() == []  # the hour starts again
+    passes.later(3600.0)
+    again: list[list[str]] = []
+    assert selects(again) == quiet + 1 and again == [[]]  # a quiet pass with the read
+
+
+def test_a_started_worker_asks_for_the_removal_a_few_minutes_after_its_start(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread sets the first removal `REMOVAL_FIRST` after its start, as the jour fixe's
+    worker sets its redactions; the worker is stopped before its loop here, so the test's
+    own ticks are its passes."""
+    passes = Passes(migrated, monkeypatch)
+    assert passes.worker.removal_first == agent_chats.REMOVAL_FIRST == 300.0
+    passes.worker._stop.set()
+    passes.worker._run()  # the thread's start, and no pass of its loop
+    passes.worker._stop.clear()
+    assert passes.tick() == []
+    passes.later(299.0)
+    assert passes.tick() == []
+    passes.later(1.0)
+    assert passes.tick() == [[]]
+    assert passes.tick() == []
+
+
+def test_an_open_chat_of_two_deleted_accounts_is_removed_by_a_pass_that_skips_the_hourly_read(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Neither agent of two deleted accounts holds a membership, so the minute's read of the
+    open chats finds the chat, and the decision under its lock removes it (`_settle`): only
+    a closed chat of two deleted accounts waits for the hour."""
+    passes = Passes(migrated, monkeypatch)
+    assert passes.tick() == [[]]  # the hour's removal ran
+    chat = opened(anna, mine, theirs)["id"]
+    deleted(migrated, anna)
+    deleted(migrated, ben)
+    written_in(migrated, chat, mine, theirs)
+    assert is_open(migrated, chat) and rows_of(migrated, chat) == [1, 1, 2, 1]
+    assert passes.tick() == []  # no read for two deleted accounts
+    assert rows_of(migrated, chat) == [0, 0, 0, 0]
+
+
+def test_a_refused_claim_of_the_removal_is_asked_again_at_the_next_tick(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another pod has the removal or ran it within the hour: this worker asks at its next
+    tick, and once the removal ran here, not again before the hour is over."""
+    passes = Passes(migrated, monkeypatch)
+    asked: list[float] = []
+
+    def refused_once(_engine: Engine, interval: float, stop: Any = None) -> int | None:
+        asked.append(interval)
+        return None if len(asked) == 1 else 0
+
+    monkeypatch.setattr(agent_chats, "remove_of_two_deleted", refused_once)
+    for _ in range(4):
+        passes.tick()
+    assert asked == [3600.0, 3600.0]
+
+
+@pytest.mark.parametrize("failing", ["the-removal", "the-sweep"])
+def test_a_failure_of_the_removal_or_of_the_sweep_does_not_stop_the_other(
+    failing: str,
+    anna: flow.Human,
+    mine: Bot,
+    mate: Bot,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Each is logged and the other still runs in the same tick. A removal that failed as a
+    whole is not asked for again before the hour is over, as after one that ran."""
+    left_open = opened(anna, mine, mate)["id"]
+    stranded(migrated, anna, mate)
+    chat = closed_of_two_deleted(make_client, migrated)
+    passes = Passes(migrated, monkeypatch)
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("the read failed")
+
+    part = "_of_two_deleted" if failing == "the-removal" else "_left_open"
+    with monkeypatch.context() as fails, caplog.at_level(logging.ERROR, "maity_hub"):
+        fails.setattr(agent_chats, part, broken)
+        passes.tick()
+    logged = [r.getMessage() for r in caplog.records if r.name == "maity_hub.not_listening"]
+    if failing == "the-sweep":
+        assert logged == ["the agent chats' sweep failed"]
+        assert is_open(migrated, left_open) and rows_of(migrated, chat) == [0, 0, 0, 0]
+        return
+    assert logged == ["the agent chats' removal failed"]
+    assert not is_open(migrated, left_open) and rows_of(migrated, chat) == [0, 0, 2, 1]
+    assert passes.tick() == []  # not at the next tick
+    passes.later(3600.0)
+    assert passes.tick() == [[chat]] and rows_of(migrated, chat) == [0, 0, 0, 0]
+
+
+def test_one_pod_runs_the_removal_per_interval(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The removal has a claim of its own (`agent-chats-removal`): on PostgreSQL a second pod
+    inside the interval is refused; every other database runs one hub and claims nothing."""
+    chat = closed_of_two_deleted(make_client, migrated)
+    assert agent_chats.remove_of_two_deleted(migrated, 3600.0, pod="a") == 1
+    assert rows_of(migrated, chat) == [0, 0, 0, 0]
+    second = agent_chats.remove_of_two_deleted(migrated, 3600.0, pod="b")
+    with migrated.connect() as conn:
+        claims = {r.name: r.pod for r in conn.execute(select(t.worker_run))}
+    if migrated.dialect.name != "postgresql":
+        assert second == 0 and claims == {}
+        return
+    assert second is None and claims == {REMOVAL: "a"}  # and the worker's own claim is another

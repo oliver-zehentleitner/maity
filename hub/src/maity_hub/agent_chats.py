@@ -15,8 +15,9 @@ it, when an owner says no or a deny entry comes to cover the pair, when an agent
 membership ends or its profile is deleted, and when an owner's account is deleted. A chat that
 two ends at the same moment left open with an agent that holds no membership is closed by the
 worker's next pass (`sweep`), and so is one an account's deletion left open, with that reason;
-the same pass removes a chat both of whose owners' accounts are deleted, as the second deletion
-does.
+an open chat both of whose owners' accounts are deleted is removed by that pass, as the second
+deletion removes it, and a closed one by a pass of its own once an hour
+(`remove_of_two_deleted`).
 
 The messages, the review, the redaction, the rules per side, the resume packet and the export
 are later parts of §9.8; their tables are here already (`tables.agent_chat_message`,
@@ -36,7 +37,16 @@ from typing import Any
 from sqlalchemy import Connection, Engine, and_, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_access, chat_access_history, chat_gate, clock, paging, write_guard
+from maity_hub import (
+    chat_access,
+    chat_access_history,
+    chat_gate,
+    clock,
+    listening,
+    paging,
+    worker_runs,
+    write_guard,
+)
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.clock import ts
@@ -49,6 +59,8 @@ log = logging.getLogger(__name__)
 
 OPEN_PER_OWNER = 200  # open chats per owner that the owner opened (§1.7)
 SWEEP_BATCH = 100  # chats one read of the sweep finds; a pass reads until it finds no more
+REMOVAL_INTERVAL = 3600.0  # seconds; the pass over the chats of two deleted accounts (§2.9)
+REMOVAL_FIRST = 300.0  # seconds after the start until that pass runs the first time
 # `POST /me/agent-chats`: 20 calls an hour per human, whatever their outcome (§1.7), counted
 # for the instance.
 OPENINGS = Limiter(20, 3600, name="agent_chats.OPENINGS")
@@ -690,22 +702,14 @@ def _settle(conn: Connection, chat_id: str) -> bool:
     return True
 
 
-def sweep(engine: Engine) -> int:
-    """Close each open chat one of whose agents holds no active membership (§9.8, "Closing"):
-    with `membership_removed`, what the close at a membership's end leaves when two ends meet
-    (`membership_ended`), and with `account_deleted` when an owner's account is deleted, what
-    that deletion left open (`account_deleted`). And remove each chat both of whose owners'
-    accounts are deleted, open or closed, as the second deletion does (§2.9): what two
-    deletions at the same moment leave, each of which closed the chat and read the other
-    account as it was before. Returns how many it closed or removed.
-
-    One pass of the worker (`not_listening.Worker`) reads the open chats until it finds no
-    more, `SWEEP_BATCH` chats a read, and then the chats of two deleted accounts the same
-    way: two statements when there is nothing to do. Each chat is settled in a transaction of
-    its own, run again after a transient deadlock with a write of an owner's entries
-    (`db.retrying`); a chat whose close or removal fails is logged and the others still go
-    on (hub/context/chat-access.md, "A sweep closes an agent chat whose agent holds no
-    membership")."""
+def _settle_each(
+    engine: Engine, find: Any, what: str, stop: worker_runs.Stopping | None = None
+) -> int:
+    """Settle every chat `find` finds, `SWEEP_BATCH` chats a read, until a read finds no more
+    or `stop` is set, asked before each read: one statement when there is nothing to do.
+    Each chat is settled in a transaction of its own, run again after a transient deadlock
+    with a write of an owner's entries (`db.retrying`); a chat whose close or removal fails
+    is logged and the others still go on. Returns how many it closed or removed."""
     from maity_hub import events
     from maity_hub.db import read_transaction, retrying
 
@@ -714,20 +718,60 @@ def sweep(engine: Engine) -> int:
             return _settle(conn, chat_id)
 
     done = 0
-    for find, what in ((_left_open, "close"), (_of_two_deleted, "remove")):
-        after = ""
-        while True:
-            with read_transaction(engine) as conn:
-                ids = find(conn, after, SWEEP_BATCH)
-            for chat_id in ids:
-                try:
-                    done += retrying(partial(one, chat_id))
-                except Exception:  # one chat's failure must not stop the others
-                    log.exception("the agent chat sweep could not %s %s", what, chat_id)
-            if len(ids) < SWEEP_BATCH:
-                break
-            after = ids[-1]
+    after = ""
+    while stop is None or not stop.is_set():
+        with read_transaction(engine) as conn:
+            ids = find(conn, after, SWEEP_BATCH)
+        for chat_id in ids:
+            try:
+                done += retrying(partial(one, chat_id))
+            except Exception:  # one chat's failure must not stop the others
+                log.exception("the agent chat sweep could not %s %s", what, chat_id)
+        if len(ids) < SWEEP_BATCH:
+            break
+        after = ids[-1]
     return done
+
+
+def sweep(engine: Engine) -> int:
+    """Close each open chat one of whose agents holds no active membership (§9.8, "Closing"):
+    with `membership_removed`, what the close at a membership's end leaves when two ends meet
+    (`membership_ended`), and with `account_deleted` when an owner's account is deleted, what
+    that deletion left open (`account_deleted`). An open chat both of whose owners' accounts
+    are deleted is among them, since neither agent holds a membership, and is removed as the
+    second deletion removes it (`_settle`). Returns how many it closed or removed.
+
+    One pass of the worker (`not_listening.Worker`), every minute: it reads the open chats
+    until it finds no more, one statement when there is nothing to do (`_settle_each`;
+    hub/context/chat-access.md, "A sweep closes an agent chat whose agent holds no
+    membership"). The closed chats of two deleted accounts are not this pass's
+    (`remove_of_two_deleted`)."""
+    return _settle_each(engine, _left_open, "close")
+
+
+def remove_of_two_deleted(
+    engine: Engine,
+    interval: float = REMOVAL_INTERVAL,
+    pod: str = listening.POD,
+    stop: worker_runs.Stopping | None = None,
+) -> int | None:
+    """The hourly pass: remove each chat both of whose owners' accounts are deleted, open or
+    closed, as the second deletion does (§2.9): what two deletions at the same moment leave,
+    each of which closed the chat and read the other account as it was before. Under a claim
+    of its own, so one pod runs it per interval; every database but PostgreSQL claims
+    nothing, and there the worker's own clock keeps the hour (`not_listening.Worker.tick`).
+    Returns how many it removed, None when another pod has the pass or ran it within
+    `interval`. The pass asks the claim before each read, which renews its lease, and ends
+    where another pod has it or `stop` (the worker's) is set.
+
+    Not every minute, by decision: its read goes through every chat's participants, and
+    nobody reads a chat of two deleted accounts, so an hour costs nothing
+    (hub/context/chat-access.md, "A sweep closes an agent chat whose agent holds no
+    membership")."""
+    with worker_runs.claim(engine, "agent-chats-removal", interval, stop, pod=pod) as held:
+        if held is None:
+            return None
+        return _settle_each(engine, _of_two_deleted, "remove", held)
 
 
 # The view and the list -------------------------------------------------------------------------

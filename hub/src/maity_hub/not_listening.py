@@ -27,6 +27,7 @@ other: no runner reports its stop.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -420,15 +421,49 @@ class Worker(worker_runs.SweepWorker):
     """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5), the
     pass over an outsider's waiting claim requests (§6.5), the group chats' unread nudge
     (§9.2), the chat access sweep (§9.6) and the agent chats' sweep (§9.8), each in its own
-    `try`."""
+    `try`. Once an hour a tick also asks for the removal of the agent chats of two deleted
+    accounts (§2.9), under that pass's own claim, as the jour fixe's worker asks for its
+    redactions (`jourfixe.worker.Worker`)."""
 
     claim_name, thread_name, logger = "not-listening", "maity-not-listening", log
     failed = "the not-listening sweep failed"
     skip_in_window = True
 
     def __init__(self, engine: Engine, interval: float | None = None) -> None:
+        from maity_hub import agent_chats
+
         super().__init__(engine)
         self.interval = INTERVAL if interval is None else interval
+        self.removal_interval = agent_chats.REMOVAL_INTERVAL
+        self.removal_first = agent_chats.REMOVAL_FIRST
+        self._removal_due = 0.0
+
+    def _run(self) -> None:
+        # The first removal a few minutes after the start, then one an interval. Its claim
+        # still gives one pass an interval across pods, so of pods that start together one
+        # runs it.
+        self._removal_due = time.monotonic() + self.removal_first
+        super()._run()
+
+    def tick(self) -> bool:
+        if not super().tick():
+            return False  # a window skips the removal too
+        if time.monotonic() < self._removal_due:
+            return True
+        try:
+            from maity_hub import agent_chats
+
+            ran = agent_chats.remove_of_two_deleted(
+                self.engine, self.removal_interval, stop=self._stop
+            )
+        except Exception:
+            log.exception("the agent chats' removal failed")
+            ran = 0  # the next one an interval from now, as after a pass
+        # A refused claim is asked again at the next tick, not an interval later: this
+        # clock and the database's, which the claim compares, are not the same clock.
+        if ran is not None:
+            self._removal_due = time.monotonic() + self.removal_interval
+        return True
 
     def step(self, held: worker_runs.Claim) -> None:
         from maity_hub import chat_gate, chat_unread, holder_stalled
@@ -462,7 +497,8 @@ class Worker(worker_runs.SweepWorker):
         try:
             from maity_hub import agent_chats
 
-            # A chat left open with an agent that holds no membership (§9.8, "Closing").
+            # A chat left open with an agent that holds no membership (§9.8, "Closing"). The
+            # closed chats of two deleted accounts are the hourly removal's (`tick`).
             agent_chats.sweep(self.engine)
         except Exception:
             log.exception("the agent chats' sweep failed")
