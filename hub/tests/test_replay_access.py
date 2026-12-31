@@ -497,6 +497,9 @@ EXPECTED = {
     "abuse_report",
     "account_briefings",
     "agent",
+    # agent_chat: the opening (§9.8), replayed only to a caller who reads the chat now, as its
+    # GET decides: one of the two owners (routes/agent_chats `_sees`, test_agent_chats).
+    "agent_chat",
     "attachment",
     "avatar",
     "blind_redaction",

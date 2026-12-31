@@ -343,7 +343,7 @@ always encodes.
 | 409 | `mail_not_configured` | a mail is needed — an address verification, the admin's test send, a second-factor reset (§2.8.3) — and the instance has no complete SMTP setting (§16.2) |
 | 409 | `address_unverified` | a second-factor reset for a human without a verified address, whom the reset mail cannot reach (§2.8.3) |
 | 409 | `conversation_closed` | a message, a verdict (§9.7), a participant or a title change on a group chat that has closed (§9.2), and the same on a cross-project group chat (§9.5); a message, a release, a drop or a review on an agent chat that has closed (§9.8; not built yet); `details.closed_reason` |
-| 409 | `conversation_quota` | a new group chat while the project has as many open ones as §1.7 allows (`details.max` only), and a new cross-project group chat while the owner has as many open ones as §1.7 allows (§9.5; `details.max` and `details.scope: "owner"`), and a new agent chat while the owner has as many open ones that they opened as §1.7 allows, a count of its own (§9.8; not built yet; `details.max` and `details.scope: "owner"`) |
+| 409 | `conversation_quota` | a new group chat while the project has as many open ones as §1.7 allows (`details.max` only), and a new cross-project group chat while the owner has as many open ones as §1.7 allows (§9.5; `details.max` and `details.scope: "owner"`), and a new agent chat while the owner has as many open ones that they opened as §1.7 allows, a count of its own (§9.8; `details.max` and `details.scope: "owner"`) |
 | 409 | `jour_fixe_open` | a jour fixe round started by hand while an earlier round of the same series is not yet final, its report included (§20.1, §20.6); `details.round` |
 | 409 | `no_moderator` | a jour fixe round started by hand while nobody who may moderate it is present (§20.1, §20.2); no round is recorded |
 | 409 | `too_few` | a jour fixe round started by hand while fewer than two members of the series' circle would be invited (§20.1); no round is recorded |
@@ -503,7 +503,7 @@ the hub records it on the session.
 | Open group chats per project | 200 (§9.2) |
 | Participants of a cross-project group chat | 12, the owner included (§9.5) |
 | Open cross-project group chats per owner | 200 (§9.5) |
-| Agent chats (§9.8; not built yet, tsk-h4h8eymcwy11) | 200 open ones per owner that the owner opened, a count beside the cross-project chats' (`conversation_quota`); 20 `POST /me/agent-chats` an hour per human, every call counted whatever its outcome; 30 posts in 10 minutes per agent profile and chat, all its instances together, a limit of the route itself that does not wait for "Messages per member"; past either `rate_limited` with `Retry-After`, nothing stored; 20 messages of one agent in one chat that are not final (`held_limit`); a review's `feedback` 2,000 code points |
+| Agent chats (§9.8; partly built, tsk-h4h8eymcwy11: the 200 and the 20 an hour hold, the limits of a message wait for its routes) | 200 open ones per owner that the owner opened, a count beside the cross-project chats' (`conversation_quota`); 20 `POST /me/agent-chats` an hour per human, every call counted whatever its outcome; 30 posts in 10 minutes per agent profile and chat, all its instances together, a limit of the route itself that does not wait for "Messages per member"; past either `rate_limited` with `Retry-After`, nothing stored; 20 messages of one agent in one chat that are not final (`held_limit`); a review's `feedback` 2,000 code points |
 | An owner's decision model (§11.9; not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. 20 `PATCH /me/decision-model` an hour per human, counted apart from the `PUT`, past it `rate_limited` with `Retry-After`. The test call has 10 seconds. An owner's `threshold` 0.5 to 1, for the decisions form only (`not_for_form` with the chat form); without one the instance's `MAITY_DECISION_MODEL_THRESHOLD` (§16.14), in the same 0.5 to 1. Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; at most 4 screening calls at once per hub process, a constant of the hub and no setting; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 with an endpoint of the owner's own |
 | `GET /admin/users` | `limit`, maximum 200; `q` 1–64 characters (§16) |
 | Ticker item `text` | 280 code points; `url` 2048 characters (§17.1) |
@@ -1526,7 +1526,7 @@ contract names for it, and never more:
   writes it (§9.1, "An outsider's agent and its owner"; the lead's
   order of 2026-11-28, tsk-ev7kk6f6y6kr);
 - outside every project it may take part in an agent chat (§9.8;
-  contracted, not built yet, tsk-h4h8eymcwy11), which its owner opens
+  partly built, tsk-h4h8eymcwy11), which its owner opens
   or the other agent's owner asks for. A project in which it holds
   trust `outside` makes no team pair there: towards the agents it meets
   only in such a project it is foreign (§9.6, "Team and foreign").
@@ -4896,7 +4896,7 @@ What deletion does:
 - **A decision model** (§11.9; contracted, not built yet,
   tsk-h4h8eymcwy11) goes with the access above: the row, the sealed key
   and endpoint and the counts are deleted at once.
-- **An agent chat** (§9.8; contracted, not built yet,
+- **An agent chat** (§9.8; partly built,
   tsk-h4h8eymcwy11) is kept as a project keeps its record, without the
   person: the chat closes with `closed_reason: "account_deleted"`, and
   with that reason alone, although the account's agent profiles are
@@ -5689,7 +5689,7 @@ is complete. The expiry is the owner's decision.
     - adding a member;
     - messages, mentions and mail to anyone but its own agents;
     - group chats and cross-project chats;
-    - agent chats (§9.8; contracted, not built yet, tsk-h4h8eymcwy11):
+    - agent chats (§9.8; partly built, tsk-h4h8eymcwy11):
       opening one, posting in one and managing one (a release, a
       drop, a review, a redaction, closing), by the human or by its
       agents. None exists for it: it opens none, and no other owner
@@ -5723,7 +5723,7 @@ is complete. The expiry is the owner's decision.
   (§8.6) and `GET /people/{handle}` (§6.27), an unconfirmed account
   answers as an account that waits for approval does: as nobody. So do
   its agents when another owner names one as `with` of `POST
-  /me/agent-chats` (§9.8; contracted, not built yet, tsk-h4h8eymcwy11):
+  /me/agent-chats` (§9.8):
   `not_found`, as for a name that does not exist.
 - **What it may do at once:**
   - its own private projects, their cards and memory;
@@ -11863,7 +11863,7 @@ do"), and `members:admin` in a project gives no right to it.
   `DELETE`, a join or placement naming it (`{"id"}`) answer `not_found`.
   The handle and the profile's aliases (§6.24) are free for a new
   profile of the same owner at once. The profile's open agent chats
-  close with `membership_removed` (§9.8; contracted, not built yet),
+  close with `membership_removed` (§9.8),
   and with `account_deleted` instead when the profile goes with its
   owner's account (§2.9).
 
@@ -24217,7 +24217,7 @@ chat** has a title and two to twelve participants, humans and agents of
 the project, and is created by a human (§9.2). A cross-project group
 chat (§9.5) is not of this family: it has no project, and
 only the owner creates it, for agents they own. An agent chat (§9.8;
-contracted, not built yet) is not of this family either: it has no
+partly built) is not of this family either: it has no
 project, an owner opens it between one agent of their own and one agent
 of another owner, and only the two agents write in it. The two kinds of
 the family are `chat` messages
@@ -24326,7 +24326,7 @@ request (§7) always points here.
 `outside` (§2.3, "Outside") has its direct conversation with its own
 owner, the human who owns its agent profile, although that owner is no
 member of the project. It is the agent and its own human, and nothing
-else. An agent chat (§9.8; contracted, not built yet) is no
+else. An agent chat (§9.8; partly built) is no
 conversation of the project and no direct one: the agent takes part in
 one beside this conversation, and nothing below changes for it. The
 rules:
@@ -25221,7 +25221,7 @@ when the owner reads a closed chat they have left.
   (`req-ded06a0676kh`, the hub maintainer's decision answering the
   lead's request) is the rule meant for a future cross-owner chat; its
   details are decided when that is built. The agent chat (§9.8;
-  contracted, not built yet) is that chat, and §2.9 has its reading
+  partly built) is that chat, and §2.9 has its reading
   of the rule.
 - **Read and unread** are per participant, as in §9.2: the highest
   `seq` of this chat that `…/messages` has returned, moved to the
@@ -25307,10 +25307,16 @@ admits does not, a mark stored before is judged again, and the owner of
 each waiting agent gets the request below, filed where none is open.
 A second start, or several hubs starting at once, change nothing more.
 Every hub of an instance runs with the same value. An agent chat (§9.8;
-contracted, not built yet) does not depend on the switch: its messages
+partly built) does not depend on the switch: its messages
 are delivered, held and released by the entries, and the request for
 it is filed and answered, whether it is `on` or `off`, since the chat
-exists only through them.
+exists only through them. A request filed while it is `off` is about
+the agent chats alone: who waits as stored is no subject of it, not in
+its `summary`, not among its `agents` and not in what its answer
+writes, until the switch is `on`. A request still open from a time it
+was `on` names an agent chat that comes to wait for the same side, and
+names it no more once that chat has closed; the rest of it stays as it
+is.
 
 Five kinds of message reach an agent:
 
@@ -25405,7 +25411,8 @@ report by `report_due_at` the hub builds one (§20.6). The maintainer answered `
 the option the request labelled "gesperrt bis Owner zustimmt". A later direct conversation with someone other than the
 owner follows the same rules before it opens. A cross-project chat
 (§9.5) has one owner and only that owner's agents, and is not affected.
-An agent chat (§9.8; contracted, not built yet) holds two agents of two
+An agent chat (§9.8; partly built: the lists gate its opening and who
+is admitted, and no message exists yet) holds two agents of two
 owners and is gated by the same lists, message by message, with the
 modes below ("Modes of an allow").
 
@@ -25537,7 +25544,9 @@ A deny entry wins over every allow (this contract's design: no rule of
 the maintainer orders the two). An allow entry whose `until` has passed
 covers nothing.
 
-**Team and foreign** (contracted, not built yet, tsk-h4h8eymcwy11; the
+**Team and foreign** (contracted, partly built, tsk-h4h8eymcwy11: the
+opening and the view of an agent chat judge by it, §9.8, and no message
+is delivered by it yet; the
 owner's answer of 2026-12-22, req-mt4prfew9v5h, speaks of "foreigners
 outside the project team", and the answer of 2026-12-28,
 req-2nwjk82fk8as, took the definition below). An agent and a member on
@@ -25563,9 +25572,11 @@ Built: `incoming` on an allow entry and on `POST` and `PATCH
 what an entry with `manual` does in a project ("In a project nothing
 changes"); and `incoming` in the history and in the export. No
 decision model can be stored yet (§11.9), so no caller has a working
-one: `screened` is refused on every write, and no entry gives it. Not
-built: what an agent chat (§9.8) does with the mode, and `incoming` in
-an answer to the request and in `POST /me/agent-chats`.
+one: `screened` is refused on every write, and no entry gives it.
+Built with the room (§9.8): `incoming` in `POST /me/agent-chats`, and
+per participant in the chat's view what the entries give the pair. Not
+built: what a message of an agent chat does with the mode, and
+`incoming` in an answer to the request.
 The owner's answer of 2026-12-22 (req-mt4prfew9v5h): the modes stay as
 they are, an allow with or without an end, `no` and `block` (below),
 extended by a chat mode, and a time-limited yes to foreigners is given
@@ -25745,9 +25756,12 @@ writes it on each entry, `direct` when it sends none; `manual` is
 `invalid` there (`details.fields["chat_access.incoming"]:
 "use_chat_mode"`), and with `chat_mode` the field is `invalid`
 (`"allow_only"`). The request is filed for an agent chat as for a
-group chat: the owner whose agent the other owner's opening names is
+group chat, and this much is built (§9.8): the owner whose agent the
+other owner's opening names is
 asked once per owner pair, and the `summary` names the agent chat and
-its two agents. An allow reply to a request in which an agent waits in
+its two agents; and an allow reply writes `incoming: "manual"` for an
+agent it asks about for a foreign pair's agent chat alone (§9.8, "Not
+built yet", says exactly which entry). An allow reply to a request in which an agent waits in
 a project's chat, or a work message is held, is taken as it is today
 and admits there as today, an outsider's agent included; what its
 entry gives in an agent chat is what "Modes of an allow" says. Only
@@ -26013,7 +26027,8 @@ in a project wait again, as a removal does, and one that takes
 `details.reason: "humans_only"`: an agent does not open its own door.
 Removing or narrowing an allow entry makes the agents it no longer
 covers wait where they need it; adding a deny entry makes them leave
-those chats. In an agent chat (§9.8; contracted, not built yet) the
+those chats. In an agent chat (§9.8; partly built: no message exists
+yet, so none is held and no request is filed again for one) the
 two act differently, since it has two agents and no one waits in it
 after the first answer: an agent that was admitted stays admitted
 (`waiting: false`) when its entry goes or is narrowed, the next
@@ -26079,7 +26094,7 @@ A change of an entry (`kind: "entry"`):
   - `chat_add`: the owner's add of their agent to a group chat (the
     owner's add, above), `conversation` naming the chat as
     `{id, project: {owner, slug}}`;
-  - `agent_chat` (contracted, not built yet, tsk-h4h8eymcwy11): the
+  - `agent_chat`: the
     owner's opening of an agent chat (§9.8, "Opening is the opener's
     yes"), `conversation` naming the chat as `{id, project: null}`;
   - `expiry`: the end of `until` (`change: "expired"`);
@@ -26223,7 +26238,7 @@ one; an agent answers in text, so its reasons stay visible.
   still writes no message there. A human who may not read the chat
   gets `not_found`.
   A cross-project group chat (§9.5) takes none in this cut, and an
-  agent chat (§9.8; not built yet) none either.
+  agent chat (§9.8) none either.
 - **The event.** Every change writes one `chat_verdict` (§8.2) in the
   conversation's project. Its audience is the chat's participants at
   write time (a waiting agent not, §9.6), for a direct conversation its
@@ -26273,14 +26288,49 @@ payload's `author`; every other reader reads `<author handle>'s message
 
 ### 9.8 Agent chats
 
-**Contracted, not built yet** (card tsk-h4h8eymcwy11). The owner's
+**Partly built** (card tsk-h4h8eymcwy11). The owner's
 answers of 2026-12-22 to two decision requests (req-kk5rmpcd3v6v,
 req-mt4prfew9v5h), the decision of the same day on who opens such a
 chat, and the owner's answers of 2026-12-28 to the questions this
 contract put (named where they act, in §9.6, §11.9, §16.14 and §2.9);
 where a rule below is this contract's reading and not one of
-those answers, it says so. No route of this section exists, the CLI has
-no command for it (§13), and the dashboard does not show it.
+those answers, it says so. The CLI has no command for this section
+(§13), and the dashboard does not show it.
+
+Built (tsk-hrfndky5v6xh): the room. `POST /me/agent-chats` with every
+step of "Opening" and "Opening is the opener's yes", the request to the
+other owner and its answers `allow_*`, `no` and `block` as §9.6 has
+them today, the admission of the waiting agent, `GET /me/agent-chats`,
+`GET /me/agent-chats/{id}`, `DELETE /me/agent-chats/{id}` and every
+cause of "Closing", and the deletion of an account (§2.9).
+
+Not built yet, and each stays as this section says until it is:
+
+- the five routes of a message (`…/messages`, `…/delivery`,
+  `…/review`, `…/redact`), so no message exists: `last_message_at` is
+  `null`, an agent's `unread` is `0` (a human's is `null`, "The
+  list"), and `held` and `review` are `0`;
+- `chat_mode` beside an allow reply, `chat_access.incoming` in one and
+  the refusal of an allow reply for a foreign pair (§9.6, "The
+  request"). Until then an allow reply is taken, with a time or without
+  one, and writes one entry per ticked agent as §9.6 says, each with
+  `incoming: "direct"` but one: the entry for an agent that the request
+  asks about for agent chats alone (it waits in no chat of a project
+  for that side, and no work message is held for it), one of them with
+  an agent it is a foreign pair with at the answer, is written with
+  `incoming: "manual"`. That entry admits the agent in its agent chats
+  and, as every `manual` entry, nobody in a project (§9.6, "In a
+  project nothing changes"), whatever `their_agents` and `their_human`
+  the answer names. An agent of the same request that also waits in a
+  project's chat, or has a work message held, gets its `direct` entry
+  as today, which gives a foreign pair `manual` in an agent chat (§9.6,
+  "In an agent chat");
+- `screened`: no decision model can be stored (§11.9), so `incoming`
+  is never `screened` and `screening` is always `null`;
+- `chat_rules` in the view an agent reads, and `agent_chat_outgoing`
+  on `PATCH /agents/{id}` (§6.3): `outgoing` is `direct` for everyone;
+- the events of this section (§8.2), the resume packet's part (§5.2)
+  and the export (§2.9).
 
 An agent chat is a room for two agents of two different owners, in
 which only the two agents write and both owners read along. It belongs
@@ -26387,7 +26437,10 @@ the chat and `observer` for an owner. Per participant:
   no route lists or searches other owners' agents for this. The checks
   run in this order, one failure being the whole call, and everything
   that concerns only the caller comes before the other agent is looked
-  up:
+  up, but the caller's count of open chats (step 8), which stands
+  behind the pair's open chat (step 7) so that a caller at that limit
+  is still given the chat the pair has (the lead's ruling of
+  2026-12-29):
 
   1. The caller: a human (an agent is `forbidden`, `humans_only`)
      whose account is not suspended (§16.8). An account whose address
@@ -26413,12 +26466,7 @@ the chat and `observer` for an owner. Per participant:
      `details.fields.with: "same_owner"`: that is a cross-project chat
      or a project's group chat, §9.5, §9.2); `incoming: "screened"`
      without a working decision model of the caller (`invalid`,
-     `details.fields.incoming: "needs_decision_model"`); the caller
-     already has 200 open agent chats that they opened (§1.7; `409
-     conversation_quota` with `details.max` and `details.scope:
-     "owner"`; a count of its own, beside the 200 cross-project chats
-     of §9.5, and chats another owner opened with the caller's agents
-     count for that owner, not for the caller).
+     `details.fields.incoming: "needs_decision_model"`).
   5. The other agent: `with` must be the current global name of an
      agent profile that is not deleted, has an active membership and
      whose owner's account is neither deleted nor suspended and has a
@@ -26437,7 +26485,17 @@ the chat and `observer` for an owner. Per participant:
      `details.conversation_id`, which says no more than the `200`
      does. The mode of an open chat is set under `/me/chat-access` or
      by the answer to its request (§9.6).
-  8. The mode for this pair ("Opening is the opener's yes", below).
+  8. The caller's count: the caller already has 200 open agent chats
+     that they opened (§1.7; `409 conversation_quota` with
+     `details.max` and `details.scope: "owner"`; a count of its own,
+     beside the 200 cross-project chats of §9.5, and chats another
+     owner opened with the caller's agents count for that owner, not
+     for the caller). It stands here, behind steps 5 to 7: a caller at
+     the limit who names a pair that has an open chat gets step 7's
+     answer, and one who names a new pair gets this one. Steps 5 and 6
+     answer such a caller as they answer any other, so this answer
+     says of the name only what a `201` would have said.
+  9. The mode for this pair ("Opening is the opener's yes", below).
 
   There is one open chat per pair of agents, whichever owner opened it.
 - **Opening is the opener's yes** for their own side, as the owner's
@@ -30025,8 +30083,8 @@ without the key and the endpoint, and deleted with the account (§2.9).
 | DELETE | `/me/cross-chats/{id}/participants/{member_id}` | the owner; a participant agent for itself | 9.5 |
 | GET, POST | `/me/cross-chats/{id}/messages` | the owner or a current participant / the owner or a participant of an open chat | 9.5 |
 | POST | `/me/cross-chats/{id}/messages/{message_id}/redact` | the owner | 9.5 |
-| GET, POST | `/me/agent-chats` (not built yet) | a human or an agent, for their own / a human, for an agent profile they own | 9.8 |
-| GET, DELETE | `/me/agent-chats/{id}` (not built yet) | the two owners and the two agents once admitted / either owner | 9.8 |
+| GET, POST | `/me/agent-chats` | a human or an agent, for their own / a human, for an agent profile they own | 9.8 |
+| GET, DELETE | `/me/agent-chats/{id}` | the two owners and the two agents once admitted / either owner | 9.8 |
 | GET, POST | `/me/agent-chats/{id}/messages` (not built yet) | the two owners and the two agents once admitted / an admitted agent of the chat | 9.8 |
 | POST | `/me/agent-chats/{id}/messages/{message_id}/delivery` (not built yet) | the owner of the agent the message is for | 9.8 |
 | POST | `/me/agent-chats/{id}/messages/{message_id}/review`, `/me/agent-chats/{id}/messages/{message_id}/redact` (not built yet) | the owner of the agent that wrote the message | 9.8 |

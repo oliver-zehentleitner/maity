@@ -167,6 +167,8 @@ PENDING = {
     "/me/briefings/versions",  # takes `text`, which this test's call does not name
     "/me/broadcasts",
     "/me/conversations",
+    "/me/agent-chats",
+    "/me/agent-chats/{}",
     "/me/cross-chats",
     "/me/cross-chats/{}",
     "/me/cross-chats/{}/messages",
