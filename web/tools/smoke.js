@@ -8590,6 +8590,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const orpNope = await orpPost("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "role:nope", body: "Anyone?" })
       .then(() => "sent", (e) => JSON.stringify(e.details && e.details.fields));
     expect(orpNope === JSON.stringify({ to: "unknown_role" }), "own roles: a message to a role the project does not have is refused unknown_role " + orpNope);
+    const orpNoTo = await orpPost("/projects/maintainer/maity/events", { kind: "message", type: "notice", body: "Anyone?" })
+      .then(() => "sent", (e) => JSON.stringify(e.details && e.details.fields));
+    expect(orpNoTo === JSON.stringify({ to: "required" }), "own roles: a message with no recipient is refused required, as the hub does " + orpNoTo);
 
     // The roles arriving late: each picker drawn before the roles read answers keeps the choice made meanwhile, gains
     // the own roles, and the role memory's entries name their base once it is known.

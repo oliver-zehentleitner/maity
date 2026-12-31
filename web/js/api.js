@@ -6782,7 +6782,8 @@ window.Maity = window.Maity || {};
       const members = file(m[1], "members.json", path).items;
       // §8.4: everyone, trust:owner or trust:admin, a role (§2.3, a project's own role too) or a member.
       const to = body.to || "";
-      if (!(to === "all" || ["trust:owner", "trust:admin"].includes(to) || (to.startsWith("role:") && roleBaseIn(m[1], to.slice(5), path) !== null)
+      if (!to) errors.to = "required";  // a message names its recipient, as the hub answers a missing one
+      else if (!(to === "all" || ["trust:owner", "trust:admin"].includes(to) || (to.startsWith("role:") && roleBaseIn(m[1], to.slice(5), path) !== null)
         || members.some((x) => x.id === to))) {
         // An unknown role: or trust: token is unknown_role, as the hub answers it; a writer with trust
         // outside hears not_a_member for it too, so nothing tells it which roles the project has.
