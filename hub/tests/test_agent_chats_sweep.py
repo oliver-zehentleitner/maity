@@ -1,10 +1,13 @@
 """docs/api.md §9.8, "Closing": the sweep that closes an agent chat one of whose agents holds
-no active membership (`agent_chats.sweep`), what it leaves alone, and where it runs.
+no active membership (`agent_chats.sweep`), with which reason, what it leaves alone, and
+where it runs.
 
 The state it is for is the one two ends at the same moment leave: the membership is ended,
 the chat is open. The tests make it by ending the membership through its route while the close
 at a membership's end is switched off (`stranded`), which is what each of the two removals
-does when it still reads the other membership as active."""
+does when it still reads the other membership as active. A deleted account's chat left open
+is made the same way: the deletion runs whole, its closes of an agent chat do not
+(`deleted`)."""
 
 from __future__ import annotations
 
@@ -194,24 +197,43 @@ def test_a_deleted_profiles_chat_left_open_closes_with_the_same_reason(
     assert shown(anna, view["id"])["closed_reason"] == "membership_removed"
 
 
-def test_a_chat_of_a_deleted_account_is_left_as_it_is(
-    anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
-) -> None:
-    """§9.8: an account's end closes with `account_deleted`, "never `membership_removed`". A
-    chat that this deletion did not see is therefore not the sweep's to close; the other
-    owner still closes it."""
-    view = opened(anna, mine, theirs)
-    hub = anna.client.app.state.settings  # type: ignore[attr-defined]
+def deleted(engine: Engine, who: flow.Human, *, closing: bool = False) -> None:
+    """Delete the account, and unless `closing` leave its agents' chats open: the deletion
+    runs whole, with every profile and membership of the account, and none of its closes of
+    an agent chat does."""
+    hub = who.client.app.state.settings  # type: ignore[attr-defined]
     with pytest.MonkeyPatch.context() as off:
-        for close in ("account_deleted", "membership_ended", "profile_deleted"):
+        for close in () if closing else ("account_deleted", "membership_ended", "profile_deleted"):
             off.setattr(agent_chats, close, nothing)
-        with events.transaction(migrated) as conn:
-            account_deletion.delete_account(conn, hub, ben.id)
+        with events.transaction(engine) as conn:
+            account_deletion.delete_account(conn, hub, who.id)
+
+
+@pytest.mark.parametrize("without", ["the-deleted-owners-agent", "the-other-owners-agent-too"])
+def test_a_chat_of_a_deleted_account_left_open_is_closed_with_account_deleted_and_the_time(
+    without: str, anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
+) -> None:
+    """§9.8: an account's end closes with `account_deleted`, "never `membership_removed`",
+    although the deleted account's agent holds no membership, and also when the other
+    owner's agent holds none either. A second run writes nothing."""
+    view = opened(anna, mine, theirs)
+    if without == "the-other-owners-agent-too":
+        stranded(migrated, anna, mine)
+    deleted(migrated, ben)
     assert is_open(migrated, view["id"]) and active(migrated, theirs) == 0
+    before = clock.now()
+    assert agent_chats.sweep(migrated) == 1
+    row = stored(migrated, view["id"])
+    assert row.is_open is None and row.closed_reason == "account_deleted"
+    assert row.closed_by is None
+    assert before - timedelta(seconds=1) <= row.closed_at <= clock.now() + timedelta(seconds=1)
+    closed = shown(anna, view["id"])
+    assert closed["closed_reason"] == "account_deleted"
+    gone = next(p for p in closed["participants"] if p["owner_id"] == ben.id)
+    assert gone["handle"] is None and gone["deleted"] is True
+    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
     assert agent_chats.sweep(migrated) == 0
-    assert is_open(migrated, view["id"])
-    closed = anna.delete(f"/me/agent-chats/{view['id']}")
-    assert closed.status_code == 200 and closed.json()["closed_reason"] == "closed_by_owner"
+    assert tuple(stored(migrated, view["id"])) == tuple(row)
 
 
 # The request, as at every other close ----------------------------------------------------------
@@ -270,6 +292,69 @@ def test_the_sweep_leaves_what_the_close_at_a_memberships_end_leaves(
     assert agent_chats.sweep(migrated) == 1
     assert left(by_sweep["id"]) == expected
     assert len(requests(migrated, ben.id, "withdrawn")) == 2
+
+
+def test_the_sweep_leaves_what_the_close_at_an_accounts_deletion_leaves(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    make_client: ClientFactory,
+    web: str,
+    migrated: Engine,
+) -> None:
+    """Two accounts deleted, each with a chat its own agent opened, so Anna is asked, and one
+    Anna opened, so the account is asked: the first account's chats closed by its deletion,
+    the second's left open by it and closed by the sweep. The same rows but for their ids,
+    times and pairs, the same request to Anna, withdrawn, and the deleted account's own
+    request withdrawn in both. Neither close writes an event of its own, so there is none to
+    compare."""
+    cara = flow.human(make_client, migrated, "cara")
+    hers = Bot(make_client, migrated, cara, factory.project(migrated, "ops", owner_id=cara.id))
+    second = Bot(make_client, migrated, anna, web)
+
+    def chats(owner: flow.Human, agent: Bot) -> list[str]:
+        return [opened(owner, agent, mine)["id"], opened(anna, second, agent)["id"]]
+
+    def asked(owner: str, side: str) -> list[tuple[Any, ...]]:
+        return [(r.status, r.withdraw_reason, r.answer, r.withdrawn_at is not None)
+                for r in requests(migrated, owner, None) if r.proposal["side"] == side]  # fmt: skip
+
+    def left(owner: flow.Human, ids: list[str]) -> tuple[Any, ...]:
+        rows = [stored(migrated, chat_id) for chat_id in ids]
+        with migrated.connect() as conn:
+            parts = agent_chats.participants(conn, ids)
+        return (
+            [(r.is_open, r.closed_reason, r.closed_by, r.created_by == anna.id, r.next_seq,
+              r.closed_at is not None) for r in rows],  # fmt: skip
+            [[(p.slot, p.owner_id == anna.id, p.admitted_at is not None) for p in parts[chat_id]]
+             for chat_id in ids],  # fmt: skip
+            asked(anna.id, owner.id),
+            [(r[0], *r[2:]) for r in asked(owner.id, anna.id)],
+            [[(p["owner_id"] == anna.id, p.get("deleted"), p["handle"] is None)
+              for p in shown(anna, chat_id)["participants"]] for chat_id in ids],  # fmt: skip
+        )
+
+    by_deletion = chats(cara, hers)
+    assert [r[0] for r in asked(anna.id, cara.id) + asked(cara.id, anna.id)] == ["open", "open"]
+    deleted(migrated, cara, closing=True)
+    expected = left(cara, by_deletion)
+    assert [r[:3] for r in expected[0]] == [(None, "account_deleted", None)] * 2
+    assert [r[0] for r in expected[2] + expected[3]] == ["withdrawn", "withdrawn"]
+
+    by_sweep = chats(ben, theirs)
+    deleted(migrated, ben)
+    assert all(is_open(migrated, chat_id) for chat_id in by_sweep)
+    assert [r[0] for r in asked(anna.id, ben.id)] == ["open"]  # the sweep's to withdraw
+    mid = asked(ben.id, anna.id)
+    assert agent_chats.sweep(migrated) == 2
+    assert left(ben, by_sweep) == expected
+    # The one difference is not the sweep's: the deleted account's own request was withdrawn
+    # by the deletion in both cases, with the chat's close in the first and with the account's
+    # other personal requests in the second, and so with another text. The sweep, which runs
+    # after the account is gone, writes nothing to it.
+    assert asked(cara.id, anna.id) == [("withdrawn", "withdrawn", None, True)]
+    assert asked(ben.id, anna.id) == mid == [("withdrawn", "the account was deleted", None, True)]
 
 
 # The read again under the lock -----------------------------------------------------------------
