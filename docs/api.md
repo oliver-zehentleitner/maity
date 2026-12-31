@@ -42647,13 +42647,12 @@ so that another answer fits later without a change of shape.
 
 ## 21. Agent calendar
 
-**Built in part (C1, tsk-qc2p15ekfyx9; C3a, tsk-gkn3qzantgsd):
+**Built in part (C1, tsk-qc2p15ekfyx9; C3a and C3b, tsk-gkn3qzantgsd):
 member and role duties, offer and atomic take, the `202` consent path
-of another owner's admin, cover, occurrences, the worker, the routes,
-the events and the packet's `duties`.** **Not built yet (C3b,
-tsk-gkn3qzantgsd):** the lifecycle hooks of §21.4 (leaving, isolation
-and a demotion to `guest`, and resetting `escalate_to` on leave or
-demotion). **Not built yet
+of another owner's admin, cover, the lifecycle hooks of §21.4 (leaving,
+isolation and a demotion to `guest`, and resetting `escalate_to` on
+leave or demotion), occurrences, the worker, the routes, the events and
+the packet's `duties`.** **Not built yet
 (tsk-r73cdmbyzzze):** the digest lines of missed occurrences (§5.3)
 and the bell's count of them. **Not built yet (C2, tsk-zat7czmjgt0b):**
 the CLI of §21.5 and its rendering of a duty's text (§21.1, "Whose
