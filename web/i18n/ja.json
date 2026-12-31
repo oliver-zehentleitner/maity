@@ -4868,6 +4868,8 @@
   "runners.pair.service.check":"ツールとフォージにログインしたら、そのユーザーとしてチェックします。まだ足りないものを表示します:",
   "runners.pair.service.repair_stop": "サービスを停止し、その認証情報を脇へ移します。認証情報がある間 pair は拒否し、このペアリングはいずれにせよそれを失効させます。",
   "runners.pair.service.repair_line": "maity-runner として、install の設定で再ペアリングします。この行は一度だけ表示され、{time} に期限切れになります:",
+  "runners.pair.service.repair_start": "サービスを再び起動します。新しい認証情報で立ち上がります:",
+  "runners.pair.service.repair_check": "そのユーザーとしてチェックします。まだ足りないものを表示します:",
   "runners.pair.service.login": "ランナーがツールをインストールしたら、maity-runner としてログインします。選んだツールごとに、2 行ある場合は 1 行目がランナーのインストールしたバージョンを表示し、2 行目は <version> をそのバージョンに置き換えて起動します。",
   "runners.pair.service.login_agy": "2 行目は maity-runner のホーム ({home}) で agy を起動します。そこで一度サインインし、最初の質問に答えてください。ランナーは agy がインストールされ次第、サインインの有無にかかわらず提供します。代わりに maity-runner 用に自分でインストールした agy を使うなら、[harness.antigravity] から install と update を外してください (docs/runners.md、Antigravity (agy))。",
   "runners.pair.service.login_codex": "2 行目は maity-runner のホーム ({home}) で codex login を実行します。ログインから 1 分以内にランナーは Codex を提供します。それまでは、ここにあるランナーのカードがログイン待ちと表示します。",

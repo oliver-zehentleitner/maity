@@ -474,6 +474,46 @@ def _cross_chats(packet: dict[str, Any]) -> list[str]:
     )
 
 
+# An id the CLI puts in a path, as `commands.common.FETCHABLE_ID` (which imports this module,
+# so it cannot be imported here; a test keeps the two the same).
+_PATH_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", re.ASCII)
+
+
+def _agent_chats(packet: dict[str, Any]) -> list[str]:
+    """Each agent chat with unread messages or with rules (§5.2 `agent_chats`, §13), in the
+    packet's order: the other agent, the chat, its unread count and the GET that reads them,
+    the owner's rules for that side under it, without the `In:` line, since they stand under
+    their chat. Every chat with rules is listed; of those without, at most UNREAD_CHATS.
+    No message text: an agent chat's text is read from the chat. An id the CLI would not put
+    in a path is named without the GET."""
+    lines: list[str] = []
+    more = 0
+    plain = 0
+    for c in _items(packet.get("agent_chats")):
+        rules = _items(c.get("chat_rules"))
+        unread = _count(c.get("unread"))
+        if not rules and not unread:
+            continue
+        if not rules:
+            plain += 1
+            if plain > UNREAD_CHATS:
+                more += 1
+                continue
+        raw = c.get("id")
+        other = obj(c.get("with"))
+        name = inline(other.get("name") or other.get("member_id") or "?")
+        state = f"{unread} unread, closed" if c.get("closed_at") else f"{unread} unread"
+        if isinstance(raw, str) and _PATH_ID.fullmatch(raw):
+            read = f": GET /me/agent-chats/{raw}/messages?unread=true"
+            lines.append(f"  {name} {raw} ({state}){read}")
+        else:
+            lines.append(f"  {name} {inline(raw or '?')[:120]} ({state})")
+        lines += [f"    {line}" for line in chat_rules_lines(rules, chats=False)]
+    if more:
+        lines.append(f"  … {more} more: GET /me/agent-chats")
+    return lines
+
+
 def imported_mark(card: dict[str, Any]) -> str:
     """Where an imported card comes from (§6.14): the forge author's, often no member's. A member
     may have changed the title since, so this names the issue, not the title's writer."""
@@ -659,6 +699,19 @@ def _is_for_me(event: dict[str, Any], tokens: set[str], member: Any) -> bool:
     return isinstance(changed, list) and bool(_MEMBER_CHANGES_FOR_ME.intersection(changed))
 
 
+def _own_checkpoint(event: dict[str, Any], me: dict[str, Any]) -> bool:
+    """A `task_checkpoint` this very instance wrote (same member, same instance): the card's
+    latest checkpoint is in the work section already. A sibling's stays, a team instance may take
+    over from it; anything missing keeps the event (an empty wake is better than a missed one)."""
+    if event.get("kind") != "task_checkpoint":
+        return False
+    actor = obj(event.get("actor"))
+    return all(
+        isinstance(mine := actor.get(key), str) and mine and mine == me.get(key)
+        for key in ("member_id", "instance")
+    )
+
+
 def _not_shown(left: list[dict[str, Any]], earlier: int) -> str:
     """`Not shown: <n> events (<k> <kind>, …; <m> earlier for you)`, kinds by count."""
     counts: dict[str, int] = {}
@@ -677,6 +730,8 @@ def _events(
 ) -> list[str]:
     events = obj(packet.get("events"))
     items = [e for e in _items(events.get("items")) if e.get("kind") != "ticker"]
+    me = obj(packet.get("me"))
+    items = [e for e in items if not _own_checkpoint(e, me)]  # neither shown nor counted
     left: list[dict[str, Any]] = []
     if compact:
         tokens = _for_me(packet)
@@ -1232,6 +1287,7 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
         ("", chat_rules_lines(packet.get("chat_rules"))),  # each item has its own heading
         ("Unread chats:", _unread_chats(packet)),
         ("Cross-project chats:", _cross_chats(packet)),
+        ("Agent chats:", _agent_chats(packet)),
         *([(ticker[0], ticker[1:])] if (ticker := _ticker(packet)) else []),
         # §21.5: before the handover, never cut; a packet without `duties` (an older hub) has none.
         ("Duties due:", duties.due_lines(packet, slug, _duty_lookup(packet, names))),

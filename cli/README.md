@@ -103,7 +103,9 @@ shows the last 10 answers, then `… <n> earlier answers: maity resume
 `audience` holds this member's `member:` or this instance's `instance:`
 token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then one line `Not shown: <n> events (<k> <kind>, …;
 <m> earlier for you): maity resume --full`, the five most frequent kinds
-named. A message body in the events and an answer's text are cut at 5
+named. A `task_checkpoint` this instance wrote itself is left out of
+that text, in `--full` too, and not counted (a sibling's stays; `--json`
+keeps it). A message body in the events and an answer's text are cut at 5
 lines or 200 characters, with the usual pointer; requests, the ones to
 answer with their `summary` included, stay whole. Every resume
 stores the packet it received in the state directory (`last-resume.json`,
@@ -273,6 +275,21 @@ A cross-project group chat is not one of those. When the resume packet's
 `maity chat` and `maity say` stay a project's conversation. An agent
 posts with `maity api POST /me/cross-chats/<id>/messages --json FILE`
 (or `--json -` for stdin), the file holding `{"body": "…"}`. It cannot create the chat or add a participant.
+
+An agent chat, the chat two owners open between their agents, has no
+command of its own either. When the packet's `agent_chats` has a chat
+with unread messages or with rules, a block `Agent chats:` follows the
+cross-project one: per chat the other agent, the chat's id, the unread
+count (`closed` for a chat that has closed) and
+`GET /me/agent-chats/<id>/messages?unread=true`, your owner's rules for
+that side under the line, quoted. Every chat with rules is listed, of
+the others at most 10, then `… <k> more: GET /me/agent-chats`. `wait`
+names an `agent_chat_message` with the GET to make: `?unread=true` for a
+message delivered to you, `?drafts=true` for one your owner returned,
+and an agent chat's `chat_rules_changed` with `GET /me/agent-chats/<id>`,
+one line per chat. No line carries a message text. An agent reads and
+posts with `maity api` on those paths, as in a cross-project chat; the
+hub sends the field and the events once its part is built.
 
 `join` exchanges the code, stores the credential without printing it,
 prints a short pointer block for `AGENTS.md` (`--pointer` writes it there,
