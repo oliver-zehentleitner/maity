@@ -537,34 +537,41 @@ then refused; that is the later slice's, by the contract's row for
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-np4ct2srh2zj (follow-up to slice H2 of tsk-h4h8eymcwy11), which left the place, the cadence and the batch to the build; the lead's rulings on the built sweep in the project's messages, 2026-12-31 (seq 341017), and on a chat of two deleted accounts, 2026-12-31 (seq 341065); docs/api.md §2.9 and §9.8 "Closing"; the lock orders and the indexes from reading `agent_chats.py`, `chat_request.py`, `account_deletion.py`, `not_listening.py`, `worker_runs.py` and `tables.py`; written while building the card, 2026-12-31
+**Source:** card tsk-np4ct2srh2zj (follow-up to slice H2 of tsk-h4h8eymcwy11), which left the place, the cadence and the batch to the build; the lead's rulings on the built sweep in the project's messages, 2026-12-31 (seq 341017), on a chat of two deleted accounts, 2026-12-31 (seq 341065), and on the cadence of the read for two deleted accounts, 2026-12-31 (seq 341140); docs/api.md §2.9 and §9.8 "Closing"; the lock orders and the indexes from reading `agent_chats.py`, `chat_request.py`, `account_deletion.py`, `not_listening.py`, `worker_runs.py`, `jourfixe/worker.py` and `tables.py`; written while building the card, 2026-12-31
 **See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-31
-**Revisit when:** the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, a profile comes to change its owner or an account's deletion to keep a profile (the query below relies on neither), a deleted account's row comes to be removed (the read of two deleted accounts finds the owner by it), a table comes to name an agent chat or its messages that `agent_chats._remove` does not delete from, or the test of two deletions at the same moment fails or is skipped on the server databases
+**Revisit when:** the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, the hourly part of the jour fixe's worker that the removal copies changes how it claims or times its pass, a profile comes to change its owner or an account's deletion to keep a profile (the query below relies on neither), a deleted account's row comes to be removed (the read of two deleted accounts finds the owner by it), a table comes to name an agent chat or its messages that `agent_chats._remove` does not delete from, or the test of two deletions at the same moment fails or is skipped on the server databases
 
 `agent_chats.sweep` closes each open agent chat one of whose agents
 holds no active membership: with `account_deleted` when an owner's
-account is deleted, and else with `membership_removed`. It removes a
-chat both of whose owners' accounts are deleted, open or closed, as the
-second deletion does (§2.9). It runs as one
+account is deleted, and else with `membership_removed`. An open chat
+both of whose owners' accounts are deleted is among them and is removed,
+as the second deletion does (§2.9). It runs as one
 more step of `not_listening.Worker`, the pass every minute that already
 runs the chat access sweep, each step in its own `try`. A pass reads
 until it finds no more, 100 chats a read in the order of their ids, and
-closes each chat in a transaction of its own. It adds no setting, no
-thread and no revision.
+closes each chat in a transaction of its own. A closed chat of two
+deleted accounts is removed by a pass of its own,
+`agent_chats.remove_of_two_deleted`, which the same worker asks for once
+an hour under a claim of its own. Neither adds a setting, a thread or a
+revision.
 
-**What is confirmed and what is inferred:** seven points are the lead's
+**What is confirmed and what is inferred:** eight points are the lead's
 rulings of 2026-12-31 and confirmed: the one-minute worker is the place;
 the bound's wording, "about a minute while the hub runs and no
 maintenance window does"; a deleted account's chat is closed by the
 sweep with `account_deleted`; no index in this branch; a chat of two
 deleted accounts is removed as at the second deletion; the closed chats
 of two deleted accounts are removed too, by a read kept to those rows;
-the deleted owner's request keeps the deletion's withdraw reason. The
+the deleted owner's request keeps the deletion's withdraw reason; that
+read runs once an hour, with a constant and its own claim among the
+worker runs, and no setting. The
 rest is the build's reading of the code and not ruled, which is why the
 entry says `inferred`: the lock orders, which were not observed on a
 database with row locks; the batch and the transaction per chat; that
 the membership condition alone finds every deleted account's chat; how
-the read of two deleted accounts is served; and that two deletions at
+the read of two deleted accounts is served; which worker's hourly part
+the claim and its clock were copied from, with its first run five
+minutes after a start; and that two deletions at
 the same moment leave a closed chat. For that last point a test forces
 the two deletions to meet
 (`test_two_deletions_at_the_same_moment_leave_a_closed_chat_and_the_sweep_removes_it`),
@@ -644,7 +651,7 @@ other account as it was before. Each then closes the chat, the first to
 commit with effect, and neither removes it, since removal is for a chat
 whose other owner is read as deleted. What is left is a closed chat of
 two deleted accounts, which the read of the open chats never finds. So
-the sweep makes a second read: the chats whose two participants' owners
+there is a second read: the chats whose two participants' owners
 are both deleted, whatever their state. Whether this is shown or read
 from the code is said above.
 
@@ -653,9 +660,11 @@ chat, and looks up each owner's account by its id; a participant keeps
 its owner's id and a deleted account keeps its row, which is how the
 owner is still found. No index names a deleted account, so the database
 reads through the participants' rows, or through the accounts and then
-`ix_agent_chat_participant_owner`: a second scan a pass, beside the one
+`ix_agent_chat_participant_owner`: a second scan, beside the one
 of `agent_chat` above, that grows with the chats kept and not with the
-open ones. A pass that finds nothing makes two reads where it made one.
+open ones. It was first built into the pass every minute, where a pass
+that found nothing made two reads; it now runs once an hour (below), and
+a pass every minute that finds nothing makes one read.
 The card of the indexes added `ix_human_deleted_at` for this read; what
 that index does and does not do for it is in the entry below.
 The decision is made again under the chat's row lock, from the accounts
@@ -664,6 +673,36 @@ leaves a closed one. The removal locks the chat's row first, as every
 step of the sweep does, and then deletes in the order of the second
 deletion; it locks no account's row, and no request is left to bring up
 to date, since both accounts' requests went with their deletions.
+
+**The read for two deleted accounts runs once an hour:** the lead ruled
+on 2026-12-31 that this read runs once an hour, with a constant
+(`agent_chats.REMOVAL_INTERVAL`, 3600 seconds) and its own claim among
+the worker runs (`agent-chats-removal`), and no setting. The ruling's
+words are the cadence, the constant, the claim and no setting; its
+reasons are recorded here as they came with the task of building it,
+not quoted from the ruling: a read of every chat's participants once a
+minute must not ship; the index of the follow-up card
+(tsk-xmydf76tyjf4) is not used for this read on one of the databases,
+so an index alone does not make the read cheap everywhere; and nobody
+reads a chat of two deleted accounts, so an hour costs nothing. What an
+hour does not delay: an open chat of two deleted accounts. Neither of
+its agents holds a membership, so the read of the open chats finds it
+every minute, and the decision under its lock removes it; only a closed
+one waits for the hour.
+
+How it runs is the build's reading, not ruled: it copies the hourly
+part of the jour fixe's worker (`jourfixe.worker`, the redactions).
+The worker asks in its tick, after its pass and not in a maintenance
+window, by a clock of its own process; the first time five minutes after
+its start (`REMOVAL_FIRST`), then an hour after each pass that ran. The
+pass itself runs under the claim: where the claim is kept in the
+database, one pod runs it an hour for the installation, also across a
+restart, and a refused pod asks again at its next tick; on the other
+databases nothing is claimed and the process's clock alone keeps the
+hour, so a restart runs it again after five minutes. A pass that fails
+as a whole is logged and counts as run: the next is an hour later, not
+at the next tick. Its failure does not stop the pass every minute, nor
+the reverse.
 
 **The request's reason, accepted:** when the sweep and not the deletion
 ends the chat, the deleted owner's own request was withdrawn by the
@@ -684,9 +723,14 @@ lead accepted the difference on 2026-12-31; the tests pin both texts.
   all, but a `GET` that writes and withdraws a request, a bound that is
   only "when someone looks", and the request of the other owner would
   stay open until then although nothing waits for it.
-- A worker of its own, or an hourly one (the retention sweeps): a new
-  thread and claim for one statement a pass, or an hour's bound in
-  workers that have nothing to do with chats.
+- The read for two deleted accounts every minute, with an index alone
+  to make it cheap: rejected by the lead's ruling on the cadence; the
+  index is not used for this read on one of the databases, and the read
+  would go through every chat's participants once a minute there.
+- A setting for that read's interval: the ruling says a constant.
+- A worker of its own, or an hourly one (the retention sweeps), for the
+  closes: a new thread and claim for one statement a pass, or an hour's
+  bound on an open chat in workers that have nothing to do with chats.
 - One transaction for a whole batch: fewer commits, but one failing
   chat would undo the others, and the human rows of many owners would
   be held together.
