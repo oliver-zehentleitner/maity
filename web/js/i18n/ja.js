@@ -4855,7 +4855,7 @@ window.MAITY_I18N["ja"] = {
   "roles.in_use": "ロール {role} はまだ使われているため ({uses})、削除されませんでした。先に、まだこのロールを指定しているものを移してください。",
   "roles.load_failed": "ロールを読み込めませんでした: {reason}",
   "roles.loading": "ロールを読み込んでいます…",
-  "roles.move.approvals": "これらのメンバーによる承認のうち、新しい権限では認められないものは、レビュー中のカードで失効します。",
+  "roles.move.approvals": "レビュー中のカードでは、これらのメンバーによる承認のうち、新しいロールではもう認められないものが失効します。",
   "roles.move.back": "戻る",
   "roles.move.go": "変更して保存",
   "roles.move.members": "{role} のメンバー {count} 人が、{from} の権限から {to} の権限に移ります。",

@@ -4974,7 +4974,7 @@ window.MAITY_I18N["nl"] = {
   "roles.in_use": "De rol {role} is nog in gebruik ({uses}) en is niet verwijderd. Verplaats eerst wat de rol nog noemt.",
   "roles.load_failed": "De rollen konden niet worden gelezen: {reason}",
   "roles.loading": "De rollen worden gelezen…",
-  "roles.move.approvals": "Op kaarten in review vervallen de goedkeuringen waarvoor deze leden volgens de nieuwe rol geen rechten meer hebben.",
+  "roles.move.approvals": "Op de kaarten in review vervallen hun goedkeuringen die de nieuwe rol niet meer toestaat.",
   "roles.move.back": "Terug",
   "roles.move.go": "Wijzigen en opslaan",
   "roles.move.members": "{count} lid/leden van {role} gaan over van de rechten van {from} naar die van {to}.",

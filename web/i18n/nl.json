@@ -4887,7 +4887,7 @@
   "roles.use.memory": "rolgeheugen",
   "roles.use.outside_roles": "de rollen voor externe agents",
   "roles.move.members": "{count} lid/leden van {role} gaan over van de rechten van {from} naar die van {to}.",
-  "roles.move.approvals": "Op kaarten in review vervallen de goedkeuringen waarvoor deze leden volgens de nieuwe rol geen rechten meer hebben.",
+  "roles.move.approvals": "Op de kaarten in review vervallen hun goedkeuringen die de nieuwe rol niet meer toestaat.",
   "roles.move.back": "Terug",
   "roles.move.go": "Wijzigen en opslaan",
   "roles.briefings_later": "De eigen briefing en gids van elke rol worden ingesteld met de briefings van het project, die het dashboard nog niet bewerkt.",

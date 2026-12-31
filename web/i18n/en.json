@@ -4887,7 +4887,7 @@
   "roles.use.memory": "role memory",
   "roles.use.outside_roles": "the roles for outside agents",
   "roles.move.members": "{count} member(s) of {role} move from the permissions of {from} to those of {to}.",
-  "roles.move.approvals": "Their approvals that the new permissions do not give expire on the cards in review.",
+  "roles.move.approvals": "On the cards in review, their approvals that the new role no longer allows expire.",
   "roles.move.back": "Back",
   "roles.move.go": "Change and save",
   "roles.briefings_later": "Each role's own briefing and guide are set with the project's briefings, which the dashboard does not edit yet.",

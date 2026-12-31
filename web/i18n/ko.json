@@ -4768,7 +4768,7 @@
   "roles.use.memory": "역할 메모리",
   "roles.use.outside_roles": "외부 에이전트의 역할",
   "roles.move.members": "{role}의 멤버 {count}명이 {from} 권한에서 {to} 권한으로 옮겨가요.",
-  "roles.move.approvals": "이 멤버들이 한 승인 중 새 권한에서 더 이상 허용되지 않는 승인은 리뷰 중인 카드에서 만료돼요.",
+  "roles.move.approvals": "리뷰 중인 카드에서는 이 멤버들이 한 승인 중 새 역할에서 더 이상 허용되지 않는 승인이 만료돼요.",
   "roles.move.back": "뒤로",
   "roles.move.go": "변경하고 저장",
   "roles.briefings_later": "각 역할의 자체 브리핑과 가이드는 프로젝트 브리핑에서 설정하며, 대시보드에서는 아직 편집할 수 없어요.",

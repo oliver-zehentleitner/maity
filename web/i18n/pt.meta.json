@@ -5245,7 +5245,7 @@
   },
   "error.project_limit": {
     "en": "8860ca6b483b92dc",
-    "text": "96d0fa93d3e4fc64"
+    "text": "9a074c7739860525"
   },
   "error.project_quota": {
     "en": "dba6103fe1872d61",
@@ -7129,7 +7129,7 @@
   },
   "inbox.chat_access.human_in_chat": {
     "en": "0e755505f2519ec9",
-    "text": "6305e0e4a541af97"
+    "text": "b9c8827733e92c59"
   },
   "inbox.chat_access.legend": {
     "en": "06002bd1ab3408e8",
@@ -10761,7 +10761,7 @@
   },
   "limits.projects.hint": {
     "en": "67bab4d8e9be36a0",
-    "text": "acf5753d63f5d1e5"
+    "text": "486b2eca2057f6be"
   },
   "limits.projects.label": {
     "en": "b6d4cb1fd0f9af75",
@@ -18452,8 +18452,8 @@
     "text": "a03e4cf244dc96f6"
   },
   "roles.move.approvals": {
-    "en": "62c6b1c01db81b0c",
-    "text": "d9306285162cdc0b"
+    "en": "d3dd043eaf366f86",
+    "text": "c4552a9bd765c2eb"
   },
   "roles.move.back": {
     "en": "7ceade8f25b58fe9",

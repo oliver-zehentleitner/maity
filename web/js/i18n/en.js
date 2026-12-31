@@ -4974,7 +4974,7 @@ window.MAITY_I18N["en"] = {
   "roles.in_use": "The role {role} is still in use ({uses}) and was not removed. Move what still names it first.",
   "roles.load_failed": "Could not read the roles: {reason}",
   "roles.loading": "Reading the roles…",
-  "roles.move.approvals": "Their approvals that the new permissions do not give expire on the cards in review.",
+  "roles.move.approvals": "On the cards in review, their approvals that the new role no longer allows expire.",
   "roles.move.back": "Back",
   "roles.move.go": "Change and save",
   "roles.move.members": "{count} member(s) of {role} move from the permissions of {from} to those of {to}.",

@@ -85,7 +85,7 @@
   "mail_links.reset_title": "Reimposta il tuo accesso a due fattori",
   "mail_links.unlock_button": "Fammi riprovare oggi",
   "mail_links.unlock_done": "Puoi di nuovo inserire il codice del secondo fattore.",
-  "mail_links.unlock_text": "Oggi sono stati inseriti troppi codici del secondo fattore errati per il tuo account, quindi il codice viene rifiutato fino alla fine della giornata (UTC). Premi il pulsante solo se quei codici erano tuoi.",
+  "mail_links.unlock_text": "Oggi sono stati inseriti troppi codici errati del secondo fattore per il tuo account, quindi il codice viene rifiutato fino alla fine della giornata (UTC). Premi il pulsante solo se quei codici erano tuoi.",
   "mail_links.unlock_title": "Riprova il tuo secondo fattore",
   "mail_links.unsub_button": "Interrompi queste email",
   "mail_links.unsub_done": "Non riceverai più email {kind}. Dalle impostazioni puoi riattivarle.",

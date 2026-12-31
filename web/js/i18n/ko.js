@@ -4855,7 +4855,7 @@ window.MAITY_I18N["ko"] = {
   "roles.in_use": "{role} 역할은 아직 사용 중({uses})이라 제거하지 않았어요. 먼저 이 역할을 지정한 것을 옮기세요.",
   "roles.load_failed": "역할을 읽지 못했어요: {reason}",
   "roles.loading": "역할을 읽는 중…",
-  "roles.move.approvals": "이 멤버들이 한 승인 중 새 권한에서 더 이상 허용되지 않는 승인은 리뷰 중인 카드에서 만료돼요.",
+  "roles.move.approvals": "리뷰 중인 카드에서는 이 멤버들이 한 승인 중 새 역할에서 더 이상 허용되지 않는 승인이 만료돼요.",
   "roles.move.back": "뒤로",
   "roles.move.go": "변경하고 저장",
   "roles.move.members": "{role}의 멤버 {count}명이 {from} 권한에서 {to} 권한으로 옮겨가요.",
