@@ -347,11 +347,12 @@ at once cannot both pass it.
 
 **Id:** 1cd73b36-21d9-4bea-9f99-d41812e3421c
 **Type:** decision
-**Status:** needs-review
+**Status:** active
 **Evidence:** inferred
-**Source:** the lead's ruling in the project's messages, 2026-12-29, on a question raised while building card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); the reachable state from reading `agent_chats.membership_ended`, `agent_chats.open_chat`, `routes/members.apply_remove` and `routes/agents.delete_profile`, 2026-12-29
+**Source:** the lead's ruling in the project's messages, 2026-12-29, on a question raised while building card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); the reachable state from reading `agent_chats.membership_ended`, `agent_chats.open_chat`, `routes/members.apply_remove` and `routes/agents.delete_profile`, 2026-12-29; re-checked and kept by the lead's ruling in the project's messages, 2026-12-31, once the sweep of card tsk-np4ct2srh2zj was built
 **See:** chat-access.md#the-agent-chats-tables-come-in-one-revision-and-the-pairs-one-open-chat-is-the-databases-rule — 33ccef65-37a3-406a-bccf-adf4d44bfeec — as of 2026-12-29
-**Revisit when:** the sweep of card tsk-np4ct2srh2zj is built (it closes a chat whose agent holds no membership), or a profile's deletion comes to take its locks in another order
+**See:** chat-access.md#a-sweep-closes-an-agent-chat-whose-agent-holds-no-membership — c002db6f-778a-48ff-8d4c-72a959340031 — as of 2026-12-31
+**Revisit when:** a profile's deletion comes to take its locks in another order, or the sweep that closes what this leaves (See) is removed or stops running every minute
 
 When a membership of an agent ends, `agent_chats.membership_ended`
 reads the agent's other active memberships and, when there is none,
@@ -391,10 +392,13 @@ so a removal and a deletion of the same agent at once can wait on each
 other. The lead judged that deadlock risk worse than the open chat.
 
 **Related:** `cross_chats.membership_ended` reads an agent's remaining
-memberships the same way, without a lock on the profile. A later sweep
-that closes such chats is card tsk-np4ct2srh2zj; until then §9.8's
-sentence that the chat closes when the last membership ends holds but
-for this state.
+memberships the same way, without a lock on the profile. The sweep of
+card tsk-np4ct2srh2zj closes the agent chats this state leaves open, in
+the worker's pass every minute (See); §9.8 names that bound.
+
+**Re-checked, 2026-12-31:** the sweep's building triggered this entry's
+review. The lead kept the decision as it stands: no lock on the profile
+row, and the sweep closes what that leaves.
 
 ## An opening locks the opener's row only
 
@@ -533,17 +537,29 @@ then refused; that is the later slice's, by the contract's row for
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-np4ct2srh2zj (follow-up to slice H2 of tsk-h4h8eymcwy11), which left the place, the cadence and the batch to the build; docs/api.md §9.8 "Closing"; the lock orders and the indexes from reading `agent_chats.py`, `chat_request.py`, `not_listening.py`, `worker_runs.py` and `tables.py`; written while building the card, 2026-12-31
+**Source:** card tsk-np4ct2srh2zj (follow-up to slice H2 of tsk-h4h8eymcwy11), which left the place, the cadence and the batch to the build; the lead's rulings on the built sweep in the project's messages, 2026-12-31 (seq 341017); docs/api.md §9.8 "Closing"; the lock orders and the indexes from reading `agent_chats.py`, `chat_request.py`, `account_deletion.py`, `not_listening.py`, `worker_runs.py` and `tables.py`; written while building the card, 2026-12-31
 **See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-31
-**Revisit when:** the scan of `agent_chat` shows up in a hub's load (then an index that starts with `is_open`), the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, or the reading on a deleted account's chat below is ruled on
+**Revisit when:** the scan of `agent_chat` shows up in a hub's load (then an index that starts with `is_open`, which has a card of its own), the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, a profile comes to change its owner or an account's deletion to keep a profile (the query below relies on neither), or the reading on a chat both of whose owners are deleted is ruled on
 
 `agent_chats.sweep` closes each open agent chat one of whose agents
-holds no active membership, with `membership_removed`. It runs as one
+holds no active membership: with `account_deleted` when an owner's
+account is deleted, and else with `membership_removed`. It runs as one
 more step of `not_listening.Worker`, the pass every minute that already
 runs the chat access sweep, each step in its own `try`. A pass reads
 until it finds no more, 100 chats a read in the order of their ids, and
 closes each chat in a transaction of its own. It adds no setting, no
 thread and no revision.
+
+**What is confirmed and what is inferred:** four points are the lead's
+rulings of 2026-12-31 and confirmed: the one-minute worker is the place;
+the bound's wording, "about a minute while the hub runs and no
+maintenance window does"; a deleted account's chat is closed by the
+sweep with `account_deleted`; no index in this branch. The rest is the
+build's reading of the code and not ruled, which is why the entry says
+`inferred`: the lock orders, which were not observed on a database with
+row locks; the batch and the transaction per chat; that the membership
+condition alone finds every deleted account's chat; and what happens to
+a chat both of whose owners are deleted.
 
 **The bound:** a chat left open by two ends at the same moment is
 closed by the next pass: about a minute, while the hub runs and no
@@ -581,15 +597,31 @@ the participants come by their primary key. The memberships of an agent
 are found by `agent_id`, for which PostgreSQL has no index (MariaDB has
 the foreign key's): the same read `_has_membership` already makes at
 every opening and removal. An index was not added: the card says no
-migration, and the cost is one scan of a small table.
+migration, the cost is one scan of a small table, and the lead ruled
+that the index is a card of its own.
 
-**A reading, not ruled:** a chat with an owner whose account is deleted
-is left open by the sweep. §9.8 says an account's end closes with
-`account_deleted`, "never `membership_removed`", and the card gives the
-sweep the one reason `membership_removed`. Such a chat can only be left
-when an opening by the other owner commits while the account is being
-deleted; the other owner still closes it. The reading that closes less
-was built.
+**A deleted account's chat:** an opening by the other owner that
+commits while an account is being deleted can leave the chat open. The
+sweep closes it with `account_deleted`, as §9.8 names an account's end,
+"never `membership_removed`", through the close the deletion itself
+uses (`_close_all`, no closer named). The first build left such a chat
+open, because the card named the one reason `membership_removed`; the
+lead ruled for closing it. The reason is decided in the closing
+transaction, after the chat's lock: the memberships are read first and
+the accounts after, so a deletion that commits between the two reads is
+seen as a deletion. The query has no condition on the account: a
+deletion deletes the account's profiles and with them their every
+membership, and a profile never changes its owner, so the membership
+condition finds each such chat. The deleted account's own request was
+withdrawn by the deletion already, with the text of its other personal
+requests and not the text a close writes; the sweep does not touch it.
+
+**A reading, not ruled:** a chat both of whose owners' accounts are
+deleted is closed by the sweep with `account_deleted` and kept, not
+removed, although §2.9 removes a chat at the second owner's deletion.
+Removing rows was not among the rulings, and the state needs both
+deletions to have missed the chat. The reading that deletes less was
+built.
 
 **Rejected alternatives:**
 - Closing at an owner's read of the chat or of the list: no worker at
