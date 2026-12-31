@@ -5,4 +5,5 @@
   another tab wrote meanwhile unseen. Such a save is refused: the editor
   says which versions differ, shows the soul as it is now below the
   owner's text, which stays, and the next Save writes on the current
-  version. Save is offered only once the soul is read.
+  version; when the soul cannot be read again then, the editor says the
+  save was not applied. Save is offered only once the soul is read.

@@ -3343,6 +3343,7 @@
   "memory.setup.published": "Il dashboard è pubblicato sotto {path}.",
   "memory.show_deleted": "Mostra le voci eliminate",
   "memory.soul.conflict": "l'anima è passata alla versione {current} da quando hai letto la versione {base}. Il tuo testo resta nel campo e quello attuale è mostrato sotto; Salva ora scrive il tuo sopra la versione {current}.",
+  "memory.soul.conflict_unread": "Non salvato: l'anima è cambiata da quando l'hai letta, e non è stato possibile leggere la versione attuale: {reason}",
   "memory.soul.current": "L'anima com'è adesso, versione {version}:",
   "memory.soul.none": "Nessuna anima ancora scritta.",
   "memory.soul.save": "Salva l'anima",

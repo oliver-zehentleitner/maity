@@ -3433,6 +3433,7 @@ window.MAITY_I18N["nl"] = {
   "memory.setup.published": "Het dashboard is gepubliceerd onder {path}.",
   "memory.show_deleted": "Verwijderde items tonen",
   "memory.soul.conflict": "de ziel is veranderd naar versie {current} sinds je versie {base} las. Je tekst blijft in het veld en de huidige staat eronder; Opslaan schrijft nu de jouwe over versie {current}.",
+  "memory.soul.conflict_unread": "Niet opgeslagen: de ziel is veranderd sinds je haar las, en de huidige versie kon niet worden gelezen: {reason}",
   "memory.soul.current": "De ziel zoals ze nu is, versie {version}:",
   "memory.soul.none": "Nog geen ziel geschreven.",
   "memory.soul.save": "De ziel opslaan",

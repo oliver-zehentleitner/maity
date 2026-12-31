@@ -3343,6 +3343,7 @@
   "memory.setup.published": "Das Dashboard ist unter {path} veröffentlicht.",
   "memory.show_deleted": "Gelöschte Einträge anzeigen",
   "memory.soul.conflict": "Die Seele hat sich auf Version {current} geändert, seit du Version {base} gelesen hast. Dein Text bleibt im Feld, der aktuelle steht darunter; Speichern schreibt jetzt deinen über Version {current}.",
+  "memory.soul.conflict_unread": "Nicht gespeichert: Die Seele hat sich geändert, seit du sie gelesen hast, und die aktuelle Version konnte nicht gelesen werden: {reason}",
   "memory.soul.current": "Die Seele, wie sie jetzt ist, Version {version}:",
   "memory.soul.none": "Noch keine Seele geschrieben.",
   "memory.soul.save": "Seele speichern",

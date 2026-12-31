@@ -3433,6 +3433,7 @@ window.MAITY_I18N["es"] = {
   "memory.setup.published": "El panel está publicado en {path}.",
   "memory.show_deleted": "Mostrar entradas eliminadas",
   "memory.soul.conflict": "el alma cambió a la versión {current} desde que leíste la versión {base}. Tu texto se queda en el campo y el actual se muestra debajo; Guardar escribe ahora el tuyo sobre la versión {current}.",
+  "memory.soul.conflict_unread": "No guardado: el alma cambió desde que la leíste, y no se pudo leer la versión actual: {reason}",
   "memory.soul.current": "El alma tal como está ahora, versión {version}:",
   "memory.soul.none": "Aún no hay un alma escrita.",
   "memory.soul.save": "Guardar el alma",

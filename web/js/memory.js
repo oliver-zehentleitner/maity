@@ -237,7 +237,8 @@ window.Maity = window.Maity || {};
       try {
         now = await M.api.get(path);
       } catch (readErr) {
-        status.fail(M.t("memory.not_read"), readErr);
+        // Nothing was saved and `base` stays on the version read, so the next Save is refused again.
+        status.fail(M.t("memory.soul.conflict_unread"), readErr);
         return;
       }
       seen(now);

@@ -26296,6 +26296,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(mmPuts.length === 3 && mmPuts[2][1].base_version === 2 && text(mmSoul()).includes("Version 3") && text(mmSoul()).includes("Saved.")
       && mmSoul().querySelector(".soul-current").hidden && byId("soul-" + mmSid).value === "Mine.",
       "memory: saved again after the conflict, on the current version; the current soul's box is gone " + JSON.stringify(mmPuts));
+    // A conflict whose re-read fails says the save was not applied, and Save stays on the version read,
+    // so the next one is refused again rather than written over the unseen version (review of #2933).
+    await mmPut("/agents/" + mmSid + "/soul", { markdown: "Written elsewhere again.", base_version: 3 });
+    const mmSoulPath = "/agents/" + mmSid + "/soul";
+    win.Maity.api.get = (p, o) => (p === mmSoulPath ? Promise.reject(new Error("boom")) : mmGet(p, o));
+    win.Maity.api.put = (p, b) => { mmPuts.push([p, b]); return mmPut(p, b); };
+    mmSoul().querySelector("form.soul-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    const mmUnreadSaid = text(mmSoul().querySelector(".send-status"));
+    win.Maity.api.get = mmGet;
+    mmSoul().querySelector("form.soul-form").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.api.put = mmPut;
+    expect(mmUnreadSaid === "Not saved: the soul changed since you read it, and the current version could not be read: boom"
+      && mmPuts.length === 5 && mmPuts[3][1].base_version === 3 && mmPuts[4][1].base_version === 3
+      && byId("soul-" + mmSid).value === "Mine." && text(mmSoul().querySelector(".soul-current")).includes("Written elsewhere again."),
+    "memory: a conflict whose re-read fails says nothing was saved; the next Save is refused again and reads again " + JSON.stringify([mmUnreadSaid, mmPuts.slice(3)]));
     // A failed read of the earlier versions is one sentence, the reason at its {reason} (#1498).
     win.Maity.api.get = (p, o) => (/\/versions$/.test(p) ? Promise.reject(new Error("boom")) : mmGet(p, o));
     const mmEarlier = mmSoul().querySelector("details.soul-earlier");
