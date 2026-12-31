@@ -33411,10 +33411,11 @@ own `maity join` writes it, as in a runner's join pickup (§15.9):
      where a copy may run, and a path names one directory at a time, so
      at any one time only one copy can be there. That holds at a moment,
      not over time, and the gate does not cover the rest: once a copy has
-     arrived at its path its mark is removed, and when the person later
-     moves that workspace elsewhere, a leftover that was not removed can
-     be renamed onto the freed path and start there, so two copies of the
-     credential exist and either can run (found in review, not
+     first been started at its path its mark is removed, and when the
+     person later moves that workspace elsewhere, a leftover that was not
+     removed can be renamed onto the freed path and start there, so two
+     copies of the credential exist and either can run (found in
+     review, not
      reproduced). The leftovers a start names are therefore to be
      removed. The ways on for a mark whose path holds another instance
      or nothing (below) ask the person first to check that no other copy
@@ -33496,7 +33497,7 @@ leftovers**).
 | `placing` | at `T` and at the staging, both the join's | `T`: nothing or an empty directory until the rename, then the checked-out tree | `workspace_locked` at `T` and at the staging | `running`; when the rename fails or both targets' locks are held, the staging stays checked out (`staging_kept`): `stopped` at its path |
 | `stopped` | none | a tree with a credential and `checked-out` | takes the lock: `running` | `running` |
 | `running` | local mode's alone; on Linux and macOS the run lock is held by local mode and by the processes of the run that keep the inherited descriptor (proposed, **A run that outlives local mode**) | the tree the harness works in | `workspace_locked` | `stopped` once local mode has ended; `surviving` when local mode crashed and the run goes on |
-| `surviving` (proposed) | none on the path lock; on Linux and macOS the run lock, while a process of the run keeps the inherited descriptor, or none | the tree a harness (macOS) or its descendants (Linux) still work in, local mode gone; the run record names the harness | `workspace_locked` while a local mode holds the path; else `harness_running` while the run lock is held or the run record names a live or undecidable run; else taken over | `stopped` once the run has ended or the person stopped it |
+| `surviving` (proposed) | none on the path lock; on Linux and macOS the run lock, while a process of the run keeps the inherited descriptor and has not unlocked it, or none | the tree a harness (macOS) or its descendants (Linux) still work in, local mode gone; the run record names the harness | `workspace_locked` while another local mode holds the path lock; else `harness_running` while the run lock is held or the run record names a live run or is unreadable, malformed or undecidable; else taken over, and a record that names no live run removed | `stopped` once the run has ended or the person stopped it |
 | `replacing` | at `W` and at `F`, both the retry's (and at `<handle>#<instance>` from the resume on when `W` is a `.join-*`) | `W`: the old tree, unchanged, while `F` is built; `F`'s path printed at its creation, its mark naming `W`'s path, for a `.join-*` `W` then `<handle>#<instance>`, each printed when written | `workspace_locked` at `W` and at `F` | `between`; `kept` on a refusal or failed fetch (`F` removed); on a crash, `abandoned` before the first file is copied from `W/.git/maity`, `unfinished` after it and before `checked-out`, `orphaned` after `checked-out` |
 | `between` | at `W` and at `F` (and at `T` when `W` is a `.join-*`), all the retry's | `W`: nothing, the old tree is at `.replaced-…` with a mark naming `W`'s path; `F` not yet renamed | `workspace_locked`; in any other leftover whose mark names `W` or `T`: `retry_leftover` | `running` at `W` (or `T`), the mark removed there; `stranded` on a crash or a failed rename of `F` |
 | `abandoned` | none | `W`: the old tree (`kept`); beside it an `F` with no file in its `.git/maity` but `retry-of` | at `W`: `replacing` again with a new `F`, naming the old one as holding no secret; at `F`: refused (exit 2), naming it as holding no secret | the person removes `F` |
@@ -33521,8 +33522,8 @@ runner's adapters (§15.3) with the context of a placement in the
   lock's `<key>` (**Restart** below).
   They lie outside the workspace, as a runner's lie in its state
   directory: Codex's sandbox lets the agent write the clone's `.git`, so
-  files there could be widened for the next run. `.adapters` and
-  `.locks` cannot collide with a host's directory: a link whose host
+  files there could be widened for the next run. `.adapters`, `.locks`
+  and `.runs` cannot collide with a host's directory: a link whose host
   starts with `.` is refused (the host, above), and the prefix never
   adds a `.`.
 - `MAITY_SUPERVISOR` is `maity-runner/<version>`; `MAITY_PLACEMENT` is
@@ -33539,7 +33540,7 @@ runner's adapters (§15.3) with the context of a placement in the
   whole directory, as a runner's workspaces root), among them every
   `.join-*` and `.replaced-*`, which hold credentials too, with
   `--workspace DIR` also every `.join-*` and `.replaced-*` beside `DIR`,
-  and `.adapters` and `.locks`. A
+  and `.adapters`, `.locks` and `.runs` (proposed). A
   listing that cannot be completed refuses the start (exit 4, reason
   `private_unlisted`), as on a runner: an unreadable directory could
   hide a credential.
@@ -33660,14 +33661,34 @@ never stops on a read of the terminal.
     inheritable by the harness alone: the `maity wait` and `git` local
     mode runs do not get it. Local mode keeps its own descriptor of the
     run lock until that run has ended, so a process of the run that
-    closes or unlocks what it inherited does not free the run lock
-    while local mode lives. After local mode has died, the run lock
-    stays held while any process of the run keeps the descriptor it
-    inherited. Like the path lock, the file is never removed, and it
-    lies outside every directory local mode renames.
+    closes what it inherited does not free the run lock while local
+    mode lives. An unlock is not covered: `flock` belongs to the open
+    file description that the descriptors share, so a process of the
+    run that unlocks the descriptor it inherited frees the run lock for
+    local mode too. While local mode lives, the path lock, opened
+    `O_CLOEXEC` and never inherited, keeps a second local mode out all
+    the same; after local mode has died, the run record covers a run
+    lock that was unlocked. The run lock stays held after local mode
+    has died while any process of the run keeps the descriptor it
+    inherited and has not unlocked it. Like the path lock, the file is
+    never removed, and it lies outside every directory local mode
+    renames.
+  - **The files** (proposed). `<state home>/maity-local/.runs` is a
+    directory of mode 700, and the run lock and the run record are
+    regular files of mode 600. Local mode opens `.runs` and these files
+    without following a link (`O_NOFOLLOW`), and refuses a `.runs` that
+    is not a directory and a run lock or run record that is not a
+    regular file, as it checks `.git/maity` (**No links**). The
+    temporary file of a record is created exclusively (`O_CREAT` with
+    `O_EXCL`). When local mode exits with `run_unpublished`, it removes
+    that temporary file if it created one.
   - **The launch gate.** The harness is created blocked: after `fork`
     the child puts itself into its own process group and waits for one
-    byte on a pipe from local mode. While it waits, local mode writes
+    byte on a pipe from local mode. On Linux the child first asks to
+    be killed when local mode dies (`PR_SET_PDEATHSIG`) and then checks
+    that its parent is still local mode, since local mode can die
+    between the `fork` and that request; a child whose parent is gone
+    exits without running the harness. While it waits, local mode writes
     the run record, `<state home>/maity-local/.runs/<key>`: the
     harness's process id, its start time as the system reports it
     (`/proc/<pid>/stat` field 22 on Linux, `proc_pidinfo` on macOS),
@@ -33676,31 +33697,66 @@ never stops on a read of the terminal.
     `kern.bootsessionuuid` on macOS). The record is written under a
     temporary name, synced, renamed into place, and the directory is
     synced. Only then does local mode write the go byte, and only then
-    does the child `exec` the harness. A child that reads the end of
+    does the child `exec` the harness. Before the `exec` the child
+    closes its end of the pipe, and local mode closes the end it does
+    not use right after the `fork`, so the harness does not inherit
+    the pipe. A child that reads the end of
     the pipe before the go byte exits without running the harness, so a
     `kill -9` of local mode before the record is published starts no
     harness. When local mode cannot write or sync the record, it sends
     no go byte, ends the blocked child and exits 4 with reason
     `run_unpublished`; no harness ran.
-  - **After a run.** When the run has ended and local mode still lives,
-    local mode removes the run record and releases its descriptor of
-    the run lock. When it cannot tell whether every process of the run
-    has ended, it leaves the record in place.
+  - **After a run.** When the harness has exited and local mode still
+    lives, local mode checks whether every process of the run has
+    ended before it removes the run record. It probes the harness's
+    process group and, on Linux, the descendants re-parented to it as
+    subreaper (**Stopping**). Then it releases its own descriptor of
+    the run lock and tries the run lock without waiting. It removes
+    the record only when the group and those descendants are gone and
+    that try gets the lock, and then holds the run lock again for the
+    next run. Otherwise it leaves the record in place, starts no next
+    run, and exits 4 with reason `harness_running`, saying what **What
+    the refusal says** says for that record.
   - **Takeover.** A start that has taken the path lock, a restart, a
     retry and a join that places a workspace at that path alike, then
     tries the run lock without waiting and reads the run record. It
     takes the path over only when it got the run lock and the record is
     absent or names no live run. Otherwise it is refused (exit 4,
     reason `harness_running`), changes nothing, signals nothing, and
-    removes neither record nor lock. A run lock or run record left by a
-    run that has ended is taken over as it is.
+    removes neither record nor lock. When it takes the path over and
+    the record names no live run, it removes that record while it
+    holds both the path lock and the run lock, before it goes on, so a
+    start that then exits before the launch (`fetch_failed`,
+    `retry_leftover`) leaves no proven-dead record that a reused
+    process id or group id could later turn undecidable. A run lock
+    left by a run that has ended is taken over as it is.
+  - **A join refused with `harness_running`.** A `--join` without
+    `--workspace DIR` takes the target's path lock only after the link
+    is redeemed and the staging workspace is checked out. When the
+    target is then refused with `harness_running`, the join does not
+    move the staging workspace to `<handle>#<instance>`: it keeps the
+    staging workspace with the spent credential, prints its path and
+    the start command without `--join` for it, as `staging_kept` does,
+    and exits 4 with reason `harness_running`. With `--workspace DIR`
+    the workspace is `DIR` itself, which the join keeps and whose path
+    it prints the same way.
   - **A live run.** A record names no live run when its boot id is not
-    the current boot. Otherwise:
+    the current boot. Otherwise a recorded leader that is a zombie, not
+    yet reaped, counts as no process with the recorded process id. A
+    probe that fails with a permission error, because the process
+    belongs to another user, counts that process as existing; when its
+    start time cannot be read, the record is undecidable. A listing of
+    the process group that cannot be completed is undecidable.
+    Otherwise:
     - a process with the recorded process id exists and has the
       recorded start time: live;
     - no process with the recorded process id exists, and a process is
-      in the recorded process group: live, since a group id is not
-      given to a new group while the group has members;
+      in the recorded process group: undecidable. While the recorded
+      group has members its id is not given to a new group, but once
+      it has emptied, within the same boot another process can take
+      that id as its group, start members and exit, so no leader and a
+      live member does not show that the member belongs to the
+      recorded run;
     - no process with the recorded process id exists, and the group is
       empty: not live;
     - a process with the recorded process id exists with another start
@@ -33710,17 +33766,28 @@ never stops on a read of the terminal.
     An unreadable or malformed record, and an undecidable one, count as
     a live run.
   - **What the refusal says.** It names the workspace, the run record
-    and the run lock. For a live run it names the harness's process id
-    and the command that ends the run: on Linux and macOS
+    and the run lock. For a live run, the recorded leader still there
+    with its start time, it names the harness's process id and the
+    command that ends the run: on Linux and macOS
     `kill -TERM -- -<group>`, and `kill -KILL -- -<group>` when it
     stays. It says that a descendant that left the group is not reached
-    by that command, and that `lsof +D <workspace>` lists the processes
-    that still work in the workspace. A stale record names no live run
-    and does not refuse a start. For an
-    unreadable, malformed or undecidable record it says so, prints no
-    kill command, and names `lsof +D <workspace>`; when nothing works
-    in the workspace, the person removes the run record by hand, and
-    the next start takes the path over.
+    by that command, and that `lsof +D '<workspace>'` lists the
+    processes that still work in the workspace, the workspace path
+    quoted as one shell word. A stale or absent record does not refuse
+    a start by itself; it does when the run lock is held (**Takeover**).
+    When the run lock is held and the record is absent or stale, the
+    refusal names the held run lock, prints no kill command, and says
+    to look for the processes that hold the run lock with `lsof` on
+    the run lock's path, since such a holder may have no file open in
+    the workspace, beside `lsof +D '<workspace>'`; removing the record
+    does not free a held run lock. For an
+    unreadable, malformed or undecidable record, among them no recorded
+    leader with a process in the recorded group, it says so, prints no
+    kill command, and names `lsof +D '<workspace>'` and a listing of
+    the processes, to be looked at before anything is ended; when
+    nothing works in the workspace and nothing holds the run lock, the
+    person removes the run record by hand, and the next start takes
+    the path over.
   - **The limit that stays.** A descendant that left the process group
     and closed the inherited run lock is seen by neither the lock nor
     the record, as a process forked after the last walk is not

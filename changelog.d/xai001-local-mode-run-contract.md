@@ -4,7 +4,8 @@
   start finds a local-mode run that outlived a crashed local mode on Linux and
   macOS: a run lock only the harness inherits, a run record published before
   the blocked harness may run, a takeover only with the run lock free and no
-  live run recorded, the refusal `harness_running` with a stop command per OS,
+  live run recorded, the refusal `harness_running` with a stop command on Linux
+  and macOS only for a run whose recorded leader is still there,
   and `run_unpublished` when the record cannot be published. The proposal is
   with the contract arbiter.
 - docs: §15.13 and `cli/context/runner.md` say a copy lost its `retry-of` mark

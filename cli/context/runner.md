@@ -3899,9 +3899,10 @@ once its resume named the instance, and the old one gets a mark naming
 its own path before it is moved aside. A start anywhere else is refused
 (`retry_leftover`) every time, so at any one time only the copy at that
 path starts. That holds at a moment, not over time: once a copy has
-arrived its mark is removed, and when the person later moves it on, a
-leftover that was not removed can be renamed onto the freed path and
-start; the contract names that and does not cover it. The mark is
+first been started at its path, its mark is removed, and when the
+person later moves it on, a leftover that was not removed can be
+renamed onto the freed path and start; the contract names that and does
+not cover it. The mark is
 compared with the workspace by identity, not spelling, and removed once
 the copy is at its path. When its path holds another instance or
 nothing, the person may remove it by hand after checking that no other
@@ -4032,9 +4033,10 @@ original's path holds a credential, because a second, successful retry
 empties that path for a moment, and from a kept `.join-*` for good,
 while its own copy runs; it asks where this copy is instead, since a
 path names one directory at a time, so at any one time only one copy can
-be at the path the mark names. Over time the path binds a copy only until
-it arrives: its mark is removed then, so that a workspace moved later is
-not refused, and a leftover left beside it can follow onto the freed
+be at the path the mark names. Over time the path binds a copy only
+until it is first started there: its mark is removed then, so that a
+workspace moved later is not refused, and a leftover left beside it can
+follow onto the freed
 path. Closing that would need local mode to know every directory a copy
 was ever moved to, which it cannot, so the contract names the gap
 instead of claiming more. The ways on for a mark whose path holds
@@ -4221,7 +4223,7 @@ message says are no boundary.
 **Id:** 79679d89-a9ae-42ea-a379-e12cd09053ef
 **Type:** decision
 **Status:** open
-**Evidence:** confirmed
+**Evidence:** inferred
 **Source:** card tsk-3tzhegcrr48h, follow-up to the local-mode contract (#1294); the review findings on #1294 (seq 55329, seq 55388) and the proposals made there (a launch gate, a second lock file only the harness inherits); the approved plan and the lead's go for a contract-only proposal, 2026-12-31; `docs/api.md` §15.13
 **See:** runner.md#local-mode-one-agent-in-the-foreground-no-pairing-also-on-windows — dd77eab8-46a3-45dd-9f08-bde11f926942 — as of 2026-12-31
 **Revisit when:** the contract arbiter rules on the proposal, or the owner decides it
@@ -4235,7 +4237,11 @@ time, process group and boot id are published durably; a publication that
 is interrupted starts no harness and fails closed. A start takes the path
 over only when it gets the run lock and the record names no live run;
 otherwise it is refused with `harness_running` and names a stop command
-only for a run whose identity matches. Windows is unchanged, since its job
+only for a run whose recorded leader is still there with its start time;
+no leader with a live member in the recorded group is undecidable, since
+the group id may have been reused after the group emptied, and gets no
+stop command. The OS behaviour the proposal relies on is not tested.
+Windows is unchanged, since its job
 ends every process of the run with local mode.
 
 **Reason:** the path lock is local mode's alone and ends with it, so after
