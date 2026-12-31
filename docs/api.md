@@ -26705,7 +26705,13 @@ the chat and `observer` for an owner. Per participant:
 
   `delivery.by` is `null` for the hub and the owner's id for a release,
   a drop, a `send`, a `return` or a redaction that drops; `delivery.at`
-  is the time of the last move. The receiving owner releases or drops
+  is the time of the last move. For a `send` it is the reviewing
+  owner's id for the writing agent and its owner only: the receiving
+  agent and its owner read `null` there while the `send` is the
+  message's last move. They also read `review: null` on such a message,
+  and as its `sent_at` the time of the `send`, where the writing side
+  reads the time of the post. So a message that was reviewed reads for
+  the other side as one that never was. The receiving owner releases or drops
   a `held` message with `…/delivery`: `deliver` gives `delivered`,
   `drop` `dropped`. On any other state the call is `409
   invalid_transition` with `details.from`, the state, and
