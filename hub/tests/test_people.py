@@ -324,6 +324,96 @@ def test_a_hold_makes_everyone_count_as_colleagues(
     assert stranger.get(f"{P}/maintainer").json()["website"] == "https://example.org"
 
 
+def _follow(who: flow.Human, handle: str) -> None:
+    done = who.client.put(f"/api/v1{P}/{handle}/contact", headers={"X-CSRF-Token": who.csrf})
+    assert done.status_code == 204, done.text
+
+
+def _unfollow(who: flow.Human, handle: str) -> None:
+    done = who.delete(f"{P}/{handle}/contact")
+    assert done.status_code == 204, done.text
+
+
+def test_friends_show_the_links_to_whom_the_person_follows_without_a_shared_project(
+    owner: flow.Human, stranger: flow.Human
+) -> None:
+    """§6.27: a contact whom `friends` admits reads the links without a shared project or a
+    public profile; the person's followers do not, and the bio stays where it was."""
+    owner.patch("/me", {"public_profile": False, "public_bio": "for colleagues"})
+    _links(owner, "friends")
+    assert "website" not in stranger.get(f"{P}/maintainer").json()
+    _follow(stranger, "maintainer")  # the stranger follows the owner: not the direction
+    assert "website" not in stranger.get(f"{P}/maintainer").json()
+    _follow(owner, "stranger")  # the owner follows the stranger
+    body = stranger.get(f"{P}/maintainer").json()
+    assert body["website"] == "https://example.org"
+    assert body["social"] == {"github": "https://github.com/oz"}
+    assert "public_bio" not in body and body["projects_total"] == 0
+    _links(owner, "friends_and_colleagues")
+    assert stranger.get(f"{P}/maintainer").json()["website"] == "https://example.org"
+    for value in ("colleagues", "private"):
+        _links(owner, value)
+        assert "website" not in stranger.get(f"{P}/maintainer").json(), value
+    _links(owner, "friends")
+    _unfollow(owner, "stranger")
+    assert "website" not in stranger.get(f"{P}/maintainer").json()
+
+
+def test_a_contact_whom_only_the_links_show_the_person_is_not_found_without_them(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """On a hub without public pages the person shows a stranger nothing (`not_found`); once
+    the person follows them, `friends` shows the links, and the person is found (§6.27)."""
+    person = flow.human(make_client, migrated)  # maintainer
+    reader = flow.human(make_client, migrated, "reader")
+    _links(person, "friends")
+    nobody = _not_found(reader.get(f"{P}/no-such-name"))
+    assert _not_found(reader.get(f"{P}/maintainer")) == nobody
+    _follow(reader, "maintainer")  # following the person shows nothing
+    assert _not_found(reader.get(f"{P}/maintainer")) == nobody
+    _follow(person, "reader")
+    body = reader.get(f"{P}/maintainer").json()
+    assert (body["website"], body["page_served"], body["projects_total"]) == (
+        "https://example.org",
+        False,
+        0,
+    )
+    _unfollow(person, "reader")
+    assert _not_found(reader.get(f"{P}/maintainer")) == nobody
+
+
+def test_a_hold_lets_friends_reach_only_contacts_who_are_colleagues(
+    owner: flow.Human,
+    stranger: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§6.27: under a hold `friends` admits only those of the person's contacts who share an
+    active project, `friends_and_colleagues` acts as `colleagues`; a contact the links alone
+    showed the person to gets `not_found`."""
+    colleague = flow.human(pages(make_client), migrated, "colleague")
+    factory.membership(migrated, _project_id(migrated, "maity"), "coder", human_id=colleague.id)
+    _links(owner, "friends")
+    _follow(owner, "stranger")
+    assert stranger.get(f"{P}/maintainer").json()["website"] == "https://example.org"
+    held = SimpleNamespace(action="hide", at=clock.now(), report_id="rep-1")
+    real = moderation.hold
+    monkeypatch.setattr(
+        moderation,
+        "hold",
+        lambda conn, kind, target: held if target == owner.id else real(conn, kind, target),
+    )
+    _not_found(stranger.get(f"{P}/maintainer"))  # a contact, no colleague
+    assert "website" not in colleague.get(f"{P}/maintainer").json()  # a colleague, no contact
+    _follow(owner, "colleague")
+    assert colleague.get(f"{P}/maintainer").json()["website"] == "https://example.org"
+    _links(owner, "friends_and_colleagues")
+    _unfollow(owner, "colleague")
+    assert colleague.get(f"{P}/maintainer").json()["website"] == "https://example.org"
+    _not_found(stranger.get(f"{P}/maintainer"))  # still a contact, still no colleague
+
+
 # --- an organisation ---------------------------------------------------------------------------
 
 
