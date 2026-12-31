@@ -18,7 +18,7 @@ and `screened` stays refused until the worker that does exists.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -122,8 +122,8 @@ def _custom_model(value: Any) -> str | None:
 @dataclass(frozen=True)
 class _Put:
     provider: str
-    endpoint: str
-    key: str | None
+    endpoint: str = field(repr=False)  # never in a log line or a traceback's repr
+    key: str | None = field(repr=False)
     model: str  # what is stored: the list's `id`, or the owner's model's name
     called: str  # what is sent as `model`: the router's name of the entry, or the same
     form: str

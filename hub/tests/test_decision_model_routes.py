@@ -358,6 +358,12 @@ def test_a_test_call_without_a_verdict_stores_nothing_and_replaces_nothing(
     assert [r["change"] for r in records(migrated, human.id)] == ["set"]
 
 
+def test_the_checked_body_shows_neither_key_nor_endpoint_in_its_repr(settings: Settings) -> None:
+    from maity_hub.routes import decision_model as routes
+
+    no_secret_in(repr(routes._put(settings, own())))
+
+
 def test_a_hold_is_a_verdict_and_stores_the_model(
     human: flow.Human, migrated: Engine, model: FakeModel
 ) -> None:
