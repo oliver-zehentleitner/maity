@@ -124,21 +124,18 @@ class ListedAgent(NamedTuple):
     picture: str | None = None  # its public address (§6.10); every agent has a picture
 
 
-def listed_agents(conn: Connection, human: Any) -> list[ListedAgent]:
-    """The agents the person's page lists, by handle (§16.9, "A person's agents"):
-    those that have a page, and under `public_agents: all` also every other one with an active
-    membership in any project; never a deleted one or one held by moderation. Nothing while the
-    person has no page. One list for the page, the visitors' route and `GET /people`, so they
-    never disagree; the picture's public rule asks it too (§6.10)."""
-    from maity_hub import avatars, public_agents
+class _ListingReads(NamedTuple):
+    """What decides which of a person's agents their page lists, read for several at once."""
 
-    if not served(conn, human):
-        return []
-    agents = conn.execute(
-        select(t.agent_profile).where(
-            t.agent_profile.c.owner_id == human.id, t.agent_profile.c.deleted_at.is_(None)
-        )
-    ).all()
+    pages: dict[str, list[tuple[Any, int]]]
+    held: set[str]
+    working: set[Any]
+
+
+def _listing_reads(conn: Connection, human: Any, agents: Collection[Any]) -> _ListingReads:
+    """The reads for `lists_agent` of agents whose owner is served."""
+    from maity_hub import public_agents
+
     m = t.membership.c
     working = (
         set(
@@ -151,23 +148,63 @@ def listed_agents(conn: Connection, human: Any) -> list[ListedAgent]:
         if human.public_agents == "all" and agents
         else set()
     )
+    held = held_profiles(conn, [agent.id for agent in agents])
+    pages = public_agents.memberships_of(conn, [a.id for a in agents if a.id not in held])
+    return _ListingReads(pages, held, working)
+
+
+def lists_agent(
+    conn: Connection, human: Any, agent: Any, *, reads: _ListingReads | None = None
+) -> bool:
+    """Whether the person's page lists this agent (§16.9): one that has a page, and under
+    `public_agents: all` also any other with an active membership in any project; never a
+    deleted one, another person's or one held by moderation, and nothing while the person has
+    no page. `reads`: what `listed_agents` already read for all of a served person's agents;
+    without it only this agent is read (§6.10, tsk-nstm4qq579wc)."""
+    if reads is None:
+        if not served(conn, human):
+            return False
+        if agent.owner_id != human.id or agent.deleted_at is not None:
+            return False
+        reads = _listing_reads(conn, human, [agent])
+    return bool(reads.pages.get(agent.id)) or (
+        agent.id in reads.working and agent.id not in reads.held
+    )
+
+
+def listed_agents(conn: Connection, human: Any) -> list[ListedAgent]:
+    """The agents the person's page lists, by handle (§16.9, "A person's agents"):
+    those that have a page, and under `public_agents: all` also every other one with an active
+    membership in any project; never a deleted one or one held by moderation. Nothing while the
+    person has no page. One list for the page, the visitors' route and `GET /people`, so they
+    never disagree; the picture's public rule asks `lists_agent` too (§6.10)."""
+    from maity_hub import avatars, public_agents
+
+    if not served(conn, human):
+        return []
+    agents = conn.execute(
+        select(t.agent_profile).where(
+            t.agent_profile.c.owner_id == human.id, t.agent_profile.c.deleted_at.is_(None)
+        )
+    ).all()
     # `public_agents.served` for each agent, asked for all of them at once: the person is
     # served (above), so an agent has a page unless it is held or has no public project; its
     # model and harness from the latest session of each in one read (tsk-8bckx5n50193).
-    held = held_profiles(conn, [agent.id for agent in agents])
-    pages = public_agents.memberships_of(conn, [a.id for a in agents if a.id not in held])
+    reads = _listing_reads(conn, human, agents)
     latest = public_agents.latest_sessions(
-        conn, [membership_id for found in pages.values() for _, membership_id in found]
+        conn, [membership_id for found in reads.pages.values() for _, membership_id in found]
     )
     listed: list[ListedAgent] = []
     for agent in sorted(agents, key=lambda row: row.handle):
-        found = pages.get(agent.id)
+        if not lists_agent(conn, human, agent, reads=reads):
+            continue
+        found = reads.pages.get(agent.id)
         if found:
             model, harness = latest.get(agent.id, (None, None))
             roles = sorted({project.member_role for project, _ in found})
             page = public_agents.path_of(human.handle, agent.handle)
             listed.append(ListedAgent(agent, page, roles, model, harness))
-        elif agent.id in working and agent.id not in held:
+        else:
             listed.append(ListedAgent(agent, None, [], None, None))
     pictures = avatars.public_urls(conn, [entry.agent.id for entry in listed])
     return [entry._replace(picture=pictures.get(entry.agent.id)) for entry in listed]

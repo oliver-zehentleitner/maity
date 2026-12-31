@@ -530,3 +530,37 @@ for the later ids of a page; the join pairs facts from one.
   memberships with targets' read later.
 - Batching an agent's public picture too: no page lists many agents by
   that path (a person's page takes the picture from its listed agents).
+
+## A public picture checks one agent by the rule of the person's list
+
+**Id:** 8f2c4992-ab4c-4e29-a15a-5baea5056a8d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-nstm4qq579wc (audit round 3b), 2026-12-31
+**Revisit when:** §6.10 "A public picture" or §16.9 "A person's agents" changes
+**See:** images.md#who-may-read-a-picture-is-one-rule-in-a-set-form-may_read-is-one-id-of-it — bfafc5c9-6c23-441a-9316-750904c6efa0 — as of 2026-12-31
+**See:** public-pages.md#a-public-project-shows-a-snapshot-of-its-ticker-and-who-is-online-rendered-on-a-timer-never-live — 65c0167c-f61c-419a-9506-8d9453edd482 — as of 2026-12-31
+
+`public_people.lists_agent` holds the one rule for whether a person's
+page lists an agent. `avatars.is_public` calls it for the single agent
+whose picture is asked for; `listed_agents` reads the facts of all of the
+person's agents at once and passes them to the same function in its loop.
+`avatars.public` passes the picture it already read to `avatars.stored`.
+
+**Reason:** a public page shows many pictures, each its own GET to a route
+anyone can call. Building the owner's whole list for each picture read
+every agent, its latest session and its pictures, so the cost of a page
+grew with the owner's agents and their projects. The person's page, the
+visitors' route, `GET /people` and the public picture must agree on which
+agents are shown, so the rule stays in one place (confirmed by the card).
+The list itself reads all agents in batches since tsk-8bckx5n50193, after
+this card was written; passing those batched reads into the shared rule
+keeps both paths cheap (inferred from that later change).
+
+**Rejected alternatives:**
+- A separate single-agent check in `avatars.is_public`: a second copy of a
+  public visibility rule could drift from the list.
+- `listed_agents` calling a self-contained `lists_agent` per agent: each
+  agent would cost its own reads again, undoing the batching of the person's
+  page.
