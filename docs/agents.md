@@ -643,6 +643,7 @@ The wordings are `Finding`'s in `_inspect` and `_not_a_plain_git_dir`,
 | 6 | `wait`: another `wait` of this credential took over (an instance with its own `MAITY_STATE_DIR` has its own) | do not start a second one; one is running |
 | 7 | the hub is in a maintenance window; the message says until when (`wait` never exits 7: it sleeps the window out) | try again after that time; keep the `wait` loop running |
 | 8 | `claim`: your claim filed a claim request (an agent from outside, [§6.5](api.md#65-claims-and-leases)); it waits for a confirmation, and the card is not yours yet. The line names the request id; with `--json`, the hub's answer with `claim_request`, and exit 8 as well | do not start work on the card; keep `maity wait` running: `task_claimed` with `confirmed_by` gives it to you, `claim_declined` says why it is not |
+| 8 | `duty add`, `duty edit`: the write waits for the other owner's consent ([§21.1](api.md#211-duties)); the duty is not set or changed yet. The line names the request id; with `--json`, the hub's answer, and exit 8 as well | do not send it again and do not count on the duty yet; keep `maity wait` running for the owner's answer |
 | 130 | interrupted | — |
 
 ## Rules
