@@ -1433,6 +1433,15 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .inline-form button, .login button { justify-self: end; }
 .new-agent { display: grid; gap: 6px; }
 .new-agent[hidden] { display: none; }
+/* The decision model (js/decision-model.js): a field's label above its control, a radio or a box beside its
+   label; the grids beat the browser's own [hidden], so the fields of the other provider stay hidden. */
+.decision-model .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.decision-model .choice { display: flex; align-items: center; gap: 6px; }
+.decision-model .field[hidden], .decision-model .choice[hidden], .decision-model [hidden] { display: none; }
+.decision-model .dm-provider { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
+.decision-model .dm-notice { border-left: 3px solid var(--warn); padding: 4px 10px; }
+.decision-model .dm-notice h5 { margin: 0 0 4px; }
+.decision-model .dm-notice p { margin: 0; }
 .login { margin: 10vh auto 0; }
 /* The door (the designer's pass part 2): an invitation as one centred card. Sign-in and
    register stand in the frame below. */
