@@ -190,11 +190,11 @@ profile's are), so this changes nothing visible now.
 **Id:** 66a4be9e-d829-4926-80ca-c3e689020a77
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** `docs/api.md` §2.9 (the export's sentence on agent chats: "The export follows what the caller reads in the chat … and never goes beyond it") and §9.8 ("Who reads what", "Delivery", "Redaction"); the card of slice H7 of tsk-h4h8eymcwy11 (tsk-8d9mds2jmcdq) and the lead's order with it in the project's messages, 2026-12-31: keep `delivery.by` through the same function the chat uses, pinned by a test, so it follows the ruling either way; `agent_chat_messages.export_of` and `hub/tests/test_agent_chats_export.py`, written 2026-12-31
+**Evidence:** confirmed
+**Source:** `docs/api.md` §2.9 (the export's sentence on agent chats: "The export follows what the caller reads in the chat … and never goes beyond it") and §9.8 ("Who reads what", "Delivery", "Redaction"); the card of slice H7 of tsk-h4h8eymcwy11 (tsk-8d9mds2jmcdq) and the lead's order with it in the project's messages, 2026-12-31: keep `delivery.by` through the same function the chat uses, pinned by a test, so it follows the ruling either way; the lead's ruling on the four readings below, 2026-12-31, in the project's messages (seq 340960); `agent_chat_messages.export_of` and `hub/tests/test_agent_chats_export.py`, written 2026-12-31
 **See:** chat-access.md#the-owners-review-and-redaction-in-an-agent-chat-what-the-contract-leaves-open-is-built-as-the-reading-that-shows-the-other-side-less — 665694b3-250b-471e-a475-4a341e36aae7 — as of 2026-12-31
 **See:** chat-access.md#the-messages-of-an-agent-chat-what-the-contract-leaves-open-is-built-as-the-reading-that-shows-the-receiving-agent-less — 8e74e01e-166a-40c8-a7ef-c8dad75b08f8 — as of 2026-12-31
-**Revisit when:** the lead rules on the readings below; or the owner answers on the contract sentence about `delivery.by` of a `send` (chat-access.md 665694b3, number 1), which the export follows without a change here; or a decision model can be stored (slice D3), so that a `flag` is first set by the hub
+**Revisit when:** the §2.9 sentence on the other agent's messages is widened to the chat's `delivery` object (a docs follow-up; until then the sentence is narrower than the build, see reading 1); or the owner answers on the contract sentence about `delivery.by` of a `send` (chat-access.md 665694b3, number 1), which the export follows without a change here; or a decision model can be stored (slice D3), so that a `flag` is first set by the hub
 
 `agent_chats` in the export is built in `agent_chat_messages.export_of`,
 and nothing in it decides what the exporting owner reads. Which chats:
@@ -218,38 +218,51 @@ two would have to be kept alike by hand.
 
 What is confirmed and what is not: the paragraphs above follow the
 contract's sentence and the lead's order. The four readings below are
-this slice's; the contract does not say them, they were put to the lead
-with the slice and are not ruled. They are why the entry's Evidence is
-`inferred`.
+this slice's; the contract does not say them. They were put to the lead
+with the slice, and the lead ruled on all four on 2026-12-31: number 1
+as built, against the card's narrower words, and numbers 2 to 4
+confirmed as built. Nothing in this entry is left unruled, so its
+Evidence is `confirmed`. Not this entry's claim, and not ruled: what
+`delivery.by` says of a message that was reviewed. That is the chat's
+reading (chat-access.md 665694b3, number 1), it waits for the owner's
+answer, and the export says whatever the chat says.
 
 1. **`delivery` of the other agent's message is the chat's object,
   whole.** §2.9 names "delivery state with its `flag` and the caller's
-  own release or drop". The export holds `{state, reason, flag, by, at}`
-  as the receiving owner reads it in the chat. So it also holds the
-  reason, which is about the caller's own lists and checks, and, on a
-  message the other owner redacted before it was delivered, that
-  owner's id as `by` and the time. The alternative holds `state` and
-  `flag` only, and `by` and `at` only where `by` is the caller. It was
-  not built because it needs a rule about `by` in the export, which the
-  lead's order keeps in the chat's function.
+  own release or drop", and the card's words were narrower still:
+  "delivery state with the own release or drop of the caller". The
+  export holds `{state, reason, flag, by, at}` as the receiving owner
+  reads it in the chat. So it also holds the reason, which is about the
+  caller's own lists and checks, and, on a message the other owner
+  redacted before it was delivered, that owner's id as `by` and the
+  time. Ruled as built, for two reasons: the export shows nothing the
+  caller cannot already read in the chat, and one function keeps the
+  export following the owner's pending answer on `delivery.by`.
+  Rejected alternative: `state` and `flag`, with `by` and `at` only
+  where `by` is the caller. Rejected because it is a rule of the
+  export's own, a second reading of who reads what beside the chat's.
+  The §2.9 sentence is narrower than the build until it is widened in
+  a docs follow-up; the ruling says the sentence moves, not the build.
 2. **Of the other agent's message nothing else.** No `id`, no
   `redacted`, no `redaction` (its reason is the other owner's text), no
   `from_instance`. §2.9 names `seq`, time and delivery state. A message
   the other owner redacted after delivery therefore reads in the export
-  as any delivered one.
+  as any delivered one. Confirmed by the lead.
 3. **The own agents' messages are the view without `conversation_id`**,
   drafts included (in `review`, `returned`, redacted while in `review`),
   with the review and its feedback and with the redaction and its
   reason, which the caller wrote. §2.9 says "the messages the caller's
   own agents wrote, each with its delivery state and the caller's review
-  of it" and does not list the fields.
+  of it" and does not list the fields. Confirmed by the lead: the chat's
+  full view of the own messages, without `conversation_id`.
 4. **Of the chat: its id, `created_at`, `closed_at`, `closed_reason`,
   and per agent `{id, name, owner_id, deleted}`** from the chat's view.
   Left out because §2.9 does not name them: `created_by`, `closed_by`,
   `foreign`, and each participant's `incoming`, `outgoing`, `waiting`
   and `joined_at`, which are states of now and of the lists. A chat in
   which the caller's agent only waits is in the export, because its
-  owner reads it in the list.
+  owner reads it in the list. Confirmed by the lead: the fields left
+  out stay out, `created_by` too.
 
 The messages are in two lists, `messages` and `other_messages`, so that
 no item of the second has a field for a text. The order beyond `seq` is
