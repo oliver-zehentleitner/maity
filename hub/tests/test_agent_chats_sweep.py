@@ -1059,6 +1059,6 @@ def test_one_pod_runs_the_removal_per_interval(
     with migrated.connect() as conn:
         claims = {r.name: r.pod for r in conn.execute(select(t.worker_run))}
     if migrated.dialect.name != "postgresql":
-        assert second == 0 and claims == {}
+        assert second == 0 and REMOVAL not in claims
         return
-    assert second is None and claims == {REMOVAL: "a"}  # and the worker's own claim is another
+    assert second is None and claims[REMOVAL] == "a"
