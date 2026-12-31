@@ -69,6 +69,8 @@ DEFAULT_TITLES = {
     "unassigned": "forge_credential_default_removed",
 }
 FORGE_SECURITY = (*FORGE_ADDED, "not_admin", *WRITE_CREDENTIAL_TITLES)
+# The changes of `decision_model_changed` (§11.9) that carry `from` and `to`: a `PATCH`'s.
+DECISION_MODEL_CHANGES_WITH_VALUES = ("threshold", "daily_limit")
 # Records that are `inbox` items, open until their matter is closed (§18.1).
 INBOX = ("registration_pending", "mail_disabled", "agents_not_listening")
 # Records that are `inbox` items read by a read mark, as any notice (§18.1).
@@ -213,6 +215,25 @@ def forge_access_changed(
         "forge_access_changed",
         {"forge": "github", "source": source, "change": change, "login": login},
     )
+
+
+def decision_model_changed(
+    conn: Connection,
+    human_id: str,
+    change: str,
+    provider: str,
+    model: str,
+    *,
+    before: Any = None,
+    after: Any = None,
+) -> None:
+    """A change of the human's decision model (§11.9): `set`, `replaced`, `removed`, and from a
+    `PATCH` `threshold` or `daily_limit` with the values in effect before and after (`from`,
+    `to`). The provider and the model's name or `id` only: never the key or the endpoint."""
+    data: dict[str, Any] = {"change": change, "provider": provider, "model": model}
+    if change in DECISION_MODEL_CHANGES_WITH_VALUES:
+        data |= {"from": before, "to": after}
+    write(conn, human_id, "decision_model_changed", data)
 
 
 def session_created(conn: Connection, human_id: str, data: dict[str, Any]) -> int:
