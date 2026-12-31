@@ -109,6 +109,7 @@ from maity_hub.routes import (
     contract_text,
     conversations,
     cross_chats,
+    decision_model,
     device_codes,
     duties,
     email_sign_in,
@@ -696,6 +697,7 @@ def create_app(
     app.include_router(notifications.router, prefix=prefix)
     app.include_router(forge_links.router, prefix=prefix)
     app.include_router(forge_credentials.router, prefix=prefix)
+    app.include_router(decision_model.router, prefix=prefix)
     app.include_router(notification_settings.router, prefix=prefix)
     app.include_router(admin.router, prefix=prefix)
     app.include_router(maintenance_routes.router, prefix=prefix)

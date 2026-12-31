@@ -79,6 +79,8 @@ window.Maity = window.Maity || {};
     "PATCH /me/forge/credentials/{credential_id}",
     "PUT /me/forge/credentials/{credential_id}/token",
     "DELETE /me/forge/credentials/{credential_id}",
+    "PUT /me/decision-model",
+    "PATCH /me/decision-model",
     "PUT /agents/{agent_id}/forge-credentials",
     "PUT /me/forge/credential-defaults",
     "POST /runners/enrollments",
