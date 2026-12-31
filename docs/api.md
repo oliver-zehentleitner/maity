@@ -33494,7 +33494,7 @@ leftovers**).
 | `absent` | none | nothing | without `--join`: refused, naming the leftovers beside it; with `--join`: a new `staging` elsewhere | `placing` of a join that targets it |
 | `staging` | the join's, from the creation | a `.join-<random>`, its path printed before the exchange, first without a credential, then with the spent one while it is checked out | `workspace_locked` | `placing`; `kept`, also on a crash after the exchange; removed when the exchange failed; on a crash before it, a `.join-*` without a credential |
 | `kept` | none: local mode exited (`staging_kept`, `repository_refused`, `no_repository`, `fetch_failed`) or crashed | a tree with a credential and no `checked-out` | takes the lock: `replacing` | `replacing` |
-| `placing` | at `T` and at the staging, both the join's | `T`: nothing or an empty directory until the rename, then the checked-out tree | `workspace_locked` at `T` and at the staging | `running`; when the rename fails or both targets' locks are held, the staging stays checked out (`staging_kept`): `stopped` at its path |
+| `placing` | at `T` and at the staging, both the join's | `T`: nothing or an empty directory until the rename, then the checked-out tree | `workspace_locked` at `T` and at the staging | `running`; when the rename fails or both targets' locks are held, the staging stays checked out (`staging_kept`): `stopped` at its path; when the join refuses `T` with `harness_running` (proposed, **A join refused with `harness_running`**), it does not fall back to another target: a join without `--workspace DIR` keeps the checked-out staging workspace with the spent credential |
 | `stopped` | none | a tree with a credential and `checked-out` | takes the lock: `running` | `running` |
 | `running` | local mode's alone; on Linux and macOS the run lock is held by local mode and by the processes of the run that keep the inherited descriptor (proposed, **A run that outlives local mode**) | the tree the harness works in | `workspace_locked` | `stopped` once local mode has ended; `surviving` when local mode crashed and the run goes on |
 | `surviving` (proposed) | none on the path lock; on Linux and macOS the run lock, while a process of the run keeps the inherited descriptor and has not unlocked it, or none | the tree a harness (macOS) or its descendants (Linux) still work in, local mode gone; the run record names the harness | `workspace_locked` while another local mode holds the path lock; else `harness_running` while the run lock is held or the run record names a live run or is unreadable, malformed or undecidable; else taken over, and a record that names no live run removed | `stopped` once the run has ended or the person stopped it |
@@ -33734,12 +33734,20 @@ never stops on a read of the terminal.
     `--workspace DIR` takes the target's path lock only after the link
     is redeemed and the staging workspace is checked out. When the
     target is then refused with `harness_running`, the join does not
-    move the staging workspace to `<handle>#<instance>`: it keeps the
-    staging workspace with the spent credential, prints its path and
-    the start command without `--join` for it, as `staging_kept` does,
-    and exits 4 with reason `harness_running`. With `--workspace DIR`
-    the workspace is `DIR` itself, which the join keeps and whose path
-    it prints the same way.
+    move the staging workspace to the target: it refuses directly, also
+    when the target is `<handle>` and `<handle>` is absent or empty, and
+    does not fall back to `<handle>#<instance>`; that fallback is only
+    for a path lock of `<handle>` that is held or a `<handle>` that
+    holds a credential (**Credential** step 2). It keeps the staging
+    workspace with the spent credential, prints its path and the start
+    command without `--join` for it, as `staging_kept` does, and exits 4
+    with reason `harness_running`. With `--workspace DIR` the join takes
+    `DIR`'s path lock before the exchange (**Credential** step 2), so
+    **Takeover** refuses with `harness_running` there, before `git init`
+    and before the link is redeemed. Local mode removes `DIR` when it
+    has just created it and it is still empty, as on `workspace_locked`,
+    and leaves a `DIR` that existed before as it was. The link stays
+    unspent, and the refusal prints no start command without `--join`.
   - **A live run.** A record names no live run when its boot id is not
     the current boot. Otherwise a recorded leader that is a zombie, not
     yet reaped, counts as no process with the recorded process id. A
@@ -33784,13 +33792,20 @@ never stops on a read of the terminal.
     unreadable, malformed or undecidable record, among them no recorded
     leader with a process in the recorded group, it says so, prints no
     kill command, and names `lsof +D '<workspace>'` and a listing of
-    the processes, to be looked at before anything is ended; when
-    nothing works in the workspace and nothing holds the run lock, the
-    person removes the run record by hand, and the next start takes
+    the processes, to be looked at before anything is ended, and, when
+    the run lock is held, it also names `lsof` on the run lock's path;
+    when nothing works in the workspace and nothing holds the run lock,
+    the person removes the run record by hand, and the next start takes
     the path over.
+    When, on Linux, only the subreaper walk finds a surviving descendant
+    after a run (**After a run**), while the recorded group is empty and
+    the run lock is free, the refusal says so, prints no kill command,
+    and names `lsof +D '<workspace>'`. It says that once local mode
+    exits those descendants are seen by neither the run lock nor the run
+    record (**The limit that stays**).
   - **The limit that stays.** A descendant that left the process group
-    and closed the inherited run lock is seen by neither the lock nor
-    the record, as a process forked after the last walk is not
+    and closed or unlocked the inherited run lock is seen by neither the
+    lock nor the record, as a process forked after the last walk is not
     (**Stopping**).
 
 **Stopping.** Uncommitted work stays in the workspace in every case.

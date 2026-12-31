@@ -4250,6 +4250,15 @@ in the tree while a new start takes the path. The run is what must be alone
 on a path, so something the run itself keeps has to outlast local mode,
 and it has to exist before the harness can run.
 
+**Rejected alternative:** treating a `--join` with `--workspace DIR`
+like a join that places a staging workspace after the exchange, as the
+previous draft did, by keeping `DIR` and printing a start command
+without `--join`. `DIR`'s path lock is taken before the exchange, so the
+refusal comes while the link is unspent and `DIR` holds no credential,
+and a start without `--join` would fail there. Checking only after the
+exchange would spend a single-use link and write into a directory where
+a surviving run may still work.
+
 **Rejected alternative:** lock only, the harness inheriting a lock that
 lives as long as the run. Any process of the run can close or unlock what
 it inherited, and a record written only after the start left a window with
