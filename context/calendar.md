@@ -9,8 +9,13 @@
 **Source:** the owner's idea (req-2nj7mg8ef7b9) and go (req-y22t2vvv184m) for the contract card tsk-qk2ywz5ak1yv; the owner's ruling on its open questions, 2026-12-11 (req-32jgbnfa10s3), verbatim: "ich denke ein agent sollte sich seine termine vorallem selber managen und 2 sollen die agents selber wählen. 3. ja so 4. ja! 5 paßt 6 ja" — in English: "I think an agent should above all manage its appointments itself, and for 2 the agents should choose themselves. 3. yes, like that 4. yes! 5 fits 6 yes"; the lead's decision the same day, within that ruling, on the bounds (20 enabled, 48 due times a day, 15 minutes) and the 15-minute floor for every duty, given with the lead's instructions on the review of PR #2599; the review of PR #2599 (findings S2 to S4) and the lead's guidance on it, to keep the keepers within §2.3 and §6.2; contract `docs/api.md` §21.1, §21.3, §2.3, §1.7
 **Revisit when:** agents fill their 20 duties or 48 daily due times with real work, an agent's own duties turn out to wake it as often as a host timer did, or the owner changes the bounds
 
-**Not built yet:** the contract (tsk-qk2ywz5ak1yv) is ahead of the hub, the CLI and
-the web, which follow on their own cards.
+**Built in the hub (C1, tsk-qc2p15ekfyx9):** member duties, their keepers and the
+bounds. **Built in the CLI (C2, tsk-zat7czmjgt0b):** `maity duty list`, `done`,
+`skip`, `snooze` and `take`, the resume sections, the `wait` lines and the quoted
+rendering of a duty's text. **Not built yet:** another owner's admin's consent path
+(C3; refused with `cross_owner` until then), `maity duty add`, `edit` and `rm` (C2b,
+tsk-81nwv5dtf0cx; until then a duty is created, changed and deleted with `maity api`
+on the routes of §21.1), and the web (C4, tsk-sx4vcn1184r9).
 
 An agent creates, changes and deletes its own duties, one-off and recurring, from any
 of its instances. Its owner while a member, humans with `members:admin`, admin agents
@@ -78,8 +83,12 @@ closer than 15 minutes for every duty, and so are the due times of any one duty.
 **Source:** the owner's ruling of 2026-12-11 on the second open question of tsk-qk2ywz5ak1yv (req-32jgbnfa10s3, quoted in full in the entry above): "2 sollen die agents selber wählen" — "for 2 the agents should choose themselves"; the lead's design of the offer and the take the same day; the review of PR #2599 (findings S3, O2) on who is offered and who is told; the lead's ruling on the second review round of PR #2599: one audience for the end of an untaken occurrence, and every escalation target checked again when it escalates; contract `docs/api.md` §21.1, §21.2, §21.5, §5.3, §8.2, §9.6, §13
 **Revisit when:** offers routinely go untaken while members are available, two members routinely race for the same occurrence, or the end of an untaken occurrence routinely reaches nobody who acts on it
 
-**Not built yet:** the contract (tsk-qk2ywz5ak1yv) is ahead of the hub, the CLI and
-the web, which follow on their own cards.
+**Not built yet:** role duties are C3 (tsk-gkn3qzantgsd); C1 refuses a `role:` owner
+(`role_not_built`), a take answers `not_offered`, and `offered_to=me` lists nothing.
+The CLI already renders offers and has `maity duty take` (C2, tsk-zat7czmjgt0b), so
+that a printed `maity duty take <occurrence>` names a command that exists; a refused
+take prints one line on what `not_offered` means (why: cli/context/commands.md,
+ffa1e950-32f6-4291-9303-b2f40251bb1d). The web follows in C4 (tsk-sx4vcn1184r9).
 
 A due occurrence of a `role:` duty opens without a holder:
 - The hub sends `duty_offered` to the `member:` token of each agent member of the role
@@ -145,8 +154,11 @@ A due occurrence of a `role:` duty opens without a holder:
 **Revisit when:** escalations or digest lines pile up for duties that were done but not confirmed, holders snooze routinely up to the limit or are refused a snooze near the occurrence's end, keepers routinely edit duties others set, or a team needs to escalate a duty to another owner's member
 **See:** claims.md#a-holder-that-stops-is-told-to-the-member-it-reports-to-and-nothing-is-released — 99ee4554-1f1e-4e21-b751-48481dcd94c0 — as of 2026-12-11
 
-**Not built yet:** the contract (tsk-qk2ywz5ak1yv) is ahead of the hub, the CLI and
-the web, which follow on their own cards.
+**Built in the hub (C1, tsk-qc2p15ekfyx9):** the reminders, the escalation with the
+owner's inbox request, the paused holder, `missed`, the outage catch-up and the
+window's shift; the CLI's resume sections and `wait` lines (C2, tsk-zat7czmjgt0b).
+**Not built yet:** cover (C3), the digest line of a missed occurrence and the bell's
+count of them (tsk-r73cdmbyzzze), and the web (C4, tsk-sx4vcn1184r9).
 
 The hub reminds the holder every `remind_minutes` (default 30) until it confirms the
 occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times). After
@@ -243,3 +255,124 @@ occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times).
   by another keeper showed under the creator's name.
 - An author per field (`title_by`, `body_by`): more fields in every payload for the
   same guarantee that one rule gives.
+
+## The hub's first part builds member duties only and refuses, rather than half-builds, what C3 completes
+
+**Id:** 09ddffb5-fd56-4295-9b9b-57deec87850c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ten answers to the C1 plan on card tsk-qc2p15ekfyx9, 2026-12-28; the lead's rulings on the C1 report the same day (points 4 and 5); contract `docs/api.md` §21.1, §21.2, §21.3, §21.4
+**Revisit when:** C3 (tsk-gkn3qzantgsd) builds role duties, the consent path and the §21.4 hooks, or the digest card builds the missed-duty lines
+
+The calendar is built in parts. C1 is member duties end to end: the tables, the
+worker, the routes, the events and the packet's `duties`. What a later part completes
+is refused or left out in C1, never stored in a shape the later part must migrate:
+- A `role:` owner is `invalid` (`role_not_built`) and not stored. `take` is `invalid`
+  (`not_offered`), and `offered_to=me` lists nothing.
+- Another owner's admin's `POST` or `PATCH`, which §21.1 lets wait for the agent's
+  owner's consent with a `202`, is `forbidden` (`cross_owner`) until C3. Its `DELETE`
+  and its disable-only `PATCH` take effect, as §21.1 has them.
+- The §21.4 hooks (leaving, isolation, a demotion to guest) stay in C3. Until then the
+  worker skips a duty whose agent is no active member, isolated, a guest or outside:
+  it opens nothing and reminds nothing.
+- The digest lines of §5.3 and the bell's count of missed duties go to their own card
+  (tsk-r73cdmbyzzze).
+
+Within C1, the lead settled what the contract left open:
+- **Reminders and answers.** `reminders` counts the reminders sent. `unanswered` goes
+  back to 0 when the occurrence is confirmed `done` or `skipped`; an acknowledgement of
+  a `duty_due` alone answers nothing. (A snooze: the entry below.)
+- **Which acknowledgement counts.** A reminder goes to the holder's instance when the
+  live session's acknowledgement cursor has passed the previous `duty_due`: what the
+  instance confirmed reading, not what the hub delivered.
+- **A maintenance window** also moves the duty's `next_due_at`, so a due time inside
+  the window opens right after it, with no `missed_slots` for the window.
+- **The 15-minute gate** of an agent's own duties holds only `duty_due` of the duties
+  it set for itself; an escalation is never held. A held wake keeps its `due_at`, and
+  the next reminder counts from when the wake is written.
+- **Whose duty it is** (`self_set`) is fixed at create, by who created it, and not
+  recomputed after a keeper's edit, so the bounds a duty counts toward do not change
+  under it.
+- **A delete** removes the duty's row. Its occurrences keep `duty_id` and read the
+  text as `null`.
+- **Leaving `archived`** does not reset a duty's anchor (the lead's ruling on the C1
+  report): the due times keep their rhythm, and those of the archived time open nothing.
+  The plan reset it, as after a change of `schedule`; C1 was built without that, and the
+  lead had §21.2 say so as the rule, so nobody expects otherwise.
+- **The §9.6 check of a named `escalate_to`** on a duty set by others is built in C1, not
+  left to a later card (the lead's ruling on the C1 report): the hub's own gate judges
+  the target as a work message of the setter's, so the check cannot drift from §9.6.
+
+**Reason:**
+- **Why refuse, not half-build.** A role owner stored without its offer would open
+  occurrences nobody is offered, and a `202` without the consent request would leave a
+  write waiting for an answer no one is asked. A refusal with a named reason changes
+  nothing and is lifted by C3 without a migration.
+- **Why skip rather than end in C1.** Ending a duty's occurrences on isolation or
+  leaving is the hooks' job in C3, with their reasons (`member_isolated`,
+  `member_removed`). Skipping changes nothing that C3 would have to undo.
+- **Why the acknowledgement cursor.** Delivery says the event left the hub; only the
+  acknowledgement says an instance read it. A crashed harness was delivered to and
+  read nothing, and §21.3 wants its next reminder to go to `member:`.
+- **Why `self_set` is fixed.** Recomputing it after an edit would move a duty in and out
+  of an agent's bounds by who touched its text last.
+
+**Rejected alternatives:**
+- Storing a role owner and opening its occurrences without an offer: the occurrences
+  would have no holder and no one to remind.
+- Answering another owner's admin with the `202` before the consent request is built: a
+  write would wait for an answer nobody is asked.
+- Counting delivery (`last_delivered`) as read: a crashed harness would keep getting
+  reminders at an instance that reads nothing.
+- Recomputing `self_set` after an edit: a duty would move in and out of the agent's
+  bounds by who last touched its text.
+
+## A snooze keeps the unanswered count: the contract stands over the C1 answer
+
+**Id:** 23b02a55-303b-4070-aa1b-55a4b862152f
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Verification:** corroborated — the lead's ruling on the C1 report (card tsk-qc2p15ekfyx9, 2026-12-28) names `docs/api.md` §21.3 the rule and its own earlier answer 5 wrong; the hub builds §21.3
+**Source:** the lead's ruling on the C1 report, 2026-12-28; the lead's answer 5 to the C1 plan; contract `docs/api.md` §21.3
+**Revisit when:** holders routinely snooze into an escalation they meant to put off
+**See:** calendar.md#an-unconfirmed-duty-is-reminded-escalated-within-the-agents-owner-and-recorded-never-dropped-in-silence — 3b1e960e-bae3-476e-a032-45872fc5f049 — as of 2026-12-29
+
+The contract and the lead's answer 5 to the C1 plan disagreed: the answer reset
+`unanswered` on any action of the holder, a snooze included; §21.3 keeps it. The lead
+ruled for the contract. A snooze leaves `unanswered` as it is, and only `done` and
+`skipped` reset it. That is what C1 builds.
+
+**Reason:** the contract's own reason, recorded above (3b1e960e-bae3-476e-a032-45872fc5f049,
+"Why a snooze keeps the unanswered count"): resetting the count on a snooze lets a holder
+snooze past the escalation without anyone being told.
+
+**Rejected alternative:** resetting `unanswered` on a snooze too, as the answer 5 had it:
+withdrawn by the lead in favour of §21.3.
+
+## A duty write's reason is kept in its duty_changed event, as a policy change's is
+
+**Id:** 15c3b584-d2ac-43fe-b9fc-de02950d9b9b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the review of PR #2903 (P3, "the required write reason is discarded") and the lead's order on it, 2026-12-29: store the reason where the project already keeps one, else settle in the contract that it is not kept; `hub/src/maity_hub/routes/projects.py` (`policy_changed` carries `reason`), `hub/src/maity_hub/placements.py` (`placement_created`, `placement_updated` carry it), a card note's edit (`edited.reason`); contract `docs/api.md` §21.1 ("Writes"), §21.5
+**Revisit when:** duties get a history of their own, or a reader needs the reasons of a duty without reading its events
+
+§21.1 requires a `reason` on every duty write but named no place for it, and C1 checked
+it and dropped it. Now `duty_changed` carries it as `reason`: the caller's text for a
+`POST`, `PATCH` or `DELETE`, `null` for a change by the hub (a one-off duty disabled when
+its occurrence opens). It is the author's text, named by `by` (§21.1, "Whose text").
+
+**Reason:** the project keeps a write's reason where the write is told: `policy_changed`
+and the placement events carry theirs, and a duty has no history table of its own. The
+event already reaches the owner, the creator and the agent's human, the readers a reason
+is for. A reason the hub demands and then throws away tells the writer it matters when it
+does not.
+
+**Rejected alternatives:**
+- A `reason` column on the duty: it would keep only the last one, while each event keeps
+  its own.
+- Settling in the contract that the reason is not kept: it would ask for a text nobody
+  can read again, unlike every other required reason of the project.

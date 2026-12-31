@@ -97,6 +97,7 @@ from maity_hub.middleware import HubMiddleware
 from maity_hub.notifications import mailer
 from maity_hub.routes import (
     admin,
+    agent_chats,
     agents,
     avatars,
     badges,
@@ -109,6 +110,7 @@ from maity_hub.routes import (
     conversations,
     cross_chats,
     device_codes,
+    duties,
     email_sign_in,
     forge_credentials,
     forge_links,
@@ -202,6 +204,7 @@ STOP_ORDER = (
     "sweeper",
     "mail",
     "takeovers",
+    "duties",
     "jour_fixe",
     "reports",
     "sources",
@@ -603,6 +606,10 @@ def create_app(
 
             # The schedule acts on its own.
             background.start("jour_fixe", jour_fixe_worker.Worker(engine))
+            from maity_hub.duties import worker as duties_worker
+
+            # So does the calendar: due times, reminders and escalations (§21.2, §21.3).
+            background.start("duties", duties_worker.Worker(engine))
             # A takeover's window ends without anybody calling (docs/api.md §6.19).
             background.start("takeovers", takeovers.Worker(engine))
             # The outbox is sent in the background, with the settings in effect (§16.2, §18.7).
@@ -729,6 +736,7 @@ def create_app(
     app.include_router(events_routes.router, prefix=prefix)
     app.include_router(conversations.router, prefix=prefix)
     app.include_router(cross_chats.router, prefix=prefix)
+    app.include_router(agent_chats.router, prefix=prefix)
     app.include_router(chat_access.router, prefix=prefix)  # §9.6, the lists
     app.include_router(attachment_routes.router, prefix=prefix)
     app.include_router(project_messages.router, prefix=prefix)
@@ -742,6 +750,7 @@ def create_app(
     app.include_router(memory.router, prefix=prefix)
     app.include_router(preferences.router, prefix=prefix)
     app.include_router(jour_fixe.router, prefix=prefix)
+    app.include_router(duties.router, prefix=prefix)
     app.include_router(forge_webhook.router, prefix=prefix)
     app.include_router(forge_token.router, prefix=prefix)
     app.include_router(joins.page_router)  # /join/{token}, before the app shell

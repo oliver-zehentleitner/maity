@@ -19,6 +19,7 @@ from sqlalchemy import Table
 
 from maity_hub import (
     account_deletion,
+    agent_chats,
     avatars,
     chat_access,
     chat_access_history,
@@ -88,6 +89,8 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
     ("join_link", "revoked_by"): True,  # the human who revoked it (§3.1)
     ("invitation", "address_normalized"): True,
     ("jour_fixe_moderator", "granted_by"): True,  # the human who granted the right
+    ("duty", "created_by"): True,  # a member id: a human's or an agent's (§21.1)
+    ("duty", "edited_by"): True,
     ("jour_fixe_series", "created_by"): True,
     ("legal_version", "created_by"): True,
     ("membership", "briefing_by"): True,
@@ -133,6 +136,11 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
 # removal does", "as §6.3 deletes a profile", "as DELETE /runners/{id} removes it").
 DELETION_THROUGH: dict[str, ModuleType] = {
+    # account_deleted, which account_deletion calls: closed with `account_deleted` and kept
+    # without the person, removed once the second owner is deleted too (§2.9, §9.8).
+    "agent_chat": agent_chats,
+    "agent_chat_message": agent_chats,
+    "agent_chat_participant": agent_chats,
     "agent_profile": agents,  # delete_profile
     "avatar_image": avatars,  # remove_all
     "avatar_size": avatars,  # remove_all, through drop_sizes
@@ -161,6 +169,7 @@ DELETION_KEEPS = {
     "bridge": f"who asked for or ended a connection: {_RECORD}; a removed agent's end with it",
     "conversation_participant": f"who added or removed a participant: {_RECORD}",
     "credential": f"who revoked an agent's credential: {_RECORD}",
+    "duty": f"who set or last edited an agent's duty, its text's author (§21.1): {_RECORD}",
     "event": "the log stays as written; a deleted person is shaped at read time (§2.9)",
     "handle_register": "the handle of a deleted account stays taken for good (§2.9, §6.24)",
     "idempotency_key": "a key expires after 24 hours (§1.5) and holds no personal data",
@@ -221,8 +230,16 @@ _WORKING_STATE = (
     "the agents' and runners' working state beyond what the agent profiles and runners "
     "already give, not the person's data (§2.9)"
 )
+_AGENT_CHAT = (
+    "the export of an agent chat (§2.9) is contracted and not built yet (tsk-h4h8eymcwy11)"
+)
 EXPORT_LEAVES_OUT = {
     "account_deletion": _UNLISTED,
+    # §2.9 puts an agent chat into the export of each owner; that part of the contract is
+    # not built yet, and until it is the export holds none of the three.
+    "agent_chat": _AGENT_CHAT,
+    "agent_chat_message": _AGENT_CHAT,
+    "agent_chat_participant": _AGENT_CHAT,
     "account_lock": _BOOKKEEPING,
     "account_registration": "the record of a registration once completed; its address is in "
     "the account's addresses (§2.9, §2.7.5)",
@@ -239,6 +256,7 @@ EXPORT_LEAVES_OUT = {
     "conversation_participant": f"names a person only as who added or removed; {_UNLISTED}",
     "credential": _SECRET,
     "device_code": _SECRET,
+    "duty": f"an agent's duty, the project's calendar, not the caller's data; {_UNLISTED}",
     "email_sign_in": _SECRET,
     "email_sign_in_day": _BOOKKEEPING,
     "password_reset": _SECRET,

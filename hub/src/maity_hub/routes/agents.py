@@ -569,6 +569,9 @@ def delete_profile(
     from maity_hub import cross_chats
 
     cross_chats.profile_left(conn, agent_id, by, "membership_removed")
+    from maity_hub import agent_chats
+
+    agent_chats.profile_deleted(conn, agent_id)  # its open agent chats close (§6.3, §9.8)
     chat_access.forget_agent(conn, agent_id)  # out of every allow and deny entry (§9.6)
     from maity_hub import chat_request
 

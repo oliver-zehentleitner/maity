@@ -360,7 +360,9 @@ class Probe:
 
     path: str | None
     version: str | None
-    reason: str | None  # binary_not_found, version_failed
+    # binary_not_found, version_failed, or login_needed (set by the keeper for a tool the runner
+    # installed, `Keeper.refresh`); the start gate hands it on as `harness_missing`'s detail
+    reason: str | None
 
     @property
     def available(self) -> bool:

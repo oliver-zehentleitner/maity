@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import (
+    duties,
     hub,
     onboarding,
     state,
@@ -35,6 +36,7 @@ from maity.commands.common import (
     _wait_cursor,
     _warn_old_cli,
     file_name,
+    member_names,
 )
 from maity.session import (
     EXIT_OK,
@@ -65,9 +67,20 @@ def _harness_model(side: Any) -> str:
     return "/".join(parts) or "?"
 
 
-def _event_line(event: dict[str, Any], names: dict[str, str | None] | None = None) -> str:
+def _event_line(
+    event: dict[str, Any],
+    names: dict[str, str | None] | None = None,
+    me: str | None = None,
+    duty_names: duties.Lookup | None = None,
+    slug: str = "<owner>/<slug>",
+) -> str:
     """`#seq kind subject: title`, cleaned: what woke the wait, before its JSON. `names` is
-    what `_claim_names` read of the members a claim request's outcome names."""
+    what `_claim_names` read of the members a claim request's outcome names. A duty event
+    (§21.5) has its own line, which never carries the duty's title (`duties.wait_line`):
+    `duty_names` names its authors and holder, `me` tells the holder's copy of an escalation."""
+    kind = event.get("kind")
+    if isinstance(kind, str) and kind.startswith("duty_"):
+        return duties.wait_line(event, me, duty_names or {}, slug)
     subject = textsafe.get(event, "subject", "id")
     title = textsafe.get(event, "payload", "title") or textsafe.get(event, "payload", "type")
     line = f"#{textsafe.inline(event.get('seq'))} {textsafe.inline(event.get('kind'))}"
@@ -863,8 +876,16 @@ def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
             ruled: dict[str, list[str]] = {}  # one read of a chat's view per wake
             # Who confirmed or declined a claim request, by name (one read per member).
             names = _claim_names(session, taken, end)
+            # Who wrote a duty's text and who holds it, by name (one read per member, §21.5).
+            parties = duties.event_parties(taken)
+            duty_names = member_names(
+                session, duties.unknown_ids(parties, duties.PARTY_KEYS, {}), end
+            )
+            slug = _slug(session) if _any_duty(taken) else "<owner>/<slug>"
             for event in taken:  # one line a person reads; stdout stays the JSON scripts parse
-                _err(_event_line(event, names))
+                _err(_event_line(event, names, session.me, duty_names, slug))
+                for line in duties.wait_text(event, duty_names, slug):
+                    print(line, file=sys.stderr)  # quoted, no `maity:` prefix: the author's text
                 # Its text, when the message is meant for this agent: a direct chat, a mention.
                 carried = session.for_member is not None
                 for line in _chat_body_lines(event, session.me, session.my_instance, carried):
@@ -881,6 +902,8 @@ def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
                         print(f"  {line}", file=sys.stderr)
             if any(event.get("kind") == "message" for event in taken):
                 _err(DATA_NOTE)
+            if any(event.get("kind") in duties.TEXT_KINDS for event in taken):
+                _err(duties.DATA_NOTE)
             _print_json(taken[0] if args.one else taken)
             # Printed and flushed before the cursor moves: a wait stopped in between (a
             # signal, a closed pipe) has acknowledged nothing it did not hand over.
@@ -896,6 +919,20 @@ def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
                 _save_wait_cursor(session, cursor)
         if time.monotonic() - started < 1:  # an empty answer that did not hold: do not spin
             time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+
+
+def _any_duty(events: list[dict[str, Any]]) -> bool:
+    """Whether a duty event (§21.5) is among `events`: only then is the project's name read."""
+    return any(str(e.get("kind")).startswith("duty_") for e in events)
+
+
+def _slug(session: Session) -> str:
+    """`<owner>/<slug>` for the read pointers of the duty lines; the placeholder when the
+    state does not name the project yet."""
+    try:
+        return textsafe.inline(session.project)
+    except state.StateError:
+        return "<owner>/<slug>"
 
 
 def _pause_note(event: dict[str, Any], member_id: Any) -> str | None:
