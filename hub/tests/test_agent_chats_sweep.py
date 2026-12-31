@@ -1,6 +1,7 @@
 """docs/api.md §9.8, "Closing": the sweep that closes an agent chat one of whose agents holds
 no active membership (`agent_chats.sweep`), with which reason, what it leaves alone, and
-where it runs.
+where it runs; and that removes a chat both of whose owners' accounts are deleted, as the
+second deletion does (§2.9).
 
 The state it is for is the one two ends at the same moment leave: the membership is ended,
 the chat is open. The tests make it by ending the membership through its route while the close
@@ -18,11 +19,12 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, insert
 
 from maity_hub import account_deletion, agent_chats, chat_gate, clock, events, not_listening
 from maity_hub import tables as t
 from maity_hub.config import Settings
+from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import count_statements, listening
@@ -357,6 +359,261 @@ def test_the_sweep_leaves_what_the_close_at_an_accounts_deletion_leaves(
     assert asked(ben.id, anna.id) == mid == [("withdrawn", "the account was deleted", None, True)]
 
 
+# Two deleted accounts: the chat is removed -----------------------------------------------------
+
+CHAT_TABLES = (t.agent_chat_message, t.agent_chat_read, t.agent_chat_participant, t.agent_chat)
+
+
+def rows_of(engine: Engine, chat_id: str) -> list[int]:
+    """How many rows each of the agent chats' tables keeps for the chat, its own last."""
+    keys = [table.c["id" if table is t.agent_chat else "conversation_id"] for table in CHAT_TABLES]
+    return [count(engine, key.table, key == chat_id) for key in keys]
+
+
+def written_in(engine: Engine, chat_id: str, author: Bot, recipient: Bot) -> None:
+    """A delivered message and the recipient's read mark, as rows: no route posts yet."""
+    now = clock.now()
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.agent_chat_message).values(
+                id=new_id("agent_message"), conversation_id=chat_id, seq=1, author_id=author.id,
+                recipient_id=recipient.id, body="x", sent_at=now, state="delivered",
+                delivery_at=now, delivered_at=now,
+            )  # fmt: skip
+        )
+        conn.execute(
+            insert(t.agent_chat_read).values(
+                agent_id=recipient.id, conversation_id=chat_id, last_seq=1
+            )
+        )
+
+
+def closed_by_one_deletion_only(engine: Engine, first: flow.Human, second: flow.Human) -> None:
+    """Both accounts deleted, their chats closed by the first deletion and not removed by the
+    second: what two deletions at the same moment leave, each of which closes the chat while
+    it still reads the other account as it was (the two at once:
+    `test_two_deletions_at_the_same_moment_leave_a_closed_chat_and_the_sweep_removes_it`)."""
+    deleted(engine, first, closing=True)
+    deleted(engine, second)
+
+
+def test_an_open_chat_of_two_deleted_accounts_is_removed_as_the_second_deletion_removes_it(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """Two pairs of accounts, each with a chat the first owner opened, so the second is
+    asked: one pair deleted with the deletion's own closes, the second deletion removing the
+    chat (§2.9), the other pair's chat left open by both deletions and removed by the sweep.
+    The same is left: no row of the chat in any table, and the request to the second owner
+    withdrawn. The one difference is not the sweep's, and it was accepted (the lead's ruling
+    of 2026-12-31): the request was withdrawn by the deletion in both cases, with the chat's
+    close in the first and with the account's other personal requests in the second, and so
+    with another text. A second run writes nothing."""
+    cara, dora = (flow.human(make_client, migrated, name) for name in ("cara", "dora"))
+    hers = Bot(make_client, migrated, cara, factory.project(migrated, "ops", owner_id=cara.id))
+    its = Bot(make_client, migrated, dora, factory.project(migrated, "lab", owner_id=dora.id))
+
+    def asked(owner: flow.Human, side: flow.Human) -> list[tuple[Any, ...]]:
+        rows = [r for r in requests(migrated, owner.id, None) if r.proposal["side"] == side.id]
+        return [(r.status, r.withdraw_reason, r.answer, r.withdrawn_at is not None) for r in rows]
+
+    def left(chat_id: str, first: flow.Human, second: flow.Human) -> tuple[Any, ...]:
+        return (rows_of(migrated, chat_id), asked(first, second),
+                [(r[0], *r[2:]) for r in asked(second, first)])  # fmt: skip
+
+    by_deletion = opened(cara, hers, its)["id"]
+    deleted(migrated, cara, closing=True)
+    assert stored(migrated, by_deletion).closed_reason == "account_deleted"  # closed and kept
+    written_in(migrated, by_deletion, hers, its)
+    assert rows_of(migrated, by_deletion) == [1, 1, 2, 1]
+    deleted(migrated, dora, closing=True)
+    expected = left(by_deletion, cara, dora)
+    assert expected == ([0, 0, 0, 0], [], [("withdrawn", None, True)])
+
+    by_sweep = opened(anna, mine, theirs)["id"]
+    deleted(migrated, anna)
+    deleted(migrated, ben)
+    assert is_open(migrated, by_sweep)  # neither deletion closed or removed it
+    written_in(migrated, by_sweep, mine, theirs)
+    assert rows_of(migrated, by_sweep) == [1, 1, 2, 1]
+    assert agent_chats.sweep(migrated) == 1
+    assert left(by_sweep, anna, ben) == expected
+    assert [r[1] for r in asked(dora, cara)] == ["withdrawn"]
+    assert [r[1] for r in asked(ben, anna)] == ["the account was deleted"]
+    assert all(count(migrated, table) == 0 for table in CHAT_TABLES)
+    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
+    assert agent_chats.sweep(migrated) == 0
+
+
+def test_a_closed_chat_of_two_deleted_accounts_is_removed_and_no_other_closed_chat_is_touched(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """The chat two deletions at the same moment leave: closed with `account_deleted`, both
+    accounts deleted, kept. It is removed with its messages and read marks; a closed chat one
+    of whose owners is deleted and one of two live owners stay as they are. A second run
+    writes nothing."""
+    cara, dora = (flow.human(make_client, migrated, name) for name in ("cara", "dora"))
+    hers = Bot(make_client, migrated, cara, factory.project(migrated, "ops", owner_id=cara.id))
+    its = Bot(make_client, migrated, dora, factory.project(migrated, "lab", owner_id=dora.id))
+    of_live_owners, of_one_deleted = opened(cara, hers, its)["id"], opened(cara, hers, mine)["id"]
+    assert dora.delete(f"/me/agent-chats/{of_live_owners}").status_code == 200
+    chat = opened(anna, mine, theirs)["id"]
+    closed_by_one_deletion_only(migrated, anna, ben)
+    row = stored(migrated, chat)
+    assert row.is_open is None and row.closed_reason == "account_deleted"  # closed, and kept
+    written_in(migrated, chat, mine, theirs)
+    assert rows_of(migrated, chat) == [1, 1, 2, 1]
+    kept = [tuple(stored(migrated, chat_id)) for chat_id in (of_live_owners, of_one_deleted)]
+    assert [r[5] for r in kept] == [None, None]  # both closed
+    with migrated.connect() as conn:  # the sweep's read finds the one chat and no other
+        assert agent_chats._of_two_deleted(conn, "", 100) == [chat]
+
+    assert agent_chats.sweep(migrated) == 1
+    assert rows_of(migrated, chat) == [0, 0, 0, 0]
+    for chat_id, before in zip((of_live_owners, of_one_deleted), kept, strict=True):
+        assert tuple(stored(migrated, chat_id)) == before
+        assert rows_of(migrated, chat_id) == [0, 0, 2, 1]
+    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
+    assert agent_chats.sweep(migrated) == 0
+
+
+@pytest.mark.parametrize("closed_by", ["the-deletion", "an-owner-before-it"])
+def test_a_closed_chat_one_of_whose_owners_is_deleted_is_left_as_it_is(
+    closed_by: str, anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
+) -> None:
+    """§2.9: the chat is kept for the other owner, who still reads it."""
+    chat = opened(anna, mine, theirs)["id"]
+    if closed_by == "an-owner-before-it":
+        assert anna.delete(f"/me/agent-chats/{chat}").status_code == 200
+    deleted(migrated, ben, closing=True)
+    row = stored(migrated, chat)
+    reason = "account_deleted" if closed_by == "the-deletion" else "closed_by_owner"
+    assert row.is_open is None and row.closed_reason == reason
+    asked = [tuple(r) for r in requests(migrated, ben.id, None)]
+    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
+    assert agent_chats.sweep(migrated) == 0
+    assert tuple(stored(migrated, chat)) == tuple(row)
+    assert rows_of(migrated, chat) == [0, 0, 2, 1]
+    assert [tuple(r) for r in requests(migrated, ben.id, None)] == asked
+    assert shown(anna, chat)["closed_reason"] == reason
+    with migrated.connect() as conn:  # and the sweep's read does not find it at all
+        assert agent_chats._of_two_deleted(conn, "", 100) == []
+
+
+def test_a_chat_removed_before_the_sweep_reaches_it_is_left_without_an_error(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Found among the chats of two deleted accounts, gone when its transaction reads it."""
+    chat = opened(anna, mine, theirs)["id"]
+    closed_by_one_deletion_only(migrated, anna, ben)
+    real = agent_chats._of_two_deleted
+    found: list[list[str]] = []
+
+    def finding(conn: Any, after: str, limit: int) -> list[str]:
+        ids = real(conn, after, limit)
+        found.append(ids)
+        with events.transaction(migrated) as other:
+            agent_chats._remove(other, ids)
+        return ids
+
+    monkeypatch.setattr(agent_chats, "_of_two_deleted", finding)
+    with caplog.at_level(logging.ERROR, "maity_hub.agent_chats"):
+        assert agent_chats.sweep(migrated) == 0
+    assert found == [[chat]] and rows_of(migrated, chat) == [0, 0, 0, 0]
+    assert [r for r in caplog.records if r.name == "maity_hub.agent_chats"] == []
+
+
+def test_the_chats_of_two_deleted_accounts_are_removed_a_batch_at_a_time_and_a_failure_is_logged(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    api: str,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    chats = several(make_client, migrated, anna, ben, mine, api, 5)
+    closed_by_one_deletion_only(migrated, anna, ben)
+    monkeypatch.setattr(agent_chats, "SWEEP_BATCH", 2)
+    real = agent_chats._remove
+
+    def failing(conn: Any, ids: list[str]) -> None:
+        real(conn, ids)
+        if ids == [chats[1]]:
+            raise RuntimeError("after the removal, before the commit")
+
+    with monkeypatch.context() as broken, caplog.at_level(logging.ERROR, "maity_hub.agent_chats"):
+        broken.setattr(agent_chats, "_remove", failing)
+        assert agent_chats.sweep(migrated) == 4
+    logged = [r.getMessage() for r in caplog.records if r.name == "maity_hub.agent_chats"]
+    assert logged == [f"the agent chat sweep could not remove {chats[1]}"]
+    assert [rows_of(migrated, chat_id)[3] for chat_id in chats] == [0, 1, 0, 0, 0]
+    assert agent_chats.sweep(migrated) == 1  # the next run takes it
+    assert count(migrated, t.agent_chat) == 0 and count(migrated, t.agent_chat_participant) == 0
+
+
+def test_two_deletions_at_the_same_moment_leave_a_closed_chat_and_the_sweep_removes_it(
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two writers, forced to meet: each deletion has read the other account as it was and
+    stands before its closes (`_close_all`) when the other gets there. Then one closes the
+    chat and commits, the other finds it closed and removes nothing, since it read the other
+    owner as not deleted: the chat is closed with `account_deleted`, both accounts are
+    deleted, and it is kept. The sweep removes it. Skipped on SQLite, which has one writer."""
+    from tests.concurrency import FINISH_WITHIN, meet
+
+    meeting = meet(monkeypatch, agent_chats, "_close_all", before=True, engine=migrated)
+    chat = opened(anna, mine, theirs)["id"]
+    hub = anna.client.app.state.settings  # type: ignore[attr-defined]
+    failed: list[BaseException] = []
+
+    def deleting(who: flow.Human) -> None:
+        try:
+            with events.transaction(migrated) as conn:
+                account_deletion.delete_account(conn, hub, who.id)
+        except BaseException as error:  # shown below, in the test's own thread
+            failed.append(error)
+
+    racers = [threading.Thread(target=deleting, args=(who,), daemon=True) for who in (anna, ben)]
+    for racer in racers:
+        racer.start()
+    for racer in racers:
+        racer.join(3 * FINISH_WITHIN)
+    assert failed == [] and not any(racer.is_alive() for racer in racers)
+    meeting.check()
+    row = stored(migrated, chat)
+    assert row.is_open is None and row.closed_reason == "account_deleted"  # closed, and kept
+    assert rows_of(migrated, chat) == [0, 0, 2, 1]
+    gone = (t.human.c.id.in_([anna.id, ben.id]), t.human.c.deleted_at.is_not(None))
+    assert count(migrated, t.human, *gone) == 2
+
+    assert agent_chats.sweep(migrated) == 1
+    assert rows_of(migrated, chat) == [0, 0, 0, 0]
+    assert writes(migrated, lambda: agent_chats.sweep(migrated)) == []
+    assert agent_chats.sweep(migrated) == 0
+
+
 # The read again under the lock -----------------------------------------------------------------
 
 
@@ -522,8 +779,9 @@ def test_the_statements_of_a_run_do_not_grow_with_the_open_chats(
     make_client: ClientFactory,
     migrated: Engine,
 ) -> None:
-    """A run that finds nothing reads once, whatever is open; and what closing one chat costs
-    does not depend on the open chats beside it."""
+    """A run that finds nothing reads twice, the open chats and the chats of two deleted
+    accounts, whatever is open and whatever has closed; and what closing one chat costs does
+    not depend on the chats beside it. The closed chats of live owners are not touched."""
 
     def run() -> int:
         return count_statements(migrated, lambda: agent_chats.sweep(migrated))
@@ -539,12 +797,22 @@ def test_the_statements_of_a_run_do_not_grow_with_the_open_chats(
         assert not is_open(migrated, view["id"])
         return cost
 
+    def closed_ones(how_many: int) -> list[str]:
+        chats = several(make_client, migrated, anna, ben, mine, api, how_many)
+        assert all(ben.delete(f"/me/agent-chats/{c}").status_code == 200 for c in chats)
+        return chats
+
     several(make_client, migrated, anna, ben, mine, api, 1)
+    closed = closed_ones(1)
     quiet, one = run(), closing_one()
+    assert reads() == 2
     several(make_client, migrated, anna, ben, mine, api, 3)
-    assert run() == quiet and reads() == 1
+    closed += closed_ones(4)
+    rows = [tuple(stored(migrated, chat_id)) for chat_id in closed]
+    assert run() == quiet and reads() == 2
     assert closing_one() == one
     assert count(migrated, t.agent_chat, t.agent_chat.c.is_open.is_(True)) == 4
+    assert [tuple(stored(migrated, chat_id)) for chat_id in closed] == rows
 
 
 # Where it runs ---------------------------------------------------------------------------------

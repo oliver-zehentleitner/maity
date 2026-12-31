@@ -26839,7 +26839,9 @@ the chat and `observer` for an owner. Per participant:
     is `"account_deleted"` all the same, never `"membership_removed"`:
     the account's end is what closed the chat. A chat that the deletion
     left open is closed by the same pass of the worker, with
-    `"account_deleted"` as well.
+    `"account_deleted"` as well, and the same pass removes a chat whose
+    two owners' accounts are both deleted, as the second deletion does
+    (§2.9).
 
   An allow entry that ends (its `until` passes, or the owner removes or
   narrows it) does not close the chat: the next messages for that agent
