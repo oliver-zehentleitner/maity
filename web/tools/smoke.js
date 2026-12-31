@@ -2280,6 +2280,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const fdFailed = formTry(() => { fd.fail("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
   const fdCleared = formTry(() => { fd.clear(); return fd.error.textContent === "" && fdInput.getAttribute("aria-invalid") === undefined; });
   expect(fdFailed && fdCleared, "dom.field: fail says the error and marks the control invalid, clear takes both back");
+  // say() marks the field as fail() does, but leaves the focus where it is: a form that marks every
+  // field the hub refused, and focuses the first itself (tsk-b4bws962m7as).
+  let fdFocus = 0;
+  fdInput.focus = () => { fdFocus++; };
+  const fdSaid = formTry(() => { fd.say("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
+  const fdSaidFocus = fdFocus;
+  formTry(() => { fd.clear(); fd.fail("Again."); });
+  expect(fdSaid && fdSaidFocus === 0 && fdFocus === 1, "dom.field: say marks the field without the focus, fail with it " + JSON.stringify([fdSaidFocus, fdFocus]));
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");

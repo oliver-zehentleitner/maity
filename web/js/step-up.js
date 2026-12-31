@@ -64,8 +64,9 @@ window.Maity = window.Maity || {};
     if (open.has(slot)) open.get(slot)();
     return new Promise((resolve, reject) => {
       const id = "step-up-" + reason;
-      const input = h("input", { id, type: a.type, autocomplete: a.autocomplete, "aria-describedby": id + "-error" });
-      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+      // The field's label stands after the hints, its error after the buttons: its nodes are placed apart.
+      const answer = M.dom.field(id, a.label, h("input", { type: a.type, autocomplete: a.autocomplete }));
+      const [label, input, error] = answer.nodes;
       const submit = h("button", { type: "submit" }, M.t("stepup.confirm"));
       // A question ends once (an answer, a refusal or Cancel), and only its own slot entry goes:
       // a verify answered after Cancel finds the slot holding the next question and leaves it.
@@ -97,7 +98,7 @@ window.Maity = window.Maity || {};
           const value = a.type === "password" ? input.value : input.value.trim();
           if (!value) { input.focus(); return; }
           submit.disabled = true;
-          error.textContent = "";
+          answer.clear();
           try {
             await a.prove(value);
             if (settled) return;
@@ -106,15 +107,14 @@ window.Maity = window.Maity || {};
           } catch (err) {
             if (settled) return;
             submit.disabled = false;
-            error.textContent = a.wrong(err) || M.t("stepup.not_confirmed", { reason: err.message });
             input.value = "";
-            input.focus();
+            answer.fail(a.wrong(err) || M.t("stepup.not_confirmed", { reason: err.message }));
           }
         },
       },
       h("h4", { class: "step-up-title" }, a.title),
       h("p", { class: "hint" }, a.hint(what || M.t("stepup.this_action"))), sent,
-      h("label", { for: id }, a.label), input, submit,
+      label, input, submit,
       a.send ? h("button", { type: "button", class: "step-up-resend", onclick: () => send(true) }, M.t("stepup.mail.send_again")) : null,
       h("button", { type: "button", onclick: cancelled }, M.t("stepup.cancel")),
       error);
