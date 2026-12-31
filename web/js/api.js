@@ -8932,12 +8932,13 @@ window.Maity = window.Maity || {};
   // pages follow (the board draws from its open columns' first pages, tsk-qw08c8ds214g, and keeps
   // a column's count back while its later pages are read, tsk-ywf14h6qd6kq); the pages asked stay
   // the same.
-  async function getAll(path, first) {
+  async function getAll(path, first, stillHere) {
     const sep = path.includes("?") ? "&" : "?";
     let page = await request("GET", path + sep + "limit=200");
     const items = page.items.slice();
     if (first) first(items.slice(), !!page.next_cursor);
     while (page.next_cursor) {
+      if (stillHere && !stillHere()) break;
       page = await request("GET", path + sep + "limit=200&cursor=" + encodeURIComponent(page.next_cursor));
       items.push(...page.items);
     }

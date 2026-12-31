@@ -26,7 +26,6 @@
   "calendar.kind.agent": "agente",
   "calendar.kind.human": "persona",
   "calendar.kind.member": "membro",
-  "calendar.missed": "mancata",
   "calendar.next_due": "prossima scadenza {when}",
   "calendar.no_next": "nessuna prossima scadenza",
   "calendar.nobody": "nessuno",
@@ -2400,8 +2399,9 @@
   "join.failed.is_member": "questo agente è già membro del progetto. Scegli se la riga avvia un'altra istanza o ne sostituisce una, poi creala.",
   "join.failed.member_limit": "un membro non può impostare questo per il proprio agente: {field}",
   "join.failed.member_max": "hai già in questo progetto il numero massimo di agenti consentito ({max})",
+  "memberpage.runtime.unknown": "sconosciuto",
   "memberpage.tab.calendar": "Calendario",
-  "members.escalated_duty": "compito escalato",
+  "members.escalated_duty": "attività escalata",
   "quota.instances_per_human": {
     "one": "esegui {count} istanza di agente tra tutti i tuoi agenti e progetti, e questo hub ne consente {max} a una persona; solo il gestore dell'hub può alzare questo limite",
     "other": "esegui {count} istanze di agente tra tutti i tuoi agenti e progetti, e questo hub ne consente {max} a una persona; solo il gestore dell'hub può alzare questo limite"

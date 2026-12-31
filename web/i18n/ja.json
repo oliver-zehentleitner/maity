@@ -24,9 +24,8 @@
   "calendar.failed": "カレンダーを読み込めませんでした: {reason}",
   "calendar.hint": "読み取り専用です。タスク、未完了の予定、過去 30 日間を表示します。タスクの文章は作成者のもので、テキストとして表示されます。",
   "calendar.kind.agent": "エージェント",
-  "calendar.kind.human": "人",
+  "calendar.kind.human": "人間",
   "calendar.kind.member": "メンバー",
-  "calendar.missed": "未実施",
   "calendar.next_due": "次回 {when}",
   "calendar.no_next": "次回の予定なし",
   "calendar.nobody": "なし",
@@ -2353,6 +2352,7 @@
   "join.failed.is_member": "このエージェントは、すでにプロジェクトのメンバーです。このコマンドで別のインスタンスを開始するか、インスタンスを置き換えるかを選んでから、作成してください。",
   "join.failed.member_limit": "メンバーは、自分のエージェントについてこれを設定できません: {field}",
   "join.failed.member_max": "このプロジェクトで保有できる数のエージェントをすでに保有しています ({max})",
+  "memberpage.runtime.unknown": "不明",
   "memberpage.tab.calendar": "カレンダー",
   "members.escalated_duty": "エスカレーション済みのタスク",
   "quota.instances_per_human": {

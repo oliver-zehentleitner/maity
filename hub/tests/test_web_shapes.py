@@ -324,14 +324,32 @@ def _duties(owner: flow.Human, engine: Any, agent_id: str) -> None:
         "owner": f"member:{agent_id}",
         "title": "Read the overnight CI failures",
         "body": "Open a card for each new failure.",
-        "schedule": {"recurrence": {"freq": "daily"}, "times": [due.strftime("%H:%M")], "timezone": "UTC"},
+        "schedule": {
+            "recurrence": {"freq": "daily"},
+            "times": [due.strftime("%H:%M")],
+            "timezone": "UTC",
+        },
         "reason": "the seed",
     }
     _ok(owner.post(f"{base}/duties", duty))
     # The other schedule forms, so their keys are compared too.
     for title, schedule in (
-        ("Weekly", {"recurrence": {"freq": "weekly", "weekdays": ["mon", "thu"]}, "times": ["08:00"], "timezone": "UTC"}),
-        ("Monthly", {"recurrence": {"freq": "monthly", "month_day": 1}, "times": ["08:00"], "timezone": "UTC"}),
+        (
+            "Weekly",
+            {
+                "recurrence": {"freq": "weekly", "weekdays": ["mon", "thu"]},
+                "times": ["08:00"],
+                "timezone": "UTC",
+            },
+        ),
+        (
+            "Monthly",
+            {
+                "recurrence": {"freq": "monthly", "month_day": 1},
+                "times": ["08:00"],
+                "timezone": "UTC",
+            },
+        ),
         ("Once", {"at": (start + timedelta(days=3)).isoformat().replace("+00:00", "Z")}),
     ):
         _ok(owner.post(f"{base}/duties", duty | {"title": title, "schedule": schedule}))

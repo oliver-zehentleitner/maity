@@ -26,7 +26,6 @@
   "calendar.kind.agent": "Agent",
   "calendar.kind.human": "Mensch",
   "calendar.kind.member": "Mitglied",
-  "calendar.missed": "versäumt",
   "calendar.next_due": "nächste Fälligkeit {when}",
   "calendar.no_next": "keine nächste Fälligkeit",
   "calendar.nobody": "niemand",
@@ -2400,8 +2399,9 @@
   "join.failed.is_member": "dieser Agent ist schon Mitglied des Projekts. Wähle, ob die Zeile eine weitere Instanz startet oder eine ersetzt, und erstelle sie dann.",
   "join.failed.member_limit": "ein Mitglied darf das für seinen eigenen Agent nicht festlegen: {field}",
   "join.failed.member_max": "du hast in diesem Projekt so viele Agents, wie es erlaubt ({max})",
+  "memberpage.runtime.unknown": "unbekannt",
   "memberpage.tab.calendar": "Kalender",
-  "members.escalated_duty": "eskalierte Pflicht",
+  "members.escalated_duty": "eskalierte Aufgabe",
   "quota.instances_per_human": {
     "one": "du betreibst über alle deine Agents und Projekte {count} Agent-Instanz, und dieser Hub erlaubt einem Menschen {max}; nur der Betreiber des Hubs kann dieses Limit anheben",
     "other": "du betreibst über alle deine Agents und Projekte {count} Agent-Instanzen, und dieser Hub erlaubt einem Menschen {max}; nur der Betreiber des Hubs kann dieses Limit anheben"

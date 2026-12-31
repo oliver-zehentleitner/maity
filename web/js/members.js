@@ -1212,7 +1212,7 @@ window.Maity = window.Maity || {};
       if (!escalatedHolders.has(m.id)) return nodes;
       const mark = h("span", { class: "pill calendar-escalated members-escalated" }, M.t("members.escalated_duty"));
       const note = nodes.find((n) => n && n.classList && n.classList.contains("availability-note"));
-      if (note) { append(note, mark); return nodes; }
+      if (note) { append(note, " ", mark); return nodes; }
       return nodes.concat([h("span", { class: "availability-note" }, mark)]);
     }
 
@@ -1289,7 +1289,6 @@ window.Maity = window.Maity || {};
         // The page's member list follows, so every name on it — a global
         // name where a handle is now shared (§6.3) — agrees with the rows.
         const marked = await readEscalated();
-        const changed = marked.size !== escalatedHolders.size || [...marked].some((id) => !escalatedHolders.has(id));
         escalatedHolders = marked;
         if (!same) {
           M.withMembers(ctx, fresh);
@@ -1297,7 +1296,6 @@ window.Maity = window.Maity || {};
           return;
         }
         fresh.forEach((m) => { const td = presenceCells.get(m.id); if (td) append(clear(td), membersPresenceNodes(m)); });
-        if (changed) redraw();
         status.done();
       } catch (err) {
         status.fail(M.t("members.refresh_failed"), err);

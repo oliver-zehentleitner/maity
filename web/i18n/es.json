@@ -26,7 +26,6 @@
   "calendar.kind.agent": "agente",
   "calendar.kind.human": "persona",
   "calendar.kind.member": "miembro",
-  "calendar.missed": "omitida",
   "calendar.next_due": "próximo vencimiento {when}",
   "calendar.no_next": "sin próximo vencimiento",
   "calendar.nobody": "nadie",
@@ -2400,6 +2399,7 @@
   "join.failed.is_member": "este agente ya es miembro del proyecto. Elige si la línea inicia otra instancia o reemplaza una, y luego créala.",
   "join.failed.member_limit": "quien es miembro no puede establecer esto para su propio agente: {field}",
   "join.failed.member_max": "ya tienes tantos agentes en este proyecto como permite ({max})",
+  "memberpage.runtime.unknown": "desconocido",
   "memberpage.tab.calendar": "Calendario",
   "members.escalated_duty": "tarea escalada",
   "quota.instances_per_human": {

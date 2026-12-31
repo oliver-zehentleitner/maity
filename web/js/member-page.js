@@ -74,6 +74,10 @@ window.Maity = window.Maity || {};
 
   function pill(text, cls) { return h("span", { class: "pill member-pill" + (cls ? " " + cls : "") }, text); }
 
+  // A harness or a model is a name and reads as it comes; "unknown" is the word a session
+  // reports when it has no name for either, and is said through the catalog (tsk-sx4vcn1184r9).
+  const runtimeName = (value) => (value === "unknown" ? M.t("memberpage.runtime.unknown") : value);
+
   function header(ctx, m, held) {
     const inst = currentInstance(m);
     // A human has a presence too (§5.3); an agent's pause shows instead of it.
@@ -81,8 +85,8 @@ window.Maity = window.Maity || {};
     const line = [presence ? M.presence.word(presence) : null,
       // When the agent last delivered, next to its presence (§6.2, "Last delivered").
       M.presence.delivered.shown(m) ? M.presence.delivered.text(m.last_delivered) : null,
-      m.kind === "agent" ? (inst && inst.harness) || m.harness : null,
-      m.kind === "agent" ? (inst && inst.model) || m.model : null,
+      m.kind === "agent" ? runtimeName((inst && inst.harness) || m.harness) : null,
+      m.kind === "agent" ? runtimeName((inst && inst.model) || m.model) : null,
       held === null ? null : M.t("memberpage.holds", { count: held })].filter(Boolean).join(" · ");
     // Who is below, from the hub's `manages` (§6.2): the direct reports, and the whole branch
     // when it reaches further.
@@ -243,7 +247,7 @@ window.Maity = window.Maity || {};
         h("span", { class: "muted" }, [i.revoked_at ? M.t("memberpage.instance.revoked", { ago: formatAgo(i.revoked_at) }) : M.presence.word(i.presence),
           // This instance's own last delivery in this project (§6.2, §6.17).
           M.presence.delivered.shown(i) ? M.presence.delivered.text(i.last_delivered) : null,
-          i.harness, i.model, i.last_seen_at ? M.t("members.seen", { ago: formatAgo(i.last_seen_at) }) : null,
+          runtimeName(i.harness), runtimeName(i.model), i.last_seen_at ? M.t("members.seen", { ago: formatAgo(i.last_seen_at) }) : null,
           i.claims ? M.t("memberpage.instance.claims", { count: i.claims }) : null].filter(Boolean).join(" · ")),
         // Kept with its session, woken only by its own address (§6.17).
         !i.revoked_at && i.dormant ? h("p", { class: "member-dormant" }, M.dom.dormantNote(ctx, m, i)) : null,
@@ -323,7 +327,6 @@ window.Maity = window.Maity || {};
   function occurrenceLine(ctx, o, duties) {
     const duty = duties.get(o.duty_id);
     const marks = [h("span", { class: "pill calendar-state calendar-state-" + o.state }, stateWord(o.state))];
-    if (o.state === "missed") marks.push(h("span", { class: "pill calendar-missed" }, M.t("calendar.missed")));
     if (o.escalated_at) marks.push(h("span", { class: "pill calendar-escalated" }, M.t("calendar.escalated", { when: formatTime(o.escalated_at) })));
     if (o.cover && o.cover.for) marks.push(h("span", { class: "calendar-cover" }, M.tn("calendar.cover", { who: M.dom.memberRef(ctx, o.cover.for), holder: o.holder ? M.dom.memberRef(ctx, o.holder.member_id) : M.t("calendar.nobody") })));
     if (duty && String(duty.owner || "").startsWith("role:")) marks.push(h("span", { class: "muted calendar-role" }, M.t("calendar.role_duty", { role: duty.owner.slice(5) })));
@@ -333,11 +336,14 @@ window.Maity = window.Maity || {};
       dutyText(ctx, o));
   }
   // Every page of a list, newest first, until a page ends before `until` (occurrences) or the end.
-  async function readPages(path, until) {
+  async function readPages(path, until, stillHere) {
     const items = [];
     let cursor = null;
+    const sep = path.includes("?") ? "&" : "?";
     for (let n = 0; n < 100; n++) {
-      const page = await M.api.get(path + "&limit=200" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+      if (!stillHere()) return null;
+      const page = await M.api.get(path + sep + "limit=200" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+      if (!stillHere()) return null;
       const batch = page.items || [];
       items.push(...batch);
       cursor = page.next_cursor;
@@ -350,19 +356,38 @@ window.Maity = window.Maity || {};
     append(box, h("p", { class: "muted" }, M.t("memberpage.reading")));
     const now = M.api.now();
     const since = now - CALENDAR_DAYS * 86400000;
-    let duties, occurrences;
+    const here = M.route.current().path;
+    const stillHere = () => M.route.current().path === here;
+    let duties, occurrences, pending;
     try {
-      const owners = ["member:" + m.id].concat([...new Set([m.role, m.role_base].filter((r) => r && !["proxy", "expert", "steward"].includes(r)))].map((r) => "role:" + r));
-      const lists = await Promise.all(owners.map((o) => readPages(ctx.base + "/duties?owner=" + encodeURIComponent(o))));
+      // §21.1: a guest, an outside agent, a proxy, an expert and a steward are never offered a role's duty.
+      const excluded = ["proxy", "expert", "steward"];
+      const hasRoles = !["guest", "outside"].includes(m.trust) && !excluded.includes(m.role) && !excluded.includes(m.role_base);
+      const roles = hasRoles ? [...new Set([m.role, m.role_base].filter(Boolean))] : [];
+      const owners = ["member:" + m.id].concat(roles.map((r) => "role:" + r));
+      const lists = await Promise.all(owners.map((o) => readPages(ctx.base + "/duties?owner=" + encodeURIComponent(o), undefined, stillHere)));
+      if (!stillHere()) return;
       duties = lists.flat();
-      occurrences = await readPages(ctx.base + "/duty-occurrences?", since);
+      // Open occurrences are read whole, however old; only the closed ones end with the last 30 days.
+      const [openAll, closed] = await Promise.all([
+        M.api.getAll(ctx.base + "/duty-occurrences?state=pending", null, stillHere),
+        readPages(ctx.base + "/duty-occurrences?state=done,skipped,missed", since, stillHere)]);
+      if (!stillHere()) return;
+      pending = openAll.items;
+      occurrences = closed;
     } catch (err) {
+      if (!stillHere()) return;
       append(clear(box), h("p", { class: "send-status failed" }, M.t("calendar.failed", { reason: err.message })));
       return;
     }
     const byId = new Map(duties.map((d) => [d.id, d]));
-    const mine = (o) => (o.holder && o.holder.member_id === m.id) || byId.has(o.duty_id) || (o.cover && o.cover.for === m.id);
-    const open = occurrences.filter((o) => o.state === "pending" && mine(o)).sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
+    // A role's occurrence belongs to the member who took it (§21.2); an untaken one is offered to each of the role.
+    const mine = (o) => {
+      if ((o.holder && o.holder.member_id === m.id) || (o.cover && o.cover.for === m.id)) return true;
+      const duty = byId.get(o.duty_id);
+      return Boolean(duty) && (!String(duty.owner || "").startsWith("role:") || !o.holder);
+    };
+    const open = pending.filter((o) => o.state === "pending" && mine(o)).sort((a, b) => String(a.due_at).localeCompare(String(b.due_at)));
     const past = occurrences.filter((o) => mine(o) && o.state !== "pending" && Date.parse(o.due_at) >= since && Date.parse(o.due_at) <= now);
     const section = (title, rows, none) => [h("h3", null, title), rows.length ? h("ul", { class: "calendar-list" }, rows) : h("p", { class: "muted" }, none)];
     append(clear(box),

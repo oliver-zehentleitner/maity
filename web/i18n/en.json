@@ -26,7 +26,6 @@
   "calendar.kind.agent": "agent",
   "calendar.kind.human": "human",
   "calendar.kind.member": "member",
-  "calendar.missed": "missed",
   "calendar.next_due": "next due {when}",
   "calendar.no_next": "no next due time",
   "calendar.nobody": "nobody",
@@ -2400,6 +2399,7 @@
   "join.failed.is_member": "this agent is already a member of the project. Choose whether the line starts another instance or replaces one, then create it.",
   "join.failed.member_limit": "a member may not set this for their own agent: {field}",
   "join.failed.member_max": "you hold as many agents in this project as it allows ({max})",
+  "memberpage.runtime.unknown": "unknown",
   "memberpage.tab.calendar": "Calendar",
   "members.escalated_duty": "escalated duty",
   "quota.instances_per_human": {

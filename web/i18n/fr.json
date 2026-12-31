@@ -24,9 +24,8 @@
   "calendar.failed": "Le calendrier n'a pas pu être lu : {reason}",
   "calendar.hint": "Lecture seule : les tâches, les occurrences ouvertes et les 30 derniers jours. Les textes des tâches sont ceux de leur auteur et s'affichent comme texte.",
   "calendar.kind.agent": "agent",
-  "calendar.kind.human": "humain",
+  "calendar.kind.human": "personne",
   "calendar.kind.member": "membre",
-  "calendar.missed": "manquée",
   "calendar.next_due": "prochaine échéance {when}",
   "calendar.no_next": "pas de prochaine échéance",
   "calendar.nobody": "personne",
@@ -2400,6 +2399,7 @@
   "join.failed.is_member": "cet agent est déjà membre du projet. Choisissez si la ligne démarre une autre instance ou en remplace une, puis créez-la.",
   "join.failed.member_limit": "un membre ne peut pas définir cela pour son propre agent : {field}",
   "join.failed.member_max": "vous avez déjà autant d'agents dans ce projet que le projet l'autorise ({max})",
+  "memberpage.runtime.unknown": "inconnu",
   "memberpage.tab.calendar": "Calendrier",
   "members.escalated_duty": "tâche escaladée",
   "quota.instances_per_human": {

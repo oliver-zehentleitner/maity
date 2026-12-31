@@ -26,7 +26,6 @@
   "calendar.kind.agent": "agent",
   "calendar.kind.human": "mens",
   "calendar.kind.member": "lid",
-  "calendar.missed": "gemist",
   "calendar.next_due": "volgende keer {when}",
   "calendar.no_next": "geen volgende keer",
   "calendar.nobody": "niemand",
@@ -2400,6 +2399,7 @@
   "join.failed.is_member": "deze agent is al lid van het project. Kies of de regel een andere instantie start of er een vervangt, en maak de regel dan aan.",
   "join.failed.member_limit": "een lid mag dit niet instellen voor de eigen agent: {field}",
   "join.failed.member_max": "je hebt in dit project evenveel agents als het toestaat ({max})",
+  "memberpage.runtime.unknown": "onbekend",
   "memberpage.tab.calendar": "Kalender",
   "members.escalated_duty": "geëscaleerde taak",
   "quota.instances_per_human": {

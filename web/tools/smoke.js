@@ -28208,7 +28208,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await calOpen("#/maintainer/maity/team/agt-d/calendar");
     const calPaged = calRows("Last 30 days");
     const calRoleD = new Set(calFx.duties.filter((d) => String(d.owner).startsWith("role:")).map((d) => d.id));
-    const calInWindow = calFx.occurrences.filter((o) => ((o.holder && o.holder.member_id === "agt-d") || calRoleD.has(o.duty_id) || (o.cover && o.cover.for === "agt-d"))
+    const calInWindow = calFx.occurrences.filter((o) => ((o.holder && o.holder.member_id === "agt-d") || (calRoleD.has(o.duty_id) && !o.holder) || (o.cover && o.cover.for === "agt-d"))
       && o.state !== "pending" && Date.parse(o.due_at) >= Date.now() - 30 * 86400000 && Date.parse(o.due_at) <= Date.now()).length;
     expect(Array.isArray(calPaged) && calPaged.length === calInWindow && calReads.length >= 2 && calReads.some((p) => p.includes("cursor=")),
       "calendar: occurrences beyond the first page are read " + JSON.stringify([Array.isArray(calPaged) && calPaged.length, calInWindow, calReads]));
@@ -28225,6 +28225,154 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && main.querySelectorAll(".members-escalated").length === 1,
       "calendar: the Members tab marks the holder of an escalated open occurrence on its availability note, not a missed one's "
       + JSON.stringify(main.querySelectorAll("tr.member").map((tr) => [tr.attrs["data-member"], !!tr.querySelector(".members-escalated")])));
+    await go("#/maintainer/maity/team/agt-b"); for (let k = 0; k < 8; k++) await tick();
+    // Review regressions (tsk-sx4vcn1184r9).
+    {
+      const rvFx = win.Maity.api.fixturesLive()["maity/duties.json"];
+      const rvMember = win.Maity.api.fixturesLive()["maity/members.json"].items.find((x) => x.id === "agt-d");
+      const rvSaved = Object.assign({}, rvMember);
+      const rvDuties = rvFx.duties.slice(), rvOcc = rvFx.occurrences.slice();
+      const rvGet = win.Maity.api.get;
+      const rvReads = [];
+      const recent = new Date(Date.now() - 3600000).toISOString();
+      const make = (id, duty, holder, state, at) => ({ id, duty_id: duty, due_at: at || recent,
+        holder: holder ? { member_id: holder, instance: null } : null, offered_to: [], state, reminders: 0,
+        escalated_at: null, missed_slots: 0, cover: null, closed: null });
+      const ids = (heading) => { const rows = calRows(heading); return Array.isArray(rows) ? rows.map((r) => r[0]) : []; };
+      win.Maity.api.get = (p, ...a) => { rvReads.push(p); return rvGet(p, ...a); };
+      try {
+        rvFx.duties.push(Object.assign({}, rvDuties[0], { id: "dty-rv-own", owner: "member:agt-d", title: "Own duty" }));
+        rvFx.duties.push(Object.assign({}, rvDuties[0], { id: "dty-rv-custom", owner: "role:custom-role", title: "Custom duty" }));
+        const bad = [];
+        const cases = [
+          { trust: "guest", role: "coder" }, { trust: "outside", role: "coder" },
+          ...["proxy", "expert", "steward"].map((base) => ({ trust: "member", role: "custom-role", role_base: base })),
+          ...["proxy", "expert", "steward"].map((role) => ({ trust: "member", role })),
+        ];
+        for (const c of cases) {
+          Object.assign(rvMember, { trust: "member", role: "coder", role_base: null }, c);
+          rvReads.length = 0;
+          await calOpen("#/maintainer/maity/team/agt-d/calendar");
+          const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:"));
+          if (asked.length || ids("Duties").includes("dty-r001") || ids("Duties").includes("dty-rv-custom") || !ids("Duties").includes("dty-rv-own"))
+            bad.push({ c, asked, duties: ids("Duties") });
+        }
+        Object.assign(rvMember, { trust: "member", role: "custom-role", role_base: "coder" });
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        const custom = ids("Duties");
+        expect(!bad.length && custom.includes("dty-r001") && custom.includes("dty-rv-custom"),
+          "calendar: guests, outside agents and proxy, expert or steward roles read no role duties " + JSON.stringify({ bad, custom }));
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+
+        rvFx.occurrences.push(
+          make("doc-rv-other-open", "dty-r001", "agt-a", "pending"),
+          make("doc-rv-other-done", "dty-r001", "agt-a", "done"),
+          make("doc-rv-mine-open", "dty-r001", "agt-d", "pending"),
+          make("doc-rv-mine-done", "dty-r001", "agt-d", "done"),
+          make("doc-rv-own-open", "dty-rv-own", "agt-a", "pending"),
+          make("doc-rv-own-done", "dty-rv-own", "agt-a", "done"));
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        const rvOpen = ids("Open occurrences"), rvPast = ids("Last 30 days");
+        expect(![...rvOpen, ...rvPast].some((id) => ["doc-rv-other-open", "doc-rv-other-done", "doc-r004"].includes(id))
+          && ["doc-rv-mine-open", "doc-rv-own-open", "doc-r003"].every((id) => rvOpen.includes(id))
+          && ["doc-rv-mine-done", "doc-rv-own-done"].every((id) => rvPast.includes(id)),
+          "calendar: a role occurrence taken by another agent is left out, untaken and own ones stay " + JSON.stringify({ rvOpen, rvPast }));
+
+        const missedLi = main.querySelector('li[data-occurrence="doc-rv-mine-done"]');
+        rvFx.occurrences.push(make("doc-rv-missed", "dty-rv-own", "agt-d", "missed"));
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        const rvMissed = main.querySelector('li[data-occurrence="doc-rv-missed"]');
+        const rvMissedPills = rvMissed ? rvMissed.querySelectorAll(".pill").filter((p) => text(p) === "missed") : [];
+        expect(missedLi && rvMissed && rvMissed.classList.contains("missed") && rvMissedPills.length === 1,
+          "calendar: a missed occurrence has one missed pill " + (rvMissed ? text(rvMissed) : "none"));
+
+        rvFx.occurrences.splice(0, rvFx.occurrences.length, ...rvOcc);
+        // More than a page of closed occurrences between the 30-day start and the old open one:
+        // the page that passes the 30-day start ends before that open one.
+        for (let i = 0; i < 200; i++) rvFx.occurrences.push(make("doc-rv-middle-" + i, "dty-b001", "agt-b", "done",
+          new Date(Date.now() - 40 * 86400000).toISOString()));
+        rvFx.occurrences.push(make("doc-rv-old-open", "dty-rv-own", "agt-d", "pending", new Date(Date.now() - 60 * 86400000).toISOString()));
+        rvFx.occurrences.push(make("doc-rv-old-done", "dty-rv-own", "agt-d", "done", new Date(Date.now() - 61 * 86400000).toISOString()));
+        for (let i = 0; i < 205; i++) rvFx.occurrences.push(make("doc-rv-new-" + i, "dty-b001", "agt-b", "done", recent));
+        for (let i = 0; i < 205; i++) rvFx.occurrences.push(make("doc-rv-pending-" + i, "dty-b001", "agt-b", "pending", recent));
+        rvReads.length = 0;
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        expect(ids("Open occurrences").includes("doc-rv-old-open") && !ids("Last 30 days").includes("doc-rv-old-done")
+          && ids("Open occurrences").filter((id) => id === "doc-rv-old-open").length === 1,
+          "calendar: an open occurrence older than 30 days is read past many newer ones " + JSON.stringify(ids("Open occurrences")));
+        expect(rvReads.some((p) => p.includes("/duty-occurrences")) && !rvReads.some((p) => p.includes("?&")),
+          "calendar: occurrence addresses have one query separator " + JSON.stringify(rvReads.filter((p) => p.includes("duty-occurrences"))));
+
+        // The reader leaves as the first page is asked: no further page of that list is asked for.
+        const rvCurrent = win.Maity.route.current;
+        const rvAsked = win.Maity.api.fixtureAsked;
+        for (const leaveOn of ["pending", "closed"]) {
+          await go("#/maintainer/maity/inbox");
+          let left = false;
+          const after = [];
+          rvAsked.push = function (...entries) {
+            for (const entry of entries) {
+              if (!entry.includes("/duty-occurrences")) continue;
+              const kind = entry.includes("state=pending") ? "pending" : "closed";
+              if (left && kind === leaveOn) after.push(entry);
+              else if (!left && kind === leaveOn) {
+                left = true;
+                win.Maity.route.current = () => Object.assign({}, rvCurrent(), { path: "/maintainer/maity/inbox" });
+              }
+            }
+            return Array.prototype.push.apply(this, entries);
+          };
+          try {
+            win.location.hash = "#/maintainer/maity/team/agt-d/calendar"; win.onhashchange();
+            for (let k = 0; k < 20; k++) await tick();
+          } finally {
+            delete rvAsked.push;
+            win.Maity.route.current = rvCurrent;
+          }
+          expect(left && after.length === 0, "calendar: leaving the page stops reading " + leaveOn + " occurrences " + JSON.stringify({ left, after }));
+        }
+      } finally {
+        win.Maity.api.get = rvGet;
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+        rvFx.duties.splice(0, rvFx.duties.length, ...rvDuties);
+        rvFx.occurrences.splice(0, rvFx.occurrences.length, ...rvOcc);
+      }
+
+      // Glossary words and one word for duty, in the languages the review named.
+      const rvCat = (lang) => JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      const rvWrong = [];
+      const rvWant = [
+        ["pt", "calendar.role_duty", "função"], ["ko", "calendar.kind.member", "멤버"],
+        ["ja", "calendar.kind.human", "人間"], ["fr", "calendar.kind.human", "personne"], ["zh-Hans", "calendar.kind.human", "人"]];
+      for (const [lang, key, want] of rvWant) {
+        const got = rvCat(lang)[key];
+        if (key === "calendar.role_duty" ? !(got || "").includes(want) : got !== want) rvWrong.push([lang, key, got]);
+      }
+      for (const [key, value] of Object.entries(rvCat("ko")))
+        if ((key.startsWith("calendar.") || key === "members.escalated_duty") && /(습니다|ㅂ니다|입니다|합니다|됩니다)/.test(value)) rvWrong.push(["ko", key, value]);
+      for (const [lang, word] of [["de", /Aufgabe/], ["it", /attività/i], ["ko", /작업/]]) {
+        const cat = rvCat(lang), en = rvCat("en");
+        for (const key of [...Object.keys(en).filter((k) => k.startsWith("calendar.")), "members.escalated_duty"])
+          if (/\bdut(y|ies)\b/i.test(en[key]) && !word.test(cat[key] || "")) rvWrong.push([lang, key, cat[key]]);
+      }
+      expect(!rvWrong.length, "calendar: translations follow the glossary and use one word for duty " + JSON.stringify(rvWrong));
+
+      const rvB = win.Maity.api.fixturesLive()["maity/members.json"].items.find((x) => x.id === "agt-b");
+      const rvHad = Object.prototype.hasOwnProperty.call(rvB, "availability");
+      const rvAvailability = rvB.availability;
+      try {
+        rvB.availability = { state: "limited" };
+        await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 10; k++) await tick();
+        const rvNote = main.querySelectorAll(".availability-note").find((n) => n.querySelector(".members-escalated"));
+        expect(rvNote && / escalated duty/.test(text(rvNote)),
+          "calendar: a space separates the escalated pill from the availability note " + JSON.stringify(rvNote ? text(rvNote) : null));
+      } finally {
+        if (rvHad) rvB.availability = rvAvailability; else delete rvB.availability;
+      }
+    }
+
     await go("#/maintainer/maity/team/agt-b"); for (let k = 0; k < 8; k++) await tick();
     expect(!main.querySelector(".members-escalated"), "calendar: the mark is the Members tab's, not the member page's");
   }

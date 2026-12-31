@@ -802,8 +802,8 @@ on a human row (an outsider has no member row of their own).
 **Status:** active
 **Evidence:** confirmed
 **Source:** the lead's answer of 2026-12-31 on tsk-sx4vcn1184r9 (project message seq 340618), choosing the Members tab's availability note over a new Availability tab; docs/api.md §21.5 "The dashboard"
-**See:** https://github.com/oliver-zehentleitner/maity — f0ca2279-53c5-48c2-b2ac-99a91208cb71 — as of 2026-12-31
 **Revisit when:** the Availability tab is built; then the mark moves there
+**See:** https://github.com/oliver-zehentleitner/maity — f0ca2279-53c5-48c2-b2ac-99a91208cb71 — as of 2026-12-31
 
 §21.5 says the Team page's availability tab marks a member with an
 escalated occurrence. That tab is planned and not built yet (the linked
