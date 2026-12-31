@@ -4426,3 +4426,80 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
             ids = conn.exec_driver_sql("SELECT id FROM agent_profile ORDER BY id").scalars().all()
         assert ids == sorted([one, two, spare])
     migrate(engine)
+
+
+def test_decision_model_adds_the_table_with_its_rules_and_the_downgrade_drops_it_whole(
+    engine: Engine,
+) -> None:
+    """20261229130000 (§11.9): the table arrives empty; a row of the list (`openrouter`, a key,
+    no endpoint, no form) and one of the owner's own (`custom`, an endpoint, a form, a key or
+    none) are taken, each with the defaults of the worker's columns; a threshold of 0.9 reads
+    back as 0.9 (a double); every row that breaks one rule is refused by that rule's name; the
+    downgrade drops the table with its rows, and the upgrade brings it back empty."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+    from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
+
+    rev = "20261229130000_decision_model"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def there() -> bool:
+        return "decision_model" in inspect(engine).get_table_names()
+
+    assert not there()
+    a, b, c = (factory.human(engine, handle) for handle in ("a", "b", "c"))
+    now = clock.now()
+
+    def row(human_id: str, **values: Any) -> dict[str, Any]:
+        return {"human_id": human_id, "provider": "openrouter", "model": "jev",
+                "key_sealed": b"k" * 40, "key_id": "0" * 12, "daily_limit": 500,
+                "set_at": now, **values}  # fmt: skip
+
+    custom = {"provider": "custom", "model": "my-model", "form": "decisions",
+              "endpoint_sealed": b"e" * 40}  # fmt: skip
+
+    def refused(name: str, values: dict[str, Any]) -> None:
+        with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+            conn.execute(insert(t.decision_model).values(values))
+
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        assert there()
+        with engine.connect() as conn:
+            assert conn.execute(select(t.decision_model)).all() == []
+        with engine.begin() as conn:
+            conn.execute(insert(t.decision_model).values(row(a, threshold=0.9)))
+            conn.execute(insert(t.decision_model).values(row(b, **custom, key_sealed=None)))
+        with engine.connect() as conn:
+            stored = {r.human_id: r for r in conn.execute(select(t.decision_model))}
+        assert stored[a].threshold == 0.9 and stored[b].threshold is None
+        for found in stored.values():
+            assert (found.operator_host, found.rejected, found.checks_used) == (False, False, 0)
+            assert found.checks_day is None and found.last_failure_reason is None
+        # Each row below breaks the one rule it is named for and no other.
+        refused("ck_decision_model_provider", row(c, provider="router"))
+        refused("ck_decision_model_form", row(c, **{**custom, "form": "completion"}))
+        for shape in (
+            row(c, form="decisions"),  # the list's entry has its form from the list
+            row(c, endpoint_sealed=b"e" * 40),  # and no endpoint
+            row(c, key_sealed=None),  # and always a key
+            row(c, **{**custom, "form": None}),  # the owner's own has its form
+            row(c, **{**custom, "endpoint_sealed": None}),  # and its endpoint
+        ):
+            refused("ck_decision_model_shape", shape)
+        for threshold in (0.49, 1.01):
+            refused("ck_decision_model_threshold", row(c, threshold=threshold))
+        for limit in (0, 10001):
+            refused("ck_decision_model_daily_limit", row(c, daily_limit=limit))
+        refused("ck_decision_model_checks_used", row(c, checks_used=-1))
+        downgrade(engine, _before(engine, rev))
+        assert not there()
+        with engine.connect() as conn:  # the humans outlive the table
+            ids = conn.exec_driver_sql("SELECT id FROM human ORDER BY id").scalars().all()
+        assert set(ids) >= {a, b, c}
+    migrate(engine)

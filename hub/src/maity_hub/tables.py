@@ -38,6 +38,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     Date,
+    Double,
     Float,
     ForeignKey,
     Index,
@@ -3721,6 +3722,55 @@ forge_token = Table(
     Column("status", String(16), nullable=False),  # active, rejected
     Column("set_at", UtcDateTime, nullable=False),
     Column("checked_at", UtcDateTime, nullable=False),
+    **MYSQL_TABLE,
+)
+
+# An owner's decision model (docs/api.md §11.9): one per human, stored after a test call. The
+# key and the endpoint sealed with MAITY_SECRET_KEY (`secretbox`), each in its own column with
+# the table, the column and the human's id as associated data (`decision_model_store.field`),
+# never in an answer, an event, a record, a log or the export; `key_id` names the key they are
+# sealed with, so that a row the key in force cannot open is told by it without opening it.
+# `openrouter` names an entry of the shipped list by its `id` in `model` and stores no endpoint
+# and no form; `custom` stores its endpoint, its form and maybe a key. `threshold` the owner's
+# own, a double (a MariaDB FLOAT is single precision, and 0.9 would not read back as 0.9);
+# `set_at` strictly increases per human (`decision_model_store.store`), since a message in
+# `screening` names the row it entered under by it (`agent_chat_message.screening_set_at`).
+# `rejected`, `checks_*` and `last_failure_*` are the worker's, which does not exist yet.
+DECISION_MODEL_PROVIDERS = "provider IN ('openrouter', 'custom')"
+DECISION_MODEL_FORM = "form IS NULL OR form IN ('chat', 'decisions')"
+DECISION_MODEL_SHAPE = (
+    "(provider = 'custom' AND form IS NOT NULL AND endpoint_sealed IS NOT NULL)"
+    " OR (provider = 'openrouter' AND form IS NULL AND endpoint_sealed IS NULL"
+    " AND key_sealed IS NOT NULL)"
+)
+DECISION_MODEL_THRESHOLD = "threshold IS NULL OR (threshold >= 0.5 AND threshold <= 1)"
+DECISION_MODEL_DAILY_LIMIT = "daily_limit >= 1 AND daily_limit <= 10000"
+decision_model = Table(
+    "decision_model",
+    metadata,
+    _ref("human_id", "human.id", primary_key=True),
+    Column("provider", String(16), nullable=False),
+    Column("model", String(200), nullable=False),
+    Column("form", String(16)),
+    Column("endpoint_sealed", LargeBinary),
+    Column("key_sealed", LargeBinary),
+    Column("key_id", String(KEY_ID), nullable=False),
+    Column("operator_host", Boolean, nullable=False, server_default=false()),
+    Column("threshold", Double),
+    Column("daily_limit", Integer, nullable=False),
+    Column("rejected", Boolean, nullable=False, server_default=false()),
+    Column("checks_day", Date),
+    Column("checks_used", Integer, nullable=False, server_default="0"),
+    Column("last_failure_reason", String(16)),
+    Column("last_failure_at", UtcDateTime),
+    Column("set_at", UtcDateTime, nullable=False),
+    Column("checked_at", UtcDateTime),
+    CheckConstraint(DECISION_MODEL_PROVIDERS, name="provider"),
+    CheckConstraint(DECISION_MODEL_FORM, name="form"),
+    CheckConstraint(DECISION_MODEL_SHAPE, name="shape"),
+    CheckConstraint(DECISION_MODEL_THRESHOLD, name="threshold"),
+    CheckConstraint(DECISION_MODEL_DAILY_LIMIT, name="daily_limit"),
+    CheckConstraint("checks_used >= 0", name="checks_used"),
     **MYSQL_TABLE,
 )
 
