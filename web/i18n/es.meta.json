@@ -4947,6 +4947,10 @@
     "en": "e06157347c810854",
     "text": "f9073a783660afef"
   },
+  "dm.change.busy_limit": {
+    "en": "cfd58bbe3b1e88de",
+    "text": "760cc30535df2be2"
+  },
   "dm.change.done": {
     "en": "29e85f4550e3e09e",
     "text": "195f47712c7abfd4"
@@ -4954,6 +4958,10 @@
   "dm.change.same": {
     "en": "8e744090984ce611",
     "text": "999d7dd065e8ee09"
+  },
+  "dm.change.same_limit": {
+    "en": "f26cd8950901297f",
+    "text": "f70bef436d768507"
   },
   "dm.change.save": {
     "en": "c1db83d165ed908a",
@@ -4963,9 +4971,17 @@
     "en": "08031f5a6ef5e52f",
     "text": "9e28287ed7eb3bd9"
   },
+  "dm.change.title_limit": {
+    "en": "e5bca5d6e2d7c7cc",
+    "text": "9c9f31a74ea4230f"
+  },
   "dm.change.what": {
     "en": "ae9b8f1aa1470b8e",
     "text": "85334e5b123138e7"
+  },
+  "dm.checked.none": {
+    "en": "8900f8344cc5fb1e",
+    "text": "6b68756a2bc9744c"
   },
   "dm.checks": {
     "en": "2c34d0e6096d34fd",
@@ -5054,6 +5070,10 @@
   "dm.field.model.not_listed": {
     "en": "d978845a79fc8919",
     "text": "3ebd24f3e80aba5e"
+  },
+  "dm.field.model.required": {
+    "en": "b4aed59b521b2d32",
+    "text": "eadc568c0775ba3d"
   },
   "dm.field.threshold.format": {
     "en": "76fb9482e2112926",

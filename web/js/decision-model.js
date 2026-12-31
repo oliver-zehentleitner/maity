@@ -34,7 +34,8 @@ window.Maity = window.Maity || {};
   const FIELD = {
     endpoint: { required: () => M.t("dm.field.endpoint.required"), not_an_endpoint: () => M.t("dm.field.endpoint.not_an_endpoint") },
     key: { required: () => M.t("dm.field.key.required"), format: () => M.t("dm.field.key.format") },
-    model: { not_listed: () => M.t("dm.field.model.not_listed"), format: () => M.t("dm.field.model.format") },
+    model: { not_listed: () => M.t("dm.field.model.not_listed"), format: () => M.t("dm.field.model.format"), required: () => M.t("dm.field.model.required"),
+      control_character: () => M.t("dm.field.model.format") },
     threshold: { format: () => M.t("dm.field.threshold.format"), out_of_range: () => M.t("dm.field.threshold.out_of_range"),
       not_for_form: () => M.t("dm.field.threshold.not_for_form") },
     daily_limit: { out_of_range: () => M.t("dm.field.daily_limit.out_of_range") },
@@ -57,14 +58,15 @@ window.Maity = window.Maity || {};
     return err;
   }
 
-  // A field with its error line: { input, error, el }.
+  // A form field (M.dom.field) in a box of its own, which the page hides with the provider:
+  // { input, error, el, clear }.
   function field(id, label, input, hint) {
-    input.id = id;
-    const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-    input.setAttribute("aria-describedby", (hint ? id + "-hint " : "") + id + "-error");
-    const el = h("div", { class: "field" }, h("label", { for: id }, label), input, hint ? h("p", { class: "hint", id: id + "-hint" }, hint) : null, error);
-    return { input, error, el };
+    const f = M.dom.field(id, label, input, hint);
+    f.el = h("div", { class: "field" }, f.nodes);
+    return f;
   }
+  // Says `text` at field f and marks it; the caller focuses the first one.
+  const say = (f, text) => { f.error.textContent = text; f.input.setAttribute("aria-invalid", "true"); };
   // The refusals of the fields, each said at its field, the first one focused; false when none was.
   function atFields(err, at) {
     const fields = M.dom.invalidFields(err) || {};
@@ -72,18 +74,39 @@ window.Maity = window.Maity || {};
     for (const [name, code] of Object.entries(fields)) {
       const f = Object.hasOwn(at, name) ? at[name] : null;
       if (!f || f.el.hidden) continue;
-      f.error.textContent = Object.hasOwn(FIELD, name) ? word(FIELD[name], code, M.t("dm.field.invalid")) : M.t("dm.field.invalid");
-      f.input.setAttribute("aria-invalid", "true");
+      say(f, Object.hasOwn(FIELD, name) ? word(FIELD[name], code, M.t("dm.field.invalid")) : M.t("dm.field.invalid"));
       first = first || f.input;
     }
     if (first) first.focus();
     return !!first;
   }
   function clearFields(at) {
-    for (const f of Object.values(at)) { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); }
+    for (const f of Object.values(at)) f.clear();
   }
-  // A number field's value: null when empty, NaN when it is no number (the hub then says format).
-  const numberOf = (input) => (input.value.trim() === "" ? null : Number(input.value.trim()));
+  // A number field's value: null when empty, else the number, or the text as typed when it is no
+  // finite number, so the hub says format. NaN or Infinity would go out as JSON null, which for the
+  // threshold means the instance's own and would be stored without a word.
+  const numberOf = (input) => {
+    const text = input.value.trim();
+    if (text === "") return null;
+    const n = Number(text);
+    return Number.isFinite(n) ? n : text;
+  };
+  // A browser keeps what it cannot read as a number out of the field's value, which then reads
+  // empty (validity.badInput): sent, it would mean "none". Each such field is said here, by the
+  // words the hub would use, and nothing is sent; true when one was.
+  const NOT_A_NUMBER = { threshold: () => M.t("dm.field.threshold.format"), daily_limit: () => M.t("dm.field.daily_limit.out_of_range") };
+  function unreadNumbers(at) {
+    let first = null;
+    for (const name of Object.keys(NOT_A_NUMBER)) {
+      const f = at[name];
+      if (!f || f.el.hidden || !(f.input.validity && f.input.validity.badInput)) continue;
+      say(f, NOT_A_NUMBER[name]());
+      first = first || f.input;
+    }
+    if (first) first.focus();
+    return !!first;
+  }
   const numberInput = (step, min, max, mode) => h("input", { type: "number", step, min, max, inputmode: mode });
 
   function facts(dm) {
@@ -102,7 +125,7 @@ window.Maity = window.Maity || {};
       h("dt", null, M.t("dm.state.last_failure")), h("dd", { class: "dm-last-failure" }, last
         ? M.t("dm.failure.at", { reason: word(FAILURE, last.reason, M.t("dm.failure.other")), when: formatTime(last.at) }) : M.t("dm.failure.none")),
       h("dt", null, M.t("dm.state.set")), h("dd", null, formatTime(dm.set_at)),
-      h("dt", null, M.t("dm.state.checked")), h("dd", null, dm.checked_at ? formatTime(dm.checked_at) : M.t("dm.failure.none")));
+      h("dt", null, M.t("dm.state.checked")), h("dd", null, dm.checked_at ? formatTime(dm.checked_at) : M.t("dm.checked.none")));
   }
 
   async function section(ctx) {
@@ -126,29 +149,34 @@ window.Maity = window.Maity || {};
       at.threshold.input.value = dm.threshold_set ? String(dm.threshold) : "";
       at.daily_limit.input.value = String(dm.daily_limit);
       at.threshold.el.hidden = !decisions;
+      // The chat form reads no threshold: there the form is the daily limit alone, and says so.
+      const busy = decisions ? M.t("dm.change.busy") : M.t("dm.change.busy_limit");
       const save = h("button", { type: "submit" }, M.t("dm.change.save"));
-      return h("form", { class: "inline-form dm-change", onsubmit: async (e) => {
+      // novalidate: the browser's own checks would refuse a threshold of 0.955 (step) and speak
+      // over the field errors below.
+      return h("form", { class: "inline-form dm-change", novalidate: true, onsubmit: async (e) => {
         e.preventDefault();
         clearFields(at);
+        if (unreadNumbers(at)) return;
         const change = {};
         const threshold = numberOf(at.threshold.input);
         if (decisions && threshold !== (dm.threshold_set ? dm.threshold : null)) change.threshold = threshold;
         const limit = numberOf(at.daily_limit.input);
         if (limit !== dm.daily_limit) change.daily_limit = limit;
-        if (!Object.keys(change).length) { done = M.t("dm.change.same"); await load(); return; }
+        if (!Object.keys(change).length) { done = decisions ? M.t("dm.change.same") : M.t("dm.change.same_limit"); await load(); return; }
         save.disabled = true;
-        status.busy(M.t("dm.change.busy") + "…");
+        status.busy(busy + "…");
         try {
           await M.stepUp.run(() => M.api.patch("/me/decision-model", change), ask, M.t("dm.change.what"));
         } catch (err) {
           save.disabled = false;
           if (err.code === "cancelled" || atFields(err, at)) { status.done(); return; }
-          status.fail((reason) => M.t("forge.failed", { what: M.t("dm.change.busy"), reason }), said(err, true));
+          status.fail((reason) => M.t("forge.failed", { what: busy, reason }), said(err, true));
           return;
         }
         done = M.t("dm.change.done");
         await load();
-      } }, h("h4", null, M.t("dm.change.title")), at.threshold.el, at.daily_limit.el, h("div", { class: "actions" }, save));
+      } }, h("h4", null, decisions ? M.t("dm.change.title") : M.t("dm.change.title_limit")), at.threshold.el, at.daily_limit.el, h("div", { class: "actions" }, save));
     }
 
     // Storing a model (PUT): the hub makes one test call before it stores anything.
@@ -175,6 +203,9 @@ window.Maity = window.Maity || {};
         daily_limit: field("dm-new-limit", M.t("dm.limit.label"), numberInput("1", "1", "10000", "numeric")),
       };
       at.daily_limit.input.value = String(dm.configured ? dm.daily_limit : DAILY_DEFAULT);
+      // A replacement starts from the owner's own threshold: a PUT without one would drop it to the
+      // instance's (§11.9), so a new key alone must not loosen what was set.
+      if (dm.configured && dm.threshold_set && dm.threshold !== null) at.threshold.input.value = String(dm.threshold);
       // The notice the owner confirms (`consent`, §11.9 "What leaves the instance"), by provider.
       const noticeRouter = h("p", { class: "dm-notice-router" }, M.t("dm.notice.router"));
       const noticeCustom = h("p", { class: "dm-notice-custom" }, M.t("dm.notice.custom"));
@@ -183,7 +214,8 @@ window.Maity = window.Maity || {};
       const consentError = h("p", { class: "field-error", id: "dm-consent-error", role: "alert" });
       consent.setAttribute("aria-describedby", "dm-notice dm-consent-error");
       const consentRow = h("div", { class: "choice" }, consent, h("label", { for: "dm-consent" }, M.t("dm.consent")));
-      at.consent = { input: consent, error: consentError, el: consentRow };
+      at.consent = { input: consent, error: consentError, el: consentRow,
+        clear: () => { consentError.textContent = ""; consent.removeAttribute("aria-invalid"); } };
       const keyLabel = at.key.el.querySelector("label");
       const shown = () => {
         const own = custom.checked;
@@ -198,11 +230,17 @@ window.Maity = window.Maity || {};
         keyLabel.textContent = own ? M.t("dm.key.label_optional") : M.t("dm.key.label");
       };
       for (const el of [router, custom, formSelect]) el.addEventListener("change", shown);
+      // A key is for one provider: one typed for the router never goes to one's own endpoint, nor
+      // back. The consent is for the notice shown, which changes with the provider, so it is given
+      // again; the field errors were the other provider's.
+      for (const el of [router, custom]) el.addEventListener("change", () => { key.value = ""; consent.checked = false; clearFields(at); });
       shown();
       const save = h("button", { type: "submit", class: "primary" }, M.t("dm.store.save"));
-      return h("form", { class: "inline-form dm-store", onsubmit: async (e) => {
+      // novalidate, as on the change form: the endpoint's and the numbers' errors are the hub's words here.
+      return h("form", { class: "inline-form dm-store", novalidate: true, onsubmit: async (e) => {
         e.preventDefault();
         clearFields(at);
+        if (unreadNumbers(at)) return;
         const own = custom.checked;
         // An empty field is left out, so the hub says what is missing (`required`) rather than judging "".
         const put = own ? { provider: "custom", form: formSelect.value } : { provider: "openrouter", model: models.value };
@@ -223,6 +261,8 @@ window.Maity = window.Maity || {};
           // The model's name at one's own endpoint is `model` in the body, at its own field here.
           const atNow = own ? Object.assign({}, at, { model: at.custom_model }) : at;
           if (err.code === "cancelled" || atFields(err, atNow)) { status.done(); return; }
+          // A refusal of no field leaves nothing to correct here: the key is typed again, not kept.
+          key.value = "";
           status.fail((reason) => M.t("forge.failed", { what: M.t("dm.store.busy"), reason }), said(err, false));
           return;
         }
@@ -239,6 +279,9 @@ window.Maity = window.Maity || {};
     }
 
     async function load() {
+      // Every redraw ends a question still open for the forms it replaces, so no call they started
+      // can be confirmed after them.
+      M.stepUp.cancel(ask);
       let dm;
       try {
         dm = await M.api.get("/me/decision-model");
@@ -248,6 +291,9 @@ window.Maity = window.Maity || {};
       }
       status.done();
       const remove = dm.configured ? h("button", { type: "button", class: "dm-remove", onclick: async () => {
+        // A store or change still asking for the factor ends first, as its own Cancel would: once
+        // the model is removed, confirming it would store it again.
+        M.stepUp.cancel(ask);
         remove.disabled = true;
         status.busy(M.t("dm.remove.busy") + "…");
         try {

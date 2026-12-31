@@ -4590,7 +4590,10 @@ window.Maity = window.Maity || {};
         : (b.form != null ? (fields.form = "fixed", null) : entry && entry.form);
       if (b.key == null || b.key === "") { if (!custom) fields.key = "required"; } else if (typeof b.key !== "string" || !/^[\x21-\x7e]{1,500}$/.test(b.key)) fields.key = "format";
       if (!custom && !entry) fields.model = "not_listed";
-      else if (custom && (typeof b.model !== "string" || !b.model.trim() || b.model.length > 200 || /[\r\n]/.test(b.model))) fields.model = "format";
+      else if (custom && b.model == null) fields.model = "required";
+      // One line of plain text (§0, "Text the hub refuses"): a control character is its own code.
+      else if (custom && typeof b.model === "string" && /[\x00-\x1f\x7f]/.test(b.model)) fields.model = "control_character";
+      else if (custom && (typeof b.model !== "string" || !b.model.trim() || b.model.length > 200)) fields.model = "format";
       const t = !custom && !entry ? null : dmThreshold(b.threshold, form);
       if (t) fields.threshold = t;
       if (b.daily_limit != null && !(Number.isInteger(b.daily_limit) && b.daily_limit >= 1 && b.daily_limit <= 10000)) fields.daily_limit = "out_of_range";

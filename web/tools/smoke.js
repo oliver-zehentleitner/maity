@@ -17176,7 +17176,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       [() => { dmRouter(); byId("dm-new-threshold").value = "0.3"; }, "dm-new-threshold", "The threshold is from 0.5 to 1."],
       [() => { dmRouter(); byId("dm-new-limit").value = "20000"; }, "dm-new-limit", "From 1 to 10,000 checks a day."]]) {
       set(); await dmSubmit(dmStore());
-      dmField.push([id, text(byId(id + "-error")) === words && byId(id).getAttribute("aria-invalid") === "true"]);
+      // A field's refusal keeps the key typed, to be sent again once the field is right.
+      dmField.push([id, text(byId(id + "-error")) === words && byId(id).getAttribute("aria-invalid") === "true"
+        && (id === "dm-key" || byId("dm-key").value === "sk-or-fixture")]);
       byId("dm-new-threshold").value = ""; byId("dm-new-limit").value = "500";
     }
     expect(dmField.every(([, ok]) => ok) && dmState().row === null, "decision model: key, model, threshold and daily limit refused at their fields " + JSON.stringify(dmField));
@@ -17184,7 +17186,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const dmSaid = [];
     const dmRefusal = async (prepare, words, undo) => {
       prepare(); await dmSubmit(dmStore(), true);
-      dmSaid.push([words.slice(0, 40), text(dmBox()).includes("Storing the decision model failed: " + words)]);
+      // A refusal of no field leaves nothing to correct: the key is not kept.
+      dmSaid.push([words.slice(0, 40), text(dmBox()).includes("Storing the decision model failed: " + words) && byId("dm-key").value === ""]);
       if (undo) undo();
       dmState().puts.length = 0;
     };
@@ -17213,6 +17216,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("dm-endpoint").value = ""; await dmSubmit(dmStore());
     expect(text(byId("dm-endpoint-error")) === "Give the address of your endpoint." && !("endpoint" in dmCalls[dmCalls.length - 1][1]),
       "decision model: an empty endpoint is left out and the hub's required said at its field " + dmLast());
+    // A switch of provider takes the key, the consent and the field errors with it (review of PR #2942): a key typed
+    // for one provider never goes to the other, and the other notice is confirmed on its own.
+    byId("dm-key").value = "own-token";
+    byId("dm-provider-custom").checked = false; byId("dm-provider-router").checked = true; byId("dm-provider-router").dispatch("change");
+    const dmSwitched = [byId("dm-key").value, byId("dm-consent").checked, text(byId("dm-endpoint-error")), !byId("dm-endpoint").getAttribute("aria-invalid")];
+    byId("dm-model").value = "example-1"; byId("dm-key").value = "sk-or-fixture"; await dmSubmit(dmStore());
+    const dmRouterConsent = text(byId("dm-consent-error")) === "Confirm that you have read the notice." && dmCalls[dmCalls.length - 1][1].consent === false;
+    byId("dm-provider-router").checked = false; byId("dm-provider-custom").checked = true; byId("dm-provider-custom").dispatch("change");
+    byId("dm-endpoint").value = ""; byId("dm-custom-model").value = "judge-7"; byId("dm-consent").checked = true;
+    await dmSubmit(dmStore());
+    expect(JSON.stringify(dmSwitched) === JSON.stringify(["", false, "", true]) && dmRouterConsent
+      && !("key" in dmCalls[dmCalls.length - 1][1]) && dmCalls[dmCalls.length - 1][1].provider === "custom" && dmState().row === null,
+      "decision model: a provider switch clears the key, the consent and the field errors; the router's notice needs its own consent, and the next PUT to one's own endpoint carries no key "
+        + JSON.stringify([dmSwitched, dmRouterConsent, dmCalls[dmCalls.length - 1]]));
     // The hosted router stored: the step-up asked first, Cancel stores nothing, the code given repeats the call.
     dmRouter();
     win.MAITY_FIXTURE_STEP_UP = Date.now();
@@ -17244,6 +17261,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await dmCode();
     expect(dmLast() === JSON.stringify(["PATCH", { threshold: 0.8 }]) && dmState().row.threshold === 0.8 && text(dmBox()).includes("0.8, your own"),
       "decision model: the code given, the lower threshold is sent again and stored");
+    // Replacing the model starts from the owner's own threshold, so a new key alone does not drop it to the
+    // instance's; both forms leave the checks to the script (novalidate: 0.955 is a threshold the browser's step refuses).
+    expect(byId("dm-new-threshold").value === "0.8" && dmStore().attrs.novalidate !== undefined && dmChange().attrs.novalidate !== undefined,
+      "decision model: the replace form starts from the stored own threshold; both forms novalidate " + byId("dm-new-threshold").value);
     win.MAITY_FIXTURE_STEP_UP = Date.now() + 1;
     byId("dm-limit").value = "400"; await dmSubmit(dmChange());
     const dmRaise = await win.Maity.api.patch("/me/decision-model", { daily_limit: 1000 }).then(() => "done", (e) => e.code + ":" + (e.details && e.details.reason));
@@ -17255,6 +17276,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(dmCalls.length === dmCount && text(dmBox()).includes("Nothing to save: both are as stored."), "decision model: nothing changed, nothing sent");
     byId("dm-threshold").value = "1.5"; await dmSubmit(dmChange());
     expect(text(byId("dm-threshold-error")) === "The threshold is from 0.5 to 1." && dmState().row.threshold === 0.8, "decision model: a threshold above 1 is refused at its field");
+    // What is no number never goes out as null, which would set the instance's threshold (review of PR #2942):
+    // text is sent as typed, for the hub's format; a field the browser could not read (badInput, an empty value)
+    // is said here and nothing is sent.
+    byId("dm-threshold").value = "abc"; await dmSubmit(dmChange());
+    const dmText = [dmLast(), text(byId("dm-threshold-error")), dmState().row.threshold];
+    const dmBadCount = dmCalls.length;
+    byId("dm-threshold").value = ""; byId("dm-threshold").validity = { badInput: true }; await dmSubmit(dmChange());
+    expect(JSON.stringify(dmText) === JSON.stringify([JSON.stringify(["PATCH", { threshold: "abc" }]), "Give a number from 0.5 to 1.", 0.8])
+      && dmCalls.length === dmBadCount && text(byId("dm-threshold-error")) === "Give a number from 0.5 to 1."
+      && byId("dm-threshold").getAttribute("aria-invalid") === "true" && dmState().row.threshold === 0.8,
+      "decision model: a threshold that is no number is sent as text and refused with format; one the browser could not read is said and not sent " + JSON.stringify(dmText));
+    byId("dm-threshold").validity = { badInput: false };
     byId("dm-threshold").value = "0.85"; for (let n = 0; n < 20; n++) dmState().patches.push(Date.now());
     await dmSubmit(dmChange(), true);
     expect(text(dmBox()).includes("Saving the threshold and the daily limit failed: at most 20 changes an hour; try again later"), "decision model: the hour's changes used up, said in words");
@@ -17283,18 +17316,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     byId("dm-endpoint").value = "https://models.example.org/v1/"; byId("dm-custom-model").value = "judge-7"; byId("dm-consent").checked = true;
     expect(byId("dm-new-threshold").parentNode.hidden && text(dmStore().querySelector("h4")) === "Replace the decision model", "decision model: the chat form reads no threshold, so none is asked");
     await dmSubmit(dmStore());
+    // The endpoint never shown: the page's text, cut at its host, stays one piece wherever the host stands in it.
+    // (A split, not includes: CodeQL reads includes() of a host name as a URL check, which this is not.)
+    const dmHostPieces = text(main).split("models.example.org").length;
     expect(dmLast() === JSON.stringify(["PUT", { provider: "custom", form: "chat", endpoint: "https://models.example.org/v1/", model: "judge-7", daily_limit: 400, consent: true }])
       && dmState().row.endpoint === "https://models.example.org/v1" && text(dmBox().querySelector("dl.dm-state")).includes("judge-7, at your own endpoint")
       && text(dmBox().querySelector("dl.dm-state")).includes("Chat: a verdict") && !text(dmBox().querySelector("dl.dm-state")).includes("Threshold")
-      && byId("dm-threshold").parentNode.hidden && !text(main).includes("models.example.org") && byId("dm-provider-custom").checked,
+      && byId("dm-threshold").parentNode.hidden && dmHostPieces === 1 && byId("dm-provider-custom").checked,
       "decision model: one's own endpoint stored in the chat form without a key or threshold; the endpoint never shown " + dmLast());
-    // Removed, without the factor even where it is owed.
+    // The chat form reads no threshold, so its change form speaks of the daily limit alone.
+    const dmChatCount = dmCalls.length;
+    await dmSubmit(dmChange());
+    expect(text(dmChange().querySelector("h4")) === "Daily limit" && text(dmBox()).includes("Nothing to save: the daily limit is as stored.") && dmCalls.length === dmChatCount,
+      "decision model: the chat form's change form names the daily limit alone");
+    // A model name with a control character, as §0 says.
+    const dmControl = await dmPut("/me/decision-model", { provider: "custom", endpoint: "https://models.example.org/v1", model: "judge\u00077", consent: true })
+      .then(() => "stored", (e) => JSON.stringify(e.details && e.details.fields));
+    expect(dmControl === JSON.stringify({ model: "control_character" }), "decision model: the fixture refuses a model name with a control character as control_character " + dmControl);
+    // Removed, without the factor even where it is owed. A replacement still asking for the factor ends with it
+    // (review of PR #2942): its question goes, and nothing stores the model again afterwards.
     win.MAITY_FIXTURE_STEP_UP = Date.now() + 1;
+    dmRouter(); await dmSubmit(dmStore());
+    const dmAsking = !!dmBox().querySelector("form.step-up");
+    const dmStale = dmBox().querySelector("form.step-up");
     btn(dmBox(), "Remove the decision model").click(); await dmSettle();
+    const dmAfterRemove = dmCalls.length;
+    if (dmStale) { const input = dmStale.querySelector("input"); if (input) input.value = "123456"; dmStale.dispatch("submit"); await dmSettle(10); }
     win.MAITY_FIXTURE_STEP_UP = false;
-    expect(dmLast() === JSON.stringify(["DELETE", null]) && dmState().row === null && !dmBox().querySelector("form.step-up")
+    expect(dmAsking && dmLast() === JSON.stringify(["DELETE", null]) && dmCalls.length === dmAfterRemove && dmState().row === null && !dmBox().querySelector("form.step-up")
       && text(dmBox()).includes("The decision model is removed.") && text(dmBox()).includes("No decision model is stored"),
-      "decision model: removed at once, no factor asked " + dmLast());
+      "decision model: removed at once, no factor asked; a replacement still asking ends with it and stores nothing after " + JSON.stringify([dmAsking, dmLast(), dmCalls.length - dmAfterRemove]));
     // An agent is refused all four routes (humans_only), and the page offers it no section.
     const dmMe = dmFx["me.json"].member, dmWas = { id: dmMe.id, kind: dmMe.kind, handle: dmMe.handle };
     const dmAgent = [];
