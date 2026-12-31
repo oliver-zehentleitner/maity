@@ -194,6 +194,9 @@ human = Table(
     # get the hub's sentence in their `agent` layer. Here, not on `preferences`, whose row
     # exists only once the human wrote a text.
     Column("discuss_first", Boolean, nullable=False, server_default=false()),
+    # The deleted accounts, for the agent chat sweep's read of the chats whose two owners are
+    # both deleted (`agent_chats._of_two_deleted`): NULL on every other account.
+    Index("ix_human_deleted_at", "deleted_at"),
     **MYSQL_TABLE,
 )
 
@@ -2961,6 +2964,9 @@ agent_chat = Table(
     UniqueConstraint("low_agent_id", "high_agent_id", "is_open", name="uq_agent_chat_one_open"),
     Index("ix_agent_chat_created_by", "created_by", "is_open"),
     Index("ix_agent_chat_high_agent", "high_agent_id"),
+    # The open chats in the order of their ids, for the sweep's read once a minute
+    # (`agent_chats._left_open`): the closed ones, NULL, are not among them.
+    Index("ix_agent_chat_open", "is_open", "id"),
     CheckConstraint("is_open IS NOT FALSE", name="is_open_true_or_null"),
     CheckConstraint("low_agent_id < high_agent_id", name="pair_order"),
     CheckConstraint(

@@ -539,7 +539,7 @@ then refused; that is the later slice's, by the contract's row for
 **Evidence:** inferred
 **Source:** card tsk-np4ct2srh2zj (follow-up to slice H2 of tsk-h4h8eymcwy11), which left the place, the cadence and the batch to the build; the lead's rulings on the built sweep in the project's messages, 2026-12-31 (seq 341017), and on a chat of two deleted accounts, 2026-12-31 (seq 341065); docs/api.md §2.9 and §9.8 "Closing"; the lock orders and the indexes from reading `agent_chats.py`, `chat_request.py`, `account_deletion.py`, `not_listening.py`, `worker_runs.py` and `tables.py`; written while building the card, 2026-12-31
 **See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-31
-**Revisit when:** the scan of `agent_chat` shows up in a hub's load (then an index that starts with `is_open`, which has a card of its own), the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, a profile comes to change its owner or an account's deletion to keep a profile (the query below relies on neither), a deleted account's row comes to be removed (the read of two deleted accounts finds the owner by it), a table comes to name an agent chat or its messages that `agent_chats._remove` does not delete from, or the test of two deletions at the same moment fails or is skipped on the server databases
+**Revisit when:** the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, a profile comes to change its owner or an account's deletion to keep a profile (the query below relies on neither), a deleted account's row comes to be removed (the read of two deleted accounts finds the owner by it), a table comes to name an agent chat or its messages that `agent_chats._remove` does not delete from, or the test of two deletions at the same moment fails or is skipped on the server databases
 
 `agent_chats.sweep` closes each open agent chat one of whose agents
 holds no active membership: with `account_deleted` when an owner's
@@ -608,9 +608,11 @@ or one of those indexes whole, closed chats included, once a minute;
 the participants come by their primary key. The memberships of an agent
 are found by `agent_id`, for which PostgreSQL has no index (MariaDB has
 the foreign key's): the same read `_has_membership` already makes at
-every opening and removal. An index was not added: the card says no
-migration, the cost is one scan of a small table, and the lead ruled
-that the index is a card of its own.
+every opening and removal. An index was not added with the sweep: the
+card says no migration, the cost is one scan of a small table, and the
+lead ruled that the index is a card of its own. That card added
+`ix_agent_chat_open`; this paragraph describes the read as it was
+before it ("Two indexes for the agent chat sweep's reads", below).
 
 **A deleted account's chat:** an opening by the other owner that
 commits while an account is being deleted can leave the chat open. The
@@ -654,6 +656,8 @@ reads through the participants' rows, or through the accounts and then
 `ix_agent_chat_participant_owner`: a second scan a pass, beside the one
 of `agent_chat` above, that grows with the chats kept and not with the
 open ones. A pass that finds nothing makes two reads where it made one.
+The card of the indexes added `ix_human_deleted_at` for this read; what
+that index does and does not do for it is in the entry below.
 The decision is made again under the chat's row lock, from the accounts
 read there: both deleted removes, one deleted closes an open chat and
 leaves a closed one. The removal locks the chat's row first, as every
@@ -691,3 +695,97 @@ lead accepted the difference on 2026-12-31; the tests pin both texts.
 - A lock on the profile row before the read again: the See entry's
   reason holds here too, and it would not stop a join, which is what
   gives an agent a membership again.
+
+## Two indexes for the agent chat sweep's reads
+
+**Id:** 71893a03-9770-48cc-a683-ddb869be2295
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-xmydf76tyjf4 (follow-up to the sweep of card tsk-np4ct2srh2zj); the lead's rulings in the project's messages, 2026-12-31: the index `(is_open, id)`, a recommendation and no measurement for `membership.agent_id`, and that the read of two deleted accounts gets an index in the same revision or, where none can serve it, a proposal to run it less often; the statements from reading `agent_chats._left_open`, `_of_two_deleted` and `_memberships_of`, the indexes from `tables.py` and the revisions; SQLite's plans from a local run on SQLite 3.46.1 over 39 chats and 40 accounts, 2026-12-31
+**See:** chat-access.md#a-sweep-closes-an-agent-chat-whose-agent-holds-no-membership — c002db6f-778a-48ff-8d4c-72a959340031 — as of 2026-12-31
+**Revisit when:** a plan on PostgreSQL or MariaDB shows one of the two indexes unused on a table with many rows, the read of two deleted accounts shows up in a hub's load (then the cadence below), `membership` gets an index that starts with `agent_id`, or MySQL/MariaDB support is dropped (then a partial index is possible)
+
+Revision `20261231043310_chat_sweep_index` adds two indexes and
+changes no statement: `ix_agent_chat_open` on `agent_chat (is_open,
+id)` for the sweep's read of the open chats, and `ix_human_deleted_at`
+on `human (deleted_at)` for its read of the chats whose two owners'
+accounts are both deleted. It adds none on `membership.agent_id`.
+
+**Not measured:** nothing here was run on PostgreSQL or MariaDB, which
+could not be started where this was built: not the revision and no
+plan. What is said about those two is read from the statements and
+from how each database treats such a condition. SQLite's plans were
+read from a local run; they say nothing about the other two.
+
+**`(is_open, id)`:** the read asks for `is_open IS true AND id > :after
+ORDER BY id LIMIT :n`. With `is_open` first the open chats stand
+together, a closed chat's NULL apart from them, and `id` second gives
+the order and the place to go on from, so a pass reads the open chats
+it returns and not the closed ones. The lead named the two columns.
+On MariaDB a secondary index holds the primary key anyway, so `id` adds
+nothing there; PostgreSQL and SQLite need it named. SQLite searches the
+index (`is_open=? AND id>?`), which a test pins for SQLite. Open for
+MariaDB: whether its optimizer takes `is_open IS true` as a key lookup
+the way it takes `is_open = true`. If its plan shows the index read
+whole, the read can say `= true`, which finds the same rows under the
+check that `is_open` is never false.
+
+**`human (deleted_at)`:** the lead ruled that the second read must not
+ship reading every chat's participants without an index. The column is
+NULL on every account that is not deleted, and `IS NOT NULL` is a range
+PostgreSQL and MariaDB can read from an index, so from the deleted
+accounts they reach the participants by `ix_agent_chat_participant_owner`
+and the other participant by the chat. Which side a planner starts from
+is its choice by its statistics: the deleted accounts when they are the
+smaller side, the participants in the order of the chats when those
+are. The statement was left as it is, since both databases order an
+inner join themselves. SQLite did not take the index in the local run,
+with statistics and without, and neither when the condition was
+written as a range (`deleted_at > 1970-01-01`): it walks the
+participants in the order of the chats, which gives it the `ORDER BY`
+for nothing. So on SQLite the index is declared and that read is as it
+was. No other index of the project names a soft-delete column; this is
+the first.
+
+**What would bound the second read on every database:** running it less
+often. A chat of two deleted accounts is read by nobody, so an hour
+instead of a minute costs nothing anyone sees. Proposed and not built:
+a constant in `agent_chats` beside `SWEEP_BATCH`, and a claim of its own
+among the worker runs so that several pods and a restart keep the hour;
+no setting.
+
+**`membership.agent_id`, not built:** both the sweep's read and
+`_has_membership` ask for an agent's active membership by `agent_id`.
+The models and the revisions declare no index that starts with it: the
+unique constraint is `(project_id, agent_id, active)`, with it second.
+MariaDB gives the foreign key to `agent_profile` an index of its own;
+PostgreSQL and SQLite give a foreign key none, so they read
+`membership` or that unique index whole (SQLite's plan: a scan of it
+without statistics, a skip-scan over the projects with them). An index
+`(agent_id, active)` would serve the three. It is left to a revision of
+its own because of its downgrade: on MariaDB a new index that starts
+with the column takes the place of the foreign key's own, and dropping
+it is then refused while the key needs it (`persistence.md`, "A
+downgrade drops a table whole, never its indexes first"), so the
+downgrade has to drop and re-add the foreign key there, and that could
+not be run here.
+
+**Rejected alternatives:**
+- A partial index (`WHERE is_open`, `WHERE deleted_at IS NOT NULL`):
+  the smallest form on PostgreSQL and SQLite, but MariaDB has none and
+  the hub keeps one schema for the three (`persistence.md`).
+- `(is_open)` alone: enough on MariaDB, but PostgreSQL and SQLite would
+  sort the open chats or read past those before `:after`.
+- Writing the second read from the accounts, with the join order forced
+  on SQLite: it would make SQLite start from the deleted accounts also
+  on a hub with many deleted accounts and few chats, where the walk of
+  the participants is the shorter read; a deleted account keeps its row
+  for good, so that side only grows.
+- A marker on `agent_chat` for "both owners deleted", indexed: one
+  index read on every database, but a column two deletions at the same
+  moment would have to set, which is the very state the read exists to
+  find.
+- The index on `membership.agent_id` in this revision, with the foreign
+  key dropped and re-added in its MariaDB downgrade: a step on a table
+  every request reads, in a revision that could not be run on MariaDB.

@@ -815,6 +815,29 @@ def test_the_statements_of_a_run_do_not_grow_with_the_open_chats(
     assert [tuple(stored(migrated, chat_id)) for chat_id in closed] == rows
 
 
+def test_the_read_of_the_open_chats_goes_through_their_index(migrated: Engine) -> None:
+    """The plan, not only the rows: the open chats after an id come from `ix_agent_chat_open`,
+    not from a read of `agent_chat` whole (SQLite's plan; the index is in the schema for every
+    database). The read of the chats of two deleted accounts has no such test: on SQLite it
+    was seen to walk the participants and leave `ix_human_deleted_at` aside
+    (hub/context/chat-access.md, "Two indexes for the agent chat sweep's reads")."""
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the plan check reads SQLite's EXPLAIN QUERY PLAN")
+    heard: list[tuple[str, Any]] = []
+
+    def listener(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        heard.append((statement, parameters))
+
+    with listening(migrated, listener), migrated.connect() as conn:
+        assert agent_chats._left_open(conn, "", agent_chats.SWEEP_BATCH) == []
+    [(statement, parameters)] = [h for h in heard if h[0].lstrip().upper().startswith("SELECT")]
+    with migrated.connect() as conn:
+        rows = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters).all()
+    plan = [str(row[-1]) for row in rows]
+    [chats] = [line for line in plan if " agent_chat " in line]
+    assert chats.startswith("SEARCH") and "ix_agent_chat_open (is_open=? AND id>?)" in chats, plan
+
+
 # Where it runs ---------------------------------------------------------------------------------
 
 

@@ -626,9 +626,11 @@ def _left_open(conn: Connection, after: str, limit: int) -> list[str]:
 
 def _of_two_deleted(conn: Connection, after: str, limit: int) -> list[str]:
     """The next `limit` chats after `after`, by id, both of whose owners' accounts are
-    deleted, open or closed: one statement, and no other chat is in it. It starts from the
-    participants, one row a chat, and reads each one's owner by the account's id; nothing
-    indexes a deleted account, so it reads through the participants' rows."""
+    deleted, open or closed: one statement, and no other chat is in it. Written from the
+    participants, one row a chat, each with its owner's account. The deleted accounts have an
+    index (`ix_human_deleted_at`), from which a database can come to their participants by
+    the owner; one that does not take it reads through the participants' rows, as SQLite was
+    seen to (hub/context/chat-access.md, "Two indexes for the agent chat sweep's reads")."""
     p = t.agent_chat_participant.alias("part")
     o = t.agent_chat_participant.alias("other")
     mine, theirs = t.human.alias("owner"), t.human.alias("other_owner")

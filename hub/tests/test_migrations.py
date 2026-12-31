@@ -4426,3 +4426,84 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
             ids = conn.exec_driver_sql("SELECT id FROM agent_profile ORDER BY id").scalars().all()
         assert ids == sorted([one, two, spare])
     migrate(engine)
+
+
+def test_the_sweeps_indexes_are_built_over_the_rows_there_and_dropped_again(
+    migrated: Engine,
+) -> None:
+    """20261231043310 (§9.8 "Closing", §2.9): the upgrade builds `ix_agent_chat_open` over
+    the chats and `ix_human_deleted_at` over the accounts already there and rewrites no row;
+    the downgrade drops the two indexes alone. The sweep's two reads find the same chats with
+    the indexes and without them."""
+    from sqlalchemy import insert, inspect, select, update
+
+    from maity_hub import agent_chats, clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    revision = "20261231043310_chat_sweep_index"
+    indexes = {"agent_chat": ("ix_agent_chat_open", ["is_open", "id"]),
+               "human": ("ix_human_deleted_at", ["deleted_at"])}  # fmt: skip
+    now = clock.now()
+    humans = [factory.human(migrated, name) for name in ("a", "b", "c", "d")]
+    project_id = factory.project(migrated, "p", owner_id=humans[0])
+    agents = [
+        factory.agent(migrated, project_id, human, with_session=False).agent_id for human in humans
+    ]
+    closed = {"is_open": None, "closed_at": now, "closed_reason": "account_deleted"}
+    chats = {"ach-kept": (0, 1, {}), "ach-left": (0, 2, {}), "ach-gone": (2, 3, closed)}
+    with migrated.begin() as conn:
+        for chat_id, (first, second, state) in chats.items():
+            low, high = sorted([agents[first], agents[second]])
+            conn.execute(
+                insert(t.agent_chat).values(
+                    id=chat_id, created_by=humans[first], created_at=now, low_agent_id=low,
+                    high_agent_id=high, next_seq=1, **{"is_open": True, **state},
+                )  # fmt: skip
+            )
+            for slot, who in enumerate((first, second)):
+                conn.execute(
+                    insert(t.agent_chat_participant).values(
+                        conversation_id=chat_id, agent_id=agents[who], owner_id=humans[who],
+                        slot=slot,
+                    )  # fmt: skip
+                )
+        # The agents of c and d hold no membership, and their owners' accounts are deleted.
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id.in_(agents[2:])).values(active=None)
+        )
+        conn.execute(update(t.human).where(t.human.c.id.in_(humans[2:])).values(deleted_at=now))
+
+    def names(table: str) -> set[str | None]:
+        return {i["name"] for i in inspect(migrated).get_indexes(table)}
+
+    def rows() -> tuple[list[Any], list[Any]]:
+        with migrated.connect() as conn:
+            c, h = t.agent_chat.c, t.human.c
+            return (
+                [tuple(r) for r in conn.execute(select(c.id, c.is_open).order_by(c.id))],
+                [tuple(r) for r in conn.execute(select(h.id, h.deleted_at).order_by(h.id))],
+            )
+
+    def found() -> tuple[list[str], list[str]]:
+        with migrated.connect() as conn:
+            return (
+                agent_chats._left_open(conn, "", 100),
+                agent_chats._of_two_deleted(conn, "", 100),
+            )
+
+    kept = rows()
+    assert found() == (["ach-left"], ["ach-gone"])
+    downgrade(migrated, _before(migrated, revision))
+    assert not any(name in names(table) for table, (name, _) in indexes.items())
+    assert found() == (["ach-left"], ["ach-gone"]) and rows() == kept
+    for _ in range(2):  # up, down, up
+        migrate(migrated)
+        assert current_revision(migrated) == head_revision(migrated)
+        for table, (name, columns) in indexes.items():
+            [index] = [i for i in inspect(migrated).get_indexes(table) if i["name"] == name]
+            assert index["column_names"] == columns and not index["unique"]
+        assert found() == (["ach-left"], ["ach-gone"]) and rows() == kept
+        downgrade(migrated, _before(migrated, revision))
+        assert not any(name in names(table) for table, (name, _) in indexes.items())
+    migrate(migrated)
