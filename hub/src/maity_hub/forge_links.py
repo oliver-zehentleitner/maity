@@ -255,6 +255,7 @@ def link(
             # A relink asks the forge again: a mint refused before it is not answered from
             # what was kept (§11.4), here and on every replica.
             wakeups.forget_token_everywhere(conn, app, existing.installation_id)
+        forget_reads_of(conn, human_id)
         return existing.id
     link_id = new_id("forge_link")
     try:

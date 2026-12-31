@@ -635,6 +635,10 @@ def walk(reader: forge.Forge, repository: str, deadline: float | None = None) ->
             try:
                 child_source = read_config(target)
             except MemberError as failed:
+                if failed.details.get("not_covered") is not None:
+                    raise RootUnavailable(
+                        failed.details["not_covered"], failed.details.get("retry_at")
+                    ) from None
                 members.append(
                     Member(
                         path=target,
@@ -1081,6 +1085,7 @@ class Cache:
                 and last is not None
                 and last.granted is not None
                 and granted is None
+                and not reader.choice_unanswered
             ):
                 # Read through a grant, and no grant reads the repository now (the grant was
                 # revoked, perhaps where this replica did not hear of it): none of it is kept.
@@ -1117,7 +1122,10 @@ class Cache:
                 last.until if last else None,
                 granted=last.granted if last else None,
             )
-        if last is not None and not last.live():
+        if last is not None and (
+            not last.live()
+            or (last.granted is not None and granted is None and not reader.choice_unanswered)
+        ):
             with self.guard:  # read through a grant that has ended: no member falls back on it
                 self._drop_reads(project_id)
         _read_exports(family, deadline)
