@@ -1099,6 +1099,13 @@ def apply_patch(
             released = isolation.release_claims(conn, target.id)
             takeovers.membership_removed(conn, target.id, change.actor)
             isolation.tell_released(conn, released, change.actor, change.project)
+            from maity_hub.duties import lifecycle as duties_lifecycle
+
+            duties_lifecycle.member_demoted_to_guest(conn, change.project, row)
+        elif raised and row.trust != OUTSIDE and row.isolated_since is None:
+            from maity_hub.duties import lifecycle as duties_lifecycle
+
+            duties_lifecycle.member_resumed(conn, change.project.id, row.id)
     given, reason = pause
     if given:
         if target.agent_id is None:
@@ -1753,6 +1760,9 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
         subject=("member", view["id"]),
     )
     isolation.tell_released(conn, released, change.actor, change.project)
+    from maity_hub.duties import lifecycle as duties_lifecycle
+
+    duties_lifecycle.member_removed(conn, change.project, removed)
     # The chain never names a former member: nor does a join still to be used.
     reported = conn.execute(
         select(t.membership.c.id).where(

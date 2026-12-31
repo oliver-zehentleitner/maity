@@ -428,3 +428,45 @@ Within C3a, four design choices settle how the hub stores and runs them:
   kind: duplicates inbox authorization, withdrawal and audit handling.
 - Leaving `cover` populated on kept occurrences after `cover_ended`: would keep listing
   a returned member under the substitute's `covering` indefinitely.
+
+## Calendar C3b: pausing member duties via `next_due_at = None`, re-offering at attempt 0, and resolving handover chains in `_instance_reads`
+
+**Id:** decdc772-364e-43ae-aa75-867fcf179035
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Revisit when:** duty schedules gain an explicit paused-state column or instance handover moves occurrence bindings eagerly in `routes/joins.py`
+
+- **Pause isolation/`guest` duties by clearing `next_due_at` and restarting from `now` on resume.**
+  On `isolation.isolate` and demotion to `guest`, enabled member duties keep `enabled = True`
+  and set `next_due_at = None`. On `isolation.lift` and trust raise from `guest`, once
+  neither condition still holds, `member_resumed` sets `last_slot = now` and recomputes
+  `next_due_at` from `now`. In `worker._open`, one-off duties are disabled only when an
+  occurrence actually opened.
+- **Re-offer held role occurrences at `attempt = 0` after the membership row updates.**
+  Lifecycle hooks run after `active = None`, `isolated_since`, or `trust = "guest"` is
+  written, clear `holder_member_id`/`holder_instance`/`cover`, and call `write_offered` at
+  `attempt = 0` (escalating `nobody_available` if no eligible member is available).
+- **Resolve the `replaces` chain inside `occurrences._instance_reads`.**
+  When `holder_instance` was replaced (§6.17), `_instance_reads` walks `credential.replaces`
+  to the active non-dormant successor and accepts either the successor's live ack or the
+  replaced instance's pre-handover ack, updating `holder_instance` on the next reminder.
+
+**Reason:**
+- Clearing `next_due_at` avoids worker churn while isolated or `guest` and ensures no
+  catch-up or `missed_slots` accumulate across the paused window when isolation is lifted
+  or trust is raised, without requiring a schema migration.
+- Re-offering at `attempt = 0` gives remaining role members a fresh offer instead of
+  incrementing `unanswered` immediately upon a former holder's departure.
+- Resolving the `replaces` chain lazily in `_instance_reads` keeps `holder.instance`
+  strictly "where the last wake went" (§21.4) and avoids coupling `routes/joins.py` handover
+  to the duties module while still routing reminders to the replacing instance over siblings.
+
+**Rejected alternatives:**
+- Leaving `next_due_at` populated while isolated/`guest` and skipping in `worker._open`:
+  would wake `due_projects` on every sweep while paused and risk catch-up occurrences if
+  isolation ended before a sweep ran.
+- Re-offering at `last_attempt + 1`: increments `unanswered` on the re-offer itself, which
+  could trigger an immediate `unanswered` escalation before newly offered members see it.
+- Eagerly rewriting `duty_occurrence.holder_instance` during `routes/joins.py` handover:
+  contradicts §21.4's rule that `holder.instance` records only where the last wake went.

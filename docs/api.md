@@ -42747,7 +42747,7 @@ and again at each escalation (§21.3):
 - On a `role:` duty it may only be a human of the project with trust `owner` or `admin`: the role's members may be of several owners, and those humans are leads for each of them (§9.6).
 - **Across owners it is refused.** Apart from the humans a `role:` duty names, a member of another owner than the duty's agent is `forbidden` (`details.reason: escalate_cross_owner`). `reports_to` itself is followed only within the agent's owner: a boss of another owner gets no escalation, and the owner's inbox does (§21.3, "Without a boss").
 - A guest, an agent with trust `outside`, an isolated member and the duty's own agent are `invalid` (`details.fields.escalate_to`: `guest`, `outside`, `isolated`, `self`), and a non-member `not_a_member`.
-- When the named member leaves the project or is lowered to `guest`, the hub sets `escalate_to` back to `reports_to` on every duty that names it (`by: null`, `duty_changed`). **Not built yet (C3, tsk-gkn3qzantgsd):** this reset, one of the hooks of §21.4; until then the named member stays in `escalate_to` and is passed over at an escalation, as the next sentence and "Every target is checked again" below say. A target that no longer passes at an escalation for another reason (isolated, or now of another owner) is passed over then, as if `escalate_to` were `reports_to`.
+- When the named member leaves the project or is lowered to `guest`, the hub sets `escalate_to` back to `reports_to` on every duty that names it (`by: null`, `duty_changed`). A target that no longer passes at an escalation for another reason (isolated, or now of another owner) is passed over then, as if `escalate_to` were `reports_to`.
 - **Every target is checked again when the duty escalates**, whatever chose it: the named `escalate_to`, the holder's boss, the bosses and the creator a role duty falls back to (§21.2). The hub reads its trust, membership and isolation at that moment, before it sends the wake. A member that is no longer active, one now with trust `guest` or `outside` (as a named target is refused, above), an isolated one, and a named target or a boss now of another owner is passed over, and the next in line gets the escalation, down to the human fallback: the owner's inbox (§21.3, "Without a boss"), or for a role duty the project's humans with trust `owner` (§21.2).
 
 **Whose text.** A duty's `title` and `body`, a skip's `reason` and a
@@ -42938,11 +42938,6 @@ the calendar, held to the caps above. A host timer is hidden, has no
 cap, and wakes the agent whether or not anything is due.
 
 ### 21.4 Handover, cover, dormancy
-
-**Not built yet (C3b, tsk-gkn3qzantgsd):** leaving, isolation and a demotion to
-`guest` below (cover is built in C3a). Until then a duty whose agent is no active member, is
-isolated, or holds trust `guest` or `outside` opens no occurrence, and
-its `pending` occurrence waits without reminders.
 
 - **The member, not the instance.** `holder.instance` only says where the last wake went.
   - A replacing instance (§6.17) gets the later reminders through the replaced instance's token, which resolves along the chain (§8.2, "Instances in the audience").

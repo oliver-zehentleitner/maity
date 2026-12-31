@@ -712,25 +712,50 @@ def escalate(conn: Connection, row: Any, duty: Any | None, reason: str) -> None:
 # --- the due wake, the offer and the reminder ---------------------------------------------------
 
 
-def _instance_reads(conn: Connection, holder: Any, instance: str, since_seq: int | None) -> bool:
-    """Whether `holder.instance` is active, not dormant, and its live session acknowledged the
-    previous `duty_due` (§21.3): the session's ack cursor, what the instance confirmed reading."""
+def _resolve_instance(conn: Connection, membership_id: int, instance: str) -> str:
+    """Follow the `replaces` chain (§6.17, §8.2) from `instance` to its active successor."""
+    a, cr = t.instance_attachment.c, t.credential.c
+    in_membership = select(cr.instance, cr.revoked_at).select_from(instances.credential_join())
+    row = conn.execute(
+        in_membership.where(a.membership_id == membership_id, cr.instance == instance)
+    ).first()
+    if row is None:
+        return instance
+    seen = {instance}
+    while row.revoked_at is not None:
+        successor = conn.execute(
+            in_membership.where(a.membership_id == membership_id, cr.replaces == row.instance)
+        ).first()
+        if successor is None or successor.instance in seen:
+            break
+        seen.add(successor.instance)
+        row = successor
+    return str(row.instance)
+
+
+def _instance_reads(
+    conn: Connection, holder: Any, instance: str, since_seq: int | None
+) -> str | None:
+    """The active, non-dormant instance to send the reminder to (§21.3, §21.4): `instance` (or
+    its active replacement along the handover chain, §6.17) when its live session — or the
+    replaced instance's session before handover — acknowledged the previous `duty_due`."""
     if since_seq is None:
-        return False
+        return None
+    target_inst = _resolve_instance(conn, holder.id, instance)
     a, cr = t.instance_attachment.c, t.credential.c
     attached = conn.execute(
         select(a.credential_id)
         .join(t.credential, cr.id == a.credential_id)
         .where(
             a.membership_id == holder.id,
-            a.instance == instance,
+            a.instance == target_inst,
             a.detached_at.is_(None),
             a.dormant_since.is_(None),
             cr.revoked_at.is_(None),
         )
     ).first()
     if attached is None:
-        return False
+        return None
     s, sp = t.agent_session.c, t.agent_session_project.c
     acked = conn.execute(
         select(sp.acknowledged_seq)
@@ -741,7 +766,26 @@ def _instance_reads(conn: Connection, holder: Any, instance: str, since_seq: int
             sp.membership_id == holder.id,
         )
     ).scalar()
-    return acked is not None and int(acked) >= since_seq
+    if acked is not None and int(acked) >= since_seq:
+        return target_inst
+    if target_inst != instance:
+        # Replaced along the handover chain (§6.17): if the replaced instance acknowledged the
+        # previous `duty_due` before handover, route the reminder to its active successor.
+        old_cred = conn.execute(
+            select(a.credential_id)
+            .where(a.membership_id == holder.id, a.instance == instance)
+            .order_by(a.id.desc())
+        ).scalar()
+        if old_cred is not None:
+            old_acked = conn.execute(
+                select(sp.acknowledged_seq)
+                .join(t.agent_session, s.id == sp.session_id)
+                .where(s.credential_id == old_cred, sp.membership_id == holder.id)
+                .order_by(sp.acknowledged_seq.desc())
+            ).scalar()
+            if old_acked is not None and int(old_acked) >= since_seq:
+                return target_inst
+    return None
 
 
 def _chosen_instance(written: Any, holder: Any) -> str | None:
@@ -752,14 +796,14 @@ def _chosen_instance(written: Any, holder: Any) -> str | None:
 
 def write_due(conn: Connection, row: Any, duty: Any, attempt: int, now: datetime) -> None:
     """One `duty_due` (§21.3), at `attempt` 0 to `member:`, a reminder to the holder's
-    `instance:` while it reads; counts and the next reminder recorded."""
+    `instance:` while it reads (following handover, §21.4); counts and next reminder recorded."""
     holder = duties.member_row(conn, row.holder_member_id)
-    to_instance = (
-        attempt > 0
-        and row.holder_instance is not None
-        and _instance_reads(conn, holder, row.holder_instance, row.last_due_seq)
+    target_inst = (
+        _instance_reads(conn, holder, row.holder_instance, row.last_due_seq)
+        if attempt > 0 and row.holder_instance is not None
+        else None
     )
-    token = instances.token(member_id(holder), row.holder_instance if to_instance else None)
+    token = instances.token(member_id(holder), target_inst)
     unanswered = row.unanswered + (1 if attempt > 0 else 0)
     # The attempt whose reminder escalates: this one when it brings `unanswered` to
     # `escalate_after` (the worker escalates right after it), else the one that will.
@@ -792,8 +836,10 @@ def write_due(conn: Connection, row: Any, duty: Any, attempt: int, now: datetime
     }
     if attempt > 0:
         values.update(reminders=row.reminders + 1, unanswered=unanswered)
-    if not to_instance:
+    if target_inst is None:
         values["holder_instance"] = _chosen_instance(written, holder)
+    elif target_inst != row.holder_instance:
+        values["holder_instance"] = target_inst
     c = t.duty_occurrence.c
     conn.execute(update(t.duty_occurrence).where(c.id == row.id).values(**values))
 

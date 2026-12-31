@@ -745,16 +745,22 @@ def test_a_keeper_does_not_edit_a_duty_whose_kept_target_has_left(
     migrated: Engine,
     now: list[datetime],
 ) -> None:
-    # §21.1, "Escalation targets": a member that left is no active member to judge, yet it may
-    # join again under the same id, and the escalation then carries the edit to it.
+    # §21.1 & §21.4: removing the named escalate_to resets it to reports_to automatically;
+    # if a stale row still names a departed agent, the defensive check_kept_escalate_to guard
+    # refuses the rewrite while still allowing disable and delete.
     _, boss, _, peer, path = kept_target(owner, make_client, migrated, now)
+    duty_id = path.rsplit("/", 1)[1]
     assert owner.delete(f"{BASE}/members/{peer.agent_id}").status_code == 200
+    assert boss.get(path).json()["escalate_to"] == "reports_to"
+    # Simulate a stale non-active escalate_to to keep the defensive guard covered too.
+    with migrated.begin() as conn:
+        conn.execute(update(t.duty).where(t.duty.c.id == duty_id).values(escalate_to=peer.agent_id))
     held = boss.patch(path, REWRITE)
     assert held.status_code == 403, held.text
     assert reason_of(held) == "escalate_not_admitted"
     off = boss.patch(path, {"enabled": False, "reason": "off"})
     assert off.status_code == 200, off.text
-    gone = delete(boss, path.rsplit("/", 1)[1], {"reason": "gone"})
+    gone = delete(boss, duty_id, {"reason": "gone"})
     assert gone.status_code == 200, gone.text
 
 

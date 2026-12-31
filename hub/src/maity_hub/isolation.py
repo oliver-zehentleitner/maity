@@ -235,6 +235,9 @@ def isolate(
     _announce(conn, project, target, actor)
     cards.drop_signatures(conn, project.id, member_id(target), actor)  # §6.4
     tell_released(conn, released, actor, project)
+    from maity_hub.duties import lifecycle as duties_lifecycle
+
+    duties_lifecycle.member_isolated(conn, project, target)
     tell_owner(
         conn,
         project,
@@ -294,6 +297,10 @@ def lift(
             .values(acknowledged_seq=to_seq)
         )
     _announce(conn, project, target, actor)
+    if target.agent_id is not None and target.trust not in ("guest", "outside"):
+        from maity_hub.duties import lifecycle as duties_lifecycle
+
+        duties_lifecycle.member_resumed(conn, project.id, target.id)
     # The end of an isolation is a way into the restricted-access set (§6.1).
     restricted.entered(
         conn,

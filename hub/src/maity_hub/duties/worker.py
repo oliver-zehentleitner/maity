@@ -3,9 +3,8 @@ that came, writes their `duty_due`, `duty_offered` and reminders, escalates, and
 expired, once every half minute, one transaction per project under its lock. It waits during a
 maintenance window (§16.12); the window's shift moves its times (`maintenance.shift`).
 
-Not built yet (C3b, §21.4): the hooks on leaving, isolation and a demotion to `guest`. Until
-then a duty whose agent is no active member, isolated, `guest` or `outside` opens nothing and
-its pending occurrence waits, unreminded."""
+Lifecycle hooks on leaving, isolation and demotion to `guest` live in `duties.lifecycle`
+(§21.4)."""
 
 from __future__ import annotations
 
@@ -102,7 +101,7 @@ def _can_hold(holder: Any) -> bool:
     )
 
 
-def _available_in_role(conn: Connection, project: Any, role: str, now: datetime) -> list[Any]:
+def available_in_role(conn: Connection, project: Any, role: str, now: datetime) -> list[Any]:
     """The role's active eligible agent members that are `available` now (§21.2)."""
     rows = duties.role_members(conn, project.id, role)
     if not rows:
@@ -232,10 +231,12 @@ def _open(conn: Connection, project: Any, duty: Any, now: datetime) -> None:
     slots = sched.due_between(duty.schedule, duty.last_slot or duty.anchor, now, duty.anchor)
     later = [s for s in slots if s > duty.next_due_at]
     due = [duty.next_due_at, *later]
+    opened = False
     if duty.owner_role is not None:
         for row in occurrences.pending_of(conn, duty.id):
             occurrences.end_by_hub(conn, row, duty, "missed", "next_due")
         _insert_occurrence(conn, duty, due[-1], None, None, len(due) - 1, now)
+        opened = True
     else:
         holder = duties.member_row(conn, duty.owner_member_id)
         if _can_hold(holder):
@@ -251,8 +252,9 @@ def _open(conn: Connection, project: Any, duty: Any, now: datetime) -> None:
                 _insert_occurrence(conn, duty, due[-1], sub.id, occ_cover, len(due) - 1, now)
             else:
                 _insert_occurrence(conn, duty, due[-1], holder.id, None, len(due) - 1, now)
+            opened = True
     _advance(conn, duty, now)
-    if sched.is_one_off(duty.schedule):
+    if opened and sched.is_one_off(duty.schedule):
         duties.disable_by_hub(conn, duty)
 
 
@@ -314,7 +316,7 @@ def _remind(conn: Connection, project: Any, now: datetime) -> None:
             if row.due_done and row.next_remind_at is None:
                 continue
             attempt = 0 if not row.due_done else (row.last_attempt or 0) + 1
-            offered = _available_in_role(conn, project, duty.owner_role, now)
+            offered = available_in_role(conn, project, duty.owner_role, now)
             offered_ids = occurrences.write_offered(conn, row, duty, offered, attempt, now)
             fresh = conn.execute(select(t.duty_occurrence).where(o.id == row.id)).one()
             if not offered_ids:
