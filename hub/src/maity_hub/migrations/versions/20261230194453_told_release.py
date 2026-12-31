@@ -8,7 +8,7 @@ the owner decided (O2 of the contract). The downgrade drops the column and the m
 after an upgrade again every agent starts over the same way.
 
 Revision ID: 20261230194453_told_release
-Revises: 20261228120000_agent_duties
+Revises: 20261229120000_agent_chats
 Create Date: 2026-12-30
 """
 
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "20261230194453_told_release"
-down_revision: str | None = "20261228120000_agent_duties"
+down_revision: str | None = "20261229120000_agent_chats"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
