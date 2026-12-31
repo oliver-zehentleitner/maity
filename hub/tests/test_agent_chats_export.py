@@ -10,13 +10,16 @@ the export is compared with what the caller reads there and never with a second 
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
+import pytest
 from sqlalchemy import Engine, update
 
 from maity_hub import account_deletion, agent_chat_messages, clock, db, events
 from maity_hub import tables as t
+from maity_hub.config import Settings
 from maity_hub.routes import me
 from tests import flow
 from tests.conftest import ClientFactory
@@ -60,6 +63,12 @@ OWN = {
     "review",
 }
 OTHER = {"seq", "sent_at", "delivery"}
+
+
+@pytest.fixture(params=[False, True], ids=["switch-off", "switch-on"])
+def settings(request: pytest.FixtureRequest, settings: Settings) -> Settings:
+    """Every case with the agent firewall's switch off and on, as the messages' tests."""
+    return replace(settings, agent_firewall=bool(request.param))
 
 
 # Helpers ---------------------------------------------------------------------------------------
