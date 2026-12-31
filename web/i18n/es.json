@@ -4988,6 +4988,8 @@
   "runners.pair.service.check":"Cuando las herramientas y la forja hayan iniciado sesión, compruébalo como su usuario; dice lo que aún falta:",
   "runners.pair.service.repair_stop": "Detén el servicio y aparta su credencial: pair se niega mientras haya una, y este emparejamiento la revoca de todos modos.",
   "runners.pair.service.repair_line": "Emparéjalo de nuevo como maity-runner, con la configuración de install. Esta línea se muestra una vez y caduca {time}:",
+  "runners.pair.service.repair_start": "Inicia el servicio de nuevo; arranca con la nueva credencial:",
+  "runners.pair.service.repair_check": "Compruébalo como su usuario; dice lo que aún falta:",
   "runners.pair.service.login": "Cuando el runner haya instalado una herramienta, inicia sesión en ella como maity-runner. Para cada herramienta elegida: donde hay dos líneas, la primera muestra la versión que instaló el runner, la segunda la inicia, con esa versión en lugar de <version>.",
   "runners.pair.service.login_agy": "La segunda línea inicia agy en el directorio personal de maity-runner ({home}): inicia sesión allí una vez y responde a sus primeras preguntas. El runner ofrece agy en cuanto está instalado, con sesión iniciada o no. Para usar en su lugar un agy que instalaste tú para maity-runner, quita install y update de [harness.antigravity] (docs/runners.md, Antigravity (agy)).",
   "runners.pair.service.login_codex": "La segunda línea ejecuta codex login en el directorio personal de maity-runner ({home}). El runner ofrece Codex en el minuto siguiente al inicio de sesión; hasta entonces la tarjeta del runner aquí dice que espera su inicio de sesión.",
