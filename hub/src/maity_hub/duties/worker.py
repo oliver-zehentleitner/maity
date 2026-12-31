@@ -21,7 +21,6 @@ from maity_hub.duties import schedule as sched
 from maity_hub.ids import new_id
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.principals import member_id
-from maity_hub.scopes import OUTSIDE
 
 log = logging.getLogger(__name__)
 INTERVAL = 30.0  # seconds; tests set it out of reach and call `sweep` themselves
@@ -94,11 +93,7 @@ def sweep(engine: Engine, stop: worker_runs.Stopping | None = None) -> None:
 
 def _can_hold(holder: Any) -> bool:
     """A member the hub opens and reminds duties for."""
-    return (
-        bool(holder.active)
-        and holder.isolated_since is None
-        and holder.trust not in ("guest", OUTSIDE)
-    )
+    return duties.can_hold(holder)
 
 
 def available_in_role(conn: Connection, project: Any, role: str, now: datetime) -> list[Any]:
@@ -163,12 +158,13 @@ def _pending(conn: Connection, project_id: str) -> list[Any]:
     )
 
 
-def _advance(conn: Connection, duty: Any, now: datetime) -> None:
+def _advance(conn: Connection, duty: Any, now: datetime) -> datetime | None:
     """The due times up to now are handled: the next one counts from now."""
     upcoming = None if sched.is_one_off(duty.schedule) else occurrences.next_after(duty, now)
     conn.execute(
         update(t.duty).where(t.duty.c.id == duty.id).values(last_slot=now, next_due_at=upcoming)
     )
+    return upcoming
 
 
 def _closed(conn: Connection, project_id: str, now: datetime) -> None:
@@ -253,8 +249,8 @@ def _open(conn: Connection, project: Any, duty: Any, now: datetime) -> None:
             else:
                 _insert_occurrence(conn, duty, due[-1], holder.id, None, len(due) - 1, now)
             opened = True
-    _advance(conn, duty, now)
-    if opened and sched.is_one_off(duty.schedule):
+    upcoming = _advance(conn, duty, now)
+    if (opened or upcoming is None) and sched.is_one_off(duty.schedule):
         duties.disable_by_hub(conn, duty)
 
 

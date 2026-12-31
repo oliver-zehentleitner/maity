@@ -435,22 +435,28 @@ Within C3a, four design choices settle how the hub stores and runs them:
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
+**Source:** contract `docs/api.md` §21.1, §21.2, §21.3, §21.4, §6.17, §6.18; lead's C3 split order and PR #2935 review fix round on card tsk-gkn3qzantgsd, 2026-12-30–2026-12-31
 **Revisit when:** duty schedules gain an explicit paused-state column or instance handover moves occurrence bindings eagerly in `routes/joins.py`
 
 - **Pause isolation/`guest` duties by clearing `next_due_at` and restarting from `now` on resume.**
   On `isolation.isolate` and demotion to `guest`, enabled member duties keep `enabled = True`
-  and set `next_due_at = None`. On `isolation.lift` and trust raise from `guest`, once
-  neither condition still holds, `member_resumed` sets `last_slot = now` and recomputes
-  `next_due_at` from `now`. In `worker._open`, one-off duties are disabled only when an
-  occurrence actually opened.
+  and set `next_due_at = None`; `apply_create` and `apply_update` likewise keep
+  `next_due_at = None` whenever a member owner is isolated, `guest`, `outside`, or inactive,
+  and `update_duty` refuses `enabled: true` for an inactive owner membership. On
+  `isolation.lift` and trust raise from `guest`, once neither condition still holds,
+  `member_resumed` sets `last_slot = now` and recomputes `next_due_at` from `now`. A one-off
+  duty whose due time passed while paused (`upcoming is None`) is disabled by the hub
+  (`disable_by_hub`) in `member_resumed` and in `worker._open`, so it does not remain
+  permanently enabled with `next_due_at = None` consuming a self-managed slot.
 - **Re-offer held role occurrences at `attempt = 0` after the membership row updates.**
   Lifecycle hooks run after `active = None`, `isolated_since`, or `trust = "guest"` is
   written, clear `holder_member_id`/`holder_instance`/`cover`, and call `write_offered` at
   `attempt = 0` (escalating `nobody_available` if no eligible member is available).
 - **Resolve the `replaces` chain inside `occurrences._instance_reads`.**
   When `holder_instance` was replaced (§6.17), `_instance_reads` walks `credential.replaces`
-  to the active non-dormant successor and accepts either the successor's live ack or the
-  replaced instance's pre-handover ack, updating `holder_instance` on the next reminder.
+  to the active non-dormant successor and accepts either the successor's live ack or any
+  pre-handover ack across the full traversed chain, updating `holder_instance` on the next
+  reminder.
 
 **Reason:**
 - Clearing `next_due_at` avoids worker churn while isolated or `guest` and ensures no

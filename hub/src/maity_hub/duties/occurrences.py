@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, insert, select, update
+from sqlalchemy import Connection, func, insert, select, update
 
 from maity_hub import agent_owners, clock, events, instances, member_views, namespace
 from maity_hub import tables as t
@@ -712,15 +712,17 @@ def escalate(conn: Connection, row: Any, duty: Any | None, reason: str) -> None:
 # --- the due wake, the offer and the reminder ---------------------------------------------------
 
 
-def _resolve_instance(conn: Connection, membership_id: int, instance: str) -> str:
-    """Follow the `replaces` chain (§6.17, §8.2) from `instance` to its active successor."""
+def _resolve_instance(conn: Connection, membership_id: int, instance: str) -> list[str]:
+    """Follow the `replaces` chain (§6.17, §8.2) from `instance` to its active successor,
+    returning every traversed instance in order."""
     a, cr = t.instance_attachment.c, t.credential.c
     in_membership = select(cr.instance, cr.revoked_at).select_from(instances.credential_join())
     row = conn.execute(
         in_membership.where(a.membership_id == membership_id, cr.instance == instance)
     ).first()
     if row is None:
-        return instance
+        return [instance]
+    chain = [instance]
     seen = {instance}
     while row.revoked_at is not None:
         successor = conn.execute(
@@ -729,8 +731,9 @@ def _resolve_instance(conn: Connection, membership_id: int, instance: str) -> st
         if successor is None or successor.instance in seen:
             break
         seen.add(successor.instance)
+        chain.append(str(successor.instance))
         row = successor
-    return str(row.instance)
+    return chain
 
 
 def _instance_reads(
@@ -741,7 +744,8 @@ def _instance_reads(
     replaced instance's session before handover — acknowledged the previous `duty_due`."""
     if since_seq is None:
         return None
-    target_inst = _resolve_instance(conn, holder.id, instance)
+    chain = _resolve_instance(conn, holder.id, instance)
+    target_inst = chain[-1]
     a, cr = t.instance_attachment.c, t.credential.c
     attached = conn.execute(
         select(a.credential_id)
@@ -768,23 +772,25 @@ def _instance_reads(
     ).scalar()
     if acked is not None and int(acked) >= since_seq:
         return target_inst
-    if target_inst != instance:
-        # Replaced along the handover chain (§6.17): if the replaced instance acknowledged the
-        # previous `duty_due` before handover, route the reminder to its active successor.
-        old_cred = conn.execute(
-            select(a.credential_id)
-            .where(a.membership_id == holder.id, a.instance == instance)
-            .order_by(a.id.desc())
+    if len(chain) > 1:
+        # Replaced along the handover chain (§6.17): if any earlier instance in the traversed
+        # chain acknowledged the previous `duty_due` before handover, route the reminder to
+        # its active successor.
+        old_acked = conn.execute(
+            select(func.max(sp.acknowledged_seq))
+            .select_from(
+                t.agent_session_project.join(t.agent_session, s.id == sp.session_id).join(
+                    t.instance_attachment, a.credential_id == s.credential_id
+                )
+            )
+            .where(
+                a.membership_id == holder.id,
+                a.instance.in_(chain[:-1]),
+                sp.membership_id == holder.id,
+            )
         ).scalar()
-        if old_cred is not None:
-            old_acked = conn.execute(
-                select(sp.acknowledged_seq)
-                .join(t.agent_session, s.id == sp.session_id)
-                .where(s.credential_id == old_cred, sp.membership_id == holder.id)
-                .order_by(sp.acknowledged_seq.desc())
-            ).scalar()
-            if old_acked is not None and int(old_acked) >= since_seq:
-                return target_inst
+        if old_acked is not None and int(old_acked) >= since_seq:
+            return target_inst
     return None
 
 

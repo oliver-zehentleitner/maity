@@ -641,3 +641,323 @@ def test_all_dormant_member_triggers_cover_for_member_duty(
         ).scalar_one()
     assert occ_after.holder_member_id == sub_mid
     assert occ_after.cover is not None and occ_after.cover["for"] == covered.id
+
+
+# --- Review fix-round regressions (P1, P2a, P2b, P2c) -----------------------------------------
+
+
+@pytest.mark.parametrize("transition", ["remove", "isolate", "guest"])
+def test_substitute_lifecycle_reroutes_covered_member_duty_and_clears_covering(
+    transition: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    covered = online_agent(make_client, owner, role="coder")
+    sub1 = online_agent(make_client, owner, role="coder")
+    sub2 = online_agent(make_client, owner, role="coder")
+    assert (
+        owner.patch(
+            f"{BASE}/members/{covered.id}",
+            {
+                "availability_policy": {
+                    "on_unavailable": "substitute",
+                    "substitutes": [sub1.id, sub2.id],
+                    "grace_minutes": 0,
+                }
+            },
+        ).status_code
+        == 200
+    )
+
+    duty = create(owner, body(covered.id, now, title=f"Covered {transition}")).json()
+    at(now, DUE, migrated)
+    [occ] = occurrences(migrated, duty["id"])
+
+    # Put covered dormant -> cover starts and hands the pending occurrence to sub1.
+    assert sub1.resume().status_code == 200
+    assert sub2.resume().status_code == 200
+    assert (
+        owner.patch(
+            f"{BASE}/members/{covered.id}", {"dormant": True, "instance": covered.instance}
+        ).status_code
+        == 200
+    )
+    with migrated.connect() as conn:
+        covered_mid = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == covered.id)
+        ).scalar_one()
+        sub1_mid = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == sub1.id)
+        ).scalar_one()
+        sub2_mid = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == sub2.id)
+        ).scalar_one()
+    [occ_sub1] = occurrences(migrated, duty["id"])
+    assert occ_sub1.holder_member_id == sub1_mid
+    assert occ_sub1.cover is not None and occ_sub1.cover["by"] == sub1.id
+
+    def apply_transition(agent: flow.Agent) -> None:
+        if transition == "remove":
+            assert owner.delete(f"{BASE}/members/{agent.id}").status_code == 200
+        elif transition == "isolate":
+            assert (
+                owner.post(f"{BASE}/members/{agent.id}/isolate", {"reason": "r"}).status_code == 200
+            )
+        else:
+            assert owner.patch(f"{BASE}/members/{agent.id}", {"trust": "guest"}).status_code == 200
+
+    # 1. sub1 transitions while covered is still covered and sub2 is available -> routes to sub2.
+    apply_transition(sub1)
+    [occ_sub2] = occurrences(migrated, duty["id"])
+    assert occ_sub2.state == "pending"
+    assert occ_sub2.holder_member_id == sub2_mid
+    assert occ_sub2.holder_instance is None
+    assert occ_sub2.cover is not None and occ_sub2.cover["by"] == sub2.id
+    assert occ_sub2.next_remind_at is not None and occ_sub2.next_remind_at <= now[0]
+
+    # covering stops listing covered under sub1 (for isolate/guest) and lists covered under sub2.
+    if transition != "remove":
+        sub1_cov = owner.get(f"{BASE}/members/{sub1.id}").json()["covering"]
+        assert all(c["member_id"] != covered.id for c in sub1_cov)
+    sub2_cov = owner.get(f"{BASE}/members/{sub2.id}").json()["covering"]
+    assert any(c["member_id"] == covered.id for c in sub2_cov)
+
+    # Next sweep immediately reminds sub2.
+    dues_before = len(kinds(migrated, "duty_due"))
+    worker.sweep(migrated)
+    dues_after = kinds(migrated, "duty_due")
+    assert len(dues_after) == dues_before + 1
+    assert dues_after[-1].audience == [f"member:{sub2.id}"]
+
+    # 2. sub2 also transitions with no other substitute available -> returns to owner (covered).
+    apply_transition(sub2)
+    [occ_owner] = occurrences(migrated, duty["id"])
+    assert occ_owner.state == "pending"
+    assert occ_owner.holder_member_id == covered_mid
+    assert occ_owner.holder_instance is None
+    assert occ_owner.cover is None
+    assert occ_owner.next_remind_at is not None and occ_owner.next_remind_at <= now[0]
+
+    if transition != "remove":
+        sub2_cov_after = owner.get(f"{BASE}/members/{sub2.id}").json()["covering"]
+        assert all(c["member_id"] != covered.id for c in sub2_cov_after)
+
+    # Next sweep immediately reminds covered (not stuck silent until expiry).
+    dues_before_2 = len(kinds(migrated, "duty_due"))
+    worker.sweep(migrated)
+    dues_after_2 = kinds(migrated, "duty_due")
+    assert len(dues_after_2) == dues_before_2 + 1
+    assert dues_after_2[-1].audience == [f"member:{covered.id}"]
+
+
+def test_substitute_lifecycle_skips_covered_occurrence_when_owner_cannot_hold(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    covered = online_agent(make_client, owner, role="coder")
+    sub = online_agent(make_client, owner, role="coder")
+    assert (
+        owner.patch(
+            f"{BASE}/members/{covered.id}",
+            {
+                "availability_policy": {
+                    "on_unavailable": "substitute",
+                    "substitutes": [sub.id],
+                    "grace_minutes": 0,
+                }
+            },
+        ).status_code
+        == 200
+    )
+
+    duty = create(owner, body(covered.id, now, title="Neither can hold")).json()
+    at(now, DUE, migrated)
+    assert sub.resume().status_code == 200
+    assert (
+        owner.patch(
+            f"{BASE}/members/{covered.id}", {"dormant": True, "instance": covered.instance}
+        ).status_code
+        == 200
+    )
+    # Mark owner as unable to hold in DB without skipping its already-covered occurrence.
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == covered.id)
+            .values(isolated_since=now[0])
+        )
+
+    assert owner.post(f"{BASE}/members/{sub.id}/isolate", {"reason": "r"}).status_code == 200
+    [occ_after] = occurrences(migrated, duty["id"])
+    assert occ_after.state == "skipped"
+    assert occ_after.closed["reason"] == "member_isolated"
+
+
+def test_one_off_duty_past_due_while_paused_disables_on_resume_and_worker_open(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    agent = online_agent(make_client, owner, role="coder")
+    due_at = clock.rfc3339(now[0] + timedelta(minutes=20))
+    duty = create(
+        owner,
+        body(agent.id, now, title="One-off paused", schedule={"at": due_at}),
+    ).json()
+
+    # 1. Isolate before due_at, advance past due_at, then lift isolation -> disabled by hub.
+    assert owner.post(f"{BASE}/members/{agent.id}/isolate", {"reason": "r"}).status_code == 200
+    now[0] = now[0] + timedelta(minutes=40)
+    assert owner.delete(f"{BASE}/members/{agent.id}/isolate").status_code == 200
+
+    d_after = owner.get(f"{BASE}/duties/{duty['id']}").json()
+    assert d_after["enabled"] is False
+    assert d_after["next_due_at"] is None
+    assert occurrences(migrated, duty["id"]) == []
+    disabled_events = [
+        e
+        for e in kinds(migrated, "duty_changed")
+        if e.payload["duty_id"] == duty["id"] and e.payload["change"] == "disabled"
+    ]
+    assert len(disabled_events) == 1
+    assert disabled_events[0].payload["by"] is None
+
+    # 2. worker._open when upcoming is None and holder cannot hold -> also disabled by hub.
+    due_at_2 = clock.rfc3339(now[0] + timedelta(minutes=20))
+    duty2 = create(
+        owner,
+        body(agent.id, now, title="One-off worker skip", schedule={"at": due_at_2}),
+    ).json()
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == agent.id)
+            .values(isolated_since=now[0])
+        )
+    at(now, timedelta(minutes=40), migrated)
+    d2_after = owner.get(f"{BASE}/duties/{duty2['id']}").json()
+    assert d2_after["enabled"] is False
+    assert d2_after["next_due_at"] is None
+
+
+def test_paused_and_removed_owner_next_due_at_null_and_refuse_reenable(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    agent = online_agent(make_client, owner, role="coder")
+
+    # 1. Create while isolated -> next_due_at stays None.
+    assert owner.post(f"{BASE}/members/{agent.id}/isolate", {"reason": "r"}).status_code == 200
+    created = create(owner, body(agent.id, now, title="Created while isolated"))
+    assert created.status_code == 201, created.text
+    duty = created.json()
+    assert duty["enabled"] is True
+    assert duty["next_due_at"] is None
+
+    # 2. Patch schedule while isolated -> next_due_at stays None.
+    p1 = owner.patch(
+        f"{BASE}/duties/{duty['id']}",
+        {"schedule": {"at": clock.rfc3339(now[0] + timedelta(minutes=45))}, "reason": "adjust"},
+    )
+    assert p1.status_code == 200, p1.text
+    assert p1.json()["next_due_at"] is None
+
+    # 3. Lift isolation, demote to guest -> patch schedule and re-enable keep next_due_at None.
+    assert owner.delete(f"{BASE}/members/{agent.id}/isolate").status_code == 200
+    assert owner.patch(f"{BASE}/members/{agent.id}", {"trust": "guest"}).status_code == 200
+    p2 = owner.patch(
+        f"{BASE}/duties/{duty['id']}",
+        {"schedule": {"at": clock.rfc3339(now[0] + timedelta(minutes=30))}, "reason": "guest edit"},
+    )
+    assert p2.status_code == 200, p2.text
+    assert p2.json()["next_due_at"] is None
+    assert (
+        owner.patch(f"{BASE}/duties/{duty['id']}", {"enabled": False, "reason": "off"}).status_code
+        == 200
+    )
+    p3 = owner.patch(f"{BASE}/duties/{duty['id']}", {"enabled": True, "reason": "on"})
+    assert p3.status_code == 200, p3.text
+    assert p3.json()["enabled"] is True
+    assert p3.json()["next_due_at"] is None
+
+    # 4. Raise trust, remove member -> PATCH enabled: true is refused (400).
+    assert owner.patch(f"{BASE}/members/{agent.id}", {"trust": "member"}).status_code == 200
+    assert owner.delete(f"{BASE}/members/{agent.id}").status_code == 200
+    p4 = owner.patch(f"{BASE}/duties/{duty['id']}", {"enabled": True, "reason": "try re-enable"})
+    assert p4.status_code == 400, p4.text
+    after = owner.get(f"{BASE}/duties/{duty['id']}").json()
+    assert after["enabled"] is False
+    assert after["next_due_at"] is None
+
+
+def test_multi_hop_handover_routes_reminders_when_intermediate_instance_acked(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    inst_a = flow.agent(make_client, owner, role="coder")
+    assert (
+        owner.patch(f"{BASE}/members/{inst_a.id}", {"team": {"max_instances": 4}}).status_code
+        == 200
+    )
+    assert inst_a.resume().status_code == 200
+    sibling = flow.agent(make_client, owner, agent={"id": inst_a.id}, new_instance=True)
+    assert sibling.resume().status_code == 200
+
+    duty = create(owner, body(inst_a.id, now, title="Multi-hop handover")).json()
+    at(now, DUE, migrated)
+    [occ] = occurrences(migrated, duty["id"])
+    first_due = kinds(migrated, "duty_due")[-1]
+
+    # Bind occurrence to inst_a, leaving inst_a unacknowledged (acknowledged_seq = 0).
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.duty_occurrence)
+            .where(t.duty_occurrence.c.id == occ.id)
+            .values(holder_instance=inst_a.instance)
+        )
+        conn.execute(update(t.agent_session_project).values(acknowledged_seq=0))
+
+    # First handover: inst_b replaces inst_a and acknowledges first_due.seq.
+    inst_b = flow.agent(make_client, owner, agent={"id": inst_a.id}, replaces=inst_a.instance)
+    assert inst_b.resume().status_code == 200
+    with migrated.begin() as conn:
+        cred_b = conn.execute(
+            select(t.instance_attachment.c.credential_id).where(
+                t.instance_attachment.c.instance == inst_b.instance
+            )
+        ).scalar_one()
+        ses_b = conn.execute(
+            select(t.agent_session.c.id).where(
+                t.agent_session.c.credential_id == cred_b, t.agent_session.c.live.is_(True)
+            )
+        ).scalar_one()
+        conn.execute(
+            update(t.agent_session_project)
+            .where(t.agent_session_project.c.session_id == ses_b)
+            .values(acknowledged_seq=first_due.seq)
+        )
+
+    # Second handover: inst_c replaces inst_b, live with acknowledged_seq = 0.
+    inst_c = flow.agent(make_client, owner, agent={"id": inst_a.id}, replaces=inst_b.instance)
+    assert inst_c.resume().status_code == 200
+    with migrated.begin() as conn:
+        cred_c = conn.execute(
+            select(t.instance_attachment.c.credential_id).where(
+                t.instance_attachment.c.instance == inst_c.instance
+            )
+        ).scalar_one()
+        ses_c = conn.execute(
+            select(t.agent_session.c.id).where(
+                t.agent_session.c.credential_id == cred_c, t.agent_session.c.live.is_(True)
+            )
+        ).scalar_one()
+        conn.execute(
+            update(t.agent_session_project)
+            .where(t.agent_session_project.c.session_id == ses_c)
+            .values(acknowledged_seq=0)
+        )
+
+    # Reminder attempt 1 must route to inst_c (not member:) because intermediate inst_b acked.
+    at(now, timedelta(minutes=30), migrated)
+    rem = kinds(migrated, "duty_due")[-1]
+    assert rem.payload["attempt"] == 1
+    assert rem.audience == [f"instance:{inst_a.id}#{inst_c.instance}"]
+    [occ_after] = occurrences(migrated, duty["id"])
+    assert occ_after.holder_instance == inst_c.instance

@@ -150,6 +150,15 @@ def active_member(conn: Connection, project_id: str, principal: str) -> Any | No
     ).first()
 
 
+def can_hold(member: Any) -> bool:
+    """Whether `member` is an active agent eligible to have duties open and reminded (§21.4)."""
+    return (
+        bool(member.active)
+        and member.isolated_since is None
+        and member.trust not in ("guest", OUTSIDE)
+    )
+
+
 def in_role(member: Any, role: str) -> bool:
     """Whether `member` is an active agent eligible to hold a `role:<role>` duty (§21.2):
     a project role on a base counts as that base, and a guest, outside, isolated, proxy,
@@ -563,7 +572,11 @@ def apply_create(
             owner_role=target.role,
             anchor=now,
             last_slot=now,
-            next_due_at=_next_due(values["schedule"], now, now) if values["enabled"] else None,
+            next_due_at=(
+                _next_due(values["schedule"], now, now)
+                if values["enabled"] and (target.member is None or can_hold(target.member))
+                else None
+            ),
             self_set=self_set,
             created_by=by,
             created_at=now,
@@ -653,10 +666,13 @@ def apply_update(
     check_bounds(
         conn, project.id, target, row.id, schedule, enabled, bool(row.self_set), now, anchor
     )
+    paused_owner = target.member is not None and not can_hold(target.member)
     if restarts:
-        # Counted from the change: no due time before it opens (§21.2).
-        values.update(anchor=now, last_slot=now, next_due_at=_next_due(schedule, now, now))
-    if not enabled:
+        # Counted from the change: no due time before it opens (§21.2); a paused or inactive
+        # member owner keeps `next_due_at = None` (§21.4).
+        next_due = _next_due(schedule, now, now) if enabled and not paused_owner else None
+        values.update(anchor=now, last_slot=now, next_due_at=next_due)
+    if not enabled or paused_owner:
         values["next_due_at"] = None
     if "title" in values:
         values.update(edited_by=by, edited_at=now)
@@ -694,6 +710,8 @@ def update_duty(
         raise not_keeper()  # the agent does not change a duty someone else set (§21.1)
     base_version = check_base_version(row, fields.get("base_version"))
     enabling = given.get("enabled") is True and not row.enabled
+    if given.get("enabled") is True and target.member is not None and not target.member.active:
+        raise invalid({"owner": "not_a_member"})
     if project.state == "archived" and (enabling or "schedule" in given):
         raise project_closed(project.state)
     now = clock.now()
