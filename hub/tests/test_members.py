@@ -444,6 +444,7 @@ def test_profiles_belong_to_their_human(
         "git_identity",
         "allowed_projects",
         "project_texts",  # how another owner's project texts reach it (§6.3)
+        "agent_chat_outgoing",  # whether its posts in an agent chat wait for the owner (§6.3)
         "public_note",  # the agent's own line and its owner's switch (§6.3)
         "public_note_by",
         "public_note_confirmed_by",

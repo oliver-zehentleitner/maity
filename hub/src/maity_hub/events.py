@@ -1067,6 +1067,15 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
         # The agent it names, never through a bridge (§8.2): its payload is a pointer into a
         # chat that is no project's, so the project's text does not reach it this way.
         return not carried and f"member:{principal}" in (row.audience or [])
+    if row.kind == "chat_rules_changed":
+        # The one written for an agent chat (§9.6, "Rules per side"): it names the agent
+        # chats, which are no project's, and its own owner's entry. The one of a project's
+        # chats stays unread, as the chats it is about are.
+        return (
+            not carried
+            and "agent_chats" in (row.payload or {})
+            and f"member:{principal}" in (row.audience or [])
+        )
     if row.kind in OUTSIDE_OWN_KINDS:
         if row.subject_type == "member":
             return bool(row.subject_id == principal)

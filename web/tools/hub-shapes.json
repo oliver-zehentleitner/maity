@@ -258,6 +258,7 @@
    "items": {
     "array": {
      "object": {
+      "agent_chat_outgoing": "string",
       "aliases": {
        "array": null
       },

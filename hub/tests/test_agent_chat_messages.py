@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import agent_chat_messages, chat_access, clock, events, idempotency
+from maity_hub import agent_chat_messages, agent_chats, chat_access, clock, events, idempotency
 from maity_hub import tables as t
 from maity_hub.auth import credentials
 from maity_hub.auth.caller import Caller
@@ -589,7 +589,7 @@ def test_the_chat_a_deny_entry_closes_is_closed_in_a_transaction_after_the_posts
         # What the post's connection is doing by now, and what it left behind, read on this
         # one: SQLite has one writer, and this connection is it.
         seen.append(("close", conn, seen[0][1].closed or not seen[0][1].in_transaction()))
-        assert agent_chat_messages.agent_chats.find(conn, chat).is_open is True
+        assert agent_chats.find(conn, chat).is_open is True
         assert conn.execute(select(t.agent_chat_message.c.id)).all() == []
         close(conn, chat_id, by)
 

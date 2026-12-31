@@ -845,6 +845,8 @@ def agent_view(
         "git_identity": git_identity(row),
         "allowed_projects": row.allowed_projects,  # null: any project (§6.3)
         "project_texts": row.project_texts,  # how another owner's texts reach it (§6.28)
+        # Whether what it writes in an agent chat waits for its owner's look (§6.3, §9.8).
+        "agent_chat_outgoing": row.agent_chat_outgoing,
         **public_note.owner_fields(conn, row),  # the agent's own line and its switch (§6.3)
         "memberships": [
             {"project": names[m.id], "trust": m.trust, "role": m.role} for m in memberships

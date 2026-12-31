@@ -60,6 +60,9 @@ router = APIRouter()
 PROFILE_DELETIONS_DAY = Limiter(10, 86400, name="routes.agents.PROFILE_DELETIONS_DAY")
 # What `project_texts` takes (§6.3): a change applies at once with a notice, or waits for a go.
 PROJECT_TEXTS = ("consent_at_join", "consent_per_change")
+# What `agent_chat_outgoing` takes (§6.3): a post in an agent chat leaves at once, or waits
+# for the owner to send it or hand it back.
+AGENT_CHAT_OUTGOING = ("direct", "review")
 
 
 class AgentCreate(Strict):
@@ -77,6 +80,8 @@ class AgentPatch(Strict):
     avatar_motif: Any = None  # a motif's name or null (§6.10), checked against the set
     # How another owner's project's briefing changes reach it (§6.3, §6.28).
     project_texts: Any = None
+    # Whether a post in an agent chat leaves at once or after the owner's look (§6.3, §9.8).
+    agent_chat_outgoing: Any = None
     # The public note (§6.3): whether its page shows it, whether each change waits for the
     # owner's go, and `null` to clear it.
     public_note_visible: StrictBool | None = None
@@ -274,6 +279,11 @@ def patch_agent(
             if body.project_texts not in PROJECT_TEXTS:
                 raise invalid({"project_texts": "unknown"})
             values["project_texts"] = body.project_texts
+        if "agent_chat_outgoing" in given:  # the owner's, as a human (§6.3)
+            # Read at each post of the agent (§9.8): no message already posted moves with it.
+            if body.agent_chat_outgoing not in AGENT_CHAT_OUTGOING:
+                raise invalid({"agent_chat_outgoing": "unknown"})
+            values["agent_chat_outgoing"] = body.agent_chat_outgoing
         if values:
             conn.execute(
                 update(t.agent_profile).where(t.agent_profile.c.id == agent_id).values(**values)

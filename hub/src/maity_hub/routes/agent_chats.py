@@ -26,6 +26,7 @@ from maity_hub.errors import (
 )
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.paging import SEQ_MAX
+from maity_hub.plain_text import plain
 
 router = APIRouter()
 PAGE_DEFAULT, PAGE_MAX = 50, 200
@@ -208,11 +209,13 @@ def read_messages(
     limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
     unread: bool = False,
     drafts: bool = False,
+    cursor: str | None = None,
 ) -> JSONResponse:
     """The reader's messages. A value of the query that has not its type or range is refused
     before the route runs, as on every route; then the chat is looked at (`not_found`); then
     how the query's parts go together: `after` or `before`, never both; `unread` or `drafts`
-    alone, with neither of them; `unread` from an agent only."""
+    alone, with neither of them; `unread` from an agent only; `cursor` with `drafts` only,
+    whose pages it names (§1.4)."""
     with engine_of(request).begin() as conn:
         reader = _chat_reader(conn, chat_id, caller)
         if after is not None and before is not None:
@@ -224,8 +227,10 @@ def read_messages(
             raise invalid({"drafts": "with_unread"}, "unread or drafts, not both")
         if unread and reader.human:
             raise invalid({"unread": "agents_only"}, "only an agent has unread messages here")
+        if cursor is not None and not drafts:
+            raise invalid({"cursor": "drafts_only"}, "the pages by seq take after or before")
         if drafts:
-            found = agent_chat_messages.drafts(conn, reader, limit=limit)
+            found = agent_chat_messages.drafts(conn, reader, limit=limit, cursor=cursor)
         elif unread:
             found = agent_chat_messages.unread(conn, reader, limit=limit)
         else:
@@ -315,6 +320,112 @@ def decide_delivery(
             "agent_chat_message",
             message_id,
             agent_chat_messages.view(moved, agent_chat_messages.RECIPIENTS_OWNER),
+        )
+
+    return idempotency.run(engine, request, caller, action)
+
+
+class ReviewIn(Strict):
+    action: Literal["send", "return"]
+    # Checked by hand (`_feedback`), so that each refusal has the reason §9.8 gives the field.
+    feedback: Any = None
+
+
+class RedactIn(Strict):
+    reason: str = markdown(min_length=1)
+
+
+def _feedback(body: ReviewIn) -> str | None:
+    """`feedback` of a review (§9.8, "Outgoing review"): required with `return`, plain text
+    with line feeds (§1.7.1) of at most 2,000 code points that says something, and refused
+    with `send`, which lets the message leave as written. `null` is no feedback."""
+    text = body.feedback
+    if body.action == agent_chat_messages.SEND:
+        if text is not None:
+            raise invalid({"feedback": "not_needed"}, "feedback goes with return")
+        return None
+    if text is None:
+        raise invalid({"feedback": "required"}, "a return says what to change")
+    if not isinstance(text, str):
+        raise invalid({"feedback": "string_type"})
+    if not text.strip():
+        raise invalid({"feedback": "required"}, "a return says what to change")
+    if len(text) > agent_chat_messages.FEEDBACK_MAX:
+        raise invalid({"feedback": "too_long"})
+    if not plain(text, keep="\n"):
+        raise invalid({"feedback": "control_character"}, "feedback is plain text with line feeds")
+    return text
+
+
+def _own_message(
+    engine: Any, chat_id: str, message_id: str, caller: Caller, what: str
+) -> agent_chat_messages.Reader:
+    """The first checks of a review and of a redaction, in the order §9.8 gives them: a chat
+    or a message the caller cannot read is `not_found`, before every other answer, and a draft
+    of the other side is such a message; an agent is `humans_only`; the receiving agent's
+    owner, who reads a message that has left, `not_your_agent`."""
+    with engine.connect() as conn:
+        reader = _chat_reader(conn, chat_id, caller)
+        row = (
+            agent_chat_messages.find(conn, chat_id, message_id)
+            if paging.id_shaped(message_id)
+            else None
+        )
+        if row is None or not agent_chat_messages.reads(reader, row):
+            raise not_found()
+        if not reader.human:
+            raise humans_only(f"only an owner {what} a message")
+        agent_chat_messages.refuse_not_the_writers(reader, row)
+    return reader
+
+
+@router.post("/me/agent-chats/{chat_id}/messages/{message_id}/review")
+def review_message(
+    chat_id: str, message_id: str, request: Request, caller: AnyCaller
+) -> JSONResponse:
+    """The owner's `send` or `return` of a message its agent posted under review, its checks
+    in this order: `_own_message`; the body; then `agent_chat_messages.review`, which reads
+    all of it again under its locks."""
+    engine = engine_of(request)
+    reader = _own_message(engine, chat_id, message_id, caller, "reviews")
+    body = _validated(ReviewIn, request)
+    feedback = _feedback(body)
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        moved = agent_chat_messages.review(
+            conn, reader.id, chat_id, message_id, body.action, feedback
+        )
+        return idempotency.Outcome(
+            200,
+            "agent_chat_message",
+            message_id,
+            agent_chat_messages.view(moved, agent_chat_messages.AUTHORS_OWNER),
+        )
+
+    try:
+        return idempotency.run(engine, request, caller, action)
+    except agent_chat_messages.Denied as denied:
+        raise _closed_by_deny(engine, chat_id, denied.by) from None
+
+
+@router.post("/me/agent-chats/{chat_id}/messages/{message_id}/redact")
+def redact_message(
+    chat_id: str, message_id: str, request: Request, caller: AnyCaller
+) -> JSONResponse:
+    """The redaction of a message by the owner of the agent that wrote it, its checks in this
+    order: `_own_message`; the body; then `agent_chat_messages.redact`, which reads all of it
+    again under its locks and refuses a message already redacted."""
+    engine = engine_of(request)
+    reader = _own_message(engine, chat_id, message_id, caller, "redacts")
+    body = _validated(RedactIn, request)
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        gone = agent_chat_messages.redact(conn, reader.id, chat_id, message_id, body.reason)
+        return idempotency.Outcome(
+            200,
+            "agent_chat_message",
+            message_id,
+            agent_chat_messages.view(gone, agent_chat_messages.AUTHORS_OWNER),
         )
 
     return idempotency.run(engine, request, caller, action)

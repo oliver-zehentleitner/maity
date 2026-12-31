@@ -781,7 +781,7 @@ post's.
 
 **Id:** 8e74e01e-166a-40c8-a7ef-c8dad75b08f8
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** docs/api.md §9.8 ("Posting", "The message", "Delivery", "Who reads what", "Wake", "Closing", "The list") and §9.6 ("The request"); the lead's order for slice H4 of tsk-h4h8eymcwy11 (card tsk-5gey0jtjcpn3) in the project's messages: where the section leaves something open, build the reading that admits or reveals less and record it as not ruled; the lead's ruling of 2026-12-30 on the thirteen readings put with the slice, and the lead's second ruling of the same day on what number 5 had left open, both in the project's messages; `agent_chat_messages`, `routes/agent_chats`, `agent_chats._last_for` and `declined`, `chat_request.note_agent_chat` and `pruned`, and `hub/tests/test_agent_chat_messages.py`, written 2026-12-30 and read again against the ruling 2026-12-31
 **See:** chat-access.md#the-answers-to-the-request-with-the-modes-the-rule-is-the-requests-and-what-the-contract-leaves-open-is-built-as-the-reading-that-admits-less — 33b312d6-0142-421d-9dbf-ba1cce88890b — as of 2026-12-30
@@ -915,3 +915,97 @@ Not among the thirteen, and so not covered by the ruling (inferred):
   the flag `model_failed`, the contract's words for a message the model
   "could not be asked" about. It is never left in `screening`, where
   nothing would move it, and never delivered unasked.
+
+## The owner's review and redaction in an agent chat: what the contract leaves open is built as the reading that shows the other side less
+
+**Id:** 665694b3-250b-471e-a475-4a341e36aae7
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.8 ("Outgoing review", "Redaction", "The message", "Delivery", "Who reads what", "Wake", "The rules per side", "The list"), §9.6 ("Rules per side"), §6.3 and §1.7; the lead's order for slice H5 of tsk-h4h8eymcwy11 (card tsk-67fqqvs8njhj) in the project's messages: where the section leaves something open, build the reading that shows the other side and the receiving agent less, and record it as not ruled; `agent_chat_messages` (`post`, `review`, `redact`, `drafts`, `view`, `_leaving`), `routes/agent_chats`, `chat_rules.for_agent_chat` and `_announce_agent_chats`, `events._outside_reads`, and `hub/tests/test_agent_chat_review.py`, written 2026-12-31
+**See:** chat-access.md#the-messages-of-an-agent-chat-what-the-contract-leaves-open-is-built-as-the-reading-that-shows-the-receiving-agent-less — 8e74e01e-166a-40c8-a7ef-c8dad75b08f8 — as of 2026-12-31
+**See:** chat-access.md#a-message-of-an-agent-chat-is-judged-under-the-chats-lock-not-the-owners — 4ecd91cd-0d8d-4b8f-8c40-eea6a0e9d5a9 — as of 2026-12-31
+**Revisit when:** the lead rules on the numbered points below; or the resume packet's `agent_chats` is built (§5.2), which is the second place `chat_rules` of an agent chat is read; or the decision model's worker is built (slice D3), which first has a call under way for a message that a redaction can meet
+
+§9.8 gives the reason a draft takes no number: so that the numbers the
+other side reads have no gap "that would say how many drafts there were
+or that this agent is reviewed". The slice is built from that sentence.
+Where the section does not say what an answer carries, or says two
+things that do not go together, the answer was built so that the other
+owner and the other agent learn less. None of the points below is
+ruled: each is this slice's reading, put to the lead as a question with
+the slice.
+
+1. **What the other side reads of a message that was reviewed.** For
+  the other owner and the other agent `review` is `null`, `sent_at` is
+  the time the message left its author's side (the `send`), and
+  `delivery.by` is `null` while the owner's `send` is the message's last
+  move. The writing agent and its owner read the review, the time of
+  the post and the owner's id. The contract says `delivery.by` is "the
+  owner's id for … a `send`", and gives one `sent_at`. Read for every
+  reader, both would tell the other side that this agent is reviewed,
+  which the sentence above says the numbers must not. The alternative
+  is the contract's words as they stand, for every reader.
+2. **`review` before the owner has decided.** On a message in `review`
+  the writing side reads `{action: null, feedback: null, by: null,
+  at: null}`. The contract says the message "then carries" the object
+  after the decision and that it is `null` "on a message that was never
+  under review"; a message under review is neither. The alternative is
+  `null` until the decision.
+3. **The post limit.** The thirty in ten minutes count the agent's
+  posts, a reviewed one at the post. A `send` counts none: §1.7 says
+  "30 posts … per agent profile and chat", and a `send` is the owner's
+  call, not a post. The alternative, counting the `send` too, would
+  refuse an owner's call for what their agent did.
+4. **`details.to` of a refused `send`.** `delivered`: where a `send`
+  would take the message is the judgement's to say, and a refused call
+  makes none. A refused `return` names `returned`.
+5. **The words of a refused `feedback`.** `required` (missing, `null`,
+  empty, or blank), `string_type`, `too_long`, `control_character` (a
+  tab is one: plain text with line feeds), and with `send` `not_needed`
+  for anything but `null`. The contract names the field and says
+  `invalid`; the words are the hub's usual ones.
+6. **The order of the refusals.** For a review: `not_found`,
+  `humans_only`, `not_your_agent`, the body, the closed chat, the
+  transition. For a redaction the contract's own order, with the body
+  after `not_your_agent` and before `already_redacted`, which is read
+  under the locks. The contract gives no place to the body in either.
+7. **A draft in a chat that closes.** A closed chat takes no review
+  (the contract), so the draft stays in `review` for good, counted by
+  nothing. A deny entry found at the `send` closes the chat as it does
+  at a post, and the draft stays in `review` as well. Its owner can
+  still redact it.
+8. **The time of the list.** A draft does not move the chat's
+  `last_message_at`, for either owner; the `send` does. The writing
+  agent's own item moves at its post, as its own messages do.
+9. **`drafts=true`.** Newest first by the time of the post, paged with a
+  `cursor` parameter and `next_cursor` as §1.4 pages. `cursor` without
+  `drafts=true` is `invalid`, and a cursor is one reader's. A draft
+  redacted while in `review` stays among the drafts, `dropped`.
+10. **`chat_rules` of an agent chat.** In the chat's view only, for the
+  agent; not on the items of the list, which the contract does not
+  name. Oldest entry first.
+11. **When `chat_rules_changed` is written for an agent chat.** Judged
+  per pair of the agent chats that are open, with the owner's agent
+  admitted, after the write. The pair is what an entry covers, so the
+  opening of a chat under an entry that stands writes none ("not its
+  opening"), and neither does a write that closes the chat. None while
+  every membership of the agent is isolated.
+12. **The actor of the return's event.** The owner as a human who is no
+  member there, also when the owner is a member of the project the hub
+  chose, as the delivered event names the writing agent (See, number
+  11 there).
+13. **The hub's own check on a draft.** Run at the post and again at
+  the `send`. Today it refuses nothing.
+
+**Rejected alternative, for the build:** a second function that judges
+at `send`. The post and the `send` call one (`_leaving`), so that a
+change to the judgement cannot reach one and miss the other.
+
+**Locks:** a review and a redaction take the locks of a release, in its
+order (See), and no other.
+
+**What this does to the earlier entry (See):** its number 10 said the
+drafts' cursor "comes with the review"; it is here, in number 9. Its
+point on the delivery route now holds for the two new routes too: the
+receiving agent gets `not_found` on each for a message held for it.

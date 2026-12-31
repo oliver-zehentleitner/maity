@@ -502,11 +502,13 @@ EXPECTED = {
     # and either agent of the chat once it is admitted. Only a human opens a chat (an agent's
     # `POST /me/agent-chats` is `humans_only`), so in practice only an owner reaches the replay.
     "agent_chat",
-    # agent_chat_message: a post and a release or drop (§9.8), replayed only to a caller who
-    # reads the message now, as the routes read one (routes/agent_chats `_sees_message`): the
-    # writing agent and both owners in every state, the receiving agent only once it is
-    # `delivered` (test_agent_chat_messages,
-    # `test_a_repeat_of_a_post_or_a_release_passes_the_messages_read`).
+    # agent_chat_message: a post, a release or drop, a review and a redaction (§9.8), replayed
+    # only to a caller who reads the message now, as the routes read one (routes/agent_chats
+    # `_sees_message`): the writing agent and its owner in every state, the other owner once it
+    # has left its author's side, the receiving agent only once it is `delivered`
+    # (test_agent_chat_messages,
+    # `test_a_repeat_of_a_post_or_a_release_passes_the_messages_read`; test_agent_chat_review,
+    # `test_a_repeat_passes_the_messages_read_and_a_draft_is_its_own_sides`).
     "agent_chat_message",
     "attachment",
     "avatar",

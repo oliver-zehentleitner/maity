@@ -746,8 +746,16 @@ def shown(
 
 
 def view(conn: Connection, chat: Any, reader_id: str, *, human: bool) -> dict[str, Any] | None:
-    """The conversation view of one chat, or None when this reader may not read it."""
-    return shown(conn, [chat], reader_id, human=human)[0]
+    """The conversation view of one chat, or None when this reader may not read it. Read by
+    an agent of the chat it carries `chat_rules`, what its own owner's entries that cover the
+    pair bind it to there (§9.8, "The rules per side"), `[]` once the chat has closed; an
+    owner's view has no such field."""
+    found = shown(conn, [chat], reader_id, human=human)[0]
+    if found is not None and not human:
+        from maity_hub import chat_rules
+
+        found["chat_rules"] = chat_rules.for_agent_chat(conn, reader_id, chat.id)
+    return found
 
 
 def _activity_of(row: Any) -> datetime:

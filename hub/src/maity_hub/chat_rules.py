@@ -12,6 +12,10 @@ Every write of an owner's entries runs inside `announcing`: what each entry reac
 before and after, and `chat_rules_changed` goes to `member:<agent>` in each project where an
 entry's texts or its reach changed for that agent. Its payload is `{entry_id}`, never the
 texts; only the agent it names reads it (`events.readable`).
+
+An agent chat (§9.8) is no project's. Its view carries the rules of the entries that cover its
+pair (`for_agent_chat`), and the same write sends one more `chat_rules_changed`, `{entry_id,
+agent_chats}`, in the one membership the hub chooses for the agent (`_announce_agent_chats`).
 """
 
 from __future__ import annotations
@@ -46,15 +50,22 @@ class _Reach:
     chats: set[tuple[str, str, str]] = field(default_factory=set)
 
 
-def _reach(conn: Connection, owner: str, agent: str | None = None) -> dict[str, _Reach]:
+def _reach(
+    conn: Connection,
+    owner: str,
+    agent: str | None = None,
+    entries: chat_gate._Entries | None = None,
+) -> dict[str, _Reach]:
     """Every allow entry of `owner` with a text, and what it admits the owner's agents to in
-    their open group chats; with `agent`, only that agent's chats.
+    their open group chats; with `agent`, only that agent's chats. `entries` when the caller
+    has read them (`_entries`) and judges the agent chats by the same read.
 
     An entry whose `until` passed counts as it was until the worker lapses it (`lapsed_at`,
     `chat_gate.lapse`): until then the stays it admitted still hold the admission, and a write
     of the owner's entries in between must see what the entry admitted before it, or the change
     it makes is announced by neither the write nor the lapse (9s6p on #1733)."""
-    entries = _entries(conn, owner)
+    if entries is None:
+        entries = _entries(conn, owner)
     found = {
         e.id: _Reach(e, (e.allowed, e.denied))
         for e in entries.rows
@@ -170,9 +181,11 @@ def announcing(conn: Connection, owner: str) -> Iterator[None]:
     it changes then shows as a difference too, and the agent gets an event that is still true
     (its entry came to admit it or stopped), never one less for the entry's own change."""
     chat_access._lock(conn, owner)
-    before = _reach(conn, owner)
+    entries_before = _entries(conn, owner)
+    before = _reach(conn, owner, entries=entries_before)
     yield
-    after = _reach(conn, owner)
+    entries_after = _entries(conn, owner)
+    after = _reach(conn, owner, entries=entries_after)
     from maity_hub import events
 
     sent: dict[tuple[str, str], list[str]] = defaultdict(list)
@@ -194,5 +207,143 @@ def announcing(conn: Connection, owner: str) -> Iterator[None]:
                 KIND,
                 [f"member:{agent}"],
                 {"entry_id": entry_id},
+                subject=("member", agent),
+            )
+    _announce_agent_chats(conn, owner, entries_before, entries_after)
+
+
+# An agent chat (§9.8, "The rules per side"), which is no project's ---------------------------
+
+
+def _texts(entries: chat_gate._Entries) -> dict[str, Texts]:
+    """The texts of each allow entry that has one."""
+    return {
+        e.id: (e.allowed, e.denied)
+        for e in entries.rows
+        if e.allowed is not None or e.denied is not None
+    }
+
+
+def _open_agent_chats(
+    conn: Connection, owner: str, agent: str | None = None, chat_id: str | None = None
+) -> list[Any]:
+    """The open agent chats to which an agent of `owner` is admitted, each with that agent
+    and the other one (`other_id`, `other_owner`); with `agent` or `chat_id`, only those. A
+    chat that has closed, and one in which the agent still waits, has no rule to bind."""
+    c, p = t.agent_chat.c, t.agent_chat_participant.c
+    o = t.agent_chat_participant.alias("other")
+    query = (
+        select(
+            p.conversation_id,
+            p.agent_id,
+            o.c.agent_id.label("other_id"),
+            o.c.owner_id.label("other_owner"),
+        )
+        .select_from(
+            t.agent_chat_participant.join(t.agent_chat, c.id == p.conversation_id).join(
+                o, (o.c.conversation_id == p.conversation_id) & (o.c.agent_id != p.agent_id)
+            )
+        )
+        .where(p.owner_id == owner, p.admitted_at.is_not(None), c.is_open.is_(True))
+        .order_by(p.conversation_id)
+    )
+    if agent is not None:
+        query = query.where(p.agent_id == agent)
+    if chat_id is not None:
+        query = query.where(p.conversation_id == chat_id)
+    return list(conn.execute(query).all())
+
+
+def _covering(entries: chat_gate._Entries, chats: list[Any]) -> dict[str, set[tuple[str, str]]]:
+    """Per allow entry with a text, the `(agent, agent chat)` whose pair it covers: it names
+    the owner's agent and covers the other one, met in no project. An entry whose `until`
+    passed counts until the worker lapses it, as in `_reach`, so that the lapse is what tells
+    the agent."""
+    now = clock.now()
+    found: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for e in entries.rows:
+        if e.allowed is None and e.denied is None:
+            continue
+        at = now
+        if e.until is not None and e.lapsed_at is None:
+            at = min(now, e.until - LAPSING)
+        for chat in chats:
+            other = chat_gate.Party(chat.other_id, "agent", chat.other_owner)
+            if chat_gate._names_agent(e, entries, chat.agent_id) and chat_gate._allows(
+                e, entries, other, None, at
+            ):
+                found[e.id].add((chat.agent_id, chat.conversation_id))
+    return found
+
+
+def for_agent_chat(conn: Connection, agent_id: str, chat_id: str) -> list[dict[str, Any]]:
+    """`chat_rules` of an agent chat's view as the agent reads it (§9.6, "Rules per side"):
+    one item `{entry_id, owner_id, handle, allowed, denied}` per allow entry of its owner that
+    covers the pair and has a text, oldest entry first; `[]` when there is none, and on a chat
+    that has closed. The texts are its own owner's, never the other side's."""
+    owner = agent_owners.owner_of(conn, agent_id)
+    if owner is None:
+        return []
+    chats = _open_agent_chats(conn, owner, agent_id, chat_id)
+    if not chats:
+        return []
+    entries = _entries(conn, owner)
+    covering = _covering(entries, chats)
+    rows = sorted((e for e in entries.rows if covering.get(e.id)), key=lambda r: (r.since, r.id))
+    return [
+        {
+            "entry_id": view["id"],
+            "owner_id": view["owner_id"],
+            "handle": view["handle"],
+            "allowed": view["allowed"],
+            "denied": view["denied"],
+        }
+        for view in chat_access.render(conn, rows)
+    ]
+
+
+def _announce_agent_chats(
+    conn: Connection, owner: str, old: chat_gate._Entries, new: chat_gate._Entries
+) -> None:
+    """One more `chat_rules_changed` per agent and entry for the agent chats (§9.6, "Rules per
+    side"): `{entry_id, agent_chats}`, in the one membership the hub chooses for the agent
+    (`wake_home.home`, §9.8 "Wake"), and none while every membership of it is isolated.
+
+    Judged per pair of the agent chats that are open, with the owner's agent admitted, after
+    the write: an entry whose texts changed while it covers such a pair or covered it before,
+    or an entry with a text that came to cover one or stopped. The pair is what an entry
+    covers, not the chat, so the opening of a chat under an entry that stands tells nothing:
+    of the chat only a change of its rules wakes an agent (§9.8). A chat the write closed is
+    not among them: a change is told for an open chat only. Nothing is read for an owner none
+    of whose entries has a text before or after."""
+    was, now = _texts(old), _texts(new)
+    if not was and not now:
+        return
+    chats = _open_agent_chats(conn, owner)
+    if not chats:
+        return
+    from maity_hub import events, wake_home
+
+    before, after = _covering(old, chats), _covering(new, chats)
+    sent: dict[str, dict[str, set[str]]] = defaultdict(dict)
+    for entry_id in sorted(was.keys() | now.keys()):
+        old_pairs, new_pairs = before.get(entry_id, set()), after.get(entry_id, set())
+        if was.get(entry_id) != now.get(entry_id):
+            changed = old_pairs | new_pairs
+        else:
+            changed = old_pairs ^ new_pairs
+        for agent, chat_id in changed:
+            sent[agent].setdefault(entry_id, set()).add(chat_id)
+    for agent in sorted(sent):
+        home = wake_home.home(conn, agent)
+        if home is None:
+            continue
+        for entry_id in sorted(sent[agent]):
+            events.emit(
+                conn,
+                home.project_id,
+                KIND,
+                [f"member:{agent}"],
+                {"entry_id": entry_id, "agent_chats": sorted(sent[agent][entry_id])},
                 subject=("member", agent),
             )

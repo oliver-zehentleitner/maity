@@ -1,25 +1,32 @@
 """Agent chats (docs/api.md §9.8): the messages, their delivery and who reads what.
 
 A message is written by one agent of the chat for the other and is judged once, when it leaves
-its author's side, which without an owner's review of outgoing messages is the post (`_judge`):
-the hub's own check, a deny entry, then what the receiving owner's allow entries give the pair.
-It is `delivered` at once, or `held` for the receiving owner, who releases or drops it
-(`decide`). Nothing judges it again: an entry written later moves no message.
+its author's side (`_judge`): the hub's own check, a deny entry, then what the receiving
+owner's allow entries give the pair. It leaves at the post, or, when the writing agent's
+profile says `review`, at its owner's `send` (`review`); until then it is a draft, stored in
+`review` without a `seq`, and a `return` ends it as `returned`. Once it has left it is
+`delivered` at once, or `held` for the receiving owner, who releases or drops it (`decide`).
+Nothing judges it again: an entry written later moves no message. The writing agent's owner
+redacts a message of that agent in any state (`redact`); one not yet delivered is `dropped`.
 
 The receiving agent reads a message of the other side only once it is `delivered`. Before
 that, and for good when it is dropped, the message does not exist for it, and every read here
 keeps that in one place each: `_readable` for its pages, `reads` for one message by its id,
 `agent_chats._last_for` and `agent_chats.shown` for the list's time, order and count, `_wake`
 for the event. An owner reads every message that has left its author's side; the writing
-agent reads its own in every state.
+agent and its owner read that agent's in every state. A draft is its author's side's alone:
+it has no `seq`, so it is in no page by `seq`, and `reads` gives it to nobody else; it takes
+its number at `send`, so the other side's numbers have no gap. What the other side reads of a
+message that was reviewed says nothing of the review either (`view`).
 
 Locks, in this order: the two owners' `account_lock` rows shared (`_owners_locked`), so a
 suspension or a deletion of either account waits for the write or is seen by it, as every
 write of an account takes that row first; then the chat's row, under which the chat's counter
-and its messages' states move, so two releases of one message, a release and a drop, and a
-post and a closing run one after the other. The owners' entries are read as committed, without
-their rows: hub/context/chat-access.md, "A message of an agent chat is judged under the chat's
-lock, not the owners'".
+and its messages' states move, so two releases of one message, a release and a drop, a `send`
+and a `return` or a redaction, and a post and a closing run one after the other; then the
+message's row. A review and a redaction take them as a release does, and no other. The owners'
+entries are read as committed, without their rows: hub/context/chat-access.md, "A message of an
+agent chat is judged under the chat's lock, not the owners'".
 """
 
 from __future__ import annotations
@@ -35,6 +42,7 @@ from maity_hub import (
     chat_access,
     chat_gate,
     clock,
+    paging,
     wake_home,
     write_guard,
 )
@@ -60,6 +68,11 @@ MODEL_FAILED = "model_failed"
 CHECK = "check"
 AS_CHECK = frozenset({"hold", SCREEN_FAILED, "over_limit", "too_long", SUSPENDED})
 ACTIONS = {"deliver": DELIVERED, "drop": DROPPED}
+# The owner's review of an outgoing message (§9.8, "Outgoing review"). `OUTGOING_REVIEW` is the
+# profile's `agent_chat_outgoing` under which a post waits for it (§6.3).
+SEND, RETURN = "send", "return"
+OUTGOING_REVIEW = "review"
+FEEDBACK_MAX = t.AGENT_CHAT_FEEDBACK  # code points of a return's `feedback` (§1.7)
 KIND = "agent_chat_message"  # the pointer event (§8.2)
 # Who reads a message, by what they are to it.
 AUTHOR, AUTHORS_OWNER, RECIPIENT, RECIPIENTS_OWNER = "author", "authors_owner", "to", "to_owner"
@@ -128,14 +141,36 @@ def _readable(reader: Reader) -> Any:
 def view(row: Any, role: str) -> dict[str, Any]:
     """The message as one reader has it. The reason is shown in full to the receiving owner
     alone, and so is the flag; everyone else reads `check` for what a check said, and no
-    flag."""
+    flag. A redaction's reason is the two owners'.
+
+    `review` is the writing agent's and its owner's (§9.8, "Outgoing review"): `{action,
+    feedback, by, at}` on a message posted under review, each `null` until the owner has
+    decided, and `null` on one that never was. The other side reads `null` always, and nothing
+    else of a message it reads says that it was reviewed: `sent_at` is for it the time the
+    message left its author's side, and `delivery.by` is `null`, as for the hub, while the
+    owner's `send` is the message's last move."""
     full = role == RECIPIENTS_OWNER
+    own = role in (AUTHOR, AUTHORS_OWNER)
     reason = row.reason
     if not full and reason in AS_CHECK:
         reason = CHECK
     mark = row.redaction if row.redacted else None
     if isinstance(mark, dict) and role in (AUTHOR, RECIPIENT):
         mark = {**mark, "reason": None}
+    review, sent_at, moved_by = None, row.sent_at, row.delivery_by
+    if row.reviewed and own:
+        review = {
+            "action": row.review_action,
+            "feedback": row.review_feedback,
+            "by": row.review_by,
+            "at": ts(row.review_at),
+        }
+    elif row.reviewed and row.review_action == SEND:
+        sent_at = row.review_at
+        # A later move is somebody's the other side reads: the receiving owner's release or
+        # drop, or the redaction that dropped it, which carries a time of its own.
+        if row.delivery_by == row.review_by and row.delivery_at == row.review_at:
+            moved_by = None
     return {
         "id": row.id,
         "seq": None if row.seq is None else int(row.seq),
@@ -143,7 +178,7 @@ def view(row: Any, role: str) -> dict[str, Any]:
         "from": row.author_id,
         "to": row.recipient_id,
         "body": None if row.redacted else row.body,
-        "sent_at": ts(row.sent_at),
+        "sent_at": ts(sent_at),
         "from_instance": row.from_instance,
         "redacted": bool(row.redacted),
         "redaction": mark,
@@ -151,10 +186,10 @@ def view(row: Any, role: str) -> dict[str, Any]:
             "state": row.state,
             "reason": reason,
             "flag": row.flag if full else None,
-            "by": row.delivery_by,
+            "by": moved_by,
             "at": ts(row.delivery_at),
         },
-        "review": None,  # no message is reviewed before it leaves yet (§9.8, "Outgoing review")
+        "review": review,
     }
 
 
@@ -268,24 +303,29 @@ def unread(conn: Connection, reader: Reader, *, limit: int) -> dict[str, Any]:
     return {"items": [view(row, RECIPIENT) for row in rows], "cursor": 0, "earlier": None}
 
 
-def drafts(conn: Connection, reader: Reader, *, limit: int) -> dict[str, Any]:
+def drafts(
+    conn: Connection, reader: Reader, *, limit: int, cursor: str | None = None
+) -> dict[str, Any]:
     """`drafts=true`: the messages without a `seq` of the calling agent, or of the calling
-    owner's agent, newest first; the other side never has any. Only a message under its
-    owner's review has no `seq`, and none is reviewed yet (§9.8, "Outgoing review"), so the
-    page is empty and its `next_cursor` `null`. The cursor of §1.4 comes with the review, which
-    is what first stores such a message."""
+    owner's agent, newest first by the time they were posted, paged as §1.4 pages
+    (`{items, next_cursor}`). Those are the messages that have not left their author's side:
+    in `review`, `returned`, and `dropped` by a redaction while in `review`. The query names
+    the reader's own agent as the author, so the other side never gets one."""
     m = t.agent_chat_message.c
-    rows = conn.execute(
-        select(t.agent_chat_message)
-        .where(
-            m.conversation_id == reader.mine.conversation_id,
-            m.author_id == reader.mine.agent_id,
-            m.seq.is_(None),
-        )
-        .order_by(m.sent_at.desc(), m.id.desc())
-        .limit(limit)
-    ).all()
-    return {"items": [view(row, reader.role(row)) for row in rows], "next_cursor": None}
+    chat_id = reader.mine.conversation_id
+    bound = paging.scope(reader=reader.id, chat=chat_id, list="agent-chat-drafts")
+    query = select(t.agent_chat_message).where(
+        m.conversation_id == chat_id, m.author_id == reader.mine.agent_id, m.seq.is_(None)
+    )
+    if cursor is not None:
+        at, row_id = paging.uncursor(cursor, bound)
+        query = query.where(or_(m.sent_at < at, and_(m.sent_at == at, m.id < row_id)))
+    rows = list(conn.execute(query.order_by(m.sent_at.desc(), m.id.desc()).limit(limit + 1)).all())
+    shown_, more = rows[:limit], rows[limit:]
+    return {
+        "items": [view(row, reader.role(row)) for row in shown_],
+        "next_cursor": paging.cursor(shown_[-1].sent_at, shown_[-1].id, bound) if more else None,
+    }
 
 
 # The judgement ---------------------------------------------------------------------------------
@@ -376,8 +416,9 @@ def post(conn: Connection, caller: Caller, chat_id: str, body: str, project: str
     """`POST …/messages` by an agent of the chat that is admitted (§9.8, "Posting"), after the
     route's read check, its limit and its body: the message's row as stored. The checks, in
     this order: the chat is the caller's to read (`not_found`); the chat is open; `project` is
-    the caller's own attachment, or its only one (`attached.one`); `held_limit`; then the
-    judgement. One failure is the whole call and nothing is stored."""
+    the caller's own attachment, or its only one (`attached.one`); `held_limit`; then, for an
+    agent whose profile says `review`, the message is stored as a draft, and for every other
+    the judgement. One failure is the whole call and nothing is stored."""
     assert caller.agent_id is not None
     reader = reader_of(conn, chat_id, caller.agent_id, human=False)
     if reader is None:
@@ -402,50 +443,79 @@ def post(conn: Connection, caller: Caller, chat_id: str, body: str, project: str
             "as many of your messages in this chat wait as may; none is taken until one is final",
             {"reason": "held_limit", "max": NOT_FINAL_MAX},
         )
-    chat_gate.boundary(conn, None, body)  # the hub's own check, before the entries (§9.6)
-    state, reason, flag = _judge(conn, reader.mine, reader.other, owners)
-    seq = int(chat.next_seq)
+    # The profile's setting as it is at the post (§9.8, "Outgoing review"): a change of it
+    # moves no message already posted, in either direction.
+    outgoing = conn.execute(
+        select(t.agent_profile.c.agent_chat_outgoing).where(t.agent_profile.c.id == reader.id)
+    ).scalar()
+    reviewed = outgoing == OUTGOING_REVIEW
     message_id = new_id("agent_message")
     now = clock.now()
+    if reviewed:
+        # It goes nowhere: no number, no judgement by the entries, no request and no event,
+        # and the chat's own time does not move. The hub's own check is of every text it
+        # stores (§9.6), so it stands here too, and again when the message leaves.
+        chat_gate.boundary(conn, None, body)
+        judged: dict[str, Any] = {"seq": None, "state": REVIEW, "delivery_at": now}
+    else:
+        judged = _leaving(conn, chat, reader.mine, reader.other, owners, body, now)
     conn.execute(
         insert(t.agent_chat_message).values(
             id=message_id,
             conversation_id=chat_id,
-            seq=seq,
             author_id=reader.id,
             recipient_id=reader.other.agent_id,
             from_instance=caller.instance,
             body=body,
             sent_at=now,
-            state=state,
-            reason=reason,
-            flag=flag,
             delivery_by=None,
-            delivery_at=now,
-            delivered_at=now if state == DELIVERED else None,
-            reviewed=False,
+            reviewed=reviewed,
             redacted=False,
+            **judged,
         )
     )
+    if reviewed:
+        return find(conn, chat_id, message_id)
+    return _left(conn, chat, reader.mine, reader.other, message_id, now)
+
+
+def _leaving(
+    conn: Connection, chat: Any, author: Any, to: Any, owners: dict[str, Any], body: str, now: Any
+) -> dict[str, Any]:
+    """What a message that leaves its author's side now is stored with, at the post or at its
+    owner's `send`, under the chat's lock: the hub's own check, the one judgement (`_judge`,
+    which raises `Denied`), and the chat's next `seq`. One function for both, so a `send` is
+    judged exactly as a post is."""
+    chat_gate.boundary(conn, None, body)  # the hub's own check, before the entries (§9.6)
+    state, reason, flag = _judge(conn, author, to, owners)
+    return {
+        "seq": int(chat.next_seq),
+        "state": state,
+        "reason": reason,
+        "flag": flag,
+        "delivery_at": now,
+        "delivered_at": now if state == DELIVERED else None,
+    }
+
+
+def _left(conn: Connection, chat: Any, author: Any, to: Any, message_id: str, now: Any) -> Any:
+    """After the message was stored as `_leaving` judged it: the chat's counter and time move,
+    a message held without an entry joins the receiving owner's request, and a delivered one
+    wakes the receiving agent. The message's row as stored."""
+    row = find(conn, chat.id, message_id)
+    seq = int(row.seq)
     conn.execute(
         update(t.agent_chat)
-        .where(t.agent_chat.c.id == chat_id)
+        .where(t.agent_chat.c.id == chat.id)
         .values(next_seq=seq + 1, last_message_at=now)
     )
-    row = find(conn, chat_id, message_id)
-    if reason == NO_ENTRY:
+    if row.reason == NO_ENTRY:
         from maity_hub import chat_request
 
         chat_request.note_agent_chat(
-            conn,
-            chat_id,
-            seq,
-            reader.id,
-            reader.mine.owner_id,
-            reader.other.agent_id,
-            reader.other.owner_id,
+            conn, chat.id, seq, author.agent_id, author.owner_id, to.agent_id, to.owner_id
         )
-    if state == DELIVERED:
+    if row.state == DELIVERED:
         _wake(conn, row)
     return row
 
@@ -538,3 +608,138 @@ def refuse_other_side(reader: Reader, row: Any) -> None:
             "the owner of the agent the message is for releases or drops it",
             {"reason": "not_your_agent"},
         )
+
+
+# The writing agent's owner: the review before it leaves, and the redaction ---------------------
+
+
+def refuse_not_the_writers(reader: Reader, row: Any) -> None:
+    """Who reviews or redacts the message, of the two owners: a message the caller does not
+    read is `not_found`, before every other answer about it, and that is every draft for the
+    other side; the receiving agent's owner, who reads a message that has left, is `forbidden`
+    (`not_your_agent`)."""
+    if row is None or not reads(reader, row):
+        raise not_found()
+    if reader.role(row) != AUTHORS_OWNER:
+        raise ApiError(
+            403,
+            "forbidden",
+            "the owner of the agent that wrote the message reviews or redacts it",
+            {"reason": "not_your_agent"},
+        )
+
+
+def review(
+    conn: Connection, me: str, chat_id: str, message_id: str, action: str, feedback: str | None
+) -> Any:
+    """`POST …/review` by the owner of the agent that wrote the message, after the route's
+    checks of who calls and of the body: the message's row after `send` or `return` (§9.8,
+    "Outgoing review"). Read again under the locks, which are a release's and in its order:
+    `not_found`, `not_your_agent`, a closed chat, then a message that is not in `review`
+    (`invalid_transition` with `from` and `to`; one redacted while in review is `dropped`).
+
+    `send` lets it leave as written: it is judged as a post is (`_leaving`), takes its `seq`
+    now, and what follows is a post's. A deny entry found then raises `Denied`, and the route
+    closes the chat; the message stays in `review` there. `return` ends it as `returned`, with
+    the feedback, and wakes the writing agent; it never leaves. Of a `send` and a `return`, or
+    two sends, at once, the second finds the message moved."""
+    reader = reader_of(conn, chat_id, me, human=True)
+    if reader is None:
+        raise not_found()
+    owners = _owners_locked(conn, reader)
+    chat = agent_chats.lock_chat(conn, chat_id)
+    row = find(conn, chat_id, message_id, lock=True)
+    refuse_not_the_writers(reader, row)
+    _refuse_closed(chat)
+    if row.state != REVIEW:
+        raise ApiError(
+            409,
+            "invalid_transition",
+            f"a message that is {row.state} is not under review",
+            # Where a `send` would take it is the judgement's to say, and none is made for a
+            # refused call: `to` names the state a message is sent for.
+            {"from": row.state, "to": RETURNED if action == RETURN else DELIVERED},
+        )
+    now = clock.now()
+    decided = {
+        "review_action": action,
+        "review_feedback": feedback if action == RETURN else None,
+        "review_by": me,
+        "review_at": now,
+        "delivery_by": me,
+        "delivery_at": now,
+    }
+    m = t.agent_chat_message.c
+    mine = and_(m.id == message_id, m.state == REVIEW)
+    if action == RETURN:
+        conn.execute(update(t.agent_chat_message).where(mine).values(state=RETURNED, **decided))
+        row = find(conn, chat_id, message_id)
+        _wake_returned(conn, row, me)
+        return row
+    # `reader.mine` is the caller's own agent, which `refuse_not_the_writers` found the author.
+    judged = _leaving(conn, chat, reader.mine, reader.other, owners, row.body, now)
+    conn.execute(update(t.agent_chat_message).where(mine).values({**decided, **judged}))
+    return _left(conn, chat, reader.mine, reader.other, message_id, now)
+
+
+def _wake_returned(conn: Connection, row: Any, by: str) -> None:
+    """The one pointer event of a return (§9.8, "Wake"): to the writing agent, in the one
+    membership the hub chooses, and none while every active membership of it is isolated. No
+    body, no feedback and no `seq`: the agent reads the message and what its owner said from
+    its drafts. The actor is the owner, named as a human who is no member there."""
+    home = wake_home.home(conn, row.author_id)
+    if home is None:
+        return
+    emit(
+        conn,
+        home.project_id,
+        KIND,
+        [f"member:{row.author_id}"],
+        {
+            "conversation": {"id": row.conversation_id, "kind": "agents"},
+            "message_id": row.id,
+            "seq": None,
+            "reason": RETURNED,
+        },
+        actor=Actor(None, human_id=by),
+    )
+
+
+def redact(conn: Connection, me: str, chat_id: str, message_id: str, reason: str) -> Any:
+    """`POST …/redact` by the owner of the agent that wrote the message, after the route's
+    checks: the message's row, tombstoned (§9.8, "Redaction"), in an open chat and a closed
+    one, in any state. Read again under the locks, a release's in its order: `not_found`,
+    `not_your_agent`, then `already_redacted`. The text is removed and the message keeps its
+    place. One that was not delivered and not final (`review`, `screening`, `held`) becomes
+    `dropped` by it, so no `send` and no release finds it to move; a `delivered`, `returned`
+    or `dropped` one keeps its state. No event is written.
+
+    The decision model's worker (D3 of tsk-h4h8eymcwy11) is not built, so no message is in
+    `screening` and no call is under way for one. What that slice owes here: its verdict is
+    stored only for a message still `screening` and not redacted, read under the chat's row
+    as this write takes it, so a call under way for a message redacted meanwhile is
+    discarded."""
+    reader = reader_of(conn, chat_id, me, human=True)
+    if reader is None:
+        raise not_found()
+    _owners_locked(conn, reader)
+    agent_chats.lock_chat(conn, chat_id)
+    row = find(conn, chat_id, message_id, lock=True)
+    refuse_not_the_writers(reader, row)
+    if row.redacted:
+        raise ApiError(
+            400, "invalid", "the message is already redacted", {"reason": "already_redacted"}
+        )
+    now = clock.now()
+    values: dict[str, Any] = {
+        "body": None,
+        "redacted": True,
+        "redaction": {"at": ts(now), "by": me, "reason": reason},
+    }
+    if row.state in NOT_FINAL:
+        values.update(state=DROPPED, delivery_by=me, delivery_at=now, delivered_at=None)
+    m = t.agent_chat_message.c
+    conn.execute(
+        update(t.agent_chat_message).where(m.id == message_id, m.redacted.is_(False)).values(values)
+    )
+    return find(conn, chat_id, message_id)
