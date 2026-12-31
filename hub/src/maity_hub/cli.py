@@ -256,7 +256,7 @@ def _clean_bucket(engine: Any, target: attachment_store.S3Store, *, apply: bool)
     `s3` is younger). Without `apply` only counted. A failure of the store or the database is
     logged and counted; the copy itself stands, and its counts are printed."""
     try:
-        done = attachments.sweep(engine, target, expiring=False, apply=apply)
+        done = attachments.sweep(engine, target, expiring=False, apply=apply, keys_budget=None)
     except (attachment_store.StoreError, SQLAlchemyError) as error:
         # A database error as `_database_error` gives it, never the driver's text; the store's
         # own errors are the hub's words.

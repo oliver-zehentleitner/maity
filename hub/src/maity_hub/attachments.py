@@ -4,6 +4,7 @@ the read rule. The bytes are the blob store's (`attachment_store`); the routes a
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import logging
 import math
@@ -11,7 +12,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -578,7 +579,11 @@ def upload_clock() -> float:
 
 
 def expire(
-    engine: Engine, store: attachment_store.BlobStore, candidates: Sequence[Any], cutoff: Any
+    engine: Engine,
+    store: attachment_store.BlobStore,
+    candidates: Sequence[Any],
+    cutoff: Any,
+    stop: worker_runs.Stopping | None = None,
 ) -> int:
     """Delete the candidates that are still pending and still past the cutoff, each under
     its project's lock, and remove the bytes of the rows that were deleted, and of no other.
@@ -586,6 +591,8 @@ def expire(
     delete finds nothing and the file stays."""
     removed = 0
     for row in candidates:
+        if stop is not None and stop.is_set():
+            return removed
         with engine.begin() as conn:
             events.lock_project(conn, row.project_id)
             gone = conn.execute(
@@ -658,6 +665,96 @@ def remove_stray(
     return True
 
 
+# The blobs of one project whose rows are read in one statement (`sweep`).
+ROWS_PER_LOOK = 500
+# Fixed per-pass work budgets for the background sweep: expired pending uploads and listed
+# store keys. Each source is paged so a pass never materializes a whole listing or query,
+# and progress is kept across passes until every project wraps around.
+EXPIRE_PER_PASS = 500
+KEYS_PER_PASS = 2000
+
+
+class _Default:
+    pass
+
+
+_DEFAULT = _Default()
+
+
+@dataclass
+class SweepState:
+    """In-memory progress kept across sweep passes: one listing cursor per project, plus the
+    project after which the next pass resumes so a large project cannot starve a small one."""
+
+    cursors: dict[str, str] = field(default_factory=dict)
+    after_project: str | None = None
+
+
+def _order_projects(projects: Sequence[str], after: str | None) -> list[str]:
+    ordered = sorted(projects)
+    if after is None:
+        return ordered
+    idx = bisect.bisect_right(ordered, after)
+    return ordered[idx:] + ordered[:idx]
+
+
+def _resolve_budget(value: int | None | _Default, default: int, name: str) -> int | None:
+    resolved = default if isinstance(value, _Default) else value
+    if resolved is not None and resolved < 1:
+        raise ValueError(f"{name} must be positive")
+    return resolved
+
+
+def _expire_pending(
+    engine: Engine,
+    store: attachment_store.BlobStore,
+    cutoff: Any,
+    budget: int | None,
+    stop: worker_runs.Stopping | None,
+) -> int:
+    """Expire pending uploads past `cutoff` in pages of at most `ROWS_PER_LOOK`, capped at
+    `budget` candidates per pass (or unbounded when `budget` is None). Because expired rows
+    are deleted as they go, the next pass picks up the remaining rows without a cursor."""
+    removed = 0
+    remaining = budget
+    after: tuple[Any, str] | None = None
+    while True:
+        if stop is not None and stop.is_set():
+            return removed
+        if remaining is not None and remaining <= 0:
+            return removed
+        page_size = ROWS_PER_LOOK if remaining is None else min(ROWS_PER_LOOK, remaining)
+        query = (
+            select(t.attachment.c.id, t.attachment.c.project_id, t.attachment.c.uploaded_at)
+            .where(
+                t.attachment.c.message_seq.is_(None),
+                t.attachment.c.deleted_at.is_(None),
+                t.attachment.c.uploaded_at < cutoff,
+            )
+            .order_by(t.attachment.c.uploaded_at, t.attachment.c.id)
+            .limit(page_size)
+        )
+        if after is not None:
+            after_at, after_id = after
+            query = query.where(
+                (t.attachment.c.uploaded_at > after_at)
+                | ((t.attachment.c.uploaded_at == after_at) & (t.attachment.c.id > after_id))
+            )
+        with engine.connect() as conn:
+            candidates = conn.execute(query).all()
+        if not candidates:
+            return removed
+        removed += expire(engine, store, candidates, cutoff, stop)
+        if stop is not None and stop.is_set():
+            return removed
+        if remaining is not None:
+            remaining -= len(candidates)
+        if len(candidates) < page_size:
+            return removed
+        last = candidates[-1]
+        after = (last.uploaded_at, str(last.id))
+
+
 def sweep(
     engine: Engine,
     store: attachment_store.BlobStore,
@@ -665,6 +762,9 @@ def sweep(
     *,
     expiring: bool = True,
     apply: bool = True,
+    state: SweepState | None = None,
+    expire_budget: int | None | _Default = _DEFAULT,
+    keys_budget: int | None | _Default = _DEFAULT,
 ) -> dict[str, int]:
     """One pass: pending uploads past 24 hours go with their bytes, the bytes of a
     tombstoned row go if they are still there, and a blob no row names goes once it is
@@ -673,58 +773,86 @@ def sweep(
     while the hub still serves from the volume, whose own sweep expires the rows. Without
     `apply` (and without `expiring`) it removes nothing and counts what it would remove.
 
-    The tombstoned bytes and the strays are both found from the store's listing, its keys read
-    against their rows `ROWS_PER_LOOK` at a time (`_rows_named`): a pass costs one read per that
-    many blobs the store holds, and the store and the project's lock are asked only for a blob
-    without a row. Tombstones whose bytes are gone, and live rows, cost nothing more."""
+    Both sources are paged and capped per pass (`EXPIRE_PER_PASS`, `KEYS_PER_PASS`, or
+    unbounded when passed as None, as `copy-to-s3` does). The store listing is read in pages
+    of at most `ROWS_PER_LOOK` keys and looked up against their rows in one unlocked SELECT
+    each (`_rows_named`); only a key without a row asks the store for its age and takes the
+    project's lock. Progress across passes is kept in `state` (a cursor per project and the
+    last project reached)."""
     if expiring and not apply:
         raise ValueError("a sweep that expires rows cannot only count")
+    max_expire = _resolve_budget(expire_budget, EXPIRE_PER_PASS, "expire_budget")
+    remaining_keys = _resolve_budget(keys_budget, KEYS_PER_PASS, "keys_budget")
     done = {"expired": 0, "tombstoned": 0, "orphans": 0}
     cutoff = clock.now() - PENDING_FOR
-    with engine.connect() as conn:
-        candidates = (
-            conn.execute(
-                select(t.attachment.c.id, t.attachment.c.project_id).where(
-                    t.attachment.c.message_seq.is_(None),
-                    t.attachment.c.deleted_at.is_(None),
-                    t.attachment.c.uploaded_at < cutoff,
-                )
-            ).all()
-            if expiring
-            else []
-        )
     if expiring:
-        done["expired"] = expire(engine, store, candidates, cutoff)
-    for project in store.projects():
+        done["expired"] = _expire_pending(engine, store, cutoff, max_expire, stop)
+        if stop is not None and stop.is_set():
+            return done
+    projects = store.projects()
+    if state is not None:
+        present = set(projects)
+        for stale in list(state.cursors):
+            if stale not in present:
+                state.cursors.pop(stale, None)
+    ordered = _order_projects(projects, state.after_project if state is not None else None)
+    exhausted = False
+    for project in ordered:
+        if stop is not None and stop.is_set():
+            return done
         # A folder no project has is skipped before its keys are read: its blobs are not the
         # hub's, and one the hub cannot read (`lost+found`, 0700 root) would fail the pass.
         with engine.connect() as conn:
             known = conn.execute(select(t.project.c.id).where(t.project.c.id == project)).first()
         if known is None:
             _left_alone(project)
+            if state is not None:
+                state.cursors.pop(project, None)
             continue
-        keys = store.keys(project)
-        for start in range(0, len(keys), ROWS_PER_LOOK):
-            batch = keys[start : start + ROWS_PER_LOOK]
-            rows = _rows_named(engine, batch)
-            for key in batch:
-                if stop is not None and stop.is_set():
-                    return done
-                row = rows.get(key.partition("/")[2])
-                if row is None:
-                    if remove_stray(engine, store, key, apply=apply):
-                        done["orphans"] += 1
-                elif row.deleted_at is not None and row.project_id == project:
-                    # A tombstone never comes back: its bytes can go without a lock.
-                    if apply:
-                        store.delete(key)
-                    done["tombstoned"] += 1
-                # A live row names it: kept, as `remove_stray` keeps it, without its lock.
+        cursor = state.cursors.get(project) if state is not None else None
+        while True:
+            if stop is not None and stop.is_set():
+                return done
+            if remaining_keys is not None and remaining_keys <= 0:
+                break
+            page_limit = (
+                ROWS_PER_LOOK if remaining_keys is None else min(ROWS_PER_LOOK, remaining_keys)
+            )
+            batch, next_cursor = store.keys_page(project, after=cursor, limit=page_limit)
+            if batch:
+                rows = _rows_named(engine, batch)
+                for key in batch:
+                    if stop is not None and stop.is_set():
+                        return done
+                    row = rows.get(key.partition("/")[2])
+                    if row is None:
+                        if remove_stray(engine, store, key, apply=apply):
+                            done["orphans"] += 1
+                    elif row.deleted_at is not None and row.project_id == project:
+                        # A tombstone never comes back: its bytes can go without a lock.
+                        if apply:
+                            store.delete(key)
+                        done["tombstoned"] += 1
+                    # A live row names it: kept, as `remove_stray` keeps it, without its lock.
+            if remaining_keys is not None:
+                charged = len(batch) if batch else (page_limit if next_cursor is not None else 0)
+                remaining_keys = max(0, remaining_keys - charged)
+            cursor = next_cursor
+            if state is not None:
+                if cursor is None:
+                    state.cursors.pop(project, None)
+                else:
+                    state.cursors[project] = cursor
+            if cursor is None:
+                break
+        if remaining_keys is not None and remaining_keys <= 0:
+            if state is not None:
+                state.after_project = project
+            exhausted = True
+            break
+    if state is not None and not exhausted:
+        state.after_project = None
     return done
-
-
-# The blobs of one project whose rows are read in one statement (`sweep`).
-ROWS_PER_LOOK = 500
 
 
 def _rows_named(engine: Engine, keys: Sequence[str]) -> dict[str, Any]:
@@ -752,12 +880,13 @@ class Worker(worker_runs.SweepWorker):
     def __init__(self, engine: Engine, store: attachment_store.BlobStore) -> None:
         super().__init__(engine)
         self.store = store
+        self._state = SweepState()
 
     def every(self) -> float:
         return SWEEP_EVERY  # read at every tick, as before: tests set it on a running worker
 
     def step(self, held: worker_runs.Claim) -> None:
-        done = sweep(self.engine, self.store, held)
+        done = sweep(self.engine, self.store, held, state=self._state)
         # One line per pass, also when nothing went: the proof the sweep runs.
         log.info(
             "the attachment sweep removed %d expired, %d tombstoned, %d orphans",

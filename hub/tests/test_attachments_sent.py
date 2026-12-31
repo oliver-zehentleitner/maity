@@ -288,7 +288,7 @@ def test_each_sweep_pass_logs_what_it_removed_also_when_nothing_went(
         {"expired": 0, "tombstoned": 0, "orphans": 0},
     ]
 
-    def one_pass(engine: Any, store: Any, stop: Any = None) -> dict[str, int]:
+    def one_pass(engine: Any, store: Any, stop: Any = None, **kwargs: Any) -> dict[str, int]:
         done = passes.pop(0)
         if not passes:
             worker.stop()  # the loop ends after the second pass
@@ -668,3 +668,174 @@ def test_the_sweep_reads_the_rows_of_the_listed_blobs_in_batches(
     left = sorted(p.name for p in (blobs / project).iterdir())
     assert left == sorted([kept, "att-stray-young"])
     assert store.asked == 4  # the two strays, once per pass: never a blob a row names
+
+
+def test_the_sweep_pages_keys_and_expired_pending_within_its_budget_across_passes(
+    stored: ClientFactory,
+    owner: flow.Human,
+    blobs: Path,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With more keys and expired pending uploads than one pass's budget, each pass stays
+    within its budget, keeps its cursor across runs, cleans everything over several passes,
+    never removes live rows or young strays, wraps around, and recovers after a restart."""
+    monkeypatch.setattr(attachments, "ROWS_PER_LOOK", 2)
+    monkeypatch.setattr(attachments, "EXPIRE_PER_PASS", 3)
+    monkeypatch.setattr(attachments, "KEYS_PER_PASS", 4)
+    agent = flow.agent(stored, owner)
+    seed_id = upload(agent, "seed.txt")
+    send(agent, owner.id, [seed_id])
+    with migrated.connect() as conn:
+        template = conn.execute(select(t.attachment)).one()._asdict()
+    project = template["project_id"]
+    store = attachment_store.LocalStore(blobs)
+
+    old_time = clock.now() - attachments.PENDING_FOR - timedelta(minutes=10)
+    pending_ids = [f"att-00-pend-{i:02d}" for i in range(7)]  # 7 > EXPIRE_PER_PASS (3)
+    live_ids = [f"att-01-live-{i:02d}" for i in range(4)]
+    tomb_ids = [f"att-02-tomb-{i:02d}" for i in range(4)]
+    old_strays = [f"att-03-stray-old-{i:02d}" for i in range(5)]
+    young_strays = [f"att-04-stray-young-{i:02d}" for i in range(2)]
+
+    rows = []
+    for aid in pending_ids:
+        rows.append({**template, "id": aid, "message_seq": None, "uploaded_at": old_time})
+        store.put(attachment_store.key_of(project, aid), b"pending")
+    for aid in live_ids:
+        rows.append({**template, "id": aid})
+        store.put(attachment_store.key_of(project, aid), b"live")
+    for aid in tomb_ids:
+        rows.append(
+            {
+                **template,
+                "id": aid,
+                "deleted_at": clock.now(),
+                "deleted_by": owner.id,
+                "deleted_reason": "deleted",
+            }
+        )
+        store.put(attachment_store.key_of(project, aid), b"tomb")
+    for aid in old_strays:
+        store.put(attachment_store.key_of(project, aid), b"old-stray")
+    for aid in young_strays:
+        store.put(attachment_store.key_of(project, aid), b"young-stray")
+    with migrated.begin() as conn:
+        conn.execute(t.attachment.insert(), rows)
+    for aid in (*live_ids, *tomb_ids, *old_strays):
+        _old(blobs / project / aid)
+
+    state = attachments.SweepState()
+    totals = {"expired": 0, "tombstoned": 0, "orphans": 0}
+    passes: list[dict[str, int]] = []
+    for _ in range(10):
+        done = attachments.sweep(migrated, store, state=state)
+        assert done["expired"] <= 3
+        assert done["tombstoned"] + done["orphans"] <= 4
+        passes.append(done)
+        for k in totals:
+            totals[k] += done[k]
+        if (
+            not state.cursors
+            and state.after_project is None
+            and done
+            == {
+                "expired": 0,
+                "tombstoned": 0,
+                "orphans": 0,
+            }
+        ):
+            break
+
+    # First pass stayed within budget and did not finish everything in one shot.
+    assert passes[0]["expired"] == 3
+    assert sum(passes[0].values()) < len(pending_ids) + len(tomb_ids) + len(old_strays)
+    assert totals == {
+        "expired": len(pending_ids),
+        "tombstoned": len(tomb_ids),
+        "orphans": len(old_strays),
+    }
+    left = sorted(p.name for p in (blobs / project).iterdir())
+    assert left == sorted([seed_id, *live_ids, *young_strays])
+    assert state.cursors == {} and state.after_project is None
+
+    # Wrap-around: a new stray sorting before the live keys is cleaned on the next cycle.
+    store.put(attachment_store.key_of(project, "att-00-after-wrap"), b"wrap")
+    _old(blobs / project / "att-00-after-wrap")
+    wrap_done = attachments.sweep(migrated, store, state=state)
+    assert wrap_done["orphans"] == 1
+    assert not (blobs / project / "att-00-after-wrap").exists()
+
+    # Simulated restart: a fresh SweepState mid-cycle safely re-scans from the start and
+    # still cleans every stray across passes without touching live blobs.
+    store.put(attachment_store.key_of(project, "att-99-after-restart"), b"restart")
+    _old(blobs / project / "att-99-after-restart")
+    restarted = attachments.SweepState()
+    cleaned_after_restart = 0
+    for _ in range(6):
+        cleaned_after_restart += attachments.sweep(migrated, store, state=restarted)["orphans"]
+        if not restarted.cursors and restarted.after_project is None:
+            break
+    assert cleaned_after_restart == 1
+    assert sorted(p.name for p in (blobs / project).iterdir()) == sorted(
+        [seed_id, *live_ids, *young_strays]
+    )
+
+
+def test_the_sweep_rotates_projects_and_worker_keeps_progress(
+    stored: ClientFactory,
+    owner: flow.Human,
+    blobs: Path,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When one project exhausts the pass budget, the next pass moves to the following project
+    first so a large project cannot starve a small one; Worker keeps that state across ticks."""
+    monkeypatch.setattr(attachments, "ROWS_PER_LOOK", 2)
+    monkeypatch.setattr(attachments, "KEYS_PER_PASS", 2)
+    agent_a = flow.agent(stored, owner)
+    seed_a = upload(agent_a, "a.txt")
+    send(agent_a, owner.id, [seed_a])
+    with migrated.connect() as conn:
+        proj_a = conn.execute(select(t.project.c.id)).scalar_one()
+
+    # Create a second project that sorts after proj_a (or before — we pick its id explicitly).
+    proj_b = f"{proj_a}-z"
+    with migrated.begin() as conn:
+        row_a = conn.execute(select(t.project).where(t.project.c.id == proj_a)).one()._asdict()
+        conn.execute(
+            t.project.insert().values(
+                **{**row_a, "id": proj_b, "slug": "second-proj", "name": "Second Project"}
+            )
+        )
+
+    store = attachment_store.LocalStore(blobs)
+    for i in range(4):
+        key = attachment_store.key_of(proj_a, f"att-a-{i:02d}")
+        store.put(key, b"stray-a")
+        _old(blobs / proj_a / f"att-a-{i:02d}")
+    key_b = attachment_store.key_of(proj_b, "att-b-00")
+    store.put(key_b, b"stray-b")
+    _old(blobs / proj_b / "att-b-00")
+
+    worker = attachments.Worker(migrated, store)
+    import threading
+
+    from maity_hub import worker_runs
+
+    claim = worker_runs.Claim(None, "attachments", "test-pod", threading.Event())
+    # Pass 1: spends its budget of 2 keys in proj_a (seed_a + att-a-00), leaving proj_b untouched.
+    worker.step(claim)
+    assert (blobs / proj_b / "att-b-00").exists()
+    assert proj_a in worker._state.cursors
+    assert worker._state.after_project == proj_a
+
+    # Pass 2: starts after proj_a -> visits proj_b first and cleans att-b-00 right away!
+    worker.step(claim)
+    assert not (blobs / proj_b / "att-b-00").exists()
+
+    # Remaining passes finish proj_a without deleting its live blob.
+    for _ in range(4):
+        worker.step(claim)
+    assert sorted(p.name for p in (blobs / proj_a).iterdir()) == [seed_a]
+    assert worker._state.cursors == {}

@@ -479,3 +479,53 @@ it hashes the value as ASCII.
 - **A limit on concurrent connections in the server (`limit_concurrency`):** it
   refuses every call above the limit, the events long-poll (§5) included, which
   every agent holds open, and the right number depends on the instance's size.
+
+
+## Each attachment sweep pass works within fixed budgets and keeps its listing cursor in memory
+
+**Id:** 1aa80b78-df70-4c36-9e6a-7447aaa62fdd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** implementation session, 2026-12-31 (follow-up card tsk-yvx7j9hhvmec to #2634; coordinator preference to avoid a database migration where an in-memory cursor is sound)
+**Revisit when:** an instance's attachment store grows large enough that pod restarts happen faster than one full sweep cycle (~24,000 blobs per hour at the default budget and 5-minute interval), so keys near the end of the listing are starved across deploys
+**See:** attachments.md#the-sweep-keeps-the-database-and-the-blob-store-equal-and-does-not-trust-a-young-blob — 02fb33e3-0fc5-4140-8e33-016045fefdbb — as of 2026-12-31
+
+Each background sweep pass bounds both of its sources independently: expired pending uploads are
+queried in pages of at most `ROWS_PER_LOOK` (500) ordered by `(uploaded_at, id)` and capped at
+`EXPIRE_PER_PASS` (500) candidates per pass, and each project's store listing is read via
+`BlobStore.keys_page(project, after=..., limit=...)` (at most `ROWS_PER_LOOK` per page) and
+capped at `KEYS_PER_PASS` (2,000) listed keys per pass. `LocalStore.keys_page` scans with
+`os.scandir` and `heapq.nsmallest` so it holds at most `limit + 1` names in memory;
+`S3Store.keys_page` calls `list_objects_v2` with `MaxKeys` and `StartAfter` (the last raw S3
+object key, so non-blob objects under the prefix are skipped without stalling and a deleted
+cursor key still advances cleanly). `Worker` keeps a `SweepState` in memory with one cursor
+per project plus `after_project` to rotate across projects in sorted order so a large project
+cannot starve smaller ones. The one-shot CLI clean-up in `copy-to-s3` passes `keys_budget=None`
+so it still cleans and counts the whole bucket while reading it page by page. Deletion rules,
+`BLOB_GRACE`, and lock rechecks are unchanged.
+
+**Reason:** expired pending rows are deleted as they are processed, so a stateless ordered
+`LIMIT` query makes forward progress across passes, restarts, and replicas with no cursor at
+all. For the store listing, keeping `SweepState` in memory avoids a database migration and
+migration-chain contention while still guaranteeing eventual clean-up: on one replica the
+worker walks every project to completion and wraps around; on multiple replicas claiming passes
+through `worker_run`, each pod monotonically advances its own cursor across the keyspace; and
+restarting from the beginning after a pod restart is safe and idempotent. At 2,000 blobs every
+5 minutes (24,000/hour), a full scan completes well within normal pod uptime.
+
+**Rejected alternatives:**
+- **A new database table (migration) for per-project sweep cursors:** survives pod restarts and
+  shares one cursor across replicas, but adds schema maintenance and migration ordering overhead
+  for a best-effort periodic garbage collector whose full scan already fits well inside normal
+  pod lifetime.
+- **Storing cursors in `instance_setting`:** `instance_setting` is for admin-configured
+  instance settings registered in `instance_settings.SETTINGS` (64-char name limit, human
+  `updated_by` FK) and is not a general worker state store.
+- **S3 `ContinuationToken` as the kept cursor:** opaque tokens are tied to a listing session
+  and may expire across 5-minute intervals, whereas `StartAfter` is a plain key lower bound
+  that stays valid across passes even after the cursor object itself is deleted.
+- **Finishing one project completely before starting the next:** a single very large project
+  would delay orphan and tombstone clean-up for every smaller project behind it.
+- **One shared budget across expired pending rows and listed keys:** a burst of expired pending
+  uploads could starve store-key clean-up (or vice versa) for many passes.
