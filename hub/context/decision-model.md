@@ -109,7 +109,7 @@ would refuse a working model over the sample text.
 
 ## The owner's threshold is stored as a double
 
-**Id:** TODO-UUID-1
+**Id:** 1a295836-c47c-438e-ab96-89caa87d8826
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
@@ -133,7 +133,7 @@ Alternatives beyond it: unknown.
 
 ## A stored model's `set_at` strictly increases per human
 
-**Id:** TODO-UUID-2
+**Id:** 0192bbf8-212c-4edc-b230-438268d01ed7
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
@@ -158,11 +158,11 @@ it: unknown.
 
 ## `status` is read in the order unreadable, disabled, rejected, active
 
-**Id:** TODO-UUID-3
+**Id:** b340d56a-fa21-4b75-8f92-73942cc0ddec
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
-**Source:** lead ruling relayed in the project's messages, 2026-12-29
+**Evidence:** inferred
+**Source:** lead ruling relayed in the project's messages, 2026-12-29, for the order and for `active` before the checks; the reasons below are this change's reading
 **Revisit when:** §11.9 gives the statuses an order of its own, or a status is added
 
 When several apply, a stored model reads the first of `unreadable`,
@@ -187,7 +187,7 @@ held messages show what happens to them.
 
 ## A `PUT` over a stored model keeps the day's count
 
-**Id:** TODO-UUID-4
+**Id:** dfc8288f-5f3f-4ddc-bff5-c1aa65389c5a
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
@@ -206,7 +206,7 @@ row would have it. Alternatives beyond it: unknown.
 
 ## `PATCH` is built with the store
 
-**Id:** TODO-UUID-5
+**Id:** df933e23-4030-4bb7-b1d4-d6217138aade
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
