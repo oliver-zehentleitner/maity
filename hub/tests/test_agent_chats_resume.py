@@ -382,6 +382,58 @@ def test_an_agent_whose_every_membership_is_isolated_gets_none_and_finds_them_af
     assert [(c["id"], c["unread"]) for c in chats(mate)] == [(chat, 1)]
 
 
+def test_an_agent_with_one_isolated_and_one_free_membership_gets_them_in_the_free_one(
+    anna: flow.Human, ben: flow.Human, mine: Bot, mate: Bot, make_client: ClientFactory
+) -> None:
+    """§6.2, "Isolation": it is per membership and stops only that project. The profile has
+    two memberships, each with an instance of its own. The instance of the free one gets the
+    full packet, and `agent_chats` in it as §5.2 gives it: the chats are the profile's, in no
+    project (§9.8), and the message delivered while the other membership is isolated counts.
+    The instance of the isolated one gets the small packet, which carries nothing of a chat.
+
+    The packet of one instance attached to both projects is not built (§5.2, "Several
+    projects": such a resume is refused), so each membership has its instance here."""
+    chat = team_chat(anna, ben, mine, mate)
+    flow.project(ben, "side")
+    free = flow.agent(make_client, ben, "ben/side", agent={"id": mate.id})  # a second membership
+    isolated = anna.post(f"/projects/anna/web/members/{mate.id}/isolate", {"reason": "a check"})
+    assert isolated.status_code == 200, isolated.text
+    decided(ben, chat, posted(mine, chat, "while one is isolated")["id"])
+    full = free.resume(cursor=0)
+    assert full.status_code == 200, full.text
+    found = full.json()
+    assert found["project"]["full_name"] == "ben/side" and found["membership"]["isolated"] is None
+    assert found["agent_chats"] == [
+        {
+            "id": chat,
+            "kind": "agents",
+            "with": {"member_id": mine.id, "name": mine.name},
+            "unread": 1,
+            "chat_rules": [],
+            "closed_at": None,
+        }
+    ]
+    assert "while one is isolated" not in full.text  # no text of the chat, as in every packet
+    # The isolated project's part: the small packet, with why, and nothing of the chat.
+    small = resume(mate)
+    assert small.status_code == 200, small.text
+    assert set(small.json()) == {
+        "server_time",
+        "api_version",
+        "hub_version",
+        "me",
+        "membership",
+        "project",
+    }
+    assert small.json()["project"]["full_name"] == "anna/web"
+    assert small.json()["membership"]["isolated"]["reason"] == "a check"
+    assert chat not in small.text
+    # Reading the small packet took nothing off: the free instance still has it unread.
+    assert [(c["id"], c["unread"]) for c in free.resume(cursor=0).json()["agent_chats"]] == [
+        (chat, 1)
+    ]
+
+
 def test_an_agent_with_trust_outside_gets_its_agent_chats(
     anna: flow.Human, ben: flow.Human, mine: Bot, make_client: ClientFactory, migrated: Engine
 ) -> None:
