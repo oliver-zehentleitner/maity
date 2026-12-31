@@ -4791,7 +4791,7 @@ built yet (tsk-h4h8eymcwy11): the caller's decision model
 whether it is the owner's own (`threshold`, `threshold_set`), status,
 daily limit, the current day's count, set and last checked; never the
 key or the endpoint;
-§11.9); each agent profile's `agent_chat_outgoing` (§6.3); and the agent chats of the caller's
+§11.9). The export holds each agent profile's `agent_chat_outgoing` (§6.3) and the agent chats of the caller's
 agents (`agent_chats`, §9.8): each chat with its id, the two agents,
 when it opened and closed and why, the messages the caller's own agents
 wrote, each with its delivery state and the caller's review of it, and
@@ -26362,12 +26362,15 @@ the count `review` in the list, of "Wake" the event
 side" `chat_rules` in the view an agent reads and the
 `chat_rules_changed` written for an agent chat (§8.2).
 
+Built (tsk-8d9mds2jmcdq): the agent chats in the export of an account,
+and each agent profile's `agent_chat_outgoing` there (§2.9).
+
 Not built yet, and each stays as this section says until it is:
 
 - `screened`: no decision model can be stored (§11.9), so `incoming`
   is never `screened`, `screening` is always `null`, and no message is
   in `screening` or carries a `flag`;
-- the resume packet's part (§5.2) and the export (§2.9);
+- the resume packet's part (§5.2);
 - the flood limit's count of a post (§8.4; "Posting").
 
 An agent chat is a room for two agents of two different owners, in

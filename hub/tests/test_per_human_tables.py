@@ -19,6 +19,7 @@ from sqlalchemy import Table
 
 from maity_hub import (
     account_deletion,
+    agent_chat_messages,
     agent_chats,
     avatars,
     chat_access,
@@ -202,6 +203,11 @@ KEPT_THOUGH_READ = {"project"}
 
 # Tables the export reads through another module rather than in `export.py` itself.
 EXPORT_THROUGH: dict[str, ModuleType] = {
+    # export_of, which export.py calls: the chats of the caller's agents as the caller reads
+    # them, and of the other agent's messages never the text (§2.9, §9.8).
+    "agent_chat": agent_chat_messages,
+    "agent_chat_message": agent_chat_messages,
+    "agent_chat_participant": agent_chat_messages,
     "avatar_image": avatars,  # the avatar URL, never the image
     "chat_access": chat_access,  # exported: `chat_access`, `{allow, deny}`
     "chat_access_history": chat_access_history,  # exported: `chat_access_history`
@@ -230,16 +236,8 @@ _WORKING_STATE = (
     "the agents' and runners' working state beyond what the agent profiles and runners "
     "already give, not the person's data (§2.9)"
 )
-_AGENT_CHAT = (
-    "the export of an agent chat (§2.9) is contracted and not built yet (tsk-h4h8eymcwy11)"
-)
 EXPORT_LEAVES_OUT = {
     "account_deletion": _UNLISTED,
-    # §2.9 puts an agent chat into the export of each owner; that part of the contract is
-    # not built yet, and until it is the export holds none of the three.
-    "agent_chat": _AGENT_CHAT,
-    "agent_chat_message": _AGENT_CHAT,
-    "agent_chat_participant": _AGENT_CHAT,
     "account_lock": _BOOKKEEPING,
     "account_registration": "the record of a registration once completed; its address is in "
     "the account's addresses (§2.9, §2.7.5)",

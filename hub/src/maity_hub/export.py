@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy import ColumnElement, Connection, and_, or_, select
 
 from maity_hub import (
+    agent_chat_messages,
     avatars,
     chat_access,
     chat_access_history,
@@ -142,6 +143,9 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "chat_access_history": chat_access_history.exported(conn, human_id),  # §9.6, oldest first
         "restricted_texts": _restricted_texts(conn, readers, names),
         "cross_chats": cross_chats.export_of(conn, human_id),
+        # The agent chats of the caller's agents as the caller reads them (§9.8), and of the
+        # other agent's messages never the text (§2.9).
+        "agent_chats": agent_chat_messages.export_of(conn, human_id),
     }
 
 
@@ -999,6 +1003,7 @@ def _agent_profiles(conn: Connection, human_id: str) -> Sequence[Any]:
             t.agent_profile.c.project_texts,
             t.agent_profile.c.public_note_visible,
             t.agent_profile.c.public_note_changes,
+            t.agent_profile.c.agent_chat_outgoing,
             t.agent_profile.c.created_at,
             t.agent_profile.c.deleted_at,
         )
@@ -1135,6 +1140,8 @@ def _agent_views(
                     else None
                 ),
                 "public_note_changes": agent.public_note_changes,
+                # Whether its posts in an agent chat wait for the owner's review (§6.3, §9.8).
+                "agent_chat_outgoing": agent.agent_chat_outgoing,
                 "memberships": [
                     _membership_view(row, names, member_ids) for row in by_agent.get(agent.id, [])
                 ],

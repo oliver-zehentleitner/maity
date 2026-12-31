@@ -48,6 +48,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
+from maity_hub.chunks import chunks
 from maity_hub.clock import ts
 from maity_hub.errors import ApiError, not_found
 from maity_hub.events import Actor, emit
@@ -107,7 +108,11 @@ class Reader:
 def reader_of(conn: Connection, chat_id: str, reader_id: str, *, human: bool) -> Reader | None:
     """The reader of the chat: one of its two owners, or one of its two agents once it is
     admitted. None for everyone else, a waiting agent included."""
-    parts = agent_chats.participants(conn, [chat_id])[chat_id]
+    return _reader_among(agent_chats.participants(conn, [chat_id])[chat_id], reader_id, human=human)
+
+
+def _reader_among(parts: list[Any], reader_id: str, *, human: bool) -> Reader | None:
+    """`reader_of` over a chat's two participants already read."""
     for mine in parts:
         if (human and mine.owner_id == reader_id) or (
             not human and mine.agent_id == reader_id and mine.admitted_at is not None
@@ -326,6 +331,97 @@ def drafts(
         "items": [view(row, reader.role(row)) for row in shown_],
         "next_cursor": paging.cursor(shown_[-1].sent_at, shown_[-1].id, bound) if more else None,
     }
+
+
+# The export ------------------------------------------------------------------------------------
+
+# What the export holds of a message the caller's own agent wrote, and of one the other agent
+# wrote (§2.9): each a choice of fields from `view`, never a field of the stored row.
+EXPORT_OWN = (
+    "id",
+    "seq",
+    "from",
+    "to",
+    "body",
+    "sent_at",
+    "from_instance",
+    "redacted",
+    "redaction",
+    "delivery",
+    "review",
+)
+EXPORT_OTHER = ("seq", "sent_at", "delivery")
+
+
+def export_of(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The agent chats of the owner's agents for `GET /me/export` (§2.9), oldest first: each
+    chat with its id, its two agents, when it opened and closed and why; `messages`, what the
+    owner's own agents wrote, drafts included, as the owner reads them in the chat; and
+    `other_messages`, of what the other agent wrote only `seq`, the time and `delivery`.
+
+    Nothing here decides what the owner reads. Which chats: `agent_chats.shown` as the owner
+    (`None` for one the owner does not read). Which messages: `reads`. What a message shows:
+    `view` in the owner's role for it, of which the export takes the fields named above and
+    changes none. So the export holds nothing the chat's own routes would not answer the same
+    owner, and a change of what a role reads there moves the export with it.
+
+    The statements do not grow with the chats or the messages: the chats, their views and
+    their messages are each read in chunks of ids."""
+    c, p, m = t.agent_chat.c, t.agent_chat_participant.c, t.agent_chat_message.c
+    chats = list(
+        conn.execute(
+            select(t.agent_chat)
+            .join(t.agent_chat_participant, p.conversation_id == c.id)
+            .where(p.owner_id == human_id)
+            .order_by(c.created_at, c.id)
+        ).all()
+    )
+    ids = [chat.id for chat in chats]
+    views = agent_chats.shown(conn, chats, human_id, human=True)
+    parts = agent_chats.participants(conn, ids)
+    rows: dict[str, list[Any]] = {chat_id: [] for chat_id in ids}
+    for chunk in chunks(ids):
+        for row in conn.execute(select(t.agent_chat_message).where(m.conversation_id.in_(chunk))):
+            rows[row.conversation_id].append(row)
+    found = []
+    for chat, shown_ in zip(chats, views, strict=True):
+        reader = _reader_among(parts[chat.id], human_id, human=True)
+        if shown_ is None or reader is None:
+            continue
+        own: list[dict[str, Any]] = []
+        other: list[dict[str, Any]] = []
+        # By `seq`, then what has none, by the time it was posted.
+        for row in sorted(
+            rows[chat.id], key=lambda r: (r.seq is None, r.seq or 0, r.sent_at, r.id)
+        ):
+            if not reads(reader, row):
+                continue
+            role = reader.role(row)
+            seen = view(row, role)
+            if role == AUTHORS_OWNER:
+                own.append({key: seen[key] for key in EXPORT_OWN})
+            else:
+                other.append({key: seen[key] for key in EXPORT_OTHER})
+        found.append(
+            {
+                "id": shown_["id"],
+                "created_at": shown_["created_at"],
+                "closed_at": shown_["closed_at"],
+                "closed_reason": shown_["closed_reason"],
+                "agents": [
+                    {
+                        "id": agent["member_id"],
+                        "name": agent["name"],
+                        "owner_id": agent["owner_id"],
+                        "deleted": bool(agent.get("deleted", False)),
+                    }
+                    for agent in shown_["participants"]
+                ],
+                "messages": own,
+                "other_messages": other,
+            }
+        )
+    return found
 
 
 # The judgement ---------------------------------------------------------------------------------

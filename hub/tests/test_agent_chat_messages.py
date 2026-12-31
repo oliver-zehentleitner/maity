@@ -1364,7 +1364,8 @@ def test_a_deleted_account_keeps_the_messages_for_the_other_owner_and_delivers_n
 ) -> None:
     """§2.9: the chat closes with `account_deleted` and is kept for the other owner, with its
     messages as they were; what was held stays held and reaches nobody; the second deletion
-    removes all of it. The export of §2.9 is not built and holds none of it."""
+    removes all of it. What the other owner's export holds of it then is in
+    `tests/test_agent_chats_export.py`."""
     from maity_hub import account_deletion
 
     chat = foreign_chat(anna, ben, mine, theirs)

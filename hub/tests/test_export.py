@@ -105,6 +105,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "chat_access_history",
         "restricted_texts",
         "cross_chats",
+        "agent_chats",  # §9.8: the chats of the caller's agents, tests/test_agent_chats_export.py
         "preferences_versions",
         "briefing_versions",  # §6.28: the account's own briefing texts, every version
         "account_records",
