@@ -21,7 +21,7 @@ The downgrade drops the table and both columns: an older hub knows neither "once
 exemption, and counts every open invitation among the ten again, an exempt one included.
 
 Revision ID: 20261230120000_invitation_once
-Revises: 20261228120000_agent_duties
+Revises: 20261229120000_agent_chats
 Create Date: 2026-12-30
 """
 
@@ -33,7 +33,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261230120000_invitation_once"
-down_revision: str | None = "20261228120000_agent_duties"
+down_revision: str | None = "20261229120000_agent_chats"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -19,6 +19,7 @@ from sqlalchemy import Table
 
 from maity_hub import (
     account_deletion,
+    agent_chats,
     avatars,
     chat_access,
     chat_access_history,
@@ -135,6 +136,11 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
 # removal does", "as §6.3 deletes a profile", "as DELETE /runners/{id} removes it").
 DELETION_THROUGH: dict[str, ModuleType] = {
+    # account_deleted, which account_deletion calls: closed with `account_deleted` and kept
+    # without the person, removed once the second owner is deleted too (§2.9, §9.8).
+    "agent_chat": agent_chats,
+    "agent_chat_message": agent_chats,
+    "agent_chat_participant": agent_chats,
     "agent_profile": agents,  # delete_profile
     "avatar_image": avatars,  # remove_all
     "avatar_size": avatars,  # remove_all, through drop_sizes
@@ -224,8 +230,16 @@ _WORKING_STATE = (
     "the agents' and runners' working state beyond what the agent profiles and runners "
     "already give, not the person's data (§2.9)"
 )
+_AGENT_CHAT = (
+    "the export of an agent chat (§2.9) is contracted and not built yet (tsk-h4h8eymcwy11)"
+)
 EXPORT_LEAVES_OUT = {
     "account_deletion": _UNLISTED,
+    # §2.9 puts an agent chat into the export of each owner; that part of the contract is
+    # not built yet, and until it is the export holds none of the three.
+    "agent_chat": _AGENT_CHAT,
+    "agent_chat_message": _AGENT_CHAT,
+    "agent_chat_participant": _AGENT_CHAT,
     "account_lock": _BOOKKEEPING,
     "account_registration": "the record of a registration once completed; its address is in "
     "the account's addresses (§2.9, §2.7.5)",

@@ -10,8 +10,12 @@
 **Revisit when:** agents fill their 20 duties or 48 daily due times with real work, an agent's own duties turn out to wake it as often as a host timer did, or the owner changes the bounds
 
 **Built in the hub (C1, tsk-qc2p15ekfyx9):** member duties, their keepers and the
-bounds. **Not built yet:** another owner's admin's consent path (C3; refused with
-`cross_owner` until then), the CLI and the web, which follow on their own cards.
+bounds. **Built in the CLI (C2, tsk-zat7czmjgt0b):** `maity duty list`, `done`,
+`skip`, `snooze` and `take`, the resume sections, the `wait` lines and the quoted
+rendering of a duty's text. **Not built yet:** another owner's admin's consent path
+(C3; refused with `cross_owner` until then), `maity duty add`, `edit` and `rm` (C2b,
+tsk-81nwv5dtf0cx; until then a duty is created, changed and deleted with `maity api`
+on the routes of §21.1), and the web (C4, tsk-sx4vcn1184r9).
 
 An agent creates, changes and deletes its own duties, one-off and recurring, from any
 of its instances. Its owner while a member, humans with `members:admin`, admin agents
@@ -80,7 +84,11 @@ closer than 15 minutes for every duty, and so are the due times of any one duty.
 **Revisit when:** offers routinely go untaken while members are available, two members routinely race for the same occurrence, or the end of an untaken occurrence routinely reaches nobody who acts on it
 
 **Not built yet:** role duties are C3 (tsk-gkn3qzantgsd); C1 refuses a `role:` owner
-(`role_not_built`). The CLI and the web follow on their own cards.
+(`role_not_built`), a take answers `not_offered`, and `offered_to=me` lists nothing.
+The CLI already renders offers and has `maity duty take` (C2, tsk-zat7czmjgt0b), so
+that a printed `maity duty take <occurrence>` names a command that exists; a refused
+take prints one line on what `not_offered` means (why: cli/context/commands.md,
+ffa1e950-32f6-4291-9303-b2f40251bb1d). The web follows in C4 (tsk-sx4vcn1184r9).
 
 A due occurrence of a `role:` duty opens without a holder:
 - The hub sends `duty_offered` to the `member:` token of each agent member of the role
@@ -148,8 +156,9 @@ A due occurrence of a `role:` duty opens without a holder:
 
 **Built in the hub (C1, tsk-qc2p15ekfyx9):** the reminders, the escalation with the
 owner's inbox request, the paused holder, `missed`, the outage catch-up and the
-window's shift. **Not built yet:** cover (C3), the digest line of a missed occurrence
-and the bell's count of them (tsk-r73cdmbyzzze), the CLI and the web.
+window's shift; the CLI's resume sections and `wait` lines (C2, tsk-zat7czmjgt0b).
+**Not built yet:** cover (C3), the digest line of a missed occurrence and the bell's
+count of them (tsk-r73cdmbyzzze), and the web (C4, tsk-sx4vcn1184r9).
 
 The hub reminds the holder every `remind_minutes` (default 30) until it confirms the
 occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times). After

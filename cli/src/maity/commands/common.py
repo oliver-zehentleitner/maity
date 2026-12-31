@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from maity import __version__, clonecheck, hub, inclone, onboarding, textsafe, versioninfo
+from maity import __version__, clonecheck, duties, hub, inclone, onboarding, textsafe, versioninfo
 from maity.session import (
     EXIT_OK,
     CommandError,
@@ -72,6 +72,29 @@ def _chat_rules(session: Session, chat: str, budget: float | None = None) -> lis
 FETCHABLE_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", re.ASCII)
 
 OUTAGE_FILE = "outage.json"  # beside state.json, never in it: see `_Outage`
+
+
+def member_names(session: Session, members: list[str], end: float | None = None) -> duties.Lookup:
+    """member id -> (name, kind), one `GET …/members/{id}` each, for the authors and holders a
+    duty line names (the hub sends bare ids, §21.1); `duty` and `wait` both read them. `end`
+    (time.monotonic) bounds the reads, as `wait` bounds its own; a member the hub does not
+    answer for keeps its id."""
+    found: duties.Lookup = {}
+    for member in members:
+        if member in found or not FETCHABLE_ID.fullmatch(member):
+            continue
+        budget = None if end is None else end - time.monotonic()
+        if budget is not None and budget < 0.5:
+            break
+        try:
+            path = session.project_path("members", member)
+            view = session.client.call("GET", path, timeout=budget)
+        except hub.HubError:
+            continue
+        if textsafe.get(view, "id") == member:
+            kind = textsafe.get(view, "kind")
+            found[member] = (onboarding.label(view), kind if isinstance(kind, str) else None)
+    return found
 
 
 def _utc_now() -> datetime:

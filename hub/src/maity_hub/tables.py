@@ -72,6 +72,17 @@ HEX_SHA256 = 64
 # A verifier sealed by `auth.verifiers`: `s1:` and the base64 of 60 bytes (83), or 64 hex.
 SEALED_VERIFIER = 128
 KEY_ID = 12  # `secretbox.key_id`: 6 bytes, hex
+AGENT_CHAT_FEEDBACK = 2000  # code points of a review's `feedback` (docs/api.md §1.7, §9.8)
+# The six delivery states of an agent chat's message (§9.8, "Delivery"), and which of them
+# have a `seq`: none before the message has left its author's side (`review`, `returned`),
+# always after it has (`screening`, `held`, `delivered`); `dropped` is reached from both.
+AGENT_CHAT_STATES = "state IN ('review', 'returned', 'screening', 'held', 'delivered', 'dropped')"
+AGENT_CHAT_SEQ = (
+    "(state IN ('review', 'returned') AND seq IS NULL)"
+    " OR state = 'dropped'"
+    " OR (state IN ('screening', 'held', 'delivered') AND seq IS NOT NULL)"
+)
+AGENT_CHAT_FLAG = "flag IS NULL OR flag IN ('model_hold', 'model_failed')"
 # A namespace owner is a human or an organisation: one of the two foreign keys, and
 # `owner_id` the same id (docs/api.md §6.25, §6.26).
 OWNER_SHAPE = (
@@ -437,8 +448,12 @@ agent_profile = Table(
     # after, so that its handle is free for a new profile of the same owner at once.
     Column("deleted_at", UtcDateTime),
     Column("live", Boolean, server_default=true()),  # true until deleted; an insert names none
+    # Whether what it writes in an agent chat leaves at once or waits for its owner's review
+    # (§6.3, §9.8 "Outgoing review"): `direct` or `review`, set by its owner, read at the post.
+    Column("agent_chat_outgoing", String(8), nullable=False, server_default="direct"),
     UniqueConstraint("owner_id", "handle", "live"),
     CheckConstraint("live IS NOT FALSE", name="live_true_or_null"),
+    CheckConstraint("agent_chat_outgoing IN ('direct', 'review')", name="agent_chat_outgoing"),
     **MYSQL_TABLE,
 )
 
@@ -2943,6 +2958,125 @@ cross_chat_read = Table(
     _ref("conversation_id", "cross_chat.id", nullable=False, index=True),
     Column("last_seq", BIG_ID, nullable=False),
     PrimaryKeyConstraint("member_id", "conversation_id"),
+    **MYSQL_TABLE,
+)
+
+# An agent chat (§9.8): a room for two agents of two owners, in no project. `created_by` is the
+# owner who opened it. The pair is kept in the order of the two ids (`low_agent_id`,
+# `high_agent_id`), whichever owner opened, and `is_open` is true while the chat is open and
+# NULL once it has closed: the unique constraint over the three lets a pair have one open chat
+# and any number of closed ones, on every engine. A closed chat is never opened again; a new
+# opening is a new row. `next_seq` is the chat's own message counter, from 1.
+agent_chat = Table(
+    "agent_chat",
+    metadata,
+    _id(primary_key=True),
+    _ref("created_by", "human.id", nullable=False),
+    Column("created_at", UtcDateTime, nullable=False),
+    _ref("low_agent_id", "agent_profile.id", nullable=False),
+    _ref("high_agent_id", "agent_profile.id", nullable=False),
+    Column("is_open", Boolean, default=True),
+    Column("closed_at", UtcDateTime),
+    Column("closed_reason", String(32)),
+    _ref("closed_by", "human.id"),  # the owner who closed or declined; null for the hub
+    Column("last_message_at", UtcDateTime),
+    Column("next_seq", BIG_ID, nullable=False),
+    UniqueConstraint("low_agent_id", "high_agent_id", "is_open", name="uq_agent_chat_one_open"),
+    Index("ix_agent_chat_created_by", "created_by", "is_open"),
+    Index("ix_agent_chat_high_agent", "high_agent_id"),
+    CheckConstraint("is_open IS NOT FALSE", name="is_open_true_or_null"),
+    CheckConstraint("low_agent_id < high_agent_id", name="pair_order"),
+    CheckConstraint(
+        "(is_open IS NOT NULL AND closed_at IS NULL)"
+        " OR (is_open IS NULL AND closed_at IS NOT NULL)",
+        name="open_or_closed",
+    ),
+    **MYSQL_TABLE,
+)
+
+# The two agents of an agent chat, the one the opening owner named first (`slot` 0), with the
+# owner each had at the opening: the ids stay when a profile or an account is deleted (§9.8).
+# `admitted_at` is null while the agent waits for its owner's yes; `window_after` is the chat's
+# highest message seq when it was admitted, where its window starts.
+agent_chat_participant = Table(
+    "agent_chat_participant",
+    metadata,
+    _ref("conversation_id", "agent_chat.id", nullable=False),
+    _ref("agent_id", "agent_profile.id", nullable=False),
+    _ref("owner_id", "human.id", nullable=False),
+    Column("slot", Integer, nullable=False),
+    Column("admitted_at", UtcDateTime),
+    Column("window_after", BIG_ID, nullable=False, server_default="0"),
+    PrimaryKeyConstraint("conversation_id", "agent_id"),
+    UniqueConstraint("conversation_id", "slot", name="uq_agent_chat_participant_slot"),
+    Index("ix_agent_chat_participant_agent", "agent_id"),
+    Index("ix_agent_chat_participant_owner", "owner_id"),
+    CheckConstraint("slot IN (0, 1)", name="slot"),
+    **MYSQL_TABLE,
+)
+
+# A message of an agent chat (§9.8, "The message", "Delivery"). `seq` counts inside the chat
+# and is given when the message leaves its author's side, so it is null in `review` and
+# `returned` and on one redacted while in review. `state` is `delivery.state`, `reason` why it
+# is held as the receiving owner reads it, `delivery_by` the owner who moved it last (null for
+# the hub) and `delivery_at` when. `delivered_at` orders what the receiving agent has not read
+# (`read_at` null). The `screening_*` columns are the decision model's (§11.9): since when the
+# message waits, the `set_at` of the model it entered `screening` under, and the claim of the
+# hub that asks. `flag` is what the decision model's verdict left on the message, `model_hold`
+# or `model_failed`, null without one; it stays when the owner releases or drops the message,
+# so it is kept and not read from `state` and `reason`. The screening slice writes it; nothing
+# does yet. `reviewed` says it was posted under its owner's review; `review_*` is the
+# owner's decision. Redaction keeps the row: `body` null, `redaction` the tombstone.
+agent_chat_message = Table(
+    "agent_chat_message",
+    metadata,
+    _id(primary_key=True),
+    _ref("conversation_id", "agent_chat.id", nullable=False),
+    Column("seq", BIG_ID),
+    _ref("author_id", "agent_profile.id", nullable=False),
+    _ref("recipient_id", "agent_profile.id", nullable=False),
+    Column("from_instance", String(INSTANCE)),
+    Column("body", MARKDOWN_TEXT),
+    Column("sent_at", UtcDateTime, nullable=False),
+    Column("state", String(16), nullable=False),
+    Column("reason", String(16)),
+    Column("flag", String(16)),
+    _ref("delivery_by", "human.id"),
+    Column("delivery_at", UtcDateTime, nullable=False),
+    Column("delivered_at", UtcDateTime),
+    Column("read_at", UtcDateTime),
+    Column("screening_since", UtcDateTime),
+    Column("screening_set_at", UtcDateTime),
+    Column("screening_claimed_at", UtcDateTime),
+    Column("screening_claim", String(ID)),
+    Column("reviewed", Boolean, nullable=False, server_default=false()),
+    Column("review_action", String(8)),
+    Column("review_feedback", String(AGENT_CHAT_FEEDBACK)),
+    _ref("review_by", "human.id"),
+    Column("review_at", UtcDateTime),
+    Column("redacted", Boolean, nullable=False, server_default=false()),
+    Column("redaction", JSON_VALUE),
+    UniqueConstraint("conversation_id", "seq", name="uq_agent_chat_message_conversation_id_seq"),
+    Index("ix_agent_chat_message_state", "conversation_id", "state"),
+    Index("ix_agent_chat_message_recipient", "recipient_id", "conversation_id", "state"),
+    Index("ix_agent_chat_message_author", "author_id", "conversation_id", "state"),
+    Index("ix_agent_chat_message_screening", "state", "screening_since"),
+    CheckConstraint(AGENT_CHAT_STATES, name="state"),
+    CheckConstraint(AGENT_CHAT_SEQ, name="seq_shape"),
+    CheckConstraint(AGENT_CHAT_FLAG, name="flag"),
+    CheckConstraint("author_id <> recipient_id", name="two_agents"),
+    **MYSQL_TABLE,
+)
+
+# How far an agent has read an agent chat by its pages (§9.8, "Who reads what"). Only an agent
+# has a mark, its own; every credential of the profile shares it.
+agent_chat_read = Table(
+    "agent_chat_read",
+    metadata,
+    _ref("agent_id", "agent_profile.id", nullable=False),
+    _ref("conversation_id", "agent_chat.id", nullable=False, index=True),
+    Column("last_seq", BIG_ID, nullable=False),
+    PrimaryKeyConstraint("agent_id", "conversation_id"),
     **MYSQL_TABLE,
 )
 

@@ -506,6 +506,12 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
             invitations.void(conn, invitation, HUB)
     # A held decision goes back to the admins while its membership still names it.
     _return_held(conn, human_id)
+    # Its agents' agent chats close with `account_deleted` (§2.9, §9.8), before the profiles
+    # go, whose deletion would close them with another reason; one whose other owner is
+    # deleted already is removed.
+    from maity_hub import agent_chats
+
+    agent_chats.account_deleted(conn, human_id)
     # Its agent profiles, as §6.3 deletes one with `cascade` (§19.1).
     owned = _ids(
         conn,
