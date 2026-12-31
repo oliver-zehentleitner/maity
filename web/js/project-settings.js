@@ -265,7 +265,7 @@ window.Maity = window.Maity || {};
       const choices = [{ value: "", label: M.t("settings.onboarding.no_check_in") }, { value: "coordinator", label: M.t("settings.onboarding.coordinator") }]
         .concat([{ value: "trust:owner", label: M.t("settings.onboarding.trust_owner") }, { value: "trust:admin", label: M.t("settings.onboarding.trust_admin") }])
         .concat(M.trust.ROLES.map((role) => ({ value: "role:" + role, label: Object.hasOwn(ONBOARDING_ROLES, role) ? ONBOARDING_ROLES[role]() : M.t("settings.onboarding.role", { role: M.trust.roleLabel(role) }) })))
-        .concat(own.map((x) => ({ value: "role:" + x.name, label: M.t("settings.onboarding.role", { role: M.trust.roleLabel(x.name, own) }) })))
+        .concat(own.map((x) => ({ value: "role:" + x.name, label: M.t("settings.onboarding.role", { role: M.trust.roleLabel(x.name, own) }), help: M.trust.roleHelp(x.name, own) })))
         .concat(ctx.members.filter((m) => !m.removed_at && !M.trust.guest(m)).map((m) => ({ value: m.id, label: m.kind === "human" ? M.t("settings.onboarding.member_human", { handle: M.dom.handleOf(ctx, m) }) : M.t("settings.onboarding.member_agent", { handle: M.dom.handleOf(ctx, m) }) })));
       if (current.check_in_with && !choices.some((c) => c.value === current.check_in_with)) {
         choices.push({ value: current.check_in_with, label: M.t("settings.onboarding.unavailable", { id: current.check_in_with }) });
@@ -276,7 +276,7 @@ window.Maity = window.Maity || {};
     const fillTarget = (own, wanted) => {
       const choices = choicesOf(own);
       const chosen = choices.some((c) => c.value === wanted) ? wanted : current.check_in_with || "";
-      append(clear(target), choices.map((c) => h("option", { value: c.value, selected: c.value === chosen }, c.label)));
+      append(clear(target), choices.map((c) => h("option", { value: c.value, selected: c.value === chosen, title: c.help || null }, c.label)));
       target.value = chosen;
     };
     fillTarget(M.trust.projectRoles(ctx, (own) => fillTarget(own, target.value)), current.check_in_with || "");

@@ -62,10 +62,13 @@ window.Maity = window.Maity || {};
       fillRole(select, wanted);
       return select;
     };
-    own = M.trust.projectRoles(ctx, (list) => {
-      own = list;
+    own = M.trust.projectRoles(ctx, (arrived) => {
+      own = arrived;
       roles = rolesNow();
       rolePickers.forEach((select) => fillRole(select, select.value));
+      // Entries drawn before the roles came name a role memory's role without its base: drawn
+      // again, unless a deletion is being written, whose reason a redraw would throw away.
+      if (rows.some((e) => e.store === "role") && !list.querySelector("form.memory-delete")) draw();
     });
     roles = rolesNow();
     const field = (id, label, control) => h("div", { class: "field" }, h("label", { for: id }, label), control);

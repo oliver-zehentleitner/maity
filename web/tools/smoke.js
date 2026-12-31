@@ -8576,6 +8576,57 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(orpMemSent.length === 1 && orpMemSent[0][1].store === "role" && orpMemSent[0][1].role === "deployer",
       "own roles: an entry is written to an own role's memory " + JSON.stringify(orpMemPosts));
     win.Maity.api.post = orpPost;
+
+    // The help of an own role is the title of its option in onboarding and the role memory too (review of PR #2943).
+    await go("#/maintainer/maity/board"); await projectSettings("members"); for (let k = 0; k < 4; k++) await tick();
+    const orpHelpCheckIn = orpOpt("onboarding-target", "role:popelwerfer") && orpOpt("onboarding-target", "role:popelwerfer").getAttribute("title");
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/memory"); for (let k = 0; k < 6; k++) await tick();
+    const orpHelpMemory = [orpOpt("memory-role", "popelwerfer") && orpOpt("memory-role", "popelwerfer").getAttribute("title"),
+      orpOpt("memory-role", "deployer") && orpOpt("memory-role", "deployer").getAttribute("title")];
+    expect(orpHelpCheckIn === "throws popels" && JSON.stringify(orpHelpMemory) === JSON.stringify(["throws popels", "a role of this project, with the permissions of Ops"]),
+      "own roles: onboarding's and the role memory's options carry an own role's help as their title " + JSON.stringify([orpHelpCheckIn, orpHelpMemory]));
+
+    // The fixture refuses a role the project does not have as the hub does, unknown_role.
+    const orpNope = await orpPost("/projects/maintainer/maity/events", { kind: "message", type: "notice", to: "role:nope", body: "Anyone?" })
+      .then(() => "sent", (e) => JSON.stringify(e.details && e.details.fields));
+    expect(orpNope === JSON.stringify({ to: "unknown_role" }), "own roles: a message to a role the project does not have is refused unknown_role " + orpNope);
+
+    // The roles arriving late: each picker drawn before the roles read answers keeps the choice made meanwhile, gains
+    // the own roles, and the role memory's entries name their base once it is known.
+    const orpRolesPath = "/projects/maintainer/maity/roles";
+    const orpRolesAnswer = await win.Maity.api.get(orpRolesPath);
+    const orpGet = win.Maity.api.get;
+    let orpRelease = null;
+    const orpHold = () => { win.Maity.api.get = (p, ...rest) => (p === orpRolesPath ? new Promise((done) => { orpRelease = () => done(JSON.parse(JSON.stringify(orpRolesAnswer))); }) : orpGet(p, ...rest)); };
+    const orpLet = async () => { win.Maity.api.get = orpGet; if (orpRelease) orpRelease(); orpRelease = null; for (let k = 0; k < 4; k++) await tick(); };
+    orpHold();
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/message"); for (let k = 0; k < 4; k++) await tick();
+    const orpToBefore = orpValues("message-to").includes("role:deployer");
+    byId("message-to").value = "role:reviewer";
+    await orpLet();
+    expect(!orpToBefore && orpValues("message-to").includes("role:deployer") && byId("message-to").value === "role:reviewer",
+      "own roles: To drawn before the roles answer gains them and keeps the choice made meanwhile " + JSON.stringify([orpToBefore, byId("message-to").value]));
+    await orpPatch("/projects/maintainer/maity", { settings: { onboarding: { check_in_with: "role:deployer" } } });
+    orpHold();
+    await go("#/maintainer/maity/board"); await projectSettings("members"); for (let k = 0; k < 4; k++) await tick();
+    const orpLateBefore = [byId("onboarding-target").value, text(orpOpt("onboarding-target", "role:deployer"))];
+    byId("onboarding-target").value = "trust:admin";
+    await orpLet();
+    const orpLateAfter = [byId("onboarding-target").value, text(orpOpt("onboarding-target", "role:deployer"))];
+    expect(JSON.stringify(orpLateBefore) === JSON.stringify(["role:deployer", "Unavailable member: role:deployer"])
+      && JSON.stringify(orpLateAfter) === JSON.stringify(["trust:admin", "Role: deployer (permissions of Ops)"]),
+      "own roles: onboarding reads a saved own role as unavailable only until the roles answer, and keeps the choice made meanwhile " + JSON.stringify([orpLateBefore, orpLateAfter]));
+    await orpPatch("/projects/maintainer/maity", { settings: { onboarding: { check_in_with: "coordinator" } } });
+    orpHold();
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/memory"); for (let k = 0; k < 6; k++) await tick();
+    const orpMemoryText = () => text(main.querySelector("section.memory-entries"));
+    const orpMemoryBefore = [orpMemoryText().includes("Deploys wait for the release card."), orpMemoryText().includes("deployer (permissions of Ops)"), orpValues("memory-role").includes("deployer")];
+    byId("memory-role").value = "reviewer";
+    await orpLet();
+    expect(JSON.stringify(orpMemoryBefore) === JSON.stringify([true, false, false]) && orpMemoryText().includes("deployer (permissions of Ops)")
+      && orpValues("memory-role").includes("deployer") && byId("memory-role").value === "reviewer",
+      "own roles: the role memory drawn before the roles answer gains them, keeps the choice, and its entries name the base once known " + JSON.stringify(orpMemoryBefore));
+    win.Maity.api.get = orpGet;
   }
   win.Maity.api.patch = owrPatch;
   await owrPatch("/projects/maintainer/maity/members/agt-d", { role: "coder" });
