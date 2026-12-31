@@ -521,12 +521,16 @@ judgement, costs MariaDB nothing new and gives PostgreSQL the wait it
 lacked.
 
 **Shared, not exclusive:** the opening writes none of the other owner's
-entries. Shared, two openings towards the same owner do not wait for
-each other, a foreign key check on that row passes as before, and only
-a writer of that owner's entries, which takes the row exclusively, is
-ordered against the opening. An exclusive lock would serialise every
-opening towards one owner and add waits on every engine that the
-guarantee does not need.
+entries. Shared, two admitted openings towards the same owner do not
+wait for each other, a foreign key check on that row passes as before,
+and only a writer of that owner's entries, which takes the row
+exclusively, is ordered against the opening. When neither of two openings towards the
+same owner is admitted, both file a request to that owner, and
+`chat_request.sync` then takes the row for update that each holds
+shared: the two upgrades meet, which on PostgreSQL is a deadlock, ended
+and run again (below). An exclusive lock would serialise every opening
+towards one owner and add waits on every engine that the guarantee does
+not need.
 
 **What is confirmed and what is inferred:** the design and the
 guarantee are the lead's ruling. How each engine's locks behave (which
@@ -544,10 +548,12 @@ opener's request reaches `principal_locks.lock_human` through
 `notifications/records.personal_request`) meets an opening that holds
 the opener's row and reaches for the other's; and two owners opening
 towards each other at once each hold their own row and reach for the
-other's. On MariaDB an entry that names the opener as a side also takes
-the opener's row shared through its foreign key. The database ends one
-of the two, and it is run again (`db.retrying`, through
-`idempotency.run` and the routes of the lists); the tests force the
+other's; and two openings towards the same owner, neither admitted,
+each hold that owner's row shared and reach for it for update when
+their sync files the request. On MariaDB an entry that names the opener
+as a side also takes the opener's row shared through its foreign key.
+The database ends one of the two, and it is run again (`db.retrying`,
+through `idempotency.run` and the routes of the lists); the tests force the
 first two and require a rerun and no `500`. CI counts: pending the run.
 
 **The lock order this leaves:** only the opening changed: the opener's
@@ -566,15 +572,37 @@ owner's row already waited for the close's lock on it, and the shared
 lock only moves that wait earlier; where the opening's `recheck` then
 reaches for the chat the close holds, the database ends one and it is
 run again, and an opening of the closing chat's own two agents reads
-that chat as open and answers it. The race tests force these. An entry
+that chat as open and answers it. The race tests force these, with a
+schedule per engine for two of them and the same end checked on both.
+On PostgreSQL the close's update of the chat checks only the foreign key
+it changes (`closed_by`, the closing owner's row key-shared), so the
+close runs on to its sync and its wait comes there. On MariaDB InnoDB
+checks the foreign key of every index entry the update rewrites, and
+`is_open` is in `ix_agent_chat_created_by`: the close takes the chat's
+row and then the opener's row shared (`created_by`). So beside an
+opening that holds the opener's row the close waits at its update, and
+the cycle with the opening's `recheck` closes on the opener's row
+instead of the other owner's
+(`test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_run_again`).
+An opening of the closing chat's own agents that comes after the close's
+update waits on the opener's own row for the close's commit and then
+finds the chat closed; it answers the chat while the close stands only
+when it holds its row first and the close waits on it
+(`test_an_opening_of_the_closing_chats_own_agents_answers_that_chat`).
+Both waits were seen with the earlier schedules, which assumed
+PostgreSQL's locks: in CI on MariaDB 11.4 and in review on 11.8. An entry
 write beside an opening is the first cycle above, new on PostgreSQL only
 (MariaDB had it through the foreign key's shared lock), and is the
 accepted rerun. A close beside an entry write is untouched. The sweep's
 own close beside an opening (card tsk-np4ct2srh2zj) is left for
 whichever branch merges second; its expected ends are the chat closed
 with `membership_removed` or left open, never a second close, since the
-sweep checks each chat again inside its own transaction. That the rerun
-after a deadlock happens is asserted by the tests, not yet seen in CI.
+sweep checks each chat again inside its own transaction. The rerun
+after a deadlock has been seen once outside the tests: in review on
+PostgreSQL 17.12, two openings towards the same owner, neither
+admitted, met as above, one was run again, and both answered `201`.
+The forced cycles' reruns are asserted by the tests and wait for the CI
+counts.
 
 **Rejected alternatives:**
 - A plain second read without the lock: it closes the gap on MariaDB

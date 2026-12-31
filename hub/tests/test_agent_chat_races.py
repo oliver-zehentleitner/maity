@@ -366,6 +366,18 @@ def test_two_owners_opening_towards_each_other_at_once_are_run_again(
 # `recheck` then takes Anna's open chats for update, the closing one among them. An opening of
 # the very agents of the closing chat never gets that far: it reads that chat as open, as
 # committed, and answers it (the last case); the crossing needs another agent of Anna's.
+#
+# The engines differ in where the close first meets the opening, so the first and the last case
+# force a schedule per engine and check the same end on both. On PostgreSQL the close's update
+# of the chat checks only the foreign key it changes (`closed_by`, Ben's row key-shared), and it
+# runs on to Ben's sync. On MariaDB InnoDB checks the foreign key of every index entry the
+# update rewrites: `is_open` is in `ix_agent_chat_created_by`, so the close takes the chat's row
+# and then waits for Anna's row shared (`created_by`) while her opening holds it, and an
+# opening that comes after the close's update waits on Anna's row for the close's commit.
+
+
+def _postgres(engine: Engine) -> bool:
+    return engine.dialect.name == "postgresql"
 
 
 def _nothing_held(engine: Engine, humans: list[str], chats: list[str]) -> None:
@@ -420,8 +432,14 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
     stands before his sync. Let go, the close reaches for Ben's row and the opening's `recheck`
     for the closing chat: the database ends one, it is run again, and both end as they would
     one after the other. Before the shared lock the participant's foreign key on Ben's row
-    (key-shared on PostgreSQL, shared on MariaDB) made the same cycle; only its start moved."""
+    (key-shared on PostgreSQL, shared on MariaDB) made the same cycle; only its start moved.
+
+    On MariaDB the close never gets to its sync while the opening stands: its update holds the
+    old chat's row and waits for Anna's (the `created_by` check, above). Let go, the opening's
+    `recheck` reaches for that chat, and the cycle is the same two transactions, the close on
+    Anna's row instead of Ben's; the sync is not held there."""
     caplog.set_level(logging.WARNING, logger="maity_hub.db")
+    postgres = _postgres(migrated)
     chat_id = opened(anna, mine, theirs)["id"]
     assert len(requests(migrated, ben.id)) == 1  # Ben's agent waits
     hers = Bot(make_client, migrated, anna, mine.project)
@@ -429,14 +447,17 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
         monkeypatch, agent_chats, "_opener_yes", lambda conn, me, *_: me == anna.id
     )
     sync_reached, sync_go = _held(
-        monkeypatch, chat_request, "sync", lambda conn, owner: owner == ben.id
+        monkeypatch, chat_request, "sync", lambda conn, owner: postgres and owner == ben.id
     )
     with race(migrated) as r:
         opening_step = r.run(r.first, lambda: opening(anna, hers, theirs))
         try:
             assert yes_reached.wait(FINISH_WITHIN)  # Anna's row, the chat, Ben's row shared
             closing = r.run(r.second, lambda: ben.delete(f"/me/agent-chats/{chat_id}"))
-            assert sync_reached.wait(FINISH_WITHIN)  # the old chat's row updated
+            if postgres:
+                assert sync_reached.wait(FINISH_WITHIN)  # the old chat's row updated
+            else:
+                assert waiting(closing)  # the old chat's row taken, on Anna's row
         finally:
             yes_go.set()
             sync_go.set()
@@ -499,24 +520,48 @@ def test_an_opening_of_the_closing_chats_own_agents_answers_that_chat(
 ) -> None:
     """Ben's close stands as above; Anna opens the same two agents again. She reads the chat
     as open, as committed, and answers it (`200`, step 7) without waiting for Ben's row; the
-    close then commits, and the pair has no open chat until the next opening."""
+    close then commits, and the pair has no open chat until the next opening.
+
+    On MariaDB an opening after the close's update waits on Anna's own row for the close's
+    commit, and then finds the chat closed. There the opening goes first and holds Anna's row;
+    the close takes the chat's row and waits on Anna's (the `created_by` check, above). Let go,
+    the opening reads the chat as open, as committed, while the close's update stands, and
+    answers it; the close then commits. The same end on both engines, and no cycle."""
     caplog.set_level(logging.WARNING, logger="maity_hub.db")
+    postgres = _postgres(migrated)
     chat_id = opened(anna, mine, theirs)["id"]
-    reached, go = _held(
+    close_reached, close_go = _held(
         monkeypatch,
         agent_chat_routes,
         "_shown",
-        lambda conn, chat, reader, **_: reader == ben.id,
+        lambda conn, chat, reader, **_: postgres and reader == ben.id,
+    )
+    open_reached, open_go = _held(
+        monkeypatch,
+        agent_chats,
+        "_own_side",
+        lambda conn, me, *_: not postgres and me == anna.id,
     )
     with race(migrated) as r:
-        closing = r.run(r.first, lambda: ben.delete(f"/me/agent-chats/{chat_id}"))
-        try:
-            assert reached.wait(FINISH_WITHIN)
-            opening_step = r.run(r.second, lambda: opening(anna, mine, theirs))
-            again = finished(opening_step)  # while the close is held: it waited for nothing
-        finally:
-            go.set()
-        closed = finished(closing)
+        if postgres:
+            closing = r.run(r.first, lambda: ben.delete(f"/me/agent-chats/{chat_id}"))
+            try:
+                assert close_reached.wait(FINISH_WITHIN)  # closed, withdrawn, Ben's row held
+                opening_step = r.run(r.second, lambda: opening(anna, mine, theirs))
+                again = finished(opening_step)  # while the close is held: it waited for nothing
+            finally:
+                close_go.set()
+            closed = finished(closing)
+        else:
+            opening_step = r.run(r.first, lambda: opening(anna, mine, theirs))
+            try:
+                assert open_reached.wait(FINISH_WITHIN)  # Anna's row held, nothing read yet
+                closing = r.run(r.second, lambda: ben.delete(f"/me/agent-chats/{chat_id}"))
+                assert waiting(closing)  # the chat's row taken, on Anna's row
+            finally:
+                open_go.set()
+            again = finished(opening_step)  # the close cannot go on before this commits
+            closed = finished(closing)
     assert closed.status_code == 200, closed.text
     assert again.status_code == 200, again.text
     assert again.json()["id"] == chat_id
