@@ -471,8 +471,9 @@ a request.
 **Id:** 78349b5c-8fbf-4af0-81cf-d08c1048d3ce
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** the lead's ruling relayed in the project's messages, 2026-12-30, on card tsk-yar2hteac9zp (an opening and an entry write of the other owner at the same moment); the engine behaviour is this change's reading of `agent_chats.open_chat`, `chat_access._lock`, `chat_access.hold_entries`, `chat_rules.announcing` and `agent_chats.recheck`, 2026-12-30
+**Evidence:** confirmed
+**Source:** the lead's ruling relayed in the project's messages, 2026-12-30, on card tsk-yar2hteac9zp (an opening and an entry write of the other owner at the same moment); the engine behaviour is this change's reading of `agent_chats.open_chat`, `chat_access._lock`, `chat_access.hold_entries`, `chat_rules.announcing` and `agent_chats.recheck`, 2026-12-30; review runs of `hub/tests/test_agent_chat_races.py`, 2026-12-31: reviewer instance 22c5 at 3853b4b5 (hub seq 342085, PostgreSQL 17.12) and reviewer instance zasx at 95cdbb9e (hub seq 342261/342262, MariaDB 11.8.10 and PostgreSQL 17.12)
+**Verification:** corroborated — the race tests passed in each review run, 26 passed per engine; CI on MariaDB 11.4 at 3853b4b5 failed the two schedules that assumed PostgreSQL's locks, which 95cdbb9e reworks
 **See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-30
 **Revisit when:** the slice that lets a message be posted arrives (H4, card tsk-5gey0jtjcpn3), or a write of an owner's entries stops taking `chat_access._lock` first
 
@@ -524,13 +525,13 @@ lacked.
 entries. Shared, two admitted openings towards the same owner do not
 wait for each other, a foreign key check on that row passes as before,
 and only a writer of that owner's entries, which takes the row
-exclusively, is ordered against the opening. When neither of two openings towards the
-same owner is admitted, both file a request to that owner, and
-`chat_request.sync` then takes the row for update that each holds
-shared: the two upgrades meet, which on PostgreSQL is a deadlock, ended
-and run again (below). An exclusive lock would serialise every opening
-towards one owner and add waits on every engine that the guarantee does
-not need.
+exclusively, is ordered against the opening. When neither of two
+openings towards the same owner is admitted, both file a request to
+that owner, and `chat_request.sync` then takes the row for update that
+each holds shared: the two upgrades meet, which on PostgreSQL is a
+deadlock, ended and run again (below). An exclusive lock would serialise
+every opening towards one owner and add waits on every engine that the
+guarantee does not need.
 
 **What is confirmed and what is inferred:** the design and the
 guarantee are the lead's ruling. How each engine's locks behave (which
@@ -538,8 +539,10 @@ mode waits for which, and that the remaining cycles below are reported
 as deadlocks and run again) is this change's reading of the code and of
 the engines' documented lock modes. The race tests
 (`hub/tests/test_agent_chat_races.py`) force each interleaving on
-PostgreSQL and MariaDB in CI; they could not run where this was
-written, which is why the entry says `inferred`.
+PostgreSQL and MariaDB; they could not run where this was written, but
+the review runs did (26 passed on PostgreSQL 17.12 at 3853b4b5, and 26
+each on MariaDB 11.8.10 and PostgreSQL 17.12 at 95cdbb9e), which is
+why the entry says `confirmed`.
 
 **The cycles that remain, all run again:** on PostgreSQL and MariaDB a
 writer of the other owner's entries that holds their row and then
@@ -553,8 +556,10 @@ each hold that owner's row shared and reach for it for update when
 their sync files the request. On MariaDB an entry that names the opener
 as a side also takes the opener's row shared through its foreign key.
 The database ends one of the two, and it is run again (`db.retrying`,
-through `idempotency.run` and the routes of the lists); the tests force the
-first two and require a rerun and no `500`. CI counts: pending the run.
+through `idempotency.run` and the routes of the lists); the tests force
+the first two and require a rerun and no `500`. They passed in the
+review runs: 26 of 26 on PostgreSQL 17.12, and 26 of 26 on MariaDB
+11.8.10.
 
 **The lock order this leaves:** only the opening changed: the opener's
 row, the chat's insert, the other owner's row shared, the participants
@@ -601,8 +606,10 @@ sweep checks each chat again inside its own transaction. The rerun
 after a deadlock has been seen once outside the tests: in review on
 PostgreSQL 17.12, two openings towards the same owner, neither
 admitted, met as above, one was run again, and both answered `201`.
-The forced cycles' reruns are asserted by the tests and wait for the CI
-counts.
+The forced cycles' reruns are asserted by the tests, which passed in
+the review runs (26 on PostgreSQL 17.12, 26 on MariaDB 11.8.10). The
+CI run on MariaDB 11.4 found the two schedules that assumed
+PostgreSQL's locks, and those were reworked into a schedule per engine.
 
 **Rejected alternatives:**
 - A plain second read without the lock: it closes the gap on MariaDB
