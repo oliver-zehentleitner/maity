@@ -28,7 +28,7 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from typing import Any, TypeGuard
 
-from maity import pointer
+from maity import duties, pointer
 from maity.names import GLOBAL_NAME
 from maity.textsafe import clean, get, inline, obj, quote
 
@@ -150,6 +150,21 @@ def _names(packet: dict[str, Any]) -> dict[str, str]:
         (me.get("member_id"), "agent", handle, mine),
     ]  # fmt: skip
     return shown_names(members)
+
+
+def _duty_lookup(packet: dict[str, Any], names: dict[str, str]) -> duties.Lookup:
+    """member id -> (name, kind) for the authors of the duties' texts (§21.1, "Whose text"):
+    the packet's peers and this member. An author it does not hold is shown by its id."""
+    found: duties.Lookup = {}
+    for peer in _items(packet.get("peers")):
+        member = peer.get("member_id")
+        if isinstance(member, str) and member in names:
+            kind = peer.get("kind")
+            found[member] = (names[member], kind if isinstance(kind, str) else None)
+    me = get(packet, "me", "member_id")
+    if isinstance(me, str) and me in names:
+        found[me] = (names[me], "agent")
+    return found
 
 
 def _key(handle: str) -> str:
@@ -644,6 +659,19 @@ def _is_for_me(event: dict[str, Any], tokens: set[str], member: Any) -> bool:
     return isinstance(changed, list) and bool(_MEMBER_CHANGES_FOR_ME.intersection(changed))
 
 
+def _own_checkpoint(event: dict[str, Any], me: dict[str, Any]) -> bool:
+    """A `task_checkpoint` this very instance wrote (same member, same instance): the card's
+    latest checkpoint is in the work section already. A sibling's stays, a team instance may take
+    over from it; anything missing keeps the event (an empty wake is better than a missed one)."""
+    if event.get("kind") != "task_checkpoint":
+        return False
+    actor = obj(event.get("actor"))
+    return all(
+        isinstance(mine := actor.get(key), str) and mine and mine == me.get(key)
+        for key in ("member_id", "instance")
+    )
+
+
 def _not_shown(left: list[dict[str, Any]], earlier: int) -> str:
     """`Not shown: <n> events (<k> <kind>, …; <m> earlier for you)`, kinds by count."""
     counts: dict[str, int] = {}
@@ -662,6 +690,8 @@ def _events(
 ) -> list[str]:
     events = obj(packet.get("events"))
     items = [e for e in _items(events.get("items")) if e.get("kind") != "ticker"]
+    me = obj(packet.get("me"))
+    items = [e for e in items if not _own_checkpoint(e, me)]  # neither shown nor counted
     left: list[dict[str, Any]] = []
     if compact:
         tokens = _for_me(packet)
@@ -785,11 +815,17 @@ def _next_step(
         if get(packet, "hints", "duty") == "supervised":
             return f"{park}. {RUNNER_WAKES}"
         return f"{park}, then `maity wait`."
+    # §21.5: a due duty comes before any card.
+    duty = duties.next_duty(packet)
+    first_duty = f"{duty}, then " if duty else ""
     if claims:
         card = inline(claims[0].get("id"))
-        return _then_wait(packet, f"{read_first}continue {card} from its checkpoint")
+        return _then_wait(packet, f"{read_first}{first_duty}continue {card} from its checkpoint")
     if assigned:
-        return _then_wait(packet, f"{read_first}maity claim {inline(assigned[0].get('id'))}")
+        claim = f"maity claim {inline(assigned[0].get('id'))}"
+        return _then_wait(packet, f"{read_first}{first_duty}{claim}")
+    if duty:
+        return _then_wait(packet, f"{read_first}{duty}")
     if board_empty and is_admin(packet):
         state = get(packet, "project", "state")
         if state == "archived":
@@ -1265,6 +1301,12 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
         ("Unread chats:", _unread_chats(packet)),
         ("Cross-project chats:", _cross_chats(packet)),
         *([(ticker[0], ticker[1:])] if (ticker := _ticker(packet)) else []),
+        # §21.5: before the handover, never cut; a packet without `duties` (an older hub) has none.
+        ("Duties due:", duties.due_lines(packet, slug, _duty_lookup(packet, names))),
+        (
+            "Duties offered to your role:",
+            duties.offered_lines(packet, slug, _duty_lookup(packet, names)),
+        ),
     ]
     for title, lines in sections:
         if lines:
