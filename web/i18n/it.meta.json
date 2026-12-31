@@ -18911,9 +18911,17 @@
     "en": "2e2b1e830048df93",
     "text": "398aa6f89306f650"
   },
+  "runners.pair.service.repair_check": {
+    "en": "20422072c994f812",
+    "text": "75090943f6fddc96"
+  },
   "runners.pair.service.repair_line": {
     "en": "d655183882f716a9",
     "text": "16dc656cbbb264af"
+  },
+  "runners.pair.service.repair_start": {
+    "en": "3c46b0c1069b8346",
+    "text": "65fb1a72f9783382"
   },
   "runners.pair.service.repair_stop": {
     "en": "9e9b7213663b3f1e",
