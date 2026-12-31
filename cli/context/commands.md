@@ -1398,6 +1398,54 @@ waiting for their human in the terminal.
 - Body caps at 10 lines or 1000 characters: the realistic rejoin then
   printed about 10 KB.
 
+## The writer's own checkpoint is left out of its own resume text only; a checkpoint stays an event
+
+**Id:** 3c697ae9-b608-4c67-ace1-aae4eeaa2af9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-s2vvtk8echsc; the owner's decision req-45686s38qtaq and the balance note req-y22t2vvv184m ("an empty wake is better than a missed one"); the lead's ruling seq 330242 ("CLI renderer only, and keep the event whenever anything is unclear"), which also approved the `--full` text and matching on the actor only; measured: 173 `task_checkpoint` events in 24 h, 7.1 % of all events; docs/api.md §13
+**See:** commands.md — 9b8bc3dd-e1e2-4515-b152-56cb9f8dca17 — as of 2026-12-26
+**See:** https://github.com/oliver-zehentleitner/maity — 8917fab9-b6d2-46ba-ac37-0b7da7bdb587 — as of 2026-12-26
+**Revisit when:** the hub trims the packet to what the text shows, or a checkpoint stops being written as an event
+
+"Events since your last session:" of `maity resume` and `join`, the
+compact and the `--full` text alike, leaves out a `task_checkpoint`
+whose `actor` is this instance itself: the same `member_id` and the
+same `instance` as the packet's `me`, both non-empty strings. Such an
+event is neither shown nor counted under `Not shown` nor as "earlier
+for you". A sibling instance's checkpoint stays listed, and so does
+one where any piece is missing (an actor without `instance`, as
+through a bridge; an older packet without `me.instance`; a human or
+runner actor). Only the actor decides, not the audience. `--json` and
+the stored `last-resume.json` keep the event unchanged, and the card's
+latest checkpoint still shows in the work section ("next step (as
+#<instance> wrote it)") and in "continue <card> from its checkpoint",
+which read the card, not the events.
+
+**Reason:** the writer already has its own checkpoint in the work
+section and the `Next:` line; listing it again under the events spent
+the agent's context on news it wrote itself (173 of the events in 24
+hours, 7.1 %). A sibling's checkpoint is different: a team instance
+may take over from it, so it stays. When anything is unclear the
+event stays, as an empty wake is better than a missed one.
+
+A checkpoint stays an event, and is not only written onto the card,
+because the card keeps only the latest checkpoint: the events keep
+the history of the earlier ones, which a reader of `GET /events`, a
+sibling taking over and the hub itself use (the fill of the card's
+last head reads the `task_checkpoint` events, hub/context/persistence.md
+8917fab9). The measure of `task_checkpoint` per token is therefore
+unchanged: the event is still written, only one reader's text leaves
+it out.
+
+**Rejected alternatives:**
+- Leaving it out at the hub, in the resume packet: `--json` and the
+  stored packet would change, and every other reader of the packet
+  would lose the event.
+- Not writing the event at all: the card keeps only the latest
+  checkpoint, so the history of the earlier ones would be gone.
+
 ## `maity dormant` prints only what the hub stored for this instance
 
 **Id:** 6bd39e05-8c82-4a13-b387-cdd472fad896
@@ -1582,6 +1630,45 @@ setup runs before any task.
 
 **Rejected alternative:** moving the whole identity above the briefing to
 satisfy both words: a larger reorder of the text that nothing here asks for.
+
+## The resume prints "What's new for agents" after the rules and before the work
+
+**Id:** d506a626-e818-4156-84b3-cb632995ad8f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-htnm4d3x8s4r (2026-12-30), child of tsk-ev8t8z1rgmg3; docs/api.md §5.2 `whats_new`, "The CLI" and "Whose text", which leave the block's place among the sections to the row of `maity resume` in §13; the builder's plan on the card, note nte-cvbsgdsaghzw
+**Revisit when:** §13 names another place for the block, or the resume text moves the rules or the work sections
+
+`join` and `resume` print the packet's `whats_new` as a block of its
+own, `What's new for agents since <since> (this hub: <to>):`, right
+after the rules, the preferences and the `Keep the Why:` line and
+before the work (`Cards you hold:` and the sections after it), in the
+compact and the `--full` text alike. Its text is the hub's, printed
+unquoted through `inline`, so escapes show and no note starts a line of
+its own. The compact text keeps the first 10 notes of the packet
+(`COMPACT_NOTES`), leaves out a release none of whose notes is among
+them, and points at `maity resume --full` for the rest. A cut packet
+ends the block with the notes left out and the changelog address of
+the oldest release held, in both texts. A packet without the field, or
+with no note in it, prints nothing.
+
+**Reason:** the notes say what the hub can do now, the hub's own text
+like the rules, so they stand beside the rules and are read before the
+agent acts on its cards. They ask for no action, so they are not among
+the work, the requests, the duties, the handover and the events, which
+the agent acts on; the memory, isolation and pause, the position, the
+check-in and the briefing stay first.
+
+**Rejected alternatives:**
+- At the top, before the memory, as the maintenance line is placed in
+  §5.2: the memory comes first by §19.3, and a release note does not
+  change what the agent does in this session the way a maintenance
+  window does.
+- Among the sections after the work, beside the ticker: those are
+  history and announcements counted and cut; an agent that reads only
+  its cards and `Next:` would act on a card before it read that the
+  hub changed how that work is done.
 
 ## Unread chats in the resume, and a `wait` timeout that checks them within its own deadline
 
@@ -2197,6 +2284,40 @@ contract change to the contract owner before it is written.
 **Rejected alternative:** subcommands that wrap `/me/cross-chats`. They
 would name a surface the contract does not have, and the resume would
 then have to point at that command instead of the GET §13 writes.
+
+## Agent chats are named on resume and in `wait` with their GET, several `wait` lines as one message
+
+**Id:** 42a3bc41-82d8-43c8-88b8-fa96385ae8b3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-2yx8vd3qjq7r, its approved plan; docs/api.md §5.2 `agent_chats`, §9.6 "Rules per side" and §13 "Agent chats"
+**Revisit when:** §13 names a command for an agent chat, or `wait` prints its event lines as a list
+**See:** commands.md#a-cross-project-group-chat-is-named-on-resume-with-its-get-not-a-command-of-its-own — 91ed5bc4-f196-4cba-9e52-4768856d055f — as of 2026-12-29
+
+`maity resume` prints `Agent chats:` after the cross-project block, as
+that block does with its GET, and `maity wait` names an
+`agent_chat_message` by its reason and an agent chat's
+`chat_rules_changed` with the GET that reads it; there is no command of
+its own and never a message text. The rules of a chat stand under its
+line, indented, without the `In:` line; every chat with rules is listed,
+of the rest at most 10. A `chat_rules_changed` that names several agent
+chats gets one line per chat, returned by `_event_line` as one string
+joined with a line break and `maity: `, which `_err` keeps. The resume
+checks a chat id with a copy of `FETCHABLE_ID`, a test holding the two
+the same, and names an id it would not put in a path without the GET,
+as `wait` does.
+
+**Reason:** `_event_line` stays the one place a wake's line is made, one
+string per event, so the poll loop that prints it is not touched. The
+resume module cannot import `commands.common`, which imports it, and the
+pattern stays where the commands read it.
+
+**Rejected alternative:** `_event_line` returning a list and the poll
+loop printing each item, which changes its contract, read by the poll
+loop and the wait tests, for every event to serve one kind. Moving
+`FETCHABLE_ID` into the resume module, which changes `commands.common`
+for one check.
 
 ## `wait` resolves `--for` and its cursor inside the loop's retry, with no retry of its own for that
 

@@ -609,6 +609,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
       "header: one ResizeObserver watches every header row with a fade, the tabs' row and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
   }
+  // A row that left the page is let go as soon as the observer reports it (review of #2115): with the fake
+  // DOM's `isConnected`, a row of an earlier header that the observer still watched is unobserved on its report,
+  // and one still in the page is kept.
+  {
+    Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+      get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+    const watcher = sizeWatchers[0];
+    const loose = document.createElement("nav");
+    const kept = vRow.childNodes[0];
+    let pruned = null;
+    try {
+      watcher.observe(loose);
+      watcher.fn([{ target: loose }, { target: kept }]);
+      pruned = [!watcher.watched.has(loose), watcher.watched.has(kept)];
+    } finally {
+      watcher.unobserve(loose);
+      delete Node_.prototype.isConnected;
+    }
+    expect(JSON.stringify(pruned) === JSON.stringify([true, true]),
+      "header: the size observer lets a row go once it reports it out of the page, and keeps the ones in it " + JSON.stringify(pruned));
+  }
   // The links share the tabs' line (tsk-epkwyqrryhx7): the block stands at the tabs' right, whole, while it
   // leaves room for the current tab clear of the 32 px fade on either side; once it would not, the tabs'
   // row is stacked and the block a line of its own right above the views (after the tabs menu either way,
@@ -5884,6 +5905,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts it, shows its status and log, and checks it " + JSON.stringify(rpLines));
   // The re-pair's start has the first pairing's status and log lines (review A3245), each with
   // its copy button and none inside a sentence.
+  // Its start and its check say what they do at a re-pair (review of #2123), not the first pairing's installs and logins.
+  expect(text(rpService).includes("Start the service again; it comes up with the new credential:")
+    && text(rpService).includes("Check it as its user; it says what is still missing:")
+    && !text(rpService).includes("installs the tools you picked") && !text(rpService).includes("Once the tools and the forge are logged in"),
+    "runners: a service's re-pair has its own words for the start and the check");
   expect(text(rpService).includes("See its status and its log:")
     && text(rpService).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:")
     && !rpService.querySelector("code")
@@ -5986,6 +6012,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the empty state, with the pairing form open at once (tsk-raghxwjf3e0e)");
   expect(!emptyFocused.includes("pair-name") && document.activeElement !== byId("pair-name"),
     "runners: the empty state's open form takes no focus, nothing was pressed " + JSON.stringify(emptyFocused));
+  {
+    // A pairing line that expires unused while no runner is paired at all (review of #2123): the next read says so
+    // in the line's place and stops waiting, as it does beside runners.
+    const exPost = win.Maity.api.post;
+    let exAsked = 0;
+    win.Maity.api.post = (p, b) => (p === "/runners/enrollments"
+      ? (exAsked++, exPost(p, b).then((e) => Object.assign({}, e, { expires_at: new Date(Date.now() - 1000).toISOString() }))) : exPost(p, b));
+    byId("pair-name").value = "lone-box";
+    main.querySelector("form.pair-form").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.Maity.api.post = exPost;
+    // The page reads its runners at once after the line is made, so the expired line may be gone already here.
+    const exShown = exAsked === 1 && !!main.querySelector(".pair-wait");
+    await fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+    const exSteps = main.querySelectorAll(".pair-line-step").map((s) => text(s));
+    const exWait = main.querySelector(".pair-wait") ? text(main.querySelector(".pair-wait")) : null;
+    expect(exShown && exSteps.length > 0 && exSteps.every((s) => s === "The line expired unused; create a new one.") && !main.querySelector(".pair-line-step pre")
+      && exWait === "" && text(main).includes("No runner yet."),
+      "runners: with no runner paired, a line that expired unused leaves the page and says so " + JSON.stringify([exShown, exSteps, exWait]));
+  }
   emptyProto.focus = emptyFocus; document.activeElement = undefined;
   win.Maity.api.getAll = realAll2;
   // Leaving a view: until the next one is drawn, the old one stays on screen but takes no
@@ -32312,6 +32357,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(rtHeads.length === 1 && lgHeads.length === 1 && outHeads.length === 0 && outSignIn,
       "boot order: the root and the sign-in, signed in, ask one head (the page they lead to); a visitor's sign-in none "
       + JSON.stringify([rtHeads.length, lgHeads.length, outHeads.length, outSignIn]));
+    // The second factor's mail link returns before the context as well (review of #2036, nit): with the sign-in
+    // complete it says so and leads nowhere, and its drawing asks no head that would only be dropped.
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+    A.length = 0;
+    await go("#/sign-in/second-factor/email"); for (let k = 0; k < 10; k++) await tick();
+    const mlHeads = A.filter((x) => x === HEAD);
+    const mlPath = win.Maity.route.current().path;
+    expect(mlPath === "/sign-in/second-factor/email" && mlHeads.length === 0,
+      "boot order: the second factor's mail link, signed in, asks no notifications head " + JSON.stringify([mlPath, mlHeads.length, A]));
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
   }
 
