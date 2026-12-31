@@ -174,7 +174,7 @@ window.Maity = window.Maity || {};
               await M.api.del("/people/" + encodeURIComponent(item.handle) + "/contact");
               const hadFocus = li.contains(document.activeElement);
               // The neighbouring rows, read before the removal (the smoke's DOM has no previousSibling).
-              const rows = list.childNodes.filter((n) => n.nodeType === 1);
+              const rows = Array.from(list.childNodes).filter((n) => n.nodeType === 1);
               const at = rows.indexOf(li);
               const next = rows[at + 1] || null, prev = at > 0 ? rows[at - 1] : null;
               li.remove();
