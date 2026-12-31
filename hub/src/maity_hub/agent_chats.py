@@ -14,8 +14,8 @@ is never written over (`_close`, one conditional `UPDATE`). A chat closes when a
 it, when an owner says no or a deny entry comes to cover the pair, when an agent's last active
 membership ends or its profile is deleted, and when an owner's account is deleted.
 
-The messages are `agent_chat_messages`'. The review, the redaction, the rules per side, the
-resume packet and the export are later parts of §9.8.
+The messages are `agent_chat_messages`'. The resume packet's `agent_chats` is `resume_packet`
+here. The review, the redaction, the rules per side and the export are later parts of §9.8.
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ OPEN_PER_OWNER = 200  # open chats per owner that the owner opened (§1.7)
 # `POST /me/agent-chats`: 20 calls an hour per human, whatever their outcome (§1.7), counted
 # for the instance.
 OPENINGS = Limiter(20, 3600, name="agent_chats.OPENINGS")
+PACKET = 50  # the agent chats of a resume packet (§5.2)
 CLOSED_BY_OWNER = "closed_by_owner"
 DECLINED = "declined"
 MEMBERSHIP_REMOVED = "membership_removed"
@@ -620,6 +621,34 @@ def _counts(conn: Connection, chat_ids: list[str], column: Any, state: str, ids:
     return found
 
 
+def _unread_by(agent_id: str) -> Any:
+    """SQL for a message that is unread by the agent (§9.8, "Who reads what"): one of the
+    other side that was delivered to it and that no call has returned to it yet. A message
+    held for it, dropped, under review or returned is none."""
+    m = t.agent_chat_message.c
+    return and_(m.recipient_id == agent_id, m.state == "delivered", m.read_at.is_(None))
+
+
+def _unread(conn: Connection, chat_ids: Sequence[str], agent_id: str) -> dict[str, int]:
+    """Per chat, the agent's `unread`; a chat without any is not in the answer."""
+    m = t.agent_chat_message.c
+    found: dict[str, int] = {}
+    for part in chunks(chat_ids):
+        for chat_id, n in conn.execute(
+            select(m.conversation_id, func.count())
+            .where(m.conversation_id.in_(part), _unread_by(agent_id))
+            .group_by(m.conversation_id)
+        ):
+            found[chat_id] = int(n)
+    return found
+
+
+def _gone(profile: Any, owner: Any) -> bool:
+    """Whether an agent is named no more: its profile is deleted, by itself or with its
+    owner's account."""
+    return profile.deleted_at is not None or owner.deleted_at is not None
+
+
 def shown(
     conn: Connection, chats: Sequence[Any], reader_id: str, *, human: bool, item: bool = False
 ) -> list[dict[str, Any] | None]:
@@ -642,18 +671,7 @@ def shown(
         held = _counts(conn, ids, m.recipient_id, "held", mine)
         review = _counts(conn, ids, m.author_id, "review", mine)
     elif item:
-        for part in chunks(ids):
-            for chat_id, n in conn.execute(
-                select(m.conversation_id, func.count())
-                .where(
-                    m.conversation_id.in_(part),
-                    m.recipient_id == reader_id,
-                    m.state == "delivered",
-                    m.read_at.is_(None),
-                )
-                .group_by(m.conversation_id)
-            ):
-                unread[chat_id] = int(n)
+        unread = _unread(conn, ids, reader_id)
 
     def incoming(part: Any, other: Any, pair_is_team: bool) -> str:
         judged = chat_gate.pair(
@@ -673,7 +691,7 @@ def shown(
 
     def participant(part: Any, other: Any, pair_is_team: bool) -> dict[str, Any]:
         profile, owner = profiles[part.agent_id], humans[part.owner_id]
-        gone = profile.deleted_at is not None or owner.deleted_at is not None
+        gone = _gone(profile, owner)
         reads_own = reader_id in (part.agent_id, part.owner_id)
         view: dict[str, Any] = {
             "member_id": part.agent_id,
@@ -779,15 +797,13 @@ def _last_for(reader_id: str, *, human: bool) -> Any:
     )
 
 
-def listing(
-    conn: Connection, reader_id: str, *, human: bool, limit: int, cursor: str | None, bound: str
-) -> dict[str, Any]:
-    """`GET /me/agent-chats` (§9.8, "The list"), newest activity first: for a human every
-    agent chat of their agents, closed ones included; for an agent the chats it is admitted
-    to. The activity is the reader's own (`_last_for`)."""
+def _chats_of(reader_id: str, *, human: bool) -> tuple[Any, Any]:
+    """The reader's chats as a query, each row with `reader_last`, and the activity the reader
+    orders them by: for a human every agent chat of their agents, for an agent the chats it is
+    admitted to, never one in which it waits. The activity is the reader's own (`_last_for`),
+    and the chat's opening where the reader reads no message yet."""
     c, p = t.agent_chat.c, t.agent_chat_participant.c
     last = _last_for(reader_id, human=human)
-    activity = func.coalesce(last, c.created_at)
     query = select(t.agent_chat, last.label("reader_last")).join(
         t.agent_chat_participant, p.conversation_id == c.id
     )
@@ -795,6 +811,17 @@ def listing(
         query = query.where(p.owner_id == reader_id)
     else:
         query = query.where(p.agent_id == reader_id, p.admitted_at.is_not(None))
+    return query, func.coalesce(last, c.created_at)
+
+
+def listing(
+    conn: Connection, reader_id: str, *, human: bool, limit: int, cursor: str | None, bound: str
+) -> dict[str, Any]:
+    """`GET /me/agent-chats` (§9.8, "The list"), newest activity first: for a human every
+    agent chat of their agents, closed ones included; for an agent the chats it is admitted
+    to. The activity is the reader's own (`_last_for`)."""
+    c = t.agent_chat.c
+    query, activity = _chats_of(reader_id, human=human)
     if cursor is not None:
         at, row_id = paging.uncursor(cursor, bound)
         query = query.where(or_(activity < at, and_(activity == at, c.id < row_id)))
@@ -805,3 +832,59 @@ def listing(
         paging.cursor(_activity_of(page[-1]), page[-1].id, bound) if extra and page else None
     )
     return {"items": [i for i in items if i is not None], "next_cursor": next_cursor}
+
+
+# The resume packet -----------------------------------------------------------------------------
+
+
+def rules_for(conn: Connection, agent_id: str, chat_ids: Sequence[str]) -> dict[str, list[Any]]:
+    """Per open chat, `chat_rules` as the agent reads them on its item of the packet (§9.6,
+    "Rules per side"): what its own owner's entries that cover the pair bind it to there. The
+    rules per side of an agent chat are not built yet, so no chat has any and every item
+    carries `[]`. This is the one place they come in, for all the packet's chats at once: a
+    read per chat would make the resume cost more with every chat."""
+    return {}
+
+
+def resume_packet(conn: Connection, agent_id: str) -> list[dict[str, Any]]:
+    """`agent_chats` of the resume packet (§5.2): the chats the agent is admitted to and that
+    are open, and a closed one while a message delivered to it there is unread; newest
+    activity first, the chat with the higher id first where two have the same, at most 50
+    after that order. Everything of it is what this agent reads (§9.8, "Who reads what"):
+    the place in the order is `_last_for`'s, `unread` and whether a closed chat is listed are
+    `_unread_by`'s, so a message held for the agent, dropped, under review or returned moves
+    nothing, counts nothing and brings no chat in. Five statements for any number of chats,
+    one where there is none."""
+    c, m = t.agent_chat.c, t.agent_chat_message.c
+    query, activity = _chats_of(agent_id, human=False)
+    waits = select(m.id).where(m.conversation_id == c.id, _unread_by(agent_id)).exists()
+    chats = conn.execute(
+        query.where(or_(c.is_open.is_(True), waits))
+        .order_by(activity.desc(), c.id.desc())
+        .limit(PACKET)
+    ).all()
+    if not chats:
+        return []
+    ids = [chat.id for chat in chats]
+    parts = participants(conn, ids)
+    others = {chat_id: next(p for p in parts[chat_id] if p.agent_id != agent_id) for chat_id in ids}
+    profiles, humans = _people(conn, list(others.values()))
+    unread = _unread(conn, ids, agent_id)
+    rules = rules_for(conn, agent_id, [chat.id for chat in chats if chat.closed_at is None])
+    found: list[dict[str, Any]] = []
+    for chat in chats:
+        other = others[chat.id]
+        profile, owner = profiles[other.agent_id], humans[other.owner_id]
+        name = None if _gone(profile, owner) else global_name(owner.handle, profile.handle)
+        found.append(
+            {
+                "id": chat.id,
+                "kind": "agents",
+                "with": {"member_id": other.agent_id, "name": name},
+                "unread": unread.get(chat.id, 0),
+                # A closed chat takes no message, so no rule binds there (§9.6).
+                "chat_rules": rules.get(chat.id, []),
+                "closed_at": ts(chat.closed_at),
+            }
+        )
+    return found

@@ -15,6 +15,7 @@ from maity_hub import (
     CLI_VERSION,
     __version__,
     access,
+    agent_chats,
     agent_owners,
     attached,
     availability,
@@ -816,6 +817,8 @@ def _packet(
         **_handover(conn, mine, caller, cursor, events_cursor),
         "conversations": conversation_packet(conn, mine, caller),
         "cross_chats": cross_chats.resume_packet(conn, caller.agent_id or ""),
+        # Beside it, the profile's and in no project (§5.2, §9.8); never in `conversations`.
+        "agent_chats": agent_chats.resume_packet(conn, caller.agent_id or ""),
         "chat_rules": chat_rules.packet(conn, caller.agent_id, mine.project.id),
         "peers": peers,
         "operations": operations(project, mine.trust, mine.role_base, full_name),
@@ -875,6 +878,8 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     # Its direct conversation with its owner alone (§9.1): no group chat, also one it was put
     # in, as `conversation_packet` builds it for such an agent.
     packet["conversations"] = [c for c in packet["conversations"] if c["kind"] == "direct"]
+    # Its `agent_chats` stay, as its `cross_chats` do: an agent chat is in no project, and
+    # either of its agents may be an outsider's (§9.8).
     return packet
 
 

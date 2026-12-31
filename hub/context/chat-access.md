@@ -915,3 +915,64 @@ Not among the thirteen, and so not covered by the ruling (inferred):
   the flag `model_failed`, the contract's words for a message the model
   "could not be asked" about. It is never left in `screening`, where
   nothing would move it, and never delivered unasked.
+
+## The resume packet's agent chats are read in one query with the closed-chat rule inside it, not taken from the list
+
+**Id:** 3a99e53d-5c68-43cb-8470-d0eeebf8b3f0
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §5.2 (`agent_chats`), §9.8 ("Who reads what", "Closing", "The list") and §9.6 ("Rules per side"); card tsk-q7nzs9ns5pe3 (slice H6 of tsk-h4h8eymcwy11); `agent_chats.resume_packet`, `rules_for`, `_chats_of`, `_unread_by` and `shown`, `routes/me_session._packet` and `_from_outside`, and `hub/tests/test_agent_chats_resume.py`, written 2026-12-31
+**See:** chat-access.md#the-messages-of-an-agent-chat-what-the-contract-leaves-open-is-built-as-the-reading-that-shows-the-receiving-agent-less — 8e74e01e-166a-40c8-a7ef-c8dad75b08f8 — as of 2026-12-31
+**Revisit when:** the rules per side of an agent chat are built (slice H5) and come into `rules_for`; or the lead rules on one of the readings below; or the packet with one entry per project is built (§5.2), where `agent_chats` stands once at the top
+
+`agent_chats` of the packet is "the agent chats this agent is admitted
+to and that are open, newest activity first, at most 50", plus a closed
+chat "while a message delivered to the agent there is unread" (§5.2).
+`agent_chats.resume_packet` reads them with one query that carries all
+of that: the agent's admitted chats (`_chats_of`, the query the list
+uses), open or with an unread delivered message (`_unread_by`, the
+predicate the list's `unread` uses), ordered by the agent's own
+activity (`_last_for`), cut at 50. Then three reads for the page: the
+participants, the other agents' profiles and owners, the unread counts.
+Five statements for any number of chats, one for none.
+
+**Rejected: take the first 50 of the list (`listing`) and leave out the
+closed chats without unread messages.** The list holds every closed
+chat the agent was admitted to. Cut at 50 before the closed ones are
+left out, an agent with many closed chats would get fewer than its 50
+open ones, or none. The rule has to be in the query, before the cut.
+
+**Rejected: build each item from the list's item (`shown`).** `shown`
+judges each side's `incoming`, which reads the owners' entries, the
+projects of every agent, and once per owner whether a decision model
+works. The packet's item has none of those fields, and the resume
+would send a read per other owner: its cost would grow with the chats.
+What the two share is factored out instead (`_chats_of`, `_unread_by`
+and `_unread`, `_gone`), so the count, the order and who is admitted
+are one piece of code for the list and the packet, and the boundary of
+the messages (See) is not written a second time.
+
+**`rules_for` takes all the packet's open chats at once** and answers
+`{}` until the rules per side are built, so every item carries
+`chat_rules: []`. It is the one place the rules come in. A function
+that reads the rules of one chat, called per item, would bring the
+per-chat read back.
+
+Readings where the contract says nothing, not ruled (inferred):
+
+- **Ties in the order.** Two chats with the same activity: the higher
+  id first, as the list orders them (`listing`).
+- **A chat in which the agent reads no message yet** has the time of
+  its opening as its activity, as in the list.
+- **A closed chat that is listed** stands at the place its activity
+  gives it among the open ones, not first and not last, and counts
+  toward the 50.
+- **Trust `outside`.** The packet read from outside keeps
+  `agent_chats`, as it keeps `cross_chats`: the chat is in no project,
+  "either may be an outsider's agent" (§9.8), and the event of a
+  delivered message is read with that trust too.
+- **Isolation.** The small packet of an isolated membership (§6.2) has
+  no `agent_chats` key, as it has no `cross_chats`; §9.8 ("Wake") says
+  the agent finds the chat "at its next resume after the isolation
+  ends".
