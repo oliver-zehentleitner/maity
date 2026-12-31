@@ -194,9 +194,16 @@ def _refuse(why: str) -> ApiError:
     return ApiError(409, "asker_not_allowed", why)
 
 
-def _asker_membership(conn: Connection, project: Any, asker: Any, target: Any) -> Membership:
+def _asker_membership(
+    conn: Connection, project: Any, request: Any, asker: Any, target: Any
+) -> Membership:
     """Verify the asker is still allowed to propose this duty change on `go`."""
-    if asker is None or asker.active is not True or asker.isolated_since is not None:
+    if (
+        asker is None
+        or asker.active is not True
+        or asker.isolated_since is not None
+        or proposals.proposer_row(conn, request) is None
+    ):
         raise _refuse("the one who asked may not change this member's duties any more")
     is_agent = asker.agent_id is not None
     if is_agent:
@@ -228,7 +235,7 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     ):
         return
     asker = conn.execute(select(t.membership).where(t.membership.c.id == request.asked_by)).first()
-    mine = _asker_membership(conn, project, asker, target)
+    mine = _asker_membership(conn, project, request, asker, target)
     owner = duties.Owner(member=target)
     now = clock.now()
     reason = proposal["reason"]

@@ -22,3 +22,9 @@
   escalation routed to the covered member's target, lists the covered member in `covering`
   while held, and keeps still-pending occurrences with the substitute on `cover_ended`
   (`kept`).
+  New occurrences opened during cover go to the first available agent of the cover order
+  that may hold them; with none, they stay with the covered member. Every substitute that
+  held a duty occurrence during the cover receives `cover_ended`, even if that occurrence
+  already closed. A `take` through a bridge records no holder instance for the served agent.
+  On `go`, a duty consent request is refused with `asker_not_allowed` when the asking
+  human's account, or the owner of the asking agent, is suspended.

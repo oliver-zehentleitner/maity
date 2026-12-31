@@ -431,7 +431,8 @@ def snooze(
 @router.post("/projects/{owner}/{slug}/duty-occurrences/{occurrence_id}/take")
 def take(slug: str, occurrence_id: str, request: Request, caller: AnyCaller) -> JSONResponse:
     """Atomic take of an offered role duty occurrence (§21.2, §21.5)."""
-    instance = caller.bridge.instance if caller.bridge is not None else caller.instance
+    # A bridged call has no instance of the served agent (§6.17); the bridge is only 'via'.
+    instance = caller.instance
     return _occurrence_action(
         request,
         caller,
