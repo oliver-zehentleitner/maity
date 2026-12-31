@@ -33421,9 +33421,12 @@ own `maity join` writes it, as in a runner's join pickup (§15.9):
      exists; the others do not: at **This instance** below and in the
      table's `orphaned` and `stranded` rows, a copy is renamed to the path
      its mark names. A `.replaced-*` the person makes by hand on those
-     ways carries no mark (the copy at the path lost its mark when it
-     arrived there, and an `orphaned` `W` has one only when the crash came
-     after it was written), so a later start of it under another name is
+     ways carries no mark only when the copy it renames lost its mark
+     when it was first started at its path (an `orphaned` `W` has one
+     when the crash came after it was written, and a copy renamed by
+     hand before its first start there, `stranded` or `orphaned`, still
+     carries it, so a hand-made `.replaced-*` of it is refused under
+     another name), so a later start of it under another name is
      not refused: that is the same gap over time, not covered. A start
      without `--join` in a
      workspace whose `.git/maity` holds `retry-of` (after the entry rule,
@@ -33492,7 +33495,8 @@ leftovers**).
 | `kept` | none: local mode exited (`staging_kept`, `repository_refused`, `no_repository`, `fetch_failed`) or crashed | a tree with a credential and no `checked-out` | takes the lock: `replacing` | `replacing` |
 | `placing` | at `T` and at the staging, both the join's | `T`: nothing or an empty directory until the rename, then the checked-out tree | `workspace_locked` at `T` and at the staging | `running`; when the rename fails or both targets' locks are held, the staging stays checked out (`staging_kept`): `stopped` at its path |
 | `stopped` | none | a tree with a credential and `checked-out` | takes the lock: `running` | `running` |
-| `running` | local mode's alone | the tree the harness works in | `workspace_locked` | `stopped` once local mode has ended; a run that outlives a crashed local mode is not covered yet (**The limit** under **Restart**) |
+| `running` | local mode's alone; on Linux and macOS the run lock is held by local mode and by the processes of the run that keep the inherited descriptor (proposed, **A run that outlives local mode**) | the tree the harness works in | `workspace_locked` | `stopped` once local mode has ended; `surviving` when local mode crashed and the run goes on |
+| `surviving` (proposed) | none on the path lock; on Linux and macOS the run lock, while a process of the run keeps the inherited descriptor, or none | the tree a harness (macOS) or its descendants (Linux) still work in, local mode gone; the run record names the harness | `workspace_locked` while a local mode holds the path; else `harness_running` while the run lock is held or the run record names a live or undecidable run; else taken over | `stopped` once the run has ended or the person stopped it |
 | `replacing` | at `W` and at `F`, both the retry's (and at `<handle>#<instance>` from the resume on when `W` is a `.join-*`) | `W`: the old tree, unchanged, while `F` is built; `F`'s path printed at its creation, its mark naming `W`'s path, for a `.join-*` `W` then `<handle>#<instance>`, each printed when written | `workspace_locked` at `W` and at `F` | `between`; `kept` on a refusal or failed fetch (`F` removed); on a crash, `abandoned` before the first file is copied from `W/.git/maity`, `unfinished` after it and before `checked-out`, `orphaned` after `checked-out` |
 | `between` | at `W` and at `F` (and at `T` when `W` is a `.join-*`), all the retry's | `W`: nothing, the old tree is at `.replaced-…` with a mark naming `W`'s path; `F` not yet renamed | `workspace_locked`; in any other leftover whose mark names `W` or `T`: `retry_leftover` | `running` at `W` (or `T`), the mark removed there; `stranded` on a crash or a failed rename of `F` |
 | `abandoned` | none | `W`: the old tree (`kept`); beside it an `F` with no file in its `.git/maity` but `retry-of` | at `W`: `replacing` again with a new `F`, naming the old one as holding no secret; at `F`: refused (exit 2), naming it as holding no secret | the person removes `F` |
@@ -33631,19 +33635,96 @@ never stops on a read of the terminal.
   in the file names the live local mode that holds it while its lock is
   held; after a crash the file keeps a dead id, which another process
   may reuse, until the next start writes its own.
-- **The limit.** At most one harness per path is guaranteed only while
-  local mode lives. A run that survives local mode is not covered yet:
-  after a crash of local mode (a `kill -9` or the OOM killer) the
+- **The limit today.** At most one harness per path is guaranteed only
+  while local mode lives. A run that survives local mode is not covered
+  yet: after a crash of local mode (a `kill -9` or the OOM killer) the
   harness on macOS, and its descendants on Linux, run on (**Stopping**),
   the lock has ended with local mode, and a new start takes the path
   without a warning although that run still works in the tree. Until
-  card tsk-3tzhegcrr48h settles how a start finds such a run, refuses
-  or takes over, and how the person stops it, a person who restarts
-  after a crash first checks that no process still works in the
-  workspace (on Linux and macOS `lsof +D <workspace>` lists those that
-  hold a file or their working directory there) and ends any it lists.
-  On Windows the job takes every process of the run with local mode,
-  so there no run survives it.
+  the proposal below is adopted and built (card tsk-3tzhegcrr48h), a
+  person who restarts after a crash first checks that no process still
+  works in the workspace (on Linux and macOS `lsof +D <workspace>` lists
+  those that hold a file or their working directory there) and ends any
+  it lists. On Windows the job takes every process of the run with
+  local mode, so there no run survives it.
+- **A run that outlives local mode** (proposed, not built yet,
+  tsk-3tzhegcrr48h). On Linux and macOS a run can outlive a crashed
+  local mode. The proposal makes a start find such a run and refuse the
+  path until the run has ended, and tells the person how to end it.
+  Windows is unchanged: no run survives local mode there, and local
+  mode writes no run lock and no run record on Windows.
+  - **The run lock.** Beside the path lock, local mode keeps a second
+    lock file, `<state home>/maity-local/.runs/<key>.lock`, with the
+    same `<key>` as the path lock. Local mode takes its exclusive
+    `flock` before it creates the harness. Its descriptor is
+    inheritable by the harness alone: the `maity wait` and `git` local
+    mode runs do not get it. Local mode keeps its own descriptor of the
+    run lock until that run has ended, so a process of the run that
+    closes or unlocks what it inherited does not free the run lock
+    while local mode lives. After local mode has died, the run lock
+    stays held while any process of the run keeps the descriptor it
+    inherited. Like the path lock, the file is never removed, and it
+    lies outside every directory local mode renames.
+  - **The launch gate.** The harness is created blocked: after `fork`
+    the child puts itself into its own process group and waits for one
+    byte on a pipe from local mode. While it waits, local mode writes
+    the run record, `<state home>/maity-local/.runs/<key>`: the
+    harness's process id, its start time as the system reports it
+    (`/proc/<pid>/stat` field 22 on Linux, `proc_pidinfo` on macOS),
+    its process group, which is that process id, and the boot id
+    (`/proc/sys/kernel/random/boot_id` on Linux,
+    `kern.bootsessionuuid` on macOS). The record is written under a
+    temporary name, synced, renamed into place, and the directory is
+    synced. Only then does local mode write the go byte, and only then
+    does the child `exec` the harness. A child that reads the end of
+    the pipe before the go byte exits without running the harness, so a
+    `kill -9` of local mode before the record is published starts no
+    harness. When local mode cannot write or sync the record, it sends
+    no go byte, ends the blocked child and exits 4 with reason
+    `run_unpublished`; no harness ran.
+  - **After a run.** When the run has ended and local mode still lives,
+    local mode removes the run record and releases its descriptor of
+    the run lock. When it cannot tell whether every process of the run
+    has ended, it leaves the record in place.
+  - **Takeover.** A start that has taken the path lock, a restart, a
+    retry and a join that places a workspace at that path alike, then
+    tries the run lock without waiting and reads the run record. It
+    takes the path over only when it got the run lock and the record is
+    absent or names no live run. Otherwise it is refused (exit 4,
+    reason `harness_running`), changes nothing, signals nothing, and
+    removes neither record nor lock. A run lock or run record left by a
+    run that has ended is taken over as it is.
+  - **A live run.** A record names no live run when its boot id is not
+    the current boot. Otherwise:
+    - a process with the recorded process id exists and has the
+      recorded start time: live;
+    - no process with the recorded process id exists, and a process is
+      in the recorded process group: live, since a group id is not
+      given to a new group while the group has members;
+    - no process with the recorded process id exists, and the group is
+      empty: not live;
+    - a process with the recorded process id exists with another start
+      time, and the group is empty: not live, the record is stale;
+    - a process with the recorded process id exists with another start
+      time, and a process is in the recorded group: undecidable.
+    An unreadable or malformed record, and an undecidable one, count as
+    a live run.
+  - **What the refusal says.** It names the workspace, the run record
+    and the run lock. For a live run it names the harness's process id
+    and the command that ends the run: on Linux and macOS
+    `kill -TERM -- -<group>`, and `kill -KILL -- -<group>` when it
+    stays. It says that a descendant that left the group is not reached
+    by that command, and that `lsof +D <workspace>` lists the processes
+    that still work in the workspace. A stale record names no live run
+    and does not refuse a start. For an
+    unreadable, malformed or undecidable record it says so, prints no
+    kill command, and names `lsof +D <workspace>`; when nothing works
+    in the workspace, the person removes the run record by hand, and
+    the next start takes the path over.
+  - **The limit that stays.** A descendant that left the process group
+    and closed the inherited run lock is seen by neither the lock nor
+    the record, as a process forked after the last walk is not
+    (**Stopping**).
 
 **Stopping.** Uncommitted work stays in the workspace in every case.
 The `maity wait` and `git` that local mode runs are stopped with it.
@@ -33670,7 +33751,8 @@ The `maity wait` and `git` that local mode runs are stopped with it.
   reached; they end on their own. On macOS neither exists, and a crash
   of local mode leaves the run to end on its own. Either way its lock
   has ended, and a new start is not kept from the path while that run
-  goes on (**The limit** under **Restart**).
+  goes on (**The limit today** under **Restart**; the proposal **A run
+  that outlives local mode** there refuses it).
 - **Windows.** Local mode creates a Job Object that kills its processes
   when the job closes and allows no breakaway; the job's handle is not
   inheritable, so only local mode holds it. The harness starts
@@ -33722,7 +33804,8 @@ failure. Exit 4 prints its reason as the first word of its last line
 on standard error (`workspace_not_empty`, `staging_kept`,
 `repository_refused`, `no_repository`, `workspace_locked`,
 `private_unlisted`, `fetch_failed`, `workspace_link`,
-`workspace_replaced`, `replace_failed`, `retry_leftover`), so a test
+`workspace_replaced`, `replace_failed`, `retry_leftover`, and, proposed,
+`harness_running`, `run_unpublished`), so a test
 or script can tell them apart.
 
 **Relation to the full runner.** Local mode is an ordinary agent session

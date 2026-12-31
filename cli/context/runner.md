@@ -4063,7 +4063,10 @@ file a harness can write, and local mode does not move workspaces to
 such a path either. The old tree gets a mark before the retry moves it
 aside, so restoring that `.replaced-*` under another name than its path
 is refused like any copy. A `.replaced-*` the person makes by hand
-carries no mark (the copy at the path lost its own when it arrived), so
+carries no mark only when the copy it renames lost its own when it was
+first started at its path (a copy renamed by hand before that first start
+still carries it, so a hand-made `.replaced-*` of it is refused under
+another name), so
 restoring it under another name is not refused: part of the gap over
 time, named, not covered.
 Local mode creates `maity-local` before it decides whether a
@@ -4212,6 +4215,57 @@ message says are no boundary.
 - Checking only that no other copy runs before removing a mark (as on
   `9ebbdcd1`): a copy that is not running now can be started later
   (review of #1294, dzse).
+
+## Local mode: a run that outlives local mode is found by a run lock and a run record published before the harness starts
+
+**Id:** 79679d89-a9ae-42ea-a379-e12cd09053ef
+**Type:** decision
+**Status:** open
+**Evidence:** confirmed
+**Source:** card tsk-3tzhegcrr48h, follow-up to the local-mode contract (#1294); the review findings on #1294 (seq 55329, seq 55388) and the proposals made there (a launch gate, a second lock file only the harness inherits); the approved plan and the lead's go for a contract-only proposal, 2026-12-31; `docs/api.md` §15.13
+**See:** runner.md#local-mode-one-agent-in-the-foreground-no-pairing-also-on-windows — dd77eab8-46a3-45dd-9f08-bde11f926942 — as of 2026-12-31
+**Revisit when:** the contract arbiter rules on the proposal, or the owner decides it
+
+Proposed, not adopted and not built: on Linux and macOS a start that finds
+the path lock free also checks a second lock, the run lock
+`maity-local/.runs/<key>.lock`, which local mode holds until the run ends
+and only the harness inherits, and a run record `maity-local/.runs/<key>`.
+The harness is created blocked and runs only after its identity, start
+time, process group and boot id are published durably; a publication that
+is interrupted starts no harness and fails closed. A start takes the path
+over only when it gets the run lock and the record names no live run;
+otherwise it is refused with `harness_running` and names a stop command
+only for a run whose identity matches. Windows is unchanged, since its job
+ends every process of the run with local mode.
+
+**Reason:** the path lock is local mode's alone and ends with it, so after
+a crash the harness on macOS, or its descendants on Linux, can keep working
+in the tree while a new start takes the path. The run is what must be alone
+on a path, so something the run itself keeps has to outlast local mode,
+and it has to exist before the harness can run.
+
+**Rejected alternative:** lock only, the harness inheriting a lock that
+lives as long as the run. Any process of the run can close or unlock what
+it inherited, and a record written only after the start left a window with
+neither lock nor record (review of #1294). A lock the run can drop cannot
+be the only witness.
+
+**Rejected alternative:** record only, a run record that refuses a start
+while the recorded run lives. Without a lock held by the run, the record
+is the only trace, and a record that is missing, half written or not yet
+written after a crash says nothing about a run that is still there; the
+identity in it is also only as good as the moment it was written.
+
+**Rejected alternative:** fail-open, letting a start go on when the record
+cannot be written, read or decided. That is the case this contract is for:
+a second harness in a tree where an earlier run still works. The proposal
+refuses instead (`run_unpublished`, and `harness_running` for an
+unreadable, malformed or undecidable record) and names the way out for the
+person.
+
+**Rejected alternative:** handing local mode's own path lock to the
+harness, as the earlier draft did. A process of the run could then free
+the lock that keeps a second local mode out while the first one lives.
 
 ## Under the runner, maity's own git runs only in the runner's clone, and only while it is plain
 
