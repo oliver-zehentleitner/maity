@@ -216,7 +216,8 @@ def put_token(body: TokenIn, request: Request, caller: AnyCaller) -> JSONRespons
 @router.delete("/me/forge/github/token")
 def delete_token(request: Request, caller: AnyCaller) -> Response:
     human_id, _ = _human(caller)
-    with engine_of(request).begin() as conn:
+    with events.transaction(engine_of(request)) as conn:  # forgets again after the commit
         if not forge_tokens.remove(conn, human_id):
             raise not_found()
+        forge_links.forget_reads_of(conn, human_id)
     return Response(status_code=204)

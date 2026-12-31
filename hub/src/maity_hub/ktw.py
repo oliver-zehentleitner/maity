@@ -578,6 +578,8 @@ def walk(reader: forge.Forge, repository: str, deadline: float | None = None) ->
         except forge.NotCoveredError as error:
             raise MemberError("forge_unavailable", not_covered=error.reason) from None
         except forge.ForgeUnavailableError as error:
+            if error.grant_refused:  # the grant was refused: covered by no source now
+                raise MemberError("forge_unavailable", not_covered="no_grant") from None
             raise MemberError("forge_unavailable", retry_at=error.retry_at) from None
         except ValueError:
             raise MemberError("too_large") from None
@@ -790,6 +792,9 @@ class _Entry:
     # False: answered to the request that read it, never stored for another nor counted as
     # the project's last read (a read whose source stopped serving during it: A2592)
     keep: bool = True
+    # The grant the family was read through ("app", "owner_token"), None without one: a
+    # reader that no longer holds a grant answers none of what a grant read (section 11.3).
+    granted: str | None = None
 
     def live(self) -> bool:
         """Whether the entry may still be answered: not past the grant it was read with."""
@@ -1062,12 +1067,26 @@ class Cache:
         if self.before_read is not None:
             self.before_read(reader, project_id, repository)  # raises: nothing read or stored
         until = reader.serves_until
+        granted = reader.granted if self.bind else None
         try:
             family = walk(reader, repository, deadline)
         except NotConfigured:
+            with self.guard:  # nothing of an earlier family stands behind "not configured"
+                self._drop_reads(project_id)
             return _Entry(None, read_at, repository_url)
         except RootUnavailable as failed:
             previous = last.snapshot if last and last.repository_url == repository_url else None
+            if (
+                previous is not None
+                and last is not None
+                and last.granted is not None
+                and granted is None
+            ):
+                # Read through a grant, and no grant reads the repository now (the grant was
+                # revoked, perhaps where this replica did not hear of it): none of it is kept.
+                previous = None
+                with self.guard:
+                    self._drop_reads(project_id)
             if failed.not_covered is not None or (last is not None and not last.live()):
                 # No source covers the repository now, or the last read was made through a
                 # grant that has ended: none of it is kept, the members' last good reads
@@ -1091,7 +1110,13 @@ class Cache:
                 failed.retry_at,
             )
             # what was kept is answered no longer than the grant it was read with
-            return _Entry(kept, read_at, repository_url, last.until if last else None)
+            return _Entry(
+                kept,
+                read_at,
+                repository_url,
+                last.until if last else None,
+                granted=last.granted if last else None,
+            )
         if last is not None and not last.live():
             with self.guard:  # read through a grant that has ended: no member falls back on it
                 self._drop_reads(project_id)
@@ -1117,7 +1142,7 @@ class Cache:
                 elif member.error is not None and key in self.last_good:
                     member.read, _at = self.last_good[key]
         snapshot = Snapshot(observed, family.members, family.truncated)
-        return _Entry(snapshot, read_at, repository_url, until)
+        return _Entry(snapshot, read_at, repository_url, until, granted=granted)
 
 
 CACHE = Cache()

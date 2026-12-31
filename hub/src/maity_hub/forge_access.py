@@ -592,7 +592,7 @@ class ForgeAccess:
         """The forge refused this owner's token: `rejected` until it is replaced, and the
         owner's account record once (§11.4). Only the very token that was refused: one
         replaced since, or the token of whoever owns the project now, stays as it is."""
-        with self.engine.begin() as conn:
+        with events.transaction(self.engine) as conn:  # its forgets run again after the commit
             # The owner's account lock first, shared, before the token's row: the record locks
             # the owner's row, and a deletion of the account takes the lock exclusively before
             # anything else, so the two run one after the other (`write_guard.share`).
@@ -610,6 +610,7 @@ class ForgeAccess:
                 .values(status="rejected", checked_at=clock.now())
             )
             records.forge_access_changed(conn, owner_id, "owner_token", "token_rejected", row.login)
+            forge_links.forget_reads_of(conn, owner_id)
 
 
 def _digest(sealed: bytes) -> str:

@@ -67,12 +67,30 @@ the reason, it drops the kept family and each member's last good export.
 Previously it did so only for organisation links and expired grants.
 A transient forge failure still keeps the last good family.
 
+A grant that is revoked in the hub does not wait for the next read: deleting
+the owner's token, unlinking a link (on a user account as on an
+organisation) and a link or token that stops serving forget the Keep the Why
+reads of the projects that grant may have read, in the same transaction and
+on every replica at commit. A grant the forge itself refuses (401, or a 403
+that is not a rate limit) counts as no source covering the repository, not as
+an outage. Each kept answer records whether a grant read it; `GET
+/projects/{owner}/{slug}/keep-the-why` drops a kept family read through a
+grant when the project's reader holds no grant any more, so a replica that
+has not yet received the forget does not serve it either. A root that reads
+as not configured drops the members' last good exports too.
+
 **Reason:** a revoked grant takes effect and must stop showing the kept
 family. Previously §11.3 kept serving that family until a restart, while
 §11.5 refused it. Dropping it in the shared cache covers the project
-view and later outages as well as the GET route.
+view and later outages as well as the GET route. Forgetting at the
+revocation itself closes the time until the next read, and recording the
+grant on the kept answer lets a replica decide from its own source choice
+before any notice arrives.
 
 **Rejected alternatives:**
+- Changing `Cache.get` to check the source on a cache hit: open pull
+  request #2923 changes `Cache.get`, and the check belongs to the route,
+  which already chooses the project's reader.
 - Keeping the last family after every root failure other than an
   organisation link ending until the hub restarts: the previous
   behaviour, which the project lead ruled against because a revoked

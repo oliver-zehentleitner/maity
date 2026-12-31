@@ -27423,7 +27423,9 @@ the repository (§11.4: a revoked grant, a repository that became private,
 or one that moved), the hub drops the kept family and each member's last
 good answer: that answer, and any later outage before a new successful
 read, carry no `details.last`, and the project view (§6.1) shows none of
-that family. A transient failure of the forge while the source still
+that family. A grant revoked in the hub (the owner's token deleted, a link
+unlinked, a token the forge refused) drops it at once, on every replica.
+A transient failure of the forge while the source still
 covers the repository keeps the last good answer as before.
 Every call checks whether the
 project's source still covers the repository where it rests on a link to
