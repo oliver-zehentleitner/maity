@@ -233,3 +233,50 @@ def test_an_agents_public_picture_keeps_the_listing_rule(
     # The other agent of the same owner is none of this request's reads.
     for sql, params in reads.sql:
         assert other not in params, (sql, params)
+
+
+@pytest.mark.parametrize("change", ["delete", "replace"])
+def test_a_picture_deleted_or_replaced_after_its_row_was_read_is_not_served(
+    world: World, migrated: Engine, change: str
+) -> None:
+    owner_id = world.owner.id
+    url = put_human(world.owner, "/me/avatar", image(size=(90, 90))).json()["avatar_url"]
+    original = world.owner.client.get(url).content
+    tag = f'"{digest(url)}"'
+
+    reads = Reads()
+    with migrated.connect() as conn:
+        picture = avatars._rows(conn, [owner_id])[owner_id]
+        assert avatars.stored(conn, owner_id, picture) == (original, tag, "uploaded")
+        if migrated.dialect.name == "sqlite":
+            # SQLite lets no other connection write while this one reads.
+            conn.rollback()
+        # On a database server the writer commits while the reader's transaction stays open
+        # (READ COMMITTED).
+        with migrated.begin() as writer:
+            if change == "delete":
+                avatars.remove_upload(writer, owner_id)
+            else:
+                avatars.store_upload(writer, owner_id, b"replacement picture")
+        with listening(migrated, reads.hear):
+            found = avatars.stored(conn, owner_id, picture)
+    assert found is None
+    data_reads = [sql for sql, _ in reads.sql if sql.startswith("SELECT")]
+    assert len(data_reads) == 1, reads.sql
+
+    # Without a reused row, the picture that applies now is read.
+    with migrated.connect() as conn:
+        current = avatars._rows(conn, [owner_id]).get(owner_id)
+        expected: tuple[bytes, str, str] | None = None
+        if current is not None:
+            data = conn.execute(
+                select(t.avatar_image.c.data).where(
+                    t.avatar_image.c.owner_id == owner_id,
+                    t.avatar_image.c.source == current.source,
+                )
+            ).scalar_one()
+            expected = (bytes(data), current.etag, current.source)
+            assert current.etag != tag
+        assert avatars.stored(conn, owner_id) == expected
+        if change == "replace":
+            assert expected is not None and expected[0] == b"replacement picture"

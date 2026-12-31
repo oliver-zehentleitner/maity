@@ -416,7 +416,9 @@ def stored(
     conn: Connection, owner_id: str, picture: Picture | None = None
 ) -> tuple[bytes, str, str] | None:
     """The stored image that applies, its `ETag` and its source. `picture`: the one
-    `_rows` already read for this owner in the same transaction."""
+    `_rows` already read for this owner. Other transactions may change the picture
+    between the two reads (READ COMMITTED), so the bytes are read only while the picture
+    still has that `ETag`; otherwise the answer is `None`."""
     row = picture if picture is not None else _rows(conn, [owner_id]).get(owner_id)
     if row is None:
         return None
@@ -427,9 +429,13 @@ def stored(
         return motif.data, motif.etag, "motif"
     data = conn.execute(
         select(t.avatar_image.c.data).where(
-            t.avatar_image.c.owner_id == owner_id, t.avatar_image.c.source == row.source
+            t.avatar_image.c.owner_id == owner_id,
+            t.avatar_image.c.source == row.source,
+            t.avatar_image.c.etag == row.etag,
         )
-    ).scalar_one()
+    ).scalar_one_or_none()
+    if data is None:
+        return None
     return bytes(data), row.etag, row.source
 
 

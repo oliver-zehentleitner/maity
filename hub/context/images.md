@@ -564,3 +564,24 @@ keeps both paths cheap (inferred from that later change).
 - `listed_agents` calling a self-contained `lists_agent` per agent: each
   agent would cost its own reads again, undoing the batching of the person's
   page.
+
+## A reused picture row serves bytes only for the same ETag
+
+**Id:** 35d96c0a-4383-4b80-95d8-1c288878376c
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** review of card tsk-nstm4qq579wc, 2026-12-31
+**Revisit when:** the hub's transaction isolation or the way pictures are stored changes
+**See:** images.md#a-public-picture-checks-one-agent-by-the-rule-of-the-persons-list — 8f2c4992-ab4c-4e29-a15a-5baea5056a8d — as of 2026-12-31
+
+`avatars.stored` reads a picture's bytes only if the stored `ETag` is still
+the one of the picture row read before, and answers nothing otherwise.
+
+**Reason:** database servers run at READ COMMITTED, so each statement sees
+what other transactions committed. Reading the reused row's bytes without
+that condition failed on a concurrent deletion, and a concurrent replacement
+paired new bytes with the old, publicly cached `ETag`, including bytes
+uploaded after the owner hid the picture. Filtering in the same SELECT adds
+no query and lets a public address fall through to the next owner sharing
+the digest.
