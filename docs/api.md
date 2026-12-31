@@ -27329,7 +27329,8 @@ happens at most once per project every 30 seconds, and a closer request
 answers from the cache with `fresh: false`.
 A failed read keeps the member's last good answer until the hub restarts
 or drops the project's answers for room (the 256 projects read most
-recently are kept).
+recently are kept). A root read refused because no source covers the
+repository drops those answers (see Errors below).
 
 **What the hub relies on**, per export. Unknown keys are ignored, at
 every level; `bodies`, `authors`, `project` (the hub takes the family
@@ -27417,7 +27418,14 @@ value is the root). A path that is not a member of the family is
 Errors: `ktw_not_configured`; `ktw_unavailable` when the root
 `.keep-the-why` could not be read (`details.reason`
 `forge_unavailable`), with `details.last` — the last good answer in the
-shape above — when there is one. Every call checks whether the
+shape above — when there is one. When a read finds that no source covers
+the repository (§11.4: a revoked grant, a repository that became private,
+or one that moved), the hub drops the kept family and each member's last
+good answer: that answer, and any later outage before a new successful
+read, carry no `details.last`, and the project view (§6.1) shows none of
+that family. A transient failure of the forge while the source still
+covers the repository keeps the last good answer as before.
+Every call checks whether the
 project's source still covers the repository where it rests on a link to
 an installation on a forge organisation (§11.4, "What a project sees"):
 when that link serves nothing and no other source covers the

@@ -1068,10 +1068,10 @@ class Cache:
             return _Entry(None, read_at, repository_url)
         except RootUnavailable as failed:
             previous = last.snapshot if last and last.repository_url == repository_url else None
-            if failed.not_covered in errors.ORG_REASONS or (last is not None and not last.live()):
-                # The source rested on a link on a forge organisation that serves nothing now,
-                # or the last read was made through one whose grant has ended: none of what it
-                # read is kept, the members' last good reads included (review A2574 P2-3).
+            if failed.not_covered is not None or (last is not None and not last.live()):
+                # No source covers the repository now, or the last read was made through a
+                # grant that has ended: none of it is kept, the members' last good reads
+                # included (review A2574 P2-3).
                 previous = None
                 with self.guard:
                     self._drop_reads(project_id)

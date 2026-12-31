@@ -53,6 +53,31 @@ each member's last good export.
   forge token, and a public repository's families are readable without
   one.
 
+## A refused root read drops the kept family for every source
+
+**Id:** fc01cd71-7e6d-4256-ae21-0e4f653c39d8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** audit finding and the project lead's ruling on card tsk-104gqeqgakkf, 2026-11-20; the project lead's approval, 2026-12-31
+**See:** keep-the-why.md#the-export-lives-in-memory-read-on-request-and-refreshed-in-the-background-for-the-view — f5af1bd9-bb11-4310-b751-334de2668dfe — as of 2026-12-31
+
+When `ktw.Cache` finds that no source covers the repository, whatever
+the reason, it drops the kept family and each member's last good export.
+Previously it did so only for organisation links and expired grants.
+A transient forge failure still keeps the last good family.
+
+**Reason:** a revoked grant takes effect and must stop showing the kept
+family. Previously §11.3 kept serving that family until a restart, while
+§11.5 refused it. Dropping it in the shared cache covers the project
+view and later outages as well as the GET route.
+
+**Rejected alternatives:**
+- Keeping the last family after every root failure other than an
+  organisation link ending until the hub restarts: the previous
+  behaviour, which the project lead ruled against because a revoked
+  grant must stop showing the kept family.
+
 ## The in-process caches per project keep the newest written, up to a bound
 
 **Id:** 07614661-8f1e-4f78-8cf6-d0906ed98461
