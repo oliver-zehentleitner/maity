@@ -339,7 +339,9 @@ theirs, and what moves with a transfer must not publish under a name the sender 
 **Status:** active
 **Evidence:** confirmed
 **Source:** `docs/api.md` §16.9 ("A person's links"), the maintainer's decision of 2026-10-30 (names, not URLs; five independent values); the card tsk-xr6fqx8e0vw5
-**Revisit when:** the build of tsk-sgtnf846er2s gives `friends` its readers, or an eighth network is added
+**Revisit when:** an eighth network is added
+**See:** https://github.com/oliver-zehentleitner/maity — 32d7b186-da02-4ec7-b652-4f653e7fdd5b — as of 2026-12-30
+**See:** https://github.com/oliver-zehentleitner/maity — fc22124c-cbd6-4341-96c5-571223e5b2c5 — as of 2026-12-30
 
 `human.website`, `human.social` (an object of names) and `human.links_visible` (`private` by default) are
 set by `PATCH /me` for a human only; `person_links.checked` validates every field and answers `invalid` naming
@@ -351,7 +353,10 @@ names (the host of a Mastodon name and a Bluesky handle lower-cased) and builds 
 (`person_links.address`); Discord has no public profile address and is shown as the name. A reader gets
 `website` and `social` in the member views of a shared project only when the value admits them (`admitted`):
 `everyone` all, the person themself always, `colleagues` and `friends_and_colleagues` a human who is an active
-member of a project the person is an active member of (agents never), `friends` nobody until follow exists; under a hold on the profile (§16.8) `everyone` acts as `colleagues`
+member of a project the person is an active member of (agents never), `friends` and `friends_and_colleagues`
+a human the person has as a contact (§6.29: the people the person follows, read from `contact` one way, so
+the person's followers are not admitted by it); under a hold on the profile (§16.8) `everyone` and
+`friends_and_colleagues` act as `colleagues` and `friends` admits only a contact who is a colleague too
 (`admitted(held=…)`). The member views take the reader as a parameter (`links`); no event does, because who may read them depends on the
 reader, so a change is `member_updated` with `changed: ["links"]`, sent only when a stored value changed, and a reader
 reads the member again. The
@@ -365,6 +370,17 @@ person follows (their contacts), one-way, in the member views and in
 `GET /people/{handle}` (§16.9, §6.27), the maintainer's decision (the
 root context's members.md, entry 32d7b186-da02-4ec7-b652-4f653e7fdd5b);
 the build of that card changes `admitted` and this entry.
+
+Re-checked on 2026-12-30, when that build (card tsk-me3yek6vh369) gave
+`friends` its readers, the Revisit condition it had: the decision
+stands, names built into links and each reader only what the value
+admits. `admitted` now reads the contacts, one way, as above, and the
+hold rule for `friends` is the contract's (the root context's
+members.md, entry fc22124c-cbd6-4341-96c5-571223e5b2c5). The member
+views and `GET /people/{handle}` read the same `admitted`, so the two
+cannot disagree. The person's page is unchanged: it shows the links
+only under `everyone`, since a visitor has no contacts. The condition is
+dropped from Revisit when.
 
 **Reason:** a link built from a name always goes where its label says, which a stored URL would not guarantee,
 and the reader-dependent visibility cannot go into an event that goes to all.
@@ -403,7 +419,9 @@ is `private, no-store`, a value `middleware.ROUTE_CACHE` now admits. `website` a
 from `person_links.admitted` and `person_links.shown`, the member views' rule, the hold rule
 included (under a hold on the profile `links_visible: everyone` counts as `colleagues`). A link
 the caller is admitted to is enough for the person to be found; a person with no link has none
-to admit.
+to admit. Since tsk-me3yek6vh369 the links are weighed for a caller whom the person follows
+(has as a contact, §6.29) as well as for a public profile or a shared project, so `friends`
+can show them, and the person, to a contact with neither; the bio stays where it was.
 
 **Reason:** the store is the one place that knows what a visitor gets; the switches say what
 someone chose, not what is rendered. One `not_found` keeps the endpoint from telling which

@@ -105,6 +105,98 @@ def test_an_instance_token_counts_as_for_me() -> None:
     assert "Not shown" not in text
 
 
+def _checkpoint(seq: int, instance: str | None = "wqe2") -> dict[str, Any]:
+    actor: dict[str, Any] = {"kind": "member", "member_id": "agt-b"}
+    if instance is not None:
+        actor["instance"] = instance
+    return {"seq": seq, "kind": "task_checkpoint", "actor": actor,
+            "subject": {"id": "tsk-4"}, "audience": ["member:agt-b"]}  # fmt: skip
+
+
+def _as_wqe2(**overrides: Any) -> dict[str, Any]:
+    base = packet(**overrides)
+    return {**base, "me": {**base["me"], "instance": "wqe2"}}
+
+
+def _since(text: str) -> str:
+    return text.split("Events since your last session:\n", 1)[1].split("\n\n", 1)[0]
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_the_instances_own_checkpoint_is_left_out_of_its_resume_text(full: bool) -> None:
+    """It wrote the checkpoint itself; the card's latest one is in the work section."""
+    text = onboarding.render(_as_wqe2(events={"items": [_checkpoint(5)], "cursor": 5}), full=full)
+    assert "#5 task_checkpoint" not in text
+    assert "Events since your last session" not in text
+    assert "Not shown" not in text
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_sibling_instances_checkpoint_stays_listed(full: bool) -> None:
+    """A team instance may take over from it."""
+    items = [_checkpoint(5), _checkpoint(6, instance="k7mq")]
+    text = onboarding.render(_as_wqe2(events={"items": items, "cursor": 6}), full=full)
+    assert "#5 task_checkpoint" not in text
+    assert "  #6 task_checkpoint" in _since(text)
+    assert "Not shown" not in text
+
+
+def test_the_dropped_checkpoint_is_not_counted_as_not_shown() -> None:
+    others = [{"seq": n, "kind": "task_updated", "audience": ["member:agt-a"]} for n in range(12)]
+    items = [*others, _checkpoint(20)]
+    text = onboarding.render(_as_wqe2(events={"items": items, "cursor": 20}))
+    assert "Not shown: 12 events (12 task_updated): maity resume --full" in text
+    assert "task_checkpoint" not in text
+
+
+def test_the_dropped_checkpoint_is_not_counted_as_earlier_for_me() -> None:
+    mine = [_message(n, to_me=True, lines=1) for n in range(1, 1 + onboarding.COMPACT_EVENTS)]
+    items = [_checkpoint(0), *mine]
+    text = onboarding.render(_as_wqe2(events={"items": items, "cursor": 99}))
+    assert "Not shown" not in text and "earlier for you" not in text
+
+
+def test_a_checkpoint_without_the_actors_instance_stays_listed() -> None:
+    text = onboarding.render(_as_wqe2(events={"items": [_checkpoint(5, None)], "cursor": 5}))
+    assert "  #5 task_checkpoint" in _since(text)
+
+
+def test_a_checkpoint_stays_listed_when_the_packet_does_not_name_my_instance() -> None:
+    text = onboarding.render(packet(events={"items": [_checkpoint(5)], "cursor": 5}))
+    assert "  #5 task_checkpoint" in _since(text)
+
+
+def test_another_members_checkpoint_on_the_same_instance_id_stays_listed() -> None:
+    other = _checkpoint(5)
+    other["actor"] = {**other["actor"], "member_id": "agt-c"}
+    text = onboarding.render(_as_wqe2(events={"items": [other], "cursor": 5}))
+    assert "  #5 task_checkpoint" in _since(text)
+
+
+def test_the_card_keeps_its_checkpoint_in_the_work_section_and_the_next_step() -> None:
+    claim = {"id": "tsk-4", "status": "in_progress", "title": "Leases",
+             "checkpoint": {"next_step": "the endpoint", "instance": "wqe2"}}  # fmt: skip
+    data = _as_wqe2(claims=[claim], events={"items": [_checkpoint(5)], "cursor": 5})
+    text = onboarding.render(data)
+    assert "  tsk-4 [in_progress] Leases; next step (as #wqe2 wrote it): the endpoint" in text
+    assert _next(text) == "continue tsk-4 from its checkpoint" + WAIT_ON
+    assert "task_checkpoint" not in text
+
+
+def test_resume_json_and_the_stored_packet_keep_the_own_checkpoint(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = _as_wqe2(events={"items": [_checkpoint(5)], "cursor": 5})
+    fake.routes[("POST", RESUME)] = lambda seen: (200, data)
+    assert cli.main(["resume"]) == session_module.EXIT_OK
+    assert "task_checkpoint" not in capsys.readouterr().out
+    kept = state.load_state(joined, name=session_module.LAST_PACKET)
+    kept.pop(session_module.PACKET_CREDENTIAL)
+    assert kept == data
+    assert cli.main(["resume", "--json"]) == session_module.EXIT_OK
+    assert json.loads(capsys.readouterr().out) == data
+
+
 def test_another_members_update_does_not_count_as_for_me() -> None:
     # A coordinator holds a token on every member_updated: ten of them must not fill the list.
     others = [
