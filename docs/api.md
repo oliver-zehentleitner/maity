@@ -797,9 +797,11 @@ project, to the owner and that project's admins; an event in one project
 never names or links another, neither the one the leak happened in nor
 the instance's other attachments, so a project's admins learn only that
 this instance was revoked. Only the owner's own views (§6.3) name the
-other projects. An owner who is not a member of a project gets both as
-account records (§18.1) instead of reading them there (§8.2; not built
-yet, hub PR D). A string that merely matches the pattern is refused with 400
+other projects. The agent profile's owner, a member of those projects
+or not, gets one account record `credential_leaked` per credential
+(§18.1, "Security events of a project"). An account record of
+`credential_revoked` for an owner who is not a member of a project
+(§8.2) is not built yet (hub PR D). A string that merely matches the pattern is refused with 400
 and nothing else happens, so nobody revokes a credential by pasting its
 public id with a guessed secret. The error message carries no excerpt.
 Runner credentials (`mty1.rcrd-….<secret>`, §15.1) match the same pattern
@@ -16433,8 +16435,9 @@ seq 181121). That event belongs to B, as every event belongs to one
 project (§8.1), but its audience holds no token of B's members, admins
 or owners, nor the agent's own, so nobody in B reads it but the
 profile's owner. An owner who is not a member of B cannot read B's
-events, so the hub writes them an account record (§18.1) of it, as of
-`credential_in_payload` (seq 185277; not built yet, hub PR D). An admin of B may still notice a `seq` gap right after
+events, so the hub writes them an account record (§18.1) of it
+(seq 185277; not built yet, hub PR D); a leak reaches the owner as the
+account record `credential_leaked` (§2.2, §18.1). An admin of B may still notice a `seq` gap right after
 the detach's `member_updated`, an event they may not read (§8.2); that is
 accepted, as weaker than knowing, and the event's content and its cause
 stay hidden from them (seq 181186). The hub's own revocations of the credential (§10, "Across
@@ -21494,8 +21497,8 @@ learns its content.
 | `rules_changed` | **all** | `version`, `reason?` — emitted on every `rules_version` bump that has no event of its own (`rules_markdown`, `memory.provider`, `settings.role_rules`), once per `PATCH`; `reason` is the `PATCH`'s own when given, else `"settings.role_rules"` when that setting changed, else absent (§6.1) |
 | `release_ready` | **all** | release id, version |
 | `milestone_created`, `milestone_updated`, `milestone_deleted` (not built, §6.33) | **all**; not in the broadcast set, wakes nobody (§6.33) | the milestone without `progress` and `cards`; `milestone_updated` adds `fields` (the changed fields with their new values); `milestone_deleted` adds `cleared`, the ids of the cards that lost it, sorted, as the `DELETE` answers them |
-| `credential_revoked` | the credential's member, `trust:owner` | credential id, `reason`. Under the contract of one instance in several projects (§6.17, §10; not built yet) it is written only for the revocations the hub makes itself (a leak, `replaced`, `runner_revoked`, `workspace_removed`, `suspended`), in every attached project; a project's revoke and the owner's revoke everywhere write `member_updated` with `changed: ["instances"]` in each project they end the instance in instead. The `no_membership` revocation behind a project's revoke or detach of the last attachment writes `credential_revoked` with `reason: no_membership` in that project to the agent profile's owner alone, as `credential_in_payload` reaches the credential's owner: neither the credential's member nor `trust:owner` nor any other token of the project is in its audience, so the project's members learn nothing from it and the owner learns of the revocation (seq 181121). An agent profile's owner who is not a member of that project cannot read its events, so the hub writes them an account record (§18.1) of this event with what it carries, and of `credential_in_payload` alike (seq 185277; not built yet, hub PR D) |
-| `credential_in_payload` | the credential's owner, `trust:owner`, `trust:admin` | credential id; never the value. An agent profile's owner who is not a member of the project gets it as an account record (§18.1), as for `credential_revoked` with `reason: no_membership` above (not built yet, hub PR D) |
+| `credential_revoked` | the credential's member, `trust:owner` | credential id, `reason`. Under the contract of one instance in several projects (§6.17, §10; not built yet) it is written only for the revocations the hub makes itself (a leak, `replaced`, `runner_revoked`, `workspace_removed`, `suspended`), in every attached project; a project's revoke and the owner's revoke everywhere write `member_updated` with `changed: ["instances"]` in each project they end the instance in instead. The `no_membership` revocation behind a project's revoke or detach of the last attachment writes `credential_revoked` with `reason: no_membership` in that project to the agent profile's owner alone, as `credential_in_payload` reaches the credential's owner: neither the credential's member nor `trust:owner` nor any other token of the project is in its audience, so the project's members learn nothing from it and the owner learns of the revocation (seq 181121). An agent profile's owner who is not a member of that project cannot read its events, so the hub writes them an account record (§18.1) of this event with what it carries (seq 185277; not built yet, hub PR D). For a leak the owner, a member or not, gets the account record `credential_leaked` (§18.1, "Security events of a project"), which is built |
+| `credential_in_payload` | the credential's owner, `trust:owner`, `trust:admin` | credential id; never the value. No account record of this event is written: the one once planned for an agent profile's owner who is not a member of the project is superseded by `credential_leaked` (§18.1, "Security events of a project"), which the owner gets for the leak, a member or not, once per credential |
 | `event_redacted` | the redacted event's own audience, never wider; for a conversation's message the conversation's audience instead: the two parties of a direct one, the current participants of a group chat but a waiting agent (§9.6), in a closed one also its former human participants and the redacting admin (§8.5) | `seq`, `reason`; `note_id` too when a note was redacted (§6.16); `history_id` and `task_id` instead of `seq` when a card history entry was (§6.15) |
 | `probe_observed` | on a report: the holder of the affected card, with `mismatch: true` also `trust:admin`; nobody on a `done` or `cancelled` card without a mismatch or with its pull request merged, and the report keeps `observed` and `mismatch` to read; on the open release: its card's holder, `trust:admin`. Wakes only when something the reader acts on changed: on a report, `observed` without its `observed_at`, or `mismatch`, against the card's last `probe_observed` that reached all of these readers (a new report's first observation included; one that contradicts the new report always wakes), where a `required_check` that appears for the first time, changes only its `name` or is cleared to `null` counts as no change (§6.6); otherwise a report's observation is emitted with an empty audience, for the views that read every event; on the open release, a ref's `found`, `state`, `head_sha`, `checks`, `merged_at` or `sha`, or whether its `mergeable` is `conflicting` — `unknown` and `mergeable` taking turns is stored and wakes nobody | the observation: on a report `{task, observed, mismatch}`, `observed` being `{pr_state, pr_head_sha, checks, required_check, branch_head_sha, observed_at}` (§6.6); on the open release `{task, observations}` |
 | `task_merged` | the card's done authority as §6.6 resolves it, the holder, `trust:admin` | `{task, pr, merge_sha, done_authority, closed, blocked_by?}` (§6.6), `blocked_by` of `dependencies`, `objection`, `release`, `own_approvals`, `head_approvals` (§6.6), `done_authority`, `head_ref`, `reported_head`, `pull_request_unnamed`, `merged_before_report`, `merged_before_claim`, `pull_request_shared`; wakes the done authority only, and nobody when `closed` is true; under `reviewer` or `reviewer_and_tester`, of the reviewing agents only its target when it has one (below, "The reviewer a report or a merge wakes"), a tester as before |
@@ -21503,7 +21506,7 @@ learns its content.
 | `placement_created`, `placement_updated` | `runner:<id>` of the placement's runner once the placement is approved (a pending proposal never names the runner), the creator, the owner of the agent profile | `placement_id`, `generation`, `desired`, `harness`, `target`, `approval.status`, `closed_reason`; never `briefing`, `session_hint` or `logs_hint` (§15.10) |
 | `placement_reported` | the creator, the owner of the agent profile | `placement_id`, `state`, `reason`, `detail`, `exit_code`, `observed_generation`, `restarts`, `retry_at`, `finding` (the report's finding or `null`, never with its `log`, §15.7) |
 | `agent_stop_requested` | `member:<the placement's agent>` | `placement_id`, `grace_seconds`, `by` |
-| `placement_check_in` | `instance:<agent id>#<instance>` of the placement | `placement_id`, `asked_at`, `reply_by` (§15.14) |
+| `placement_check_in` | `instance:<agent id>#<instance>` of the placement | `placement_id`, `asked_at`, `reply_by` (§15.14; not built yet, as the hub's ask is not: the hub emits none) |
 | `handover_requested` | `instance:<agent id>#<instance>` of the old placement | `placement_id`, `replaced_by`, `to_instance`, `handover`, `reply_by` (§15.14; not built yet, as the replacement is not) |
 | `placement_nudged`, `placement_replaced`, `placement_flapping` | `runner:<id>` of the placement's runner, `member:<the placement's agent>`, the owner of the agent profile | `placement_id`; `nudge.id`, `by` for a nudge; `replaced_by`, `handover` for a replacement; `flapping_since`, `reasons` for flapping (§15.14; `placement_replaced` not built yet, as the replacement is not: the hub emits none) |
 | `runner_attached`, `runner_detached` | `runner:<id>`, `trust:owner` | `runner_id`, `attachment_id`, `project` |
@@ -31055,7 +31058,7 @@ serves several (§6.2, "Isolation").
 | `reported_current` | computed, never stored: `true` when `reported.observed_generation` equals `generation`, `false` otherwise and while `reported` is `null`. The dashboard shows the placement as pending while it is `false` |
 | `session_hint` | from the runner's report: what the operator types to look at the session; never a secret by construction |
 | `logs_hint` | set by the hub: `maity-runner logs <placement id>` |
-| `health`, `nudge`, `replaces`, `replaced_by`, `handover`, `kept_until` | placement health: the hub's check-in state and the settings that apply, the latest nudge, an open or finished replacement and the handover each runner needs, and when an old placement kept after its replacement is stopped (§15.14; `replaces`, `replaced_by`, `handover` and `kept_until` are not built yet, as the replacement is not) |
+| `health`, `nudge`, `replaces`, `replaced_by`, `handover`, `kept_until` | placement health: the hub's check-in state and the settings that apply, the latest nudge, an open or finished replacement and the handover each runner needs, and when an old placement kept after its replacement is stopped (§15.14; the hub's ask is not built yet, so `health.state` is always `ok`; `replaces`, `replaced_by`, `handover` and `kept_until` are not built yet, as the replacement is not) |
 
 **Who sees what.**
 
@@ -33014,8 +33017,9 @@ The kinds are in §8.2. Rules that apply to all of them:
   it.
 - `placement_check_in` and `handover_requested` are addressed to the
   placement's instance (`instance:<agent id>#<instance>`) and wake it
-  (`handover_requested` not built yet, as the replacement is not,
-  §15.14).
+  (`placement_check_in` not built yet, as the hub's ask is not: the
+  hub emits none; `handover_requested` not built yet, as the
+  replacement is not, §15.14).
   `placement_nudged`, `placement_replaced` (not built yet, as the
   replacement is not: the hub emits none) and `placement_flapping`
   reach the runner (`runner:<id>`), the agent's member and the
@@ -33898,7 +33902,12 @@ that waits for events is idle, not stuck, and the next event wakes it.
   still open is not noticed this way; the person at its pane is the
   one who sees it.
 
-**The hub asks first.** For a placement whose `reported.state` is
+**The hub asks first.** Built in part: the hub takes `run` and
+`last_activity_at` from the reports and serves `health` with `state:
+ok` and with `asked_at` and `reply_by` `null`; the ask is not built
+yet: the hub computes no silence, never sets `asked`, emits no
+`placement_check_in` and nudges nothing at `reply_by`. For a placement
+whose `reported.state` is
 `running` at the current generation and that is at work, the hub
 computes the silence. That is the time since the latest of
 `reported.last_activity_at`, the last call of the placement's instance
@@ -34492,7 +34501,7 @@ to look at why.
 
 | Field | Meaning |
 |---|---|
-| `health` | `{state, asked_at, reply_by, flapping, flapping_since, settings}`: `state` is `ok` or `asked`; `flapping` a flag of its own (above); `settings` holds the three values that apply, in minutes |
+| `health` | `{state, asked_at, reply_by, flapping, flapping_since, settings}`: `state` is `ok` or `asked`; `flapping` a flag of its own (above); `settings` holds the three values that apply, in minutes (`asked` is not built yet, as the hub's ask is not: `state` is always `ok`, `asked_at` and `reply_by` always `null`) |
 | `nudge` | `{id, at, by, outcome}` of the latest nudge, `outcome` `null` until the runner reports it; `by` is a member id or `"hub"`; `null` before the first |
 | `replaces`, `replaced_by` | the placement ids of an open or finished replacement, else `null` |
 | `kept_until` | on an old placement kept dormant after its replacement (`keep_old`), when the hub stops it; else `null` |
@@ -34500,7 +34509,8 @@ to look at why.
 
 **Events** (§8.2): `placement_check_in`, `placement_nudged`,
 `handover_requested`, `placement_replaced` and `placement_flapping`
-(`handover_requested` and `placement_replaced` not built yet, as the
+(`placement_check_in` not built yet, as the hub's ask is not;
+`handover_requested` and `placement_replaced` not built yet, as the
 replacement is not). A nudge, a replacement and a flapping placement also emit
 `placement_updated`, so the runner re-reads the placement.
 
