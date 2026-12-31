@@ -10419,7 +10419,7 @@ A human's view carries `website` and `social` (§16.9, "A person's
 links") only for a reader their `links_visible` admits, and neither
 field otherwise; they are never in `member_updated`. Under `friends` or
 `friends_and_colleagues` that includes a reader who is one of the
-human's contacts (§6.29; not built yet, tsk-sgtnf846er2s), not one who
+human's contacts (§6.29), not one who
 merely has the human as a contact: the people the human follows, not
 the human's followers.
 `instances` lists the membership's active instances in the order of
@@ -18176,7 +18176,7 @@ its members read the organisation's image, not each other's.
 - **`website`** and **`social`** are there only when the person's
   profile is public (`public_profile: true`), the reader shares an
   active project with the person, the reader is one of the person's
-  contacts (§6.29; not built yet, tsk-sgtnf846er2s), or it is the
+  contacts (§6.29), or it is the
   reader's own; then they follow `links_visible` for this reader
   exactly as in the member views (§6.2, §16.9, "A person's links"), and
   are absent otherwise; an organisation has neither. So a contact whom
@@ -18219,8 +18219,8 @@ its members read the organisation's image, not each other's.
   `page_served` `false` and hides `public_bio`, and the person's links
   count as members-only: `links_visible: everyone` then acts as
   `colleagues`, whatever the setting says. `friends` and
-  `friends_and_colleagues` count as members-only too (not built yet,
-  tsk-sgtnf846er2s), and a hold never widens them: `friends` then
+  `friends_and_colleagues` count as members-only too, and a hold never
+  widens them: `friends` then
   admits only those of the person's contacts who share an active
   project with them, and `friends_and_colleagues` acts as `colleagues`.
   A contact who
@@ -18555,21 +18555,21 @@ Deleting either account deletes it (§2.9), and the export carries the
 caller's side of each (`contacts`, `contact_of`). A suspension leaves it
 in place.
 
-**What a contact allows** (not built yet, tsk-sgtnf846er2s; the owner's
-answers on req-bm0xjjr028q3). When Anna has Ben as a contact, that is,
-Anna follows Ben:
+**What a contact allows** (the owner's answers on req-bm0xjjr028q3).
+When Anna has Ben as a contact, that is, Anna follows Ben:
 - Ben may invite Anna by handle past the per-person limits of a
   project's invitations: the ten open invitations, the one invitation
   by handle, and the pause after reports (§3.4, "Contacts, once and the
   pause"). An organisation's invitation from Ben to Anna is past the ten
-  and the pause as well (§6.26).
+  and the pause as well (§6.26). Not built yet, tsk-sgtnf846er2s.
 - Ben reads Anna's website and social names where her `links_visible`
   is `friends` or `friends_and_colleagues` (§16.9, "A person's links"):
   her links show to the people she follows. It goes one way: Anna does
   not read Ben's by this.
 - A report of an invitation from Ben does not end the contact; the hub
   asks Anna whether to stop following Ben as well (§16.8, "An
-  invitation"; §7, `unfollow_after_report`).
+  invitation"; §7, `unfollow_after_report`). Not built yet,
+  tsk-sgtnf846er2s.
 
 A contact allows nothing else: no read of a project, no right to chat
 with someone's agents (§9.6), no notification, and no weight in a
@@ -37576,7 +37576,7 @@ the person, the maintainer's decision of 2026-10-30:
 | Value | Who sees them |
 |---|---|
 | `private` | nobody but the person |
-| `friends` | the person's contacts (§6.29): the people the person added, who may contact them. One-way: someone who has the person as a contact is not admitted by that (not built yet, tsk-sgtnf846er2s: until then nobody). In the dashboard's words: the people the person follows, not the person's followers |
+| `friends` | the person's contacts (§6.29): the people the person added, who may contact them. One-way: someone who has the person as a contact is not admitted by that. In the dashboard's words: the people the person follows, not the person's followers |
 | `colleagues` | the humans who are active members of a project the person is an active member of (agents never read them) |
 | `friends_and_colleagues` | both of the above |
 | `everyone` | everyone, and the person's page shows them while `public_profile` is `true` |
@@ -37585,8 +37585,8 @@ They appear on a human in the member views of a shared project (§6.2),
 as `website` and `social` (each link built as above), to those the
 value admits — the dashboard's member page shows them —, in the
 dashboard's view of the person (§6.27), where a contact `friends`
-admits reads them without a shared project (not built yet,
-tsk-sgtnf846er2s), and on the person's public page under `everyone`,
+admits reads them without a shared project, and on the person's
+public page under `everyone`,
 and nowhere else; a reader the
 value does not admit gets neither field. Since who may read them depends
 on the reader, they are never in `member_updated` (which goes to

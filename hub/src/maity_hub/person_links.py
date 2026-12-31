@@ -1,10 +1,10 @@
 """A person's website and their names on seven networks (docs/api.md §16.9, "A person's links").
 
 The hub stores names, never URLs, and builds each link from the name, so that a link goes
-where its label says. `links_visible` says who sees them: `private`, `friends` (follow does not
-exist yet: nobody), `colleagues` (the humans who are active members of a project the person is an
-active member of; agents never), `friends_and_colleagues` and `everyone`. They are read per
-reader, so they are never in an event that goes to everyone.
+where its label says. `links_visible` says who sees them: `private`, `friends` (the people the
+person follows: their contacts, §6.29, one way), `colleagues` (the humans who are active members
+of a project the person is an active member of; agents never), `friends_and_colleagues` and
+`everyone`. They are read per reader, so they are never in an event that goes to everyone.
 """
 
 from __future__ import annotations
@@ -173,12 +173,29 @@ def _colleagues(conn: Connection, person_ids: set[str], reader: str) -> set[str]
     )
 
 
+def _following(conn: Connection, person_ids: set[str], reader: str) -> set[str]:
+    """Those of `person_ids` who have the reader as a contact: who follow the reader (§6.29).
+    One way: the reader having one of them as a contact admits nothing."""
+    c = t.contact.c
+    return set(
+        conn.execute(
+            select(c.human_id).where(c.human_id.in_(person_ids), c.contact_id == reader)
+        ).scalars()
+    )
+
+
+FRIENDS = ("friends", "friends_and_colleagues")
+COLLEAGUES = ("colleagues", "friends_and_colleagues")
+
+
 def admitted(
     conn: Connection, people: dict[str, str], reader: Reader, held: set[str] | None = None
 ) -> set[str]:
-    """Of `people` (human id to `links_visible`), those whose links the reader sees. Under a
-    hold on the profile (`held`) the links count as members-only: `everyone` acts as
-    `colleagues` (§16.9)."""
+    """Of `people` (human id to `links_visible`), those whose links the reader sees. `friends`
+    admits the people the person follows (has as contacts, §6.29), not their followers.
+    Under a hold on the profile (`held`) the links count as members-only and are never
+    widened (§6.27, §16.9): `everyone` and `friends_and_colleagues` act as `colleagues`, and
+    `friends` admits only the person's contacts who are colleagues too."""
     held = held or set()
     seen = {
         h
@@ -187,14 +204,23 @@ def admitted(
     }
     if reader.human_id is None:
         return seen
-    wants = {
+    rest = {h: value for h, value in people.items() if h not in seen}
+    wants_colleagues = {
         h
-        for h, value in people.items()
-        if value in ("colleagues", "friends_and_colleagues") or (value == "everyone" and h in held)
+        for h, value in rest.items()
+        if value in COLLEAGUES or (h in held and value in ("everyone", "friends"))
     }
-    if wants - seen:
-        seen |= _colleagues(conn, wants - seen, reader.human_id)
-    return seen  # `friends` is the people the person follows: nobody until follow exists
+    wants_friends = {h for h, value in rest.items() if value in FRIENDS}
+    colleagues = _colleagues(conn, wants_colleagues, reader.human_id) if wants_colleagues else set()
+    friends = _following(conn, wants_friends, reader.human_id) if wants_friends else set()
+    for h, value in rest.items():
+        if h in held:
+            ok = h in colleagues and (value != "friends" or h in friends)
+        else:
+            ok = (value in COLLEAGUES and h in colleagues) or (value in FRIENDS and h in friends)
+        if ok:
+            seen.add(h)
+    return seen
 
 
 def announce(conn: Connection, human_id: str) -> None:
