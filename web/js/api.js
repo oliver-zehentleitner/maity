@@ -279,7 +279,7 @@ window.Maity = window.Maity || {};
   // (hub/src/maity_hub/namespace.py ROUTE_WORDS) and the dashboard's project views (paths.py
   // PROJECT_VIEWS), as namespace.app_words joins them; tools/check.py holds the two to this list.
   const ROUTE_WORDS = ["agents", "attachments", "banner", "board", "briefings", "chat", "claim-requests", "contract", "contribution",
-    "conversations", "credentials", "events", "files", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+    "conversations", "credentials", "duties", "duty-occurrences", "events", "files", "forge", "inbox", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
     "me", "members", "memory", "message", "messages", "organisation", "outsiders", "overview", "placements", "probe", "pulls", "repository",
     "requests", "roles", "rules", "runners", "settings", "swarm", "takeovers", "tasks", "team", "ticker", "transfer", "why"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
@@ -3613,7 +3613,7 @@ window.Maity = window.Maity || {};
   const chatAccess = () => chatAccessLists || (chatAccessLists = {
     allow: [{ id: "cha-0001", agents: ["agt-a"], owner_id: "hum-anna", handle: "anna", their_agents: "all", their_human: false,
       project: null, duration: null, until: null, allowed: "the shop's frontend, may work on it", denied: "nothing about releases",
-      by: me().member.id, since: "2026-11-11T16:00:00Z" }],
+      incoming: "direct", by: me().member.id, since: "2026-11-11T16:00:00Z" }],
     deny: [{ id: "cha-0002", agents: "all", agent_id: "agt-s2", by: me().member.id, since: "2026-11-12T09:00:00Z" }],
   });
   // §9.6 "History": the human's own history of the lists, newest first by `seq`. Seeded with the
@@ -3681,6 +3681,24 @@ window.Maity = window.Maity || {};
     if (raw == null) return null;
     if (typeof raw !== "string" || [...raw].length > 1000) fail(400, "invalid", field + " is text of at most 1000 characters", path, { fields: { [field]: "format" } });
     return raw;
+  }
+  // `incoming`, the mode of an allow entry (§9.6, "Modes of an allow"), checked as chat_access.py
+  // `_incoming` checks it. No decision model works yet (`decision_model_works`), so `screened`
+  // is refused on every write and no entry gives it.
+  function chatAccessIncoming(raw, project, path) {
+    if (!["direct", "screened", "manual"].includes(raw)) fail(400, "invalid", "incoming is direct, screened or manual", path, { fields: { incoming: "format" } });
+    if (project && raw !== "direct") fail(400, "invalid", "a project entry covers no agent chat: its incoming is direct", path, { fields: { incoming: "not_for_project" } });
+    if (raw === "screened") fail(400, "invalid", "incoming: screened needs a working decision model of yours", path, { fields: { incoming: "needs_decision_model" } });
+    return raw;
+  }
+  // An allow entry as the lists show it (chat_access.py `shown`): after `incoming`, what it gives a
+  // team pair and a foreign pair, null for a project entry. The history keeps the entry without it.
+  function chatAccessShown(e) {
+    const given = e.project ? null
+      : e.incoming === "direct" ? { team: "direct", foreign: "manual" } : { team: "manual", foreign: "manual" };
+    const out = {};
+    Object.keys(e).forEach((k) => { out[k] = e[k]; if (k === "incoming") out.incoming_effective = given; });
+    return JSON.parse(JSON.stringify(out));
   }
   (function startWindow(wanted) {
     if (!["upcoming", "running"].includes(wanted)) return;
@@ -5170,7 +5188,7 @@ window.Maity = window.Maity || {};
       return { items: maintenanceChanges.slice(), next_cursor: null };
     }],
     // §9.6 "The lists": checked as the hub checks them (chat_access.py), the same details.fields.
-    ["GET", /^\/me\/chat-access$/, () => JSON.parse(JSON.stringify(chatAccess()))],
+    ["GET", /^\/me\/chat-access$/, () => ({ allow: chatAccess().allow.map(chatAccessShown), deny: JSON.parse(JSON.stringify(chatAccess().deny)) })],
     ["GET", /^\/me\/chat-access\/history$/, (m, body, path, query) => {
       const limit = pageLimit(query, path); // chat_access.py:84
       const all = chatAccessHistory();
@@ -5212,6 +5230,8 @@ window.Maity = window.Maity || {};
         }
         if (!("project" in entry)) entry.project = null;
         Object.assign(entry, chatAccessDuration(body.duration, path), { allowed: chatAccessText(body.allowed, "allowed", path), denied: chatAccessText(body.denied, "denied", path) });
+        // Not sent: `direct`, the hub's default.
+        entry.incoming = "incoming" in body ? chatAccessIncoming(body.incoming, k === "project", path) : "direct";
       }
       Object.assign(entry, { by: me().member.id, since: nowIso() });
       const lists = chatAccess();
@@ -5237,7 +5257,7 @@ window.Maity = window.Maity || {};
       lists[m[1]].unshift(entry);
       chatAccessRecord("created", m[1], entry, null);
       narrowed.sort((x, y) => (x[1].id < y[1].id ? -1 : 1)).forEach(([change, a, was]) => chatAccessRecord(change, "allow", a, was, entry.id));
-      return JSON.parse(JSON.stringify(entry));
+      return allow ? chatAccessShown(entry) : JSON.parse(JSON.stringify(entry));
     }],
     ["PATCH", /^\/me\/chat-access\/allow\/([^/]+)$/, (m, body, path) => {
       const entry = chatAccess().allow.find((e) => e.id === m[1]);
@@ -5258,10 +5278,11 @@ window.Maity = window.Maity || {};
       if (entry.owner_id && next.their_agents === "none" && !next.their_human) fail(400, "invalid", "names no one", path, { fields: { their_agents: "names_no_one" } });
       if ("duration" in body) Object.assign(next, chatAccessDuration(body.duration, path));
       ["allowed", "denied"].forEach((f) => { if (f in body) next[f] = chatAccessText(body[f], f, path); });
+      if ("incoming" in body) next.incoming = chatAccessIncoming(body.incoming, !entry.owner_id, path);
       const was = JSON.parse(JSON.stringify(entry));
       Object.assign(entry, next);
       if (JSON.stringify(was) !== JSON.stringify(entry)) chatAccessRecord("changed", "allow", entry, was);
-      return JSON.parse(JSON.stringify(entry));
+      return chatAccessShown(entry);
     }],
     ["DELETE", /^\/me\/chat-access\/(allow|deny)\/([^/]+)$/, (m) => {
       const lists = chatAccess();

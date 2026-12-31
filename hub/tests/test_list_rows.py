@@ -73,6 +73,7 @@ NOT_LISTS = {
     "/legal": "a page",
     "/maintenance": "the one window",
     "/me/briefings": "the account's texts, one per key of a fixed set (§6.28)",
+    "/me/agent-chats/{}": "one chat",
     "/me/cross-chats/{}": "one chat",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
     "/me/forge/credentials/{}": (
@@ -93,6 +94,7 @@ NOT_LISTS = {
     "/projects/{}/{}/contract": "a text",
     "/projects/{}/{}/contribution": "what the project allows; `outside_roles`: the policy's own",
     "/projects/{}/{}/conversations/{}": "one chat; `participants`: its own",
+    "/projects/{}/{}/duties/{}": "one duty",
     "/projects/{}/{}/events/{}": "one event",
     "/projects/{}/{}/forge/token": "a setting; `scopes`: the token's own, as GitLab named them",
     "/projects/{}/{}/forge/webhook": "a setting",

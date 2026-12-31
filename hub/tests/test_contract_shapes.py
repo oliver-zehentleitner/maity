@@ -167,6 +167,8 @@ PENDING = {
     "/me/briefings/versions",  # takes `text`, which this test's call does not name
     "/me/broadcasts",
     "/me/conversations",
+    "/me/agent-chats",
+    "/me/agent-chats/{}",
     "/me/cross-chats",
     "/me/cross-chats/{}",
     "/me/cross-chats/{}/messages",
@@ -199,6 +201,10 @@ PENDING = {
     "/projects/{}/{}/conversations",
     "/projects/{}/{}/conversations/{}",
     "/projects/{}/{}/conversations/{}/messages",
+    "/projects/{}/{}/duties",  # §21.5; their shapes are checked in test_duties
+    "/projects/{}/{}/duties/{}",
+    "/projects/{}/{}/duties/{}/occurrences",
+    "/projects/{}/{}/duty-occurrences",
     "/projects/{}/{}/events",
     "/projects/{}/{}/events/{}",
     "/projects/{}/{}/forge/webhook",

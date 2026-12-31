@@ -4207,6 +4207,10 @@
     "en": "1b81c00229c08ac9",
     "text": "d4fb5b78231c1058"
   },
+  "chat_access.history.field.incoming": {
+    "en": "0b425813366e00ea",
+    "text": "bca332cbfeeb17f3"
+  },
   "chat_access.history.field.their_agents": {
     "en": "81e06a9ab40e1970",
     "text": "f58ff95d1b8e60cc"
@@ -4307,6 +4311,42 @@
     "en": "f02fb23b6554d532",
     "text": "a1272e4a35ffe288"
   },
+  "chat_access.incoming.direct": {
+    "en": "f53724b729d72f78",
+    "text": "f53724b729d72f78"
+  },
+  "chat_access.incoming.manual": {
+    "en": "387082cd5f118bed",
+    "text": "7e7e00141cc3c316"
+  },
+  "chat_access.incoming.screened": {
+    "en": "ee3033dc53951740",
+    "text": "6a99d0b8cf2acaf1"
+  },
+  "chat_access.incoming_effective": {
+    "en": "7ace9e98e3b747b6",
+    "text": "a93d241cc1ebaabd"
+  },
+  "chat_access.incoming_hint.direct": {
+    "en": "1b34cb73195b6da5",
+    "text": "90f0db47c2e66120"
+  },
+  "chat_access.incoming_hint.manual": {
+    "en": "80219a25c8ea1dba",
+    "text": "fecf4eb2ea4f8dad"
+  },
+  "chat_access.incoming_hint.screened": {
+    "en": "286d5b680249630e",
+    "text": "f1df27e1a2f15e23"
+  },
+  "chat_access.incoming_label": {
+    "en": "789d73da6a353e43",
+    "text": "9d68707d0978931e"
+  },
+  "chat_access.incoming_line": {
+    "en": "c617004fa77586f1",
+    "text": "82ff91797ee2cb36"
+  },
   "chat_access.new_allow": {
     "en": "0c89b2ecd91be86d",
     "text": "bd4da2597cceb127"
@@ -4354,6 +4394,18 @@
   "chat_access.reading": {
     "en": "41ace7f688e49189",
     "text": "541681d24bbca966"
+  },
+  "chat_access.refused.incoming_format": {
+    "en": "1ad956f676355df0",
+    "text": "f5aa9eb17b2c7ac1"
+  },
+  "chat_access.refused.incoming_model": {
+    "en": "9ce5349600971915",
+    "text": "f79184d4f9452d25"
+  },
+  "chat_access.refused.incoming_project": {
+    "en": "f48560b1d44a91f2",
+    "text": "354c90cb794c21a4"
   },
   "chat_access.refused.names_no_one": {
     "en": "801c92d4d602926c",
@@ -15986,6 +16038,10 @@
   "placements.reason.harness_missing": {
     "en": "5accc646666f68cd",
     "text": "7904a1efad4df2d5"
+  },
+  "placements.reason.harness_missing.login_needed": {
+    "en": "e38fc0c04a7ea53e",
+    "text": "d2ed8a56d7076e1b"
   },
   "placements.reason.harness_refused": {
     "en": "528ecbceeb039333",

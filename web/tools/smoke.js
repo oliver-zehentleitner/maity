@@ -11131,6 +11131,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "placements: the finding's cause, seen and signals; its log closed and as text; none without log, a null finding or an empty log; an unknown cause as its code "
         + JSON.stringify({ withLog, noLog, none, unknownCode }));
   }
+  // A detail that changes what its reason says (§15.7, tsk-2amevk951g7h): `harness_missing` with
+  // `login_needed` reads as a harness that is installed and waits for its login, not as "not
+  // installed", and without the code beside it, and says that the placement is restarted after the
+  // login, by the Restart button's label; any other detail stays the reason's words and its code.
+  {
+    const dtGetAll = win.Maity.api.getAll;
+    const dtOf = { "plc-0001": "login_needed", "plc-0003": "binary_not_found" };
+    win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/placements"
+      ? dtGetAll(p).then((r) => ({ ...r, items: r.items.map((x) => (Object.hasOwn(dtOf, x.id)
+        ? { ...x, reported_current: true, reported: { ...(x.reported || {}), state: "failed", reason: "harness_missing", detail: dtOf[x.id], since: "2026-10-22T13:00:00Z" } } : x)) }))
+      : dtGetAll(p));
+    const dtShow = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/placements"); for (let k = 0; k < 8; k++) await tick(); };
+    await dtShow();
+    const waits = [plFacts("plc-0001").includes("failed: the harness is installed on the runner and waits for its login as the runner's user; after the login, restart this placement with “Restart” · "),
+      !plFacts("plc-0001").includes("not installed"), !plFacts("plc-0001").includes("login_needed"),
+      plRow("plc-0001").querySelector(".placement-state").classList.contains("pill-bad")];
+    const missing = [plFacts("plc-0003").includes("failed: the harness is not installed on the runner · binary_not_found · ")];
+    win.Maity.api.getAll = dtGetAll;
+    await dtShow();
+    expect([...waits, ...missing].every(Boolean),
+      "placements: harness_missing with login_needed says the harness waits for its login; another detail keeps the reason's words and its code "
+        + JSON.stringify({ waits, missing, facts: [plFacts("plc-0001"), plFacts("plc-0003")] }));
+  }
   // Which instance a placement runs (§15.5 `instance`, tsk-m8rpxpnyg0zd): `handle#id` as the board
   // names it, the clone beside the harness, and "no instance yet" before the first pickup. Two
   // placements of one agent on one runner are told apart by both.
@@ -34982,6 +35005,128 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     if (chMoreGate) chMoreGate();
     await mtSettle();
     win.Maity.api.get = chGet;
+  }
+
+  // The mode of an allow entry (§9.6, "Modes of an allow"): chosen on a side's entry, Direct by
+  // default and then not sent, Screened shown and never chosen, none on a project entry; the list
+  // shows what an entry gives, a refusal is said in words, and the history names a change of it.
+  {
+    const imMembers = win.Maity.api.fixturesLive()["sample/members.json"].items;
+    imMembers.push({ id: "hum-anna", kind: "human", handle: "anna", display_name: "Anna", trust: "member", role: "coder", owner_id: null });
+    const imSent = [], imMade = [];
+    const imPost = win.Maity.api.post, imPatch = win.Maity.api.patch, imDel = win.Maity.api.del;
+    win.Maity.api.post = (p, b) => { imSent.push(["POST", p, b]); return imPost(p, b).then((r) => { imMade.push(r); return r; }); };
+    win.Maity.api.patch = (p, b) => { imSent.push(["PATCH", p, b]); return imPatch(p, b); };
+    // A Direct entry, the hub's default, for the counter-check of what an entry gives.
+    const imDirect = await imPost("/me/chat-access/allow", { agents: ["agt-a"], owner_id: "hum-anna" });
+    await go("#/agents"); await go("#/agents/chat-access"); await mtSettle();
+    const imPage = () => main.querySelector("section.chat-access-page");
+    const imAllowForm = () => imPage().querySelectorAll("form.chat-access-add")[0];
+    const imMode = (form) => form.querySelectorAll("select").find((s) => /^chat-access-incoming-\d+$/.test(s.id || ""));
+    const imOption = (sel, v) => sel.querySelectorAll("option").find((o) => (o.getAttribute("value") || o.value) === v);
+    const imRow = (id) => imPage().querySelectorAll("ul.chat-access-list.allow li").find((li) => li.getAttribute("id") === "chat-access-entry-" + id);
+    const imHintOf = (form) => text(form.querySelector(".chat-access-incoming-hint"));
+    const imDirectHint = "Their messages reach your agents at once while your agent and theirs work in one project team; from any other agent you release each message yourself.";
+    const imManualHint = "You release each message yourself. In a project this entry then allows no one.";
+    // The select: Direct chosen, Screened there and not to be chosen, Direct and Manual open (the counter-check).
+    const imSel = imMode(imAllowForm());
+    expect(imSel && imSel.value === "direct" && imOption(imSel, "screened").getAttribute("disabled") === ""
+      && imOption(imSel, "direct").getAttribute("disabled") === undefined && imOption(imSel, "manual").getAttribute("disabled") === undefined
+      && imSel.getAttribute("aria-describedby") === imAllowForm().querySelector(".chat-access-incoming-hint").getAttribute("id"),
+      "chat access mode: a new allow is Direct, Screened is shown and cannot be chosen, Direct and Manual can");
+    // The hint under the select says what the chosen mode does; Screened's words stand under it.
+    const imHintDirect = imHintOf(imAllowForm());
+    imSel.value = "manual"; imSel.dispatch("change");
+    expect(imHintDirect === imDirectHint && imHintOf(imAllowForm()) === imManualHint
+      && text(imAllowForm().querySelector(".chat-access-incoming-later")).startsWith("Screened: Your decision model reads each message first"),
+      "chat access mode: the hint follows the mode chosen, and Screened says why it cannot be chosen yet " + JSON.stringify([imHintDirect, imHintOf(imAllowForm())]));
+    // A side's allow with Manual sends it; the list shows the mode and what it gives now. (An allow with
+    // Direct sends no `incoming`: the chat access case above compares the whole body sent.)
+    const [, imPerson] = imAllowForm().querySelectorAll("select");
+    imPerson.value = "hum-anna";
+    // The DOM shim's checkbox has no `checked` until set; a browser's starts unticked.
+    imAllowForm().querySelectorAll("input").find((b) => b.id && /-human-/.test(b.id)).checked = false;
+    imAllowForm().dispatch("submit"); await mtSettle();
+    const imManual = imMade[0];
+    expect(imSent.length === 1 && JSON.stringify(imSent[0][2]) === JSON.stringify({ agents: "all", owner_id: "hum-anna", their_agents: "all", their_human: false, incoming: "manual" })
+      && imManual && imRow(imManual.id)
+      && text(imRow(imManual.id).querySelector("p.chat-access-mode")) === "messages in an agent chat: Manual · now Manual within a project team, Manual with other agents",
+      "chat access mode: Manual is sent and the entry shows it and what it gives " + JSON.stringify(imSent[0]) + " " + (imManual && imRow(imManual.id) ? text(imRow(imManual.id)) : ""));
+    const imDirectRow = imRow(imDirect.id);
+    expect(imDirect.incoming === "direct" && JSON.stringify(imDirect.incoming_effective) === JSON.stringify({ team: "direct", foreign: "manual" })
+      && imDirectRow && text(imDirectRow.querySelector("p.chat-access-mode")) === "messages in an agent chat: Direct · now Direct within a project team, Manual with other agents",
+      "chat access mode: an entry sent without a mode is Direct, and gives Direct within a project team and Manual with other agents (the counter-check) " + (imDirectRow ? text(imDirectRow) : JSON.stringify(imDirect)));
+    // A project entry: the mode is hidden and not sent, even with Manual chosen before the subject changed.
+    imSent.length = 0;
+    const imSelects = imAllowForm().querySelectorAll("select");
+    imMode(imAllowForm()).value = "manual"; imMode(imAllowForm()).dispatch("change");
+    imSelects[0].value = "project"; imSelects[0].dispatch("change");
+    imSelects[3].value = "maintainer/sample";
+    const imModeHidden = imAllowForm().querySelector("div.chat-access-incoming").hidden;
+    imAllowForm().dispatch("submit"); await mtSettle();
+    const imProject = imMade[1];
+    expect(imModeHidden === true && imSent.length === 1 && !("incoming" in imSent[0][2]) && imProject
+      && imProject.incoming === "direct" && imProject.incoming_effective === null
+      && imRow(imProject.id) && !imRow(imProject.id).querySelector("p.chat-access-mode"),
+      "chat access mode: a project entry has no mode to choose, sends none and shows none " + JSON.stringify(imSent[0]));
+    // The counter-check of the hidden mode: back on a side, it shows again.
+    const imSelects2 = imAllowForm().querySelectorAll("select");
+    imSelects2[0].value = "project"; imSelects2[0].dispatch("change");
+    imSelects2[0].value = "owner_id"; imSelects2[0].dispatch("change");
+    expect(imAllowForm().querySelector("div.chat-access-incoming").hidden === false,
+      "chat access mode: the mode shows again for a side's entry");
+    // An edit sends the mode alone when only it changed; a project entry's edit has no mode.
+    imSent.length = 0;
+    btn(imRow(imManual.id), "Edit").click(); await tick();
+    const imEdit = imRow(imManual.id).querySelector("form.chat-access-edit");
+    const imEditMode = imMode(imEdit);
+    const imEditWas = imEditMode && imEditMode.value;
+    imEditMode.value = "direct"; imEditMode.dispatch("change");
+    imEdit.dispatch("submit"); await mtSettle();
+    expect(imEditWas === "manual" && imSent.length === 1 && imSent[0][0] === "PATCH" && imSent[0][1] === "/me/chat-access/allow/" + imManual.id
+      && JSON.stringify(imSent[0][2]) === JSON.stringify({ incoming: "direct" })
+      && text(imRow(imManual.id).querySelector("p.chat-access-mode")).startsWith("messages in an agent chat: Direct"),
+      "chat access mode: an edit opens on the entry's mode and sends only it " + JSON.stringify(imSent[0]));
+    btn(imRow(imProject.id), "Edit").click(); await tick();
+    const imProjectEdit = imRow(imProject.id).querySelector("form.chat-access-edit");
+    const imSideEdit = (btn(imRow(imManual.id), "Edit").click(), imRow(imManual.id).querySelector("form.chat-access-edit"));
+    expect(imProjectEdit && !imMode(imProjectEdit) && imSideEdit && imMode(imSideEdit),
+      "chat access mode: a project entry's edit has no mode, a side's has (the counter-check)");
+    // The history names the change and shows the mode before and after.
+    const imItem = main.querySelectorAll("section.chat-access-history li.chat-access-event")[0];
+    expect(imItem && text(imItem).includes("What changed: messages in an agent chat")
+      && text(imItem).includes("messages in an agent chat: Direct") && text(imItem).includes("messages in an agent chat: Manual"),
+      "chat access mode: the history names a change of the mode, as it is and as it was " + (imItem ? text(imItem) : ""));
+    // The mock refuses as the hub does (chat_access.py `_incoming`), and takes Direct on a project entry.
+    const imRefused = (p, b, write) => (write || imPost)(p, b).then((r) => { if (r && r.id) imMade.push(r); return null; }, (e) => JSON.stringify(e.details.fields));
+    const imProj = { owner: "maintainer", slug: "sample" };
+    expect(await imRefused("/me/chat-access/allow", { agents: "all", project: imProj, incoming: "manual" }) === JSON.stringify({ incoming: "not_for_project" })
+      && await imRefused("/me/chat-access/allow", { agents: "all", owner_id: "hum-anna", incoming: "screened" }) === JSON.stringify({ incoming: "needs_decision_model" })
+      && await imRefused("/me/chat-access/allow", { agents: "all", owner_id: "hum-anna", incoming: "fast" }) === JSON.stringify({ incoming: "format" })
+      && await imRefused("/me/chat-access/allow/" + imProject.id, { incoming: "manual" }, imPatch) === JSON.stringify({ incoming: "not_for_project" }),
+      "chat access mode: the mock refuses a mode on a project entry, Screened and an unknown mode, as the hub does");
+    expect(await imRefused("/me/chat-access/allow", { agents: "all", project: imProj, incoming: "direct" }) === null
+      && await imRefused("/me/chat-access/allow", { agents: "all", owner_id: "hum-anna", incoming: "manual" }) === null,
+      "chat access mode: the mock takes Direct on a project entry and Manual on a side's (the counter-check)");
+    // A refusal of the mode is said in the page's words, by the form.
+    const imSaid = async (fields) => {
+      win.Maity.api.post = (p) => Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields }));
+      const form = imAllowForm();
+      form.querySelectorAll("select")[1].value = "hum-anna";
+      form.dispatch("submit"); await mtSettle();
+      return text(form.querySelector(".send-status"));
+    };
+    const imModel = await imSaid({ incoming: "needs_decision_model" });
+    const imForProject = await imSaid({ incoming: "not_for_project" });
+    const imFormat = await imSaid({ incoming: "format" });
+    expect(imModel === "Not saved: Screened needs a decision model of yours, which cannot be set up yet: choose Direct or Manual."
+      && imForProject === "Not saved: A project entry covers no agent chat: it has no mode to choose."
+      && imFormat === "Not saved: Choose Direct, Manual or Screened.",
+      "chat access mode: a refused mode is said in words, each refusal its own " + JSON.stringify([imModel, imForProject, imFormat]));
+    win.Maity.api.post = imPost; win.Maity.api.patch = imPatch;
+    for (const e of imMade.concat([imDirect])) await imDel("/me/chat-access/allow/" + e.id);
+    imMembers.splice(imMembers.findIndex((x) => x.id === "hum-anna"), 1);
+    await go("#/agents"); await mtSettle();
   }
 
   // API mode against a fake hub: CSRF on writes, fail loud without a hub.
