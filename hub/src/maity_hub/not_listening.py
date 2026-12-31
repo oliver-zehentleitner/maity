@@ -419,7 +419,8 @@ def sweep(engine: Engine) -> None:
 class Worker(worker_runs.SweepWorker):
     """Runs `sweep` every minute (§5.3), then the lease expiry's `claim_expired` (§6.5), the
     pass over an outsider's waiting claim requests (§6.5), the group chats' unread nudge
-    (§9.2) and the chat access sweep (§9.6), each in its own `try`."""
+    (§9.2), the chat access sweep (§9.6) and the agent chats' sweep (§9.8), each in its own
+    `try`."""
 
     claim_name, thread_name, logger = "not-listening", "maity-not-listening", log
     failed = "the not-listening sweep failed"
@@ -458,3 +459,10 @@ class Worker(worker_runs.SweepWorker):
             chat_gate.sweep(self.engine)  # an allow entry's `until` (§9.6)
         except Exception:
             log.exception("the chat access sweep failed")
+        try:
+            from maity_hub import agent_chats
+
+            # A chat left open with an agent that holds no membership (§9.8, "Closing").
+            agent_chats.sweep(self.engine)
+        except Exception:
+            log.exception("the agent chats' sweep failed")

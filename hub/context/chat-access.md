@@ -347,7 +347,7 @@ at once cannot both pass it.
 
 **Id:** 1cd73b36-21d9-4bea-9f99-d41812e3421c
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the lead's ruling in the project's messages, 2026-12-29, on a question raised while building card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); the reachable state from reading `agent_chats.membership_ended`, `agent_chats.open_chat`, `routes/members.apply_remove` and `routes/agents.delete_profile`, 2026-12-29
 **See:** chat-access.md#the-agent-chats-tables-come-in-one-revision-and-the-pairs-one-open-chat-is-the-databases-rule — 33ccef65-37a3-406a-bccf-adf4d44bfeec — as of 2026-12-29
@@ -526,3 +526,84 @@ are this slice's own and were not ruled, which is why the entry says
 **Not decided here:** what `chat_mode` writes and which replies are
 then refused; that is the later slice's, by the contract's row for
 `chat_mode`.
+
+## A sweep closes an agent chat whose agent holds no membership
+
+**Id:** c002db6f-778a-48ff-8d4c-72a959340031
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-np4ct2srh2zj (follow-up to slice H2 of tsk-h4h8eymcwy11), which left the place, the cadence and the batch to the build; docs/api.md §9.8 "Closing"; the lock orders and the indexes from reading `agent_chats.py`, `chat_request.py`, `not_listening.py`, `worker_runs.py` and `tables.py`; written while building the card, 2026-12-31
+**See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-31
+**Revisit when:** the scan of `agent_chat` shows up in a hub's load (then an index that starts with `is_open`), the pass of `not_listening.Worker` changes its interval or stops waiting out a maintenance window, or the reading on a deleted account's chat below is ruled on
+
+`agent_chats.sweep` closes each open agent chat one of whose agents
+holds no active membership, with `membership_removed`. It runs as one
+more step of `not_listening.Worker`, the pass every minute that already
+runs the chat access sweep, each step in its own `try`. A pass reads
+until it finds no more, 100 chats a read in the order of their ids, and
+closes each chat in a transaction of its own. It adds no setting, no
+thread and no revision.
+
+**The bound:** a chat left open by two ends at the same moment is
+closed by the next pass: about a minute, while the hub runs and no
+maintenance window does (the worker waits a window out), and as long as
+the close of that chat does not fail.
+
+**Reason:** the state is rare and harmless for a minute (the agent has
+no credential left), so it needs no cadence of its own. This worker has
+the cadence the contract already names for its other passes, is claimed
+once per interval among several pods (`worker_runs`), and its chat
+access sweep is the nearest relative: the same tables' neighbours, the
+same `events.transaction` and `db.retrying` per unit of work. One
+transaction per chat, because a close withdraws a request under the
+other owner's row lock, and one chat's failure or deadlock must not
+undo or stop the others.
+
+**The close:** the same as at a membership's end (`_close_all`: the
+conditional `UPDATE`, then both owners' requests brought up to date),
+after the chat is read again in the closing transaction under its row
+lock: a chat that closed in between is left, and so is one whose agent
+holds a membership again. The lock order is the chat's row, then the
+owners' human rows where a request is filed or withdrawn, which is the
+order of every other close without the project's lock in front. The
+memberships are read without a lock on the profile, as the close at a
+membership's end reads them (See), so the same two ends can still meet
+the sweep's own read; the next pass then closes what this one left.
+
+**The query and its index:** one statement finds the chats: open rows
+of `agent_chat` joined to their participants, with no active membership
+for the agent. No index of the agent chats' revision starts with
+`is_open` (`uq_agent_chat_one_open` has it last,
+`ix_agent_chat_created_by` second), so the database reads `agent_chat`
+or one of those indexes whole, closed chats included, once a minute;
+the participants come by their primary key. The memberships of an agent
+are found by `agent_id`, for which PostgreSQL has no index (MariaDB has
+the foreign key's): the same read `_has_membership` already makes at
+every opening and removal. An index was not added: the card says no
+migration, and the cost is one scan of a small table.
+
+**A reading, not ruled:** a chat with an owner whose account is deleted
+is left open by the sweep. §9.8 says an account's end closes with
+`account_deleted`, "never `membership_removed`", and the card gives the
+sweep the one reason `membership_removed`. Such a chat can only be left
+when an opening by the other owner commits while the account is being
+deleted; the other owner still closes it. The reading that closes less
+was built.
+
+**Rejected alternatives:**
+- Closing at an owner's read of the chat or of the list: no worker at
+  all, but a `GET` that writes and withdraws a request, a bound that is
+  only "when someone looks", and the request of the other owner would
+  stay open until then although nothing waits for it.
+- A worker of its own, or an hourly one (the retention sweeps): a new
+  thread and claim for one statement a pass, or an hour's bound in
+  workers that have nothing to do with chats.
+- One transaction for a whole batch: fewer commits, but one failing
+  chat would undo the others, and the human rows of many owners would
+  be held together.
+- A fixed number of chats per pass, the rest in the next: the card's
+  guarantee is that one run leaves no such chat, so a pass reads on.
+- A lock on the profile row before the read again: the See entry's
+  reason holds here too, and it would not stop a join, which is what
+  gives an agent a membership again.

@@ -12,7 +12,9 @@ There is one open chat per pair of agents, whichever owner opened it, and the da
 that (`uq_agent_chat_one_open`); a closed chat is never opened again, and its `closed_reason`
 is never written over (`_close`, one conditional `UPDATE`). A chat closes when an owner closes
 it, when an owner says no or a deny entry comes to cover the pair, when an agent's last active
-membership ends or its profile is deleted, and when an owner's account is deleted.
+membership ends or its profile is deleted, and when an owner's account is deleted. A chat that
+two ends at the same moment left open with an agent that holds no membership is closed by the
+worker's next pass (`sweep`).
 
 The messages, the review, the redaction, the rules per side, the resume packet and the export
 are later parts of §9.8; their tables are here already (`tables.agent_chat_message`,
@@ -21,13 +23,15 @@ are later parts of §9.8; their tables are here already (`tables.agent_chat_mess
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
+from functools import partial
 from typing import Any
 
-from sqlalchemy import Connection, and_, delete, func, insert, or_, select, update
+from sqlalchemy import Connection, Engine, and_, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from maity_hub import chat_access, chat_access_history, chat_gate, clock, paging, write_guard
@@ -39,7 +43,10 @@ from maity_hub.ids import new_id
 from maity_hub.mentions import global_name
 from maity_hub.ratelimit import Limiter
 
+log = logging.getLogger(__name__)
+
 OPEN_PER_OWNER = 200  # open chats per owner that the owner opened (§1.7)
+SWEEP_BATCH = 100  # chats one read of the sweep finds; a pass reads until it finds no more
 # `POST /me/agent-chats`: 20 calls an hour per human, whatever their outcome (§1.7), counted
 # for the instance.
 OPENINGS = Limiter(20, 3600, name="agent_chats.OPENINGS")
@@ -149,12 +156,16 @@ def _shape(body: Any) -> tuple[str, str, str, dict[str, Any]]:
     return agent, owner_handle, agent_handle, sent
 
 
-def _has_membership(conn: Connection, agent_id: str) -> bool:
+def _memberships_of(agent: Any) -> Any:
+    """The active memberships of an agent, an id or a column: isolated ones count (§9.8,
+    "Closing"). The one reading of "holds a membership", for an opening, for the close at a
+    membership's end and for the sweep."""
     m = t.membership.c
-    found = conn.execute(
-        select(m.id).where(m.agent_id == agent_id, m.active.is_(True)).limit(1)
-    ).first()
-    return found is not None
+    return select(m.id).where(m.agent_id == agent, m.active.is_(True))
+
+
+def _has_membership(conn: Connection, agent_id: str) -> bool:
+    return conn.execute(_memberships_of(agent_id).limit(1)).first() is not None
 
 
 def _own_side(
@@ -569,6 +580,95 @@ def account_deleted(conn: Connection, human_id: str) -> None:
         for table in (t.agent_chat_message, t.agent_chat_read, t.agent_chat_participant):
             conn.execute(delete(table).where(table.c.conversation_id.in_(part)))
         conn.execute(delete(t.agent_chat).where(t.agent_chat.c.id.in_(part)))
+
+
+# The sweep -------------------------------------------------------------------------------------
+
+
+def _owner_gone(chat: Any) -> Any:
+    """Whether the account of one of the chat's two owners is deleted; `chat` an id or a
+    column."""
+    p = t.agent_chat_participant.c
+    return (
+        select(p.conversation_id)
+        .join(t.human, t.human.c.id == p.owner_id)
+        .where(p.conversation_id == chat, t.human.c.deleted_at.is_not(None))
+    )
+
+
+def _left_open(conn: Connection, after: str, limit: int) -> list[str]:
+    """The next `limit` open chats after `after`, by id, one of whose agents holds no active
+    membership: one statement, whatever the number of open chats. A chat of a deleted account
+    is not among them (`sweep`)."""
+    c = t.agent_chat.c
+    p = t.agent_chat_participant.alias("part")
+    return list(
+        conn.execute(
+            select(c.id)
+            .join(p, p.c.conversation_id == c.id)
+            .where(
+                c.is_open.is_(True),
+                c.id > after,
+                ~_memberships_of(p.c.agent_id).exists(),
+                ~_owner_gone(c.id).exists(),
+            )
+            .distinct()
+            .order_by(c.id)
+            .limit(limit)
+        ).scalars()
+    )
+
+
+def _close_left_open(conn: Connection, chat_id: str) -> bool:
+    """Close the chat the sweep found, when it is still what the sweep closes: read again in
+    this transaction, under the chat's row lock, since an owner may have closed it or the
+    agent may hold a membership again. True when this call closed it. The chat's row first,
+    then the owners' rows where a request is withdrawn (`_close_all`), as at every close; the
+    memberships are read without a lock on the profile, as `membership_ended` reads them."""
+    chat = lock_chat(conn, chat_id)
+    if chat is None or chat.is_open is None:
+        return False
+    parts = participants(conn, [chat_id])[chat_id]
+    if all(_has_membership(conn, part.agent_id) for part in parts):
+        return False
+    if conn.execute(_owner_gone(chat_id).limit(1)).first() is not None:
+        return False
+    _close_all(conn, [chat_id], MEMBERSHIP_REMOVED, None)
+    return True
+
+
+def sweep(engine: Engine) -> int:
+    """Close each open chat one of whose agents holds no active membership, with
+    `membership_removed` (§9.8, "Closing"): what the close at a membership's end leaves when
+    two ends meet (`membership_ended`). Returns how many it closed. One pass of the worker
+    (`not_listening.Worker`) reads until it finds no more, `SWEEP_BATCH` chats a read, and
+    closes each in a transaction of its own, run again after a transient deadlock with a write
+    of an owner's entries (`db.retrying`); a chat whose close fails is logged and the others
+    still close.
+
+    A chat with an owner whose account is deleted is left as it is: the contract's reason for
+    it is `account_deleted`, and this sweep writes `membership_removed` alone
+    (hub/context/chat-access.md, "A sweep closes an agent chat whose agent holds no
+    membership")."""
+    from maity_hub import events
+    from maity_hub.db import read_transaction, retrying
+
+    def one(chat_id: str) -> bool:
+        with events.transaction(engine) as conn:
+            return _close_left_open(conn, chat_id)
+
+    closed, after = 0, ""
+    while True:
+        with read_transaction(engine) as conn:
+            ids = _left_open(conn, after, SWEEP_BATCH)
+        for chat_id in ids:
+            try:
+                closed += retrying(partial(one, chat_id))
+            except Exception:  # one chat's failure must not stop the others
+                log.exception("the agent chat sweep could not close %s", chat_id)
+        if len(ids) < SWEEP_BATCH:
+            return closed
+        after = ids[-1]
 
 
 # The view and the list -------------------------------------------------------------------------

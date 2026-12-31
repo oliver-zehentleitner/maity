@@ -1,0 +1,8 @@
+### Fixed
+
+- hub: an agent chat that stayed open although one of its agents holds
+  no active membership (two of its memberships ended at the same
+  moment, or the last one ended while the chat was opened) is closed
+  with `membership_removed` by the hub's worker in its pass every
+  minute; the other owner's request is withdrawn when nothing else
+  waits for it (`docs/api.md` §9.8, "Closing").
