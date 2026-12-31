@@ -746,15 +746,16 @@ lead accepted the difference on 2026-12-31; the tests pin both texts.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-xmydf76tyjf4 (follow-up to the sweep of card tsk-np4ct2srh2zj); the lead's rulings in the project's messages, 2026-12-31: the index `(is_open, id)`, a recommendation and no measurement for `membership.agent_id`, and that the read of two deleted accounts gets an index in the same revision or, where none can serve it, a proposal to run it less often; the statements from reading `agent_chats._left_open`, `_of_two_deleted` and `_memberships_of`, the indexes from `tables.py` and the revisions; SQLite's plans from a local run on SQLite 3.46.1 over 39 chats and 40 accounts, 2026-12-31
+**Source:** card tsk-xmydf76tyjf4 (follow-up to the sweep of card tsk-np4ct2srh2zj); the lead's rulings in the project's messages, 2026-12-31: the index `(is_open, id)`, a recommendation and no measurement for `membership.agent_id`, and that the read of two deleted accounts gets an index in the same revision or, where none can serve it, a proposal to run it less often, and, 2026-12-31 (seq 341140), that it runs once an hour; the statements from reading `agent_chats._left_open`, `_of_two_deleted` and `_memberships_of`, the indexes from `tables.py` and the revisions; SQLite's plans from a local run on SQLite 3.46.1 over 39 chats and 40 accounts, 2026-12-31
 **See:** chat-access.md#a-sweep-closes-an-agent-chat-whose-agent-holds-no-membership — c002db6f-778a-48ff-8d4c-72a959340031 — as of 2026-12-31
-**Revisit when:** a plan on PostgreSQL or MariaDB shows one of the two indexes unused on a table with many rows, the read of two deleted accounts shows up in a hub's load (then the cadence below), `membership` gets an index that starts with `agent_id`, or MySQL/MariaDB support is dropped (then a partial index is possible)
+**Revisit when:** a plan on PostgreSQL or MariaDB shows one of the two indexes unused on a table with many rows, the read of two deleted accounts shows up in a hub's load although it runs once an hour, `membership` gets an index that starts with `agent_id`, or MySQL/MariaDB support is dropped (then a partial index is possible)
 
 Revision `20261231043310_chat_sweep_index` adds two indexes and
 changes no statement: `ix_agent_chat_open` on `agent_chat (is_open,
 id)` for the sweep's read of the open chats, and `ix_human_deleted_at`
-on `human (deleted_at)` for its read of the chats whose two owners'
-accounts are both deleted. It adds none on `membership.agent_id`.
+on `human (deleted_at)` for the read of the chats whose two owners'
+accounts are both deleted, which the sweep's removal makes once an
+hour. It adds none on `membership.agent_id`.
 
 **Not measured:** nothing here was run on PostgreSQL or MariaDB, which
 could not be started where this was built: not the revision and no
@@ -792,12 +793,16 @@ for nothing. So on SQLite the index is declared and that read is as it
 was. No other index of the project names a soft-delete column; this is
 the first.
 
-**What would bound the second read on every database:** running it less
+**What bounds the second read on every database:** running it less
 often. A chat of two deleted accounts is read by nobody, so an hour
-instead of a minute costs nothing anyone sees. Proposed and not built:
-a constant in `agent_chats` beside `SWEEP_BATCH`, and a claim of its own
-among the worker runs so that several pods and a restart keep the hour;
-no setting.
+instead of a minute costs nothing anyone sees. This entry first
+proposed it and did not build it; the lead ruled for it on 2026-12-31,
+and it is built with the sweep (See): the read runs once an hour, with
+a constant in `agent_chats` beside `SWEEP_BATCH` and a claim of its own
+among the worker runs; no setting. `ix_human_deleted_at` stays: it
+still serves that read where a planner uses it, now once an hour and
+not once a minute, and where none does the read goes through the
+participants' rows once an hour.
 
 **`membership.agent_id`, not built:** both the sweep's read and
 `_has_membership` ask for an agent's active membership by `agent_id`.
