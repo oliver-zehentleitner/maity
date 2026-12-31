@@ -80,7 +80,9 @@ window.Maity = window.Maity || {};
       // The mailed code: sent as the question opens; a failure is said where the code goes.
       const sent = a.send ? h("p", { class: "hint step-up-sent", role: "status" }) : null;
       async function send(again) {
-        error.textContent = "";
+        // A new code makes the wrong one moot: the field is no longer marked invalid. A failed
+        // send is said below in plain text, since nothing typed was wrong.
+        answer.clear();
         try {
           await a.send();
           sent.textContent = again ? M.t("stepup.mail.sent_again") : M.t("stepup.mail.sent");
