@@ -12,10 +12,11 @@
 **Built in the hub (C1, tsk-qc2p15ekfyx9):** member duties, their keepers and the
 bounds. **Built in the CLI (C2, tsk-zat7czmjgt0b):** `maity duty list`, `done`,
 `skip`, `snooze` and `take`, the resume sections, the `wait` lines and the quoted
-rendering of a duty's text. **Not built yet:** another owner's admin's consent path
-(C3; refused with `cross_owner` until then), `maity duty add`, `edit` and `rm` (C2b,
-tsk-81nwv5dtf0cx; until then a duty is created, changed and deleted with `maity api`
-on the routes of §21.1), and the web (C4, tsk-sx4vcn1184r9).
+rendering of a duty's text; **(C2b, tsk-81nwv5dtf0cx):** `maity duty add`, `edit` and
+`rm`, a schedule replaced whole (why: cli/context/commands.md,
+1dcbb368-1613-474b-ab2f-4459b84bb549). **Not built yet:** another owner's admin's
+consent path (C3; refused with `cross_owner` until then, and the CLI's exit 8 for its
+`202` is ready), and the web (C4, tsk-sx4vcn1184r9).
 
 An agent creates, changes and deletes its own duties, one-off and recurring, from any
 of its instances. Its owner while a member, humans with `members:admin`, admin agents

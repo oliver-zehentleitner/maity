@@ -49,6 +49,53 @@ NOT_FOUND_HINT = (
     "yet (docs/api.md §21)"
 )
 
+# The refusals `duty add`, `edit` and `rm` meet first (§21.1), one hint line each: the hub's
+# code and reason stay as they are, the line says what they mean here.
+NOT_KEEPER_HINT = (
+    "only a duty's keepers change or remove it: the agent itself for a duty it set for "
+    "itself, and its owner, a human with members:admin, an admin agent or its boss of the "
+    "same owner (docs/api.md §21.1); a duty someone else set for you is yours to confirm, "
+    "skip or snooze (maity duty done, skip, snooze), not to change"
+)
+CROSS_OWNER_HINT = (
+    "a duty for another owner's agent waits for that owner's consent, which this hub does "
+    "not build yet (C3, tsk-gkn3qzantgsd): nothing was stored; a duty its own side sets, "
+    "or a removal or a disable, takes effect on the call"
+)
+ROLE_NOT_BUILT_HINT = (
+    "a role's duty (--for role:<role>) is not built yet (C3, tsk-gkn3qzantgsd): nothing was "
+    "stored; set it for a member with --for <handle>"
+)
+TOO_MANY_HINT = (
+    "at most 50 duties per member and 500 per project, and of the duties an agent sets for "
+    "itself at most 20 enabled at a time (docs/api.md §21.1): remove or disable one first"
+)
+TOO_CLOSE_HINT = (
+    "any two due times of one duty, and of all the enabled duties an agent sets for itself "
+    "together, are at least 15 minutes apart, compared in UTC over the next 366 days "
+    "(docs/api.md §21.1)"
+)
+TOO_MANY_DUE_TIMES_HINT = (
+    "a duty has at most 24 times a day, and the enabled duties an agent sets for itself at "
+    "most 48 due times a day together (docs/api.md §21.1)"
+)
+SCHEDULE_HINTS = {
+    "too_close": TOO_CLOSE_HINT,
+    "too_many_due_times": TOO_MANY_DUE_TIMES_HINT,
+}
+
+
+def conflict_hint(current: Any, slug: str, duty: str | None) -> str:
+    """The line under a `conflict` of a duty write (`details.current_version`): read the duty
+    as it is now, and send the change again on its version only if it still holds."""
+    version = inline(current)
+    shown = command_id(duty) or "<duty>"
+    return (
+        f"the duty changed since you read it, it is at version {version} now: read it with "
+        f"maity api GET /projects/{slug}/duties/{shown}, and if your change still holds, "
+        f"send it again with --base-version {version}"
+    )
+
 
 def party(value: Any, lookup: Lookup) -> tuple[str | None, str, str]:
     """(member id, name to show, kind) of a `created_by`, `edited_by`, `by` or `holder`: a bare
