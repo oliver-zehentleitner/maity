@@ -8302,6 +8302,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pmOff = pmWhy(await pmSend({}));
     pmPolicy.member_agents = "on";
     const pmMade = await pmSend({ trust: "guest", role: "tester", reports_to: "hum-maintainer" });
+    // P3 roll-up 6 (nte-5kjs1ate7z6q): the caller's own agent with the role manager is a reports_to
+    // within the limits (joins._own_manager), for a placement and for a join; a join for a profile an
+    // active placement already holds takes no new slot (create_join passes the profile to _require_slot).
+    // The fixture puts a new join first (unshift), so the case's own are taken out by id afterwards.
+    const pmJoins = pmFx["maity/joins.json"].items, pmJoinIds = new Set(pmJoins.map((j) => j.id));
+    const pmAgents = pmFx["agents.json"].items.length;
+    const pmJoin = (b) => win.Maity.api.post("/projects/maintainer/maity/joins", Object.assign({ trust: "guest", role: "tester" }, b)).catch((e) => e);
+    const pmA = pmFx["maity/members.json"].items.find((x) => x.id === "agt-a"), pmARole = pmA.role;
+    pmA.role = "manager";
+    const pmToManager = await pmSend({ reports_to: "agt-a" });
+    const pmJoinToManager = await pmJoin({ agent: { handle: "pm-under-manager" }, reports_to: "agt-a" });
+    pmA.role = pmARole;
+    pmPolicy.member_agents_max = 1;
+    const pmJoinPlaced = await pmJoin({ agent: { id: "agt-s1" } });
+    const pmJoinNew = pmWhy(await pmJoin({ agent: { handle: "pm-new" } }));
+    pmPolicy.member_agents_max = 10;
+    for (let k = pmJoins.length - 1; k >= 0; k--) if (!pmJoinIds.has(pmJoins[k].id)) pmJoins.splice(k, 1);
+    pmFx["agents.json"].items.splice(pmAgents);
+    expect(pmToManager && !(pmToManager instanceof Error) && pmToManager.agent.id === "agt-s1"
+      && pmJoinToManager && !(pmJoinToManager instanceof Error),
+      "mock hub: a member's own manager agent is a reports_to within the limits, for a start and a join " + JSON.stringify([pmToManager instanceof Error ? pmWhy(pmToManager) : "ok", pmJoinToManager instanceof Error ? pmWhy(pmJoinToManager) : "ok"]));
+    expect(pmJoinPlaced && !(pmJoinPlaced instanceof Error) && JSON.stringify(pmJoinNew) === JSON.stringify([403, "forbidden", "member_agents_max", 1]),
+      "mock hub: at member_agents_max a join for a profile a placement holds takes no new slot, a new one is refused " + JSON.stringify([pmJoinPlaced instanceof Error ? pmWhy(pmJoinPlaced) : "ok", pmJoinNew]));
+    // P3 roll-up 6 (nte-6z7zsffbmaj3): a writer with trust outside is refused all, a known role and a
+    // trust as not_a_member, as routes/events.py refuses them before any role is looked up.
+    const pmMessage = (to) => win.Maity.api.post("/projects/maintainer/maity/events", { kind: "message", type: "notice", to, body: "Hello." })
+      .then(() => "sent", (e) => JSON.stringify(e.details && e.details.fields));
+    pmMine.trust = "outside";
+    const pmOutside = [];
+    for (const to of ["all", "role:coder", "trust:admin"]) pmOutside.push(await pmMessage(to));
+    pmMine.trust = "member";
+    expect(pmOutside.length === 3 && pmOutside.every((x) => x === JSON.stringify({ to: "not_a_member" })),
+      "mock hub: a writer with trust outside is refused all, a role and a trust as not_a_member " + JSON.stringify(pmOutside));
     pmPlacements.splice(pmPlaced);
     pmRunners.items.splice(pmRunners.items.indexOf(pmBox), 1);
     pmRunners.attachments.splice(pmRunners.attachments.findIndex((a) => a.id === "ratt-pm"), 1);

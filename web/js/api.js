@@ -1253,7 +1253,12 @@ window.Maity = window.Maity || {};
     if (body.trust && !["member", "guest"].includes(body.trust)) memberLimit("trust", path);
     const base = body.role ? roleBaseIn(slug, body.role, path) : null;
     if (base !== null && !MEMBER_ROLES.includes(base)) memberLimit("role", path);
-    if (body.reports_to && body.reports_to !== me().member.id) memberLimit("reports_to", path);
+    // _reports_within_limits (:813-822): nobody named, the caller, or the caller's own agent that is an
+    // active member here with the role manager (_own_manager, :796-810), so a member brings a manager
+    // and the team below it.
+    const ownManager = (id) => (fixtures()[slug + "/members.json"] || { items: [] }).items.some((x) => x.id === id && x.kind === "agent"
+      && x.owner_id === me().member.id && x.role === "manager" && !x.removed_at);
+    if (body.reports_to && body.reports_to !== me().member.id && !ownManager(body.reports_to)) memberLimit("reports_to", path);
     if ((body.areas || []).length) memberLimit("areas", path);
     if ((body.capabilities || []).length) memberLimit("capabilities", path);
   }
@@ -6859,6 +6864,10 @@ window.Maity = window.Maity || {};
       const to = body.to || "";
       if (!(to === "all" || ["trust:owner", "trust:admin"].includes(to) || (to.startsWith("role:") && HUB_ROLES.includes(to.slice(5)))
         || members.some((x) => x.id === to))) errors.to = "not_a_member";
+      // routes/events.py :774-779: a writer with trust outside names only itself and the members it reads;
+      // all, a role and a trust are refused as a hidden member is, before any role is looked up, so the
+      // answer says nothing of the project's roles.
+      if (trustIn(m[1]) === "outside" && (to === "all" || /^(role|trust):/.test(to))) errors.to = "not_a_member";
       // A chat names its conversation and goes to its two parties only (§8.4).
       if (body.type === "chat" && !body.conversation_id) errors.conversation_id = "missing";
       // §8.4: a review result cites what it judged; no other type carries a review.
@@ -7937,7 +7946,8 @@ window.Maity = window.Maity || {};
         if (body.agent && body.agent.id && !fixtures()["agents.json"].items.some((a) => a.id === body.agent.id && a.owner_id === me().member.id)) memberLimit("agent", path);
         memberLimits(m[1], body, path);
         if (body.takes_over && !fixtures()["agents.json"].items.some((a) => a.id === body.takes_over && a.owner_id === me().member.id)) memberLimit("takes_over", path);
-        if (!body.new_instance && !body.replaces) requireSlot(m[1], null, path);
+        // create_join :234-237: the profile named, so one an active placement already holds takes no new slot.
+        if (!body.new_instance && !body.replaces) requireSlot(m[1], (body.agent && body.agent.id) || null, path);
       }
       // validate_assignment: a built-in role or one of the project's own (§2.3).
       if (body.role != null && roleBaseIn(m[1], body.role, path) === null) fail(400, "invalid", "the request does not validate", path, { fields: { role: "unknown" } });
