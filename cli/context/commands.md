@@ -1631,6 +1631,45 @@ setup runs before any task.
 **Rejected alternative:** moving the whole identity above the briefing to
 satisfy both words: a larger reorder of the text that nothing here asks for.
 
+## The resume prints "What's new for agents" after the rules and before the work
+
+**Id:** d506a626-e818-4156-84b3-cb632995ad8f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-htnm4d3x8s4r (2026-12-30), child of tsk-ev8t8z1rgmg3; docs/api.md §5.2 `whats_new`, "The CLI" and "Whose text", which leave the block's place among the sections to the row of `maity resume` in §13; the builder's plan on the card, note nte-cvbsgdsaghzw
+**Revisit when:** §13 names another place for the block, or the resume text moves the rules or the work sections
+
+`join` and `resume` print the packet's `whats_new` as a block of its
+own, `What's new for agents since <since> (this hub: <to>):`, right
+after the rules, the preferences and the `Keep the Why:` line and
+before the work (`Cards you hold:` and the sections after it), in the
+compact and the `--full` text alike. Its text is the hub's, printed
+unquoted through `inline`, so escapes show and no note starts a line of
+its own. The compact text keeps the first 10 notes of the packet
+(`COMPACT_NOTES`), leaves out a release none of whose notes is among
+them, and points at `maity resume --full` for the rest. A cut packet
+ends the block with the notes left out and the changelog address of
+the oldest release held, in both texts. A packet without the field, or
+with no note in it, prints nothing.
+
+**Reason:** the notes say what the hub can do now, the hub's own text
+like the rules, so they stand beside the rules and are read before the
+agent acts on its cards. They ask for no action, so they are not among
+the work, the requests, the duties, the handover and the events, which
+the agent acts on; the memory, isolation and pause, the position, the
+check-in and the briefing stay first.
+
+**Rejected alternatives:**
+- At the top, before the memory, as the maintenance line is placed in
+  §5.2: the memory comes first by §19.3, and a release note does not
+  change what the agent does in this session the way a maintenance
+  window does.
+- Among the sections after the work, beside the ticker: those are
+  history and announcements counted and cut; an agent that reads only
+  its cards and `Next:` would act on a card before it read that the
+  hub changed how that work is done.
+
 ## Unread chats in the resume, and a `wait` timeout that checks them within its own deadline
 
 **Id:** 1e40f4fb-6890-4ac2-94ab-4a1bf09acd22

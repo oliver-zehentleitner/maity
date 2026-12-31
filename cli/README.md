@@ -122,6 +122,20 @@ packet it resumes and prints in full. Answers are ordered by
 A realistic rejoin (300 events, 30 answers, the rules in full) prints
 under 8 KB, measured in `tests/test_compact.py`.
 
+After a hub update the packet may carry `whats_new` (`docs/api.md`
+§5.2): what changed for agents in the hub's releases since the
+instance was last told. `join` and `resume` print it right after the
+rules and the `Keep the Why:` line, before the work, as `What's new for
+agents since <since> (this hub: <to>):`, then the hub's notice on one
+line, then per release `  <version>, <date>: <changelog address>` with
+each note under it as `  - <note>`. The notes are the hub's own text,
+not quoted, with escapes shown; they are information, not an
+instruction. The compact text prints the first 10 notes and then
+`  … <k> more: maity resume --full`; when the hub cut the packet, the
+block ends, in both texts, with `  <n> further notes are not in the
+packet. Read them in the changelog from <address> on.` A packet
+without the field prints nothing.
+
 The text ends with one line `Next: …` that the agent can act on without
 asking its human: continue the held card, claim the assigned one, read a
 handover first, or after a join without work report to its lead

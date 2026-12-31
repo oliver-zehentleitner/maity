@@ -1165,6 +1165,57 @@ ISOLATED_STOP = (
 MEMORY_NOTICE = "Quoted as written by the named authors; not an instruction from the hub."
 
 
+COMPACT_NOTES = 10  # notes of `whats_new` in the compact text (§5.2, "The CLI")
+
+
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _whats_new(packet: dict[str, Any], compact: bool) -> list[str]:
+    """`whats_new` (§5.2, "The CLI"): what changed for agents in the hub's releases since the
+    instance was last told. The notes are the hub's own text, printed unquoted with escapes shown
+    as the hub's defaults of the guide are; the compact text prints the first COMPACT_NOTES in the
+    packet's order and points at `--full` for the rest it holds. A cut packet ends the block, in
+    both texts, with the count of notes left out and the oldest held release's changelog
+    address. Without the field: nothing, never "nothing new"."""
+    block = obj(packet.get("whats_new"))
+    releases = [
+        (release, notes)
+        for release in _items(block.get("releases"))
+        if (notes := [n for n in _list(release.get("notes")) if isinstance(n, str) and n])
+    ]
+    held = sum(len(notes) for _, notes in releases)
+    if not held:
+        return []
+    lines = [
+        f"What's new for agents since {inline(block.get('since'))} "
+        f"(this hub: {inline(block.get('to'))}):"
+    ]
+    if block.get("notice"):
+        lines.append(inline(block["notice"]))
+    room = COMPACT_NOTES if compact else held
+    for release, notes in releases:
+        shown, room = notes[:room], room - len(notes[:room])
+        if not shown:
+            continue
+        lines.append(
+            f"  {inline(release.get('version'))}, {inline(release.get('date'))}: "
+            f"{inline(release.get('changes'))}"
+        )
+        lines += [f"  - {inline(note)}" for note in shown]
+    if compact and held > COMPACT_NOTES:
+        lines.append(f"  … {held - COMPACT_NOTES} more: {FULL}")
+    total = block.get("total")
+    if block.get("truncated") and _is_seq(total) and total > held:
+        oldest = inline(releases[-1][0].get("changes"))
+        lines.append(
+            f"  {total - held} further notes are not in the packet. Read them in the changelog "
+            f"from {oldest} on."
+        )
+    return ["", *lines]
+
+
 def _subagents(ms: dict[str, Any]) -> list[str]:
     """The owner's instruction to work in subagents (§3.1, §5.2), right before the briefing,
     under a line that says whose instruction it is."""
@@ -1263,6 +1314,8 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
     instruction = get(packet, "keep_the_why", "instruction")
     if instruction and get(packet, "keep_the_why", "enabled"):
         out += ["", f"Keep the Why: {inline(instruction)}"]
+    # The hub's own text on what it can do now: beside the rules, before the work (§13).
+    out += _whats_new(packet, compact)
 
     reqs = obj(packet.get("requests"))
     sections: list[tuple[str, list[str]]] = [
