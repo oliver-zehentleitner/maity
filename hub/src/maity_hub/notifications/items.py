@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, String, and_, cast, or_, select
+from sqlalchemy import Connection, String, and_, cast, not_, or_, select
 from sqlalchemy.orm import aliased
 
 from maity_hub import (
@@ -595,15 +595,36 @@ def pinned(conn: Connection, where: Scope, limit: int) -> list[Item]:
     return _chunked(c.at, c.n, read, take, limit, True, max(limit, 1))
 
 
+def _number(value: Any) -> str:
+    """A threshold or a daily limit in a title: `0.85`, `500`, never `500.0`."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return ""
+    return f"{value:g}"
+
+
 def records_without_item() -> Any:
     """The security records `_record_items` gives no item (§18.1): a forge access that went
-    (unlinked, a token removed or refused). Kept in step with the `continue` there."""
+    (unlinked, a token removed or refused); a decision model's change that holds more for the
+    owner, or `rejected` (§11.9). Kept in step with the `continue`s there; a row this leaves
+    in is still told apart there (a `from` or `to` that is no number)."""
     c = t.account_record.c
-    return and_(
-        c.type == "forge_access_changed",
-        or_(
-            c.data["change"].as_string().is_(None),
-            c.data["change"].as_string().not_in(records.FORGE_SECURITY),
+    change = c.data["change"].as_string()
+    before, after = c.data["from"].as_float(), c.data["to"].as_float()
+    loosened = or_(
+        and_(change == "threshold", after < before),
+        and_(change == "daily_limit", after > before),
+    )
+    return or_(
+        and_(
+            c.type == "forge_access_changed",
+            or_(change.is_(None), change.not_in(records.FORGE_SECURITY)),
+        ),
+        and_(
+            c.type == "decision_model_changed",
+            or_(
+                change.is_(None),
+                and_(change.not_in(("set", "replaced", "removed")), not_(loosened)),
+            ),
         ),
     )
 
@@ -1063,6 +1084,31 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     title=_cut(title),
                     target={"type": "settings", "id": "forge"},
                     url=_url(where, "/settings/forge"),
+                    read=row.read_at is not None,
+                    record_type=row.type,
+                )
+            )
+        elif row.type == "decision_model_changed":
+            word = records.decision_model_alarm(data)
+            if word is None:
+                continue  # holds more for the owner, or `rejected`: a record alone (§11.9)
+            # The model's name or id and the provider, or the two values in effect: never
+            # the key or the endpoint, which no record holds.
+            title = where.say(
+                word,
+                model=data.get("model") or "",
+                provider=data.get("provider") or "",
+                before=_number(data.get("from")),
+                after=_number(data.get("to")),
+            )
+            items.append(
+                Item(
+                    kind="security",
+                    at=row.at,
+                    record=row.n,
+                    title=_cut(title),
+                    target={"type": "settings", "id": "security"},
+                    url=_url(where, "/account/security"),
                     read=row.read_at is not None,
                     record_type=row.type,
                 )

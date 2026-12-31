@@ -747,3 +747,87 @@ def test_twenty_patches_an_hour_apart_from_the_puts(
     assert error(human.patch(PATH, {"daily_limit": 10}), 429)["code"] == "rate_limited"
     assert put(human, router()).status_code == 200  # the PUTs count apart
     assert rows(migrated)[0].daily_limit == 500
+
+
+# --- the records, the bell, the export (§18.1, §2.9) ---------------------------------------------
+
+
+def titles(who: flow.Human) -> list[str]:
+    found = who.get("/me/notifications").json()["items"]
+    return [i["title"] for i in found if i["kind"] == "security"]
+
+
+def test_what_lets_more_through_is_a_security_item_and_what_holds_more_is_not(
+    human: flow.Human, migrated: Engine, model: FakeModel
+) -> None:
+    """§18.1: `set`, `replaced`, `removed`, a threshold lowered, a daily limit raised; a
+    threshold raised, a daily limit lowered and `rejected` are records alone, in the bell and
+    in the SQL that leaves them out of the pinned block (`items.records_without_item`)."""
+    from maity_hub.notifications import items
+    from maity_hub.notifications import records as account_records
+
+    put(human, router())
+    put(human, own(threshold=0.8, daily_limit=50))
+    human.patch(PATH, {"threshold": 0.95, "daily_limit": 40})  # holds more: no item
+    human.patch(PATH, {"threshold": 0.85, "daily_limit": 60})  # lets more through
+    with migrated.begin() as conn:
+        account_records.decision_model_changed(conn, human.id, "rejected", "custom", "their-model")
+    human.delete(PATH)
+    assert sorted(titles(human)) == sorted(
+        [
+            "Decision model set: jev (openrouter)",
+            "Decision model replaced: their-model (custom)",
+            "Decision model threshold lowered: 0.95 to 0.85",
+            "Decision model daily limit raised: 40 to 60",
+            "Decision model removed",
+        ]
+    )
+    with migrated.connect() as conn:
+        left_out = conn.execute(
+            select(t.account_record.c.data).where(
+                t.account_record.c.human_id == human.id, items.records_without_item()
+            )
+        ).scalars()
+        assert sorted((d["change"], d.get("to")) for d in left_out) == [
+            ("daily_limit", 40),
+            ("rejected", None),
+            ("threshold", 0.95),
+        ]
+    everything = json.dumps(records(migrated, human.id)) + json.dumps(titles(human))
+    no_secret_in(everything)
+
+
+def test_a_refused_put_or_patch_and_a_delete_of_nothing_write_no_record(
+    human: flow.Human, migrated: Engine, model: FakeModel
+) -> None:
+    human.delete(PATH)
+    put(human, router(key=None))
+    model.verdict, model.reason = None, "refused"
+    put(human, router())
+    assert records(migrated, human.id) == [] and titles(human) == []
+    model.verdict = decision_model.DELIVER
+    put(human, router())
+    human.patch(PATH, {"colour": 1})
+    human.patch(PATH, {"daily_limit": 500})  # the value in effect stays
+    assert [r["change"] for r in records(migrated, human.id)] == ["set"]
+
+
+def test_the_export_holds_the_model_without_its_key_or_endpoint(
+    human: flow.Human, migrated: Engine, model: FakeModel
+) -> None:
+    put(human, own(threshold=0.8))
+    human.patch(PATH, {"daily_limit": 60})
+    exported = human.get("/me/export")
+    assert exported.status_code == 200, exported.text
+    body = exported.json()
+    shown = human.get(PATH).json()
+    del shown["available"]
+    assert body["decision_model"] == shown
+    assert shown["provider"] == "custom" and shown["threshold"] == 0.8
+    kept = [r["data"] for r in body["account_records"] if r["type"] == "decision_model_changed"]
+    assert kept == [
+        {"change": "set", "provider": "custom", "model": "their-model"},
+        {"change": "daily_limit", "provider": "custom", "model": "their-model", "from": 500,
+         "to": 60},
+    ]  # fmt: skip
+    no_secret_in(exported.text)
