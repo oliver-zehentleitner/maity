@@ -1118,6 +1118,87 @@
    "next_cursor": "null"
   }
  },
+ "GET /projects/{project}/duties": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "body": "string",
+      "created_at": "string",
+      "created_by": "string",
+      "edited_at": "null",
+      "edited_by": "null",
+      "enabled": "boolean",
+      "escalate_after": "number",
+      "escalate_to": "string",
+      "id": "string",
+      "max_snoozes": "number",
+      "next_due_at": "string",
+      "owner": "string",
+      "remind_minutes": "number",
+      "schedule": {
+       "object": {
+        "at": "string",
+        "recurrence": {
+         "object": {
+          "freq": "string",
+          "month_day": "number",
+          "weekdays": {
+           "array": "string"
+          }
+         }
+        },
+        "times": {
+         "array": "string"
+        },
+        "timezone": "string"
+       }
+      },
+      "title": "string",
+      "updated_at": "string",
+      "version": "number"
+     }
+    }
+   },
+   "next_cursor": "null"
+  }
+ },
+ "GET /projects/{project}/duty-occurrences": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "body": "string",
+      "closed": "null",
+      "cover": "null",
+      "created_by": "string",
+      "due_at": "string",
+      "duty_id": "string",
+      "edited_by": "null",
+      "escalated_at": "null",
+      "holder": {
+       "object": {
+        "instance": "null",
+        "member_id": "string"
+       }
+      },
+      "id": "string",
+      "missed_slots": "number",
+      "next_remind_at": "string",
+      "offered_to": {
+       "array": null
+      },
+      "reminders": "number",
+      "snoozes": "number",
+      "state": "string",
+      "title": "string",
+      "unanswered": "number"
+     }
+    }
+   },
+   "next_cursor": "null"
+  }
+ },
  "GET /projects/{project}/members": {
   "object": {
    "items": {

@@ -42661,8 +42661,8 @@ admin, cover and the hooks of §21.4. **Not built yet
 (tsk-r73cdmbyzzze):** the digest lines of missed occurrences (§5.3)
 and the bell's count of them. **Not built yet (C2, tsk-zat7czmjgt0b):**
 the CLI of §21.5 and its rendering of a duty's text (§21.1, "Whose
-text"). **Not built yet:** the dashboard's "Calendar" and its marks
-(§21.5), and its rendering of a duty's text. Each such part is marked
+text"). **Built (C4, tsk-sx4vcn1184r9):** the dashboard's "Calendar" and its
+mark (§21.5), and its rendering of a duty's text. Each such part is marked
 below. The owner's idea
 (req-2nj7mg8ef7b9), and the go for this contract on 2026-12-11
 (req-y22t2vvv184m):
@@ -43015,8 +43015,8 @@ line of this block.
 - `maity wait` prints the other duty events (`duty_taken`, `duty_done`, `duty_skipped`, `duty_missed`, `duty_changed`) with one line each that names the occurrence (with a pointer to `GET …/duty-occurrences?duty=<duty_id>`) or, for `duty_changed`, the duty, its change and who made it, never with the duty's `title`, a `note` or a `reason` (§13).
 - `maity duty …` lists, takes, confirms, skips and snoozes them (§13).
 
-**The dashboard.** **Not built yet:** the "Calendar" and the Team
-page's mark below. The agent's page in the project gains "Calendar":
+**The dashboard.** **Built (C4, tsk-sx4vcn1184r9):** the "Calendar"
+and the Team page's mark below. The agent's page in the project gains "Calendar":
 - its duties with their schedule and next due time;
 - its open occurrences;
 - the last 30 days, `missed` marked.

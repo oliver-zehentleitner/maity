@@ -146,7 +146,9 @@ ALLOWED: dict[str, frozenset[int]] = {
     "cli/tests/test_takeover_memory_messages.py": frozenset({0x202E}),
     "cli/tests/test_wait_chat_line.py": frozenset({0x202E}),
     # The dashboard's fixture of the contract text: every line break its reader splits on.
-    "web/fixtures/fixtures.js": frozenset({0x2028, 0x0085, 0x2029}),
+    # (fixtures.js also: the calendar fixture's duty text holds a right-to-left override, to
+    # show that the Calendar tab escapes it, tsk-sx4vcn1184r9; its JSON source writes \u202e.)
+    "web/fixtures/fixtures.js": frozenset({0x2028, 0x0085, 0x2029, 0x202E}),
     "web/fixtures/maity/contract.json": frozenset({0x2028, 0x0085, 0x2029}),
 }
 

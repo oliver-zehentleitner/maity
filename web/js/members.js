@@ -1192,6 +1192,30 @@ window.Maity = window.Maity || {};
       return h("div", { class: "members-filter" }, h("label", { class: "check", for: "members-mine" }, box, " " + M.t("members.filter.mine")));
     }
 
+    // The Team mark of the calendar (§21.5, tsk-sx4vcn1184r9): a member holding an escalated
+    // occurrence that is still open is marked on its availability note in the Members tab, until
+    // the Team page's Availability tab is built (web/context/members.md). The ids of those holders.
+    let escalatedHolders = new Set();
+    async function readEscalated() {
+      if (M.trust.outsider(ctx)) return new Set();
+      try {
+        const open = (await M.api.getAll(ctx.base + "/duty-occurrences?state=pending")).items;
+        return new Set(open.filter((o) => o.escalated_at && o.holder).map((o) => o.holder.member_id));
+      } catch (err) {
+        // A failed read costs the marks, not the list.
+        return new Set();
+      }
+    }
+    // The presence cell with the mark on the availability note, a note of its own where the member has none.
+    function membersPresenceNodes(m) {
+      const nodes = presenceNodes(m, ctx.canAdmin, ctx);
+      if (!escalatedHolders.has(m.id)) return nodes;
+      const mark = h("span", { class: "pill calendar-escalated members-escalated" }, M.t("members.escalated_duty"));
+      const note = nodes.find((n) => n && n.classList && n.classList.contains("availability-note"));
+      if (note) { append(note, mark); return nodes; }
+      return nodes.concat([h("span", { class: "availability-note" }, mark)]);
+    }
+
     function draw() {
       presenceCells.clear();
       focusables.clear();
@@ -1200,7 +1224,7 @@ window.Maity = window.Maity || {};
       const humans = mineOnly ? [] : items.filter((m) => m.kind === "human");
       const agents = items.filter((m) => m.kind === "agent" && (!mineOnly || ownLive(m)));
       const role = { title: M.t("members.col.role"), cell: (m) => [M.trust.words(m), expertLine(m) ? [h("br"), expertLine(m)] : null] };
-      const presence = { title: M.t("members.col.presence"), presence: true, cell: (m) => presenceNodes(m, ctx.canAdmin, ctx) };
+      const presence = { title: M.t("members.col.presence"), presence: true, cell: (m) => membersPresenceNodes(m) };
       const joined = { title: M.t("members.col.joined"), cell: (m) => formatTime(m.joined_at) };
       const owner = { title: M.t("members.col.owner"), cell: (m) => M.dom.memberRef(ctx, m.owner ? Object.assign({ member_id: m.owner_id }, m.owner) : m.owner_id) };
       const paused = { title: M.t("members.col.paused"), cell: (m) => pausedText(m) || "—" };
@@ -1240,6 +1264,7 @@ window.Maity = window.Maity || {};
       status.el, box);
     // The blocked people for the filter; the members are shown whatever this read answers.
     await reloadBlocked();
+    escalatedHolders = await readEscalated();
     draw();
     // A member marked by the URL keeps the focus across this redraw.
     const wantedHead = () => { const tr = Array.from(box.querySelectorAll("tr.member")).find((x) => x.getAttribute("data-member") === wanted); return tr && tr.childNodes[0]; };
@@ -1263,12 +1288,16 @@ window.Maity = window.Maity || {};
         // Someone joined, left or was removed: redraw (focus kept); else presence in place.
         // The page's member list follows, so every name on it — a global
         // name where a handle is now shared (§6.3) — agrees with the rows.
+        const marked = await readEscalated();
+        const changed = marked.size !== escalatedHolders.size || [...marked].some((id) => !escalatedHolders.has(id));
+        escalatedHolders = marked;
         if (!same) {
           M.withMembers(ctx, fresh);
           redraw();
           return;
         }
-        fresh.forEach((m) => { const td = presenceCells.get(m.id); if (td) append(clear(td), presenceNodes(m, ctx.canAdmin, ctx)); });
+        fresh.forEach((m) => { const td = presenceCells.get(m.id); if (td) append(clear(td), membersPresenceNodes(m)); });
+        if (changed) redraw();
         status.done();
       } catch (err) {
         status.fail(M.t("members.refresh_failed"), err);

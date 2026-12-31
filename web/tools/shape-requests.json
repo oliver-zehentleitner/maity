@@ -35,6 +35,8 @@
     {"method": "GET", "path": "/admin/users/{human}/limits"},
     {"method": "GET", "path": "/me/chat-access"},
     {"method": "GET", "path": "/me/chat-access/history?limit=50"},
+    {"method": "GET", "path": "/projects/{project}/duties"},
+    {"method": "GET", "path": "/projects/{project}/duty-occurrences"},
     {"method": "DELETE", "path": "/runners/{runner}"},
     {"method": "POST", "path": "/projects/{project}/tasks", "body": {"title": "A shape card"}},
     {"method": "POST", "path": "/projects/{project}/tasks/{task}/notes", "body": {"body": "A shape note."}},

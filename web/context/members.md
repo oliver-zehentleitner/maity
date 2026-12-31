@@ -793,3 +793,27 @@ listed is a filter of the same page.
 
 **Rejected alternatives:** a separate Outsiders view or tab (ruled out, H6); a block button
 on a human row (an outsider has no member row of their own).
+
+
+## The Team mark of the calendar sits on the Members tab's availability note until the Availability tab is built
+
+**Id:** 9232aef2-6334-46a8-be4f-77752b25ac4b
+**Type:** workaround
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's answer of 2026-12-31 on tsk-sx4vcn1184r9 (project message seq 340618), choosing the Members tab's availability note over a new Availability tab; docs/api.md §21.5 "The dashboard"
+**See:** https://github.com/oliver-zehentleitner/maity — f0ca2279-53c5-48c2-b2ac-99a91208cb71 — as of 2026-12-31
+**Revisit when:** the Availability tab is built; then the mark moves there
+
+§21.5 says the Team page's availability tab marks a member with an
+escalated occurrence. That tab is planned and not built yet (the linked
+entry). Until it is, the mark sits on the availability note under the
+member's presence in the Members tab (js/members.js): a member holding
+an escalated occurrence that is still open gets "escalated duty" there,
+in a note of its own where it has no availability note. The mark is the
+Members tab's only; the same note on the Agents tab and on a member's
+page does not carry it. The §21.5 sentence stays as it is, since it
+describes the target.
+
+**Rejected alternative:** building the Availability tab in C4 to put the
+mark where §21.5 names it. Not chosen: the tab is its own planned piece.
