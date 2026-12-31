@@ -1398,6 +1398,54 @@ waiting for their human in the terminal.
 - Body caps at 10 lines or 1000 characters: the realistic rejoin then
   printed about 10 KB.
 
+## The writer's own checkpoint is left out of its own resume text only; a checkpoint stays an event
+
+**Id:** 3c697ae9-b608-4c67-ace1-aae4eeaa2af9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-s2vvtk8echsc; the owner's decision req-45686s38qtaq and the balance note req-y22t2vvv184m ("an empty wake is better than a missed one"); the lead's ruling seq 330242 ("CLI renderer only, and keep the event whenever anything is unclear"), which also approved the `--full` text and matching on the actor only; measured: 173 `task_checkpoint` events in 24 h, 7.1 % of all events; docs/api.md §13
+**See:** commands.md — 9b8bc3dd-e1e2-4515-b152-56cb9f8dca17 — as of 2026-12-26
+**See:** https://github.com/oliver-zehentleitner/maity — 8917fab9-b6d2-46ba-ac37-0b7da7bdb587 — as of 2026-12-26
+**Revisit when:** the hub trims the packet to what the text shows, or a checkpoint stops being written as an event
+
+"Events since your last session:" of `maity resume` and `join`, the
+compact and the `--full` text alike, leaves out a `task_checkpoint`
+whose `actor` is this instance itself: the same `member_id` and the
+same `instance` as the packet's `me`, both non-empty strings. Such an
+event is neither shown nor counted under `Not shown` nor as "earlier
+for you". A sibling instance's checkpoint stays listed, and so does
+one where any piece is missing (an actor without `instance`, as
+through a bridge; an older packet without `me.instance`; a human or
+runner actor). Only the actor decides, not the audience. `--json` and
+the stored `last-resume.json` keep the event unchanged, and the card's
+latest checkpoint still shows in the work section ("next step (as
+#<instance> wrote it)") and in "continue <card> from its checkpoint",
+which read the card, not the events.
+
+**Reason:** the writer already has its own checkpoint in the work
+section and the `Next:` line; listing it again under the events spent
+the agent's context on news it wrote itself (173 of the events in 24
+hours, 7.1 %). A sibling's checkpoint is different: a team instance
+may take over from it, so it stays. When anything is unclear the
+event stays, as an empty wake is better than a missed one.
+
+A checkpoint stays an event, and is not only written onto the card,
+because the card keeps only the latest checkpoint: the events keep
+the history of the earlier ones, which a reader of `GET /events`, a
+sibling taking over and the hub itself use (the fill of the card's
+last head reads the `task_checkpoint` events, hub/context/persistence.md
+8917fab9). The measure of `task_checkpoint` per token is therefore
+unchanged: the event is still written, only one reader's text leaves
+it out.
+
+**Rejected alternatives:**
+- Leaving it out at the hub, in the resume packet: `--json` and the
+  stored packet would change, and every other reader of the packet
+  would lose the event.
+- Not writing the event at all: the card keeps only the latest
+  checkpoint, so the history of the earlier ones would be gone.
+
 ## `maity dormant` prints only what the hub stored for this instance
 
 **Id:** 6bd39e05-8c82-4a13-b387-cdd472fad896

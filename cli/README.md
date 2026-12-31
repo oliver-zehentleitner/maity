@@ -103,7 +103,9 @@ shows the last 10 answers, then `… <n> earlier answers: maity resume
 `audience` holds this member's `member:` or this instance's `instance:`
 token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then one line `Not shown: <n> events (<k> <kind>, …;
 <m> earlier for you): maity resume --full`, the five most frequent kinds
-named. A message body in the events and an answer's text are cut at 5
+named. A `task_checkpoint` this instance wrote itself is left out of
+that text, in `--full` too, and not counted (a sibling's stays; `--json`
+keeps it). A message body in the events and an answer's text are cut at 5
 lines or 200 characters, with the usual pointer; requests, the ones to
 answer with their `summary` included, stay whole. Every resume
 stores the packet it received in the state directory (`last-resume.json`,
