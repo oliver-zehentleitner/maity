@@ -1,8 +1,9 @@
 # Decision model
 
 Why the hub's call to an owner's decision model (§11.9,
-`decision_model.py`) is built the way it is. The agent chat and its
-firewall are decided in the root context's `chat.md`.
+`decision_model.py`) and the stored model (`decision_model_store.py`,
+`routes/decision_model.py`) are built the way they are. The agent chat
+and its firewall are decided in the root context's `chat.md`.
 
 ## A backslash the author typed stays text in the model's copy
 
@@ -105,3 +106,124 @@ would refuse a working model over the sample text.
 - A threshold fixed in code: the ruling asked for a setting next to the
   model, so an operator can be stricter without a release. The setting
   is now the default for owners who set none (2a9513f8).
+
+## The owner's threshold is stored as a double
+
+**Id:** TODO-UUID-1
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** this change's reading of §11.9's range and of the MariaDB column types
+**Revisit when:** the threshold is stored otherwise than as a number (a fixed decimal, a per-mille integer)
+
+`decision_model.threshold` is `Double`, not the `Float` other number
+columns of the hub use.
+
+**Reason:** on MariaDB a `FLOAT` column is single precision, so an
+owner's `0.9` would read back as `0.8999999761…`: `GET` would show
+another number than the one sent, a `PATCH` sending the same value
+again would see a change and write a record, and a noul of exactly
+`0.9` could fall on the wrong side of the stored bar. A double reads
+back what was sent on all three databases; the migration test stores
+`0.9` and compares it exactly.
+
+**Rejected alternative:** `Float`, as elsewhere in the tables: right on
+PostgreSQL and SQLite, wrong on MariaDB for the reasons above.
+Alternatives beyond it: unknown.
+
+## A stored model's `set_at` strictly increases per human
+
+**Id:** TODO-UUID-2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** this change's reading of §9.8 ("Delivery") and of `agent_chat_message.screening_set_at`
+**Revisit when:** a message in `screening` stops naming the model it entered under by its `set_at`
+
+A `PUT` stores `set_at` as the moment it stores, or one microsecond past
+the stored one when the clock has not moved beyond it
+(`decision_model_store.store`, under the human's row lock).
+
+**Reason:** a message in `screening` names the model it entered under by
+that model's `set_at`, and a `PUT` must end the screening of every
+message that entered under the model it replaces (§11.9, "Removing
+it"). Two `PUT`s in the same clock tick, or a clock that steps back,
+would give the new model the old one's `set_at`, and the worker would
+take messages of the replaced model for the new one's.
+
+**Rejected alternative:** a generation counter or a random id on the row
+beside `set_at`: one more column the contract does not name, when the
+time it already shows serves once it never repeats. Alternatives beyond
+it: unknown.
+
+## `status` is read in the order unreadable, disabled, rejected, active
+
+**Id:** TODO-UUID-3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead ruling relayed in the project's messages, 2026-12-29
+**Revisit when:** §11.9 gives the statuses an order of its own, or a status is added
+
+When several apply, a stored model reads the first of `unreadable`,
+`disabled`, `rejected` and `active` (`decision_model_store.status`),
+worked out at every read. Until the checks of messages are built, `GET`
+can read `active` though nothing is screened: `chat_access`'s answer to
+whether a model works stays no for everyone.
+
+**Reason:** each status names what the owner must do first: a model the
+hub cannot open needs a new key whatever else is true; one the instance
+does not take needs the instance changed before a new key helps; a key
+the endpoint refused needs replacing only once the model may be used.
+`active` before the checks says what is stored, not that it judges: the
+held messages show what happens to them.
+
+**Rejected alternatives:**
+- `rejected` before `disabled`: the owner would replace a key the
+  instance does not let them use.
+- A status of its own (or `disabled`) until the checks are built: a
+  word the contract does not have, for a state that ends with the next
+  slice.
+
+## A `PUT` over a stored model keeps the day's count
+
+**Id:** TODO-UUID-4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead ruling relayed in the project's messages, 2026-12-29
+**Revisit when:** §11.9 says what a replacement does to `checks`
+
+A replacement writes the new provider, model, key, endpoint and limits
+and leaves `checks_day` and `checks_used` as they were.
+
+**Reason:** the daily limit bounds what an owner's messages cost in one
+UTC day; a count that starts again with each `PUT` would let five
+replacements an hour lift that bound.
+
+**Rejected alternative:** a fresh count with each stored model, as a new
+row would have it. Alternatives beyond it: unknown.
+
+## `PATCH` is built with the store
+
+**Id:** TODO-UUID-5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** lead ruling relayed in the project's messages, 2026-12-29, at the owner's wish
+**Revisit when:** the contract's `PATCH` changes a field beyond `threshold` and `daily_limit`
+
+`PATCH /me/decision-model` came with the stored model rather than with
+the checks: it changes `threshold` and `daily_limit` alone, needs no
+key, calls nothing, is counted apart from the `PUT`s (20 an hour), and
+asks for the step-up only when the threshold in effect goes down or the
+daily limit up.
+
+**Reason:** without it an owner who wants a stricter bar must send the
+key again and wait for a test call, which costs one of the five `PUT`s
+an hour and a call to the endpoint for a change that sends nothing new
+to it.
+
+**Rejected alternative:** leaving `PATCH` for the slice of the checks,
+with the threshold changed by a `PUT` meanwhile. Alternatives beyond
+it: unknown.
