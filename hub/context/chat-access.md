@@ -922,19 +922,32 @@ Not among the thirteen, and so not covered by the ruling (inferred):
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §9.8 ("Outgoing review", "Redaction", "The message", "Delivery", "Who reads what", "Wake", "The rules per side", "The list"), §9.6 ("Rules per side"), §6.3 and §1.7; the lead's order for slice H5 of tsk-h4h8eymcwy11 (card tsk-67fqqvs8njhj) in the project's messages: where the section leaves something open, build the reading that shows the other side and the receiving agent less, and record it as not ruled; `agent_chat_messages` (`post`, `review`, `redact`, `drafts`, `view`, `_leaving`), `routes/agent_chats`, `chat_rules.for_agent_chat` and `_announce_agent_chats`, `events._outside_reads`, and `hub/tests/test_agent_chat_review.py`, written 2026-12-31
+**Source:** docs/api.md §9.8 ("Outgoing review", "Redaction", "The message", "Delivery", "Who reads what", "Wake", "The rules per side", "The list"), §9.6 ("Rules per side"), §6.3 and §1.7; the lead's order for slice H5 of tsk-h4h8eymcwy11 (card tsk-67fqqvs8njhj) in the project's messages: where the section leaves something open, build the reading that shows the other side and the receiving agent less, and record it as not ruled; `agent_chat_messages` (`post`, `review`, `redact`, `drafts`, `view`, `_leaving`), `routes/agent_chats`, `chat_rules.for_agent_chat` and `_announce_agent_chats`, `events._outside_reads`, and `hub/tests/test_agent_chat_review.py`, written 2026-12-31; the lead's ruling of 2026-12-30/31 on the thirteen readings put with the slice, in the project's messages (seq 340750)
 **See:** chat-access.md#the-messages-of-an-agent-chat-what-the-contract-leaves-open-is-built-as-the-reading-that-shows-the-receiving-agent-less — 8e74e01e-166a-40c8-a7ef-c8dad75b08f8 — as of 2026-12-31
 **See:** chat-access.md#a-message-of-an-agent-chat-is-judged-under-the-chats-lock-not-the-owners — 4ecd91cd-0d8d-4b8f-8c40-eea6a0e9d5a9 — as of 2026-12-31
-**Revisit when:** the lead rules on the numbered points below; or the resume packet's `agent_chats` is built (§5.2), which is the second place `chat_rules` of an agent chat is read; or the decision model's worker is built (slice D3), which first has a call under way for a message that a redaction can meet
+**Revisit when:** the owner answers on the contract sentence proposed for number 1 (expected after 2027-01-06); or the resume packet's `agent_chats` is built (§5.2), which is the second place `chat_rules` of an agent chat is read; or the decision model's worker is built (slice D3), which first has a call under way for a message that a redaction can meet
 
 §9.8 gives the reason a draft takes no number: so that the numbers the
 other side reads have no gap "that would say how many drafts there were
 or that this agent is reviewed". The slice is built from that sentence.
 Where the section does not say what an answer carries, or says two
 things that do not go together, the answer was built so that the other
-owner and the other agent learn less. None of the points below is
-ruled: each is this slice's reading, put to the lead as a question with
-the slice.
+owner and the other agent learn less.
+
+**What is ruled and what is not.** The thirteen numbered points below
+were put to the lead as questions with the slice. The lead's ruling of
+2026-12-30/31 confirmed numbers 2 to 13 as built. They are readings of
+this slice, not contract text: `docs/api.md` does not say them, and a
+change to one is a change to this entry and the code, not to the
+contract. Number 1 is not ruled. It differs from a sentence of the
+contract, and a change of the contract is the owner's to decide, so the
+lead put it to the owner and ordered the build kept as it is meanwhile.
+The contract sentence that says what the build does is proposed, in a
+commit of its own that touches `docs/api.md` only (§9.8, "Delivery"),
+and waits for the owner's answer. If the owner says no, that commit is
+dropped; the contract and the build then disagree again on number 1,
+and the owner decides which of the two moves. Number 1 is why the
+entry's Evidence is `inferred`. Numbers 2 to 13 are confirmed.
 
 1. **What the other side reads of a message that was reviewed.** For
   the other owner and the other agent `review` is `null`, `sent_at` is
@@ -945,7 +958,8 @@ the slice.
   owner's id for … a `send`", and gives one `sent_at`. Read for every
   reader, both would tell the other side that this agent is reviewed,
   which the sentence above says the numbers must not. The alternative
-  is the contract's words as they stand, for every reader.
+  is the contract's words as they stand, for every reader. Built, not
+  ruled, and its contract sentence proposed (above).
 2. **`review` before the owner has decided.** On a message in `review`
   the writing side reads `{action: null, feedback: null, by: null,
   at: null}`. The contract says the message "then carries" the object
