@@ -2288,6 +2288,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const fdSaidFocus = fdFocus;
   formTry(() => { fd.clear(); fd.fail("Again."); });
   expect(fdSaid && fdSaidFocus === 0 && fdFocus === 1, "dom.field: say marks the field without the focus, fail with it " + JSON.stringify([fdSaidFocus, fdFocus]));
+  // Other text that describes the control (a hint shown once above several fields, a note on the
+  // choice) is read after its own hint and before its error; the caller places those nodes.
+  const fdAlso = formTry(() => win.Maity.dom.field("link-website", "Website", win.Maity.dom.h("input", { type: "url" }), null, ["links-hint"]));
+  const fdBoth = formTry(() => win.Maity.dom.field("policy", "Policy", win.Maity.dom.h("select"), "From the default.", ["policy-note"]));
+  expect(!!fdAlso && fdAlso.input.getAttribute("aria-describedby") === "links-hint link-website-error" && fdAlso.nodes.length === 3
+    && !!fdBoth && fdBoth.input.getAttribute("aria-describedby") === "policy-hint policy-note policy-error" && fdBoth.nodes.length === 4,
+    "dom.field: also names the other text that describes the control, between its hint and its error");
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");
