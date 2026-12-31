@@ -8270,9 +8270,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pmPolicy = pmFx["maity/project.json"].policy;
     const pmWas = { trust: pmMine.trust, max: pmPolicy.member_agents_max, on: pmPolicy.member_agents };
     const pmPlacements = (pmFx["maity/placements.json"] || (pmFx["maity/placements.json"] = { items: [], next_cursor: null })).items, pmPlaced = pmPlacements.length;
-    const pmBox = pmFx["runners.json"].items.find((x) => x.id === "rnr-0002");
+    // home-laptop (rnr-0002) is removed by the runners cases above, so the case attaches a runner of the
+    // caller's own here and takes it away again, as the scope probes below do.
+    const pmRunners = pmFx["runners.json"], pmProject = pmFx["maity/project.json"], pmRepoWas = pmProject.repository;
+    if (!pmProject.repository) pmProject.repository = { url: "https://github.com/oliver-zehentleitner/maity", default_branch: "main" };
+    const pmBox = { id: "rnr-pm", name: "pm-box", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+      capabilities: { harnesses: [{ id: "claude-code", available: true, modes: ["interactive"], default_mode: "interactive", models: [], targets: [] }],
+        targets: [], repositories: ["*"] } };
+    pmRunners.items.push(pmBox);
+    pmRunners.attachments.push({ id: "ratt-pm", runner_id: "rnr-pm", project: "maintainer/maity", attached_by: "hum-maintainer", attached_at: "2026-10-22T13:31:05Z", detached_at: null });
     const pmSend = (b) => win.Maity.api.post("/projects/maintainer/maity/placements",
-      Object.assign({ agent: { id: "agt-s1" }, runner: "rnr-0002", harness: "claude-code" }, b)).catch((e) => e);
+      Object.assign({ agent: { id: "agt-s1" }, runner: "rnr-pm", harness: "claude-code" }, b)).catch((e) => e);
     const pmWhy = (e) => [e.status, e.code, (e.details || {}).reason || (e.details || {}).scope || JSON.stringify((e.details || {}).fields || {}), (e.details || {}).field || (e.details || {}).max];
     const pmCaps = async () => (await win.Maity.api.getAll("/projects/maintainer/maity/runners")).items.map((a) => "capabilities" in a.runner);
     const pmAdminCaps = await pmCaps();
@@ -8295,6 +8303,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     pmPolicy.member_agents = "on";
     const pmMade = await pmSend({ trust: "guest", role: "tester", reports_to: "hum-maintainer" });
     pmPlacements.splice(pmPlaced);
+    pmRunners.items.splice(pmRunners.items.indexOf(pmBox), 1);
+    pmRunners.attachments.splice(pmRunners.attachments.findIndex((a) => a.id === "ratt-pm"), 1);
+    pmProject.repository = pmRepoWas;
     pmMine.trust = pmWas.trust; pmPolicy.member_agents_max = pmWas.max; pmPolicy.member_agents = pmWas.on;
     expect(pmAdminCaps.length && pmAdminCaps.every(Boolean) && pmMemberCaps.length === pmAdminCaps.length && !pmMemberCaps.some(Boolean),
       "mock hub: the project's runners carry capabilities for an admin, none for a member " + JSON.stringify([pmAdminCaps, pmMemberCaps]));
@@ -8433,7 +8444,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("project-role-base-0").value = "coder"; byId("project-role-base-0").dispatch("change");
   await roSubmit();
   expect(roPuts.length === 1 && !roConfirm().hidden && text(roConfirm()).includes("1 member(s) of translator move from the permissions of Writer to those of Coder.")
-    && text(roConfirm()).includes("approvals that the new permissions do not give expire"),
+    && text(roConfirm()).includes("On the cards in review, their approvals that the new role no longer allows expire."),
     "roles: a base change of a role in use asks first, with how many move, nothing sent");
   expect(byId("project-role-description-0").disabled && byId("project-role-base-0").disabled
     && roSection().querySelector("button.project-roles-add").disabled && roSection().querySelector("button.project-roles-remove").disabled,
