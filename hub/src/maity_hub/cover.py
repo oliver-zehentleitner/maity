@@ -565,8 +565,9 @@ def end(conn: Connection, row: Any, actor: Actor | None) -> None:
         cover = occ.cover
         if cover.get("for") != for_id or cover.get("since") != this_cover:
             continue
+        kept_duties = duties_of.setdefault(cover["by"], [])
         if occ.state == "pending" and occ.holder_member_id == member_id(cover["by"]):
-            duties_of.setdefault(cover["by"], []).append(occ.id)
+            kept_duties.append(occ.id)
         conn.execute(
             update(t.duty_occurrence).where(t.duty_occurrence.c.id == occ.id).values(cover=None)
         )
@@ -678,15 +679,10 @@ def view(cover: dict[str, Any] | None) -> dict[str, Any] | None:
 
 def duty_substitute(conn: Connection, project: Any, row: Any, now: datetime) -> Any | None:
     """The substitute that holds a new occurrence of `row`'s duty while `row` is covered
-    (§21.4): the running cover's substitute if it is an eligible agent still in the cover
-    order, else the first available eligible agent in the cover order; None when none fits."""
+    (§21.4): the first available eligible agent in the cover order; None when none fits."""
     if row.cover_state != "covered" or row.cover_by is None or row.cover_since is None:
         return None
     order = cover_order(conn, project, row)
-    by_id = {m.id: m for m in order}
-    primary = by_id.get(row.cover_by)
-    if primary is not None and may_take_duty(primary):
-        return primary
     for sub in available(conn, project, order, now):
         if may_take_duty(sub):
             return sub
