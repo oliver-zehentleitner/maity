@@ -860,6 +860,21 @@ skip it; unanswered reminders escalate.
 | `maity duty done <occurrence> [-m NOTE]` / `skip <occurrence> --reason R` | `POST …/duty-occurrences/{doc}/done` with `{note?}`, `…/skip` with `{reason}`; prints `done <occurrence>` or `skipped <occurrence>` |
 | `maity duty snooze <occurrence> [--for DURATION]` | `POST …/duty-occurrences/{doc}/snooze` with `{minutes}` (without `--for`, `{}`: the duty's `remind_minutes`); `DURATION` as for `maity limit` (`30m`, `1h30m`), whole minutes from 15 to 1440, else exit 2. Prints `snoozed <occurrence> until <next_remind_at>`. A snooze answers nothing: the reminders still count toward the escalation |
 | `maity duty take <occurrence>` | `POST …/duty-occurrences/{doc}/take`, for a role duty's occurrence offered to you; prints `took <occurrence>`. A member duty's occurrence is refused (`not_offered`), with a line saying why |
+| `maity duty add --title T [--body TEXT\|- \| --body-file F] <schedule> [--for H] [--escalate-to M] [--remind DURATION] [--escalate-after N] [--max-snoozes N] [--disable] --reason R` | `POST …/duties` (§21.1): a duty for yourself, or with `--for` (a handle or id, or `role:<role>`, refused until C3) for a member you keep duties of. `<schedule>` is `--at TIME` (RFC 3339 with an offset or a duration ahead, at most 366 days) or `--daily`, `--weekly mon,wed [--every N]` or `--monthly 15` / `--monthly 2:tue` / `--monthly=-1:fri` with `--times 07:30[,…]` and `--timezone Europe/Vienna`. `--remind` is a duration of whole minutes, 15 minutes to 24 hours. Prints `added <duty>, next due <time>` |
+| `maity duty edit <duty> [--title T --body TEXT] [<schedule>] [--escalate-to M\|reports_to] [--remind …] [--escalate-after N] [--max-snoozes N] [--enable\|--disable] [--base-version N] --reason R` | `PATCH …/duties/{dty}` with only the fields given. `--title` and `--body` go together (`--body ""` for none); a schedule is replaced whole, so a part of one (`--times` alone) is exit 2. Prints `changed <duty> (version <n>), next due <time>` |
+| `maity duty rm <duty> [--base-version N] --reason R` | `DELETE …/duties/{dty}` with `{reason, base_version?}`; prints `removed <duty>` |
+
+`add`, `edit` and `rm` refuse locally (exit 2, nothing sent) a blank
+title or reason, a title over 200 characters, a body over 4096 bytes in
+UTF-8 and a flag out of range. Their lines name ids, versions and times,
+never the duty's text. A write that waits for another owner's consent
+(`202`, not built in the hub yet) prints `waits for the owner's consent:
+<request>` and exits 8, with `--json` as well. A refusal adds one hint
+line for `not_duty_keeper`, `cross_owner`, `role_not_built`, the bounds
+(`too_many`, `too_close`, `too_many_due_times`) and a `conflict` on
+`--base-version`. The flags `--remind`, `--escalate-after`,
+`--max-snoozes`, `--enable`, `--disable` and `--base-version` and the
+exit 8 are provisional until the owner's answer on req-6dsab4b4k2ev.
 
 A refusal of a duty command prints the hub's code and reason, exit 1:
 `occurrence_closed`, `snooze_limit`, `occurrence_taken`, `not_holder`,

@@ -343,6 +343,15 @@ _RFC3339 = re.compile(
 _NO_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?", re.ASCII)
 
 
+def _span(seconds: int) -> str:
+    """A limit of `cli_time` in words: whole days as days (`7 days`, `366 days`), else
+    seconds."""
+    if seconds % 86400 == 0:
+        days = seconds // 86400
+        return f"{days} day" if days == 1 else f"{days} days"
+    return f"{seconds} seconds"
+
+
 def cli_time(flag: str, value: str, direction: int, now: float | None = None,
              limit: int | None = None) -> str:  # fmt: skip
     """A time option as RFC 3339 in UTC with `Z`: a timestamp with an offset (converted), or
@@ -356,7 +365,7 @@ def cli_time(flag: str, value: str, direction: int, now: float | None = None,
         d, h, m, s = (int(g or 0) for g in match.groups())
         seconds = ((d * 24 + h) * 60 + m) * 60 + s
         if limit is not None and seconds > limit:
-            raise UsageError(f"{flag} {value!r}: at most 7 days ahead")
+            raise UsageError(f"{flag} {value!r}: at most {_span(limit)} ahead")
         base = time.time() if now is None else now
         try:
             moment = datetime.fromtimestamp(base + direction * seconds, tz=UTC)

@@ -2215,6 +2215,55 @@ words, which §21.1 forbids.
 - Leaving `take` out until role duties: a printed command that does not
   exist exits 2, which is worse than the hub's refusal.
 
+## `maity duty add` and `edit` write a schedule from flags and replace it whole, and a `202` exits 8
+
+**Id:** 1dcbb368-1613-474b-ab2f-4459b84bb549
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-81nwv5dtf0cx (C2b of tsk-b3xwb6t2ygny), its plan note nte-wxp619tbsj2h and the lead's rulings on it (2026-12-30); docs/api.md §13, §21.1; the hub's checks in `hub/src/maity_hub/duties/duties.py` and `schedule.py`; the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version` and the exit 8 wait for the owner's answer on req-6dsab4b4k2ev
+**Revisit when:** the owner answers req-6dsab4b4k2ev otherwise than recommended, the contract gives the `202` body's shape, or the hub merges a partial schedule itself
+
+**Provisional, pending req-6dsab4b4k2ev:** the flags named in Source and
+the exit 8 of a `202`. The rest follows §13 as written.
+
+A duty's `schedule` is written from flags, one form whole: `--at TIME`
+for a one-off, or `--daily`, `--weekly DAYS [--every N]` or `--monthly
+ON` with `--times` and `--timezone`. `--every` is `interval` and is for
+`--weekly` only, because the hub takes an interval above 1 only weekly.
+`--monthly` takes a day (1 to 31) or `<ordinal>:<weekday>`; the last
+weekday, `-1:fri`, starts with a dash, so argparse reads it as an option
+unless it is given as `--monthly=-1:fri`. The help and §13 say so.
+
+On `edit`, any schedule flag replaces the schedule whole. A part alone
+(`--times 08:00`, `--timezone UTC`, `--every 2`) is a usage error, exit
+2, and nothing is sent. The CLI never fills in the rest from the stored
+duty. `--title` and `--body` go together for the same reason the hub
+refuses one alone (`text_whole`): the text has one author.
+
+A `202` (another owner's consent, C3) exits 8, with `--json` as well,
+as `maity claim` does for its claim request: the duty is not set yet.
+Its line names the request: the answer's own `id` when it is a `req-`
+id, else `request.id`, else no id.
+
+**Reason:** a merge from a `GET` before the `PATCH` is a race: another
+keeper's change between the two would be sent back as if the caller
+had chosen it, and a stale zone or recurrence would come back with it
+(`base_version` would catch that only when given). The whole form also
+makes the hub's `schedule.*` refusals name the caller's own flags.
+Flags instead of a JSON schedule keep the common forms on one line. Exit
+8 lets a script tell "set" from "waiting" by the code alone.
+
+**Rejected alternatives:**
+- Merging a partial schedule with the stored one (a `GET`, then the
+  `PATCH`): the race above.
+- A `--schedule FILE` of JSON alone: every duty would need a file; the
+  flags cover every shape §21.1 has, and `maity api` stays for the rest.
+- Exit 0 for a `202`: a script on the exit code would take a duty that
+  waits for consent as set.
+- Putting `add`, `edit` and `rm` in `_OTHERS_TEXT_HANDLERS`: their lines
+  name ids, versions and times, never the title or body; a test pins it.
+
 ## `say --type update` without a recipient, and `unwatch` left to the hub
 
 **Id:** ccaeb0d5-5bcd-4ffe-8e5b-24dc0c6d2979
