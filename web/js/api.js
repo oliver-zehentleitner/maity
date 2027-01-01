@@ -3012,6 +3012,147 @@ window.Maity = window.Maity || {};
       last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
     };
   }
+  // §9.8 agent chats. fixtures/agent-chats.json: `chats` keyed by id, and `reachable`, the global
+  // names an opening may name with what the other side's lists give (`their_entry`, `their_incoming`,
+  // `denied_by_them`), the caller's own (`my_entry`, `denied_by_me`) and `foreign`. Messages are rows
+  // of the chat with their delivery as the receiving owner reads it; each reader gets its own view.
+  const AGENT_CHATS_OPEN = 200;
+  const AGENT_CHAT_OPENINGS = 20;
+  // The reasons the writing side reads as "check" (§9.8, "Who reads what").
+  const AGENT_CHECK_REASONS = ["hold", "screen_failed", "over_limit", "too_long", "suspended"];
+  function agentChatStore() {
+    const all = fixtures();
+    if (!all["agent-chats.json"]) all["agent-chats.json"] = {};
+    const s = all["agent-chats.json"];
+    if (!s.chats) s.chats = {};
+    if (!s.reachable) s.reachable = {};
+    if (!s.openings) s.openings = [];
+    return s;
+  }
+  // The two owners read; an admitted agent of the chat reads; anyone else gets not_found.
+  function agentChatAccess(c) {
+    const id = me().member.id;
+    if (c.participants.some((p) => p.owner_id === id)) return "observer";
+    if (c.participants.some((p) => p.member_id === id && !p.waiting)) return "participant";
+    return null;
+  }
+  function agentChatOf(id, path) {
+    const c = agentChatStore().chats[id];
+    if (!c || !agentChatAccess(c)) fail(404, "not_found", "Not found", path);
+    return c;
+  }
+  function agentChatView(c, withObservers) {
+    const reader = me().member.id;
+    const view = {
+      id: c.id, kind: "agents", created_by: c.created_by, created_at: c.created_at,
+      participants: c.participants.map((p) => ({
+        member_id: p.member_id, kind: "agent", handle: p.handle, name: p.name, owner_id: p.owner_id,
+        joined_at: p.joined_at || null, waiting: !!p.waiting, incoming: p.incoming || "none",
+        // Only that agent and its owner read its outgoing setting.
+        outgoing: p.owner_id === reader || p.member_id === reader ? p.outgoing || "direct" : null,
+        screening: p.incoming === "screened" ? p.screening || null : null,
+      })),
+      foreign: !!c.foreign, closed_at: c.closed_at || null, closed_reason: c.closed_reason || null,
+      access: agentChatAccess(c),
+    };
+    if (withObservers) view.observers = c.participants.map((p) => ({ member_id: p.owner_id, kind: "human", handle: p.owner_handle || null }));
+    return view;
+  }
+  // A message as this reader gets it: the writing side reads "check" for a hold's cause, an agent
+  // reads no redaction reason, and a message that never left its author's side is the author's alone.
+  function agentChatMessage(c, row) {
+    const reader = me().member.id;
+    const to = c.participants.find((p) => p.member_id === row.to) || {};
+    const receivingOwner = to.owner_id === reader;
+    const d = Object.assign({ state: "delivered", reason: null, by: null, at: row.sent_at }, row.delivery || {});
+    if (!receivingOwner && AGENT_CHECK_REASONS.includes(d.reason)) d.reason = "check";
+    const mark = row.redacted && row.redaction ? Object.assign({}, row.redaction) : null;
+    if (mark && me().member.kind !== "human") mark.reason = null;
+    return {
+      id: row.id, seq: row.seq == null ? null : row.seq, conversation_id: c.id, from: row.from, to: row.to,
+      body: row.redacted ? null : row.body, sent_at: row.sent_at, from_instance: row.from_instance || null,
+      redacted: !!row.redacted, redaction: mark, delivery: d, review: row.review || null,
+    };
+  }
+  // What a reader may page: a message with a seq; for the receiving agent only once delivered.
+  function agentChatReadable(c, row) {
+    if (row.seq == null) return false;
+    const reader = me().member.id;
+    if (row.to === reader) return (row.delivery || {}).state === "delivered";
+    return true;
+  }
+  function agentChatItem(c) {
+    const reader = me().member.id;
+    const view = agentChatView(c, false);
+    const shown = c.items.filter((row) => agentChatReadable(c, row));
+    const last = shown.length ? shown[shown.length - 1] : null;
+    const mine = (id) => c.participants.some((p) => p.member_id === id && p.owner_id === reader);
+    // A closed chat counts 0 of both, whatever states its messages kept (§9.8, "The list").
+    const count = (pick) => (c.closed_at ? 0 : c.items.filter(pick).length);
+    return Object.assign(view, {
+      last_message_at: last ? last.sent_at : null,
+      unread: me().member.kind === "human" ? null : 0,
+      held: me().member.kind === "human" ? count((row) => mine(row.to) && (row.delivery || {}).state === "held") : undefined,
+      review: me().member.kind === "human" ? count((row) => mine(row.from) && (row.delivery || {}).state === "review") : undefined,
+    });
+  }
+  // §9.8, "Opening": the checks in the contract's order (with #2909's: the pair's open chat before the
+  // count of 200, then the mode), one failure being the whole call.
+  function agentChatOpen(body, path) {
+    const reader = me().member;
+    // An unconfirmed address is refused before this, by the gate every such call passes (unconfirmedWaits).
+    if (reader.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+    const store = agentChatStore();
+    const hourAgo = Date.now() - 3600 * 1000;
+    store.openings = store.openings.filter((at) => at > hourAgo);
+    if (store.openings.length >= AGENT_CHAT_OPENINGS) {
+      fail(429, "rate_limited", "at most 20 openings an hour", path, { retry_after: Math.ceil((store.openings[0] + 3600 * 1000 - Date.now()) / 1000) });
+    }
+    store.openings.push(Date.now());
+    const name = typeof body.with === "string" ? body.with : "";
+    // The form H2 takes (#2909): lower-case letters, digits and hyphens, each part from a letter or digit, at most 64.
+    if (!/^[a-z0-9][a-z0-9-]{0,63}\/[a-z0-9][a-z0-9-]{0,63}$/.test(name)) fail(400, "invalid", "with: format", path, { fields: { with: "format" } });
+    if (body.incoming != null && !["direct", "screened", "manual"].includes(body.incoming)) fail(400, "invalid", "incoming", path, { fields: { incoming: "invalid" } });
+    if (body.duration != null && !["hour", "day", "week"].includes(body.duration)) fail(400, "invalid", "duration", path, { fields: { duration: "invalid" } });
+    const agent = profileOf(body.agent);
+    if (!agent || agent.owner_id !== reader.id) fail(404, "not_found", "Not found", path);
+    if (agent.deleted_at) fail(400, "invalid", "deleted", path, { fields: { agent: "deleted" } });
+    if (!(agent.memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { agent: "no_membership" } });
+    if (name.split("/")[0] === reader.handle) fail(400, "invalid", "same owner", path, { fields: { with: "same_owner" } });
+    // The fixture caller has no decision model (§11.9).
+    if (body.incoming === "screened") fail(400, "invalid", "no decision model", path, { fields: { incoming: "needs_decision_model" } });
+    const other = store.reachable[name];
+    if (!other || other.denied_by_them) fail(404, "not_found", "Not found", path);
+    if (other.denied_by_me) fail(403, "forbidden", "a deny entry of yours covers the pair", path, { reason: "chat_denied" });
+    // A field sent as null counts as sent (#2909).
+    const sent = "incoming" in body || "duration" in body;
+    const field = "incoming" in body ? "incoming" : "duration";
+    const pair = (c) => [c.participants[0].member_id, c.participants[1].member_id].sort().join(" ") === [agent.id, other.id].sort().join(" ");
+    const existing = Object.values(store.chats).find((c) => !c.closed_at && pair(c));
+    if (existing) {
+      if (sent) fail(400, "invalid", "chat exists", path, { fields: { [field]: "chat_exists" }, conversation_id: existing.id });
+      return agentChatView(existing, true);
+    }
+    // The count of 200 comes after the pair's open chat (step 8, as ruled 2026-12-29 in #2909): a pair with one gets it.
+    const opened = Object.values(store.chats).filter((c) => c.created_by === reader.id && !c.closed_at).length;
+    if (opened >= AGENT_CHATS_OPEN) fail(409, "conversation_quota", "too many open agent chats", path, { max: AGENT_CHATS_OPEN, scope: "owner" });
+    if (other.foreign && body.incoming === "direct") fail(400, "invalid", "a foreign pair is not direct", path, { fields: { incoming: "needs_decision_model" } });
+    if (other.my_entry && sent) fail(400, "invalid", "entry exists", path, { fields: { [field]: "entry_exists" }, entry_ids: [other.my_entry] });
+    const now = nowIso();
+    const id = localId("ach");
+    const chat = {
+      id, created_by: reader.id, created_at: now, foreign: !!other.foreign, closed_at: null, closed_reason: null, items: [],
+      participants: [
+        { member_id: agent.id, handle: agent.handle, name: agent.name, owner_id: reader.id, owner_handle: reader.handle,
+          joined_at: now, waiting: false, incoming: body.incoming || (other.foreign ? "manual" : "direct"), outgoing: "direct", screening: null },
+        { member_id: other.id, handle: other.handle, name: name, owner_id: other.owner_id, owner_handle: other.owner_handle || name.split("/")[0],
+          joined_at: other.their_entry ? now : null, waiting: !other.their_entry, incoming: other.their_entry ? other.their_incoming || "manual" : "none",
+          outgoing: "direct", screening: other.screening || null },
+      ],
+    };
+    store.chats[id] = chat;
+    return agentChatView(chat, true);
+  }
   // §8.6, every text the fixture hub resolves read by the page's own scanner (js/mentions.js
   // M.mentionCandidates, the hub's `candidates` and `code_ranges`, group words off), looked up
   // when called: that file loads after this one. `offset` and `length` count code points, as
@@ -3434,7 +3575,9 @@ window.Maity = window.Maity || {};
   const SECOND_STEP_REACHES = /^(GET \/(auth\/session|auth\/methods|maintenance|legal|site\/chrome|languages|auth\/pages\/[^/]+)|POST \/auth\/(second-factor\/(verify|email)|logout)|POST \/me\/(address-confirmation|deletion))$/;
   // What waits for the confirmation (§2.11.4, "What waits"), as far as the fixture hub has it.
   function unconfirmedWaits(method, path, body) {
-    if (method === "POST" && /^\/(orgs|reports|contacts)$/.test(path)) return true;
+    if (method === "POST" && /^\/(orgs|reports|contacts|me\/agent-chats)$/.test(path)) return true;
+    // Every write on an agent chat waits too, the close included (§9.8, #2909).
+    if (method === "DELETE" && /^\/me\/agent-chats\/[^/]+$/.test(path)) return true;
     if (method === "POST" && /^\/projects\/[^/]+\/[^/]+\/(invitations|members)$/.test(path)) return true;
     if (method !== "GET" && /^\/me\/identities(\/|$)/.test(path)) return true;
     const b = body || {};
@@ -8356,6 +8499,30 @@ window.Maity = window.Maity || {};
       row.redacted = true;
       row.redaction = { at: nowIso(), by: me().member.id, reason };
       return crossMessage(chat, row);
+    }],
+    // §9.8 agent chats. Not part of GET /me/conversations nor of /me/cross-chats.
+    ["GET", /^\/me\/agent-chats$/, () => {
+      const items = Object.values(agentChatStore().chats).filter((c) => agentChatAccess(c)).map(agentChatItem);
+      const at = (c) => c.last_message_at || c.created_at || "";
+      items.sort((a, b) => (at(a) !== at(b) ? (at(a) < at(b) ? 1 : -1) : a.id < b.id ? 1 : -1));
+      return { items, next_cursor: null };
+    }],
+    ["POST", /^\/me\/agent-chats$/, (m, body, path) => agentChatOpen(body || {}, path)],
+    ["GET", /^\/me\/agent-chats\/([^/]+)$/, (m, body, path) => agentChatView(agentChatOf(decodeURIComponent(m[1]), path), true)],
+    // Either owner closes it; a chat closed already answers as it is, its reason never written over.
+    ["DELETE", /^\/me\/agent-chats\/([^/]+)$/, (m, body, path) => {
+      // The caller's kind before the chat is looked up (#2909): an agent gets humans_only for any id.
+      if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      const chat = agentChatOf(decodeURIComponent(m[1]), path);
+      if (!chat.closed_at) { chat.closed_at = nowIso(); chat.closed_reason = "closed_by_owner"; }
+      return agentChatView(chat, true);
+    }],
+    ["GET", /^\/me\/agent-chats\/([^/]+)\/messages$/, (m, body, path, query) => {
+      const args = messageArgs(query, path);
+      const chat = agentChatOf(decodeURIComponent(m[1]), path);
+      const rows = chat.items.filter((row) => agentChatReadable(chat, row)).sort((a, b) => a.seq - b.seq);
+      const { rows: page, cursor, earlier } = messagesPage(rows, 0, args);
+      return { items: page.map((row) => agentChatMessage(chat, row)), cursor, earlier };
     }],
     // §9.3 pins: human only, idempotent, at most 20 across projects.
     ["PUT", /^\/projects\/([^/]+)\/conversations\/([^/]+)\/pin$/, (m, body, path) => {
