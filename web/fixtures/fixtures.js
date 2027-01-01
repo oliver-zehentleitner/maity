@@ -6985,6 +6985,7 @@ window.MAITY_FIXTURES = {
           "wolf"
         ],
         "avatar_url": null,
+        "contact": false,
         "display_name": "Wolfgang",
         "handle": "wolfgang",
         "kind": "human",
@@ -7014,6 +7015,7 @@ window.MAITY_FIXTURES = {
         "agents": [],
         "aliases": [],
         "avatar_url": null,
+        "contact": true,
         "display_name": "Anna",
         "handle": "anna",
         "kind": "human",
