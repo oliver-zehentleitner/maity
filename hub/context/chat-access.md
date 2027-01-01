@@ -635,7 +635,8 @@ PostgreSQL's locks, and those were reworked into a schedule per engine.
 **Type:** incident
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-0zwpwqh6c88s and the lead's ruling on it, 2027-01-01; the CI misses on pull request 2949 (MariaDB 11.4, "the cycle was not reached"); a review run on MariaDB 11.4.9 and 11.8.10 of pull request 2953, 2027-01-01, with a captured `SHOW ENGINE INNODB STATUS` block of the waiting close; this change's reading of `agent_chats._close`, `_close_all` and `hub/tests/concurrency.waiting`
+**Source:** card tsk-0zwpwqh6c88s and the lead's ruling on it, 2027-01-01; the CI misses on pull request 2949 (MariaDB 11.4, "the cycle was not reached"); a review run on MariaDB 11.4.9 and 11.8.10 of pull request 2953, 2027-01-01, with a captured `SHOW ENGINE INNODB STATUS` block of the waiting close; this change's reading of `agent_chats._close`, `_close_all` and `hub/tests/concurrency.waiting`; CI runs, hosted MariaDB 11.4 shard 4, 2027-01-01 (run 53160235544, the first job and two reruns, at the pull request's head a8de5444); review runs on MariaDB 11.4.9 and 11.8.10 at that head, 2027-01-01
+**Verification:** corroborated — CI shard 4 on MariaDB 11.4 passed the race 3 of 3 at a8de5444 (run 53160235544, jobs 164619025163, 164647783056 and 164669542052), each logging `lock-wait source: innodb_status, server 11.4.13-MariaDB-ubu2404`; the review runs on 11.4.9 and 11.8.10 passed at that head too
 **See:** chat-access.md#an-opening-judges-the-other-side-again-under-a-shared-lock-on-that-owners-row — 78349b5c-8fbf-4af0-81cf-d08c1048d3ce — as of 2027-01-01
 **Revisit when:** the close's update stops rewriting `ix_agent_chat_created_by`, the format of `SHOW ENGINE INNODB STATUS`'s TRANSACTIONS section changes, or MariaDB's `information_schema` lock views come to show this wait
 
@@ -653,7 +654,10 @@ say `LOCK WAIT`, and its `TRX HAS BEEN WAITING` section must name a
 `RECORD LOCKS` on index `PRIMARY` of table `human` (with or without the
 schema, quoted or not) in `lock mode S`, on a record whose field 0 is
 Anna's id (its `asc` text or its hex). An output truncated or without its
-end mark counts as not found. When the server refuses the statement (no
+end mark counts as not found; truncated means the server's mark line
+`... truncated...` inside the TRANSACTIONS section, where the server cuts
+the list of transactions (keeping the end mark), not the bare word, which
+another statement's `paths_truncated` carries. When the server refuses the statement (no
 PROCESS) or has no InnoDB status, the test skips naming the server
 version; without the admin URL it skips too. A warning names the source
 and the server version. DB-free tests check the parse on two blocks
@@ -691,12 +695,15 @@ fails. That happened twice on pull request 2949.
 the code and of the reported CI failures. That the wait is the update's
 foreign-key check of `created_by` (the rewritten
 `ix_agent_chat_created_by` entry) is a reading, consistent with the
-observed UPDATE and lock mode, not established. Observed: the views'
-blindness and the wait in the status output, in the review run. Pending:
-the fix's CI run on 11.4. CI runs this file on 11.4 only: the
-`hub-mariadb-11-8` jobs of `.github/workflows/hub-mariadb-pr.yml` and
-`hub-mariadb.yml` run a five-file subset without it, so 11.8 is known only
-from the review run.
+observed UPDATE and lock mode, not established; it stays inferred, so the
+entry's evidence does too. Observed: the views' blindness and the wait in
+the status output, in the review run; and the close's wait on Anna's row,
+read from the status output, in the fix's CI runs on 11.4 (shard 4 green
+3 of 3, source `innodb_status`, server 11.4.13-MariaDB-ubu2404, run
+53160235544) and in the review runs on 11.4.9 and 11.8.10 at the same
+head. CI runs this file on 11.4 only: the `hub-mariadb-11-8` jobs of
+`.github/workflows/hub-mariadb-pr.yml` and `hub-mariadb.yml` run a
+five-file subset without it, so 11.8 is known only from the review runs.
 
 ## Until `chat_mode` exists, an allow reply about a foreign pair's agent chat alone writes `manual`
 

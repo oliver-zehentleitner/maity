@@ -414,6 +414,7 @@ _SECTION_NAME = re.compile(r"^[A-Z][A-Z0-9 /_-]*$")
 _RECORD_LOCK = re.compile(r"\bRECORD LOCKS\b.*?\bindex (\S+) of table (\S+)")
 _SHARED = re.compile(r"\block mode S\b")
 _END_OF_STATUS = "END OF INNODB MONITOR OUTPUT"
+_TRUNCATED = "... truncated..."  # the server's mark where it cut the list of transactions
 
 
 @dataclass
@@ -501,9 +502,12 @@ def _unquoted(name: Any) -> str:
 
 def _transactions(status: str) -> list[str] | None:
     """The lines of the status output's TRANSACTIONS section, between its heading (a rule,
-    `TRANSACTIONS`, a rule) and the next heading. None when the output was truncated (the
-    server's "...truncated..." mark) or cut short (no end mark), or has no such section."""
-    if "truncated" in status.lower() or _END_OF_STATUS not in status:
+    `TRANSACTIONS`, a rule) and the next heading. None when the output was cut short (no end
+    mark), has no such section, or was truncated: the server then cuts the list of
+    transactions and writes its mark `... truncated...` on a line of its own there, inside
+    the section, and keeps the end mark. The mark is only that line: a statement's
+    `paths_truncated` is no cut."""
+    if _END_OF_STATUS not in status:
         return None
     lines = [line.rstrip() for line in status.splitlines()]
 
@@ -525,7 +529,10 @@ def _transactions(status: str) -> list[str] | None:
         ),
         len(lines),
     )
-    return lines[start:end]
+    section = lines[start:end]
+    if any(line.strip() == _TRUNCATED for line in section):
+        return None
+    return section
 
 
 def _close_block(status: str, thread_id: int) -> tuple[list[str] | None, str]:
@@ -744,11 +751,33 @@ def test_the_innodb_status_shows_no_wait_of_the_close_on_the_row(capture: Captur
     assert not _status_waits_on_row(other_index, found, "human", opener)
     for row in (opener[:-1], opener[:-1] + "x", "hum-wrb2pxk8cxsp"):
         assert not _status_waits_on_row(status, found, "human", row)
-    truncated = status.replace("LIST OF TRANSACTIONS", "...truncated...\nLIST OF TRANSACTIONS")
+    truncated = status.replace("LIST OF TRANSACTIONS", "... truncated...\nLIST OF TRANSACTIONS")
+    assert truncated != status
     assert not _status_waits_on_row(truncated, found, "human", opener)
+    assert _status_excerpt(truncated, found).startswith("the status output is truncated")
     assert not _status_waits_on_row(_status(block, tail=""), found, "human", opener)  # cut short
     assert _status_excerpt(status, 8) == "no block for thread 8"
     assert _status_excerpt(status, found).startswith(block.splitlines()[0])
+
+
+@CAPTURES
+def test_the_word_truncated_in_a_statement_is_no_truncation_of_the_status(
+    capture: Capture,
+) -> None:
+    """No database: only the server's mark line `... truncated...` in TRANSACTIONS is a cut.
+    Another thread's statement naming `paths_truncated`, and the word in another section,
+    leave the close's wait found."""
+    thread_980 = (
+        "MariaDB thread id 980, OS thread handle 140546973435585, query id 2388 127.0.0.1 root\n"
+    )
+    file_io = "I/O thread 0 state: waiting for completed aio requests (insert buffer thread)\n"
+    status = _status(capture.block)
+    assert thread_980 in status and file_io in status
+    worded = status.replace(
+        thread_980, f"{thread_980}UPDATE card SET paths_truncated = 1 WHERE card.id = 'crd-1'\n"
+    ).replace(file_io, f"{file_io}Pending normal aio reads: 0, truncated: 0\n")
+    assert worded.count("truncated") == 2
+    assert _status_waits_on_row(worded, capture.thread, "human", capture.opener)
 
 
 def _nothing_held(engine: Engine, humans: list[str], chats: list[str]) -> None:
