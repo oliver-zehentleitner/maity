@@ -94,6 +94,7 @@ def test_a_substitute_takes_the_work_and_gives_back_what_it_did_not_touch(
         "substitute_id": sub.id,
         "tasks": sorted([held["id"], assigned["id"]]),
         "requests": [request["id"]],
+        "duties": [],
         "left": [],
     }
     assert started.audience == [

@@ -261,7 +261,7 @@ occurrence `done` or `skipped` (with a reason), or snoozes it (at most 3 times).
 
 **Id:** 09ddffb5-fd56-4295-9b9b-57deec87850c
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the lead's ten answers to the C1 plan on card tsk-qc2p15ekfyx9, 2026-12-28; the lead's rulings on the C1 report the same day (points 4 and 5); contract `docs/api.md` §21.1, §21.2, §21.3, §21.4
 **Revisit when:** C3 (tsk-gkn3qzantgsd) builds role duties, the consent path and the §21.4 hooks, or the digest card builds the missed-duty lines
@@ -377,3 +377,112 @@ does not.
   its own.
 - Settling in the contract that the reason is not kept: it would ask for a text nobody
   can read again, unlike every other required reason of the project.
+
+
+## Calendar C3a: atomic role take, multi-target role escalation, proposal-backed 202 consent, and cover
+
+**Id:** c831ccac-c2d7-4ecd-99e5-a2a3646f58a0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** contract `docs/api.md` §21.1, §21.2, §21.4, §6.12; lead's C3 split order on card tsk-gkn3qzantgsd, 2026-12-30
+**Revisit when:** C3b finishes the §21.4 lifecycle hooks (leaving, isolation, demotion) or a role duty needs per-target escalation tracking
+**See:** calendar.md#the-hubs-first-part-builds-member-duties-only-and-refuses-rather-than-half-builds-what-c3-completes — 09ddffb5-fd56-4295-9b9b-57deec87850c — as of 2026-12-31
+
+C3 is split into two pull requests so each stays reviewable: C3a builds role duties with
+offer and atomic take, the `202` consent path for another owner's admin, and cover; C3b
+builds the §21.4 lifecycle hooks (handover, dormancy, leaving, isolation, demotion).
+
+Within C3a, four design choices settle how the hub stores and runs them:
+- **Atomic take via one conditional `UPDATE`.** `POST …/duty-occurrences/{doc}/take`
+  executes `UPDATE duty_occurrence SET holder_member_id = … WHERE id = … AND state =
+  'pending' AND holder_member_id IS NULL` and inspects `rowcount`. Only one concurrent
+  caller wins even under PostgreSQL concurrency; losers re-read the row and answer
+  `409 occurrence_taken` with `details.holder` (or `occurrence_closed`).
+- **Multi-target escalation columns beside the single-target ones.** An untaken role
+  occurrence can escalate to several bosses or several project owners at once (§21.2),
+  filing an inbox request per human target. `duty_occurrence` adds JSON lists
+  `escalated_targets` and `request_ids` while keeping `escalated_to` and `request_id`
+  populated with the first entry so existing single-target readers keep working and every
+  filed request is withdrawn on close.
+- **`202` consent as a registered proposal kind (`duty_change`).** Another owner's admin's
+  `POST` or `PATCH` validates all fields and bounds up front, then files a personal
+  `consent` request via `file_to_human` and returns `202` with idempotency kind
+  `"request"`. On `go`, `proposals.settle` re-checks asker, target, `base_version`,
+  escalation target and bounds, and applies the write with the caller as `created_by` /
+  `edited_by` / `by` and event actor — never the approving owner.
+- **Cover clears `cover` on `cover_ended` while keeping member-duty escalation.** Pending
+  occurrences moved to a substitute stay with the substitute on return (`cover_ended.kept`)
+  with `cover` cleared (matching kept cards and requests in §6.12), while escalation for a
+  member duty still resolves its target for `duty.owner_member_id` rather than the
+  substitute (§21.4).
+
+**Reason:**
+- A single conditional `UPDATE` enforces first-writer-wins at the database level without
+  relying solely on application-level locking, matching card claims (§6.5).
+- Adding `escalated_targets` and `request_ids` avoids breaking C1 readers or losing
+  secondary inbox requests when an untaken role duty escalates to multiple owners or bosses.
+- Reusing `proposals.register` keeps `202` duty consents on the same answer, withdrawal
+  and idempotency machinery as `foreign_agent_change` (§6.2) with no special branches in
+  `routes/requests.py`.
+- Clearing `cover` on `cover_ended` keeps `covering` accurate after the covered member
+  returns, while looking up `duty.owner_member_id` preserves §21.4's rule that escalation
+  stays the covered member's.
+
+**Rejected alternatives:**
+- Selecting and checking `holder_member_id is None` in Python before updating without a
+  `WHERE holder_member_id IS NULL` guard: races under concurrent PostgreSQL requests.
+- Replacing `escalated_to` / `request_id` in place with JSON columns: harder downgrade and
+  unnecessary churn for C1 single-target callers.
+- Building a separate duty-consent table and answer route instead of registering a proposal
+  kind: duplicates inbox authorization, withdrawal and audit handling.
+- Leaving `cover` populated on kept occurrences after `cover_ended`: would keep listing
+  a returned member under the substitute's `covering` indefinitely.
+
+## Calendar C3b: pausing member duties via `next_due_at = None`, re-offering at attempt 0, and resolving handover chains in `_instance_reads`
+
+**Id:** decdc772-364e-43ae-aa75-867fcf179035
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** contract `docs/api.md` §21.1, §21.2, §21.3, §21.4, §6.17, §6.18; lead's C3 split order and PR #2935 review fix round on card tsk-gkn3qzantgsd, 2026-12-30–2026-12-31
+**Revisit when:** duty schedules gain an explicit paused-state column or instance handover moves occurrence bindings eagerly in `routes/joins.py`
+
+- **Pause isolation/`guest` duties by clearing `next_due_at` and restarting from `now` on resume.**
+  On `isolation.isolate` and demotion to `guest`, enabled member duties keep `enabled = True`
+  and set `next_due_at = None`; `apply_create` and `apply_update` likewise keep
+  `next_due_at = None` whenever a member owner is isolated, `guest`, `outside`, or inactive,
+  and `update_duty` refuses `enabled: true` for an inactive owner membership. On
+  `isolation.lift` and trust raise from `guest`, once neither condition still holds,
+  `member_resumed` sets `last_slot = now` and recomputes `next_due_at` from `now`. A one-off
+  duty whose due time passed while paused (`upcoming is None`) is disabled by the hub
+  (`disable_by_hub`) in `member_resumed` and in `worker._open`, so it does not remain
+  permanently enabled with `next_due_at = None` consuming a self-managed slot.
+- **Re-offer held role occurrences at `attempt = 0` after the membership row updates.**
+  Lifecycle hooks run after `active = None`, `isolated_since`, or `trust = "guest"` is
+  written, clear `holder_member_id`/`holder_instance`/`cover`, and call `write_offered` at
+  `attempt = 0` (escalating `nobody_available` if no eligible member is available).
+- **Resolve the `replaces` chain inside `occurrences._instance_reads`.**
+  When `holder_instance` was replaced (§6.17), `_instance_reads` walks `credential.replaces`
+  to the active non-dormant successor and accepts either the successor's live ack or any
+  pre-handover ack across the full traversed chain, updating `holder_instance` on the next
+  reminder.
+
+**Reason:**
+- Clearing `next_due_at` avoids worker churn while isolated or `guest` and ensures no
+  catch-up or `missed_slots` accumulate across the paused window when isolation is lifted
+  or trust is raised, without requiring a schema migration.
+- Re-offering at `attempt = 0` gives remaining role members a fresh offer instead of
+  incrementing `unanswered` immediately upon a former holder's departure.
+- Resolving the `replaces` chain lazily in `_instance_reads` keeps `holder.instance`
+  strictly "where the last wake went" (§21.4) and avoids coupling `routes/joins.py` handover
+  to the duties module while still routing reminders to the replacing instance over siblings.
+
+**Rejected alternatives:**
+- Leaving `next_due_at` populated while isolated/`guest` and skipping in `worker._open`:
+  would wake `due_projects` on every sweep while paused and risk catch-up occurrences if
+  isolation ended before a sweep ran.
+- Re-offering at `last_attempt + 1`: increments `unanswered` on the re-offer itself, which
+  could trigger an immediate `unanswered` escalation before newly offered members see it.
+- Eagerly rewriting `duty_occurrence.holder_instance` during `routes/joins.py` handover:
+  contradicts §21.4's rule that `holder.instance` records only where the last wake went.

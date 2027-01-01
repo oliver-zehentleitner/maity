@@ -1,11 +1,10 @@
 """The calendar's clock (docs/api.md §21.2, §21.3): it opens the occurrences of the due times
-that came, writes their `duty_due` and reminders, escalates, and ends what expired, once
-every half minute, one transaction per project under its lock. It waits during a maintenance
-window (§16.12); the window's shift moves its times (`maintenance.shift`).
+that came, writes their `duty_due`, `duty_offered` and reminders, escalates, and ends what
+expired, once every half minute, one transaction per project under its lock. It waits during a
+maintenance window (§16.12); the window's shift moves its times (`maintenance.shift`).
 
-Not built yet (C3, §21.4): the hooks on leaving, isolation and a demotion to `guest`. Until
-then a duty whose agent is no active member, isolated, `guest` or `outside` opens nothing and
-its pending occurrence waits, unreminded."""
+Lifecycle hooks on leaving, isolation and demotion to `guest` live in `duties.lifecycle`
+(§21.4)."""
 
 from __future__ import annotations
 
@@ -15,13 +14,13 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, and_, insert, not_, or_, select, update
 
-from maity_hub import clock, events, worker_runs
+from maity_hub import availability, clock, cover, events, worker_runs
 from maity_hub import tables as t
 from maity_hub.duties import duties, occurrences
 from maity_hub.duties import schedule as sched
 from maity_hub.ids import new_id
 from maity_hub.policy import CLOSED_STATES
-from maity_hub.scopes import OUTSIDE
+from maity_hub.principals import member_id
 
 log = logging.getLogger(__name__)
 INTERVAL = 30.0  # seconds; tests set it out of reach and call `sweep` themselves
@@ -32,8 +31,8 @@ PROJECTS_MAX = 200  # projects one pass handles; the rest are due again on the n
 def due_projects(conn: Connection, now: datetime) -> list[str]:
     """The projects with work due now, as the takeover sweep reads its own (`takeovers.
     due_projects`): a duty whose next due time came, and a pending occurrence whose due wake,
-    reminder or expiry came, that a closed project ends, or whose holder a human paused and
-    the pause has not been acted on yet. A project with nothing due is not locked."""
+    offer, reminder or expiry came, that a closed project ends, or whose holder a human paused
+    and the pause has not been acted on yet. A project with nothing due is not locked."""
     d, o, m, p = t.duty.c, t.duty_occurrence.c, t.membership.c, t.project.c
     pending = o.state == "pending"
     human_paused = and_(
@@ -46,6 +45,12 @@ def due_projects(conn: Connection, now: datetime) -> list[str]:
             d.enabled.is_(True), d.next_due_at.is_not(None), d.next_due_at <= now
         ),
         select(o.project_id).where(pending, o.due_at <= now - occurrences.EXPIRY),
+        # Untaken role occurrences due for offer or re-offer (§21.2).
+        select(o.project_id).where(
+            pending,
+            o.holder_member_id.is_(None),
+            or_(o.next_remind_at.is_(None), o.next_remind_at <= now),
+        ),
         # A wake or reminder due; a snoozed one waits (`next_remind_at` ahead), and so does a
         # paused holder's after the pause was acted on, until the pause ends.
         select(o.project_id)
@@ -87,12 +92,31 @@ def sweep(engine: Engine, stop: worker_runs.Stopping | None = None) -> None:
 
 
 def _can_hold(holder: Any) -> bool:
-    """A member the hub opens and reminds duties for in C1 (module docstring)."""
-    return (
-        bool(holder.active)
-        and holder.isolated_since is None
-        and holder.trust not in ("guest", OUTSIDE)
-    )
+    """A member the hub opens and reminds duties for."""
+    return duties.can_hold(holder)
+
+
+def available_in_role(conn: Connection, project: Any, role: str, now: datetime) -> list[Any]:
+    """The role's active eligible agent members that are `available` now (§21.2)."""
+    rows = duties.role_members(conn, project.id, role)
+    if not rows:
+        return []
+    presences = availability.presences_of(conn, rows)
+    humans = availability.humans_of(conn, rows)
+    dormants = availability.dormants_of(conn, rows)
+    ready = []
+    for row in rows:
+        found = availability.computed(
+            row,
+            presences[row.id],
+            humans.get(row.human_id) if row.human_id else None,
+            project,
+            now,
+            dormant=row.id in dormants,
+        )
+        if found["state"] == "available":
+            ready.append(row)
+    return ready
 
 
 def handle(conn: Connection, project_id: str) -> None:
@@ -103,8 +127,8 @@ def handle(conn: Connection, project_id: str) -> None:
         return
     _expire(conn, project_id, now)
     for duty in _due_duties(conn, project_id, now):
-        _open(conn, duty, now)
-    _remind(conn, project_id, now)
+        _open(conn, project, duty, now)
+    _remind(conn, project, now)
 
 
 def _due_duties(conn: Connection, project_id: str, now: datetime) -> list[Any]:
@@ -134,12 +158,13 @@ def _pending(conn: Connection, project_id: str) -> list[Any]:
     )
 
 
-def _advance(conn: Connection, duty: Any, now: datetime) -> None:
+def _advance(conn: Connection, duty: Any, now: datetime) -> datetime | None:
     """The due times up to now are handled: the next one counts from now."""
     upcoming = None if sched.is_one_off(duty.schedule) else occurrences.next_after(duty, now)
     conn.execute(
         update(t.duty).where(t.duty.c.id == duty.id).values(last_slot=now, next_due_at=upcoming)
     )
+    return upcoming
 
 
 def _closed(conn: Connection, project_id: str, now: datetime) -> None:
@@ -162,40 +187,70 @@ def _expire(conn: Connection, project_id: str, now: datetime) -> None:
             occurrences.end_by_hub(conn, row, duties.load(conn, row.duty_id), "missed", "expired")
 
 
-def _open(conn: Connection, duty: Any, now: datetime) -> None:
+def _insert_occurrence(
+    conn: Connection,
+    duty: Any,
+    due_at: datetime,
+    holder_member_id: int | None,
+    occ_cover: dict[str, Any] | None,
+    missed_slots: int,
+    now: datetime,
+) -> None:
+    o = t.duty_occurrence.c
+    exists = conn.execute(select(o.id).where(o.duty_id == duty.id, o.due_at == due_at)).first()
+    if exists is not None:
+        return
+    occurrence_id = new_id("duty_occurrence")
+    conn.execute(
+        insert(t.duty_occurrence).values(
+            id=occurrence_id,
+            project_id=duty.project_id,
+            duty_id=duty.id,
+            due_at=due_at,
+            holder_member_id=holder_member_id,
+            cover=occ_cover,
+            missed_slots=missed_slots,
+            **occurrences.first_due_values(now),
+        )
+    )
+    if due_at + occurrences.EXPIRY <= now:
+        # Even the latest due time is past its 24 hours: the catch-up is recorded as
+        # `missed` (`expired`) at once, and wakes and escalates nobody (§21.2).
+        row = conn.execute(select(t.duty_occurrence).where(o.id == occurrence_id)).one()
+        occurrences.end_by_hub(conn, row, duty, "missed", "expired")
+
+
+def _open(conn: Connection, project: Any, duty: Any, now: datetime) -> None:
     """The due times since the last one handled open one occurrence, for the latest of them,
     `missed_slots` counting the earlier ones (§21.2, "The hub was down"). Due times at or
     before `next_due_at` are one: a maintenance window moved `next_due_at` past them (§21.2)."""
     slots = sched.due_between(duty.schedule, duty.last_slot or duty.anchor, now, duty.anchor)
     later = [s for s in slots if s > duty.next_due_at]
     due = [duty.next_due_at, *later]
-    holder = duties.member_row(conn, duty.owner_member_id)
-    if _can_hold(holder):
+    opened = False
+    if duty.owner_role is not None:
         for row in occurrences.pending_of(conn, duty.id):
             occurrences.end_by_hub(conn, row, duty, "missed", "next_due")
-        due_at = due[-1]
-        o = t.duty_occurrence.c
-        exists = conn.execute(select(o.id).where(o.duty_id == duty.id, o.due_at == due_at)).first()
-        if exists is None:
-            occurrence_id = new_id("duty_occurrence")
-            conn.execute(
-                insert(t.duty_occurrence).values(
-                    id=occurrence_id,
-                    project_id=duty.project_id,
-                    duty_id=duty.id,
-                    due_at=due_at,
-                    holder_member_id=holder.id,
-                    missed_slots=len(due) - 1,
-                    **occurrences.first_due_values(now),
-                )
-            )
-            if due_at + occurrences.EXPIRY <= now:
-                # Even the latest due time is past its 24 hours: the catch-up is recorded as
-                # `missed` (`expired`) at once, and wakes and escalates nobody (§21.2).
-                row = conn.execute(select(t.duty_occurrence).where(o.id == occurrence_id)).one()
-                occurrences.end_by_hub(conn, row, duty, "missed", "expired")
-    _advance(conn, duty, now)
-    if sched.is_one_off(duty.schedule):
+        _insert_occurrence(conn, duty, due[-1], None, None, len(due) - 1, now)
+        opened = True
+    else:
+        holder = duties.member_row(conn, duty.owner_member_id)
+        if _can_hold(holder):
+            for row in occurrences.pending_of(conn, duty.id):
+                occurrences.end_by_hub(conn, row, duty, "missed", "next_due")
+            sub = cover.duty_substitute(conn, project, holder, now)
+            if sub is not None:
+                occ_cover = {
+                    "for": member_id(holder),
+                    "by": member_id(sub),
+                    "since": clock.rfc3339(holder.cover_since),
+                }
+                _insert_occurrence(conn, duty, due[-1], sub.id, occ_cover, len(due) - 1, now)
+            else:
+                _insert_occurrence(conn, duty, due[-1], holder.id, None, len(due) - 1, now)
+            opened = True
+    upcoming = _advance(conn, duty, now)
+    if (opened or upcoming is None) and sched.is_one_off(duty.schedule):
         duties.disable_by_hub(conn, duty)
 
 
@@ -241,14 +296,33 @@ class _Gate:
                 )
 
 
-def _remind(conn: Connection, project_id: str, now: datetime) -> None:
-    """The due step, the reminders and the escalations of the pending occurrences (§21.3)."""
-    gate = _Gate(conn, project_id, now)
+def _remind(conn: Connection, project: Any, now: datetime) -> None:
+    """The due step, offers, reminders and escalations of the pending occurrences (§21.2, §21.3)."""
+    gate = _Gate(conn, project.id, now)
     o = t.duty_occurrence.c
-    for row in _pending(conn, project_id):
+    for row in _pending(conn, project.id):
         duty = duties.load(conn, row.duty_id)
+        if duty is None:
+            continue
+        if row.holder_member_id is None:
+            if duty.owner_role is None:
+                continue
+            if row.next_remind_at is not None and row.next_remind_at > now:
+                continue
+            if row.due_done and row.next_remind_at is None:
+                continue
+            attempt = 0 if not row.due_done else (row.last_attempt or 0) + 1
+            offered = available_in_role(conn, project, duty.owner_role, now)
+            offered_ids = occurrences.write_offered(conn, row, duty, offered, attempt, now)
+            fresh = conn.execute(select(t.duty_occurrence).where(o.id == row.id)).one()
+            if not offered_ids:
+                if fresh.escalated_at is None:
+                    occurrences.escalate(conn, fresh, duty, "nobody_available")
+            elif fresh.escalated_at is None and fresh.unanswered >= duty.escalate_after:
+                occurrences.escalate(conn, fresh, duty, "unanswered")
+            continue
         holder = duties.member_row(conn, row.holder_member_id)
-        if duty is None or not _can_hold(holder):
+        if not _can_hold(holder):
             continue
         if occurrences.paused(holder):
             # In place of `duty_due`, or when the pause began while pending: once (§21.3).

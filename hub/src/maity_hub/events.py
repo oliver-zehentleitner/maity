@@ -1588,8 +1588,9 @@ NON_WAKING = frozenset(
         # A not-listening episode's start and end: its boss is woken only by
         # `member_not_listening_escalated`, 30 minutes on (§5.3).
         "member_not_listening",
-        # A duty's end and its change are read, never work (§21.5): only `duty_due` wakes the
-        # holder, and `duty_escalated` its target (`wakes`).
+        # A duty's take, end and change are read, never work (§21.5): only `duty_due` wakes
+        # the holder, `duty_offered` the offered members, and `duty_escalated` its target.
+        "duty_taken",
         "duty_done",
         "duty_skipped",
         "duty_missed",
