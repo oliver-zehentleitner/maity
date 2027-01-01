@@ -116,6 +116,8 @@ window.Maity = window.Maity || {};
     const text = h("textarea", { id, rows: "4", required: true, "aria-describedby": id + "-hint " + id + "-error" });
     const status = M.statusLine();
     const submit = h("button", { type: "submit" }, M.t("cards.override.submit"));
+    // Disabled with submit while the reason is sent: a form taken away then would miss what follows the move.
+    const back = h("button", { type: "button", class: "secondary", onclick: () => cancel() }, M.t("cards.new.cancel"));
     const atField = (words) => {
       if (words) error.textContent = words;
       text.setAttribute("aria-invalid", "true");
@@ -136,10 +138,13 @@ window.Maity = window.Maity || {};
         if ([...text.value].length > OVERRIDE_MAX) { atField(OVERRIDE_REFUSALS.too_long()); return; }
         sending = true;
         submit.disabled = true;
+        back.disabled = true;
         status.busy(M.t("cards.override.busy"));
         try {
           // As typed: the hub stores the reason as sent.
           await send(text.value);
+          // The board takes the form away; one it left standing (a board left meanwhile) says nothing more.
+          status.done();
         } catch (err) {
           const fields = M.fieldRefusal(err, { reasons: OVERRIDE_REFUSALS, at: { head_override: error } });
           if (fields && fields.at.length) {
@@ -153,6 +158,7 @@ window.Maity = window.Maity || {};
         } finally {
           sending = false;
           submit.disabled = false;
+          back.disabled = false;
         }
       },
     },
@@ -160,7 +166,7 @@ window.Maity = window.Maity || {};
     h("p", { class: "card-override-refused" }, said(refused).message),
     h("p", { class: "hint", id: id + "-hint" }, M.t("cards.override.hint")),
     h("label", { for: id }, M.t("cards.override.reason")), text, error,
-    h("div", { class: "actions" }, h("button", { type: "button", class: "secondary", onclick: () => cancel() }, M.t("cards.new.cancel")), submit),
+    h("div", { class: "actions" }, back, submit),
     status.el);
     return { el, focus: () => text.focus() };
   }

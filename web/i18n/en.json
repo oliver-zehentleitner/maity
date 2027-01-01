@@ -5021,6 +5021,8 @@
   "runners.pair.service.check":"Once the tools and the forge are logged in, check it as its user; it says what is still missing:",
   "runners.pair.service.repair_stop": "Stop the service and move its credential aside: pair refuses while one is there, and this pairing revokes it anyway.",
   "runners.pair.service.repair_line": "Pair it again as maity-runner, with install's configuration. This line is shown once and expires {time}:",
+  "runners.pair.service.repair_start": "Start the service again; it comes up with the new credential:",
+  "runners.pair.service.repair_check": "Check it as its user; it says what is still missing:",
   "runners.pair.service.login": "Once the runner has installed a tool, log it in as maity-runner. For each tool you picked: where there are two lines, the first shows the version the runner installed, the second starts it, with that version in place of <version>.",
   "runners.pair.service.login_agy": "The second line starts agy in maity-runner's home ({home}): sign in there once and answer its first questions. The runner offers agy as soon as it is installed, signed in or not. To use an agy you installed for maity-runner yourself instead, drop install and update from [harness.antigravity] (docs/runners.md, Antigravity (agy)).",
   "runners.pair.service.login_codex": "The second line runs codex login in maity-runner's home ({home}). The runner offers Codex within a minute of the login; until then the runner's card here says it waits for its login.",

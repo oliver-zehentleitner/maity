@@ -38,6 +38,8 @@ KEPT = 10_000  # items per human; a write beyond deletes the oldest
 ENTRY, ANSWER = "entry", "answer"
 CREATED, CHANGED, DELETED, EXPIRED = "created", "changed", "deleted", "expired"
 LIST, REQUEST, CHAT_ADD, EXPIRY, GONE = "list", "request", "chat_add", "expiry", "gone"
+AGENT_CHAT = "agent_chat"  # the owner's opening of an agent chat (§9.8)
+NAMES_A_CHAT = (CHAT_ADD, AGENT_CHAT)  # the causes whose item carries `conversation`
 BY_THE_HUB = (EXPIRY, GONE)  # changes the hub makes itself: `by` is null
 ALLOW, DIRECT = "allow", "direct"  # `chat_access.ALLOW` and `.DIRECT`, which imports this module
 
@@ -139,6 +141,12 @@ def chat_of(conn: Connection, conversation: Any) -> dict[str, Any]:
     full = namespace.full_names(conn, [conversation.project_id])[conversation.project_id]
     owner, slug = full.split("/", 1)
     return {"id": conversation.id, "project": {"owner": owner, "slug": slug}}
+
+
+def agent_chat(chat_id: str) -> Cause:
+    """The cause of the entry an opening of the agent chat `chat_id` writes (§9.8, "Opening is
+    the opener's yes"): the chat as an item names it, `{id, project: null}`."""
+    return Cause(AGENT_CHAT, conversation={"id": chat_id, "project": None})
 
 
 # Snapshots and the items of an entry ---------------------------------------------------------
@@ -248,7 +256,7 @@ def _entry_item(
         "cause": why.cause,
         "request_id": why.request_id if why.cause == REQUEST else None,
         "deny_id": deny_id,
-        "conversation": why.conversation if why.cause == CHAT_ADD else None,
+        "conversation": why.conversation if why.cause in NAMES_A_CHAT else None,
         "entry": entry,
         "before": before,
         "fields": fields,

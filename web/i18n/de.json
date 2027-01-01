@@ -5021,6 +5021,8 @@
   "runners.pair.service.check":"Sobald die Tools und die Forge angemeldet sind, prüfe ihn als seinen Benutzer; er sagt, was noch fehlt:",
   "runners.pair.service.repair_stop": "Stoppe den Dienst und lege seine Zugangsdaten beiseite: pair verweigert, solange welche da sind, und diese Kopplung widerruft sie ohnehin.",
   "runners.pair.service.repair_line": "Kopple ihn erneut als maity-runner, mit der Konfiguration von install. Diese Zeile wird einmal angezeigt und läuft {time} ab:",
+  "runners.pair.service.repair_start": "Starte den Dienst wieder; er kommt mit den neuen Zugangsdaten hoch:",
+  "runners.pair.service.repair_check": "Prüfe ihn als seinen Benutzer; er sagt, was noch fehlt:",
   "runners.pair.service.login": "Sobald der Runner ein Werkzeug installiert hat, melde es als maity-runner an. Für jedes gewählte Werkzeug: Wo zwei Zeilen stehen, zeigt die erste die Version, die der Runner installiert hat, die zweite startet es, mit dieser Version an Stelle von <version>.",
   "runners.pair.service.login_agy": "Die zweite Zeile startet agy im Home-Verzeichnis von maity-runner ({home}): Melde dich dort einmal an und beantworte seine ersten Fragen. Der Runner bietet agy an, sobald es installiert ist, ob angemeldet oder nicht. Um stattdessen ein agy zu nutzen, das du selbst für maity-runner installiert hast, entferne install und update aus [harness.antigravity] (docs/runners.md, Antigravity (agy)).",
   "runners.pair.service.login_codex": "Die zweite Zeile führt codex login im Home von maity-runner ({home}) aus. Der Runner bietet Codex innerhalb einer Minute nach der Anmeldung an; bis dahin sagt die Karte des Runners hier, dass es auf seine Anmeldung wartet.",

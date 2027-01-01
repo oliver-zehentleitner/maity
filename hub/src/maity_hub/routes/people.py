@@ -130,7 +130,10 @@ def _person(conn: Connection, request: Request, caller: Any, human: Any) -> dict
     if not own and not (chosen and page_served):
         ids &= mine
     listed = _listed(conn, ids, mine)
-    links = _links(conn, human, me) if chosen or shared else {}
+    # The links also reach one of the person's contacts, whom `friends` may admit without a
+    # shared project or a public profile (§6.27, §6.29); `links_visible` decides in `_links`.
+    follows_me = not own and contacts.has(conn, human.id, me)
+    links = _links(conn, human, me) if chosen or shared or follows_me else {}
     if not own and not page_served and not listed["projects_total"] and not links:
         raise not_found()  # shows the caller nothing
     answer: dict[str, Any] = {

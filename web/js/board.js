@@ -983,6 +983,8 @@ window.Maity = window.Maity || {};
     // When that read fails too, the status line says so after the refusal: the
     // board on screen is then the old one, and the words never claim otherwise.
     // words: what the status line says while it runs and when it fails.
+    // A board left for another view meanwhile (boardLeft) is not read again: nothing would show
+    // that read. The write's outcome stands and is handed on; a refusal is said as the hub gave it.
     async function write(words, done, call, focusKey, stale) {
       const fromPanel = !!(panel && panel.el.contains(document.activeElement));
       let answer;
@@ -990,7 +992,7 @@ window.Maity = window.Maity || {};
       try {
         answer = await call();
       } catch (err) {
-        const said = stale && stale(err);
+        const said = !boardLeft && stale && stale(err);
         if (said) {
           let unread = null;
           try { await reload(focusKey, fromPanel); } catch (failed) { unread = failed; }
@@ -1001,6 +1003,8 @@ window.Maity = window.Maity || {};
         status.fail(words.failed, E.said(err));
         return false;
       }
+      // Left meanwhile: no read, and no words about a board that no longer follows.
+      if (boardLeft) { status.done(); return true; }
       // Said once the board shows it: the words and the board never disagree.
       if (typeof done === "function") done = done(answer);
       try {
@@ -1041,8 +1045,12 @@ window.Maity = window.Maity || {};
       const mine = () => panel && panel.id === c.id && overrideShown === form;
       const form = E.overrideForm(ctx, c, asked.err, async (reason) => {
         await M.api.patch(cardPath(c), Object.assign({ status: "done", head_override: reason }, asked.approve ? { approve: asked.approve } : {}));
+        // Left meanwhile: neither the board nor the history is read again (as write, above).
+        if (boardLeft) return;
         const done = M.t("board.move.done", { id: c.id, status: statusWord("done") });
-        const open = mine();
+        // The card's panel as it stands now, not this form's: closed and opened again while the
+        // reason was sent, it holds no form or another for this move, and a history read before it.
+        const open = !!(panel && panel.id === c.id);
         if (open) { overrideShown = null; panel.override(null); panel.history(); }
         // The move is made: a failed re-read is said as one, never as a refusal of the reason.
         try { await reload("move:" + c.id, open); } catch (err) { status.fail((why) => M.t("board.could_not_refresh", { done, reason: why }), err); return; }
