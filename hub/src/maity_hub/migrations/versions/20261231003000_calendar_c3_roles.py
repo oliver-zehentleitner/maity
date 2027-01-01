@@ -13,7 +13,7 @@ Empty, no backfill: no role duty existed before. Downgrade removes any role duti
 untaken occurrences, then restores the C1 columns.
 
 Revision ID: 20261231003000_calendar_c3_roles
-Revises: 20261228120000_agent_duties
+Revises: 20261229120000_agent_chats
 Create Date: 2026-12-31
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20261231003000_calendar_c3_roles"
-down_revision: str | None = "20261228120000_agent_duties"
+down_revision: str | None = "20261229120000_agent_chats"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
