@@ -21,3 +21,4 @@
   separated and wrap, the calendar lists have no bullets, long unbroken titles wrap, and missed
   and escalated occurrences are marked in colour. The escalated-duty mark in the Members tab is
   an inline pill with its dot.
+- web: the Calendar tab also shows inherited security-team role duties for a member whose role base is not given.

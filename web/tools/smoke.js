@@ -28449,6 +28449,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(rvReads.some((p) => p.includes("/duty-occurrences")) && !rvReads.some((p) => p.includes("?&")),
           "calendar: occurrence addresses have one query separator " + JSON.stringify(rvReads.filter((p) => p.includes("duty-occurrences"))));
 
+        // The reader leaves as the first page is asked: no further page of that list is asked for.
+        const rvCurrent = win.Maity.route.current;
+        const rvAsked = win.Maity.api.fixtureAsked;
+        for (const leaveOn of ["pending", "closed"]) {
+          await go("#/maintainer/maity/inbox");
+          let left = false;
+          const after = [];
+          rvAsked.push = function (...entries) {
+            for (const entry of entries) {
+              if (!entry.includes("/duty-occurrences")) continue;
+              const kind = entry.includes("state=pending") ? "pending" : "closed";
+              if (left && kind === leaveOn) after.push(entry);
+              else if (!left && kind === leaveOn) {
+                left = true;
+                win.Maity.route.current = () => Object.assign({}, rvCurrent(), { path: "/maintainer/maity/inbox" });
+              }
+            }
+            return Array.prototype.push.apply(this, entries);
+          };
+          try {
+            win.location.hash = "#/maintainer/maity/team/agt-d/calendar"; win.onhashchange();
+            for (let k = 0; k < 20; k++) await tick();
+          } finally {
+            delete rvAsked.push;
+            win.Maity.route.current = rvCurrent;
+          }
+          expect(left && after.length === 0, "calendar: leaving the page stops reading " + leaveOn + " occurrences " + JSON.stringify({ left, after }));
+        }
 
         // Fix round (lotse 342556, 342558): inherited team roles, removed and isolated members, separated marks.
         rvFx.duties.splice(0, rvFx.duties.length, ...rvDuties);
@@ -28466,6 +28494,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           [{ role: "purple-team", role_base: "purple-team" }, ["dty-fx-reviewer", "dty-fx-purple"], ["doc-fx-reviewer"]],
           [{ role: "red-team", role_base: "red-team" }, ["dty-fx-tester", "dty-fx-red"], ["doc-fx-tester"]],
           [{ role: "custom-blue", role_base: "blue-team" }, ["dty-r001", "dty-fx-blue", "dty-fx-custom"], ["doc-fx-coder"]],
+          [{ role: "blue-team", role_base: null }, ["dty-r001", "dty-fx-blue"], ["doc-fx-coder"]],
         ];
         const teamBad = [];
         for (const [c, wantDuties, wantOpen] of teamCases) {
@@ -28474,7 +28503,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           await calOpen("#/maintainer/maity/team/agt-d/calendar");
           const duties = ids("Duties"), open = ids("Open occurrences");
           const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:")).map((p) => decodeURIComponent(p).split("owner=")[1].split("&")[0]).sort();
-          const wantAsked = ["role:" + c.role, "role:" + c.role_base, "role:" + win.Maity.trust.countsAs(c.role_base)].filter((v, i, a) => a.indexOf(v) === i).sort();
+          const wantAsked = ["role:" + c.role, ...(c.role_base ? ["role:" + c.role_base] : []), "role:" + win.Maity.trust.countsAs(c.role_base || c.role)].filter((v, i, a) => a.indexOf(v) === i).sort();
           const teamIds = ["dty-r001", "dty-fx-reviewer", "dty-fx-tester", "dty-fx-blue", "dty-fx-purple", "dty-fx-red", "dty-fx-custom"];
           const gotDuties = teamIds.filter((id) => duties.includes(id)).sort();
           const gotOpen = ["doc-fx-coder", "doc-fx-reviewer", "doc-fx-tester"].filter((id) => open.includes(id)).sort();
@@ -28508,34 +28537,6 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         }
         expect(!sepBad.length && main.querySelector('li[data-occurrence="doc-r003"] .calendar-marks').querySelectorAll("span").length >= 2,
           "calendar: the marks of an occurrence are separated by spaces " + JSON.stringify(sepBad));
-        // The reader leaves as the first page is asked: no further page of that list is asked for.
-        const rvCurrent = win.Maity.route.current;
-        const rvAsked = win.Maity.api.fixtureAsked;
-        for (const leaveOn of ["pending", "closed"]) {
-          await go("#/maintainer/maity/inbox");
-          let left = false;
-          const after = [];
-          rvAsked.push = function (...entries) {
-            for (const entry of entries) {
-              if (!entry.includes("/duty-occurrences")) continue;
-              const kind = entry.includes("state=pending") ? "pending" : "closed";
-              if (left && kind === leaveOn) after.push(entry);
-              else if (!left && kind === leaveOn) {
-                left = true;
-                win.Maity.route.current = () => Object.assign({}, rvCurrent(), { path: "/maintainer/maity/inbox" });
-              }
-            }
-            return Array.prototype.push.apply(this, entries);
-          };
-          try {
-            win.location.hash = "#/maintainer/maity/team/agt-d/calendar"; win.onhashchange();
-            for (let k = 0; k < 20; k++) await tick();
-          } finally {
-            delete rvAsked.push;
-            win.Maity.route.current = rvCurrent;
-          }
-          expect(left && after.length === 0, "calendar: leaving the page stops reading " + leaveOn + " occurrences " + JSON.stringify({ left, after }));
-        }
       } finally {
         win.Maity.api.get = rvGet;
         Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });

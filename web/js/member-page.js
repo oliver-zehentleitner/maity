@@ -369,7 +369,7 @@ window.Maity = window.Maity || {};
         && !m.removed_at && !m.isolated;
       // The roles whose duties the member may be offered (§21.2): its role, its base, and the role a security
       // team counts as (M.trust.countsAs, the hub's COUNTS_AS).
-      const roles = hasRoles ? [...new Set([m.role, m.role_base, m.role_base ? M.trust.countsAs(m.role_base) : null].filter(Boolean))] : [];
+      const roles = hasRoles ? [...new Set([m.role, m.role_base, M.trust.countsAs(m.role_base || m.role)].filter(Boolean))] : [];
       const owners = ["member:" + m.id].concat(roles.map((r) => "role:" + r));
       const lists = await Promise.all(owners.map((o) => readPages(ctx.base + "/duties?owner=" + encodeURIComponent(o), undefined, stillHere)));
       if (!stillHere()) return;
