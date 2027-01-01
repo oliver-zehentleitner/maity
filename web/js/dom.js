@@ -345,17 +345,20 @@ window.Maity = window.Maity || {};
   // One form field: its label, the control, a hint if given and a p.field-error, which takes no
   // space while empty (web/context/rendering.md). The ids smoke and e2e find stay as forms had
   // them: the control `id`, the hint `<id>-hint`, the error `<id>-error`, the control described
-  // by both. fail(text) says the error at the field, marks the control aria-invalid and focuses
-  // it; clear() takes both back.
+  // by both. say(text) says the error at the field and marks the control aria-invalid, where the
+  // focus stays (a form that marks every field the hub refused); fail(text) does that and focuses
+  // the control; clear() takes both back.
   function field(id, label, input, hint) {
     input.setAttribute("id", id);
     input.setAttribute("aria-describedby", (hint ? id + "-hint " : "") + id + "-error");
     const hintEl = hint ? h("p", { class: "hint", id: id + "-hint" }, hint) : null;
     const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+    const say = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); };
     return {
       input, error,
       nodes: [h("label", { for: id }, label), input, hintEl, error].filter(Boolean),
-      fail: (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); },
+      say,
+      fail: (text) => { say(text); input.focus(); },
       clear: () => { error.textContent = ""; input.removeAttribute("aria-invalid"); },
     };
   }

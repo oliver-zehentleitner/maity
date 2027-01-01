@@ -1830,7 +1830,11 @@ message, `<label>: <words>` joined by "; " unless `line` says otherwise.
 registration page as they were, which took `details.fields` from any code. `M.dom.field(id, label, input,
 hint)` builds the label, control, hint and `p.field-error` with the ids
 the forms had (`<id>-hint`, `<id>-error`, both in `aria-describedby`);
-`M.dom.invalidFields(err)` is the guard about 50 places wrote out.
+`M.dom.invalidFields(err)` is the guard about 50 places wrote out. A
+field's `say(text)` marks it as `fail` does but leaves the focus: the
+forms moved later (tsk-b4bws962m7as) mark every field the hub refused and
+either focus the first themselves or none, and `fail` on each would move
+the focus to the last one, which none of them did.
 
 **Reason:** the same few lines written nine ways had begun to drift: two
 different elements for one sentence, a field's words looked up in a
