@@ -2279,6 +2279,345 @@ window.MAITY_FIXTURES = {
       "next_cursor": null
     }
   },
+  "maity/duties.json": {
+    "duties": [
+      {
+        "body": "Open a card for each new failure.",
+        "created_at": "2026-11-20T08:00:00Z",
+        "created_by": "hum-maintainer",
+        "edited_at": null,
+        "edited_by": null,
+        "enabled": true,
+        "escalate_after": 3,
+        "escalate_to": "reports_to",
+        "id": "dty-b001",
+        "max_snoozes": 3,
+        "next_due_at": "2026-12-01T06:30:00Z",
+        "owner": "member:agt-b",
+        "remind_minutes": 30,
+        "schedule": {
+          "recurrence": {
+            "freq": "weekly",
+            "weekdays": [
+              "mon",
+              "tue",
+              "wed",
+              "thu",
+              "fri"
+            ]
+          },
+          "times": [
+            "07:30"
+          ],
+          "timezone": "Europe/Vienna"
+        },
+        "title": "Read the overnight CI failures",
+        "updated_at": "2026-11-25T08:00:00Z",
+        "version": 1
+      },
+      {
+        "body": "Line one‮ reversed \u0007 and [link](https://example.org)",
+        "created_at": "2026-11-21T08:00:00Z",
+        "created_by": "agt-a",
+        "edited_at": "2026-11-25T08:00:00Z",
+        "edited_by": "hum-maintainer",
+        "enabled": false,
+        "escalate_after": 3,
+        "escalate_to": "reports_to",
+        "id": "dty-b002",
+        "max_snoozes": 3,
+        "next_due_at": null,
+        "owner": "member:agt-b",
+        "remind_minutes": 30,
+        "schedule": {
+          "at": "2026-12-02T10:00:00Z"
+        },
+        "title": "<img src=x onerror=alert(1)> **not bold**",
+        "updated_at": "2026-11-25T08:00:00Z",
+        "version": 2
+      },
+      {
+        "body": null,
+        "created_at": "2026-11-22T08:00:00Z",
+        "created_by": "hum-maintainer",
+        "edited_at": null,
+        "edited_by": null,
+        "enabled": true,
+        "escalate_after": 3,
+        "escalate_to": "reports_to",
+        "id": "dty-r001",
+        "max_snoozes": 3,
+        "next_due_at": "2026-12-01T09:00:00Z",
+        "owner": "role:coder",
+        "remind_minutes": 30,
+        "schedule": {
+          "recurrence": {
+            "freq": "daily"
+          },
+          "times": [
+            "09:00",
+            "15:00"
+          ],
+          "timezone": "UTC"
+        },
+        "title": "Triage new cards",
+        "updated_at": "2026-11-25T08:00:00Z",
+        "version": 1
+      },
+      {
+        "body": null,
+        "created_at": "2026-11-23T08:00:00Z",
+        "created_by": "agt-c",
+        "edited_at": null,
+        "edited_by": null,
+        "enabled": true,
+        "escalate_after": 3,
+        "escalate_to": "reports_to",
+        "id": "dty-c001",
+        "max_snoozes": 3,
+        "next_due_at": "2026-12-01T12:00:00Z",
+        "owner": "member:agt-c",
+        "remind_minutes": 30,
+        "schedule": {
+          "recurrence": {
+            "freq": "monthly",
+            "month_day": 1
+          },
+          "times": [
+            "12:00"
+          ],
+          "timezone": "UTC"
+        },
+        "title": "Check the deploy",
+        "updated_at": "2026-11-25T08:00:00Z",
+        "version": 1
+      }
+    ],
+    "occurrences": [
+      {
+        "closed": null,
+        "cover": null,
+        "due_at": "2026-11-30T06:30:00Z",
+        "duty_id": "dty-b001",
+        "escalated_at": "2026-11-30T08:00:00Z",
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-b010",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 3,
+        "snoozes": 0,
+        "state": "pending",
+        "unanswered": 3
+      },
+      {
+        "closed": {
+          "at": "2026-11-29T10:00:00Z",
+          "by": null,
+          "reason": "expired"
+        },
+        "cover": null,
+        "due_at": "2026-11-29T10:00:00Z",
+        "duty_id": "dty-b002",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-b009",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "missed",
+        "unanswered": 0
+      },
+      {
+        "closed": {
+          "at": "2026-11-27T06:30:00Z",
+          "by": "agt-b",
+          "note": null
+        },
+        "cover": null,
+        "due_at": "2026-11-27T06:30:00Z",
+        "duty_id": "dty-b001",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-b008",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "done",
+        "unanswered": 0
+      },
+      {
+        "closed": {
+          "at": "2026-11-26T06:30:00Z",
+          "by": "agt-b",
+          "reason": "expired"
+        },
+        "cover": null,
+        "due_at": "2026-11-26T06:30:00Z",
+        "duty_id": "dty-b001",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-b007",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "skipped",
+        "unanswered": 0
+      },
+      {
+        "closed": {
+          "at": "2026-11-01T00:00:00Z",
+          "by": null,
+          "reason": "expired"
+        },
+        "cover": null,
+        "due_at": "2026-11-01T00:00:00Z",
+        "duty_id": "dty-b001",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-b006",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "missed",
+        "unanswered": 0
+      },
+      {
+        "closed": {
+          "at": "2026-10-31T23:59:59Z",
+          "by": "agt-b",
+          "note": null
+        },
+        "cover": null,
+        "due_at": "2026-10-31T23:59:59Z",
+        "duty_id": "dty-b001",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-b005",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "done",
+        "unanswered": 0
+      },
+      {
+        "closed": {
+          "at": "2026-11-30T15:00:00Z",
+          "by": "agt-b",
+          "note": null
+        },
+        "cover": null,
+        "due_at": "2026-11-30T15:00:00Z",
+        "duty_id": "dty-r001",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-r004",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "done",
+        "unanswered": 0
+      },
+      {
+        "closed": null,
+        "cover": null,
+        "due_at": "2026-11-30T09:00:00Z",
+        "duty_id": "dty-r001",
+        "escalated_at": null,
+        "holder": null,
+        "id": "doc-r003",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [
+          "agt-b",
+          "agt-c"
+        ],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "pending",
+        "unanswered": 0
+      },
+      {
+        "closed": null,
+        "cover": {
+          "by": "substitute",
+          "for": "agt-c",
+          "since": "2026-11-30T11:00:00Z"
+        },
+        "due_at": "2026-11-30T12:00:00Z",
+        "duty_id": "dty-c001",
+        "escalated_at": null,
+        "holder": {
+          "instance": null,
+          "member_id": "agt-b"
+        },
+        "id": "doc-c002",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "pending",
+        "unanswered": 0
+      },
+      {
+        "closed": {
+          "at": "2026-11-28T12:00:00Z",
+          "by": null,
+          "reason": "expired"
+        },
+        "cover": null,
+        "due_at": "2026-11-28T12:00:00Z",
+        "duty_id": "dty-c001",
+        "escalated_at": "2026-11-28T14:00:00Z",
+        "holder": {
+          "instance": null,
+          "member_id": "agt-c"
+        },
+        "id": "doc-c001",
+        "missed_slots": 0,
+        "next_remind_at": null,
+        "offered_to": [],
+        "reminders": 0,
+        "snoozes": 0,
+        "state": "missed",
+        "unanswered": 0
+      }
+    ]
+  },
   "maity/events.json": {
     "items": [
       {

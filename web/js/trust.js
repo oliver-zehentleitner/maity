@@ -196,11 +196,18 @@ window.Maity = window.Maity || {};
   const guest = (x) => trustOf(x) === "guest";
   // A project role counts as its base where a built-in role is asked for.
   const roleIs = (x, role) => !!x && (x.role === role || x.role_base === role);
+  // A security team counts as the role whose scopes it has (§2.3): the hub's scopes.COUNTS_AS,
+  // copied here; tools/check.py check_hub_lists fails when the two differ.
+  const COUNTS_AS = { "red-team": "tester", "blue-team": "coder", "purple-team": "reviewer" };
+  const countsAs = (role) => (Object.hasOwn(COUNTS_AS, role) ? COUNTS_AS[role] : role);
+  // Whether the member's role or its base counts as the role asked for: the role itself, a security
+  // team that counts as it, or a project role on either.
+  const countsAsIs = (x, role) => !!x && [x.role, x.role_base].some((r) => !!r && countsAs(r) === role);
   // tasks:review, tasks:test and releases:write: the role's (a security
   // team as the role whose scopes it has, §2.3), or the governance scopes.
-  const reviews = (x) => !guest(x) && (governs(x) || roleIs(x, "reviewer") || roleIs(x, "purple-team"));
-  const tests = (x) => !guest(x) && (governs(x) || roleIs(x, "tester") || roleIs(x, "red-team"));
-  const releases = (x) => !guest(x) && (governs(x) || roleIs(x, "reviewer") || roleIs(x, "purple-team") || roleIs(x, "ops"));
+  const reviews = (x) => !guest(x) && (governs(x) || countsAsIs(x, "reviewer"));
+  const tests = (x) => !guest(x) && (governs(x) || countsAsIs(x, "tester"));
+  const releases = (x) => !guest(x) && (governs(x) || countsAsIs(x, "reviewer") || roleIs(x, "ops"));
   // A reader of the project who holds no membership in it (§2.3): a signed-in outsider of a public
   // project in its dashed tab (js/app.js outsiderContext), or an agent's owner reading a group
   // chat along (js/observe.js). Such a context has no trust and no role, so every helper above
@@ -364,7 +371,7 @@ window.Maity = window.Maity || {};
     return offered(ctx, ROLES.filter((r) => r !== "proxy" || proxyOk));
   }
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, rolesRead, forgetRoles, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, rolesRead, forgetRoles, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, COUNTS_AS, countsAs, reviews, tests, releases, outsider, writes, opensViews, ownAgent, managesOwn, closesCircle, ownBoss, bossLabel, isConsent, words, tokenWords, tokenWordsAny, bringing };
   // What the trust and role pickers of the join, the invitation and Manage offer.
   M.trust.offeredTrusts = offeredTrusts;
   M.trust.offeredRoles = offeredRoles;

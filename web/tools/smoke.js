@@ -2687,7 +2687,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const rmItems = main.querySelectorAll(".member-head .member-actions-menu a").map((x) => [text(x), x.getAttribute("href")]);
     const rmTabs = main.querySelectorAll("nav.member-tabs a").map((a) => text(a)).join();
     expect(main.querySelector(".member-head") && !main.querySelector(".member-head .member-actions-menu") && !rmItems.length
-      && rmTabs === "Activity,Cards,Briefing,Sessions & credentials",
+      && rmTabs === "Activity,Cards,Briefing,Sessions & credentials,Calendar",
       "member page: a removed agent of one's own offers no Manage on Agents, but its Briefing tab and Sessions & credentials " + JSON.stringify([rmItems, rmTabs]));
     await go("#/maintainer/sample/team/agt-gone/sessions"); for (let k = 0; k < 6; k++) await tick();
     expect(main.querySelector(".member-section .member-credentials"), "member page: a removed agent of one's own still shows its owner its credentials");
@@ -28462,7 +28462,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // Activity: their events in the hub's latest window, newest first, the window said.
   expect(text(main.querySelector(".member-section")).startsWith("Up to 50 of the latest things they did in this project that you can see, newest first"),
     "member page: Activity says what it lists, without a count of the project's events it cannot know");
-  expect(mpTabs.map((a) => text(a)).join() === "Activity,Cards,Briefing,Sessions & credentials" && mpTabs[0].getAttribute("aria-current") === "page"
+  expect(mpTabs.map((a) => text(a)).join() === "Activity,Cards,Briefing,Sessions & credentials,Calendar" && mpTabs[0].getAttribute("aria-current") === "page"
     && mpTabs[1].getAttribute("href") === "#/maintainer/maity/team/agt-b/cards", "member page: four tabs, Activity first and current");
   // The tab bar is the one every page with tabs draws (M.tabBar, tsk-j58bws3b3e8e), named Sections.
   const mpNav = main.querySelector("nav.member-tabs");
@@ -28541,6 +28541,316 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // ?manage=<id>, where Actions leads: Members with that row open.
   await go("#/maintainer/maity/team?manage=agt-c"); for (let k = 0; k < 6; k++) await tick();
   expect(main.querySelectorAll("tr.member-manage").some((r) => r.id === "member-manage-agt-c"), "member page: Manage on Team opens that member's row");
+
+  // The Calendar tab of an agent's page (§21.5, tsk-sx4vcn1184r9): read only.
+  {
+    const calTabs = () => main.querySelectorAll("nav.member-tabs a").map((a) => text(a)).join();
+    const calOpen = async (hash) => { await go("#/maintainer/maity/inbox"); await go(hash); for (let k = 0; k < 10; k++) await tick(); };
+    const calRows = (heading) => {
+      const sec = main.querySelector(".member-section");
+      if (!sec) return null;
+      const kids = sec.childNodes.filter((n) => n.tagName);
+      const i = kids.findIndex((n) => n.tagName === "H3" && text(n) === heading);
+      if (i < 0) return null;
+      const next = kids[i + 1];
+      return next.tagName === "UL" ? next.querySelectorAll("li").map((li) => [li.getAttribute("data-duty") || li.getAttribute("data-occurrence"), text(li)]) : text(next);
+    };
+    await calOpen("#/maintainer/maity/team/agt-b/calendar");
+    const calB = { duties: calRows("Duties"), open: calRows("Open occurrences"), past: calRows("Last 30 days") };
+    const calIds = (rows) => Array.isArray(rows) ? rows.map((r) => r[0]).join() : rows;
+    expect(calTabs() === "Activity,Cards,Briefing,Sessions & credentials,Calendar"
+      && main.querySelectorAll("nav.member-tabs a").some((a) => text(a) === "Calendar" && a.getAttribute("aria-current") === "page"),
+      "calendar: an agent's page offers Calendar, current at its address " + calTabs());
+    expect(calIds(calB.duties) === "dty-b002,dty-b001,dty-r001" || (Array.isArray(calB.duties) && calB.duties.map((r) => r[0]).sort().join() === "dty-b001,dty-b002,dty-r001"),
+      "calendar: the agent's duties, its own and its role's " + JSON.stringify(calIds(calB.duties)));
+    const calDuty = (id) => Array.isArray(calB.duties) ? (calB.duties.find((r) => r[0] === id) || [null, ""])[1] : "";
+    expect(calDuty("dty-b001").includes("weekly") === false ? /Mon|Monday/.test(calDuty("dty-b001")) : true,
+      "calendar: a duty's schedule in words " + calDuty("dty-b001"));
+    expect(calDuty("dty-b001").includes("next due") && calDuty("dty-b001").includes("duty by "),
+      "calendar: a duty shows its next due time under its author's line " + calDuty("dty-b001"));
+    expect(calDuty("dty-b002").includes("disabled") && calDuty("dty-b002").includes("no next due time") && calDuty("dty-b002").includes(", set by "),
+      "calendar: a disabled duty, and an edited text names who set it " + calDuty("dty-b002"));
+    expect(calDuty("dty-r001").includes("duty of the role coder"), "calendar: a role duty is marked " + calDuty("dty-r001"));
+    expect(calIds(calB.open).split(",").sort().join() === "doc-b010,doc-c002,doc-r003",
+      "calendar: open occurrences it holds, of its role, and one it covers " + JSON.stringify(calB.open));
+    const calOcc = (rows, id) => Array.isArray(rows) ? (rows.find((r) => r[0] === id) || [null, ""])[1] : "";
+    expect(calOcc(calB.open, "doc-b010").includes("escalated"), "calendar: an escalated open occurrence is marked " + calOcc(calB.open, "doc-b010"));
+    expect(calOcc(calB.open, "doc-r003").includes("offered, not taken yet"), "calendar: an untaken role occurrence is said to be offered " + calOcc(calB.open, "doc-r003"));
+    expect(/covered for .* by /.test(calOcc(calB.open, "doc-c002")), "calendar: a covered occurrence names whom it is covered for " + calOcc(calB.open, "doc-c002"));
+    const calPast = calIds(calB.past).split(",");
+    // The clock moves on from its start during the run, so the 30-day start is after 2026-11-01T00:00Z by then:
+    // the two boundary occurrences are moved to exactly 30 days before now and one second earlier.
+    expect(!calPast.includes("doc-b006") && !calPast.includes("doc-b005"), "calendar: before moving them, the fixed boundary occurrences are older than 30 days " + JSON.stringify(calB.past));
+    const calFxB = win.Maity.api.fixturesLive()["maity/duties.json"];
+    const calWasB = calFxB.occurrences.filter((o) => o.id === "doc-b006" || o.id === "doc-b005").map((o) => [o, o.due_at]);
+    const calSince = Date.now() - 30 * 86400000;
+    calWasB.forEach(([o]) => { o.due_at = new Date(o.id === "doc-b006" ? calSince + 5000 : calSince - 1000).toISOString(); });
+    await calOpen("#/maintainer/maity/team/agt-b/calendar");
+    calB.past = calRows("Last 30 days");
+    const calPast2 = calIds(calB.past).split(",");
+    expect(calPast2.includes("doc-b006") && !calPast2.includes("doc-b005") && calPast.includes("doc-b009") && !calPast.includes("doc-b010"),
+      "calendar: the last 30 days, one 5 s inside the 30-day start included, one second before it left out, open ones not " + JSON.stringify(calB.past));
+    calWasB.forEach(([o, at]) => { o.due_at = at; });
+    expect(main.querySelector('li[data-occurrence="doc-b009"]').classList.contains("missed") && calOcc(calB.past, "doc-b009").includes("missed"),
+      "calendar: a missed occurrence is marked");
+    // Safe rendering: the hostile title and body stay text.
+    const calHostile = main.querySelector('li[data-duty="dty-b002"]');
+    expect(calHostile && !calHostile.querySelector("img") && !calHostile.querySelector("a") && !calHostile.querySelector("strong")
+      && text(calHostile).includes("<img src=x onerror=alert(1)> **not bold**") && text(calHostile).includes("\\u{202e}") && text(calHostile).includes("\\x07")
+      && text(calHostile).includes("[link](https://example.org)") && calHostile.querySelector("bdi"),
+      "calendar: a duty's text is shown as text, hidden characters escaped " + (calHostile && text(calHostile)));
+    // The covered agent's page lists the occurrence covered for it.
+    await calOpen("#/maintainer/maity/team/agt-c/calendar");
+    expect(calIds(calRows("Open occurrences")).includes("doc-c002") && calIds(calRows("Duties")).split(",").sort().join() === "dty-c001,dty-r001",
+      "calendar: the covered agent sees the occurrence covered for it " + JSON.stringify([calRows("Duties"), calRows("Open occurrences")]));
+    expect(calIds(calRows("Last 30 days")).includes("doc-c001"), "calendar: the covered agent's missed occurrence " + JSON.stringify(calRows("Last 30 days")));
+    // A project without duties: empty (every coder of maity has the role's duty).
+    await go("#/maintainer/sample/inbox"); await go("#/maintainer/sample/team/agt-s1/calendar"); for (let k = 0; k < 10; k++) await tick();
+    expect(calRows("Duties") === "No duties." && calRows("Open occurrences") === "No open occurrences." && calRows("Last 30 days") === "No occurrences in the last 30 days.",
+      "calendar: an agent without duties reads the empty calendar " + JSON.stringify([calRows("Duties"), calRows("Open occurrences"), calRows("Last 30 days")]));
+    // Pagination: more than one page of occurrences, newest first, read until before the 30 days.
+    const calFx = win.Maity.api.fixturesLive()["maity/duties.json"];
+    const calSaved = calFx.occurrences.slice();
+    const calReads = [];
+    const calGet = win.Maity.api.get;
+    win.Maity.api.get = (p, ...a) => { if (p.includes("/duty-occurrences")) calReads.push(p); return calGet(p, ...a); };
+    for (let i = 0; i < 230; i++) {
+      const at = new Date(Date.parse("2026-11-30T20:00:00Z") - i * 3600000).toISOString().replace(".000Z", "Z");
+      calFx.occurrences.push({ id: "doc-d" + String(i).padStart(3, "0"), duty_id: "dty-b001", due_at: at, state: i % 2 ? "done" : "missed",
+        holder: { member_id: "agt-d", instance: null }, escalated_at: null, cover: null, offered_to: [], closed_at: null,
+        closed: null, missed_slots: 0, next_remind_at: null, reminders: 0, snoozes: 0, unanswered: 0 });
+    }
+    await calOpen("#/maintainer/maity/team/agt-d/calendar");
+    const calPaged = calRows("Last 30 days");
+    const calRoleD = new Set(calFx.duties.filter((d) => String(d.owner).startsWith("role:")).map((d) => d.id));
+    const calInWindow = calFx.occurrences.filter((o) => ((o.holder && o.holder.member_id === "agt-d") || (calRoleD.has(o.duty_id) && !o.holder) || (o.cover && o.cover.for === "agt-d"))
+      && o.state !== "pending" && Date.parse(o.due_at) >= Date.now() - 30 * 86400000 && Date.parse(o.due_at) <= Date.now()).length;
+    expect(Array.isArray(calPaged) && calPaged.length === calInWindow && calReads.length >= 2 && calReads.some((p) => p.includes("cursor=")),
+      "calendar: occurrences beyond the first page are read " + JSON.stringify([Array.isArray(calPaged) && calPaged.length, calInWindow, calReads]));
+    calFx.occurrences.splice(0, calFx.occurrences.length, ...calSaved);
+    win.Maity.api.get = calGet;
+    // Restricted readers: a human's page has no Calendar, and its address falls back to Activity.
+    await calOpen("#/maintainer/maity/team/hum-maintainer/calendar");
+    expect(!calTabs().includes("Calendar") && main.querySelectorAll("nav.member-tabs a")[0].getAttribute("aria-current") === "page",
+      "calendar: a human's page has no Calendar, and its address falls back to Activity " + calTabs());
+    // The Team mark: on the availability note of the holder of an escalated open occurrence, in the Members tab.
+    await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 10; k++) await tick();
+    const calMark = (id) => { const r = main.querySelectorAll("tr.member").find((tr) => tr.attrs["data-member"] === id); return r && r.querySelector(".availability-note .members-escalated"); };
+    expect(calMark("agt-b") && text(calMark("agt-b")) === "escalated duty" && !calMark("agt-c") && !calMark("agt-a") && !calMark("agt-d")
+      && main.querySelectorAll(".members-escalated").length === 1,
+      "calendar: the Members tab marks the holder of an escalated open occurrence on its availability note, not a missed one's "
+      + JSON.stringify(main.querySelectorAll("tr.member").map((tr) => [tr.attrs["data-member"], !!tr.querySelector(".members-escalated")])));
+    await go("#/maintainer/maity/team/agt-b"); for (let k = 0; k < 8; k++) await tick();
+    // Review regressions (tsk-sx4vcn1184r9).
+    {
+      const rvFx = win.Maity.api.fixturesLive()["maity/duties.json"];
+      const rvMember = win.Maity.api.fixturesLive()["maity/members.json"].items.find((x) => x.id === "agt-d");
+      const rvSaved = Object.assign({}, rvMember);
+      const rvDuties = rvFx.duties.slice(), rvOcc = rvFx.occurrences.slice();
+      const rvGet = win.Maity.api.get;
+      const rvReads = [];
+      const recent = new Date(Date.now() - 3600000).toISOString();
+      const make = (id, duty, holder, state, at) => ({ id, duty_id: duty, due_at: at || recent,
+        holder: holder ? { member_id: holder, instance: null } : null, offered_to: [], state, reminders: 0,
+        escalated_at: null, missed_slots: 0, cover: null, closed: null });
+      const ids = (heading) => { const rows = calRows(heading); return Array.isArray(rows) ? rows.map((r) => r[0]) : []; };
+      win.Maity.api.get = (p, ...a) => { rvReads.push(p); return rvGet(p, ...a); };
+      try {
+        rvFx.duties.push(Object.assign({}, rvDuties[0], { id: "dty-rv-own", owner: "member:agt-d", title: "Own duty" }));
+        rvFx.duties.push(Object.assign({}, rvDuties[0], { id: "dty-rv-custom", owner: "role:custom-role", title: "Custom duty" }));
+        const bad = [];
+        const cases = [
+          { trust: "guest", role: "coder" }, { trust: "outside", role: "coder" },
+          ...["proxy", "expert", "steward"].map((base) => ({ trust: "member", role: "custom-role", role_base: base })),
+          ...["proxy", "expert", "steward"].map((role) => ({ trust: "member", role })),
+        ];
+        for (const c of cases) {
+          Object.assign(rvMember, { trust: "member", role: "coder", role_base: null }, c);
+          rvReads.length = 0;
+          await calOpen("#/maintainer/maity/team/agt-d/calendar");
+          const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:"));
+          if (asked.length || ids("Duties").includes("dty-r001") || ids("Duties").includes("dty-rv-custom") || !ids("Duties").includes("dty-rv-own"))
+            bad.push({ c, asked, duties: ids("Duties") });
+        }
+        Object.assign(rvMember, { trust: "member", role: "custom-role", role_base: "coder" });
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        const custom = ids("Duties");
+        expect(!bad.length && custom.includes("dty-r001") && custom.includes("dty-rv-custom"),
+          "calendar: guests, outside agents and proxy, expert or steward roles read no role duties " + JSON.stringify({ bad, custom }));
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+
+        rvFx.occurrences.push(
+          make("doc-rv-other-open", "dty-r001", "agt-a", "pending"),
+          make("doc-rv-other-done", "dty-r001", "agt-a", "done"),
+          make("doc-rv-mine-open", "dty-r001", "agt-d", "pending"),
+          make("doc-rv-mine-done", "dty-r001", "agt-d", "done"),
+          make("doc-rv-own-open", "dty-rv-own", "agt-a", "pending"),
+          make("doc-rv-own-done", "dty-rv-own", "agt-a", "done"));
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        const rvOpen = ids("Open occurrences"), rvPast = ids("Last 30 days");
+        expect(![...rvOpen, ...rvPast].some((id) => ["doc-rv-other-open", "doc-rv-other-done", "doc-r004"].includes(id))
+          && ["doc-rv-mine-open", "doc-rv-own-open", "doc-r003"].every((id) => rvOpen.includes(id))
+          && ["doc-rv-mine-done", "doc-rv-own-done"].every((id) => rvPast.includes(id)),
+          "calendar: a role occurrence taken by another agent is left out, untaken and own ones stay " + JSON.stringify({ rvOpen, rvPast }));
+
+        const missedLi = main.querySelector('li[data-occurrence="doc-rv-mine-done"]');
+        rvFx.occurrences.push(make("doc-rv-missed", "dty-rv-own", "agt-d", "missed"));
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        const rvMissed = main.querySelector('li[data-occurrence="doc-rv-missed"]');
+        const rvMissedPills = rvMissed ? rvMissed.querySelectorAll(".pill").filter((p) => text(p) === "missed") : [];
+        expect(missedLi && rvMissed && rvMissed.classList.contains("missed") && rvMissedPills.length === 1,
+          "calendar: a missed occurrence has one missed pill " + (rvMissed ? text(rvMissed) : "none"));
+
+        rvFx.occurrences.splice(0, rvFx.occurrences.length, ...rvOcc);
+        // More than a page of closed occurrences between the 30-day start and the old open one:
+        // the page that passes the 30-day start ends before that open one.
+        for (let i = 0; i < 200; i++) rvFx.occurrences.push(make("doc-rv-middle-" + i, "dty-b001", "agt-b", "done",
+          new Date(Date.now() - 40 * 86400000).toISOString()));
+        rvFx.occurrences.push(make("doc-rv-old-open", "dty-rv-own", "agt-d", "pending", new Date(Date.now() - 60 * 86400000).toISOString()));
+        rvFx.occurrences.push(make("doc-rv-old-done", "dty-rv-own", "agt-d", "done", new Date(Date.now() - 61 * 86400000).toISOString()));
+        for (let i = 0; i < 205; i++) rvFx.occurrences.push(make("doc-rv-new-" + i, "dty-b001", "agt-b", "done", recent));
+        for (let i = 0; i < 205; i++) rvFx.occurrences.push(make("doc-rv-pending-" + i, "dty-b001", "agt-b", "pending", recent));
+        rvReads.length = 0;
+        await calOpen("#/maintainer/maity/team/agt-d/calendar");
+        expect(ids("Open occurrences").includes("doc-rv-old-open") && !ids("Last 30 days").includes("doc-rv-old-done")
+          && ids("Open occurrences").filter((id) => id === "doc-rv-old-open").length === 1,
+          "calendar: an open occurrence older than 30 days is read past many newer ones " + JSON.stringify(ids("Open occurrences")));
+        expect(rvReads.some((p) => p.includes("/duty-occurrences")) && !rvReads.some((p) => p.includes("?&")),
+          "calendar: occurrence addresses have one query separator " + JSON.stringify(rvReads.filter((p) => p.includes("duty-occurrences"))));
+
+        // The reader leaves as the first page is asked: no further page of that list is asked for.
+        const rvCurrent = win.Maity.route.current;
+        const rvAsked = win.Maity.api.fixtureAsked;
+        for (const leaveOn of ["pending", "closed"]) {
+          await go("#/maintainer/maity/inbox");
+          let left = false;
+          const after = [];
+          rvAsked.push = function (...entries) {
+            for (const entry of entries) {
+              if (!entry.includes("/duty-occurrences")) continue;
+              const kind = entry.includes("state=pending") ? "pending" : "closed";
+              if (left && kind === leaveOn) after.push(entry);
+              else if (!left && kind === leaveOn) {
+                left = true;
+                win.Maity.route.current = () => Object.assign({}, rvCurrent(), { path: "/maintainer/maity/inbox" });
+              }
+            }
+            return Array.prototype.push.apply(this, entries);
+          };
+          try {
+            win.location.hash = "#/maintainer/maity/team/agt-d/calendar"; win.onhashchange();
+            for (let k = 0; k < 20; k++) await tick();
+          } finally {
+            delete rvAsked.push;
+            win.Maity.route.current = rvCurrent;
+          }
+          expect(left && after.length === 0, "calendar: leaving the page stops reading " + leaveOn + " occurrences " + JSON.stringify({ left, after }));
+        }
+
+        // Fix round (lotse 342556, 342558): inherited team roles, removed and isolated members, separated marks.
+        rvFx.duties.splice(0, rvFx.duties.length, ...rvDuties);
+        rvFx.occurrences.splice(0, rvFx.occurrences.length, ...rvOcc);
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+        const teamDuties = [["dty-fx-reviewer", "role:reviewer"], ["dty-fx-tester", "role:tester"],
+          ["dty-fx-blue", "role:blue-team"], ["dty-fx-purple", "role:purple-team"], ["dty-fx-red", "role:red-team"],
+          ["dty-fx-custom", "role:custom-blue"]];
+        for (const [id, owner] of teamDuties) rvFx.duties.push(Object.assign({}, rvDuties[0], { id, owner, title: "Team duty " + id }));
+        rvFx.occurrences.push(make("doc-fx-coder", "dty-r001", null, "pending"), make("doc-fx-reviewer", "dty-fx-reviewer", null, "pending"),
+          make("doc-fx-tester", "dty-fx-tester", null, "pending"));
+        const teamCases = [
+          [{ role: "blue-team", role_base: "blue-team" }, ["dty-r001", "dty-fx-blue"], ["doc-fx-coder"]],
+          [{ role: "purple-team", role_base: "purple-team" }, ["dty-fx-reviewer", "dty-fx-purple"], ["doc-fx-reviewer"]],
+          [{ role: "red-team", role_base: "red-team" }, ["dty-fx-tester", "dty-fx-red"], ["doc-fx-tester"]],
+          [{ role: "custom-blue", role_base: "blue-team" }, ["dty-r001", "dty-fx-blue", "dty-fx-custom"], ["doc-fx-coder"]],
+          [{ role: "blue-team", role_base: null }, ["dty-r001", "dty-fx-blue"], ["doc-fx-coder"]],
+        ];
+        const teamBad = [];
+        for (const [c, wantDuties, wantOpen] of teamCases) {
+          Object.assign(rvMember, { trust: "member", role: "coder", role_base: null }, c);
+          rvReads.length = 0;
+          await calOpen("#/maintainer/maity/team/agt-d/calendar");
+          const duties = ids("Duties"), open = ids("Open occurrences");
+          const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:")).map((p) => decodeURIComponent(p).split("owner=")[1].split("&")[0]).sort();
+          const wantAsked = ["role:" + c.role, ...(c.role_base ? ["role:" + c.role_base] : []), "role:" + win.Maity.trust.countsAs(c.role_base || c.role)].filter((v, i, a) => a.indexOf(v) === i).sort();
+          const teamIds = ["dty-r001", "dty-fx-reviewer", "dty-fx-tester", "dty-fx-blue", "dty-fx-purple", "dty-fx-red", "dty-fx-custom"];
+          const gotDuties = teamIds.filter((id) => duties.includes(id)).sort();
+          const gotOpen = ["doc-fx-coder", "doc-fx-reviewer", "doc-fx-tester"].filter((id) => open.includes(id)).sort();
+          if (asked.join() !== wantAsked.join() || gotDuties.join() !== wantDuties.slice().sort().join() || gotOpen.join() !== wantOpen.join())
+            teamBad.push({ c, asked, wantAsked, gotDuties, gotOpen });
+        }
+        expect(!teamBad.length, "calendar: a security team, and a custom role on one, reads the duties of the role it counts as " + JSON.stringify(teamBad));
+        const goneBad = [];
+        for (const c of [{ removed_at: recent }, { isolated: { since: recent, by: "hub", reason: null } }]) {
+          Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+          Object.assign(rvMember, rvSaved, { trust: "member", role: "coder", role_base: "coder" }, c);
+          rvReads.length = 0;
+          await calOpen("#/maintainer/maity/team/agt-d/calendar");
+          const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:"));
+          if (asked.length || ids("Duties").includes("dty-r001") || ids("Open occurrences").includes("doc-fx-coder")) goneBad.push({ c, asked, duties: ids("Duties") });
+        }
+        expect(!goneBad.length, "calendar: a removed or isolated member reads no role duties " + JSON.stringify(goneBad));
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+        await calOpen("#/maintainer/maity/team/agt-b/calendar");
+        const sepBad = [];
+        for (const id of ["doc-r003", "doc-b010", "doc-c002"]) {
+          const li = main.querySelector('li[data-occurrence="' + id + '"]');
+          const marks = li && li.querySelector(".calendar-marks");
+          if (!marks) { sepBad.push([id, "no marks"]); continue; }
+          const kids = Array.from(marks.childNodes);
+          const spans = kids.filter((n) => n.tagName === "SPAN").length;
+          for (let i = 1; i < kids.length; i++)
+            if (kids[i].tagName === "SPAN" && kids[i - 1].tagName === "SPAN") sepBad.push([id, "two marks touch"]);
+          if (spans > 1 && !kids.some((n) => !n.tagName && /\s/.test(n.textContent))) sepBad.push([id, "no space"]);
+        }
+        expect(!sepBad.length && main.querySelector('li[data-occurrence="doc-r003"] .calendar-marks').querySelectorAll("span").length >= 2,
+          "calendar: the marks of an occurrence are separated by spaces " + JSON.stringify(sepBad));
+      } finally {
+        win.Maity.api.get = rvGet;
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+        rvFx.duties.splice(0, rvFx.duties.length, ...rvDuties);
+        rvFx.occurrences.splice(0, rvFx.occurrences.length, ...rvOcc);
+      }
+
+      // Glossary words and one word for duty, in the languages the review named.
+      const rvCat = (lang) => JSON.parse(fs.readFileSync(path.join(WEB, "i18n", lang + ".json"), "utf8"));
+      const rvWrong = [];
+      const rvWant = [
+        ["pt", "calendar.role_duty", "função"], ["ko", "calendar.kind.member", "멤버"],
+        ["ja", "calendar.kind.human", "人間"], ["fr", "calendar.kind.human", "personne"], ["zh-Hans", "calendar.kind.human", "人"]];
+      for (const [lang, key, want] of rvWant) {
+        const got = rvCat(lang)[key];
+        if (key === "calendar.role_duty" ? !(got || "").includes(want) : got !== want) rvWrong.push([lang, key, got]);
+      }
+      for (const [key, value] of Object.entries(rvCat("ko")))
+        if ((key.startsWith("calendar.") || key === "members.escalated_duty") && /(습니다|ㅂ니다|입니다|합니다|됩니다)/.test(value)) rvWrong.push(["ko", key, value]);
+      for (const [lang, word] of [["de", /Aufgabe/], ["it", /attività/i], ["ko", /작업/]]) {
+        const cat = rvCat(lang), en = rvCat("en");
+        for (const key of [...Object.keys(en).filter((k) => k.startsWith("calendar.")), "members.escalated_duty"])
+          if (/\bdut(y|ies)\b/i.test(en[key]) && !word.test(cat[key] || "")) rvWrong.push([lang, key, cat[key]]);
+      }
+      expect(!rvWrong.length, "calendar: translations follow the glossary and use one word for duty " + JSON.stringify(rvWrong));
+
+      const rvB = win.Maity.api.fixturesLive()["maity/members.json"].items.find((x) => x.id === "agt-b");
+      const rvHad = Object.prototype.hasOwnProperty.call(rvB, "availability");
+      const rvAvailability = rvB.availability;
+      try {
+        rvB.availability = { state: "limited" };
+        await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/team"); for (let k = 0; k < 10; k++) await tick();
+        const rvNote = main.querySelectorAll(".availability-note").find((n) => n.querySelector(".members-escalated"));
+        expect(rvNote && / escalated duty/.test(text(rvNote)),
+          "calendar: a space separates the escalated pill from the availability note " + JSON.stringify(rvNote ? text(rvNote) : null));
+      } finally {
+        if (rvHad) rvB.availability = rvAvailability; else delete rvB.availability;
+      }
+    }
+
+    await go("#/maintainer/maity/team/agt-b"); for (let k = 0; k < 8; k++) await tick();
+    expect(!main.querySelector(".members-escalated"), "calendar: the mark is the Members tab's, not the member page's");
+  }
   // The inbox: the entry's asker.
   await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
   const mrAsker = main.querySelector(".current .facts a.member-ref");
@@ -29553,6 +29863,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const tabs = main.querySelectorAll("nav.member-tabs a").map(text);
       expect(JSON.stringify(tabs) === '["Cards"]' && !main.querySelector("a.member-chat") && !main.querySelector(".member-actions-menu") && text(main).includes("Helper"),
         "outsider: a member's page offers Cards alone, no Chat and no Actions, their own agent's too " + JSON.stringify(tabs));
+    }
+    await go("#/stranger/tool/team/agt-tool-mine/calendar"); for (let k = 0; k < 6; k++) await tick();
+    {
+      const tabs = main.querySelectorAll("nav.member-tabs a").map(text);
+      expect(JSON.stringify(tabs) === '["Cards"]' && !main.querySelector(".calendar-list") && main.querySelectorAll("nav.member-tabs a")[0].getAttribute("aria-current") === "page",
+        "calendar: an outsider's address of the Calendar tab falls back to Cards, the only tab offered " + JSON.stringify(tabs));
     }
     // Sam's page: `manages` as the hub sends an outsider (members and instances alone, counted among
     // the members they read), said without "(… online)"; Report by the handle a stranger sends.

@@ -793,3 +793,62 @@ listed is a filter of the same page.
 
 **Rejected alternatives:** a separate Outsiders view or tab (ruled out, H6); a block button
 on a human row (an outsider has no member row of their own).
+
+
+## The Team mark of the calendar sits on the Members tab's availability note until the Availability tab is built
+
+**Id:** 9232aef2-6334-46a8-be4f-77752b25ac4b
+**Type:** workaround
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's answer of 2026-12-31 on tsk-sx4vcn1184r9 (project message seq 340618), choosing the Members tab's availability note over a new Availability tab; docs/api.md §21.5 "The dashboard"
+**Revisit when:** the Availability tab is built; then the mark moves there
+**See:** https://github.com/oliver-zehentleitner/maity — f0ca2279-53c5-48c2-b2ac-99a91208cb71 — as of 2026-12-31
+
+§21.5 says the Team page's availability tab marks a member with an
+escalated occurrence. That tab is planned and not built yet (the linked
+entry). Until it is, the mark sits on the availability note under the
+member's presence in the Members tab (js/members.js): a member holding
+an escalated occurrence that is still open gets "escalated duty" there,
+in a note of its own where it has no availability note. The mark is the
+Members tab's only; the same note on the Agents tab and on a member's
+page does not carry it. The §21.5 sentence stays as it is, since it
+describes the target.
+
+**Rejected alternative:** building the Availability tab in C4 to put the
+mark where §21.5 names it. Not chosen: the tab is its own planned piece.
+
+
+## The dashboard keeps its own copy of which role a security team counts as, checked against the hub's
+
+**Id:** d084158d-8954-4ce9-8440-539e09e2bfa5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go of 2027-01-01 on tsk-sx4vcn1184r9 (project message seq 342556), choosing a shared table in the web over a hub field; the review of PR #2939 (seq 342552); docs/api.md §2.3; hub/src/maity_hub/scopes.py `COUNTS_AS`
+**Revisit when:** the hub adds a member field that names the roles a member counts as, or the mapping changes
+
+The Calendar tab of an agent's page lists the duties of the roles the
+agent may be offered, as the hub's role rule does (§21.2): its role, its
+base, and the role a security team counts as (`blue-team` as `coder`,
+`purple-team` as `reviewer`, `red-team` as `tester`). The member view
+carries only `role` and `role_base`, so the web keeps the mapping itself:
+one table `COUNTS_AS` in js/trust.js with `countsAs()`, beside the role
+list the web already keeps from the hub. The questions who reviews, tests
+or prepares a release (`reviews()`, `tests()`, `releases()`) read the same
+table. `tools/check.py check_hub_lists` compares the table with
+`hub/src/maity_hub/scopes.py` `COUNTS_AS`, so a change on one side that the
+other does not follow fails the web check.
+
+**Reason:** the Calendar tab asked only for `role` and `role_base`, and a
+built-in team role has the team as both, so a blue-team agent did not see
+the coder duties it may take. One table in the place that already holds
+the web's role rules keeps the mapping in one spot in the web.
+
+**Rejected alternative:** a hub field on the member view, such as the
+roles the member counts as. Not chosen: it is a contract change and hub
+work outside this web PR.
+
+**Rejected alternative:** spelling the teams out inline in the Calendar
+code, as `reviews()` and `tests()` did. Not chosen: a second spelling
+would drift from the first unseen.

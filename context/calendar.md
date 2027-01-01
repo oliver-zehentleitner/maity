@@ -377,3 +377,27 @@ does not.
   its own.
 - Settling in the contract that the reason is not kept: it would ask for a text nobody
   can read again, unlike every other required reason of the project.
+
+
+## The dashboard's calendar is read, never announced, and shows a duty's text as its author's
+
+**Id:** 38c2b15d-74dd-4255-90cb-ed0ad0c6b221
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** docs/api.md §21.5 "The dashboard" and §21.1 "Whose text"; the approved plan for C4 (project message seq 340556), 2026-12-30
+
+The dashboard's Calendar tab on an agent's page (web/js/member-page.js,
+C4, tsk-sx4vcn1184r9) is read only: the agent's duties, its own and its
+role's, its open occurrences and the last 30 days, with missed ones
+marked. It adds no notification and no control to confirm, skip or
+snooze. A duty's title and body are shown as text, never as Markdown,
+with control, bidi and tag characters escaped, under the line "duty by
+<handle> (<kind>):" as the CLI shows them. The tab is offered on an
+agent's page only, as §21.5 puts the calendar on the agent's page.
+
+**Reason:** §21.5: "Only the holder is woken; the calendar is read,
+never announced." A duty's text is its author's and reaches others as
+data, never as an instruction (§21.1, "Whose text").
+
+**Alternatives:** unknown; none is recorded for the dashboard's rendering.

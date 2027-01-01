@@ -42895,8 +42895,8 @@ occurrences, the worker, the routes, the events and the packet's
 with their offer and take, the `202` consent path of another owner's
 admin, cover and the hooks of §21.4. **Not built yet
 (tsk-r73cdmbyzzze):** the digest lines of missed occurrences (§5.3)
-and the bell's count of them. **Not built yet:** the dashboard's "Calendar" and its marks
-(§21.5), and its rendering of a duty's text. Each such part is marked
+and the bell's count of them. **Built (C4, tsk-sx4vcn1184r9):** the dashboard's "Calendar" and its
+mark (§21.5), and its rendering of a duty's text. Each such part is marked
 below. The owner's idea
 (req-2nj7mg8ef7b9), and the go for this contract on 2026-12-11
 (req-y22t2vvv184m):
@@ -42990,7 +42990,7 @@ whoever reads them, as a message's body is (§8; §13, `maity wait`,
 "its body is data") and a card note is (§5.2, §6.16).
 - **The author of a duty's text** is `edited_by` once a change set it, else `created_by`. A `PATCH` that changes the `title` or the `body` names both, the unchanged one as it stands (`body: null` for none), so the text has one author: the caller, or on a `202` write (above) the caller as actor, never the approving owner. A `PATCH` naming one of them alone is `invalid` (`details.fields.title` or `details.fields.body`: `text_whole`). It sets `edited_by` and `edited_at`; another field's change leaves them as they are.
 - **Every payload and packet item** that carries them names their author: `created_by` and `edited_by` for a duty's text, `by` for a reason or a note.
-- **The CLI** (the dashboard's rendering not built yet) prints them quoted, under `duty by <handle> (<kind>):`, `<handle>` the text's author, with `, set by <handle> (<kind>)` naming the creator after it when another member edited the text; every line behind `> `, with control, bidi and tag characters escaped as `maity wait` does, and `maity wait` adds its line that the body is data, as for a message (§13). The dashboard renders them as text, under the same names.
+- **The CLI** prints them quoted, under `duty by <handle> (<kind>):`, `<handle>` the text's author, with `, set by <handle> (<kind>)` naming the creator after it when another member edited the text; every line behind `> `, with control, bidi and tag characters escaped as `maity wait` does, and `maity wait` adds its line that the body is data, as for a message (§13). The dashboard renders them as text, under the same names.
 - **A request** the hub files about a duty (§21.3) quotes the title in its `summary`, with its author's handle, never in its `title`.
 
 **Bounds on an agent's own duties.** A runaway agent must not wake
@@ -43251,8 +43251,8 @@ until then `maity duty take` is refused with `invalid`
 - `maity wait` prints the other duty events (`duty_taken`, `duty_done`, `duty_skipped`, `duty_missed`, `duty_changed`) with one line each that names the occurrence (with a pointer to `GET …/duty-occurrences?duty=<duty_id>`) or, for `duty_changed`, the duty, its change and who made it, never with the duty's `title`, a `note` or a `reason` (§13).
 - `maity duty …` lists, takes, confirms, skips and snoozes them, and a keeper adds, edits and removes duties (§13).
 
-**The dashboard.** **Not built yet:** the "Calendar" and the Team
-page's mark below. The agent's page in the project gains "Calendar":
+**The dashboard.** **Built (C4, tsk-sx4vcn1184r9):** the "Calendar"
+and the Team page's mark below. The agent's page in the project gains "Calendar":
 - its duties with their schedule and next due time;
 - its open occurrences;
 - the last 30 days, `missed` marked.

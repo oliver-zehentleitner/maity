@@ -10853,7 +10853,7 @@ def members_step(run: Run, page: Page) -> None:
     head = page.locator(".member-head")
     expect(head).to_contain_text("E2E Agent")
     expect(head.locator(".member-pill", has_text="agent of")).to_have_count(1)
-    expect(page.locator("nav.member-tabs a")).to_have_count(4)
+    expect(page.locator("nav.member-tabs a")).to_have_count(5)
     head.get_by_role("button", name="Actions for E2E Agent").click()
     expect(head.get_by_role("menuitem", name="Manage on Team")).to_be_visible()
     page.keyboard.press("Escape")

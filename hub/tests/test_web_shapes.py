@@ -230,6 +230,7 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
     asked = _ok(owner.post(f"{base}/tasks", {"title": "Asked"}))
     _waiting_claim(migrated, project_id, asked["id"], foreign)
     _chat_access(migrated, owner, agent.id)
+    _duties(owner, migrated, agent.id)
     ids = {
         "project": "maintainer/maity",
         "agent": agent.id,
@@ -308,6 +309,56 @@ def _chat_access(engine: Any, owner: flow.Human, agent_id: str) -> None:
             body=rules,
             entries=[allowed["id"]],
         )
+
+
+def _duties(owner: flow.Human, engine: Any, agent_id: str) -> None:
+    """A duty of the owner's agent and one occurrence of it, opened by the worker once it is
+    due, so GET .../duties and GET .../duty-occurrences (§21.5) carry an item to compare."""
+    from maity_hub import clock
+    from maity_hub.duties import worker
+
+    base = "/projects/maintainer/maity"
+    start = datetime.now(UTC).replace(second=0, microsecond=0)
+    due = start + timedelta(hours=1)
+    duty = {
+        "owner": f"member:{agent_id}",
+        "title": "Read the overnight CI failures",
+        "body": "Open a card for each new failure.",
+        "schedule": {
+            "recurrence": {"freq": "daily"},
+            "times": [due.strftime("%H:%M")],
+            "timezone": "UTC",
+        },
+        "reason": "the seed",
+    }
+    _ok(owner.post(f"{base}/duties", duty))
+    # The other schedule forms, so their keys are compared too.
+    for title, schedule in (
+        (
+            "Weekly",
+            {
+                "recurrence": {"freq": "weekly", "weekdays": ["mon", "thu"]},
+                "times": ["08:00"],
+                "timezone": "UTC",
+            },
+        ),
+        (
+            "Monthly",
+            {
+                "recurrence": {"freq": "monthly", "month_day": 1},
+                "times": ["08:00"],
+                "timezone": "UTC",
+            },
+        ),
+        ("Once", {"at": (start + timedelta(days=3)).isoformat().replace("+00:00", "Z")}),
+    ):
+        _ok(owner.post(f"{base}/duties", duty | {"title": title, "schedule": schedule}))
+    clock.set_source(lambda: due + timedelta(minutes=1))
+    try:
+        worker.sweep(engine)
+    finally:
+        clock.reset()
+    assert _ok(owner.get(f"{base}/duty-occurrences"))["items"], "the seed's occurrence opened"
 
 
 def _filled(value: Any, ids: dict[str, str]) -> Any:

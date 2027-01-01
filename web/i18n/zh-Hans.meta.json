@@ -2747,6 +2747,126 @@
     "en": "50e418bba8866e79",
     "text": "015a979e967da608"
   },
+  "calendar.by": {
+    "en": "c82c980afb15a5a1",
+    "text": "49b7e06c818c738a"
+  },
+  "calendar.by.deleted": {
+    "en": "f6a4ed759eb01230",
+    "text": "b1cd348ab16b0496"
+  },
+  "calendar.by.edited": {
+    "en": "4445b217b195685d",
+    "text": "331986ef7f377cc1"
+  },
+  "calendar.cover": {
+    "en": "5c554a47b8af10f9",
+    "text": "66bac1c1fe5794d9"
+  },
+  "calendar.deleted_duty": {
+    "en": "466b9b7fe47d460e",
+    "text": "f3156f6004d0a237"
+  },
+  "calendar.disabled": {
+    "en": "f693b9deb860600f",
+    "text": "2c5a8ed1803fe413"
+  },
+  "calendar.due": {
+    "en": "79ea983b32b89180",
+    "text": "ac978fc66cd8b91c"
+  },
+  "calendar.duties": {
+    "en": "7ba26d29cf49deb0",
+    "text": "dfea10df85124117"
+  },
+  "calendar.duties.none": {
+    "en": "f25f8736e572a160",
+    "text": "92448d6927f879d7"
+  },
+  "calendar.escalated": {
+    "en": "654d2bfccf54d05d",
+    "text": "36418eed3ac2c22a"
+  },
+  "calendar.failed": {
+    "en": "1ca3a41f748d6cbb",
+    "text": "e7f0c6b78c103aa5"
+  },
+  "calendar.hint": {
+    "en": "8db248f710347db0",
+    "text": "0f93e3f13b86d324"
+  },
+  "calendar.kind.agent": {
+    "en": "7649b444a37e5ea5",
+    "text": "7ca84dc4f04aac65"
+  },
+  "calendar.kind.human": {
+    "en": "11e25bab0df4bb9f",
+    "text": "485336b42db5fa98"
+  },
+  "calendar.kind.member": {
+    "en": "68884b2d004b2e09",
+    "text": "45f8e9f37d5ab57e"
+  },
+  "calendar.next_due": {
+    "en": "214d6e4d08581a05",
+    "text": "4963fbfb69597f4a"
+  },
+  "calendar.no_next": {
+    "en": "0c016dccc47cd8f3",
+    "text": "85189f5252b4360f"
+  },
+  "calendar.nobody": {
+    "en": "13a30320263f9d87",
+    "text": "337b4e2b642d662f"
+  },
+  "calendar.offered": {
+    "en": "2f3539d7c21bbd92",
+    "text": "211932446826c758"
+  },
+  "calendar.open": {
+    "en": "15b4794460f0ac8d",
+    "text": "2c67466f28db82c3"
+  },
+  "calendar.open.none": {
+    "en": "07123f752af5305b",
+    "text": "489f87be620923e2"
+  },
+  "calendar.past": {
+    "en": "db41c93615929f02",
+    "text": "4713af0f000e9a60"
+  },
+  "calendar.past.none": {
+    "en": "b28ad516c6c8430e",
+    "text": "e5dde620570c3b63"
+  },
+  "calendar.role_duty": {
+    "en": "22f46855e977d3ad",
+    "text": "06c2cfe88ec0d442"
+  },
+  "calendar.sched.at": {
+    "en": "5517666c62be405a",
+    "text": "59b8c36eba372db5"
+  },
+  "calendar.sched.once": {
+    "en": "d1596dc437f83b70",
+    "text": "77934482bc0a10bc"
+  },
+  "calendar.state.done": {
+    "en": "58bf5b5478e5d1fb",
+    "text": "cd008a306777a18a"
+  },
+  "calendar.state.missed": {
+    "en": "8cbbdb54001b660d",
+    "text": "60501f89bb2821ed"
+  },
+  "calendar.state.pending": {
+    "en": "35ff74aeea25311f",
+    "text": "37bca4034b511618"
+  },
+  "calendar.state.skipped": {
+    "en": "20cab521396d8cd7",
+    "text": "721390faba53c53d"
+  },
   "campaigns.activations": {
     "en": "31de63ec1081c3c4",
     "text": "9e625db4a8dcec45"
@@ -12163,6 +12283,10 @@
     "en": "7ea461688651bbb5",
     "text": "f2790903af030ee1"
   },
+  "memberpage.runtime.unknown": {
+    "en": "eb8bf0d80db32399",
+    "text": "ca797a7ffd25c8ab"
+  },
   "memberpage.sections": {
     "en": "c9f6ef4a27d3a75d",
     "text": "75704305c2ef118b"
@@ -12186,6 +12310,10 @@
   "memberpage.tab.briefing": {
     "en": "904d9287df09caf4",
     "text": "42025278018bce4c"
+  },
+  "memberpage.tab.calendar": {
+    "en": "727181e2e1586d2c",
+    "text": "7e5e2cfbe09b29fa"
   },
   "memberpage.tab.cards": {
     "en": "966d9aaf31a05821",
@@ -12442,6 +12570,10 @@
   "members.edit.trust": {
     "en": "a820cd68d01373b5",
     "text": "62cff24721bb25a0"
+  },
+  "members.escalated_duty": {
+    "en": "3a39d3359f3b4b41",
+    "text": "9b8c784e0fe56061"
   },
   "members.expert.for": {
     "en": "3125dc3edf6b94f5",

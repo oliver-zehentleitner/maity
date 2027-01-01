@@ -773,6 +773,10 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .badge.member-isolated { color: var(--bad); }
 .availability-note { display: block; font-size: 0.85rem; color: var(--muted); }
 .availability-note > span { display: block; }
+/* The Team mark of the calendar on the availability note (tsk-sx4vcn1184r9): an inline pill with its dot,
+   not a block across the cell, in the warning colour. */
+.availability-note > span.members-escalated { display: inline-flex; width: auto; }
+.pill.calendar-escalated { color: var(--warn); border-color: var(--warn); }
 .availability-limited { color: var(--text); }
 .badge.member-owner-outside { color: var(--muted); }
 .badge.setup { color: var(--muted); }
@@ -2355,7 +2359,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .account-tabs .view-tab:focus-visible { outline-offset: -2px; }
 /* Security's own tabs, under the account's: smaller, no line of their own. */
 .view-tabs.security-tabs { border-bottom: none; margin-top: -4px; font-size: 0.92rem; }
-.member-activity, .member-cards, .member-instances, .member-creds { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.member-activity, .member-cards, .member-instances, .member-creds, .calendar-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .member-instances li.revoked, .member-creds li.revoked { opacity: 0.7; }
 /* The instance an address's #id leads to (tsk-bczgjkfpw1wg). */
 .member-instances li.chosen { border-left: 3px solid var(--accent); padding-left: 8px; }
@@ -2559,3 +2563,10 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .form-column .preferences-history { max-width: none; }
 /* A fieldset's own side margin (2px by the browser) would end it past the column's edge. */
 .form-column > fieldset { margin-inline: 0; }
+
+/* The Calendar tab of an agent's page (§21.5, tsk-sx4vcn1184r9): lists without bullets, long unbroken
+   titles and texts wrapped, the occurrence's marks apart and wrapping, missed and escalated marked. */
+.calendar-list li, .calendar-title, .calendar-body { overflow-wrap: anywhere; }
+.calendar-occurrence-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.calendar-marks { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+.calendar-state-missed { color: var(--bad); border-color: var(--bad); }

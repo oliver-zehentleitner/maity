@@ -2081,6 +2081,13 @@ window.Maity = window.Maity || {};
     if (!jfAdmin(slug)) return null;
     return { id: s.id, circle: s.circle, circle_owner: s.circle_owner, enabled: s.enabled, recurrence: s.recurrence, time: s.time, timezone: s.timezone };
   }
+  // One page of a fixture duty list (§1.4, §21.5): `limit` 1 to 200 (50), an offset cursor.
+  function dutyPage(items, query, path) {
+    const limit = pageLimit(query, path);
+    const start = offsetCursor(query, path);
+    const page = items.slice(start, start + limit);
+    return { items: page, next_cursor: start + limit < items.length ? String(start + limit) : null };
+  }
   const jfSeriesOf = (slug, id, path) => file(slug, "jour-fixe.json", path).series.find((x) => x.id === id) || null;
   // What the caller may not see does not exist for them; an admin finds the owner's series to delete it (§20.1).
   function jfSeries(slug, id, path) {
@@ -3880,6 +3887,12 @@ window.Maity = window.Maity || {};
   // [method, pattern, handler(match, body, path, query, headers)]. One row per
   // endpoint the views use; the patterns match the path below /api/v1
   // without the query string. `headers` is set on a call that sends one.
+  // An agent with trust outside reads no duty and no occurrence (§21.1), as the hub's routes answer an empty list.
+  const readsNoDuty = (slug, path) => {
+    const who = caller(slug, path).member;
+    const row = ((fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === who.id));
+    return (row ? row.trust : fixtureAs ? null : trustIn(slug)) === "outside";
+  };
   const routes = [
     // §16.9, "Explore, signed in": every project with a page now, `{name, full_name}` alone, by its
     // name without regard to case, then the full name; the same for everyone (starrable, above).
@@ -6404,6 +6417,54 @@ window.Maity = window.Maity || {};
       s.moderators = s.moderators.filter((x) => x !== held);
       s.pending_moderators = s.pending_moderators.filter((x) => x !== held);
       return jfSeriesView(m[1], s);
+    }],
+    // §21 the agent calendar, read only: the project's duties and occurrences as the fixture
+    // keeps them (fixtures/<slug>/duties.json: { duties, occurrences }). A project without the
+    // file has none. Paged by offset, newest first as the hub orders them (duties by created_at,
+    // occurrences by due_at), with the hub's filters.
+    ["GET", /^\/projects\/([^/]+)\/duties$/, (m, body, path, query) => {
+      project(m[1], path);
+      const data = fixtures()[m[1] + "/duties.json"] || { duties: [] };
+      let items = readsNoDuty(m[1], path) ? [] : (data.duties || []).slice();
+      const owner = query.get("owner"), enabled = query.get("enabled");
+      if (owner !== null) {
+        if (owner.startsWith("role:")) items = items.filter((d) => d.owner === owner);
+        else if (owner.startsWith("member:")) {
+          const who = owner.slice(7);
+          const known = (fixtures()[m[1] + "/members.json"] || { items: [] }).items.some((x) => x.id === who);
+          items = who === "me" ? items.filter((d) => d.owner === "member:" + caller(m[1], path).member.id) : known ? items.filter((d) => d.owner === "member:" + who) : [];
+        } else fail(400, "invalid", "owner is member:<id>, member:me or role:<role>", path, { fields: { owner: "format" } });
+      }
+      if (enabled !== null) {
+        if (!["true", "false"].includes(enabled)) fail(400, "invalid", "enabled is a boolean", path, { fields: { enabled: "bool_parsing" } });
+        items = items.filter((d) => !!d.enabled === (enabled === "true"));
+      }
+      items.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? 1 : -1));
+      return dutyPage(items, query, path);
+    }],
+    ["GET", /^\/projects\/([^/]+)\/duty-occurrences$/, (m, body, path, query) => {
+      project(m[1], path);
+      const data = fixtures()[m[1] + "/duties.json"] || { duties: [], occurrences: [] };
+      const duties = new Map((data.duties || []).map((d) => [d.id, d]));
+      let items = readsNoDuty(m[1], path) ? [] : (data.occurrences || []).slice();
+      const holder = query.get("holder"), state = query.get("state"), duty = query.get("duty"), offered = query.get("offered_to");
+      if (offered !== null && offered !== "me") fail(400, "invalid", "offered_to is me", path, { fields: { offered_to: "format" } });
+      if (holder !== null && holder !== "me") items = items.filter((o) => o.holder && o.holder.member_id === holder);
+      if (holder === "me") { const self = caller(m[1], path).member.id; items = items.filter((o) => o.holder && o.holder.member_id === self); }
+      if (state !== null) {
+        const wanted = state.split(",").filter(Boolean);
+        if (!wanted.length || wanted.some((s) => !["pending", "done", "skipped", "missed"].includes(s))) fail(400, "invalid", "unknown state", path, { fields: { state: "unknown" } });
+        items = items.filter((o) => wanted.includes(o.state));
+      }
+      if (duty !== null) items = items.filter((o) => o.duty_id === duty);
+      if (offered !== null) items = [];
+      items.sort((a, b) => (a.due_at < b.due_at ? 1 : a.due_at > b.due_at ? -1 : a.id < b.id ? 1 : -1));
+      // The duty's text and authors, read from the duty; null for a deleted duty (§21.2).
+      items = items.map((o) => {
+        const d = duties.get(o.duty_id);
+        return Object.assign({}, o, { title: d ? d.title : null, body: d ? d.body : null, created_by: d ? d.created_by : null, edited_by: d ? d.edited_by : null });
+      });
+      return dutyPage(items, query, path);
     }],
     ["GET", /^\/projects\/([^/]+)\/jour-fixe\/rounds$/, (m, body, path, query) => {
       project(m[1], path);
@@ -9109,12 +9170,13 @@ window.Maity = window.Maity || {};
   // pages follow (the board draws from its open columns' first pages, tsk-qw08c8ds214g, and keeps
   // a column's count back while its later pages are read, tsk-ywf14h6qd6kq); the pages asked stay
   // the same.
-  async function getAll(path, first) {
+  async function getAll(path, first, stillHere) {
     const sep = path.includes("?") ? "&" : "?";
     let page = await request("GET", path + sep + "limit=200");
     const items = page.items.slice();
     if (first) first(items.slice(), !!page.next_cursor);
     while (page.next_cursor) {
+      if (stillHere && !stillHere()) break;
       page = await request("GET", path + sep + "limit=200&cursor=" + encodeURIComponent(page.next_cursor));
       items.push(...page.items);
     }
