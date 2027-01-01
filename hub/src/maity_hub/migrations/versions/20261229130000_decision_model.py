@@ -18,7 +18,7 @@ Additive: no decision model exists before this revision. The downgrade drops the
 with every stored model and its sealed key and endpoint.
 
 Revision ID: 20261229130000_decision_model
-Revises: 20261229120000_agent_chats
+Revises: 20261231003000_calendar_c3_roles
 Create Date: 2026-12-29
 """
 
@@ -30,7 +30,7 @@ from alembic import op
 from sqlalchemy.dialects import mysql
 
 revision: str = "20261229130000_decision_model"
-down_revision: str | None = "20261229120000_agent_chats"
+down_revision: str | None = "20261231003000_calendar_c3_roles"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
