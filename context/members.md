@@ -672,8 +672,8 @@ decision stands, one read with every rule in it. What changes is one
 reader more: the maintainer settled `friends` as the people the person
 follows (entry 32d7b186), so such a reader sees the links in this view,
 and the person is not `not_found` to them, without a shared project
-(§6.27; contract only, not built yet). The condition is dropped from
-Revisit when.
+(§6.27; built on 2026-12-30, card tsk-me3yek6vh369). The condition is
+dropped from Revisit when.
 
 **Reason:** the visibility rules (public page switches, holds,
 `links_visible`, membership) are the hub's; spreading them over several
@@ -1310,8 +1310,9 @@ maintainer's choice on req-x0va57a71221; the API says `contacts`.
 "Followers", the maintainer's answer on req-bm0xjjr028q3, entry
 32d7b186; the API still says `contacts`.)
 
-**The uses** (`docs/api.md` §6.29, "What a contact allows"; contract
-only, not built yet). On 2026-12-11 the maintainer asked for "folgen"
+**The uses** (`docs/api.md` §6.29, "What a contact allows"; the links
+built on 2026-12-30, card tsk-me3yek6vh369, the rest contract only, not
+built yet). On 2026-12-11 the maintainer asked for "folgen"
 to be built because three things need it. The relation he means is this
 one, under the name he chose on 2026-11-08, so no second relation is
 added. The lead decided the same day that the API keeps `contacts`. A
@@ -1423,8 +1424,9 @@ design's part 3), replaced by the maintainer's answer.
 **Revisit when:** people read "follow" as a feed or as reach, or a client needs the API to say `follow`
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
-Contract only, not built yet. Anna adding Ben to her contacts is, in
-the words people see, Anna following Ben: the dashboard, a person's
+Contract only, not built yet, except Q2: the links under `friends` were
+built on 2026-12-30 (card tsk-me3yek6vh369). Anna adding Ben to her
+contacts is, in the words people see, Anna following Ben: the dashboard, a person's
 view, the mails and the mail pages say "Follow" / "Folgen",
 "Unfollow", "Following" for the people one follows (`/me/contacts`)
 and "Followers" for the people who follow one (`/me/contact-of`). The
@@ -1488,7 +1490,8 @@ relation people keep for another purpose.
 **Revisit when:** the build or a review finds one of them wrong, or the maintainer rules on one
 **See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
 
-Contract only, not built yet:
+Contract only, not built yet, except the hold on `friends` below, built
+on 2026-12-30 (card tsk-me3yek6vh369):
 - an invitation is reportable for 7 days after it closed, never once
   accepted;
 - every report of an invitation counts toward the pause, whatever its

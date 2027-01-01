@@ -1811,6 +1811,10 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
         from maity_hub import cross_chats
 
         cross_chats.membership_ended(conn, removed.agent_id, change.by)
+        from maity_hub import agent_chats
+
+        # Its agent chats close when this was its last active membership (§9.8, "Closing").
+        agent_chats.membership_ended(conn, removed.agent_id)
     pins.prune(conn, change.project.id)  # its direct chats go with it (§9.1, §9.3)
     attachments.drop_pending(conn, target.id)  # its pending uploads go (§6.2)
     seats.reset(conn, change.project.id, removed, change.actor)

@@ -4,7 +4,7 @@
 
 **Id:** 63efb194-f0ff-4137-bb1f-fb4265356e3b
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the maintainer's report that a manager's page (`/<handle>`) showed nothing (seq 15767) and the card tsk-dnxgm9k0f317, 2026-10-30; the read the dashboard lacked, proposed with the card and settled by the coordinator as docs/api.md §6.27 (#738), with its later changes (`page_served`, `projects` with `shared` and `projects_total`, a placeholder for a `null` picture, `not_found` for whoever shows the reader nothing), 2026-10-30; §6.27's `agents` and the tab **Agents** at `/<handle>/agents` (§16.11), built for the card tsk-zrjxhxanfwzd, 2026-11-11, the tab taken back for the card tsk-2t7efzj1p8zt, 2026-11-15
 **Revisit when:** §6.27 changes its answer, the hub serves a person's page images, or follows (`friends`) exist
@@ -80,3 +80,79 @@ dashboard and hid the outsider tab.
   middleware allowlist and many tests.
 - Changing the other `?as=public` links (View public page, the public-page setting, the landing
   editor): they are previews on purpose.
+
+## Follow and Unfollow live on a person's page; Following and Followers share an Account tab at /account/following
+
+**Id:** 6bdaa606-e606-4b51-b3cc-a140a41801c5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** docs/api.md §6.29 (owner decision req-bm0xjjr028q3, 2026-12-11); build plan note nte-senhg6jg4t6d and lead ruling on Q2, 2026-12-30; card tsk-1e08x3z7023g
+**See:** people.md#a-person-or-an-organisation-at-handle-is-one-read-of-get-peoplehandle-shown-as-the-hub-answers-it — 63efb194-f0ff-4137-bb1f-fb4265356e3b — as of 2026-12-30
+**Revisit when:** §6.29 adds follower removal or a separate social view
+
+A signed-in human follows or unfollows another human directly on their
+`/<handle>` view (`js/person.js`) via `PUT` and `DELETE
+/people/{handle}/contact`, initialized from `GET /people/{handle}`'s
+`contact` flag. Both lists — **Following** (`GET /me/contacts`, with
+per-row Unfollow) and **Followers** (`GET /me/contact-of`, read-only) —
+live together on one human-only Account tab at `/account/following`
+(`js/account.js`, `M.following.view` in `js/person.js`), with no counts
+shown. The API keeps its `/contact` and `/me/contacts` names while every
+user-facing label uses "Follow" / "Unfollow" / "Following" / "Followers"
+("Folgen" / "Entfolgen" / "Folge ich" / "Folgen mir" in German).
+
+**Reason:** following in Maity is private, one-way consent to be invited
+and to share `friends` links, not a public social graph. Placing both
+lists under Your account keeps them private to the account owner alongside
+Reports and Organisations, and housing the Account tab helper in
+`js/person.js` shares the neutral-placeholder picture helper without
+adding another script to the shell budget.
+
+**Rejected alternatives:**
+- Putting Following or Followers lists on `/<handle>`: rejected because
+  the lists are strictly private to the signed-in human and `/<handle>`
+  mirrors what a reader sees of a profile (§6.29).
+- Showing follower/following counts or a "followed by" badge on `/<handle>`:
+  rejected by §6.29 to avoid turning invitation consent into a reach metric.
+
+**Row errors and focus after a refusal (review of PR #2924, 2027-01-01):**
+each row of the Following list has its own status line for its Unfollow
+(a direct child of `.follow-item` in `js/person.js`); the section's status line says only
+what reading the list says, its loading and a failed page. A row's failure
+stays in that row until that row is tried again or removed. When a Follow,
+a list Unfollow or Load more is refused, the focus goes back to the button
+that started it if the focus is still on that button or on the body (a
+browser drops it from a button while the button is disabled), and stays
+where it is if the user moved it elsewhere meanwhile.
+
+**Reason:** one shared status line let a later success on another row, or a
+page load, erase a row's failure while that row stayed in the list, so the
+reader lost the only sign that the Unfollow had not happened. A refusal
+that arrives after the press left keyboard users on the body, away from the
+button they would retry with.
+
+**Rejected alternative:** serialize the list's actions, so one Unfollow or
+page load runs at a time and its result stays until the next one starts.
+Rejected because it makes independent rows wait for each other, and a
+failure would still be replaced once the next action starts; a line per row
+keeps each failure with the row it belongs to and lets rows act in parallel.
+
+**Row status layout (review of PR #2924, 2027-01-01):** both rules for a
+row's status line in `css/app.css` — the full-width line below the person
+and hiding an empty line — target the direct child
+`.follow-item > .send-status`. The shared `M.statusLine()` in `js/app.js`
+replaces the whole `className` on every change and keeps `send-status`, so
+the layout holds while the line is empty, busy and failed. The section's
+own status line is not inside a row and is unaffected.
+
+**Reason:** an additional `follow-row-status` class was dropped as soon as
+the line became busy or failed, exactly when it was visible. At narrow
+widths the status then shared the row with the person's name and squeezed
+the name into a column one character wide.
+
+**Rejected alternative:** preserve additional classes in `M.statusLine()`
+or restore the row class after each update. Rejected because changing the
+shared helper would affect every form that uses it, and restoring the class
+would require each caller to remember to do so; the stable selector needs
+neither.
