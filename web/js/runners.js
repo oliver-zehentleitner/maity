@@ -580,7 +580,8 @@ window.Maity = window.Maity || {};
   // The service's start, at a first pairing and at a re-pair alike (review A3245): the restart,
   // then where to look when it does not come up, the unit's status and the runner's log, and
   // the log with sudo for a person who may not read the system journal.
-  const startStep = () => h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start),
+  // words: the step's sentence, the first pairing's by default (it installs the tools you picked).
+  const startStep = (words) => h("li", null, words || M.t("runners.pair.service.start"), pasteLine(SERVICE.start),
     h("p", null, M.t("runners.pair.service.status")), pasteLine(SERVICE.status), pasteLine(SERVICE.log),
     h("p", null, M.t("runners.pair.service.log_sudo")), pasteLine(SERVICE.logSudo));
 
@@ -645,12 +646,14 @@ window.Maity = window.Maity || {};
 
   // A service's re-pair: the service stopped, its credential moved aside, paired again as
   // maity-runner with install's configuration (so into install's state directory), started.
+  // Its tools and logins are there already: the start and the check say only what they do here
+  // (review of #2123), not the first pairing's installs and logins.
   function serviceRepairSteps(enrollment) {
     const ol = h("ol", { class: "pair-way-service" },
       h("li", null, M.t("runners.pair.service.repair_stop"), pasteLine(SERVICE.stop), pasteLine(SERVICE.aside)),
       h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pairingLine(servicePairLine(enrollment))),
-      startStep(),
-      h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)));
+      startStep(M.t("runners.pair.service.repair_start")),
+      h("li", null, M.t("runners.pair.service.repair_check"), pasteLine(SERVICE.check)));
     ol.showProposal = noProposal;
     return ol;
   }

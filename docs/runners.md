@@ -54,13 +54,14 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    `maity-runner` is the runner; `maity` is the command its agents run, on the service's `PATH` (`/usr/local/bin`). pipx puts each in an environment of its own; keep the two at the same version (`sudo pipx upgrade --global maity-runner`, then `sudo pipx upgrade --global maity`). One call per package: an older pipx fails on several packages in one call (before 1.4), or skips one when another is already installed (1.4 to 1.6). A `pipx install` in your own home is one the service's user cannot run; `install` stops then and says so. `--global` needs pipx 1.5 or later. Debian 13 and Ubuntu 25.10 have 1.7.1; Debian 12 has 1.1.0 and Ubuntu 24.04 1.4.3, where `--global` is an unknown option. There, install both into a virtual environment of their own that every user can run, and put them on the `PATH`:
 
    ```sh
+   sudo apt install python3-venv
    sudo python3 -m venv /opt/maity
    sudo /opt/maity/bin/pip install maity-runner
    sudo ln -s /opt/maity/bin/maity /usr/local/bin/maity
    sudo ln -s /opt/maity/bin/maity-runner /usr/local/bin/maity-runner
    ```
 
-   `maity-runner` brings `maity` at its own version into the same environment. `install` runs `maity-runner` for the service's user with the Python it was started with, here `/opt/maity/bin/python`, which every user can read. This way has not been run on a Debian 12 or Ubuntu 24.04 host yet.
+   `python3 -m venv` needs `python3-venv` (its `ensurepip`), which step 1's line does not install. `maity-runner` brings `maity` at its own version into the same environment. `install` runs `maity-runner` for the service's user with the Python it was started with, here `/opt/maity/bin/python`, which every user can read. This way has not been run on a Debian 12 or Ubuntu 24.04 host yet.
 3. **Install the service and pair it**, with the URL and code of the pairing line. The dashboard shows the line ready to paste:
 
    ```sh
@@ -224,7 +225,7 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml
    ```
 
-   Not earlier: before the runner has installed Claude Code, `check` says only that it is not installed yet and skips the sandbox checks, and before its login, `check` runs Claude Code headless to test the sandbox, which fails without a login. Every `maity-runner` command for the service takes `--config /etc/maity-runner/runner.toml` and runs as `maity-runner`: without `--config` it reads `~/.config/maity-runner/runner.toml`, which the service layout does not have.
+   Not earlier: before the runner has installed Claude Code, `check` says only that it is not installed yet and skips the sandbox checks, and before its login, `check` runs Claude Code headless to test the sandbox, which fails without a login. Where `install` started the service (step 3), it already ran a first `check` itself, before any login: a tool not installed yet or a probe run without its login shows up there, and that is expected; this check after the logins is the one that counts. Every `maity-runner` command for the service takes `--config /etc/maity-runner/runner.toml` and runs as `maity-runner`: without `--config` it reads `~/.config/maity-runner/runner.toml`, which the service layout does not have.
 9. **The Keep the Why skill**, if your projects use it: [The Keep the Why skill](#the-keep-the-why-skill) says what the runner delivers and, with a hub of 0.1.0a10 or older, how to install it by hand.
 
 ### In a terminal

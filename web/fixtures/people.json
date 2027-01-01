@@ -51,7 +51,8 @@
           "model": "model-one",
           "harness": "harness-x"
         }
-      ]
+      ],
+      "contact": false
     },
     {
       "kind": "human",
@@ -68,7 +69,8 @@
         }
       ],
       "projects_total": 1,
-      "agents": []
+      "agents": [],
+      "contact": true
     }
   ]
 }

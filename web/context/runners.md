@@ -398,7 +398,8 @@ its own `sudo journalctl -u maity-runner --no-pager`: the system journal is read
 groups `systemd-journal`, `adm` and `wheel` only (journalctl(1)), so a person who installed with
 sudo but is in none of them gets no entry of the service from the plain line, and the pager is
 off because it would run as root. A service's re-pair restarts the service too, so its start
-step is the same one, with the same three lines (review A3245). The terminal's start is
+step has the same three lines (review A3245), under a sentence of its own: the re-pair's tools and
+logins are there already, so it does not say the first pairing's installs and logins (review of #2123). The terminal's start is
 said to be the foreground try-out, and `caffeinate -i maity-runner serve` stands beside it under
 a sentence that names macOS, since the page does not know the runner's machine (108b029e: the
 person chooses, nothing is detected).
