@@ -260,6 +260,9 @@ org_invitation = Table(
     Column("closed_at", UtcDateTime),
     Column("closed_by", String(16)),  # accepted, declined, revoked, expired, superseded, ...
     Column("live", Boolean),
+    # Issued to a human who has the inviter as a contact (§6.26, §6.29): past the ten open
+    # invitations to one person, and no place among them (`invitations.invitee_wait`).
+    Column("exempt", Boolean, nullable=False, server_default=false()),
     UniqueConstraint("org_id", "handle", "live", name="uq_org_invitation_open"),
     Index("ix_org_invitation_org", "org_id"),
     CheckConstraint("live IS NOT FALSE", name="live_true_or_null"),
@@ -366,6 +369,10 @@ invitation = Table(
     _ref("invitee_id", "human.id"),
     _ref("request_id", "request.id"),
     Column("declined_at", UtcDateTime),  # the invitee's `no` (§3.4)
+    # An invitation by handle issued to a person who has the inviter as a contact (§3.4,
+    # "Contacts, once and the pause"; §6.29): past "once" and the ten, and no place among the
+    # ten (`invitations.invitee_wait`). Always false for an invitation by address.
+    Column("exempt", Boolean, nullable=False, server_default=false()),
     Index("ix_invitation_project_id_created_at", "project_id", "created_at"),
     # The count of a person's open invitations (by `invitee_id`), and the account's own
     # invitations on its deletion.
@@ -2708,6 +2715,22 @@ contact = Table(
     Index("ix_contact_human", "human_id", "since"),  # /me/contacts, newest first
     Index("ix_contact_contact", "contact_id", "since"),
     CheckConstraint("human_id <> contact_id", name="not_self"),
+    **MYSQL_TABLE,
+)
+
+# That `inviter_id` invited `invitee_id` by handle to a project once (§3.4, "Contacts, once and
+# the pause"): a further invitation by handle between the two is `already_invited`, whatever
+# became of the first, unless the invitee has the inviter as a contact then. `at` is the first
+# such invitation. Deleted with either account (§2.9) and left out of the export, since it names
+# the invitee and `invitations` names none.
+invitation_once = Table(
+    "invitation_once",
+    metadata,
+    _ref("inviter_id", "human.id", nullable=False),
+    _ref("invitee_id", "human.id", nullable=False),
+    Column("at", UtcDateTime, nullable=False),
+    PrimaryKeyConstraint("inviter_id", "invitee_id"),
+    Index("ix_invitation_once_invitee", "invitee_id"),  # the deletion of the invitee
     **MYSQL_TABLE,
 )
 
