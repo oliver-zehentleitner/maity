@@ -73,6 +73,7 @@ NOT_LISTS = {
     "/legal": "a page",
     "/maintenance": "the one window",
     "/me/briefings": "the account's texts, one per key of a fixed set (§6.28)",
+    "/me/agent-chats/{}": "one chat",
     "/me/cross-chats/{}": "one chat",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
     "/me/forge/credentials/{}": (

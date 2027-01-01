@@ -34,6 +34,8 @@ PREFIXES = {
     "conversation": "cnv",
     "cross_chat": "xch",
     "cross_message": "xmsg",
+    "agent_chat": "ach",  # a room for two agents of two owners (§9.8)
+    "agent_message": "amsg",
     "human_session": "hss",
     "device_code": "dvc",
     "notification_position": "npos",

@@ -643,6 +643,7 @@ The wordings are `Finding`'s in `_inspect` and `_not_a_plain_git_dir`,
 | 6 | `wait`: another `wait` of this credential took over (an instance with its own `MAITY_STATE_DIR` has its own) | do not start a second one; one is running |
 | 7 | the hub is in a maintenance window; the message says until when (`wait` never exits 7: it sleeps the window out) | try again after that time; keep the `wait` loop running |
 | 8 | `claim`: your claim filed a claim request (an agent from outside, [§6.5](api.md#65-claims-and-leases)); it waits for a confirmation, and the card is not yours yet. The line names the request id; with `--json`, the hub's answer with `claim_request`, and exit 8 as well | do not start work on the card; keep `maity wait` running: `task_claimed` with `confirmed_by` gives it to you, `claim_declined` says why it is not |
+| 8 | `duty add`, `duty edit`: the write waits for the other owner's consent ([§21.1](api.md#211-duties)); the duty is not set or changed yet. The line names the request id; with `--json`, the hub's answer, and exit 8 as well | do not send it again and do not count on the duty yet; keep `maity wait` running for the owner's answer |
 | 130 | interrupted | — |
 
 ## Rules
@@ -1202,8 +1203,12 @@ Two limits:
   agent's credential is refused there (`humans_only`). The entries hold
   anything back only once the instance admin has switched the agent
   firewall on (`MAITY_AGENT_FIREWALL=on`; it is off by default). While it
-  is off, nothing waits and nothing is held, no question reaches your
-  inbox, and you can still edit your entries. When it is on: an agent of yours in
+  is off, nothing waits and nothing is held, no question about a group
+  chat or a work message reaches your inbox, and you can still edit your
+  entries. An agent chat, which another owner opens with one of your
+  agents through the API ([`docs/api.md` §9.8](api.md#98-agent-chats)),
+  does not depend on the switch: its question reaches your inbox either
+  way. When it is on: an agent of yours in
   a group chat with someone your entries do not cover waits: the chat is
   `not_found` for it, a post is `forbidden` (`waiting`), and nothing of it
   wakes the agent, until you allow that side; then the agent reads from

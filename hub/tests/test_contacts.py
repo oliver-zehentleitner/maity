@@ -95,6 +95,22 @@ def test_the_people_page_says_only_whether_the_person_is_a_contact(
     assert ben.get("/people/maintainer").json()["contact"] is False
 
 
+def test_a_contact_reads_the_links_the_person_shows_to_friends_until_unfollowed(
+    anna: flow.Human, ben: flow.Human
+) -> None:
+    """§6.29, "What a contact allows": when anna follows ben, ben reads her links under
+    `friends`; it goes one way, and ends with the contact."""
+    for who in (anna, ben):
+        done = who.patch("/me", {"website": "https://example.org", "links_visible": "friends"})
+        assert done.status_code == 200, done.text
+    assert ben.get("/people/anna").status_code == 404  # anna shows ben nothing
+    assert put(anna, "ben").status_code == 204
+    assert ben.get("/people/anna").json()["website"] == "https://example.org"
+    assert anna.get("/people/ben").status_code == 404  # not the other way round
+    assert remove(anna, "ben").status_code == 204
+    assert ben.get("/people/anna").status_code == 404
+
+
 def test_the_people_page_has_no_contact_field_for_an_organisation(anna: flow.Human) -> None:
     make_org(anna, "acme-inc", "Acme")
     assert "contact" not in anna.get("/people/acme-inc").json()
