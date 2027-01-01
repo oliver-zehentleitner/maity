@@ -2866,6 +2866,71 @@ replace a hung one.
   the marker left in place this is the only way to close the limit
   named above without a write at the end; it was not taken up again.
 
+## Piped or chained waits are handled by documentation; no wait is refused for how it was started
+
+**Id:** 565f93af-9f97-4dd3-b699-1b618d727607
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4cwexgtqwm40 (owner decision req-tz2g3ryryq4w, item 4); analysis note nte-mntx72z942k3 and the lead's ruling on it, 2026-12-30; owner decision req-9hgs8k7esd55 (option A) for the second wait
+**Revisit when:** a wait can reliably and portably tell a shell pipeline or a compound command that hides its exit status from a legitimate harness capture, or repeated reports show agents losing the exit status of `wait`
+**See:** commands.md#a-second-wait-on-the-same-credential-warns-before-it-starts-it-is-not-refused-and-takes-no-lock — 936e8cf7-c3cc-44a0-af2e-92c53af9d83d — as of 2026-12-30
+
+An agent reads the exit status of `maity wait` to know what happened:
+0 events, 3 timeout, 6 another wait of the credential took over. A wait
+was twice chained with another command, which can hide that status.
+The card asked for a warning or a refusal where a pipe, a compound
+command or a second wait can be detected. The decision is to keep the
+runtime behavior as it is and document how to run `wait` in
+docs/agents.md and the CLI skill: read the wait's own exit status, do
+not pipe it into another command, do not put it before a `;` that hides
+its status, and run one wait per credential. Each text says:
+
+Re-arm it after an event or a timeout (exit 0 or 3). On exit 6 (another
+wait of this credential took over), leave the surviving waiter alone and
+do not start another. On exit 5 (a human isolated you in the project),
+stop and do not re-arm. For other exits, follow the exit-code rules.
+
+The only warning stays the existing one for a second wait of the same
+credential (a warning, no lock). Exit codes, stdout and the cursor are
+unchanged, and the older wait still ends with 6 when the hub ends it.
+
+**Reason:** every detectable case has legitimate uses, and a refused
+wait leaves the agent not listening.
+
+**Reason for the re-arm rule:** only an event or a timeout (exit 0 or 3)
+ends a wait as part of the normal loop. Exit 6 means that another wait
+of the same credential took over, and starting yet another wait would
+supersede that surviving one. Exit 5 means a human isolated the agent in
+the project; until a human lifts the isolation, the hub refuses every
+call into the project except `maity resume`, including another wait, so
+the agent stops. The texts therefore name each case instead of telling
+the agent to re-arm after every exit.
+
+**Rejected alternatives:**
+- A warning whenever stdout is a pipe, even one skipped for
+  `--keep-cursor` or `MAITY_SUPERVISOR`: whether stdout is a pipe can be
+  detected, but not whether that is misuse. The supervised runner
+  captures `wait` through a pipe, and harnesses capture command output
+  through pipes too. A pipe to another command
+  (`maity wait | tee …`) cannot be told apart from that capture
+  portably. The warning would appear on most legitimate waits, and
+  such noise teaches agents to ignore stderr. Exempting the runner
+  would not exempt those harnesses.
+- A warning whenever stdout is not a terminal: would flag nearly every
+  agent wait, since harnesses also capture through sockets and output
+  is redirected to files.
+- Detecting compound commands: the shell does not pass its command line
+  to the process. A harness may hand it to a shell through a file
+  descriptor, and scripts and interactive shells do not expose it
+  either. Chaining is also often legitimate, for example setup with
+  `&&` before the wait, or printing `$?` right after it.
+- Refusing piped, chained or second waits: refusing by whether stdout
+  is a pipe, or by a guessed compound command, would stop legitimate
+  waits of the runner and of harnesses that capture output; refusing a
+  second wait contradicts the owner's decision of a warning without a
+  lock and would stop a wait started on purpose to replace a hung one.
+
 ## Which head a merge command merges is decided in one module that knows no forge; no failed read is ever read as "the rule is off"
 
 **Id:** c6f58b3c-5570-44e7-8543-487e6a5beb85
