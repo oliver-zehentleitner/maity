@@ -1834,7 +1834,14 @@ the forms had (`<id>-hint`, `<id>-error`, both in `aria-describedby`);
 field's `say(text)` marks it as `fail` does but leaves the focus: the
 forms moved later (tsk-b4bws962m7as) mark every field the hub refused and
 either focus the first themselves or none, and `fail` on each would move
-the focus to the last one, which none of them did.
+the focus to the last one, which none of them did. Its fifth argument
+names other text that describes the control (the links form's one hint
+above five fields, the second-factor policy's note), read between its hint
+and its error. That way such a field still goes through the helper and
+keeps its `aria-describedby` as it was. The fields whose markup the helper
+does not build stay hand-built rather than change: a checkbox inside its
+label (the admin sign-in switches), a lead paragraph above the label (the
+mailed code), one error for two inputs (quiet hours).
 
 **Reason:** the same few lines written nine ways had begun to drift: two
 different elements for one sentence, a field's words looked up in a
