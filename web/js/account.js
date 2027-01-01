@@ -342,11 +342,8 @@ window.Maity = window.Maity || {};
 
   // The password form (§2.1, POST /auth/password), on Security's Sign-in.
   function passwordPart() {
-    const field = (id, label, autocomplete, hint) => {
-      const input = h("input", { id, type: "password", autocomplete, required: true, "aria-describedby": id + "-error" });
-      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-      return { input, error, nodes: [h("label", { for: id }, label), input, hint ? h("p", { class: "hint" }, hint) : null, error] };
-    };
+    const field = (id, label, autocomplete, hint) =>
+      M.dom.field(id, label, h("input", { type: "password", autocomplete, required: true }), hint);
     const atLeast = () => M.t("password.at_least", { count: MIN_LENGTH });
     const current = field("password-current", M.t("password.current"), "current-password");
     const fresh = field("password-new", M.t("password.new"), "new-password", atLeast());
@@ -354,9 +351,10 @@ window.Maity = window.Maity || {};
     const all = [current, fresh, repeat];
     const status = M.statusLine();
 
+    // Each field's error said at it; the first one refused takes the focus, as before.
     const showErrors = (errors) => {
-      all.forEach((f) => { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); });
-      errors.forEach(([f, text]) => { f.error.textContent = text; f.input.setAttribute("aria-invalid", "true"); });
+      all.forEach((f) => f.clear());
+      errors.forEach(([f, text]) => f.say(text));
       if (errors.length) errors[0][0].input.focus();
     };
 

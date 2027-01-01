@@ -2301,6 +2301,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const fdFailed = formTry(() => { fd.fail("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
   const fdCleared = formTry(() => { fd.clear(); return fd.error.textContent === "" && fdInput.getAttribute("aria-invalid") === undefined; });
   expect(fdFailed && fdCleared, "dom.field: fail says the error and marks the control invalid, clear takes both back");
+  // say() marks the field as fail() does, but leaves the focus where it is: a form that marks every
+  // field the hub refused, and focuses the first itself (tsk-b4bws962m7as).
+  let fdFocus = 0;
+  fdInput.focus = () => { fdFocus++; };
+  const fdSaid = formTry(() => { fd.say("Not a repository."); return fd.error.textContent === "Not a repository." && fdInput.getAttribute("aria-invalid") === "true"; });
+  const fdSaidFocus = fdFocus;
+  formTry(() => { fd.clear(); fd.fail("Again."); });
+  expect(fdSaid && fdSaidFocus === 0 && fdFocus === 1, "dom.field: say marks the field without the focus, fail with it " + JSON.stringify([fdSaidFocus, fdFocus]));
 
   await go("#/maintainer/maity/board");
   expect(!main.querySelector(".error"), "board renders");
@@ -17063,6 +17071,38 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(suLimitSaid[0].includes("Too many wrong codes today: every code is refused until the day ends in UTC") && !suLimitSaid[0].includes("wait a few minutes")
       && suLimitSaid[1].includes("Too many wrong codes; wait a few minutes."),
       "step-up: the day's cap on codes says it holds until the UTC day ends; another limit says a few minutes " + JSON.stringify(suLimitSaid));
+    // A wrong code marks the field invalid; Send again takes that back, whether the new mail goes
+    // out or not, and a failed send is said in plain text without marking the field (tsk-b4bws962m7as).
+    {
+      const slot = document.createElement("div");
+      let mailFails = false;
+      win.Maity.api.get = (p, ...r) => (p === "/auth/second-factor" ? Promise.resolve({ instance_off: false, enrolled: false, required: false, via: "email" }) : sfGet(p, ...r));
+      win.Maity.api.post = (p, b) => {
+        if (p === "/auth/second-factor/verify") return Promise.reject(new win.Maity.api.ApiError("The code is wrong.", 403, p, "code_invalid"));
+        if (p === "/auth/second-factor/email" && mailFails) return Promise.reject(new win.Maity.api.ApiError("No mail today.", 503, p, "unavailable"));
+        return sfPost(p, b);
+      };
+      win.Maity.stepUp.run(() => Promise.reject(new win.Maity.api.ApiError("x", 403, "/x", "forbidden", { reason: "step_up_required" })), slot, "Changing your password").catch(() => {});
+      for (let k = 0; k < 8; k++) await tick();
+      const input = slot.querySelector("input");
+      const error = slot.querySelector("p.field-error");
+      input.value = "111 111"; slot.querySelector("form.step-up").dispatch("submit");
+      for (let k = 0; k < 8; k++) await tick();
+      const wrongMarked = input.getAttribute("aria-invalid") === "true" && error.textContent !== "";
+      slot.querySelector("button.step-up-resend").dispatch("click");
+      for (let k = 0; k < 8; k++) await tick();
+      const afterSent = [input.getAttribute("aria-invalid"), error.textContent, text(slot).includes("A new code is on its way; the earlier one no longer works.")];
+      input.value = "222 222"; slot.querySelector("form.step-up").dispatch("submit");
+      for (let k = 0; k < 8; k++) await tick();
+      mailFails = true;
+      slot.querySelector("button.step-up-resend").dispatch("click");
+      for (let k = 0; k < 8; k++) await tick();
+      const afterFailed = [input.getAttribute("aria-invalid"), error.textContent];
+      expect(wrongMarked && !afterSent[0] && afterSent[1] === "" && afterSent[2],
+        "step-up: Send again after a wrong code takes the field's invalid mark and error back " + JSON.stringify(afterSent));
+      expect(!afterFailed[0] && afterFailed[1] !== "",
+        "step-up: a failed Send again after a wrong code is said in plain text, the field not marked " + JSON.stringify(afterFailed));
+    }
     win.Maity.api.get = sfGet; win.Maity.api.post = sfPost;
   }
   // Forge access (§11.4, tsk-6pbe89e1yt50) on the account and at /settings/forge, where the hub's setup redirect lands:
