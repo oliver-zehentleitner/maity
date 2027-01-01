@@ -177,7 +177,6 @@ window.Maity = window.Maity || {};
         // Each row's own line for its Unfollow: a later success on another row, or a page load,
         // writes the section's line and must not take this row's failure away.
         const rowStatus = M.statusLine();
-        rowStatus.el.classList.toggle("follow-row-status", true);
         const btn = h("button", {
           type: "button",
           class: "small follow-unfollow",

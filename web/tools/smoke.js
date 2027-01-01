@@ -31528,10 +31528,37 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const rowBtn = (handle) => rowOf(handle) && rowOf(handle).querySelector("button.follow-unfollow");
       const rowSaid = (handle) => (rowOf(handle) ? text(rowOf(handle)) : "");
       const sectionSaid = () => text(fFollowing().querySelector("p.send-status"));
+      // The DOM shim does not measure layout: check that both of the row's layout rules match its
+      // status line in every state, as the shared status line rewrites its className (review 342465).
+      const rowCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const rowRules = [];
+      for (const m of rowCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) rowRules.push({ sel: m[1].trim(), body: m[2] });
+      const matchesRow = (r, el) => r.split(",").some((part) => {
+        const m = /^\.([\w-]+)\s*>\s*\.([\w-]+)(:empty)?$/.exec(part.trim());
+        return !!m && el.parentNode === rowOf("anna") && rowOf("anna").classList.contains(m[1])
+          && el.classList.contains(m[2]) && (!m[3] || el.childNodes.length === 0);
+      });
+      const rowLayout = {};
+      const checkLayout = (state) => {
+        const li = rowOf("anna");
+        const el = li && Array.from(li.childNodes).find((n) => n.nodeType === 1 && n.getAttribute("role") === "status");
+        if (!el) { rowLayout[state] = { missing: true, ok: false }; return; }
+        const full = rowRules.some((r) => /flex-basis:\s*100%/.test(r.body) && matchesRow(r.sel, el));
+        const hidden = rowRules.some((r) => /display:\s*none/.test(r.body) && matchesRow(r.sel, el));
+        const section = fFollowing().querySelector("p.send-status");
+        const sectionUntouched = !!section && section.parentNode === fFollowing()
+          && !rowRules.some((r) => /flex-basis:\s*100%|display:\s*none/.test(r.body) && r.sel.includes(".follow-item") && matchesRow(r.sel, section));
+        rowLayout[state] = { cls: el.className, full, hidden, sectionUntouched,
+          ok: el.classList.contains("send-status") && (state === "empty" ? hidden : full && !hidden && text(el) !== "")
+            && sectionUntouched };
+      };
+      checkLayout("empty");
       rowBtn("anna").click(); rowBtn("ben").click(); await fSettle();
+      checkLayout("busy");
       pendingDel["/people/anna/contact"].reject(new win.Maity.api.ApiError("anna refused", 503, "/people/anna/contact", "unavailable"));
       await fSettle();
       const afterAnna = { anna: rowSaid("anna").includes("anna refused"), enabled: !rowBtn("anna").disabled };
+      checkLayout("failed");
       pendingDel["/people/ben/contact"].resolve({});
       await fSettle();
       const afterBen = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
@@ -31546,6 +31573,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && afterPage.rows === "anna,carla" && afterPage.anna && fHandles() === "carla",
         "follow: a row's failed Unfollow stays said in that row when another row's Unfollow succeeds and when a page loads "
         + JSON.stringify([afterAnna, afterBen, afterPage, fHandles()]));
+      expect(Object.keys(rowLayout).join() === "empty,busy,failed" && Object.values(rowLayout).every((v) => v.ok),
+        "follow: a row's status line is hidden while empty and takes a full line while busy and after a failure "
+        + JSON.stringify(rowLayout));
       win.Maity.api.get = fGet;
       win.Maity.api.del = fDel;
     }

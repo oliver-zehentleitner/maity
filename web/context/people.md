@@ -118,7 +118,7 @@ adding another script to the shell budget.
 
 **Row errors and focus after a refusal (review of PR #2924, 2027-01-01):**
 each row of the Following list has its own status line for its Unfollow
-(`follow-row-status` in `js/person.js`); the section's status line says only
+(a direct child of `.follow-item` in `js/person.js`); the section's status line says only
 what reading the list says, its loading and a failed page. A row's failure
 stays in that row until that row is tried again or removed. When a Follow,
 a list Unfollow or Load more is refused, the focus goes back to the button
@@ -137,3 +137,22 @@ page load runs at a time and its result stays until the next one starts.
 Rejected because it makes independent rows wait for each other, and a
 failure would still be replaced once the next action starts; a line per row
 keeps each failure with the row it belongs to and lets rows act in parallel.
+
+**Row status layout (review of PR #2924, 2027-01-01):** both rules for a
+row's status line in `css/app.css` — the full-width line below the person
+and hiding an empty line — target the direct child
+`.follow-item > .send-status`. The shared `M.statusLine()` in `js/app.js`
+replaces the whole `className` on every change and keeps `send-status`, so
+the layout holds while the line is empty, busy and failed. The section's
+own status line is not inside a row and is unaffected.
+
+**Reason:** an additional `follow-row-status` class was dropped as soon as
+the line became busy or failed, exactly when it was visible. At narrow
+widths the status then shared the row with the person's name and squeezed
+the name into a column one character wide.
+
+**Rejected alternative:** preserve additional classes in `M.statusLine()`
+or restore the row class after each update. Rejected because changing the
+shared helper would affect every form that uses it, and restoring the class
+would require each caller to remember to do so; the stable selector needs
+neither.
