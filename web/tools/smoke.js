@@ -16097,14 +16097,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   pb.click(); await tick();
   const pMenu = header.querySelector(".profile-menu").parentNode.querySelector("ul.menu");
   const pItems = pMenu.querySelectorAll(".menu-item").map((el) => text(el));
-  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Sign out"])
+  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Following", "Reports", "Sign out"])
     && document.activeElement === pMenu.querySelectorAll(".menu-item")[0], "header: the profile menu opens with its items, the first focused");
   pMenu.dispatch("keydown", { key: "ArrowDown" });
   expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[1] && pMenu.querySelectorAll(".menu-item")[1].getAttribute("href") === "#/account/settings",
     "header: arrows move through the items; Settings goes to the account's Settings tab");
   // Linked accounts are on Security's Sign-in (req-jtr733a4gr5p): no greyed entry for them any more.
-  for (let k = 0; k < 4; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
-  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[5] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
+  for (let k = 0; k < 5; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
+  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[6] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
     "header: the arrows reach Reports, and no entry is disabled");
   pMenu.dispatch("keydown", { key: "End" });
   expect(text(document.activeElement) === "Sign out", "header: End goes to the last item");
@@ -16122,7 +16122,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plainTitle() === "Your account · Maity" && text(main).includes("@maintainer") && !byId("password-current")
     && JSON.stringify(main.querySelector("nav.account-tabs").querySelectorAll("a").map((a) => [text(a), a.getAttribute("href"), a.getAttribute("aria-current")]))
       === JSON.stringify([["Profile", "#/account", "page"], ["Settings", "#/account/settings", null], ["Notifications", "#/account/notifications", null],
-        ["Security", "#/account/security", null], ["Organisations", "#/account/orgs", null], ["Reports", "#/account/reports", null]]),
+        ["Security", "#/account/security", null], ["Organisations", "#/account/orgs", null], ["Following", "#/account/following", null], ["Reports", "#/account/reports", null]]),
     "the account view: its tabs, Profile shown (tsk-3banvfzv3nvs)");
   // Renaming one's own handle (docs/api.md §6.24).
   const hdPatches = [];
@@ -31477,6 +31477,294 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       + JSON.stringify([osNone, osOwn, osList, osOwnMember, osListMember]));
   }
   win.Maity.api.get = pvGet;
+  // Follow / Unfollow on /<handle> and Your account → Following (/account/following, §6.29, tsk-1e08x3z7023g).
+  {
+    const fCalls = [];
+    const fPut = win.Maity.api.put, fDel = win.Maity.api.del;
+    win.Maity.api.put = (p, b) => { if (p.endsWith("/contact")) fCalls.push(["PUT", p]); return fPut(p, b); };
+    win.Maity.api.del = (p, b, h) => { if (p.endsWith("/contact")) fCalls.push(["DELETE", p]); return fDel(p, b, h); };
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    const followBtn = () => pvView().querySelector("button.person-follow-btn");
+    const unfollowBtn = () => pvView().querySelector("button.person-unfollow");
+    const followingBadge = () => pvView().querySelector(".person-following-badge");
+    expect(followBtn() && text(followBtn()) === "Follow" && !unfollowBtn() && !followingBadge(),
+      "follow: wolfgang starts unfollowed with Follow button");
+    followBtn().click(); for (let k = 0; k < 4; k++) await tick();
+    expect(followingBadge() && text(followingBadge()) === "Following" && unfollowBtn() && text(unfollowBtn()) === "Unfollow"
+      && JSON.stringify(fCalls) === JSON.stringify([["PUT", "/people/wolfgang/contact"]]),
+      "follow: clicking Follow calls PUT /people/wolfgang/contact and shows Following + Unfollow " + JSON.stringify(fCalls));
+    unfollowBtn().click(); for (let k = 0; k < 4; k++) await tick();
+    expect(followBtn() && !followingBadge()
+      && JSON.stringify(fCalls) === JSON.stringify([["PUT", "/people/wolfgang/contact"], ["DELETE", "/people/wolfgang/contact"]]),
+      "follow: clicking Unfollow calls DELETE /people/wolfgang/contact and returns to Follow");
+    await go("#/anna"); for (let k = 0; k < 4; k++) await tick();
+    expect(followingBadge() && text(followingBadge()) === "Following" && unfollowBtn(),
+      "follow: anna starts followed (contact: true)");
+    await go("#/maintainer"); for (let k = 0; k < 4; k++) await tick();
+    expect(!pvView().querySelector(".person-follow"), "follow: no Follow control on own profile");
+    await go("#/oz-team"); for (let k = 0; k < 4; k++) await tick();
+    expect(!pvView().querySelector(".person-follow"), "follow: no Follow control on an organisation");
+    await go("#/account/following"); for (let k = 0; k < 6; k++) await tick();
+    const fTab = main.querySelectorAll("nav.account-tabs a").find((a) => text(a) === "Following");
+    const fSec = main.querySelector("section.follow-following");
+    const rSec = main.querySelector("section.follow-followers");
+    const fRows = () => fSec.querySelectorAll("li.follow-item");
+    const rRows = () => rSec.querySelectorAll("li.follow-item");
+    expect(fTab && fTab.getAttribute("aria-current") === "page"
+      && fSec && rSec
+      && fRows().length === 1 && fRows()[0].getAttribute("data-handle") === "anna"
+      && fRows()[0].querySelector("a").getAttribute("href") === "#/anna"
+      && fRows()[0].querySelector("button.follow-unfollow")
+      && rRows().length === 1 && rRows()[0].getAttribute("data-handle") === "wolfgang"
+      && rRows()[0].querySelector("a").getAttribute("href") === "#/wolfgang"
+      && !rRows()[0].querySelector("button.follow-unfollow"),
+      "follow: /account/following lists Following (with Unfollow) and Followers (read-only)");
+    fRows()[0].querySelector("button.follow-unfollow").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(fRows().length === 0 && text(fSec).includes("You are not following anyone yet."),
+      "follow: Unfollow removes the row and shows empty state when last");
+    const fGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => {
+      if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [{ handle: "anna", display_name: "Anna", avatar_url: null, since: "2026-12-18T12:00:00Z" }], next_cursor: "contacts:1" });
+      if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return Promise.resolve({ items: [{ handle: "wolfgang", display_name: "Wolfgang", avatar_url: null, since: "2026-12-17T12:00:00Z" }], next_cursor: null });
+      return fGet(p);
+    };
+    await go("#/account"); await go("#/account/following"); for (let k = 0; k < 6; k++) await tick();
+    const moreBtn = main.querySelector("section.follow-following .follow-more button");
+    expect(moreBtn && text(moreBtn) === "Load more" && main.querySelectorAll("section.follow-following li.follow-item").length === 1,
+      "follow: next_cursor renders Load more button");
+    moreBtn.click(); for (let k = 0; k < 4; k++) await tick();
+    expect(main.querySelectorAll("section.follow-following li.follow-item").length === 2
+      && !main.querySelector("section.follow-following .follow-more button"),
+      "follow: Load more appends next page and clears when next_cursor is null");
+    win.Maity.api.get = fGet;
+    await win.Maity.api.put("/people/anna/contact");
+    win.Maity.api.put = fPut;
+    win.Maity.api.del = fDel;
+    // Fix round (review 340224): Load more pressed twice while a page loads, the empty state after the last
+    // page, per-person labels and the focus, and a non-human on /account/following.
+    const fSettle = async () => { for (let k = 0; k < 6; k++) await tick(); };
+    const fItem = (handle, name) => ({ handle, display_name: name, avatar_url: null, since: "2026-12-18T12:00:00Z" });
+    const fFollowing = () => main.querySelector("section.follow-following");
+    const fMore = () => main.querySelector("section.follow-following .follow-more button");
+    const fHandles = () => fFollowing().querySelectorAll("li.follow-item").map((li) => li.getAttribute("data-handle")).join();
+    // Load more pressed twice before the page answers: one read, the page appended once; a failed read
+    // enables the button again, and the retry works.
+    {
+      let release = null, failNext = false;
+      const reads = [];
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") {
+          reads.push(p);
+          return new Promise((resolve) => { release = () => resolve({ items: [fItem("wolfgang", "Wolfgang")], next_cursor: "contacts:2" }); });
+        }
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A2") {
+          reads.push(p);
+          if (failNext) { failNext = false; return Promise.reject(new win.Maity.api.ApiError("try later", 503, p, "unavailable")); }
+          return Promise.resolve({ items: [fItem("ben", "Ben")], next_cursor: null });
+        }
+        return fGet(p);
+      };
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const first = fMore();
+      first.click(); first.click(); await fSettle();
+      const disabledWhile = !!fMore() && fMore().disabled;
+      if (release) release();
+      await fSettle();
+      const twice = { reads: reads.length, rows: fHandles(), more: !!fMore() };
+      failNext = true;
+      // Pressed from the keyboard: a browser drops the focus from the disabled button to the body, and the
+      // failed read gives it back (review 342441, P3).
+      focusFollows = true;
+      fMore().focus(); fMore().click(); document.activeElement = document.body; await fSettle();
+      const failed = { disabled: fMore() ? fMore().disabled : null, rows: fHandles(), said: text(fFollowing()), focused: document.activeElement === fMore() };
+      focusFollows = false; document.activeElement = undefined;
+      fMore().click(); await fSettle();
+      expect(disabledWhile && twice.reads === 1 && twice.rows === "anna,wolfgang" && twice.more
+        && failed.disabled === false && failed.rows === "anna,wolfgang" && failed.said.includes("try later") && failed.focused
+        && fHandles() === "anna,wolfgang,ben" && !fMore() && reads.length === 3,
+        "follow: Load more pressed twice while a page loads reads it once, a failed read enables it again for a retry and gives it the focus back "
+        + JSON.stringify([disabledWhile, twice, failed, fHandles(), reads.length]));
+      win.Maity.api.get = fGet;
+    }
+    // Every loaded row unfollowed while more pages are left, then a last page with no items: the empty state.
+    {
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return Promise.resolve({ items: [], next_cursor: null });
+        return fGet(p);
+      };
+      win.Maity.api.del = () => Promise.resolve({});
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      fFollowing().querySelector("button.follow-unfollow").click(); await fSettle();
+      const beforeMore = { rows: fHandles(), empty: !!fFollowing().querySelector("li.empty"), more: !!fMore() };
+      fMore().click(); await fSettle();
+      expect(beforeMore.rows === "" && !beforeMore.empty && beforeMore.more
+        && fHandles() === "" && fFollowing().querySelectorAll("li.empty").length === 1
+        && text(fFollowing()).includes("You are not following anyone yet.") && !fMore(),
+        "follow: the empty state shows when the list is empty after the last page " + JSON.stringify([beforeMore, fHandles(), text(fFollowing())]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    // Per-person labels, and the focus after a redraw or a removed row.
+    {
+      focusFollows = true; document.activeElement = undefined;
+      await go("#/wolfgang"); await fSettle();
+      const fb = pvView().querySelector("button.person-follow-btn");
+      const followLabel = fb && fb.getAttribute("aria-label");
+      fb.focus(); fb.click(); await fSettle();
+      const ub = pvView().querySelector("button.person-unfollow");
+      const afterFollow = { label: ub && ub.getAttribute("aria-label"), focused: document.activeElement === ub };
+      ub.focus(); ub.click(); await fSettle();
+      const fb2 = pvView().querySelector("button.person-follow-btn");
+      const afterUnfollow = document.activeElement === fb2;
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("wolfgang", "Wolfgang"), fItem("ben", "Ben")], next_cursor: null });
+        return fGet(p);
+      };
+      win.Maity.api.del = () => Promise.resolve({});
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowBtn = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"] button.follow-unfollow');
+      const labels = ["anna", "wolfgang", "ben"].map((x) => rowBtn(x) && rowBtn(x).getAttribute("aria-label"));
+      rowBtn("wolfgang").focus(); rowBtn("wolfgang").click(); await fSettle();
+      const afterMiddle = document.activeElement === rowBtn("ben");
+      rowBtn("ben").focus(); rowBtn("ben").click(); await fSettle();
+      const afterLast = document.activeElement === rowBtn("anna");
+      rowBtn("anna").focus(); rowBtn("anna").click(); await fSettle();
+      const afterOnly = document.activeElement === fFollowing().querySelector("h3");
+      focusFollows = false; document.activeElement = undefined;
+      expect(followLabel === "Follow Wolfgang" && afterFollow.label === "Unfollow Wolfgang" && afterFollow.focused && afterUnfollow
+        && JSON.stringify(labels) === JSON.stringify(["Unfollow Anna", "Unfollow Wolfgang", "Unfollow Ben"])
+        && afterMiddle && afterLast && afterOnly && fFollowing().querySelector("h3").getAttribute("tabindex") === "-1",
+        "follow: each Follow and Unfollow names its person, and the focus stays on the control or moves to the next row, the previous one or the heading "
+        + JSON.stringify([followLabel, afterFollow, afterUnfollow, labels, afterMiddle, afterLast, afterOnly]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    // A non-human on /account/following goes to /account and reads neither list.
+    {
+      const seen = [];
+      win.Maity.api.get = (p, o) => {
+        if (p.startsWith("/me/contacts") || p.startsWith("/me/contact-of")) seen.push(p);
+        return p === "/me" ? fGet(p, o).then((x) => ({ ...x, member: { ...x.member, kind: "agent" } })) : fGet(p, o);
+      };
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const hash = win.location.hash;
+      const tabs = main.querySelector("nav.account-tabs") ? main.querySelector("nav.account-tabs").querySelectorAll("a").map(text) : [];
+      win.Maity.api.get = fGet;
+      await go("#/account"); await fSettle();
+      expect(hash === "#/account" && !main.querySelector("section.follow-following") && !seen.length && !tabs.includes("Following"),
+        "follow: a non-human on /account/following is redirected to /account without calling /me/contacts or /me/contact-of "
+        + JSON.stringify([hash, seen, tabs]));
+    }
+    // Fix round (review 342441): each row keeps its own Unfollow failure, and a failed Follow, Unfollow or
+    // Load more gives the keyboard focus back to the button that started it.
+    {
+      const pendingDel = {};
+      let pageAnswer = null;
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("ben", "Ben")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return new Promise((resolve) => { pageAnswer = () => resolve({ items: [fItem("carla", "Carla")], next_cursor: null }); });
+        return fGet(p);
+      };
+      win.Maity.api.del = (p) => new Promise((resolve, reject) => { pendingDel[p] = { resolve, reject }; });
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowOf = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"]');
+      const rowBtn = (handle) => rowOf(handle) && rowOf(handle).querySelector("button.follow-unfollow");
+      const rowSaid = (handle) => (rowOf(handle) ? text(rowOf(handle)) : "");
+      const sectionSaid = () => text(fFollowing().querySelector("p.send-status"));
+      // The DOM shim does not measure layout: check that both of the row's layout rules match its
+      // status line in every state, as the shared status line rewrites its className (review 342465).
+      const rowCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const rowRules = [];
+      for (const m of rowCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) rowRules.push({ sel: m[1].trim(), body: m[2] });
+      const matchesRow = (r, el) => r.split(",").some((part) => {
+        const m = /^\.([\w-]+)\s*>\s*\.([\w-]+)(:empty)?$/.exec(part.trim());
+        return !!m && el.parentNode === rowOf("anna") && rowOf("anna").classList.contains(m[1])
+          && el.classList.contains(m[2]) && (!m[3] || el.childNodes.length === 0);
+      });
+      const rowLayout = {};
+      const checkLayout = (state) => {
+        const li = rowOf("anna");
+        const el = li && Array.from(li.childNodes).find((n) => n.nodeType === 1 && n.getAttribute("role") === "status");
+        if (!el) { rowLayout[state] = { missing: true, ok: false }; return; }
+        const full = rowRules.some((r) => /flex-basis:\s*100%/.test(r.body) && matchesRow(r.sel, el));
+        const hidden = rowRules.some((r) => /display:\s*none/.test(r.body) && matchesRow(r.sel, el));
+        const section = fFollowing().querySelector("p.send-status");
+        const sectionUntouched = !!section && section.parentNode === fFollowing()
+          && !rowRules.some((r) => /flex-basis:\s*100%|display:\s*none/.test(r.body) && r.sel.includes(".follow-item") && matchesRow(r.sel, section));
+        rowLayout[state] = { cls: el.className, full, hidden, sectionUntouched,
+          ok: el.classList.contains("send-status") && (state === "empty" ? hidden : full && !hidden && text(el) !== "")
+            && sectionUntouched };
+      };
+      checkLayout("empty");
+      rowBtn("anna").click(); rowBtn("ben").click(); await fSettle();
+      checkLayout("busy");
+      pendingDel["/people/anna/contact"].reject(new win.Maity.api.ApiError("anna refused", 503, "/people/anna/contact", "unavailable"));
+      await fSettle();
+      const afterAnna = { anna: rowSaid("anna").includes("anna refused"), enabled: !rowBtn("anna").disabled };
+      checkLayout("failed");
+      pendingDel["/people/ben/contact"].resolve({});
+      await fSettle();
+      const afterBen = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
+      fMore().click(); await fSettle();
+      pageAnswer(); await fSettle();
+      const afterPage = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
+      // Anna tried again and it works: her row and its failure go together.
+      rowBtn("anna").click(); await fSettle();
+      pendingDel["/people/anna/contact"].resolve({});
+      await fSettle();
+      expect(afterAnna.anna && afterAnna.enabled && afterBen.rows === "anna" && afterBen.anna
+        && afterPage.rows === "anna,carla" && afterPage.anna && fHandles() === "carla",
+        "follow: a row's failed Unfollow stays said in that row when another row's Unfollow succeeds and when a page loads "
+        + JSON.stringify([afterAnna, afterBen, afterPage, fHandles()]));
+      expect(Object.keys(rowLayout).join() === "empty,busy,failed" && Object.values(rowLayout).every((v) => v.ok),
+        "follow: a row's status line is hidden while empty and takes a full line while busy and after a failure "
+        + JSON.stringify(rowLayout));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    {
+      focusFollows = true; document.activeElement = undefined;
+      const refused = (p) => Promise.reject(new win.Maity.api.ApiError("not now", 503, p, "unavailable"));
+      // Follow on /<handle>, refused after the press.
+      win.Maity.api.put = (p) => refused(p);
+      await go("#/wolfgang"); await fSettle();
+      const fb = pvView().querySelector("button.person-follow-btn");
+      fb.focus(); fb.click(); document.activeElement = document.body; await fSettle();
+      const followBack = document.activeElement === fb && !fb.disabled && text(pvView()).includes("not now");
+      // Moved elsewhere while it ran: the focus stays there.
+      const elsewhere = pvView().querySelector("a");
+      fb.focus(); fb.click(); elsewhere.focus(); await fSettle();
+      const followKept = document.activeElement === elsewhere;
+      win.Maity.api.put = fPut;
+      // Unfollow in the Following list, refused after the press.
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("ben", "Ben")], next_cursor: "contacts:1" });
+        if (p.startsWith("/me/contacts?limit=50&cursor=")) return refused(p);
+        return fGet(p);
+      };
+      win.Maity.api.del = (p) => refused(p);
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowBtn = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"] button.follow-unfollow');
+      rowBtn("anna").focus(); rowBtn("anna").click(); document.activeElement = document.body; await fSettle();
+      const rowBack = document.activeElement === rowBtn("anna") && !rowBtn("anna").disabled;
+      rowBtn("ben").focus(); rowBtn("ben").click(); rowBtn("anna").focus(); await fSettle();
+      const rowKept = document.activeElement === rowBtn("anna");
+      // Load more, refused after the press, and moved elsewhere meanwhile.
+      const more = fMore();
+      more.focus(); more.click(); rowBtn("ben").focus(); await fSettle();
+      const moreKept = document.activeElement === rowBtn("ben") && !fMore().disabled;
+      focusFollows = false; document.activeElement = undefined;
+      expect(followBack && followKept && rowBack && rowKept && moreKept,
+        "follow: a failed Follow, Unfollow or Load more gives the focus back to its button, unless the focus moved elsewhere meanwhile "
+        + JSON.stringify([followBack, followKept, rowBack, rowKept, moreKept]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    expect(win.Maity.t("public_profile.links.friends") === "People you follow",
+      "follow: links_visible friends text drops the not-there-yet note");
+  }
   // An agent's owner sets whom it reports to without members:admin (§2.3, tsk-0s3gztb6jba7): Manage on Members, and on Agents.
   const orGet = win.Maity.api.get, orPatch = win.Maity.api.patch;
   const orPatches = [];
