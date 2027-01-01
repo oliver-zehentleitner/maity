@@ -87,7 +87,17 @@ outage during source choice after `_chosen` expires still keeps
 `details.last` for an active personal token or user-account link. A root
 that reads as not configured drops the members' last good exports too.
 
-**Reason:** a revoked grant takes effect and must stop showing the kept
+Adding a first personal token is not a revocation: the App is chosen before
+a personal token, so on every replica the hub keeps a live family that only
+the App read, while the App still serves, and drops the project's other kept
+reads. A family that carried over member exports from another source is not
+kept this way. Replacing a token, including a rejected one, still forgets all
+of the project's reads.
+
+**Reason:** keeping unrelated App reads preserves their fallback during a
+transient outage. Dropping the other reads when the first token is added
+prevents a lagging replica from serving data of an earlier grant again once
+the new token gives the project a grant. A revoked grant takes effect and must stop showing the kept
 family. Previously §11.3 kept serving that family until a restart, while
 §11.5 refused it. Dropping it in the shared cache covers the project
 view and later outages as well as the GET route. Forgetting at the
@@ -99,6 +109,11 @@ same-repository child refusal to `RootUnavailable` prevents a mid-walk
 revocation from falling back to `last_good`.
 
 **Rejected alternatives:**
+- Forgetting every read on each personal token save: discarded App reads whose
+  source had not changed, losing their fallback during the next outage.
+- Forgetting nothing when a first personal token is added: a replica that had
+  missed an earlier revocation could keep that grant's data, and the new token
+  would make the project appear to hold a grant again.
 - Changing `Cache.get` to check the source on a cache hit: open pull
   request #2923 changes `Cache.get`, and the check belongs to the route,
   which already chooses the project's reader.

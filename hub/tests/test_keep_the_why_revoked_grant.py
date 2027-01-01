@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, insert, select
+from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import (
     clock,
@@ -412,6 +412,178 @@ def test_a_refusal_on_a_child_config_drops_the_family_and_last_good(
     assert refused.status_code != 200, refused.text
     _nothing_served(owner, refused)
     assert not any(k[0] == project_id for k in ktw.CACHE.last_good)
+
+
+def _put_token(owner: flow.Human, monkeypatch: pytest.MonkeyPatch, token: str) -> None:
+    monkeypatch.setattr(forge_tokens, "login_of", lambda _tok: "maintainer-gh")
+    saved = owner.client.put(
+        "/api/v1/me/forge/github/token",
+        json={"token": token},
+        headers={"X-CSRF-Token": owner.csrf},
+    )
+    assert saved.status_code == 200, saved.text
+
+
+@pytest.mark.parametrize("afterwards", ["replace_token", "delete_token", "unlink_app"])
+def test_a_first_personal_token_keeps_the_app_family_through_a_transient_outage(
+    afterwards: str,
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A first personal token leaves the App as the source, also on another replica: a later
+    transient outage keeps details.last. Replacing or revoking a grant still drops the family."""
+    now = [1000.0]
+    monkeypatch.setattr(ktw, "now", lambda: now[0])
+    fake.installation = 7
+    link_id = _user_link(migrated, owner.id)
+    _read_family(owner)
+    project_id = _project_id(migrated)
+    kept = ktw.CACHE.cached(project_id)
+    assert kept is not None and kept.granted == "app"
+    saved_last_good = dict(ktw.CACHE.last_good)
+
+    announced: list[str] = []
+    real_announce = wakeups.announce_forget
+
+    def spy_announce(conn: Any, what: str) -> None:
+        announced.append(what)
+        real_announce(conn, what)
+
+    monkeypatch.setattr(wakeups, "announce_forget", spy_announce)
+    _put_token(owner, monkeypatch, OWNER_TOKEN)
+
+    assert ktw.CACHE.cached(project_id) == kept
+    assert ktw.CACHE.last_good == saved_last_good
+    assert f"repository-except-app:{project_id}" in announced
+    wakeups.forgotten(f"repository-except-app:{project_id}")
+    assert ktw.CACHE.cached(project_id) == kept
+
+    now[0] += ktw.DEFAULT_MAX_AGE + 1
+    _access(owner)._chosen.clear()
+    fake.down = True
+    answer = owner.get(WHY)
+    assert answer.status_code == 503, answer.text
+    details = answer.json()["error"]["details"]
+    assert "last" in details, answer.text
+    assert details["last"]["summary"]["entries"] == 4
+    assert SECRET in answer.text
+
+    # The fallback kept after that outage is still an App read on every replica.
+    wakeups.forgotten(f"repository-except-app:{project_id}")
+    assert ktw.CACHE.cached(project_id) is not None
+
+    fake.down = False
+    if afterwards == "replace_token":
+        _put_token(owner, monkeypatch, NARROW_TOKEN)
+    elif afterwards == "delete_token":
+        assert owner.delete("/me/forge/github/token").status_code == 204
+    else:
+        assert owner.delete(f"/me/forge/github/links/{link_id}").status_code == 204
+    assert ktw.CACHE.cached(project_id) is None
+    assert not any(k[0] == project_id for k in ktw.CACHE.last_good)
+    fake.down = True
+    _access(owner)._chosen.clear()
+    now[0] += ktw.DEFAULT_MAX_AGE + 1
+    _views_serve_nothing(owner)
+
+
+@pytest.mark.parametrize("stale", ["owner_token", "mixed", "unlinked_app"])
+def test_a_first_personal_token_drops_a_family_of_a_revoked_grant(
+    stale: str,
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This replica missed the revocation: adding a first personal token drops what the
+    revoked grant read, here and where the notice arrives, although a new grant now serves."""
+    now = [1000.0]
+    monkeypatch.setattr(ktw, "now", lambda: now[0])
+    project_id = _project_id(migrated)
+    if stale == "unlinked_app":
+        fake.installation = 7
+        link_id = _user_link(migrated, owner.id)
+        _read_family(owner)
+        kept = ktw.CACHE.cached(project_id)
+        saved_last_good = dict(ktw.CACHE.last_good)
+        assert owner.delete(f"/me/forge/github/links/{link_id}").status_code == 204
+        fake.installation = None
+    else:
+        _token(migrated, owner.id)
+        _read_family(owner)
+        fake.installation = 7
+        _user_link(migrated, owner.id)
+        if stale == "mixed":
+            # The App reads the configuration, and a member keeps the export the token read.
+            web_states = fake.web.states
+            fake.web.states = {}
+            now[0] += ktw.DEFAULT_MAX_AGE + 1
+            _access(owner)._chosen.clear()
+            mixed = owner.get(WHY)
+            fake.web.states = web_states
+            assert mixed.status_code == 200 and SECRET in mixed.text, mixed.text
+            entry = ktw.CACHE.cached(project_id)
+            assert entry is not None and entry.granted == "app" and not entry.app_only
+        kept = ktw.CACHE.cached(project_id)
+        saved_last_good = dict(ktw.CACHE.last_good)
+        assert owner.delete("/me/forge/github/token").status_code == 204
+
+    assert kept is not None
+    with ktw.CACHE.guard:
+        ktw.CACHE.entries[project_id] = kept
+        ktw.CACHE.last_good.update(saved_last_good)
+
+    announced: list[str] = []
+    real_announce = wakeups.announce_forget
+
+    def spy_announce(conn: Any, what: str) -> None:
+        announced.append(what)
+        real_announce(conn, what)
+
+    monkeypatch.setattr(wakeups, "announce_forget", spy_announce)
+    _put_token(owner, monkeypatch, OWNER_TOKEN)
+    assert ktw.CACHE.cached(project_id) is None
+
+    # Another replica hears the same notice.
+    with ktw.CACHE.guard:
+        ktw.CACHE.entries[project_id] = kept
+        ktw.CACHE.last_good.update(saved_last_good)
+    expected = (
+        f"repository:{project_id}"
+        if stale == "unlinked_app"
+        else f"repository-except-app:{project_id}"
+    )
+    assert expected in announced
+    wakeups.forgotten(expected)
+    assert ktw.CACHE.cached(project_id) is None
+    assert not any(k[0] == project_id for k in ktw.CACHE.last_good)
+
+
+def test_replacing_a_rejected_personal_token_forgets_the_app_family(
+    owner: flow.Human,
+    migrated: Engine,
+    fake: FakeForge,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rejected token is still a stored token: saving another replaces it and forgets reads."""
+
+    fake.installation = 7
+    _user_link(migrated, owner.id)
+    _token(migrated, owner.id)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.forge_token)
+            .where(t.forge_token.c.human_id == owner.id)
+            .values(status="rejected")
+        )
+    _read_family(owner)
+    project_id = _project_id(migrated)
+    assert ktw.CACHE.cached(project_id) is not None
+
+    _put_token(owner, monkeypatch, NARROW_TOKEN)
+    assert ktw.CACHE.cached(project_id) is None
 
 
 def test_replacing_the_owner_token_forgets_the_kept_family(

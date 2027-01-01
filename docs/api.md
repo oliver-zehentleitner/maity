@@ -27425,6 +27425,10 @@ good answer: that answer, and any later outage before a new successful
 read, carry no `details.last`, and the project view (§6.1) shows none of
 that family. A grant revoked in the hub (the owner's token deleted, a link
 unlinked, a token the forge refused) drops it at once, on every replica.
+Adding a first personal token keeps a family read only through the App
+while the App still serves, since the App remains the source, and drops
+other kept reads of the projects that owner's grants may have read.
+Replacing a personal token drops the kept family on every replica.
 A transient failure of the forge while the source still
 covers the repository keeps the last good answer as before.
 Every call checks whether the

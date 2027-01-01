@@ -209,8 +209,8 @@ def put_token(body: TokenIn, request: Request, caller: AnyCaller) -> JSONRespons
     except forge.ForgeUnavailableError:
         raise ApiError(503, "forge_unavailable", "the forge did not answer") from None
     with events.transaction(engine_of(request)) as conn:  # forgets again after the commit
-        forge_tokens.store(conn, key, human_id, body.token, login)
-        forge_links.forget_reads_of(conn, human_id)
+        replaced = forge_tokens.store(conn, key, human_id, body.token, login)
+        forge_links.forget_reads_of(conn, human_id, token_added=not replaced)
     return JSONResponse({"configured": True, "login": login})
 
 

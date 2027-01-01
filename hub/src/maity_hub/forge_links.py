@@ -338,7 +338,7 @@ def _drop(conn: Connection, existing: Link, login: str) -> None:
     forget_reads_of(conn, existing.human_id)
 
 
-def forget_reads_of(conn: Connection, human_id: str) -> None:
+def forget_reads_of(conn: Connection, human_id: str, *, token_added: bool = False) -> None:
     """A grant that goes (a link unlinked or no longer serving, the owner's token removed or
     refused by the forge): the Keep the Why reads of every project whose
     grants may have been that human's, here and on every replica at commit
@@ -351,6 +351,15 @@ def forget_reads_of(conn: Connection, human_id: str) -> None:
         select(p.id).where(or_(p.repository_confirmed_by == human_id, p.owner_id == human_id))
     ).scalars()
     for project_id in list(projects):
+        if token_added:
+            # The App comes before a personal token: adding a first one changes no App read
+            # while the App still serves. Anything else kept may be of a grant that went.
+            from maity_hub import forge_access
+
+            project = conn.execute(select(t.project).where(p.id == project_id)).first()
+            if project is not None and forge_access.grant_still_serves(conn, project, "app"):
+                wakeups.forget_repository_everywhere(conn, project_id, keep_app=True)
+                continue
         wakeups.forget_repository_everywhere(conn, project_id)
 
 

@@ -45,7 +45,7 @@ def login_of(token: str) -> str:
     return login
 
 
-def store(conn: Connection, key: bytes, human_id: str, token: str, login: str) -> None:
+def store(conn: Connection, key: bytes, human_id: str, token: str, login: str) -> bool:
     now = clock.now()
     columns = {
         "forge": FORGE,
@@ -65,6 +65,7 @@ def store(conn: Connection, key: bytes, human_id: str, token: str, login: str) -
     else:
         conn.execute(insert(t.forge_token).values(human_id=human_id, **columns))
     records.forge_access_changed(conn, human_id, "owner_token", "token_set", login)
+    return exists is not None  # it replaced a stored token, an active or a rejected one
 
 
 def remove(conn: Connection, human_id: str) -> bool:

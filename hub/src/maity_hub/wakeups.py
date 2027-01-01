@@ -332,12 +332,24 @@ def _forget_reads(project_id: str | None) -> None:
             cache.forget(project_id)
 
 
-def forget_repository_everywhere(conn: Connection, project_id: str) -> None:
+def _forget_except_app(project_id: str) -> None:
+    # The outsiders' cache never reads through an owner's grant (ktw_reads.OUTSIDE_CACHE).
+    ktw.CACHE.forget_except_app(project_id)
+
+
+def forget_repository_everywhere(
+    conn: Connection, project_id: str, *, keep_app: bool = False
+) -> None:
     """At once, once more after the caller's `events.transaction` has committed
     (`events.on_commit`), on every engine, and on PostgreSQL on every replica at commit. A
     forget that changes what may be read runs in an `events.transaction`: an answer kept
     before the commit never stands after it, also where no notice follows the commit."""
     _inside_transaction(conn, "forget_repository_everywhere")
+    if keep_app:
+        _forget_except_app(project_id)
+        events.on_commit(conn, lambda: _forget_except_app(project_id))
+        announce_forget(conn, f"repository-except-app:{project_id}")
+        return
     _forget_reads(project_id)
     events.on_commit(conn, lambda: _forget_reads(project_id))
     announce_forget(conn, f"repository:{project_id}")
@@ -348,6 +360,9 @@ def forgotten(payload: str) -> None:
     kind, _, rest = payload.partition(":")
     if kind == "repository" and rest:
         _forget_reads(rest)
+        return
+    if kind == "repository-except-app" and rest:
+        _forget_except_app(rest)
         return
     app_id, _, digits = rest.rpartition(":")
     # An installation id as its column holds it (`forge_link.installation_id`, a
