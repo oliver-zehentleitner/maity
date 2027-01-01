@@ -1196,10 +1196,12 @@ window.Maity = window.Maity || {};
     // occurrence that is still open is marked on its availability note in the Members tab, until
     // the Team page's Availability tab is built (web/context/members.md). The ids of those holders.
     let escalatedHolders = new Set();
+    const here = M.route.current().path;
+    const stillHere = () => M.route.current().path === here;
     async function readEscalated() {
       if (M.trust.outsider(ctx)) return new Set();
       try {
-        const open = (await M.api.getAll(ctx.base + "/duty-occurrences?state=pending")).items;
+        const open = (await M.api.getAll(ctx.base + "/duty-occurrences?state=pending", null, stillHere)).items;
         return new Set(open.filter((o) => o.escalated_at && o.holder).map((o) => o.holder.member_id));
       } catch (err) {
         // A failed read costs the marks, not the list.

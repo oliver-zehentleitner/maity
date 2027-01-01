@@ -28449,6 +28449,65 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(rvReads.some((p) => p.includes("/duty-occurrences")) && !rvReads.some((p) => p.includes("?&")),
           "calendar: occurrence addresses have one query separator " + JSON.stringify(rvReads.filter((p) => p.includes("duty-occurrences"))));
 
+
+        // Fix round (lotse 342556, 342558): inherited team roles, removed and isolated members, separated marks.
+        rvFx.duties.splice(0, rvFx.duties.length, ...rvDuties);
+        rvFx.occurrences.splice(0, rvFx.occurrences.length, ...rvOcc);
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+        const teamDuties = [["dty-fx-reviewer", "role:reviewer"], ["dty-fx-tester", "role:tester"],
+          ["dty-fx-blue", "role:blue-team"], ["dty-fx-purple", "role:purple-team"], ["dty-fx-red", "role:red-team"],
+          ["dty-fx-custom", "role:custom-blue"]];
+        for (const [id, owner] of teamDuties) rvFx.duties.push(Object.assign({}, rvDuties[0], { id, owner, title: "Team duty " + id }));
+        rvFx.occurrences.push(make("doc-fx-coder", "dty-r001", null, "pending"), make("doc-fx-reviewer", "dty-fx-reviewer", null, "pending"),
+          make("doc-fx-tester", "dty-fx-tester", null, "pending"));
+        const teamCases = [
+          [{ role: "blue-team", role_base: "blue-team" }, ["dty-r001", "dty-fx-blue"], ["doc-fx-coder"]],
+          [{ role: "purple-team", role_base: "purple-team" }, ["dty-fx-reviewer", "dty-fx-purple"], ["doc-fx-reviewer"]],
+          [{ role: "red-team", role_base: "red-team" }, ["dty-fx-tester", "dty-fx-red"], ["doc-fx-tester"]],
+          [{ role: "custom-blue", role_base: "blue-team" }, ["dty-r001", "dty-fx-blue", "dty-fx-custom"], ["doc-fx-coder"]],
+        ];
+        const teamBad = [];
+        for (const [c, wantDuties, wantOpen] of teamCases) {
+          Object.assign(rvMember, { trust: "member", role: "coder", role_base: null }, c);
+          rvReads.length = 0;
+          await calOpen("#/maintainer/maity/team/agt-d/calendar");
+          const duties = ids("Duties"), open = ids("Open occurrences");
+          const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:")).map((p) => decodeURIComponent(p).split("owner=")[1].split("&")[0]).sort();
+          const wantAsked = ["role:" + c.role, "role:" + c.role_base, "role:" + win.Maity.trust.countsAs(c.role_base)].filter((v, i, a) => a.indexOf(v) === i).sort();
+          const teamIds = ["dty-r001", "dty-fx-reviewer", "dty-fx-tester", "dty-fx-blue", "dty-fx-purple", "dty-fx-red", "dty-fx-custom"];
+          const gotDuties = teamIds.filter((id) => duties.includes(id)).sort();
+          const gotOpen = ["doc-fx-coder", "doc-fx-reviewer", "doc-fx-tester"].filter((id) => open.includes(id)).sort();
+          if (asked.join() !== wantAsked.join() || gotDuties.join() !== wantDuties.slice().sort().join() || gotOpen.join() !== wantOpen.join())
+            teamBad.push({ c, asked, wantAsked, gotDuties, gotOpen });
+        }
+        expect(!teamBad.length, "calendar: a security team, and a custom role on one, reads the duties of the role it counts as " + JSON.stringify(teamBad));
+        const goneBad = [];
+        for (const c of [{ removed_at: recent }, { isolated: { since: recent, by: "hub", reason: null } }]) {
+          Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+          Object.assign(rvMember, rvSaved, { trust: "member", role: "coder", role_base: "coder" }, c);
+          rvReads.length = 0;
+          await calOpen("#/maintainer/maity/team/agt-d/calendar");
+          const asked = rvReads.filter((p) => decodeURIComponent(p).includes("/duties?owner=role:"));
+          if (asked.length || ids("Duties").includes("dty-r001") || ids("Open occurrences").includes("doc-fx-coder")) goneBad.push({ c, asked, duties: ids("Duties") });
+        }
+        expect(!goneBad.length, "calendar: a removed or isolated member reads no role duties " + JSON.stringify(goneBad));
+        Object.keys(rvMember).forEach((k) => { delete rvMember[k]; });
+        Object.assign(rvMember, rvSaved);
+        await calOpen("#/maintainer/maity/team/agt-b/calendar");
+        const sepBad = [];
+        for (const id of ["doc-r003", "doc-b010", "doc-c002"]) {
+          const li = main.querySelector('li[data-occurrence="' + id + '"]');
+          const marks = li && li.querySelector(".calendar-marks");
+          if (!marks) { sepBad.push([id, "no marks"]); continue; }
+          const kids = Array.from(marks.childNodes);
+          const spans = kids.filter((n) => n.tagName === "SPAN").length;
+          for (let i = 1; i < kids.length; i++)
+            if (kids[i].tagName === "SPAN" && kids[i - 1].tagName === "SPAN") sepBad.push([id, "two marks touch"]);
+          if (spans > 1 && !kids.some((n) => !n.tagName && /\s/.test(n.textContent))) sepBad.push([id, "no space"]);
+        }
+        expect(!sepBad.length && main.querySelector('li[data-occurrence="doc-r003"] .calendar-marks').querySelectorAll("span").length >= 2,
+          "calendar: the marks of an occurrence are separated by spaces " + JSON.stringify(sepBad));
         // The reader leaves as the first page is asked: no further page of that list is asked for.
         const rvCurrent = win.Maity.route.current;
         const rvAsked = win.Maity.api.fixtureAsked;

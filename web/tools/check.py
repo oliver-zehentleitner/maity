@@ -2257,6 +2257,53 @@ def _js_builtin_items(src):
     return items, line, problems
 
 
+def _hub_str_map(node):
+    """A hub dict of string to string (scopes.COUNTS_AS) as a dict; None for anything else, so a
+    mapping written another way is a finding, never a silent pass."""
+    if not isinstance(node, ast.Dict):
+        return None
+    out = {}
+    for key, value in zip(node.keys, node.values):
+        if key is None or not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
+            return None
+        if not (isinstance(value, ast.Constant) and isinstance(value.value, str)):
+            return None
+        if key.value in out:
+            return None
+        out[key.value] = value.value
+    return out
+
+
+_JS_PAIR = re.compile(r'"(' + LIST_WORD + r')": "(' + LIST_WORD + r')"')
+
+
+def _js_str_map(src, name):
+    """`const NAME = { "a": "b", ... };` of a script on one line, in that one written form: (dict, line, None);
+    (None, line, (line, sentence)) when it is not canonical or not the one declaration; (None, 1, None)
+    when the script has no such declaration."""
+    m, problem = _js_declaration(src, name, r"\{")
+    if problem:
+        return None, problem[0], problem
+    if not m:
+        return None, 1, None
+    line = _line_at(src, m.start())
+    eol = src.find("\n", m.end())
+    text = src[m.end():eol if eol >= 0 else len(src)]
+    if not text.endswith(" };"):
+        return None, line, (line, "the mapping is not closed by ` };` on its line")
+    body = text[:-3].strip()
+    out = {}
+    if body:
+        for part in body.split(", "):
+            pair = _JS_PAIR.fullmatch(part)
+            if not pair:
+                return None, line, (line, "`%s` is not a pair of double-quoted words" % part)
+            if pair.group(1) in out:
+                return None, line, (line, "`%s` stands twice" % pair.group(1))
+            out[pair.group(1)] = pair.group(2)
+    return out, line, None
+
+
 def check_hub_lists():
     """The word lists js/api.js (the fixture hub) and js/app.js copy from the hub are the hub's
     (tsk-808exssdj9wt): the reserved first segments (paths.RESERVED_FIRST), the slug words
@@ -2377,6 +2424,23 @@ def check_hub_lists():
                 if key in hub_roles and set(roles) != set(hub_roles[key]):
                     finding(settings_js, line, "BUILTIN_ITEMS %s is for %s, the hub's rules.py BUILTIN_ITEMS for %s"
                             % (key, sorted(roles), sorted(hub_roles[key])))
+    # The security teams and the roles they count as (scopes.COUNTS_AS, §2.3): js/trust.js keeps the
+    # copy the Calendar tab and the role questions read (tsk-sx4vcn1184r9).
+    trust_js = os.path.join(ROOT, "js", "trust.js")
+    node = hub["scopes"].get("COUNTS_AS")
+    hub_counts = _hub_str_map(node) if node is not None else None
+    if hub_counts is None:
+        finding(HUB_SRC_FILES["scopes"], node.lineno if node is not None else 1,
+                "COUNTS_AS is not a dict of string to string, the form tools/check.py check_hub_lists reads")
+    else:
+        listed, line, problem = _js_str_map(read(trust_js), "COUNTS_AS")
+        if problem:
+            finding(trust_js, problem[0], "COUNTS_AS is not in the canonical form tools/check.py check_hub_lists reads: %s" % problem[1])
+        elif listed is None:
+            finding(trust_js, 1, "no `const COUNTS_AS = {...}` to compare with hub/src/maity_hub/scopes.py COUNTS_AS")
+        elif listed != hub_counts:
+            finding(trust_js, line, "COUNTS_AS is %s, the hub's scopes.py COUNTS_AS %s"
+                    % (json.dumps(listed, sort_keys=True), json.dumps(hub_counts, sort_keys=True)))
     # The paths a running window lets through, compared as text. The hub's regex is
     # `re.compile` of one string and nothing else, holding the two named exceptions at fixed
     # places: `bootstrap|` right after `health|maintenance|` (the fixture answers GET /bootstrap

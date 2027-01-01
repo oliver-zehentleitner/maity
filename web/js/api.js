@@ -3707,6 +3707,12 @@ window.Maity = window.Maity || {};
   // [method, pattern, handler(match, body, path, query, headers)]. One row per
   // endpoint the views use; the patterns match the path below /api/v1
   // without the query string. `headers` is set on a call that sends one.
+  // An agent with trust outside reads no duty and no occurrence (§21.1), as the hub's routes answer an empty list.
+  const readsNoDuty = (slug, path) => {
+    const who = caller(slug, path).member;
+    const row = ((fixtures()[slug + "/members.json"] || { items: [] }).items.find((x) => x.id === who.id));
+    return (row ? row.trust : fixtureAs ? null : trustIn(slug)) === "outside";
+  };
   const routes = [
     // §16.9, "Explore, signed in": every project with a page now, `{name, full_name}` alone, by its
     // name without regard to case, then the full name; the same for everyone (starrable, above).
@@ -6211,7 +6217,7 @@ window.Maity = window.Maity || {};
     ["GET", /^\/projects\/([^/]+)\/duties$/, (m, body, path, query) => {
       project(m[1], path);
       const data = fixtures()[m[1] + "/duties.json"] || { duties: [] };
-      let items = (data.duties || []).slice();
+      let items = readsNoDuty(m[1], path) ? [] : (data.duties || []).slice();
       const owner = query.get("owner"), enabled = query.get("enabled");
       if (owner !== null) {
         if (owner.startsWith("role:")) items = items.filter((d) => d.owner === owner);
@@ -6232,7 +6238,7 @@ window.Maity = window.Maity || {};
       project(m[1], path);
       const data = fixtures()[m[1] + "/duties.json"] || { duties: [], occurrences: [] };
       const duties = new Map((data.duties || []).map((d) => [d.id, d]));
-      let items = (data.occurrences || []).slice();
+      let items = readsNoDuty(m[1], path) ? [] : (data.occurrences || []).slice();
       const holder = query.get("holder"), state = query.get("state"), duty = query.get("duty"), offered = query.get("offered_to");
       if (offered !== null && offered !== "me") fail(400, "invalid", "offered_to is me", path, { fields: { offered_to: "format" } });
       if (holder !== null && holder !== "me") items = items.filter((o) => o.holder && o.holder.member_id === holder);

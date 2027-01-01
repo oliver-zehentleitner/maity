@@ -281,7 +281,7 @@ window.Maity = window.Maity || {};
   // duties a substitute holds under cover; and the last 30 days of them, `missed` marked.
   const CALENDAR_DAYS = 30;
   // Control, bidi and tag characters, shown as escapes as the CLI shows them (§21.1, "Whose text").
-  const DUTY_HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
+  const DUTY_HIDDEN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu;
   const dutyShown = (text) => String(text == null ? "" : text).replace(DUTY_HIDDEN, (c) => {
     const cp = c.codePointAt(0);
     return cp < 0x100 ? "\\x" + cp.toString(16).padStart(2, "0") : "\\u{" + cp.toString(16) + "}";
@@ -332,7 +332,9 @@ window.Maity = window.Maity || {};
     if (duty && String(duty.owner || "").startsWith("role:")) marks.push(h("span", { class: "muted calendar-role" }, M.t("calendar.role_duty", { role: duty.owner.slice(5) })));
     if (!o.holder && o.state === "pending") marks.push(h("span", { class: "muted" }, M.t("calendar.offered")));
     return h("li", { "data-occurrence": o.id, class: o.state === "missed" ? "calendar-occurrence missed" : "calendar-occurrence" },
-      h("p", null, h("span", null, M.t("calendar.due", { when: formatTime(o.due_at) })), " ", marks),
+      h("p", { class: "calendar-occurrence-line" }, h("span", null, M.t("calendar.due", { when: formatTime(o.due_at) })), " ",
+        // A space between the marks, so they read as separate words; the marks wrap with a gap (css/app.css).
+        h("span", { class: "calendar-marks" }, marks.flatMap((mark, i) => (i ? [" ", mark] : [mark])))),
       dutyText(ctx, o));
   }
   // Every page of a list, newest first, until a page ends before `until` (occurrences) or the end.
@@ -360,10 +362,14 @@ window.Maity = window.Maity || {};
     const stillHere = () => M.route.current().path === here;
     let duties, occurrences, pending;
     try {
-      // §21.1: a guest, an outside agent, a proxy, an expert and a steward are never offered a role's duty.
+      // §21.1, §21.2: a guest, an outside agent, a proxy, an expert and a steward are never offered a role's duty,
+      // and neither is a removed or an isolated member.
       const excluded = ["proxy", "expert", "steward"];
-      const hasRoles = !["guest", "outside"].includes(m.trust) && !excluded.includes(m.role) && !excluded.includes(m.role_base);
-      const roles = hasRoles ? [...new Set([m.role, m.role_base].filter(Boolean))] : [];
+      const hasRoles = !["guest", "outside"].includes(m.trust) && !excluded.includes(m.role) && !excluded.includes(m.role_base)
+        && !m.removed_at && !m.isolated;
+      // The roles whose duties the member may be offered (§21.2): its role, its base, and the role a security
+      // team counts as (M.trust.countsAs, the hub's COUNTS_AS).
+      const roles = hasRoles ? [...new Set([m.role, m.role_base, m.role_base ? M.trust.countsAs(m.role_base) : null].filter(Boolean))] : [];
       const owners = ["member:" + m.id].concat(roles.map((r) => "role:" + r));
       const lists = await Promise.all(owners.map((o) => readPages(ctx.base + "/duties?owner=" + encodeURIComponent(o), undefined, stillHere)));
       if (!stillHere()) return;

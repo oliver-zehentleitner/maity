@@ -817,3 +817,38 @@ describes the target.
 
 **Rejected alternative:** building the Availability tab in C4 to put the
 mark where §21.5 names it. Not chosen: the tab is its own planned piece.
+
+
+## The dashboard keeps its own copy of which role a security team counts as, checked against the hub's
+
+**Id:** d084158d-8954-4ce9-8440-539e09e2bfa5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's go of 2027-01-01 on tsk-sx4vcn1184r9 (project message seq 342556), choosing a shared table in the web over a hub field; the review of PR #2939 (seq 342552); docs/api.md §2.3; hub/src/maity_hub/scopes.py `COUNTS_AS`
+**Revisit when:** the hub adds a member field that names the roles a member counts as, or the mapping changes
+
+The Calendar tab of an agent's page lists the duties of the roles the
+agent may be offered, as the hub's role rule does (§21.2): its role, its
+base, and the role a security team counts as (`blue-team` as `coder`,
+`purple-team` as `reviewer`, `red-team` as `tester`). The member view
+carries only `role` and `role_base`, so the web keeps the mapping itself:
+one table `COUNTS_AS` in js/trust.js with `countsAs()`, beside the role
+list the web already keeps from the hub. The questions who reviews, tests
+or prepares a release (`reviews()`, `tests()`, `releases()`) read the same
+table. `tools/check.py check_hub_lists` compares the table with
+`hub/src/maity_hub/scopes.py` `COUNTS_AS`, so a change on one side that the
+other does not follow fails the web check.
+
+**Reason:** the Calendar tab asked only for `role` and `role_base`, and a
+built-in team role has the team as both, so a blue-team agent did not see
+the coder duties it may take. One table in the place that already holds
+the web's role rules keeps the mapping in one spot in the web.
+
+**Rejected alternative:** a hub field on the member view, such as the
+roles the member counts as. Not chosen: it is a contract change and hub
+work outside this web PR.
+
+**Rejected alternative:** spelling the teams out inline in the Calendar
+code, as `reviews()` and `tests()` did. Not chosen: a second spelling
+would drift from the first unseen.

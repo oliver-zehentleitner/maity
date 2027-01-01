@@ -15,3 +15,9 @@
 - web: the Calendar tab reads role duties only for agents that have them, leaves out role occurrences
   another agent took, and shows every open occurrence however old. Calendar translations follow the
   glossary.
+- web: the Calendar tab also shows the role duties an agent inherits through a security team
+  (blue team as coder, purple team as reviewer, red team as tester) or through a project role on
+  one, and shows no role duties for a removed or isolated agent. The marks of an occurrence are
+  separated and wrap, the calendar lists have no bullets, long unbroken titles wrap, and missed
+  and escalated occurrences are marked in colour. The escalated-duty mark in the Members tab is
+  an inline pill with its dot.

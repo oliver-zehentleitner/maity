@@ -108,17 +108,23 @@ expect(excluded('WORK_ROLES = tuple(r for r in OTHER if r not in ("ops",))\n') i
        "WORK_ROLES over another list is not read as the roles'")
 
 
-def run(edit_hub=None, edit_api=None, edit_settings=None):
+def run(edit_hub=None, edit_api=None, edit_settings=None, edit_trust=None):
     """check_hub_lists on copies of the real hub sources and scripts, one of them edited; the
     findings it gives."""
     with tempfile.TemporaryDirectory() as tmp:
         web = os.path.join(tmp, "web")
         os.makedirs(os.path.join(web, "js"))
-        for name in ("api.js", "app.js", "project-settings.js"):
+        for name in ("api.js", "app.js", "project-settings.js", "trust.js"):
             shutil.copy(os.path.join(check.ROOT, "js", name), os.path.join(web, "js", name))
         if edit_settings:
             old, new = edit_settings
             path = Path(web, "js", "project-settings.js")
+            text = path.read_text(encoding="utf-8")
+            assert old in text, old
+            path.write_text(text.replace(old, new, 1), encoding="utf-8")
+        if edit_trust:
+            old, new = edit_trust
+            path = Path(web, "js", "trust.js")
             text = path.read_text(encoding="utf-8")
             assert old in text, old
             path.write_text(text.replace(old, new, 1), encoding="utf-8")
@@ -300,6 +306,24 @@ mo_line = api_src[:api_src.index(MO)].count("\n") + 1
 got = run(edit_api=("  " + MO, "  // const MAINTENANCE_OPEN = /^\\/(health|maintenance|other)$/;\n  " + MO))
 expect(len(got) == 1 and got[0].startswith("js/api.js:%d:" % (mo_line + 1)) and "`const MAINTENANCE_OPEN` stands 2 times" in got[0],
        "MAINTENANCE_OPEN: a commented-out copy above the live regex is a finding, never the copy compared", got)
+
+# --- COUNTS_AS: the security teams and the roles they count as, js/trust.js against scopes.py.
+CA = 'const COUNTS_AS = { "red-team": "tester", "blue-team": "coder", "purple-team": "reviewer" };'
+got = run(edit_trust=(CA, 'const COUNTS_AS = { "red-team": "tester", "blue-team": "reviewer", "purple-team": "reviewer" };'))
+expect(len(got) == 1 and got[0].startswith("js/trust.js:") and "COUNTS_AS is" in got[0],
+       "COUNTS_AS: a team counting as another role in the web is a difference", got)
+got = run(edit_hub=("scopes", '"blue-team": "coder"', '"blue-team": "coder", "green-team": "writer"'))
+expect(len(got) == 1 and got[0].startswith("js/trust.js:") and "green-team" in got[0],
+       "COUNTS_AS: a team the hub adds and the web lacks is a difference", got)
+got = run(edit_trust=(CA, CA.replace('"red-team"', "'red-team'")))
+expect(len(got) == 1 and "COUNTS_AS is not in the canonical form" in got[0],
+       "COUNTS_AS: a single-quoted key is a finding, never read past", got)
+got = run(edit_trust=("  " + CA, "  // " + CA + "\n  " + CA))
+expect(len(got) == 1 and "stands 2 times" in got[0],
+       "COUNTS_AS: a commented-out copy above the live mapping is a finding", got)
+got = run(edit_hub=("scopes", 'COUNTS_AS = {"red-team": "tester"', 'COUNTS_AS = {"red-team": ["tester"]'))
+expect(len(got) == 1 and "scopes.py" in got[0] and "COUNTS_AS is not a dict" in got[0],
+       "COUNTS_AS: a hub mapping that is no dict literal is a finding", got)
 
 print("all ok" if not failures else "%d failure(s)" % failures)
 sys.exit(1 if failures else 0)
