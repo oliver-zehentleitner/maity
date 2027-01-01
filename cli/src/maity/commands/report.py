@@ -196,7 +196,7 @@ def _probed_pr(
             continue
         sha, state, url = pr.get("head_sha"), pr.get("state"), pr.get("url")
         title = str(pr.get("title")) if isinstance(pr.get("title"), str) else ""
-        if not (isinstance(sha, str) and _SHA.match(sha)) or not isinstance(state, str):
+        if not (isinstance(sha, str) and _SHA.fullmatch(sha)) or not isinstance(state, str):
             continue
         # The probe's URL names the host it read: a link to the same path and number on
         # another host (a project moved between hosts) is not this pull request.
