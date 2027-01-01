@@ -112,6 +112,12 @@ window.Maity = window.Maity || {};
       }
       if (keepFocus) btn.focus();
     }
+    // A failed request re-enables the button it disabled; a browser drops the focus from a button
+    // while it is disabled, to the body. The focus goes back to the button, unless the user moved
+    // it elsewhere meanwhile.
+    const restoreFocus = (btn) => {
+      if (btn && (document.activeElement === btn || document.activeElement === document.body)) btn.focus();
+    };
     async function toggle(next, btn) {
       btn.disabled = true;
       status.busy(next ? M.t("person.follow.saving") : M.t("person.unfollow.saving"));
@@ -124,6 +130,7 @@ window.Maity = window.Maity || {};
       } catch (err) {
         status.fail(next ? M.t("person.follow.failed") : M.t("person.unfollow.failed"), err);
         btn.disabled = false;
+        restoreFocus(btn);
       }
     }
     draw(false);
@@ -143,6 +150,10 @@ window.Maity = window.Maity || {};
       status.el, list, more);
     let cursor = null;
     let loading = false;
+    // As followControl's: back to the button a failed request re-enabled, unless the focus moved on.
+    const restoreFocus = (btn) => {
+      if (btn && (document.activeElement === btn || document.activeElement === document.body)) btn.focus();
+    };
     const items = () => list.querySelectorAll("li.follow-item");
     // The empty state once nothing is left to show and no further page can bring a row.
     const showEmpty = () => {
@@ -163,13 +174,17 @@ window.Maity = window.Maity || {};
           h("span", { class: "muted" }, " ", M.t("person.handle", { handle: item.handle }),
             item.since ? [" · ", M.dom.formatTime(item.since)] : null)));
       if (opts.canUnfollow) {
+        // Each row's own line for its Unfollow: a later success on another row, or a page load,
+        // writes the section's line and must not take this row's failure away.
+        const rowStatus = M.statusLine();
+        rowStatus.el.classList.toggle("follow-row-status", true);
         const btn = h("button", {
           type: "button",
           class: "small follow-unfollow",
           "aria-label": M.t("person.unfollow.label", { name: item.display_name || item.handle }),
           onclick: async () => {
             btn.disabled = true;
-            status.busy(M.t("person.unfollow.saving"));
+            rowStatus.busy(M.t("person.unfollow.saving"));
             try {
               await M.api.del("/people/" + encodeURIComponent(item.handle) + "/contact");
               const hadFocus = li.contains(document.activeElement);
@@ -178,16 +193,16 @@ window.Maity = window.Maity || {};
               const at = rows.indexOf(li);
               const next = rows[at + 1] || null, prev = at > 0 ? rows[at - 1] : null;
               li.remove();
-              status.done();
               showEmpty();
               if (hadFocus || document.activeElement === document.body) focusFrom(next, prev);
             } catch (err) {
-              status.fail(M.t("person.unfollow.failed"), err);
+              rowStatus.fail(M.t("person.unfollow.failed"), err);
               btn.disabled = false;
+              restoreFocus(btn);
             }
           },
         }, M.t("person.unfollow"));
-        append(li, btn);
+        append(li, btn, rowStatus.el);
       }
       return li;
     };
@@ -205,6 +220,7 @@ window.Maity = window.Maity || {};
       } catch (err) {
         status.fail(opts.failed, err);
         if (pressed) pressed.disabled = false;
+        restoreFocus(pressed);
         loading = false;
         return;
       }

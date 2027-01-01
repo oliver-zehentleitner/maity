@@ -31428,13 +31428,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await fSettle();
       const twice = { reads: reads.length, rows: fHandles(), more: !!fMore() };
       failNext = true;
-      fMore().click(); await fSettle();
-      const failed = { disabled: fMore() ? fMore().disabled : null, rows: fHandles(), said: text(fFollowing()) };
+      // Pressed from the keyboard: a browser drops the focus from the disabled button to the body, and the
+      // failed read gives it back (review 342441, P3).
+      focusFollows = true;
+      fMore().focus(); fMore().click(); document.activeElement = document.body; await fSettle();
+      const failed = { disabled: fMore() ? fMore().disabled : null, rows: fHandles(), said: text(fFollowing()), focused: document.activeElement === fMore() };
+      focusFollows = false; document.activeElement = undefined;
       fMore().click(); await fSettle();
       expect(disabledWhile && twice.reads === 1 && twice.rows === "anna,wolfgang" && twice.more
-        && failed.disabled === false && failed.rows === "anna,wolfgang" && failed.said.includes("try later")
+        && failed.disabled === false && failed.rows === "anna,wolfgang" && failed.said.includes("try later") && failed.focused
         && fHandles() === "anna,wolfgang,ben" && !fMore() && reads.length === 3,
-        "follow: Load more pressed twice while a page loads reads it once, a failed read enables it again for a retry "
+        "follow: Load more pressed twice while a page loads reads it once, a failed read enables it again for a retry and gives it the focus back "
         + JSON.stringify([disabledWhile, twice, failed, fHandles(), reads.length]));
       win.Maity.api.get = fGet;
     }
@@ -31507,6 +31511,81 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(hash === "#/account" && !main.querySelector("section.follow-following") && !seen.length && !tabs.includes("Following"),
         "follow: a non-human on /account/following is redirected to /account without calling /me/contacts or /me/contact-of "
         + JSON.stringify([hash, seen, tabs]));
+    }
+    // Fix round (review 342441): each row keeps its own Unfollow failure, and a failed Follow, Unfollow or
+    // Load more gives the keyboard focus back to the button that started it.
+    {
+      const pendingDel = {};
+      let pageAnswer = null;
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("ben", "Ben")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return new Promise((resolve) => { pageAnswer = () => resolve({ items: [fItem("carla", "Carla")], next_cursor: null }); });
+        return fGet(p);
+      };
+      win.Maity.api.del = (p) => new Promise((resolve, reject) => { pendingDel[p] = { resolve, reject }; });
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowOf = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"]');
+      const rowBtn = (handle) => rowOf(handle) && rowOf(handle).querySelector("button.follow-unfollow");
+      const rowSaid = (handle) => (rowOf(handle) ? text(rowOf(handle)) : "");
+      const sectionSaid = () => text(fFollowing().querySelector("p.send-status"));
+      rowBtn("anna").click(); rowBtn("ben").click(); await fSettle();
+      pendingDel["/people/anna/contact"].reject(new win.Maity.api.ApiError("anna refused", 503, "/people/anna/contact", "unavailable"));
+      await fSettle();
+      const afterAnna = { anna: rowSaid("anna").includes("anna refused"), enabled: !rowBtn("anna").disabled };
+      pendingDel["/people/ben/contact"].resolve({});
+      await fSettle();
+      const afterBen = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
+      fMore().click(); await fSettle();
+      pageAnswer(); await fSettle();
+      const afterPage = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
+      // Anna tried again and it works: her row and its failure go together.
+      rowBtn("anna").click(); await fSettle();
+      pendingDel["/people/anna/contact"].resolve({});
+      await fSettle();
+      expect(afterAnna.anna && afterAnna.enabled && afterBen.rows === "anna" && afterBen.anna
+        && afterPage.rows === "anna,carla" && afterPage.anna && fHandles() === "carla",
+        "follow: a row's failed Unfollow stays said in that row when another row's Unfollow succeeds and when a page loads "
+        + JSON.stringify([afterAnna, afterBen, afterPage, fHandles()]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    {
+      focusFollows = true; document.activeElement = undefined;
+      const refused = (p) => Promise.reject(new win.Maity.api.ApiError("not now", 503, p, "unavailable"));
+      // Follow on /<handle>, refused after the press.
+      win.Maity.api.put = (p) => refused(p);
+      await go("#/wolfgang"); await fSettle();
+      const fb = pvView().querySelector("button.person-follow-btn");
+      fb.focus(); fb.click(); document.activeElement = document.body; await fSettle();
+      const followBack = document.activeElement === fb && !fb.disabled && text(pvView()).includes("not now");
+      // Moved elsewhere while it ran: the focus stays there.
+      const elsewhere = pvView().querySelector("a");
+      fb.focus(); fb.click(); elsewhere.focus(); await fSettle();
+      const followKept = document.activeElement === elsewhere;
+      win.Maity.api.put = fPut;
+      // Unfollow in the Following list, refused after the press.
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("ben", "Ben")], next_cursor: "contacts:1" });
+        if (p.startsWith("/me/contacts?limit=50&cursor=")) return refused(p);
+        return fGet(p);
+      };
+      win.Maity.api.del = (p) => refused(p);
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowBtn = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"] button.follow-unfollow');
+      rowBtn("anna").focus(); rowBtn("anna").click(); document.activeElement = document.body; await fSettle();
+      const rowBack = document.activeElement === rowBtn("anna") && !rowBtn("anna").disabled;
+      rowBtn("ben").focus(); rowBtn("ben").click(); rowBtn("anna").focus(); await fSettle();
+      const rowKept = document.activeElement === rowBtn("anna");
+      // Load more, refused after the press, and moved elsewhere meanwhile.
+      const more = fMore();
+      more.focus(); more.click(); rowBtn("ben").focus(); await fSettle();
+      const moreKept = document.activeElement === rowBtn("ben") && !fMore().disabled;
+      focusFollows = false; document.activeElement = undefined;
+      expect(followBack && followKept && rowBack && rowKept && moreKept,
+        "follow: a failed Follow, Unfollow or Load more gives the focus back to its button, unless the focus moved elsewhere meanwhile "
+        + JSON.stringify([followBack, followKept, rowBack, rowKept, moreKept]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
     }
     expect(win.Maity.t("public_profile.links.friends") === "People you follow",
       "follow: links_visible friends text drops the not-there-yet note");

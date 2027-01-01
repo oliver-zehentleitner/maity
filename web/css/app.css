@@ -2402,6 +2402,10 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .follow-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .follow-who a { font-weight: 600; }
 .follow-more { margin-top: var(--s2); }
+/* A row's own Unfollow line, under the row and only while it says something. */
+.follow-item { flex-wrap: wrap; }
+.follow-item > .follow-row-status { flex-basis: 100%; margin: 0; }
+.follow-item > .follow-row-status:empty { display: none; }
 .person-bio { white-space: pre-wrap; overflow-wrap: anywhere; }
 .person-links, .person-projects, .person-members { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
 /* A person's agents (§16.9, "A person's agents"), in the person view and on the visitor's page: each

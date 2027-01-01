@@ -10,3 +10,10 @@
 
 - web: `links_visible`'s `friends` option now reads "People you follow" across
   all ten catalogs, dropping the "following is not there yet" note.
+
+### Fixed
+
+- web: in the Following list, a failed Unfollow is said in its own row, so a
+  later success on another row or a page load no longer erases it; a failed
+  Follow, Unfollow or Load more gives the keyboard focus back to its button
+  unless the focus moved elsewhere meanwhile.

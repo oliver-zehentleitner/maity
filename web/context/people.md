@@ -115,3 +115,25 @@ adding another script to the shell budget.
   mirrors what a reader sees of a profile (§6.29).
 - Showing follower/following counts or a "followed by" badge on `/<handle>`:
   rejected by §6.29 to avoid turning invitation consent into a reach metric.
+
+**Row errors and focus after a refusal (review of PR #2924, 2027-01-01):**
+each row of the Following list has its own status line for its Unfollow
+(`follow-row-status` in `js/person.js`); the section's status line says only
+what reading the list says, its loading and a failed page. A row's failure
+stays in that row until that row is tried again or removed. When a Follow,
+a list Unfollow or Load more is refused, the focus goes back to the button
+that started it if the focus is still on that button or on the body (a
+browser drops it from a button while the button is disabled), and stays
+where it is if the user moved it elsewhere meanwhile.
+
+**Reason:** one shared status line let a later success on another row, or a
+page load, erase a row's failure while that row stayed in the list, so the
+reader lost the only sign that the Unfollow had not happened. A refusal
+that arrives after the press left keyboard users on the body, away from the
+button they would retry with.
+
+**Rejected alternative:** serialize the list's actions, so one Unfollow or
+page load runs at a time and its result stays until the next one starts.
+Rejected because it makes independent rows wait for each other, and a
+failure would still be replaced once the next action starts; a line per row
+keeps each failure with the row it belongs to and lets rows act in parallel.
