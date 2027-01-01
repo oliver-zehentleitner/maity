@@ -69,7 +69,7 @@ class BlobStore(Protocol):
 
     def keys_page(
         self, project: str, *, after: str | None = None, limit: int
-    ) -> tuple[list[str], str | None]: ...
+    ) -> tuple[list[str], str | None, int]: ...
 
 
 def split_key(key: str) -> tuple[str, str]:
@@ -152,14 +152,15 @@ class LocalStore:
 
     def keys_page(
         self, project: str, *, after: str | None = None, limit: int
-    ) -> tuple[list[str], str | None]:
+    ) -> tuple[list[str], str | None, int]:
         """At most `limit` blob keys of `project` strictly after `after`, in ascending order,
-        and the cursor for the next page (or None when the folder is exhausted)."""
+        the cursor for the next page (or None when the folder is exhausted), and the number of
+        keys charged to the sweep budget."""
         if limit < 1:
             raise ValueError("limit must be positive")
         folder = self.root / project
         if not folder.is_dir():
-            return [], None
+            return [], None, 0
         after_name = after.partition("/")[2] if after is not None else None
         with os.scandir(folder) as entries:
             names = heapq.nsmallest(
@@ -173,7 +174,7 @@ class LocalStore:
             )
         more = len(names) > limit
         page = [f"{project}/{name}" for name in names[:limit]]
-        return page, (page[-1] if more else None)
+        return page, (page[-1] if more else None), len(page)
 
 
 # The object metadata the hub writes with every blob (`x-amz-meta-sha256`): a copy compares it
@@ -332,10 +333,11 @@ class S3Store:
 
     def keys_page(
         self, project: str, *, after: str | None = None, limit: int
-    ) -> tuple[list[str], str | None]:
-        """One page of at most `limit` blob keys of `project` strictly after `after`, and
-        the cursor for the next page (or None when the listing is exhausted). Non-blob
-        objects under the prefix are skipped while still advancing the cursor past them."""
+    ) -> tuple[list[str], str | None, int]:
+        """One page of at most `limit` objects of `project` strictly after `after`: its blob
+        keys, the cursor for the next page (or None when the listing is exhausted), and the
+        number of raw objects read. Non-blob objects under the prefix are skipped while still
+        advancing the cursor past them and counting against the sweep budget."""
         if limit < 1:
             raise ValueError("limit must be positive")
         params: dict[str, Any] = {
@@ -359,8 +361,8 @@ class S3Store:
                 continue
             found.append(key)
         if page.get("IsTruncated") and contents:
-            return found, str(contents[-1]["Key"])
-        return found, None
+            return found, str(contents[-1]["Key"]), len(contents)
+        return found, None, len(contents)
 
 
 def _date(answer: dict[str, Any]) -> float | None:

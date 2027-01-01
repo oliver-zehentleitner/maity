@@ -486,7 +486,7 @@ it hashes the value as ASCII.
 **Id:** 1aa80b78-df70-4c36-9e6a-7447aaa62fdd
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** inferred
 **Source:** implementation session, 2026-12-31 (follow-up card tsk-yvx7j9hhvmec to #2634; coordinator preference to avoid a database migration where an in-memory cursor is sound)
 **Revisit when:** an instance's attachment store grows large enough that pod restarts happen faster than one full sweep cycle (~24,000 blobs per hour at the default budget and 5-minute interval), so keys near the end of the listing are starved across deploys
 **See:** attachments.md#the-sweep-keeps-the-database-and-the-blob-store-equal-and-does-not-trust-a-young-blob — 02fb33e3-0fc5-4140-8e33-016045fefdbb — as of 2026-12-31
@@ -499,7 +499,9 @@ capped at `KEYS_PER_PASS` (2,000) listed keys per pass. `LocalStore.keys_page` s
 `os.scandir` and `heapq.nsmallest` so it holds at most `limit + 1` names in memory;
 `S3Store.keys_page` calls `list_objects_v2` with `MaxKeys` and `StartAfter` (the last raw S3
 object key, so non-blob objects under the prefix are skipped without stalling and a deleted
-cursor key still advances cleanly). `Worker` keeps a `SweepState` in memory with one cursor
+cursor key still advances cleanly). `S3Store.keys_page` also returns the number of raw objects
+in each page, and the sweep charges that number, including skipped non-blob objects on both
+truncated and final pages. `Worker` keeps a `SweepState` in memory with one cursor
 per project plus `after_project` to rotate across projects in sorted order so a large project
 cannot starve smaller ones. The one-shot CLI clean-up in `copy-to-s3` passes `keys_budget=None`
 so it still cleans and counts the whole bucket while reading it page by page. Deletion rules,
@@ -514,7 +516,21 @@ through `worker_run`, each pod monotonically advances its own cursor across the 
 restarting from the beginning after a pod restart is safe and idempotent. At 2,000 blobs every
 5 minutes (24,000/hour), a full scan completes well within normal pod uptime.
 
+**Evidence by part:** the card requires paged sources, progress kept across runs, a fixed
+budget per pass, and unchanged deletion rules and lock rechecks; the coordinator's preference for
+an in-memory cursor without a database migration where that is sound is also confirmed (2026-12-31).
+Review on 2027-01-01 confirmed that the budget must count every raw S3 key consumed, skipped
+entries included, on mixed and final pages. The specific budgets (500 expired pending uploads
+and 2,000 listed keys), the project rotation, and the remaining implementation choices were made
+by the author and have not been confirmed by the coordinator.
+
 **Rejected alternatives:**
+- **Charging only the blob keys left after filtering:** a page with one valid blob among hundreds
+  of non-blob objects would cost almost nothing, so listing work could far exceed the budget.
+- **Charging the full requested page size for every truncated S3 page:** bounds truncated pages,
+  but leaves final pages undercharged unless those are handled separately, and overcharges a
+  truncated page that returned fewer objects than requested; the actual raw count is exact for
+  every page.
 - **A new database table (migration) for per-project sweep cursors:** survives pod restarts and
   shares one cursor across replicas, but adds schema maintenance and migration ordering overhead
   for a best-effort periodic garbage collector whose full scan already fits well inside normal

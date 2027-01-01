@@ -818,7 +818,7 @@ def sweep(
             page_limit = (
                 ROWS_PER_LOOK if remaining_keys is None else min(ROWS_PER_LOOK, remaining_keys)
             )
-            batch, next_cursor = store.keys_page(project, after=cursor, limit=page_limit)
+            batch, next_cursor, charged = store.keys_page(project, after=cursor, limit=page_limit)
             if batch:
                 rows = _rows_named(engine, batch)
                 for key in batch:
@@ -835,7 +835,6 @@ def sweep(
                         done["tombstoned"] += 1
                     # A live row names it: kept, as `remove_stray` keeps it, without its lock.
             if remaining_keys is not None:
-                charged = len(batch) if batch else (page_limit if next_cursor is not None else 0)
                 remaining_keys = max(0, remaining_keys - charged)
             cursor = next_cursor
             if state is not None:
