@@ -1383,9 +1383,12 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .msg.out a { color: var(--text); text-decoration: underline; }
 .msg .meta { display: block; margin-top: 4px; font-size: 0.78rem; color: var(--muted); }
 /* A message's seq after its time (tsk-0aadqqwe8jvt), as muted as the time; the "#" is drawn
-   here so that selecting the number copies the number alone. */
+   here so that selecting the number copies the number alone. A screen reader hears the word of
+   data-label in its place, with a space, since generated text runs into the number unspaced
+   ("message 4202"); the plain rule stays for a browser that does not read the alternative text. */
 .msg-seq { font-variant-numeric: tabular-nums; }
 .msg-seq::before { content: "#"; }
+.msg-seq::before { content: "#" / attr(data-label) " "; }
 /* The message an event's link opened (js/event.js, docs/api.md §8.9), marked where it stands. */
 .msg.seq-target .msg-body, .pmsg.seq-target, .event-one.seq-target { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 /* The global chat: the projects an agent is in, as logos after its name. */

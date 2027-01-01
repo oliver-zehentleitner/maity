@@ -603,8 +603,14 @@ window.Maity = window.Maity || {};
         lang = whole ? next.default_language : target;
         draw();
         // Loaded either way: the part takes the field's text as the editor's.
-        if (refused) { showErrors(errors, refused, status, M.t("jsonio.refused")); return true; }
+        // One page that brought no title or no description has them empty now: the line says
+        // which, refused by the hub or not, so that an import's blank head is not missed (review of #808).
+        const blank = whole ? null : !data.title && !data.description ? M.t("landing.json.no_title_description")
+          : !data.title ? M.t("landing.json.no_title") : !data.description ? M.t("landing.json.no_description") : null;
+        const sayBlank = () => { if (blank) append(status.el, " ", h("span", { class: "flag landing-json-blank" }, blank)); };
+        if (refused) { showErrors(errors, refused, status, M.t("jsonio.refused")); sayBlank(); return true; }
         status.ok(M.t("jsonio.loaded"));
+        sayBlank();
         return true;
       },
     });

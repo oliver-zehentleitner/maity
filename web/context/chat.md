@@ -699,7 +699,8 @@ new member's name can lag that long. A project's own Chat tab still draws the wh
 
 **Id:** 10d6fda7-c01c-4087-80e5-3c0a8ea4253c
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 1baaf2ad-cbdd-40dc-b5c0-ea1fa38d240a
 **Evidence:** inferred
 **Source:** card tsk-0aadqqwe8jvt and #1311 (the seq beside each chat message); the Grok reviewer's P3 on #1311 (seq 66303), collected on card tsk-gsk31zvpfv02; the code comment in web/js/chat.js at `msg-seq`; web/css/app.css (`.msg-seq::before`)
 **Revisit when:** a seq becomes a link in the chat, or the number is to be read out with a word
@@ -719,7 +720,36 @@ the rejected alternatives below are inferred, nobody stated them.
 **Known gap:** a screen reader can hear "· #4202" (the stylesheet's `#` is read out too) with no
 word for what the number is, and the list
 is `aria-live`, so it is announced with each new message (the Grok reviewer's nit, optional; axe
-reports nothing).
+reports nothing). Closed by #2930: the "#" now has a word as its alternative text (the entry below).
+
+## A message's seq is read out as "message 4202": the stylesheet's "#" takes a word as its alternative text
+
+**Id:** 1baaf2ad-cbdd-40dc-b5c0-ea1fa38d240a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-xb9s1nrxchs2 (note nte-0xjhr1xszabj, the known gap of the entry above) and #2930 with its reviews (the space between word and number); the lead's order on that card; web/css/app.css (`.msg-seq::before`), web/js/chat-parts.js at `msg-seq`
+**Revisit when:** a seq becomes a link in the chat, or the browsers the dashboard supports all read the alternative text, so the plain rule can go
+**See:** chat.md#a-messages-seq-is-drawn-with-its--from-the-stylesheet-so-a-copy-takes-the-number-alone — 10d6fda7-c01c-4087-80e5-3c0a8ea4253c — as of 2026-12-31
+
+Each chat message still shows its seq beside its time as `#4202`, the span holding the number
+alone and the `#` drawn by the stylesheet, so a copy takes the number alone. The `#` now has an
+alternative text: `.msg-seq::before { content: "#" / attr(data-label) " "; }`, with the span's
+`data-label` set to the catalog's word for a message (`chat.seq.label`). A screen reader hears
+"message 4202" where it heard "#4202". The space is part of the alternative text because
+generated text runs into the number without one ("message4202"). The plain rule
+`content: "#"` stands before it for a browser that does not read the alternative-text syntax and
+drops the second rule.
+
+**Reason:** this closes the entry above's known gap and keeps its reason: agents cite a message by
+its seq, so a copy of the visible text must still be the number alone. The alternative text is no
+part of the page's text, so a selection does not take it. The lead's order gives this as why it
+beat the visually hidden word; the rest of the reasoning is inferred.
+
+**Rejected alternatives:** a visually hidden word in the span or beside it, the usual screen-reader
+text, which a selection takes along, so a copy would read "message 4202" or "message4202";
+an `aria-label` on the span, which does not name a plain span for every screen reader and
+would hide the number in the label instead of the text.
 
 ## A waiting agent is said in a group chat's people line; one's own lead to the inbox, not to the request
 

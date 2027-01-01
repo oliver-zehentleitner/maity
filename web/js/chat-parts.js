@@ -247,9 +247,11 @@ window.Maity = window.Maity || {};
     // Who (a link to them), then when, then the message's seq (tsk-0aadqqwe8jvt: agents cite
     // a message by it, "seq 54246"), then the delivery; an update rewrites the delivery alone.
     // The seq's text is the number alone, so that it copies as one; the "#" before it is
-    // drawn by the stylesheet (.msg-seq::before) and is not part of the selection.
+    // drawn by the stylesheet (.msg-seq::before) and is not part of the selection. A screen
+    // reader hears the word in data-label in the "#"'s place (the content's alternative text),
+    // "message 4202", not a bare number (review of #1311).
     const when = h("span", { class: "when" }, formatTime(msg.sent_at));
-    const seq = h("span", { class: "msg-seq" }, String(msg.seq));
+    const seq = h("span", { class: "msg-seq", "data-label": M.t("chat.seq.label") }, String(msg.seq));
     const state = own && !o.group ? h("span", { class: "msg-state" }, delivery(msg)) : null;
     const sender = ctx.memberById ? ctx.memberById[msg.from] : null;
     // An agent's message names its instance (from_instance, §9, §6.17).
