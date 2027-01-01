@@ -14,16 +14,24 @@ forms that name the opener as a side are checked by their end state alone (the l
 from __future__ import annotations
 
 import logging
+import os
+import re
 import threading
-from collections.abc import Callable
+import time
+import warnings
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Connection, Engine, create_engine, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
 from maity_hub import agent_chats, chat_access, chat_request
 from maity_hub import tables as t
-from maity_hub.config import Settings
+from maity_hub.config import Settings, normalize_database_url
+from maity_hub.errors import driver_number
 from maity_hub.notifications import records
 from maity_hub.routes import agent_chats as agent_chat_routes
 from tests import flow
@@ -370,14 +378,377 @@ def test_two_owners_opening_towards_each_other_at_once_are_run_again(
 # The engines differ in where the close first meets the opening, so the first and the last case
 # force a schedule per engine and check the same end on both. On PostgreSQL the close's update
 # of the chat checks only the foreign key it changes (`closed_by`, Ben's row key-shared), and it
-# runs on to Ben's sync. On MariaDB InnoDB checks the foreign key of every index entry the
-# update rewrites: `is_open` is in `ix_agent_chat_created_by`, so the close takes the chat's row
-# and then waits for Anna's row shared (`created_by`) while her opening holds it, and an
-# opening that comes after the close's update waits on Anna's row for the close's commit.
+# runs on to Ben's sync. On MariaDB the close's update takes the chat's row and then waits for
+# Anna's row shared while her opening holds it (seen in a review run on MariaDB 11.4.9: inside
+# the UPDATE of agent_chat, an S lock on `human`'s PRIMARY row). The reading, inferred: InnoDB
+# checks the foreign key of every index entry the update rewrites, and `is_open` is in
+# `ix_agent_chat_created_by`, so the update checks `created_by`. An opening that comes after
+# the close's update waits on Anna's row for the close's commit.
 
 
 def _postgres(engine: Engine) -> bool:
     return engine.dialect.name == "postgresql"
+
+
+# Where the close waits on MariaDB, asked of the server ----------------------------------------
+#
+# `waiting` only says a step has not returned after `BLOCKED_FOR`: on a busy host the close may
+# still be on its way to its update when the opening is let go, no cycle forms and the rerun the
+# test asserts never comes (seen twice in CI on MariaDB 11.4). So on MariaDB the test asks the
+# server whether the close's own connection waits for Anna's row shared, through the admin URL
+# (root in CI, which has PROCESS). hub/context/chat-access.md, "The close race waits for the
+# close's real lock wait on MariaDB".
+#
+# Only `SHOW ENGINE INNODB STATUS` shows that wait. A review run on MariaDB 11.4.9 and 11.8.10
+# found `INNODB_LOCK_WAITS` and `INNODB_LOCKS` empty while the close waited, and `INNODB_TRX`
+# listing the close as `trx_id 0`, `RUNNING` (a quirk of those views); the status output showed
+# its thread in LOCK WAIT, in its UPDATE of agent_chat, for an S record lock on `human`'s
+# PRIMARY index, on Anna's row.
+
+POLL_EVERY = 0.05  # seconds between two looks at the server's InnoDB status
+_REFUSED = {1227}  # ER_SPECIFIC_ACCESS_DENIED_ERROR: no PROCESS privilege
+_NO_INNODB = {1286, 1289}  # ER_UNKNOWN_STORAGE_ENGINE, ER_FEATURE_DISABLED
+_EXCERPT_LINES = 40
+_SECTION_RULE = re.compile(r"^-{3,}$")
+_SECTION_NAME = re.compile(r"^[A-Z][A-Z0-9 /_-]*$")
+_RECORD_LOCK = re.compile(r"\bRECORD LOCKS\b.*?\bindex (\S+) of table (\S+)")
+_SHARED = re.compile(r"\block mode S\b")
+_END_OF_STATUS = "END OF INNODB MONITOR OUTPUT"
+
+
+@dataclass
+class LockWaits:
+    """The admin engine, which may run `SHOW ENGINE INNODB STATUS`. A server that refuses it
+    or has no InnoDB status skips the test (`lock_waits`)."""
+
+    engine: Engine
+
+
+def _innodb_status(engine: Engine) -> str:
+    """The Status column of `SHOW ENGINE INNODB STATUS`'s one row (Type, Name, Status)."""
+    with engine.connect() as conn:
+        row = conn.execute(text("SHOW ENGINE INNODB STATUS")).first()
+    return "" if row is None else str(row[2] or "")
+
+
+@pytest.fixture(scope="session")
+def lock_waits(_server_database_url: str | None) -> Iterator[LockWaits | None]:
+    """MariaDB only (None elsewhere): the source and the server are named in a warning, so the
+    run's warnings summary says where the wait was read."""
+    if _server_database_url is None or make_url(_server_database_url).get_backend_name() not in (
+        "mariadb",
+        "mysql",
+    ):
+        yield None
+        return
+    admin_url = os.environ.get("MAITY_TEST_ADMIN_DATABASE_URL")
+    if not admin_url:
+        pytest.skip(
+            "MAITY_TEST_ADMIN_DATABASE_URL is not set: on MariaDB the close race reads the"
+            " close's lock wait from SHOW ENGINE INNODB STATUS, which needs the admin user"
+        )
+    engine = create_engine(
+        make_url(normalize_database_url(admin_url)), isolation_level="AUTOCOMMIT"
+    )
+    try:
+        with engine.connect() as conn:
+            version = conn.execute(text("SELECT VERSION()")).scalar_one()
+        try:
+            status = _innodb_status(engine)
+        except DBAPIError as error:
+            if driver_number(error) in _REFUSED:
+                pytest.skip(
+                    f"SHOW ENGINE INNODB STATUS is refused on server {version} (no PROCESS"
+                    " privilege): nothing else shows whether the close waits on the row"
+                )
+            if driver_number(error) in _NO_INNODB:
+                pytest.skip(f"InnoDB status is unavailable on server {version}")
+            raise
+        if "TRANSACTIONS" not in status:
+            pytest.skip(f"InnoDB status is unavailable on server {version}: no TRANSACTIONS")
+        warnings.warn(f"lock-wait source: innodb_status, server {version}", stacklevel=1)
+        yield LockWaits(engine)
+    finally:
+        engine.dispose()
+
+
+def _close_connection(
+    monkeypatch: pytest.MonkeyPatch, chat_id: str, by: str
+) -> tuple[threading.Event, list[int]]:
+    """The server's id of the connection that closes `chat_id` for `by`: `_close` gets the
+    close's own transaction and runs its update itself, so the id is read on that connection
+    first, before the update can block. The first such call only: a rerun is not asked about."""
+    seen, ids = threading.Event(), []
+    original = agent_chats._close
+
+    def recorded(conn: Connection, chat: str, reason: str, closer: str | None) -> bool:
+        if chat == chat_id and closer == by and not seen.is_set():
+            ids.append(int(conn.execute(text("SELECT CONNECTION_ID()")).scalar_one()))
+            seen.set()
+        return original(conn, chat, reason, closer)
+
+    monkeypatch.setattr(agent_chats, "_close", recorded)
+    return seen, ids
+
+
+def _unquoted(name: Any) -> str:
+    """A name as the InnoDB status gives it, each dotted part without its backticks
+    (`` `maity`.`human` `` is `maity.human`, `` `PRIMARY` `` is `PRIMARY`); None is ""."""
+    if name is None:
+        return ""
+    return ".".join(part.strip("`") for part in str(name).split("."))
+
+
+def _transactions(status: str) -> list[str] | None:
+    """The lines of the status output's TRANSACTIONS section, between its heading (a rule,
+    `TRANSACTIONS`, a rule) and the next heading. None when the output was truncated (the
+    server's "...truncated..." mark) or cut short (no end mark), or has no such section."""
+    if "truncated" in status.lower() or _END_OF_STATUS not in status:
+        return None
+    lines = [line.rstrip() for line in status.splitlines()]
+
+    def heading(i: int, name: re.Pattern[str] | str) -> bool:
+        if not 0 < i < len(lines) - 1:
+            return False
+        middle = lines[i].strip()
+        named = middle == name if isinstance(name, str) else name.match(middle) is not None
+        return named and all(_SECTION_RULE.match(lines[j].strip()) for j in (i - 1, i + 1))
+
+    start = next((i + 2 for i in range(len(lines)) if heading(i, "TRANSACTIONS")), None)
+    if start is None:
+        return None
+    end = next(
+        (
+            i
+            for i in range(start, len(lines))
+            if _END_OF_STATUS in lines[i] or heading(i + 1, _SECTION_NAME)
+        ),
+        len(lines),
+    )
+    return lines[start:end]
+
+
+def _close_block(status: str, thread_id: int) -> tuple[list[str] | None, str]:
+    """The block of the transaction on connection `thread_id`: from its `---TRANSACTION `
+    line to the next one or the section's end. None with the reason when there is none."""
+    lines = _transactions(status)
+    if lines is None:
+        return None, "the status output is truncated, cut short or has no TRANSACTIONS"
+    blocks: list[list[str]] = []
+    for line in lines:
+        if line.startswith("---TRANSACTION "):
+            blocks.append([line])
+        elif blocks:
+            blocks[-1].append(line)
+    # The comma ends the id: thread 42 is not thread 420.
+    thread = re.compile(rf"\b(?:MariaDB|MySQL) thread id {thread_id},")
+    for block in blocks:
+        if any(thread.search(line) for line in block):
+            return block, ""
+    return None, f"no block for thread {thread_id}"
+
+
+def _status_waits_on_row(status: str, thread_id: int, table: str, row_id: str) -> bool:
+    """Whether the InnoDB status output shows connection `thread_id`'s transaction in LOCK
+    WAIT for a shared record lock on `table`'s PRIMARY index, on the row `row_id`: the block's
+    header lines (before `TRX HAS BEEN WAITING`) say `LOCK WAIT`, and the waited-for lock's
+    section, up to the next rule, has the `RECORD LOCKS ... index PRIMARY of table ...` line
+    (the table with or without its schema, quoted or not) with `lock mode S`, and a record
+    whose field 0 is the id (`asc <id>;` or `hex <id in lowercase hex>;`)."""
+    block, _ = _close_block(status, thread_id)
+    if block is None:
+        return False
+    start = next((i for i, line in enumerate(block) if "TRX HAS BEEN WAITING" in line), None)
+    if start is None or not any("LOCK WAIT" in line for line in block[:start]):
+        return False
+    waited: list[str] = []
+    for line in block[start + 1 :]:
+        if _SECTION_RULE.match(line.strip()):
+            break
+        waited.append(line)
+    lock = next((m for m in map(_RECORD_LOCK.search, waited) if m is not None), None)
+    if lock is None:
+        return False
+    name = _unquoted(lock.group(2))
+    if not (
+        (name == table or name.endswith(f".{table}"))
+        and _unquoted(lock.group(1)) == "PRIMARY"
+        and _SHARED.search(lock.string) is not None
+    ):
+        return False
+    forms = (f"asc {row_id};", f"hex {row_id.encode().hex()};")
+    field_0 = re.compile(r"^\s*0: len \d+;")
+    return any(field_0.match(line) and any(f in line for f in forms) for line in waited)
+
+
+def _status_excerpt(status: str, thread_id: int) -> str:
+    """The close's block, cut to `_EXCERPT_LINES`, or why there is none."""
+    block, reason = _close_block(status, thread_id)
+    if block is None:
+        return reason
+    return "\n".join(block[:_EXCERPT_LINES])
+
+
+def _waits_on_row(waits: LockWaits, close_id: int, table: str, row_id: str) -> None:
+    """Fail unless the close's connection comes to wait on that row within `FINISH_WITHIN`."""
+    deadline = time.monotonic() + FINISH_WITHIN
+    while True:
+        status = _innodb_status(waits.engine)
+        if _status_waits_on_row(status, close_id, table, row_id):
+            return
+        if time.monotonic() >= deadline:
+            pytest.fail(
+                f"the close never waited on the opener's {table} row (source=innodb_status,"
+                f" last look:\n{_status_excerpt(status, close_id)})"
+            )
+        time.sleep(POLL_EVERY)
+
+
+# The status parse, no database -----------------------------------------------------------------
+
+# The close's block, captured on MariaDB 11.4.9 (11.4.9-MariaDB-deb12) in a review run while the
+# close waited with the switch on, verbatim up to the record dump; the dump is trimmed to
+# fields 0 to 4, 13 and 38 (field 5 holds a password hash's prefix and stays out).
+_CAPTURED = """\
+---TRANSACTION 334015, ACTIVE 0 sec updating or deleting
+mysql tables in use 1, locked 1
+LOCK WAIT 9 lock struct(s), heap size 1128, 5 row lock(s), undo log entries 1
+MariaDB thread id 98, OS thread handle 140546973435584, query id 2389 127.0.0.1 root Updating
+UPDATE agent_chat SET is_open=NULL, closed_at='2027-01-01 15:17:23.957746', \
+closed_reason='closed_by_owner', closed_by='hum-wrb2pxk8cxsp' WHERE agent_chat.id = \
+'ach-nmw9abk7v0ey' AND agent_chat.is_open IS true
+------- TRX HAS BEEN WAITING 39611 us FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 42466 page no 3 n bits 320 index PRIMARY of table `qrtm2953`.`human` \
+trx id 334015 lock mode S locks rec but not gap waiting
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 39; compact format; info bits 0
+ 0: len 16; hex 68756d2d747a65333735687276396535; asc hum-tze375hrv9e5;;
+ 1: len 6; hex 00000005186d; asc      m;;
+ 2: len 7; hex 2c0000002d015a; asc ,   - Z;;
+ 3: len 4; hex 616e6e61; asc anna;;
+ 4: len 10; hex 48756d616e20616e6e61; asc Human anna;;
+ 13: len 6; hex 616374697665; asc active;;
+ 38: SQL NULL;
+"""
+
+
+@dataclass(frozen=True)
+class Capture:
+    """One capture's close: its thread and the opener's id, and the block as captured."""
+
+    thread: int
+    opener: str
+    block: str
+
+
+_SWITCH_ON = Capture(98, "hum-tze375hrv9e5", _CAPTURED)
+# The switch-off capture, of the same format: its own transaction line, thread, transaction id
+# and opener's row; the other lines are the switch-on block's.
+_SWITCH_OFF = Capture(
+    478,
+    "hum-brpyybth3e1k",
+    _CAPTURED.replace("---TRANSACTION 334015, ACTIVE 0 sec", "---TRANSACTION 344594, ACTIVE 1 sec")
+    .replace("trx id 334015", "trx id 344594")
+    .replace("MariaDB thread id 98,", "MariaDB thread id 478,")
+    .replace(
+        "hex 68756d2d747a65333735687276396535; asc hum-tze375hrv9e5;;",
+        "hex 68756d2d62727079796274683365316b; asc hum-brpyybth3e1k;;",
+    ),
+)
+CAPTURES = pytest.mark.parametrize("capture", [_SWITCH_ON, _SWITCH_OFF], ids=["on", "off"])
+
+
+def _status(block: str, *, tail: str = "END OF INNODB MONITOR OUTPUT") -> str:
+    """A minimal status output around `block`: written here, not captured, with one block of
+    thread 980 that waits for nothing before it and one of thread 9 waiting on `agent_chat`
+    after it."""
+    before = """\
+=====================================
+2027-01-01 15:17:24 0x7fd3 INNODB MONITOR OUTPUT
+=====================================
+------------
+TRANSACTIONS
+------------
+Trx id counter 334020
+Purge done for trx's n:o < 334010 undo n:o < 0 state: running
+History list length 12
+LIST OF TRANSACTIONS FOR EACH SESSION:
+---TRANSACTION 334012, ACTIVE 0 sec
+4 lock struct(s), heap size 1128, 2 row lock(s), undo log entries 2
+MariaDB thread id 980, OS thread handle 140546973435585, query id 2388 127.0.0.1 root
+"""
+    after = """\
+---TRANSACTION 334016, ACTIVE 0 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 2 lock struct(s), heap size 1128, 1 row lock(s)
+MariaDB thread id 9, OS thread handle 140546973435586, query id 2390 127.0.0.1 root Updating
+UPDATE agent_chat SET is_open=NULL WHERE agent_chat.id = 'ach-nmw9abk7v0ey'
+------- TRX HAS BEEN WAITING 1200 us FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 42470 page no 3 n bits 72 index PRIMARY of table `qrtm2953`.`agent_chat` \
+trx id 334016 lock mode X locks rec but not gap waiting
+Record lock, heap no 2 PHYSICAL RECORD: n_fields 12; compact format; info bits 0
+ 0: len 16; hex 6163682d6e6d7739616262376b763065; asc ach-nmw9abk7v0ey;;
+------------------
+--------
+FILE I/O
+--------
+I/O thread 0 state: waiting for completed aio requests (insert buffer thread)
+----------------------------
+"""
+    return f"{before}{block}------------------\n{after}{tail}\n============================\n"
+
+
+def _hex(opener: str) -> str:
+    return opener.encode().hex()
+
+
+@CAPTURES
+def test_the_innodb_status_shows_the_close_waiting_on_the_row(capture: Capture) -> None:
+    """No database: the close's block is found by its thread id and its wait read, the row
+    named by field 0's text or by its hex, the table with or without schema and quotes."""
+    found, opener = capture.thread, capture.opener
+    assert _status_waits_on_row(_status(capture.block), found, "human", opener)
+    asc_only = capture.block.replace(f"hex {_hex(opener)};", "hex 00;")
+    hex_only = capture.block.replace(f"asc {opener};;", "asc ?;;")
+    assert asc_only != capture.block != hex_only
+    assert _status_waits_on_row(_status(asc_only), found, "human", opener)
+    assert _status_waits_on_row(_status(hex_only), found, "human", opener)
+    for table in ("qrtm2953.human", "`human`", "human"):
+        block = capture.block.replace("`qrtm2953`.`human`", table)
+        assert _status_waits_on_row(_status(block), found, "human", opener)
+    mysql = capture.block.replace("MariaDB thread id", "MySQL thread id")
+    assert _status_waits_on_row(_status(mysql), found, "human", opener)
+    assert (_unquoted(None), _unquoted("`PRIMARY`")) == ("", "PRIMARY")
+
+
+@CAPTURES
+def test_the_innodb_status_shows_no_wait_of_the_close_on_the_row(capture: Capture) -> None:
+    """No database: another thread (980 is not 98), no wait, an exclusive lock, another table,
+    index or row, and an output truncated or cut short are no wait of the close on the row."""
+    found, opener, block = capture.thread, capture.opener, capture.block
+    status = _status(block)
+    for thread in (980, 9, 8, found * 10, found // 10):
+        assert not _status_waits_on_row(status, thread, "human", opener)
+
+    def changed(old: str, new: str) -> str:
+        assert old in block
+        return _status(block.replace(old, new))
+
+    no_wait = changed("LOCK WAIT 9 lock", "9 lock")
+    assert not _status_waits_on_row(no_wait, found, "human", opener)
+    exclusive = changed("lock mode S", "lock mode X")
+    assert not _status_waits_on_row(exclusive, found, "human", opener)
+    for table in ("`qrtm2953`.`human_alias`", "`qrtm2953`.`agent_chat`", "`x`.`superhuman`"):
+        other_table = changed("`qrtm2953`.`human`", table)
+        assert not _status_waits_on_row(other_table, found, "human", opener)
+    other_index = changed("index PRIMARY", "index ix_human_handle")
+    assert not _status_waits_on_row(other_index, found, "human", opener)
+    for row in (opener[:-1], opener[:-1] + "x", "hum-wrb2pxk8cxsp"):
+        assert not _status_waits_on_row(status, found, "human", row)
+    truncated = status.replace("LIST OF TRANSACTIONS", "...truncated...\nLIST OF TRANSACTIONS")
+    assert not _status_waits_on_row(truncated, found, "human", opener)
+    assert not _status_waits_on_row(_status(block, tail=""), found, "human", opener)  # cut short
+    assert _status_excerpt(status, 8) == "no block for thread 8"
+    assert _status_excerpt(status, found).startswith(block.splitlines()[0])
 
 
 def _nothing_held(engine: Engine, humans: list[str], chats: list[str]) -> None:
@@ -426,6 +797,7 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
     settings: Settings,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    lock_waits: LockWaits | None,
 ) -> None:
     """Anna's opening of another agent of hers towards Ben's has judged his side under his row
     held shared and stands at her yes; Ben's close of the pair's waiting chat has closed it and
@@ -436,13 +808,20 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
 
     On MariaDB the close never gets to its sync while the opening stands: its update holds the
     old chat's row and waits for Anna's (the `created_by` check, above). Let go, the opening's
-    `recheck` reaches for that chat, and the cycle is the same two transactions, the close on
-    Anna's row instead of Ben's; the sync is not held there."""
+    `recheck` reaches for that chat, and the cycle is the same two transactions, the
+    close on Anna's row instead of Ben's; the sync is not held there. The opening is let go
+    only once the server's InnoDB status shows the close's connection waiting for Anna's row
+    (`_waits_on_row`)."""
     caplog.set_level(logging.WARNING, logger="maity_hub.db")
     postgres = _postgres(migrated)
     chat_id = opened(anna, mine, theirs)["id"]
     assert len(requests(migrated, ben.id)) == 1  # Ben's agent waits
     hers = Bot(make_client, migrated, anna, mine.project)
+    close_seen, close_ids = (
+        _close_connection(monkeypatch, chat_id, ben.id)
+        if lock_waits is not None  # MariaDB only: PostgreSQL's schedule stays as it was
+        else (threading.Event(), [])
+    )
     yes_reached, yes_go = _held(
         monkeypatch, agent_chats, "_opener_yes", lambda conn, me, *_: me == anna.id
     )
@@ -457,7 +836,12 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
             if postgres:
                 assert sync_reached.wait(FINISH_WITHIN)  # the old chat's row updated
             else:
-                assert waiting(closing)  # the old chat's row taken, on Anna's row
+                assert lock_waits is not None  # MariaDB: SQLite skipped at `race`
+                assert close_seen.wait(
+                    FINISH_WITHIN
+                )  # in the close's transaction, before its update
+                # the old chat's row taken, on Anna's row, as the InnoDB status shows it
+                _waits_on_row(lock_waits, close_ids[0], t.human.name, anna.id)
         finally:
             yes_go.set()
             sync_go.set()
