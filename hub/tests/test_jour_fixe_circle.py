@@ -454,7 +454,7 @@ def test_a_substitute_gets_no_request_of_an_owners_round(circle: Circle, migrate
         friend = conn.execute(
             select(t.membership).where(t.membership.c.human_id == circle.friend.id)
         ).one()
-        _, requests = cover._cover_set(conn, project, friend)
+        _, requests, _ = cover._cover_set(conn, project, friend)
     assert request_id not in [r.id for r in requests]
 
 

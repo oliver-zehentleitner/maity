@@ -4518,3 +4518,79 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
             ids = conn.exec_driver_sql("SELECT id FROM agent_profile ORDER BY id").scalars().all()
         assert ids == sorted([one, two, spare])
     migrate(engine)
+
+
+def test_calendar_c3_roles_adds_role_owner_and_nullable_holder_and_downgrades_cleanly(
+    engine: Engine,
+) -> None:
+    """20261231003000 (§21, C3a): `duty.owner_role`, nullable `duty_occurrence.holder_member_id`,
+    `escalated_targets` and `request_ids`; downgrade removes untaken/role rows and restores C1."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261231003000_calendar_c3_roles"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    duty_cols = {c["name"] for c in inspect(engine).get_columns("duty")}
+    assert "owner_role" not in duty_cols
+    owner = factory.human(engine, "owner")
+    project_id = factory.project(engine, "cal-c3a")
+    factory.membership(engine, project_id, "owner", human_id=owner)
+
+    for _ in range(2):
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        duty_cols = {c["name"] for c in inspect(engine).get_columns("duty")}
+        occ_cols = {c["name"]: c for c in inspect(engine).get_columns("duty_occurrence")}
+        assert "owner_role" in duty_cols
+        assert occ_cols["holder_member_id"]["nullable"] is True
+        assert {"escalated_targets", "request_ids"} <= set(occ_cols)
+        now = clock.now()
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.duty).values(
+                    id="dty-role1",
+                    project_id=project_id,
+                    owner_member_id=None,
+                    owner_role="coder",
+                    title="Role check",
+                    schedule={"at": clock.rfc3339(now)},
+                    anchor=now,
+                    remind_minutes=30,
+                    escalate_after=3,
+                    max_snoozes=3,
+                    enabled=True,
+                    self_set=False,
+                    created_by=owner,
+                    created_at=now,
+                    updated_at=now,
+                    version=1,
+                )
+            )
+            conn.execute(
+                insert(t.duty_occurrence).values(
+                    id="doc-role1",
+                    project_id=project_id,
+                    duty_id="dty-role1",
+                    due_at=now,
+                    holder_member_id=None,
+                    offered_to=[],
+                    state="pending",
+                    reminders=0,
+                    unanswered=0,
+                    snoozes=0,
+                    missed_slots=0,
+                    due_done=False,
+                    escalated_targets=[owner],
+                    request_ids=["req-1"],
+                    created_at=now,
+                )
+            )
+        downgrade(engine, _before(engine, rev))
+        assert "owner_role" not in {c["name"] for c in inspect(engine).get_columns("duty")}
+        with engine.connect() as conn:
+            assert conn.execute(select(t.duty.c.id)).first() is None
+    migrate(engine)

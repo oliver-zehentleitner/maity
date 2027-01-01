@@ -101,3 +101,54 @@ def test_a_closed_project_lists_no_next_due_time(
     with migrated.begin() as conn:
         conn.execute(update(t.project).values(state="archived"))
     assert duties_of(agent)["next"] == []
+
+
+def test_the_packet_lists_offered_role_occurrences_and_next_role_due_times(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    peer = flow.agent(
+        make_client, owner, agent={"handle": "peer", "display_name": "peer"}, role="coder"
+    )
+    agent.resume()
+    peer.resume()
+    due_at = now[0] + timedelta(hours=1)
+    made = create(
+        owner,
+        body(
+            agent.id,
+            now,
+            owner="role:coder",
+            title="Triage queue",
+            body="x" * 1500,
+            schedule={"at": clock.rfc3339(due_at)},
+        ),
+    )
+    assert made.status_code == 201, made.text
+    duty = made.json()
+
+    # Before due_at, the role duty appears in `next`.
+    before = duties_of(agent)
+    assert before["offered"] == []
+    assert [n["duty_id"] for n in before["next"]] == [duty["id"]]
+
+    # Once due, both available developers see it in `offered`, with body cut at 1 KiB.
+    now[0] = due_at
+    worker.sweep(migrated)
+    offered = duties_of(agent)["offered"]
+    assert len(offered) == 1
+    assert offered[0]["duty_id"] == duty["id"]
+    assert offered[0]["role"] == "coder"
+    assert offered[0]["body_truncated"] is True
+    assert len(str(offered[0]["body"]).encode()) == 1024
+
+    # Once peer takes it, agent's `offered` is empty and peer's `due` holds it.
+    occ_id = offered[0]["occurrence"]
+    assert (
+        peer.post(f"/projects/maintainer/maity/duty-occurrences/{occ_id}/take").status_code == 200
+    )
+    assert duties_of(agent)["offered"] == []
+    assert [d["occurrence"] for d in duties_of(peer)["due"]] == [occ_id]
