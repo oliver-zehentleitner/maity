@@ -992,8 +992,11 @@ and keeps the `Retry-After`, so it never needs handling of its own.
 Run `maity wait` so that its own exit status is the one you read (0 for
 events, 3 for a timeout, 6 when another wait took over): do not pipe it
 into another command, and do not put it before a `;` that hides its exit
-status. Run one wait per credential, and re-arm it after each exit,
-following the exit-code rules.
+status. Run one wait per credential. Re-arm it after an event or a
+timeout (exit 0 or 3). On exit 6 (another wait of this credential took
+over), leave the surviving waiter alone and do not start another. On
+exit 5 (a human isolated you in the project), stop and do not re-arm.
+For other exits, follow the exit-code rules.
 
 If a background wait ends without delivering an event — killed, reaped,
 cancelled, or even reported as a normal end with no events — you are no

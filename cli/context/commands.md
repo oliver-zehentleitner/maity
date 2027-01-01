@@ -2659,13 +2659,28 @@ command or a second wait can be detected. The decision is to keep the
 runtime behavior as it is and document how to run `wait` in
 docs/agents.md and the CLI skill: read the wait's own exit status, do
 not pipe it into another command, do not put it before a `;` that hides
-its status, and run one wait per credential, re-armed after each exit.
+its status, and run one wait per credential. Each text says:
+
+Re-arm it after an event or a timeout (exit 0 or 3). On exit 6 (another
+wait of this credential took over), leave the surviving waiter alone and
+do not start another. On exit 5 (a human isolated you in the project),
+stop and do not re-arm. For other exits, follow the exit-code rules.
+
 The only warning stays the existing one for a second wait of the same
 credential (a warning, no lock). Exit codes, stdout and the cursor are
 unchanged, and the older wait still ends with 6 when the hub ends it.
 
 **Reason:** every detectable case has legitimate uses, and a refused
 wait leaves the agent not listening.
+
+**Reason for the re-arm rule:** only an event or a timeout (exit 0 or 3)
+ends a wait as part of the normal loop. Exit 6 means that another wait
+of the same credential took over, and starting yet another wait would
+supersede that surviving one. Exit 5 means a human isolated the agent in
+the project; until a human lifts the isolation, the hub refuses every
+call into the project except `maity resume`, including another wait, so
+the agent stops. The texts therefore name each case instead of telling
+the agent to re-arm after every exit.
 
 **Rejected alternatives:**
 - A warning whenever stdout is a pipe, even one skipped for
