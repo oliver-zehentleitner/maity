@@ -400,7 +400,8 @@ for this state.
 
 **Id:** a8e00f84-fbfc-4d02-b5c0-806bb9fa8c60
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 78349b5c-8fbf-4af0-81cf-d08c1048d3ce
 **Evidence:** inferred
 **Source:** the lead's ruling in the project's messages, 2026-12-29, on a reviewer's finding on the pull request of card tsk-hrfndky5v6xh (slice H2 of tsk-h4h8eymcwy11); the lock orders from reading `agent_chats.open_chat`, `chat_access._lock`, `chat_request.sync` and `notifications/records.personal_request`, 2026-12-29
 **See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-29
@@ -464,6 +465,168 @@ of the two, and it is run again (`db.retrying`, through
 `idempotency.run` and the routes of the lists). With both rows locked,
 every opening would take the other owner's row, not only one that files
 a request.
+
+## An opening judges the other side again under a shared lock on that owner's row
+
+**Id:** 78349b5c-8fbf-4af0-81cf-d08c1048d3ce
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling relayed in the project's messages, 2026-12-30, on card tsk-yar2hteac9zp (an opening and an entry write of the other owner at the same moment); the engine behaviour is this change's reading of `agent_chats.open_chat`, `chat_access._lock`, `chat_access.hold_entries`, `chat_rules.announcing` and `agent_chats.recheck`, 2026-12-30; review runs of `hub/tests/test_agent_chat_races.py`, 2026-12-31: reviewer instance 22c5 at 3853b4b5 (hub seq 342085, PostgreSQL 17.12) and reviewer instance zasx at 95cdbb9e (hub seq 342261/342262, MariaDB 11.8.10 and PostgreSQL 17.12)
+**Verification:** corroborated — the race tests passed in each review run, 26 passed per engine; CI on MariaDB 11.4 at 3853b4b5 failed the two schedules that assumed PostgreSQL's locks, which 95cdbb9e reworks
+**See:** chat-access.md#the-end-of-a-membership-closes-an-agent-chat-without-a-lock-on-the-profile — 1cd73b36-21d9-4bea-9f99-d41812e3421c — as of 2026-12-30
+**Revisit when:** the slice that lets a message be posted arrives (H4, card tsk-5gey0jtjcpn3), or a write of an owner's entries stops taking `chat_access._lock` first
+
+`agent_chats.open_chat` still locks the caller's human row first and
+judges the other owner's entries as committed at that moment, so steps
+5 to 8 answer in their order. After the chat's insert, and before its
+participants, it now holds the other owner's human row shared
+(`chat_access.hold_entries`: `FOR SHARE` on PostgreSQL, `LOCK IN SHARE
+MODE` on MariaDB, nothing on SQLite, whose writers are serialised
+already), reads that owner's entries again and judges their side a
+second time. A deny then is step 5's `not_found`, and the whole call
+rolls back with nothing written. Who is admitted comes from this second
+judgement: an allow written meanwhile admits the other agent at once and
+no request is filed; an allow deleted meanwhile leaves it waiting. The
+caller's own entries are not read again, since the caller's row is
+locked from the start.
+
+**The guarantee:** no agent chat stays open under a deny entry that
+committed before the opening committed. Every write of an owner's
+entries takes `chat_access._lock(owner)` first (`create_allow`,
+`patch_allow`, `create_deny`, `delete_entry`, `chat_gate.lapse`, and
+through `chat_rules.announcing` the lists' routes and
+`chat_request.settle`; `owner_yes` after `chat_gate.lock_for_yes`). A
+write that holds the row before the shared lock has committed when the
+second read runs, and is seen; one that comes after waits for the
+opening, and its `recheck` then finds the chat and closes it under a
+deny or admits under an allow. Nothing else is ordered between an
+opening and an entry write. The clean-ups of a deleted account or
+profile (`forget_human`, `forget_agent`) take no `_lock`, but they only
+remove entries and their agents, and the profiles they name are held
+shared by the opening.
+
+**Why the 2026-12-29 ruling was revised:** "An opening locks the
+opener's row only" (superseded, above) accepted the open chat under a
+deny as bounded. The lead revised it on two facts. A plain second read
+does not close the gap on PostgreSQL: the participants' foreign key
+takes `FOR KEY SHARE` on the other owner's row, which the writer's `FOR
+NO KEY UPDATE` does not wait for, so with the opening inserting, the
+writer inserting, the opening reading again and the writer rechecking,
+neither sees the other and both commit (a write skew at READ COMMITTED,
+`db.py`). And on MariaDB the lock is there already: the same foreign key
+check takes a shared lock on the other owner's row, so the opening
+waited for the writer's commit anyway, and then committed its stale
+judgement. Taking that shared lock on purpose, before the second
+judgement, costs MariaDB nothing new and gives PostgreSQL the wait it
+lacked.
+
+**Shared, not exclusive:** the opening writes none of the other owner's
+entries. Shared, two admitted openings towards the same owner do not
+wait for each other, a foreign key check on that row passes as before,
+and only a writer of that owner's entries, which takes the row
+exclusively, is ordered against the opening. When neither of two
+openings towards the same owner is admitted, both file a request to
+that owner, and `chat_request.sync` then takes the row for update that
+each holds shared: the two upgrades meet, which on PostgreSQL is a
+deadlock, ended and run again (below). An exclusive lock would serialise
+every opening towards one owner and add waits on every engine that the
+guarantee does not need.
+
+**What is confirmed and what is inferred:** the design and the
+guarantee are the lead's ruling. How each engine's locks behave (which
+mode waits for which, and that the remaining cycles below are reported
+as deadlocks and run again) is this change's reading of the code and of
+the engines' documented lock modes. The race tests
+(`hub/tests/test_agent_chat_races.py`) force each interleaving on
+PostgreSQL and MariaDB; they could not run where this was written, but
+the review runs did (26 passed on PostgreSQL 17.12 at 3853b4b5, and 26
+each on MariaDB 11.8.10 and PostgreSQL 17.12 at 95cdbb9e), which is
+why the entry says `confirmed`.
+
+**The cycles that remain, all run again:** on PostgreSQL and MariaDB a
+writer of the other owner's entries that holds their row and then
+reaches for the opener's (`chat_request.sync` filing or withdrawing the
+opener's request reaches `principal_locks.lock_human` through
+`notifications/records.personal_request`) meets an opening that holds
+the opener's row and reaches for the other's; and two owners opening
+towards each other at once each hold their own row and reach for the
+other's; and two openings towards the same owner, neither admitted,
+each hold that owner's row shared and reach for it for update when
+their sync files the request. On MariaDB an entry that names the opener
+as a side also takes the opener's row shared through its foreign key.
+The database ends one of the two, and it is run again (`db.retrying`,
+through `idempotency.run` and the routes of the lists); the tests force
+the first two and require a rerun and no `500`. They passed in the
+review runs: 26 of 26 on PostgreSQL 17.12, and 26 of 26 on MariaDB
+11.8.10.
+
+**The lock order this leaves:** only the opening changed: the opener's
+row, the chat's insert, the other owner's row shared, the participants
+(the foreign key's `FOR KEY SHARE` on PostgreSQL, shared on MariaDB),
+then, with no allow of the opener's for the pair yet, the opener's open
+chats for update in ascending id (`agent_chats.recheck`), and the other
+owner's row for update when its sync files a request. An owner's close
+(`close_by_owner`, `_close_all`) keeps its order: the chat's row
+updated, then the sync of both owners in ascending id, which takes an
+owner's row for update only when it files or withdraws a request; an
+entry write keeps `_lock`, then its `recheck` over the owner's open
+chats, then the sync. A close beside an opening of the same two owners
+is no new cycle: before, the participants' foreign key on the other
+owner's row already waited for the close's lock on it, and the shared
+lock only moves that wait earlier; where the opening's `recheck` then
+reaches for the chat the close holds, the database ends one and it is
+run again, and an opening of the closing chat's own two agents reads
+that chat as open and answers it. The race tests force these, with a
+schedule per engine for two of them and the same end checked on both.
+On PostgreSQL the close's update of the chat checks only the foreign key
+it changes (`closed_by`, the closing owner's row key-shared), so the
+close runs on to its sync and its wait comes there. On MariaDB InnoDB
+checks the foreign key of every index entry the update rewrites, and
+`is_open` is in `ix_agent_chat_created_by`: the close takes the chat's
+row and then the opener's row shared (`created_by`). So beside an
+opening that holds the opener's row the close waits at its update, and
+the cycle with the opening's `recheck` closes on the opener's row
+instead of the other owner's
+(`test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_run_again`).
+An opening of the closing chat's own agents that comes after the close's
+update waits on the opener's own row for the close's commit and then
+finds the chat closed; it answers the chat while the close stands only
+when it holds its row first and the close waits on it
+(`test_an_opening_of_the_closing_chats_own_agents_answers_that_chat`).
+Both waits were seen with the earlier schedules, which assumed
+PostgreSQL's locks: in CI on MariaDB 11.4 and in review on 11.8. An entry
+write beside an opening is the first cycle above, new on PostgreSQL only
+(MariaDB had it through the foreign key's shared lock), and is the
+accepted rerun. A close beside an entry write is untouched. The sweep's
+own close beside an opening (card tsk-np4ct2srh2zj) is left for
+whichever branch merges second; its expected ends are the chat closed
+with `membership_removed` or left open, never a second close, since the
+sweep checks each chat again inside its own transaction. The rerun
+after a deadlock has been seen once outside the tests: in review on
+PostgreSQL 17.12, two openings towards the same owner, neither
+admitted, met as above, one was run again, and both answered `201`.
+The forced cycles' reruns are asserted by the tests, which passed in
+the review runs (26 on PostgreSQL 17.12, 26 on MariaDB 11.8.10). The
+CI run on MariaDB 11.4 found the two schedules that assumed
+PostgreSQL's locks, and those were reworked into a schedule per engine.
+
+**Rejected alternatives:**
+- A plain second read without the lock: it closes the gap on MariaDB
+  only, where the foreign key's shared lock makes the opening wait
+  anyway; on PostgreSQL it leaves the write skew above.
+- A judgement at the first message instead: the chat and the request to
+  the other owner stay open, possibly forever when no message is
+  posted, and it belongs to the message slice, not to the opening.
+- Both owners' rows locked in ascending order at the start: the form
+  rejected on 2026-12-29 (the superseded entry), since the entry writes
+  keep no such order.
+- The writer locking the subject owner as well: it brings back the
+  deadlock on PostgreSQL that `FOR NO KEY UPDATE` was chosen to avoid
+  (`chat_access._lock`), and touches every write path of the lists.
+- Rechecks on the writer's side, an advisory lock, SERIALIZABLE, or a
+  recheck after commit: none closes the gap on both engines, or each
+  changes an answer the contract gives.
 
 ## Until `chat_mode` exists, an allow reply about a foreign pair's agent chat alone writes `manual`
 

@@ -345,17 +345,22 @@ window.Maity = window.Maity || {};
   // One form field: its label, the control, a hint if given and a p.field-error, which takes no
   // space while empty (web/context/rendering.md). The ids smoke and e2e find stay as forms had
   // them: the control `id`, the hint `<id>-hint`, the error `<id>-error`, the control described
-  // by both. fail(text) says the error at the field, marks the control aria-invalid and focuses
-  // it; clear() takes both back.
-  function field(id, label, input, hint) {
+  // by both. say(text) says the error at the field and marks the control aria-invalid, where the
+  // focus stays (a form that marks every field the hub refused); fail(text) does that and focuses
+  // the control; clear() takes both back. `also`, where given, names the ids of other text that
+  // describes the control, read after its hint and before its error: a hint the form shows once
+  // above several fields, a note that follows the choice. The caller places those nodes.
+  function field(id, label, input, hint, also) {
     input.setAttribute("id", id);
-    input.setAttribute("aria-describedby", (hint ? id + "-hint " : "") + id + "-error");
+    input.setAttribute("aria-describedby", [hint ? id + "-hint" : null].concat(also || [], id + "-error").filter(Boolean).join(" "));
     const hintEl = hint ? h("p", { class: "hint", id: id + "-hint" }, hint) : null;
     const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+    const say = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); };
     return {
       input, error,
       nodes: [h("label", { for: id }, label), input, hintEl, error].filter(Boolean),
-      fail: (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); },
+      say,
+      fail: (text) => { say(text); input.focus(); },
       clear: () => { error.textContent = ""; input.removeAttribute("aria-invalid"); },
     };
   }

@@ -277,7 +277,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}`. Also a GitLab delivery whose `X-Gitlab-Token` is missing, repeated or wrong, or that carries a signature beside it (§17.4.1) |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's `PATCH /agents/{id}` (§6.3), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET`, `PUT` and `DELETE /me/public-note` (§6.3), `GET /me/events` (§8.3.1; not built yet), a pull request watch (§11.6; not built yet), `POST /me/session/end` (§5.3; not built yet) and a post in an agent chat (`POST /me/agent-chats/{id}/messages`, §9.8; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), accepting an invitation, a project's (§3.4) or an organisation's (§6.26), and linking or unlinking a sign-in provider (§2.11.5); `details.reason: address_unconfirmed` for a call an account whose address is still unconfirmed may not make yet (§2.11.4); `details.reason: last_sign_in_method` for unlinking the last way in of an account without a password (§2.11.5); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper`, `escalate_cross_owner` and `escalate_not_admitted` §21.1, `not_in_role` §21.2 and `not_holder` §21.3, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built; `own_agent` and `not_a_lead` on a restart request (§6.35; not built yet, tsk-se1nv97anxn1); `already_invited`, and `invitations_paused` with `details.retry_at`, on a project's invitation by handle (an organisation's answers its `202` instead), §3.4, "Contacts, once and the pause", not built yet; in an agent chat `chat_denied` for an opening the caller's own deny entry covers, `held_limit` with `details.max` for a post while 20 of the agent's messages there are not final, and `not_your_agent` for a release, a drop, a review or a redaction by the other agent's owner, §9.8, not built yet); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), an agent's calls in an agent chat while every active membership of it is isolated (§9.8; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or sets `policy.review_outside_allow` or `policy.review_outside_deny` (§6.1; §6.36), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: proxy_is_for_agents` when a person accepts an invitation that names the role `proxy`, by its token or by a `go` (a proxy is an agent, §2.3 "The proxy", §3.4; an invitation or a `PATCH` that would give a human the role is `invalid` with `details.fields.role` the same word); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `head_approvals` (with `details.merged_head`, `details.approved_head`, `details.needed` and `details.counted`; to a caller from outside while the project's repository is not known to be public with `details.needed` alone, §6.4) for a move to `done` of a card whose pull request the hub has observed merged on a head that is not an approved head under `policy.head_approvals` (§2.3, "Approved head"; §6.4), `details.scope: project:admin` or `details.reason: humans_only` for a `head_override` on that move by a caller who may not give one (§6.4, "The override"), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's `PATCH /agents/{id}` (§6.3), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET`, `PUT` and `DELETE /me/public-note` (§6.3), `GET /me/events` (§8.3.1; not built yet), a pull request watch (§11.6; not built yet), `POST /me/session/end` (§5.3; not built yet) and a post in an agent chat (`POST /me/agent-chats/{id}/messages`, §9.8; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), accepting an invitation, a project's (§3.4) or an organisation's (§6.26), and linking or unlinking a sign-in provider (§2.11.5); `details.reason: address_unconfirmed` for a call an account whose address is still unconfirmed may not make yet (§2.11.4); `details.reason: last_sign_in_method` for unlinking the last way in of an account without a password (§2.11.5); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done`, `cancelled` or `waiting` (§6.34, not built), a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `not_duty_keeper`, `escalate_cross_owner` and `escalate_not_admitted` §21.1, `not_in_role` §21.2 and `not_holder` §21.3, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built; `own_agent` and `not_a_lead` on a restart request (§6.35; not built yet, tsk-se1nv97anxn1); `already_invited`, and `invitations_paused` with `details.retry_at` (not built yet, tsk-sgtnf846er2s), on a project's invitation by handle (an organisation's answers its `202` instead), §3.4, "Contacts, once and the pause"; in an agent chat `chat_denied` for an opening the caller's own deny entry covers, `held_limit` with `details.max` for a post while 20 of the agent's messages there are not final, and `not_your_agent` for a release, a drop, a review or a redaction by the other agent's owner, §9.8, not built yet); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), an agent's calls in an agent chat while every active membership of it is isolated (§9.8; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class, or forwards one (§7), without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or sets `policy.review_outside_allow` or `policy.review_outside_deny` (§6.1; §6.36), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: proxy_is_for_agents` when a person accepts an invitation that names the role `proxy`, by its token or by a `go` (a proxy is an agent, §2.3 "The proxy", §3.4; an invitation or a `PATCH` that would give a human the role is `invalid` with `details.fields.role` the same word); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a pull request URL in a card's `waits_for`, or changes the `waits_for` of a card that is `waiting` already (`details.field: waits_for`, §6.34; not built), or names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `head_approvals` (with `details.merged_head`, `details.approved_head`, `details.needed` and `details.counted`; to a caller from outside while the project's repository is not known to be public with `details.needed` alone, §6.4) for a move to `done` of a card whose pull request the hub has observed merged on a head that is not an approved head under `policy.head_approvals` (§2.3, "Approved head"; §6.4), `details.scope: project:admin` or `details.reason: humans_only` for a `head_override` on that move by a caller who may not give one (§6.4, "The override"), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -4748,7 +4748,7 @@ the account has left the project. Left out,
 each for its reason: a project's former names (`project_alias`, §6.25),
 which are the project's and not the person's; the record that the
 account invited a person by handle once (§3.4, "Contacts, once and the
-pause"; not built yet, tsk-sgtnf846er2s), which names the invitee, as
+pause"), which names the invitee, as
 `invitations` names none; the registration record
 of an account whose registration is completed (`account_registration`,
 §2.7.5), whose address the account's addresses already hold; and an
@@ -4841,7 +4841,7 @@ What deletion does:
   as theirs and as others' (§6.29). So do the records that it invited
   a person by handle once, or was invited once (§3.4, "Contacts, once
   and the pause"), and an open `unfollow_after_report` question either
-  side holds about the other (§7; both not built yet,
+  side holds about the other (§7; not built yet,
   tsk-sgtnf846er2s). Reports of its invitations stay with the instance
   admin as §16.8 keeps every report.
 - **Removes the person**: the addresses, display name, avatar,
@@ -7476,7 +7476,7 @@ deliberate — the holder of a valid link is told why it did not work.
 The token appears in the API path, so the hub masks `/invitations/…`
 in its logs and traces as it masks the join token (§3.3).
 
-**Contacts, once and the pause** (not built yet, tsk-sgtnf846er2s).
+**Contacts, once and the pause.**
 Three rules apply to a project's invitations by handle, after the
 handle's own checks above (`format`, `unknown`, `not_a_person`,
 `member`, `invited`). The first that applies refuses, and nothing is
@@ -7499,7 +7499,7 @@ created:
    `already_invited`, so it does not tell a report from a decline, a
    withdrawal or an expiry. An invitation by address neither counts nor
    is refused here.
-2. **The pause.** When three different people have reported
+2. **The pause** (not built yet, tsk-sgtnf846er2s). When three different people have reported
    invitations of one inviter (§16.8, "An invitation"), a project's or
    an organisation's alike, within the last
    30 days, counting no report an instance admin dismissed, that
@@ -17886,15 +17886,15 @@ the inviter gets the same `202`, no request is filed, and nothing tells
 them why, since a `429` here would tell an active person from every
 other name. An invitation from a human whom the invited human has as a
 contact (§6.29) is past the ten and takes no place among them, as a
-project's is (§3.4, "Contacts, once and the pause"; not built yet,
-tsk-sgtnf846er2s); the answer is the same `202` either way. "Once"
-applies to a project's invitations alone. The invited human may report
-an organisation's invitation as a project's (§16.8, "An invitation"),
-which ends it as `no` does, and the report counts toward the inviter's
-one pause (§3.4, "Contacts, once and the pause"). While an inviter is
-paused, an organisation's invitation from them to a human who does not
-have them as a contact files no request, with the same `202`, as over
-the ten. The item says nothing that
+project's is (§3.4, "Contacts, once and the pause"); the answer is the
+same `202` either way. "Once" applies to a project's invitations alone.
+The invited human may report an organisation's invitation as a
+project's (§16.8, "An invitation"), which ends it as `no` does, and the
+report counts toward the inviter's one pause (§3.4, "Contacts, once and
+the pause"). While an inviter is paused, an organisation's invitation
+from them to a human who does not have them as a contact files no
+request, with the same `202`, as over the ten (the report and the
+pause not built yet, tsk-sgtnf846er2s). The item says nothing that
 differs between the two cases: it carries no request id, and its
 `handle` is always the value the inviter typed, never resolved to a
 current handle and never updated by a rename; the invitation is
@@ -18480,8 +18480,7 @@ asked. The sections that use it say what it allows; "What a contact
 allows" below lists them.
 
 **The word people see is "follow"** (the owner's decision on
-req-bm0xjjr028q3, 2026-12-11; the dashboard's words not built yet,
-tsk-sgtnf846er2s). Anna adding Ben to her contacts is Anna **following**
+req-bm0xjjr028q3, 2026-12-11). Anna adding Ben to her contacts is Anna **following**
 Ben: she lets Ben contact her. The dashboard, a person's view, the
 mails and the mail pages say "Follow" / "Folgen" for adding, "Unfollow"
 / "Entfolgen" for removing, "Following" / "Folge ich" for
@@ -18558,7 +18557,8 @@ When Anna has Ben as a contact, that is, Anna follows Ben:
   project's invitations: the ten open invitations, the one invitation
   by handle, and the pause after reports (§3.4, "Contacts, once and the
   pause"). An organisation's invitation from Ben to Anna is past the ten
-  and the pause as well (§6.26). Not built yet, tsk-sgtnf846er2s.
+  and the pause as well (§6.26). The pause is not built yet,
+  tsk-sgtnf846er2s.
 - Ben reads Anna's website and social names where her `links_visible`
   is `friends` or `friends_and_colleagues` (§16.9, "A person's links"):
   her links show to the people she follows. It goes one way: Anna does
@@ -30356,7 +30356,7 @@ Outside a placement every path is read as before.
 | `maity jourfixe report-to <series> [--off]` | `PUT …/jour-fixe/series/{jfs}/report`, or `DELETE` with `--off` (§20.2), for the calling agent |
 | `maity duty list [--all] [--json]` (`offered_to=me` lists nothing until C3, tsk-gkn3qzantgsd) | `GET …/duties?owner=member:me`, `GET …/duty-occurrences?holder=me&state=pending` and `GET …/duty-occurrences?offered_to=me&state=pending` (§21.5): the caller's `pending` occurrences and the role duties offered to it first, then its duties with their next due time; `--all` lists every duty of the project (`GET …/duties`); an occurrence's text and authors come with its item of `GET …/duty-occurrences`, a role duty's and a covered member's duty's included (§21.2, "Its duty's text"), a duty's own with `GET …/duties`; each duty's title and body follow its line quoted as its author's text, `duty by <handle> (<kind>):` and every line behind `> ` (§21.1, "Whose text"; §21.5), and `--json` carries `created_by` and `edited_by` |
 | `maity duty done <occurrence> [-m NOTE]` / `skip <occurrence> --reason R` / `snooze <occurrence> [--for DURATION]` / `take <occurrence>` (`take` refused with `not_offered` until the role duties, C3, tsk-gkn3qzantgsd) | `POST …/duty-occurrences/{doc}/done`, `…/skip`, `…/snooze`, `…/take` (§21.2, §21.3); `DURATION` as for `maity limit`, sent as whole minutes; prints `done <occurrence>`, `skipped <occurrence>`, `snoozed <occurrence> until <next_remind_at>` or `took <occurrence>`; `conflict` with `occurrence_closed`, `snooze_limit` (a snooze past `max_snoozes`, or one whose reminder would come later than 15 minutes before the occurrence ends; never shortened, §21.3) or `occurrence_taken` (with the holder's handle) prints the reason, exit 1; these lines print no text of the duty's author |
-| `maity duty add --title T [--body TEXT\|- \| --body-file F] (--at TIME \| (--daily \| --weekly DAYS [--every N] \| --monthly ON) --times HH:MM[,…] --timezone Z) [--for H] [--escalate-to M] [--remind DURATION] [--escalate-after N] [--max-snoozes N] [--disable] --reason R [--json]` / `edit <duty> [--title T --body TEXT\|- \| --body-file F] [a whole schedule] [--escalate-to M\|reports_to] [--remind DURATION] [--escalate-after N] [--max-snoozes N] [--enable \| --disable] [--base-version N] --reason R [--json]` / `rm <duty> [--base-version N] --reason R [--json]` (**provisional, pending the owner's answer on req-6dsab4b4k2ev:** the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version`, and the exit 8 of a `202`) | `POST`, `PATCH`, `DELETE …/duties[/{dty}]` (§21.1), for a duty keeper; `--daily`, `--weekly` and `--monthly` are `recurrence.freq`, `--every` its `interval` (1–8, weekly only), `--weekly` a comma list of `mon`…`sun`, each once, `--monthly ON` takes a `month_day` (1–31) or `<ordinal>:<weekday>` for `month_weekday` (`-1:fri` the last Friday, given as `--monthly=-1:fri` since it starts with a dash), `--times` 1–24 distinct `HH:MM`, `--timezone` sent as given; `--at` is an RFC 3339 time with an offset or a duration ahead as for `maity limit`, at most 366 days, sent in UTC; `--body` is the duty's Markdown `body`, `-` for stdin; `--for` names the member (a handle or id, sent as `member:<id>`) or `role:<role>` (sent as given), the caller itself without it; `--escalate-to` a member by handle or id, sent as its member id, or `reports_to`; `--remind` is `remind_minutes`, a duration of whole minutes from 15 minutes to 24 hours, `--escalate-after` (1–10) and `--max-snoozes` (0–10) the fields of that name, `--disable` and `--enable` set `enabled`, `--base-version` is `base_version`; `edit` sends only the fields its flags name, and without any of them is a usage error (exit 2); `edit` with `--title` or `--body` needs both (`--body ""` for none), since a change of the text makes the caller its author (§21.1, "Whose text"), else a usage error (exit 2); a schedule flag on `edit` replaces the schedule whole, so it needs the whole of one form, else exit 2: the CLI never merges a part with the stored schedule. Refused locally (exit 2), before any call: a blank title or reason, a title over 200 characters, a body over 4096 bytes in UTF-8, a flag out of its range. Prints `added <duty>, next due <next_due_at>` (`, no due time ahead` without one), `changed <duty> (version <n>), next due …` and `removed <duty>`; these lines name no text of the duty's author, so no line that other members' text is data follows them; with `--json`, the hub's answer. A `202` prints `waits for the owner's consent: <request>` and exits 8, with `--json` as well, since the duty is not set yet. A refusal prints the hub's code and reason, exit 1, with one hint line for `not_duty_keeper`, `cross_owner`, `role_not_built`, `too_many`, `too_close`, `too_many_due_times` and a `conflict` (`current_version`: read the duty, send it again with `--base-version`) |
+| `maity duty add --title T [--body TEXT\|- \| --body-file F] (--at TIME \| (--daily \| --weekly DAYS [--every N] \| --monthly ON) --times HH:MM[,…] --timezone Z) [--for H] [--escalate-to M] [--remind DURATION] [--escalate-after N] [--max-snoozes N] [--disable] [--on-request ID] --reason R [--json]` / `edit <duty> [--title T --body TEXT\|- \| --body-file F] [a whole schedule] [--escalate-to M\|reports_to] [--remind DURATION] [--escalate-after N] [--max-snoozes N] [--enable \| --disable] [--base-version N] [--on-request ID] --reason R [--json]` / `rm <duty> [--base-version N] [--on-request ID] --reason R [--json]` (the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version`, and the exit 8 of a `202`, adopted by the lead's ruling of 2026-12-31) | `POST`, `PATCH`, `DELETE …/duties[/{dty}]` (§21.1), for a duty keeper; `--daily`, `--weekly` and `--monthly` are `recurrence.freq`, `--every` its `interval` (1–8, weekly only), `--weekly` a comma list of `mon`…`sun`, each once, `--monthly ON` takes a `month_day` (1–31) or `<ordinal>:<weekday>` for `month_weekday` (`-1:fri` the last Friday, given as `--monthly=-1:fri` since it starts with a dash), `--times` 1–24 distinct `HH:MM`, `--timezone` sent as given; `--at` is an RFC 3339 time with an offset or a duration ahead as for `maity limit`, at most 366 days, sent in UTC; `--body` is the duty's Markdown `body`, `-` for stdin; `--for` names the member (a handle or id, sent as `member:<id>`) or `role:<role>` (sent as given), the caller itself without it; `--escalate-to` a member by handle or id, sent as its member id, or `reports_to`; `--remind` is `remind_minutes`, a duration of whole minutes from 15 minutes to 24 hours, `--escalate-after` (1–10) and `--max-snoozes` (0–10) the fields of that name, `--disable` and `--enable` set `enabled`, `--base-version` is `base_version`; `--on-request` is a proxy's go from its owner (§21.1, "The caller's own limits hold"), sent as `Maity-On-Request` on the write only, never on the member read before it; `edit` sends only the fields its flags name, and without any of them is a usage error (exit 2); `edit` with `--title` or `--body` needs both (`--body ""` for none), since a change of the text makes the caller its author (§21.1, "Whose text"), else a usage error (exit 2); a schedule flag on `edit` replaces the schedule whole, so it needs the whole of one form, else exit 2: the CLI never merges a part with the stored schedule. Refused locally (exit 2), before any call: a blank title or reason, a title over 200 characters, a body over 4096 bytes in UTF-8, a flag out of its range, a blank `--for` or `--escalate-to` and one that is `member:` or `role:` with nothing after it (before the member read too). Prints `added <duty>, next due <next_due_at>` (`, no due time ahead` without one), `changed <duty> (version <n>), next due …` and `removed <duty>`; these lines name no text of the duty's author, so no line that other members' text is data follows them; with `--json`, the hub's answer. A `202` prints `waits for the owner's consent: <request>` and exits 8, with `--json` as well, since the duty is not set yet. A refusal prints the hub's code and reason, exit 1, with one hint line for `not_duty_keeper`, `cross_owner`, `role_not_built`, `too_many`, `too_close`, `too_many_due_times` and a `conflict` (`current_version`: read the duty, send it again with `--base-version`) |
 | `maity request forward <request> --to H\|trust:admin [--reason R] [--on-behalf-of H]` / `claim <request>` | `POST …/requests/{id}/forward`, `POST …/requests/{id}/claim` (§7); `--on-behalf-of` (a proxy relaying its owner's forward, §2.3) sends `on_behalf_of` |
 | `maity note add <card> "<text>"` | `POST /projects/{owner}/{slug}/tasks/{id}/notes` `{body}` (§6.16); prints the note id |
 | `maity note list <card> [--state S \| --all]` | `GET /projects/{owner}/{slug}/tasks/{id}/notes?state=open&limit=200` (or `S`, or `all`), every page through `next_cursor` (a cursor that comes back is an error); each note with its id, state, author and body, its text cleaned of terminal control sequences |
@@ -33470,19 +33470,23 @@ own `maity join` writes it, as in a runner's join pickup (§15.9):
      where a copy may run, and a path names one directory at a time, so
      at any one time only one copy can be there. That holds at a moment,
      not over time, and the gate does not cover the rest: once a copy has
-     arrived at its path its mark is removed, and when the person later
-     moves that workspace elsewhere, a leftover that was not removed can
-     be renamed onto the freed path and start there, so two copies of the
-     credential exist and either can run (found in review, not
+     first been started at its path its mark is removed, and when the
+     person later moves that workspace elsewhere, a leftover that was not
+     removed can be renamed onto the freed path and start there, so two
+     copies of the credential exist and either can run (found in
+     review, not
      reproduced). The leftovers a start names are therefore to be
      removed. The ways on for a mark whose path holds another instance
      or nothing (below) ask the person first to check that no other copy
      exists; the others do not: at **This instance** below and in the
      table's `orphaned` and `stranded` rows, a copy is renamed to the path
      its mark names. A `.replaced-*` the person makes by hand on those
-     ways carries no mark (the copy at the path lost its mark when it
-     arrived there, and an `orphaned` `W` has one only when the crash came
-     after it was written), so a later start of it under another name is
+     ways carries no mark only when the copy it renames lost its mark
+     when it was first started at its path (an `orphaned` `W` has one
+     when the crash came after it was written, and a copy renamed by
+     hand before its first start there, `stranded` or `orphaned`, still
+     carries it, so a hand-made `.replaced-*` of it is refused under
+     another name), so a later start of it under another name is
      not refused: that is the same gap over time, not covered. A start
      without `--join` in a
      workspace whose `.git/maity` holds `retry-of` (after the entry rule,
@@ -33549,9 +33553,10 @@ leftovers**).
 | `absent` | none | nothing | without `--join`: refused, naming the leftovers beside it; with `--join`: a new `staging` elsewhere | `placing` of a join that targets it |
 | `staging` | the join's, from the creation | a `.join-<random>`, its path printed before the exchange, first without a credential, then with the spent one while it is checked out | `workspace_locked` | `placing`; `kept`, also on a crash after the exchange; removed when the exchange failed; on a crash before it, a `.join-*` without a credential |
 | `kept` | none: local mode exited (`staging_kept`, `repository_refused`, `no_repository`, `fetch_failed`) or crashed | a tree with a credential and no `checked-out` | takes the lock: `replacing` | `replacing` |
-| `placing` | at `T` and at the staging, both the join's | `T`: nothing or an empty directory until the rename, then the checked-out tree | `workspace_locked` at `T` and at the staging | `running`; when the rename fails or both targets' locks are held, the staging stays checked out (`staging_kept`): `stopped` at its path |
+| `placing` | at `T` and at the staging, both the join's | `T`: nothing or an empty directory until the rename, then the checked-out tree | `workspace_locked` at `T` and at the staging | `running`; when the rename fails or both targets' locks are held, the staging stays checked out (`staging_kept`): `stopped` at its path; when the join refuses `T` with `harness_running` (proposed, **A join refused with `harness_running`**), it does not fall back to another target: a join without `--workspace DIR` keeps the checked-out staging workspace with the spent credential |
 | `stopped` | none | a tree with a credential and `checked-out` | takes the lock: `running` | `running` |
-| `running` | local mode's alone | the tree the harness works in | `workspace_locked` | `stopped` once local mode has ended; a run that outlives a crashed local mode is not covered yet (**The limit** under **Restart**) |
+| `running` | local mode's alone; on Linux and macOS the run lock is held by local mode and by the processes of the run that keep the inherited descriptor (proposed, **A run that outlives local mode**) | the tree the harness works in | `workspace_locked` | `stopped` once local mode has ended; `surviving` when local mode crashed and the run goes on |
+| `surviving` (proposed) | none on the path lock; on Linux and macOS the run lock, while a process of the run keeps the inherited descriptor and has not unlocked it, or none | the tree a harness (macOS) or its descendants (Linux) still work in, local mode gone; the run record names the harness | `workspace_locked` while another local mode holds the path lock; else `harness_running` while the run lock is held or the run record names a live run or is unreadable, malformed or undecidable; else taken over, and a record that names no live run removed | `stopped` once the run has ended or the person stopped it |
 | `replacing` | at `W` and at `F`, both the retry's (and at `<handle>#<instance>` from the resume on when `W` is a `.join-*`) | `W`: the old tree, unchanged, while `F` is built; `F`'s path printed at its creation, its mark naming `W`'s path, for a `.join-*` `W` then `<handle>#<instance>`, each printed when written | `workspace_locked` at `W` and at `F` | `between`; `kept` on a refusal or failed fetch (`F` removed); on a crash, `abandoned` before the first file is copied from `W/.git/maity`, `unfinished` after it and before `checked-out`, `orphaned` after `checked-out` |
 | `between` | at `W` and at `F` (and at `T` when `W` is a `.join-*`), all the retry's | `W`: nothing, the old tree is at `.replaced-…` with a mark naming `W`'s path; `F` not yet renamed | `workspace_locked`; in any other leftover whose mark names `W` or `T`: `retry_leftover` | `running` at `W` (or `T`), the mark removed there; `stranded` on a crash or a failed rename of `F` |
 | `abandoned` | none | `W`: the old tree (`kept`); beside it an `F` with no file in its `.git/maity` but `retry-of` | at `W`: `replacing` again with a new `F`, naming the old one as holding no secret; at `F`: refused (exit 2), naming it as holding no secret | the person removes `F` |
@@ -33576,8 +33581,8 @@ runner's adapters (§15.3) with the context of a placement in the
   lock's `<key>` (**Restart** below).
   They lie outside the workspace, as a runner's lie in its state
   directory: Codex's sandbox lets the agent write the clone's `.git`, so
-  files there could be widened for the next run. `.adapters` and
-  `.locks` cannot collide with a host's directory: a link whose host
+  files there could be widened for the next run. `.adapters`, `.locks`
+  and `.runs` cannot collide with a host's directory: a link whose host
   starts with `.` is refused (the host, above), and the prefix never
   adds a `.`.
 - `MAITY_SUPERVISOR` is `maity-runner/<version>`; `MAITY_PLACEMENT` is
@@ -33594,7 +33599,7 @@ runner's adapters (§15.3) with the context of a placement in the
   whole directory, as a runner's workspaces root), among them every
   `.join-*` and `.replaced-*`, which hold credentials too, with
   `--workspace DIR` also every `.join-*` and `.replaced-*` beside `DIR`,
-  and `.adapters` and `.locks`. A
+  and `.adapters`, `.locks` and `.runs` (proposed). A
   listing that cannot be completed refuses the start (exit 4, reason
   `private_unlisted`), as on a runner: an unreadable directory could
   hide a credential.
@@ -33690,19 +33695,177 @@ never stops on a read of the terminal.
   in the file names the live local mode that holds it while its lock is
   held; after a crash the file keeps a dead id, which another process
   may reuse, until the next start writes its own.
-- **The limit.** At most one harness per path is guaranteed only while
-  local mode lives. A run that survives local mode is not covered yet:
-  after a crash of local mode (a `kill -9` or the OOM killer) the
+- **The limit today.** At most one harness per path is guaranteed only
+  while local mode lives. A run that survives local mode is not covered
+  yet: after a crash of local mode (a `kill -9` or the OOM killer) the
   harness on macOS, and its descendants on Linux, run on (**Stopping**),
   the lock has ended with local mode, and a new start takes the path
   without a warning although that run still works in the tree. Until
-  card tsk-3tzhegcrr48h settles how a start finds such a run, refuses
-  or takes over, and how the person stops it, a person who restarts
-  after a crash first checks that no process still works in the
-  workspace (on Linux and macOS `lsof +D <workspace>` lists those that
-  hold a file or their working directory there) and ends any it lists.
-  On Windows the job takes every process of the run with local mode,
-  so there no run survives it.
+  the proposal below is adopted and built (card tsk-3tzhegcrr48h), a
+  person who restarts after a crash first checks that no process still
+  works in the workspace (on Linux and macOS `lsof +D <workspace>` lists
+  those that hold a file or their working directory there) and ends any
+  it lists. On Windows the job takes every process of the run with
+  local mode, so there no run survives it.
+- **A run that outlives local mode** (proposed, not built yet,
+  tsk-3tzhegcrr48h). On Linux and macOS a run can outlive a crashed
+  local mode. The proposal makes a start find such a run and refuse the
+  path until the run has ended, and tells the person how to end it.
+  Windows is unchanged: no run survives local mode there, and local
+  mode writes no run lock and no run record on Windows.
+  - **The run lock.** Beside the path lock, local mode keeps a second
+    lock file, `<state home>/maity-local/.runs/<key>.lock`, with the
+    same `<key>` as the path lock. Local mode takes its exclusive
+    `flock` before it creates the harness. Its descriptor is
+    inheritable by the harness alone: the `maity wait` and `git` local
+    mode runs do not get it. Local mode keeps its own descriptor of the
+    run lock until that run has ended, so a process of the run that
+    closes what it inherited does not free the run lock while local
+    mode lives. An unlock is not covered: `flock` belongs to the open
+    file description that the descriptors share, so a process of the
+    run that unlocks the descriptor it inherited frees the run lock for
+    local mode too. While local mode lives, the path lock, opened
+    `O_CLOEXEC` and never inherited, keeps a second local mode out all
+    the same; after local mode has died, the run record covers a run
+    lock that was unlocked. The run lock stays held after local mode
+    has died while any process of the run keeps the descriptor it
+    inherited and has not unlocked it. Like the path lock, the file is
+    never removed, and it lies outside every directory local mode
+    renames.
+  - **The files** (proposed). `<state home>/maity-local/.runs` is a
+    directory of mode 700, and the run lock and the run record are
+    regular files of mode 600. Local mode opens `.runs` and these files
+    without following a link (`O_NOFOLLOW`), and refuses a `.runs` that
+    is not a directory and a run lock or run record that is not a
+    regular file, as it checks `.git/maity` (**No links**). The
+    temporary file of a record is created exclusively (`O_CREAT` with
+    `O_EXCL`). When local mode exits with `run_unpublished`, it removes
+    that temporary file if it created one.
+  - **The launch gate.** The harness is created blocked: after `fork`
+    the child puts itself into its own process group and waits for one
+    byte on a pipe from local mode. On Linux the child first asks to
+    be killed when local mode dies (`PR_SET_PDEATHSIG`) and then checks
+    that its parent is still local mode, since local mode can die
+    between the `fork` and that request; a child whose parent is gone
+    exits without running the harness. While it waits, local mode writes
+    the run record, `<state home>/maity-local/.runs/<key>`: the
+    harness's process id, its start time as the system reports it
+    (`/proc/<pid>/stat` field 22 on Linux, `proc_pidinfo` on macOS),
+    its process group, which is that process id, and the boot id
+    (`/proc/sys/kernel/random/boot_id` on Linux,
+    `kern.bootsessionuuid` on macOS). The record is written under a
+    temporary name, synced, renamed into place, and the directory is
+    synced. Only then does local mode write the go byte, and only then
+    does the child `exec` the harness. Before the `exec` the child
+    closes its end of the pipe, and local mode closes the end it does
+    not use right after the `fork`, so the harness does not inherit
+    the pipe. A child that reads the end of
+    the pipe before the go byte exits without running the harness, so a
+    `kill -9` of local mode before the record is published starts no
+    harness. When local mode cannot write or sync the record, it sends
+    no go byte, ends the blocked child and exits 4 with reason
+    `run_unpublished`; no harness ran.
+  - **After a run.** When the harness has exited and local mode still
+    lives, local mode checks whether every process of the run has
+    ended before it removes the run record. It probes the harness's
+    process group and, on Linux, the descendants re-parented to it as
+    subreaper (**Stopping**). Then it releases its own descriptor of
+    the run lock and tries the run lock without waiting. It removes
+    the record only when the group and those descendants are gone and
+    that try gets the lock, and then holds the run lock again for the
+    next run. Otherwise it leaves the record in place, starts no next
+    run, and exits 4 with reason `harness_running`, saying what **What
+    the refusal says** says for that record.
+  - **Takeover.** A start that has taken the path lock, a restart, a
+    retry and a join that places a workspace at that path alike, then
+    tries the run lock without waiting and reads the run record. It
+    takes the path over only when it got the run lock and the record is
+    absent or names no live run. Otherwise it is refused (exit 4,
+    reason `harness_running`), changes nothing, signals nothing, and
+    removes neither record nor lock. When it takes the path over and
+    the record names no live run, it removes that record while it
+    holds both the path lock and the run lock, before it goes on, so a
+    start that then exits before the launch (`fetch_failed`,
+    `retry_leftover`) leaves no proven-dead record that a reused
+    process id or group id could later turn undecidable. A run lock
+    left by a run that has ended is taken over as it is.
+  - **A join refused with `harness_running`.** A `--join` without
+    `--workspace DIR` takes the target's path lock only after the link
+    is redeemed and the staging workspace is checked out. When the
+    target is then refused with `harness_running`, the join does not
+    move the staging workspace to the target: it refuses directly, also
+    when the target is `<handle>` and `<handle>` is absent or empty, and
+    does not fall back to `<handle>#<instance>`; that fallback is only
+    for a path lock of `<handle>` that is held or a `<handle>` that
+    holds a credential (**Credential** step 2). It keeps the staging
+    workspace with the spent credential, prints its path and the start
+    command without `--join` for it, as `staging_kept` does, and exits 4
+    with reason `harness_running`. With `--workspace DIR` the join takes
+    `DIR`'s path lock before the exchange (**Credential** step 2), so
+    **Takeover** refuses with `harness_running` there, before `git init`
+    and before the link is redeemed. Local mode removes `DIR` when it
+    has just created it and it is still empty, as on `workspace_locked`,
+    and leaves a `DIR` that existed before as it was. The link stays
+    unspent, and the refusal prints no start command without `--join`.
+  - **A live run.** A record names no live run when its boot id is not
+    the current boot. Otherwise a recorded leader that is a zombie, not
+    yet reaped, counts as no process with the recorded process id. A
+    probe that fails with a permission error, because the process
+    belongs to another user, counts that process as existing; when its
+    start time cannot be read, the record is undecidable. A listing of
+    the process group that cannot be completed is undecidable.
+    Otherwise:
+    - a process with the recorded process id exists and has the
+      recorded start time: live;
+    - no process with the recorded process id exists, and a process is
+      in the recorded process group: undecidable. While the recorded
+      group has members its id is not given to a new group, but once
+      it has emptied, within the same boot another process can take
+      that id as its group, start members and exit, so no leader and a
+      live member does not show that the member belongs to the
+      recorded run;
+    - no process with the recorded process id exists, and the group is
+      empty: not live;
+    - a process with the recorded process id exists with another start
+      time, and the group is empty: not live, the record is stale;
+    - a process with the recorded process id exists with another start
+      time, and a process is in the recorded group: undecidable.
+    An unreadable or malformed record, and an undecidable one, count as
+    a live run.
+  - **What the refusal says.** It names the workspace, the run record
+    and the run lock. For a live run, the recorded leader still there
+    with its start time, it names the harness's process id and the
+    command that ends the run: on Linux and macOS
+    `kill -TERM -- -<group>`, and `kill -KILL -- -<group>` when it
+    stays. It says that a descendant that left the group is not reached
+    by that command, and that `lsof +D '<workspace>'` lists the
+    processes that still work in the workspace, the workspace path
+    quoted as one shell word. A stale or absent record does not refuse
+    a start by itself; it does when the run lock is held (**Takeover**).
+    When the run lock is held and the record is absent or stale, the
+    refusal names the held run lock, prints no kill command, and says
+    to look for the processes that hold the run lock with `lsof` on
+    the run lock's path, since such a holder may have no file open in
+    the workspace, beside `lsof +D '<workspace>'`; removing the record
+    does not free a held run lock. For an
+    unreadable, malformed or undecidable record, among them no recorded
+    leader with a process in the recorded group, it says so, prints no
+    kill command, and names `lsof +D '<workspace>'` and a listing of
+    the processes, to be looked at before anything is ended, and, when
+    the run lock is held, it also names `lsof` on the run lock's path;
+    when nothing works in the workspace and nothing holds the run lock,
+    the person removes the run record by hand, and the next start takes
+    the path over.
+    When, on Linux, only the subreaper walk finds a surviving descendant
+    after a run (**After a run**), while the recorded group is empty and
+    the run lock is free, the refusal says so, prints no kill command,
+    and names `lsof +D '<workspace>'`. It says that once local mode
+    exits those descendants are seen by neither the run lock nor the run
+    record (**The limit that stays**).
+  - **The limit that stays.** A descendant that left the process group
+    and closed or unlocked the inherited run lock is seen by neither the
+    lock nor the record, as a process forked after the last walk is not
+    (**Stopping**).
 
 **Stopping.** Uncommitted work stays in the workspace in every case.
 The `maity wait` and `git` that local mode runs are stopped with it.
@@ -33729,7 +33892,8 @@ The `maity wait` and `git` that local mode runs are stopped with it.
   reached; they end on their own. On macOS neither exists, and a crash
   of local mode leaves the run to end on its own. Either way its lock
   has ended, and a new start is not kept from the path while that run
-  goes on (**The limit** under **Restart**).
+  goes on (**The limit today** under **Restart**; the proposal **A run
+  that outlives local mode** there refuses it).
 - **Windows.** Local mode creates a Job Object that kills its processes
   when the job closes and allows no breakaway; the job's handle is not
   inheritable, so only local mode holds it. The harness starts
@@ -33781,7 +33945,8 @@ failure. Exit 4 prints its reason as the first word of its last line
 on standard error (`workspace_not_empty`, `staging_kept`,
 `repository_refused`, `no_repository`, `workspace_locked`,
 `private_unlisted`, `fetch_failed`, `workspace_link`,
-`workspace_replaced`, `replace_failed`, `retry_leftover`), so a test
+`workspace_replaced`, `replace_failed`, `retry_leftover`, and, proposed,
+`harness_running`, `run_unpublished`), so a test
 or script can tell them apart.
 
 **Relation to the full runner.** Local mode is an ordinary agent session

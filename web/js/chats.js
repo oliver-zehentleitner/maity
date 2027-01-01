@@ -8,7 +8,9 @@
 // in a list of their own: they have no project and no pin, and the hub does
 // not put them in the four bands. A project conversation opens in place
 // (/chats/<owner>/<slug>/<id>) with chat.js's own pane, in its project's
-// context; a cross-project one at /chats/cross/<id> (js/cross-chat.js).
+// context; a cross-project one at /chats/cross/<id> (js/cross-chat.js). Agent chats (docs/api.md
+// §9.8, GET /me/agent-chats), two agents of two owners read along by both, are a third list, opened
+// at /chats/agents/<id> (js/agent-chat.js).
 // Going from one chat to another changes the pane alone: the page, the
 // list and every project's context stay, and the pane being left stands dimmed until
 // the next is drawn.
@@ -40,15 +42,20 @@ window.Maity = window.Maity || {};
     const ul = h("ul", { class: "chat-list" });
     const crossHead = h("h3", { class: "cross-heading" }, M.t("chats.cross_heading"));
     const crossUl = h("ul", { class: "cross-chat-list" });
+    // Agent chats (§9.8, js/agent-chat.js): two agents of two owners, a list of their own after the cross chats.
+    const agentHead = h("h3", { class: "agent-chats-heading" }, M.t("chats.agents_heading"));
+    const agentUl = h("ul", { class: "agent-chat-list" });
     const status = M.statusLine();
     const failed = h("div");
     const crossFailed = h("div");
+    const agentFailed = h("div");
     const none = h("p", { class: "muted" }, M.t("chats.none"));
     none.hidden = true;
     // slug -> { chats, groups } as last read. Cross chats stay in the hub's
     // order (newest activity first); they are not folded into the four bands.
     const read = {};
     let crossItems = [];
+    let agentItems = [];
     const named = (p) => {
       const found = Object.keys(pctxs).map((slug) => pctxs[slug].memberById && pctxs[slug].memberById[p.member_id]).find(Boolean);
       return found || { id: p.member_id, display_name: p.handle ? "@" + p.handle : p.member_id, kind: p.kind, handle: p.handle };
@@ -85,6 +92,46 @@ window.Maity = window.Maity || {};
         if (again) again.focus();
       }
     }
+    // An agent chat's row: the two agents by their global names, the reader's own first; what waits
+    // for the reader (held, review) and an agent not in yet in its who line. Nothing of it is unread
+    // for a human (`unread` null, §9.8, "The list").
+    const agentCtx = {
+      me, slug: "agents",
+      link: (view, id) => (view === "chat" && id ? "/chats/agents/" + encodeURIComponent(id) : "/chats"),
+    };
+    function drawAgents(currentAgent) {
+      const focused = document.activeElement && agentUl.contains && agentUl.contains(document.activeElement)
+        ? document.activeElement.getAttribute("href") : null;
+      const fresh = h("div");
+      agentItems.forEach((item) => {
+        const ps = (item.participants || []).slice().sort((a, b) => (b.owner_id === me.id) - (a.owner_id === me.id));
+        const people = ps.map((p) => ({ id: p.member_id, kind: "agent", handle: p.handle, display_name: M.dom.bareName(p.name || p.handle || p.member_id) }));
+        const chat = {
+          id: item.id, kind: "agents", title: people.map((p) => p.display_name).join(" · "),
+          participants: people, unread: item.unread || 0, mentions: 0,
+          closed: !!item.closed_at, last_message_at: item.last_message_at || item.created_at || null, last_message: null,
+        };
+        const li = P.listItem(agentCtx, chat, item.id === currentAgent ? item.id : null, null);
+        const who = li.querySelector(".conv-sub");
+        if (who) {
+          const extra = [M.t("chats.agents_label")];
+          if (item.held) extra.push(M.t("chats.agents_held", { count: item.held }));
+          if (item.review) extra.push(M.t("chats.agents_review", { count: item.review }));
+          // A closed chat waits for no one: its reason says why it ended.
+          if (!item.closed_at && ps.some((p) => p.waiting)) extra.push(M.t("chats.agents_waiting"));
+          if (item.closed_at) extra.push(M.agentChat.closedWords(item.closed_reason));
+          append(who, extra.map((x) => [" · ", h("span", { class: "conv-agents" }, x)]));
+        }
+        append(fresh, li);
+      });
+      M.dom.keepImages(agentUl, fresh);
+      append(clear(agentUl), Array.from(fresh.childNodes));
+      agentHead.hidden = agentItems.length === 0;
+      if (focused) {
+        const again = Array.from(agentUl.querySelectorAll("a.conv")).find((a) => a.getAttribute("href") === focused);
+        if (again) again.focus();
+      }
+    }
     const draw = () => {
       const open = opened();
       const currentKey = open && open.slug ? open.slug + "/" + open.id : null;
@@ -112,12 +159,13 @@ window.Maity = window.Maity || {};
       });
       M.dom.keepImages(ul, fresh);
       append(clear(ul), Array.from(fresh.childNodes));
-      none.hidden = all.length > 0 || Object.keys(read).length === 0 || crossItems.length > 0;
+      none.hidden = all.length > 0 || Object.keys(read).length === 0 || crossItems.length > 0 || agentItems.length > 0;
       if (focused) {
         const again = Array.from(ul.querySelectorAll("a.conv")).find((a) => a.getAttribute("href") === focused);
         if (again) again.focus();
       }
       drawCross(open && open.cross && open.cross !== "new" ? open.cross : null);
+      drawAgents(open && open.agents && open.agents !== "new" ? open.agents : null);
     };
     // A project's items as the list shows them, with one's own agents
     // that have no conversation yet.
@@ -167,9 +215,23 @@ window.Maity = window.Maity || {};
       crossItems = list.items || [];
       clear(crossFailed);
     }
+    // The agent chats, a list of their own (docs/api.md §9.8), closed ones included.
+    async function readAgents() {
+      let list;
+      try {
+        list = await M.api.getAll("/me/agent-chats");
+      } catch (err) {
+        agentItems = [];
+        append(clear(agentFailed), h("p", { class: "send-status failed" }, M.t("chats.agents_failed", { reason: err.message })));
+        return;
+      }
+      agentItems = list.items || [];
+      clear(agentFailed);
+    }
     async function readAll() {
       await readOnce();
       await readCross();
+      await readAgents();
       draw();
       status.done();
     }
@@ -192,19 +254,26 @@ window.Maity = window.Maity || {};
       // one's agents (§9.5) comes last, an icon as a project's New group chat is (js/chat.js).
       h("div", { class: "toolbar" }, h("h2", null, M.t("chats.title")), h("span", { class: "chats-lead" }),
         me.kind === "human" ? P.pinColumn.toggle(ctx, () => draw()) : null,
-        me.kind === "human" ? P.iconLink("new-cross", "/chats/cross/new", M.t("chats.cross_new"), M.icons.newGroup) : null),
+        me.kind === "human" ? P.iconLink("new-cross", "/chats/cross/new", M.t("chats.cross_new"), M.icons.newGroup) : null,
+        // Only an owner opens an agent chat (§9.8), with the other agent's global name.
+        me.kind === "human" ? P.iconLink("new-agent-chat", "/chats/agents/new", M.t("chats.agents_new"), M.icons.plus) : null),
       h("p", { class: "muted" }, M.t("chats.hint")),
-      none, failed, ul, crossHead, crossFailed, crossUl, status.el);
+      none, failed, ul, crossHead, crossFailed, crossUl, agentHead, agentFailed, agentUl, status.el);
     const shown = (open) => (open && open.slug && read[open.slug]) || { chats: [], groups: [], items: [] };
     return { el, refresh, draw, groups: () => shown(opened()).groups, conversations: () => shown(opened()).items,
-      knows: (x) => (x && x.cross ? x.cross === "new" || crossItems.some((c) => c.id === x.cross) : shown(x).chats.some((c) => c.id === x.id)),
-      crossItem: (id) => crossItems.find((c) => c.id === id) || null };
+      knows: (x) => (x && x.cross ? x.cross === "new" || crossItems.some((c) => c.id === x.cross)
+        : x && x.agents ? x.agents === "new" || agentItems.some((c) => c.id === x.agents)
+        : shown(x).chats.some((c) => c.id === x.id)),
+      crossItem: (id) => crossItems.find((c) => c.id === id) || null,
+      agentItem: (id) => agentItems.find((c) => c.id === id) || null };
   }
 
   M.views.chats = async function (ctx, root, args) {
     // /chats/cross/<id> is two segments; a project's chat is three, so a
     // namespace whose handle is "cross" still opens as a project chat.
+    // /chats/agents/<id> likewise (§9.8).
     const chatAt = (parts = []) => (parts[0] === "cross" && parts.length === 2 && parts[1] ? { cross: parts[1] }
+      : parts[0] === "agents" && parts.length === 2 && parts[1] ? { agents: parts[1] }
       : parts[0] && parts[1] && parts[2] ? { slug: parts[0] + "/" + parts[1], id: parts[2] } : null);
     let open = chatAt(args);
     // Each project's context, read once when the view opens; one that fails is said, the rest shown.
@@ -249,6 +318,7 @@ window.Maity = window.Maity || {};
         await onScreen.pull();
       }
       await list.refresh();
+      if (onScreen && pane === onScreen && onScreen.afterList) onScreen.afterList();
       // The open chat of a project one is no member of left the hub's list (the agent gone, its trust
       // changed): the page is drawn anew, which says so, rather than keeping its pane (review A2831).
       if (!disposed && open && open.slug && pctxs[open.slug] && pctxs[open.slug].outsider && !list.knows(open)) ctx.refresh();
@@ -316,6 +386,8 @@ window.Maity = window.Maity || {};
         drawn: (p) => { drawn = p && typeof p.pull === "function" && typeof p.resync === "function" && typeof p.close === "function" ? p : null; if (drawn && closed) drawn.close(); },
         pull: () => (drawn && !closed ? drawn.pull() : Promise.resolve()),
         resync: () => (drawn && !closed ? drawn.resync() : Promise.resolve()),
+        // What a pane draws from the list (an agent chat's counts), once the round has read it.
+        afterList: () => { if (drawn && !closed && typeof drawn.afterList === "function") drawn.afterList(); },
         close: () => { closed = true; timers.forEach((t) => window.clearInterval(t)); if (drawn) drawn.close(); },
       };
     };
@@ -327,7 +399,7 @@ window.Maity = window.Maity || {};
       if (pane) pane.close();
       pane = null;
       Array.from(layout.childNodes).filter((c) => c !== list.el).forEach((c) => { c.setAttribute("inert", ""); c.setAttribute("aria-busy", "true"); });
-      if (open && open.cross) {
+      if (open && (open.cross || open.agents)) {
         const timers = [];
         const sub = {
           me: ctx.me, projects: ctx.projects, pctxs,
@@ -349,7 +421,9 @@ window.Maity = window.Maity || {};
         const holder = h("div");
         try {
           if (open.cross === "new") await M.crossChat.create(sub, holder);
-          else held.drawn(await M.crossChat.open(sub, holder, paneList, open.cross));
+          else if (open.cross) held.drawn(await M.crossChat.open(sub, holder, paneList, open.cross));
+          else if (open.agents === "new") await M.agentChat.create(sub, holder);
+          else held.drawn(await M.agentChat.open(sub, holder, paneList, open.agents));
         } catch (err) {
           if (stale()) return false;
           throw err;

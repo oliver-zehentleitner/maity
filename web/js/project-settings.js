@@ -87,19 +87,18 @@ window.Maity = window.Maity || {};
     const status = statusLine();
     const WORDS = { format: () => M.t("settings.links.format"), too_long: () => M.t("settings.links.too_long"), unknown: () => M.t("settings.links.unknown") };
     const fields = OWN_LINKS.map(([key, label]) => {
-      const id = "link-" + key;
-      const input = h("input", { id, type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false", maxlength: "500",
-        "aria-describedby": ["links-hint", id + "-error"].join(" ") });
-      input.value = current[key] || "";
-      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-      return { key, input, error, nodes: [h("label", { for: id }, label()), input, error] };
+      // Described by the one hint above the five fields.
+      const f = M.dom.field("link-" + key, label(),
+        h("input", { type: "url", inputmode: "url", autocomplete: "off", spellcheck: "false", maxlength: "500" }), null, ["links-hint"]);
+      f.input.value = current[key] || "";
+      return Object.assign(f, { key });
     });
     return h("form", {
       class: "inline-form links-form",
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
-        fields.forEach((f) => { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); });
+        fields.forEach((f) => f.clear());
         const links = {};
         fields.forEach((f) => {
           const value = f.input.value.trim();
@@ -118,8 +117,7 @@ window.Maity = window.Maity || {};
           status.done();
           hits.forEach((f) => {
             const why = refused["links." + f.key];
-            f.error.textContent = Object.hasOwn(WORDS, why) ? WORDS[why]() : why;
-            f.input.setAttribute("aria-invalid", "true");
+            f.say(Object.hasOwn(WORDS, why) ? WORDS[why]() : why);
           });
           hits[0].input.focus();
         }

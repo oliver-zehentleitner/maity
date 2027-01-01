@@ -476,8 +476,11 @@ def invitee_wait(conn: Connection, human_id: str) -> int | None:
     c = t.invitation.c
     # No bound on `created_at`: a maintenance window moves an open invitation's `expires_at`
     # (`maintenance.shift`), so an open one can be older than its lifetime and still count.
+    # An exempt one, issued to a person who follows its inviter, takes no place (§3.4).
     by_projects = conn.execute(
-        select(c.expires_at).where(c.invitee_id == human_id, _not_ended(), c.expires_at > now)
+        select(c.expires_at).where(
+            c.invitee_id == human_id, _not_ended(), c.expires_at > now, c.exempt.is_(False)
+        )
     ).scalars()
     o = t.org_invitation.c
     # The row decides: an expired row stays `live`, and its request open, until the sweep,
@@ -492,6 +495,7 @@ def invitee_wait(conn: Connection, human_id: str) -> int | None:
             t.request.c.status == "open",
             o.live.is_(True),
             o.expires_at > now,
+            o.exempt.is_(False),
         )
     ).scalars()
     expiries = [*by_projects, *by_orgs]
@@ -507,6 +511,58 @@ def check_invitee_rate(conn: Connection, human_id: str) -> None:
     wait = invitee_wait(conn, human_id)
     if wait is not None:
         raise rate_limited(wait)
+
+
+def follows(conn: Connection, human_id: str, inviter_id: str) -> bool:
+    """Whether `human_id` has the inviter as a contact, that is, follows them (§6.29), at this
+    moment: their invitation is then exempt from the per-person limits (§3.4, §6.26)."""
+    from maity_hub import contacts
+
+    return contacts.has(conn, human_id, inviter_id)
+
+
+def invited_once(conn: Connection, inviter_id: str, invitee_id: str) -> bool:
+    c = t.invitation_once.c
+    found = conn.execute(
+        select(c.at).where(c.inviter_id == inviter_id, c.invitee_id == invitee_id)
+    ).first()
+    return found is not None
+
+
+def person_limits(conn: Connection, inviter_id: str, invitee_id: str) -> bool:
+    """§3.4, "Contacts, once and the pause", for a project's invitation by handle, after the
+    handle's own checks (`invitee`): whether it is exempt. A person who follows the inviter is
+    invited past every rule here; otherwise "once" refuses a second invitation by handle from
+    the same inviter, whatever became of the first and whichever project it was for, and then
+    the ten open invitations to one person apply (`check_invitee_rate`). Taken under the
+    person's row lock, so two issues from one inviter to one person go in turn and the second
+    reads the first's record."""
+    from maity_hub.notifications import records
+
+    records.lock_human(conn, invitee_id)
+    if follows(conn, invitee_id, inviter_id):
+        return True
+    if invited_once(conn, inviter_id, invitee_id):
+        raise ApiError(
+            403,
+            "forbidden",
+            "you have invited this person once already; they can follow you to receive more "
+            "invitations",
+            {"reason": "already_invited"},
+        )
+    check_invitee_rate(conn, invitee_id)
+    return False
+
+
+def remember_once(conn: Connection, inviter_id: str, invitee_id: str, at: datetime) -> None:
+    """Record that the inviter invited the person by handle, an exempt invitation too; a pair
+    recorded already keeps its first time. Called under the person's row lock that
+    `person_limits` took, so no second writer of the pair runs between the read and the
+    insert."""
+    if not invited_once(conn, inviter_id, invitee_id):
+        conn.execute(
+            insert(t.invitation_once).values(inviter_id=inviter_id, invitee_id=invitee_id, at=at)
+        )
 
 
 def file_request(
