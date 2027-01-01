@@ -628,6 +628,48 @@ PostgreSQL's locks, and those were reworked into a schedule per engine.
   recheck after commit: none closes the gap on both engines, or each
   changes an answer the contract gives.
 
+## The close race waits for the close's real lock wait on MariaDB
+
+**Id:** 9422ec53-0784-48af-a649-bc196996ad71
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-0zwpwqh6c88s and the lead's ruling on it, 2027-01-01; the CI misses on pull request 2949 (MariaDB 11.4, "the cycle was not reached"); this change's reading of `agent_chats._close`, `_close_all` and `hub/tests/concurrency.waiting`
+**See:** chat-access.md#an-opening-judges-the-other-side-again-under-a-shared-lock-on-that-owners-row — 78349b5c-8fbf-4af0-81cf-d08c1048d3ce — as of 2027-01-01
+**Revisit when:** the close's update stops rewriting `ix_agent_chat_created_by`, or MariaDB drops `INNODB_LOCKS` and `INNODB_LOCK_WAITS`
+
+On MariaDB,
+`test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_run_again`
+lets Anna's opening go only once the server shows Ben's close waiting for
+Anna's human row shared. A wrapper of `agent_chats._close`, which gets the
+close's own transaction and runs the chat's update itself, reads
+`CONNECTION_ID()` on that connection before the update; the test then polls
+`information_schema` through `MAITY_TEST_ADMIN_DATABASE_URL`
+(`INNODB_LOCK_WAITS` joined to `INNODB_TRX` and `INNODB_LOCKS`: a
+`PRIMARY` `S` lock on `human` naming Anna's id) every 50 ms, up to
+`FINISH_WITHIN`. Where those views are missing it falls back to
+`PROCESSLIST` (the update under way) with `INNODB_TRX`'s `LOCK WAIT`.
+Without the admin URL the test skips. PostgreSQL keeps its schedule, held
+in Python at Ben's `sync`.
+
+**Why:** `concurrency.waiting` only says the close's thread started and had
+not returned half a second later. On a busy CI host the close can still be
+before its update then (the route's auth, its reads of the chat and its
+participants); the opening is let go, commits before the close reaches
+Anna's row, no cycle forms, and the test's assertion that one was run again
+fails. That happened twice on pull request 2949.
+
+**Rejected alternatives:**
+- A longer sleep: it only lowers the odds of the miss and slows every run.
+- `waiting()` alone: it measures the thread, not the lock the cycle needs,
+  which is the miss above.
+
+**What is inferred:** the mechanism of the miss is this change's reading of
+the code and of the reported CI failures; nothing of this has run on MariaDB yet. Which
+views exist on 11.4 and 11.8: pending the CI run (the test names its source
+and the server version in a warning, in the run's warnings summary).
+
 ## Until `chat_mode` exists, an allow reply about a foreign pair's agent chat alone writes `manual`
 
 **Id:** 4f8c2a34-58bc-4532-a629-5b687f45b55e

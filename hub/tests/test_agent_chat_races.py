@@ -14,16 +14,23 @@ forms that name the opener as a side are checked by their end state alone (the l
 from __future__ import annotations
 
 import logging
+import os
 import threading
-from collections.abc import Callable
+import time
+import warnings
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Connection, Engine, create_engine, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
 
 from maity_hub import agent_chats, chat_access, chat_request
 from maity_hub import tables as t
-from maity_hub.config import Settings
+from maity_hub.config import Settings, normalize_database_url
+from maity_hub.errors import driver_number
 from maity_hub.notifications import records
 from maity_hub.routes import agent_chats as agent_chat_routes
 from tests import flow
@@ -380,6 +387,145 @@ def _postgres(engine: Engine) -> bool:
     return engine.dialect.name == "postgresql"
 
 
+# Where the close waits on MariaDB, asked of the server ----------------------------------------
+#
+# `waiting` only says a step has not returned after `BLOCKED_FOR`: on a busy host the close may
+# still be on its way to its update when the opening is let go, no cycle forms and the rerun the
+# test asserts never comes (seen twice in CI on MariaDB 11.4). So on MariaDB the test asks the
+# server whether the close's own connection waits for Anna's row shared, through the admin URL
+# (root in CI, which may read every transaction's locks). hub/context/chat-access.md, "The close
+# race waits for the close's real lock wait on MariaDB".
+
+POLL_EVERY = 0.05  # seconds between two looks at the server's lock waits
+_UNKNOWN_TABLE = {1109, 1146}  # ER_UNKNOWN_TABLE (information_schema), ER_NO_SUCH_TABLE
+
+_LOCK_WAIT = text(
+    "SELECT l.lock_table, l.lock_index, l.lock_mode, l.lock_data"
+    " FROM information_schema.INNODB_LOCK_WAITS w"
+    " JOIN information_schema.INNODB_TRX r ON r.trx_id = w.requesting_trx_id"
+    " JOIN information_schema.INNODB_LOCKS l ON l.lock_id = w.requested_lock_id"
+    " WHERE r.trx_mysql_thread_id = :close_id"
+)
+_STATEMENT = text("SELECT INFO FROM information_schema.PROCESSLIST WHERE ID = :close_id")
+_TRX_STATE = text(
+    "SELECT trx_state FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = :close_id"
+)
+
+
+@dataclass
+class LockWaits:
+    """The admin engine, and which views tell a transaction's lock wait on this server: the
+    lock itself (`INNODB_LOCK_WAITS`), or only the statement (`PROCESSLIST`, with `INNODB_TRX`'s
+    state where that view exists)."""
+
+    engine: Engine
+    source: str
+
+
+def _has_view(engine: Engine, view: str) -> bool:
+    try:
+        with engine.connect() as conn:
+            conn.execute(text(f"SELECT 1 FROM information_schema.{view} LIMIT 0"))
+    except DBAPIError as error:
+        if driver_number(error) in _UNKNOWN_TABLE:
+            return False
+        raise
+    return True
+
+
+@pytest.fixture(scope="session")
+def lock_waits(_server_database_url: str | None) -> Iterator[LockWaits | None]:
+    """MariaDB only (None elsewhere): the source is chosen once per session and named in a
+    warning, so the run's warnings summary says which views the server has."""
+    if _server_database_url is None or make_url(_server_database_url).get_backend_name() not in (
+        "mariadb",
+        "mysql",
+    ):
+        yield None
+        return
+    admin_url = os.environ.get("MAITY_TEST_ADMIN_DATABASE_URL")
+    if not admin_url:
+        pytest.skip(
+            "MAITY_TEST_ADMIN_DATABASE_URL is not set: on MariaDB the close race reads the"
+            " close's lock wait from information_schema, which needs the admin user"
+        )
+    engine = create_engine(
+        make_url(normalize_database_url(admin_url)), isolation_level="AUTOCOMMIT"
+    )
+    try:
+        if all(_has_view(engine, v) for v in ("INNODB_LOCKS", "INNODB_LOCK_WAITS", "INNODB_TRX")):
+            source = "innodb_lock_waits"
+        elif _has_view(engine, "INNODB_TRX"):
+            source = "processlist+innodb_trx"
+        else:
+            source = "processlist"
+        with engine.connect() as conn:
+            version = conn.execute(text("SELECT VERSION()")).scalar_one()
+        warnings.warn(f"lock-wait source: {source}, server {version}", stacklevel=1)
+        yield LockWaits(engine, source)
+    finally:
+        engine.dispose()
+
+
+def _close_connection(
+    monkeypatch: pytest.MonkeyPatch, chat_id: str, by: str
+) -> tuple[threading.Event, list[int]]:
+    """The server's id of the connection that closes `chat_id` for `by`: `_close` gets the
+    close's own transaction and runs its update itself, so the id is read on that connection
+    first, before the update can block. The first such call only: a rerun is not asked about."""
+    seen, ids = threading.Event(), []
+    original = agent_chats._close
+
+    def recorded(conn: Connection, chat: str, reason: str, closer: str | None) -> bool:
+        if chat == chat_id and closer == by and not seen.is_set():
+            ids.append(int(conn.execute(text("SELECT CONNECTION_ID()")).scalar_one()))
+            seen.set()
+        return original(conn, chat, reason, closer)
+
+    monkeypatch.setattr(agent_chats, "_close", recorded)
+    return seen, ids
+
+
+def _looked(waits: LockWaits, close_id: int, table: str, row_id: str) -> tuple[bool, list[Any]]:
+    """One look: whether the close waits on `table`'s row `row_id` shared, and what was read."""
+    with waits.engine.connect() as conn:
+        if waits.source == "innodb_lock_waits":
+            rows = [tuple(r) for r in conn.execute(_LOCK_WAIT, {"close_id": close_id})]
+            return (
+                any(
+                    str(lock_table).endswith(f"`{table}`")
+                    and index == "PRIMARY"
+                    and str(mode).startswith("S")
+                    and row_id in str(data or "")
+                    for lock_table, index, mode, data in rows
+                ),
+                rows,
+            )
+        info = conn.execute(_STATEMENT, {"close_id": close_id}).scalar_one_or_none()
+        state = None
+        if waits.source == "processlist+innodb_trx":
+            state = conn.execute(_TRX_STATE, {"close_id": close_id}).scalar_one_or_none()
+        found = str(info or "").startswith("UPDATE agent_chat SET") and (
+            waits.source == "processlist" or state == "LOCK WAIT"
+        )
+        return found, [(info, state)]
+
+
+def _waits_on_row(waits: LockWaits, close_id: int, table: str, row_id: str) -> None:
+    """Fail unless the close's connection comes to wait on that row within `FINISH_WITHIN`."""
+    deadline = time.monotonic() + FINISH_WITHIN
+    while True:
+        found, last = _looked(waits, close_id, table, row_id)
+        if found:
+            return
+        if time.monotonic() >= deadline:
+            pytest.fail(
+                f"the close never waited on the opener's {table} row"
+                f" (source={waits.source}, last rows={last})"
+            )
+        time.sleep(POLL_EVERY)
+
+
 def _nothing_held(engine: Engine, humans: list[str], chats: list[str]) -> None:
     """No lock outlived the race: the owners' rows and the chats' are taken for update at once
     (`NOWAIT`), as a further write of each takes them."""
@@ -426,6 +572,7 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
     settings: Settings,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    lock_waits: LockWaits | None,
 ) -> None:
     """Anna's opening of another agent of hers towards Ben's has judged his side under his row
     held shared and stands at her yes; Ben's close of the pair's waiting chat has closed it and
@@ -437,12 +584,18 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
     On MariaDB the close never gets to its sync while the opening stands: its update holds the
     old chat's row and waits for Anna's (the `created_by` check, above). Let go, the opening's
     `recheck` reaches for that chat, and the cycle is the same two transactions, the close on
-    Anna's row instead of Ben's; the sync is not held there."""
+    Anna's row instead of Ben's; the sync is not held there. The opening is let go only once
+    the server shows the close's connection waiting for Anna's row (`_waits_on_row`)."""
     caplog.set_level(logging.WARNING, logger="maity_hub.db")
     postgres = _postgres(migrated)
     chat_id = opened(anna, mine, theirs)["id"]
     assert len(requests(migrated, ben.id)) == 1  # Ben's agent waits
     hers = Bot(make_client, migrated, anna, mine.project)
+    close_seen, close_ids = (
+        _close_connection(monkeypatch, chat_id, ben.id)
+        if lock_waits is not None  # MariaDB only: PostgreSQL's schedule stays as it was
+        else (threading.Event(), [])
+    )
     yes_reached, yes_go = _held(
         monkeypatch, agent_chats, "_opener_yes", lambda conn, me, *_: me == anna.id
     )
@@ -457,7 +610,12 @@ def test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_ru
             if postgres:
                 assert sync_reached.wait(FINISH_WITHIN)  # the old chat's row updated
             else:
-                assert waiting(closing)  # the old chat's row taken, on Anna's row
+                assert lock_waits is not None  # MariaDB: SQLite skipped at `race`
+                assert close_seen.wait(
+                    FINISH_WITHIN
+                )  # in the close's transaction, before its update
+                # the old chat's row taken, on Anna's row
+                _waits_on_row(lock_waits, close_ids[0], t.human.name, anna.id)
         finally:
             yes_go.set()
             sync_go.set()
