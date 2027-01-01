@@ -635,28 +635,39 @@ PostgreSQL's locks, and those were reworked into a schedule per engine.
 **Type:** incident
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-0zwpwqh6c88s and the lead's ruling on it, 2027-01-01; the CI misses on pull request 2949 (MariaDB 11.4, "the cycle was not reached"); this change's reading of `agent_chats._close`, `_close_all` and `hub/tests/concurrency.waiting`
+**Source:** card tsk-0zwpwqh6c88s and the lead's ruling on it, 2027-01-01; the CI misses on pull request 2949 (MariaDB 11.4, "the cycle was not reached"); a review run on MariaDB 11.4.9 and 11.8.10 of pull request 2953, 2027-01-01, with a captured `SHOW ENGINE INNODB STATUS` block of the waiting close; this change's reading of `agent_chats._close`, `_close_all` and `hub/tests/concurrency.waiting`
 **See:** chat-access.md#an-opening-judges-the-other-side-again-under-a-shared-lock-on-that-owners-row — 78349b5c-8fbf-4af0-81cf-d08c1048d3ce — as of 2027-01-01
-**Revisit when:** the close's update stops rewriting `ix_agent_chat_created_by`, or MariaDB drops `INNODB_LOCKS` and `INNODB_LOCK_WAITS`
+**Revisit when:** the close's update stops rewriting `ix_agent_chat_created_by`, the format of `SHOW ENGINE INNODB STATUS`'s TRANSACTIONS section changes, or MariaDB's `information_schema` lock views come to show this wait
 
 On MariaDB,
 `test_an_owner_close_that_reaches_for_the_other_owner_beside_an_opening_is_run_again`
 lets Anna's opening go only once the server shows Ben's close waiting for
 Anna's human row shared. A wrapper of `agent_chats._close`, which gets the
 close's own transaction and runs the chat's update itself, reads
-`CONNECTION_ID()` on that connection before the update; the test then polls
-`information_schema` through `MAITY_TEST_ADMIN_DATABASE_URL`
-(`INNODB_LOCK_WAITS` joined to `INNODB_TRX` and `INNODB_LOCKS`: a
-`PRIMARY` `S` lock on `human` naming Anna's id) every 50 ms, up to
-`FINISH_WITHIN`. The table and the index are compared without their
-backticks, the table with or without its schema. The sources, in order:
-the three views when all exist; else, when `INNODB_TRX` exists,
-`PROCESSLIST` (the update under way) with `INNODB_TRX`'s `LOCK WAIT`;
-without `INNODB_TRX` the test skips, naming the view and the server
-version, since `PROCESSLIST` alone shows the statement, not a wait, and
-passing on it would let the opening go early again. Without the admin URL
-the test skips. PostgreSQL keeps its schedule, held in Python at Ben's
-`sync`.
+`CONNECTION_ID()` on that connection before the update; the test then runs
+`SHOW ENGINE INNODB STATUS` through `MAITY_TEST_ADMIN_DATABASE_URL` (which
+has PROCESS) every 50 ms, up to `FINISH_WITHIN`, and parses its Status
+column (`_status_waits_on_row`): in the TRANSACTIONS section, the block of
+the close's thread (`MariaDB thread id N,` or `MySQL thread id N,`) must
+say `LOCK WAIT`, and its `TRX HAS BEEN WAITING` section must name a
+`RECORD LOCKS` on index `PRIMARY` of table `human` (with or without the
+schema, quoted or not) in `lock mode S`, on a record whose field 0 is
+Anna's id (its `asc` text or its hex). An output truncated or without its
+end mark counts as not found. When the server refuses the statement (no
+PROCESS) or has no InnoDB status, the test skips naming the server
+version; without the admin URL it skips too. A warning names the source
+and the server version. DB-free tests check the parse on two blocks
+captured in that review run (switch on and off), trimmed. PostgreSQL keeps
+its schedule, held in Python at Ben's `sync`.
+
+Observed in a review run on MariaDB 11.4.9: the close waits inside its
+UPDATE of agent_chat (a real transaction id, one undo log entry) for an S
+lock on the opener's human PRIMARY row; the information_schema lock views
+did not show it. On 11.4.9 and 11.8.10 alike, `INNODB_LOCK_WAITS` and
+`INNODB_LOCKS` exist but were empty while the close waited, and
+`INNODB_TRX` listed the close as `trx_id 0`, `RUNNING`: a quirk of those
+views, which says nothing about the mechanism. The first version of this
+test read those views, and the review run failed it on both versions.
 
 **Why:** `concurrency.waiting` only says the close's thread started and had
 not returned half a second later. On a busy CI host the close can still be
@@ -669,15 +680,23 @@ fails. That happened twice on pull request 2949.
 - A longer sleep: it only lowers the odds of the miss and slows every run.
 - `waiting()` alone: it measures the thread, not the lock the cycle needs,
   which is the miss above.
+- The information_schema lock views (`INNODB_LOCK_WAITS` joined to
+  `INNODB_TRX` and `INNODB_LOCKS`): blind to this wait on 11.4.9 and
+  11.8.10, as observed above.
+- `PROCESSLIST` with `INNODB_TRX`'s state: `INNODB_TRX` shows the waiting
+  close as `RUNNING`, and the statement alone would pass on any wait of the
+  update, not on Anna's row.
 
 **What is inferred:** the mechanism of the miss is this change's reading of
-the code and of the reported CI failures; nothing of this has run on MariaDB yet. Which
-views exist: CI reports 11.4 only, once the run comes (the test names its
-source and the server version in a warning, in the run's warnings
-summary). 11.8 stays unknown: the `hub-mariadb-11-8` jobs of
-`.github/workflows/hub-mariadb-pr.yml` and `hub-mariadb.yml` run a
-five-file subset without this test file, so 11.8 is known only once the
-file runs there.
+the code and of the reported CI failures. That the wait is the update's
+foreign-key check of `created_by` (the rewritten
+`ix_agent_chat_created_by` entry) is a reading, consistent with the
+observed UPDATE and lock mode, not established. Observed: the views'
+blindness and the wait in the status output, in the review run. Pending:
+the fix's CI run on 11.4. CI runs this file on 11.4 only: the
+`hub-mariadb-11-8` jobs of `.github/workflows/hub-mariadb-pr.yml` and
+`hub-mariadb.yml` run a five-file subset without it, so 11.8 is known only
+from the review run.
 
 ## Until `chat_mode` exists, an allow reply about a foreign pair's agent chat alone writes `manual`
 
