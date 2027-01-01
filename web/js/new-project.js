@@ -83,11 +83,7 @@ window.Maity = window.Maity || {};
   M.projectSetup = { PROVIDERS, OPTIONS, DASHBOARD_PATH_DEFAULT };
 
   M.views.newProject = async function (ctx, root) {
-    const field = (id, label, input, hint) => {
-      const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-      input.setAttribute("aria-describedby", (hint ? id + "-hint " : "") + id + "-error");
-      return { input, error, nodes: [h("label", { for: id }, label), input, hint ? h("p", { class: "hint", id: id + "-hint" }, hint) : null, error] };
-    };
+    const field = M.dom.field;
 
     // §6.26: the owner, where the human is in an organisation that lets
     // them create projects; otherwise not offered. A suspended organisation
@@ -141,14 +137,11 @@ window.Maity = window.Maity || {};
     });
     // The dashboard's path, under its option, while it is ticked (§6.21).
     const dashboard = options.find((o) => o.key === "keep_the_why_dashboard");
-    const pathInput = h("input", { id: "setup-dashboard-path", value: DASHBOARD_PATH_DEFAULT, autocomplete: "off", spellcheck: "false",
-      "aria-describedby": "setup-dashboard-path-hint setup-dashboard-path-error" });
+    const path = field("setup-dashboard-path", M.t("new_project.path"),
+      h("input", { value: DASHBOARD_PATH_DEFAULT, autocomplete: "off", spellcheck: "false" }), M.t("new_project.path.hint"));
+    const pathInput = path.input;
     pathInput.value = DASHBOARD_PATH_DEFAULT;
-    const pathError = h("p", { class: "field-error", id: "setup-dashboard-path-error", role: "alert" });
-    const pathField = h("div", { class: "setup-path field-stack" },
-      h("label", { for: "setup-dashboard-path" }, M.t("new_project.path")), pathInput,
-      h("p", { class: "hint", id: "setup-dashboard-path-hint" }, M.t("new_project.path.hint")),
-      pathError);
+    const pathField = h("div", { class: "setup-path field-stack" }, path.nodes);
     dashboard.row = h("div", { class: "check-row" }, dashboard.row, pathField);
     const showPath = () => { pathField.hidden = !dashboard.box.checked; };
     dashboard.box.addEventListener("change", showPath);
@@ -185,20 +178,17 @@ window.Maity = window.Maity || {};
 
     // err: the hub's refusal, whose `details.hint` says what to send instead of a repository URL (§6.1).
     const showErrors = (fields, err) => {
-      all.forEach((f) => { f.error.textContent = ""; f.input.removeAttribute("aria-invalid"); });
+      all.concat(path).forEach((f) => f.clear());
       setupError.textContent = "";
-      pathError.textContent = "";
-      pathInput.removeAttribute("aria-invalid");
+      // Each refusal said at its field; afterwards the first refused field takes the focus, the
+      // path after the fields above it, as before.
+      const failed = [];
       const rest = [];
       Object.keys(fields).forEach((key) => {
         const reason = String(fields[key]);
         const text = (key === "owner" && reasonWords("owner_" + reason))
           || (reason === "not_a_repository_url" && M.repositoryRefusal ? M.repositoryRefusal(err) : null) || reasonWords(reason) || reason;
-        if (key === "setup.dashboard_path") {
-          pathError.textContent = text;
-          pathInput.setAttribute("aria-invalid", "true");
-          return;
-        }
+        if (key === "setup.dashboard_path") { path.say(text); failed.push(path); return; }
         const option = options.find((o) => key === "setup." + o.key);
         if (option || key === "setup") {
           setupError.textContent += (setupError.textContent ? " " : "") + (option ? M.t("new_project.field_reason", { field: OPTIONS.find(([k]) => k === option.key)[1], reason: text }) : text);
@@ -206,12 +196,11 @@ window.Maity = window.Maity || {};
         }
         const target = byField[key];
         if (!target) { rest.push(M.t("new_project.field_reason", { field: key, reason: text })); return; }
-        target.error.textContent = text;
-        target.input.setAttribute("aria-invalid", "true");
+        target.say(text);
+        failed.push(target);
       });
-      const first = all.find((f) => f.input.getAttribute("aria-invalid") === "true");
+      const first = all.concat(path).find((f) => failed.includes(f));
       if (first) first.input.focus();
-      else if (pathInput.getAttribute("aria-invalid") === "true") pathInput.focus();
       return rest;
     };
 

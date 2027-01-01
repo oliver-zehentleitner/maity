@@ -26,7 +26,8 @@ EXIT_REFUSED = 4
 EXIT_ISOLATED = 5
 EXIT_SUPERSEDED = 6
 EXIT_MAINTENANCE = 7  # §13, §16.12: the hub is in a maintenance window; never from `wait`
-EXIT_PENDING = 8  # §6.5: `claim` filed an outsider's claim request (`202`), no card taken yet
+EXIT_PENDING = 8  # a `202`, nothing set yet: `claim` filed an outsider's claim request (§6.5),
+# `duty add` or `edit` waits for the other owner's consent (§21.1, the lead's ruling 2026-12-31)
 EXIT_INTERRUPTED = 130
 
 Handler = Callable[[argparse.Namespace], int]

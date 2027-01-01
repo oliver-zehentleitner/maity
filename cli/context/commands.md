@@ -2220,12 +2220,14 @@ words, which §21.1 forbids.
 **Id:** 1dcbb368-1613-474b-ab2f-4459b84bb549
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** card tsk-81nwv5dtf0cx (C2b of tsk-b3xwb6t2ygny), its plan note nte-wxp619tbsj2h and the lead's rulings on it (2026-12-30); docs/api.md §13, §21.1; the hub's checks in `hub/src/maity_hub/duties/duties.py` and `schedule.py`; the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version` and the exit 8 wait for the owner's answer on req-6dsab4b4k2ev
-**Revisit when:** the owner answers req-6dsab4b4k2ev otherwise than recommended, the contract gives the `202` body's shape, or the hub merges a partial schedule itself
+**Evidence:** confirmed
+**Source:** card tsk-81nwv5dtf0cx (C2b of tsk-b3xwb6t2ygny), its plan note nte-wxp619tbsj2h and the lead's rulings on it (2026-12-30); the lead's ruling of 2026-12-31, which adopted the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version` in §13 with the ranges the hub checks, and the exit 8 of a `202` as a second row of the exit table beside `claim`; the roll-up card tsk-t9qrwdmzfjmf; docs/api.md §13, §21.1; the hub's checks in `hub/src/maity_hub/duties/duties.py` and `schedule.py`
+**Revisit when:** the contract gives the `202` body's shape, or the hub merges a partial schedule itself
 
-**Provisional, pending req-6dsab4b4k2ev:** the flags named in Source and
-the exit 8 of a `202`. The rest follows §13 as written.
+The flags named in Source and the exit 8 are adopted (the lead's ruling
+of 2026-12-31): they are CLI-only, mirror what the hub already accepts
+and an exit code that already exists, and grant no new right. The rest
+follows §13 as written.
 
 A duty's `schedule` is written from flags, one form whole: `--at TIME`
 for a one-off, or `--daily`, `--weekly DAYS [--every N]` or `--monthly
@@ -2246,6 +2248,15 @@ as `maity claim` does for its claim request: the duty is not set yet.
 Its line names the request: the answer's own `id` when it is a `req-`
 id, else `request.id`, else no id.
 
+A blank `--for` or `--escalate-to`, or `member:` or `role:` with nothing
+after it, is a usage error before the Session, so not even the member
+read is made: it names no one, and the lookup would only fail later with
+exit 1. `add`, `edit` and `rm` take `--on-request` as the other write
+commands a proxy makes do (`task create`, `unclaim`, `link remove`,
+`placement start`): the hub keeps a proxy to another member's duty under
+`tasks:admin` with its owner's go for exactly that call, and the go goes
+on the write only, never on the member read before it.
+
 **Reason:** a merge from a `GET` before the `PATCH` is a race: another
 keeper's change between the two would be sent back as if the caller
 had chosen it, and a stale zone or recurrence would come back with it
@@ -2263,6 +2274,10 @@ Flags instead of a JSON schedule keep the common forms on one line. Exit
   waits for consent as set.
 - Putting `add`, `edit` and `rm` in `_OTHERS_TEXT_HANDLERS`: their lines
   name ids, versions and times, never the title or body; a test pins it.
+- Leaving `--on-request` to `maity api` for the duty writes, as for
+  `done` and `skip`: those act on the caller's own occurrence, while a
+  duty write is the hub's proxy case, and the comparable write commands
+  carry the flag themselves.
 
 ## `say --type update` without a recipient, and `unwatch` left to the hub
 

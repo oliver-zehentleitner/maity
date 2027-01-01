@@ -265,9 +265,11 @@ def open_chat(conn: Connection, me: str, body: Any) -> tuple[int, str]:
     agent_id, owner_handle, agent_handle, sent = _shape(body)
     # The caller's human row first, as every write of the caller's entries takes it
     # (`chat_access._lock`): their openings run one after the other, so the count of step 8
-    # holds. The other owner's row is not locked, by decision: their entries are read below as
-    # they are committed now. What that leaves reachable, and why both rows in one order
-    # lost: hub/context/chat-access.md, "An opening locks the opener's row only".
+    # holds, and the caller's entries read below stay as read. The other owner's entries are
+    # judged here as committed now, for the answer's order, and once more after the chat's
+    # insert under their row held shared (`chat_access.hold_entries`), which is what counts:
+    # hub/context/chat-access.md, "An opening judges the other side again under a shared lock
+    # on that owner's row".
     chat_access._lock(conn, me)
     _own_side(conn, me, agent_id, owner_handle, sent)
     other = _other_agent(conn, owner_handle, agent_handle)
@@ -325,6 +327,19 @@ def open_chat(conn: Connection, me: str, body: Any) -> tuple[int, str]:
             raise
         _refuse_sent(sent, "chat_exists", conversation_id=existing.id)
         return 200, str(existing.id)
+    # The other side again, now that the chat is written: under the other owner's row held
+    # shared, a write of their entries has committed and is read here, or waits for this
+    # opening, and its `recheck` then finds the chat. A deny now is step 5's answer, and the
+    # whole call rolls back; who is admitted is this judgement's, so an allow written meanwhile
+    # admits at once and files no request.
+    chat_access.hold_entries(conn, other.owner_id)
+    theirs = chat_gate.pair(
+        other.id,
+        chat_gate.Party(agent_id, "agent", me),
+        chat_gate._entries(conn, [other.owner_id])[other.owner_id],
+    )
+    if theirs.denied:
+        raise not_found()
     admitted = bool(theirs.allows)
     conn.execute(
         insert(t.agent_chat_participant),

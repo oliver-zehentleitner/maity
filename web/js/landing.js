@@ -164,6 +164,15 @@ window.Maity = window.Maity || {};
     if (x.max && ["text", "long", "md"].includes(x.kind)) error.limit = limitWords(x.max);
     errors[path] = error;
     const described = { "aria-describedby": id + "-error", "data-path": path };
+    // A plain kind: its label, the control, a hint where the kind has one, and its error, through
+    // M.dom.field; the error it builds takes the place of the one above.
+    const plain = (label, el, hint) => {
+      el.setAttribute("data-path", path);
+      const f = M.dom.field(id, label, el, hint);
+      if (error.limit) f.error.limit = error.limit;
+      errors[path] = f.error;
+      return h("div", { class: "lp-field field-stack" }, f.nodes);
+    };
     let input;
     if (x.kind === "cta") {
       if (!obj[x.key] && x.optional) {
@@ -216,10 +225,10 @@ window.Maity = window.Maity || {};
           small(M.t("landing.works_with.add"), () => chosen.push(pick.value), false, redraw)) : null, error);
     }
     if (x.kind === "choice") {
-      input = h("select", Object.assign({ id }, described), x.choices.map(([v, l]) => h("option", { value: v }, l)));
+      input = h("select", null, x.choices.map(([v, l]) => h("option", { value: v }, l)));
       input.value = obj[x.key] || x.choices[0][0];
       input.addEventListener("change", () => { obj[x.key] = input.value; });
-      return h("div", { class: "lp-field field-stack" }, h("label", { for: id }, x.label), input, error);
+      return plain(x.label, input);
     }
     if (x.kind === "group") {
       if (!obj[x.key]) {
@@ -233,29 +242,28 @@ window.Maity = window.Maity || {};
         x.fields.map((y) => control(y, obj[x.key], path + "." + y.key, errors, redraw)), remove, error);
     }
     if (x.kind === "href") {
-      input = h("input", Object.assign({ id, placeholder: M.t("landing.href_placeholder") }, described));
+      input = h("input", { placeholder: M.t("landing.href_placeholder") });
       input.value = obj[x.key] || "";
       input.addEventListener("input", () => { obj[x.key] = input.value.trim(); });
-      return h("div", { class: "lp-field field-stack" }, h("label", { for: id }, x.label), input, error);
+      return plain(x.label, input);
     }
     if (x.kind === "lines") {
-      input = h("textarea", Object.assign({ id, rows: String(Math.max(2, x.max)) }, described));
+      input = h("textarea", { rows: String(Math.max(2, x.max)) });
       input.value = (obj[x.key] || []).join("\n");
       input.addEventListener("input", () => { obj[x.key] = input.value.split("\n").map((s) => s.trim()).filter(Boolean); });
-      return h("div", { class: "lp-field field-stack" }, h("label", { for: id }, M.t("landing.lines_label", { label: x.label, max: x.max })), input, error);
+      return plain(M.t("landing.lines_label", { label: x.label, max: x.max }), input);
     }
     input = x.kind === "text"
-      ? h("input", Object.assign({ id, maxlength: String(x.max) }, described))
-      : h("textarea", Object.assign({ id, rows: x.kind === "md" ? "6" : "3" }, described));
+      ? h("input", { maxlength: String(x.max) })
+      : h("textarea", { rows: x.kind === "md" ? "6" : "3" });
     input.value = obj[x.key] || "";
     input.addEventListener("input", () => {
       if (x.optional && !input.value) delete obj[x.key];
       else obj[x.key] = input.value;
     });
-    return h("div", { class: "lp-field field-stack" }, h("label", { for: id }, x.label), input,
-      x.kind === "md" ? h("p", { class: "hint" }, M.t("landing.md_hint", { limit: limitSentence(x.max) }))
-        : x.kind === "long" ? h("p", { class: "hint" }, limitSentence(x.max)) : null,
-      error);
+    // The limit's hint now has its id and describes the field (it was read apart from it).
+    return plain(x.label, input,
+      x.kind === "md" ? M.t("landing.md_hint", { limit: limitSentence(x.max) }) : x.kind === "long" ? limitSentence(x.max) : null);
   }
 
   // Moves, removals and additions change the draft's shape: the editor is
