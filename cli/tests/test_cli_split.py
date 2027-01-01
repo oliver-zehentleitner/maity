@@ -43,7 +43,8 @@ cmd_ticker_post cmd_ticker_subscription cmd_jourfixe cmd_jourfixe_answer cmd_jou
 cmd_jourfixe_withdraw cmd_jourfixe_statement cmd_jourfixe_post cmd_jourfixe_step
 cmd_jourfixe_report cmd_jourfixe_start cmd_jourfixe_moderators cmd_jourfixe_opt_out
 cmd_jourfixe_report_to cmd_release_show cmd_release_tick cmd_api cmd_help cmd_uuid cmd_git_push
-cmd_glab
+cmd_glab cmd_duty_list cmd_duty_done cmd_duty_skip cmd_duty_snooze cmd_duty_take cmd_duty_add
+cmd_duty_edit cmd_duty_rm
 """.split()
 
 # The module each handler lives in once its group has moved; every other handler is in maity.cli.
@@ -57,6 +58,14 @@ HOMES: dict[str, str] = {
     "cmd_checkpoint": "maity.commands.work",
     "cmd_claim": "maity.commands.work",
     "cmd_dormant": "maity.commands.report",
+    "cmd_duty_add": "maity.commands.duty",
+    "cmd_duty_done": "maity.commands.duty",
+    "cmd_duty_edit": "maity.commands.duty",
+    "cmd_duty_list": "maity.commands.duty",
+    "cmd_duty_rm": "maity.commands.duty",
+    "cmd_duty_skip": "maity.commands.duty",
+    "cmd_duty_snooze": "maity.commands.duty",
+    "cmd_duty_take": "maity.commands.duty",
     "cmd_files_get": "maity.commands.files",
     "cmd_files_put": "maity.commands.files",
     "cmd_gh": "maity.commands.report",

@@ -609,6 +609,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
       "header: one ResizeObserver watches every header row with a fade, the tabs' row and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
   }
+  // A row that left the page is let go as soon as the observer reports it (review of #2115): with the fake
+  // DOM's `isConnected`, a row of an earlier header that the observer still watched is unobserved on its report,
+  // and one still in the page is kept.
+  {
+    Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+      get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+    const watcher = sizeWatchers[0];
+    const loose = document.createElement("nav");
+    const kept = vRow.childNodes[0];
+    let pruned = null;
+    try {
+      watcher.observe(loose);
+      watcher.fn([{ target: loose }, { target: kept }]);
+      pruned = [!watcher.watched.has(loose), watcher.watched.has(kept)];
+    } finally {
+      watcher.unobserve(loose);
+      delete Node_.prototype.isConnected;
+    }
+    expect(JSON.stringify(pruned) === JSON.stringify([true, true]),
+      "header: the size observer lets a row go once it reports it out of the page, and keeps the ones in it " + JSON.stringify(pruned));
+  }
   // The links share the tabs' line (tsk-epkwyqrryhx7): the block stands at the tabs' right, whole, while it
   // leaves room for the current tab clear of the 32 px fade on either side; once it would not, the tabs'
   // row is stacked and the block a line of its own right above the views (after the tabs menu either way,
@@ -5884,6 +5905,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts it, shows its status and log, and checks it " + JSON.stringify(rpLines));
   // The re-pair's start has the first pairing's status and log lines (review A3245), each with
   // its copy button and none inside a sentence.
+  // Its start and its check say what they do at a re-pair (review of #2123), not the first pairing's installs and logins.
+  expect(text(rpService).includes("Start the service again; it comes up with the new credential:")
+    && text(rpService).includes("Check it as its user; it says what is still missing:")
+    && !text(rpService).includes("installs the tools you picked") && !text(rpService).includes("Once the tools and the forge are logged in"),
+    "runners: a service's re-pair has its own words for the start and the check");
   expect(text(rpService).includes("See its status and its log:")
     && text(rpService).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:")
     && !rpService.querySelector("code")
@@ -5986,6 +6012,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the empty state, with the pairing form open at once (tsk-raghxwjf3e0e)");
   expect(!emptyFocused.includes("pair-name") && document.activeElement !== byId("pair-name"),
     "runners: the empty state's open form takes no focus, nothing was pressed " + JSON.stringify(emptyFocused));
+  {
+    // A pairing line that expires unused while no runner is paired at all (review of #2123): the next read says so
+    // in the line's place and stops waiting, as it does beside runners.
+    const exPost = win.Maity.api.post;
+    let exAsked = 0;
+    win.Maity.api.post = (p, b) => (p === "/runners/enrollments"
+      ? (exAsked++, exPost(p, b).then((e) => Object.assign({}, e, { expires_at: new Date(Date.now() - 1000).toISOString() }))) : exPost(p, b));
+    byId("pair-name").value = "lone-box";
+    main.querySelector("form.pair-form").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.Maity.api.post = exPost;
+    // The page reads its runners at once after the line is made, so the expired line may be gone already here.
+    const exShown = exAsked === 1 && !!main.querySelector(".pair-wait");
+    await fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+    const exSteps = main.querySelectorAll(".pair-line-step").map((s) => text(s));
+    const exWait = main.querySelector(".pair-wait") ? text(main.querySelector(".pair-wait")) : null;
+    expect(exShown && exSteps.length > 0 && exSteps.every((s) => s === "The line expired unused; create a new one.") && !main.querySelector(".pair-line-step pre")
+      && exWait === "" && text(main).includes("No runner yet."),
+      "runners: with no runner paired, a line that expired unused leaves the page and says so " + JSON.stringify([exShown, exSteps, exWait]));
+  }
   emptyProto.focus = emptyFocus; document.activeElement = undefined;
   win.Maity.api.getAll = realAll2;
   // Leaving a view: until the next one is drawn, the old one stays on screen but takes no
@@ -7137,6 +7182,50 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const ovNul = "a" + String.fromCharCode(0) + "b", ovFace = String.fromCodePoint(0x1F600);
     const ovId = "card-override-tsk-0005";
     const ov = {};
+    // What the races' cases (tsk-yf0shntwr59m, below) replace, as it stands here; put back in finally.
+    const ovGetWas = win.Maity.api.get, ovGetAllWas = win.Maity.api.getAll, ovPostWas = win.Maity.api.post;
+    const ovButton = (label) => ovForm().querySelectorAll("button").find((b) => text(b).trim() === label);
+    const ovLines = () => (ovPanel() ? ovPanel().querySelectorAll(".card-history-list li") : []);
+    const ovOverridden = "Closed past the approved-head rule; the pull request was merged on head 1a2b3c4.";
+    // The board drawn afresh, the move to Done refused, the card's panel open with the form.
+    const ovRefused = async () => {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+    };
+    // A write of the board held open, the board left for the inbox, then the hub's answer: what is read of the
+    // board after it (its card lists, the card's history), what is thrown, and whether the inbox stands as it stood.
+    // prepare(): up to the write; send(): starts it. A PATCH of the card is held and then made; a POST of
+    // tsk-0007's place is held and then refused as a neighbour that moved (`invalid`, js/board.js `place`).
+    const ovLeft = async (prepare, send) => {
+      await prepare();
+      let release = null;
+      const held = new Promise((r) => { release = r; });
+      const calls = { out: 0, answered: 0 };
+      win.Maity.api.patch = (p, b) => { if (p !== ovPath) return ovSpy(p, b); calls.out++; return held.then(() => { calls.answered++; return ovSpy(p, b); }); };
+      win.Maity.api.post = (p, b) => {
+        if (p !== "/projects/maintainer/maity/tasks/tsk-0007/move") return ovPostWas(p, b);
+        calls.out++;
+        return held.then(() => { calls.answered++; return Promise.reject(new win.Maity.api.ApiError("gone", 400, p, "invalid", {})); });
+      };
+      await send();
+      const outBefore = calls.out, answeredBefore = calls.answered;
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+      const reads = [];
+      const boardRead = (p) => { if (/^\/projects\/maintainer\/maity\/tasks(\?|\/tsk-0005\/history$)/.test(p)) reads.push(p); };
+      win.Maity.api.get = (p, o) => { boardRead(p); return ovGetWas(p, o); };
+      win.Maity.api.getAll = (p, ...rest) => { boardRead(p); return ovGetAllWas(p, ...rest); };
+      const standing = main.childNodes.slice();
+      const standingText = text(main);
+      const thrown = [];
+      const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+      process.on("unhandledRejection", onThrown);
+      release(); for (let k = 0; k < 10; k++) await tick();
+      process.removeListener("unhandledRejection", onThrown);
+      win.Maity.api.get = ovGetWas; win.Maity.api.getAll = ovGetAllWas; win.Maity.api.patch = ovSpy; win.Maity.api.post = ovPostWas;
+      return { held: outBefore === 1 && answeredBefore === 0 && calls.answered === 1, reads, thrown,
+        untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+    };
     let ovCrash = null;
     try {
       ovReset(true);
@@ -7248,11 +7337,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ov.offered = [OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" })), OV({ me: { kind: "agent" }, canAdmin: true }, ovErr({ reason: "head_approvals", needed: 2 })),
         OV({ me: { kind: "human" }, canAdmin: false }, ovErr({ reason: "head_approvals", needed: 2 })), OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "own_approvals" })),
         OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" }, "invalid")), OV({ me: { kind: "human" }, canAdmin: true }, null)];
+
+      // The races (tsk-yf0shntwr59m). While the reason is sent Cancel is disabled as Close anyway is; a refusal
+      // gives both back, with what was typed, and Cancel takes the form away as before.
+      ovReset(true);
+      ovPolicy({ head_approvals: 2 });
+      await ovRefused();
+      let ovRelease = null;
+      let ovHeld = new Promise((r) => { ovRelease = r; });
+      win.Maity.api.patch = (p, b) => ovHeld.then(() => ovSpy(p, b));
+      ovText().value = ovNul; ovForm().dispatch("submit"); await tick();
+      ov.sending = [ovButton("Cancel").disabled, ovButton("Close anyway").disabled];
+      ovRelease(); for (let k = 0; k < 6; k++) await tick();
+      ov.sending.push(ovButton("Cancel").disabled, ovButton("Close anyway").disabled, ovError(), ovText().value === ovNul, ovCard.status);
+      win.Maity.api.patch = ovSpy;
+      ovButton("Cancel").click(); await tick();
+      ov.sending.push(!ovForm(), !!ovPanel());
+      // The panel closed (Escape) and the card opened again while the reason is sent: when the move is made, the
+      // panel that stands for the card reads its history again, and the board says the card is done.
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      ov.reopened = [!!ovForm()];
+      ovHeld = new Promise((r) => { ovRelease = r; });
+      win.Maity.api.patch = (p, b) => ovHeld.then(() => ovSpy(p, b));
+      ovText().value = "Sent, then the panel closed."; ovForm().dispatch("submit"); await tick();
+      ovPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick();
+      ov.reopened.push(!ovPanel(), win.location.hash);
+      await go("#/maintainer/maity/tasks/tsk-0005"); for (let k = 0; k < 6; k++) await tick();
+      ov.reopened.push(!!ovPanel(), !ovForm(), ovLines().length, ovCard.status);
+      ovRelease(); for (let k = 0; k < 10; k++) await tick();
+      win.Maity.api.patch = ovSpy;
+      ov.reopened.push(ovCard.status, !!ovPanel(), !ovForm(), ovLines().length === 1 && text(ovLines()[0]).includes(ovOverridden), text(main).includes("tsk-0005 is now done."));
+      // The board left while a write is out: nothing of it is read again when the hub answers. The override's
+      // send, then the shared write helper with a move that is made and a place that is refused as stale.
+      ovReset(true);
+      ov.leftOverride = await ovLeft(ovRefused, async () => { ovText().value = "Sent, then the board left."; ovForm().dispatch("submit"); await tick(); });
+      ov.leftOverride.status = ovCard.status;
+      ovReset(true);
+      ovPolicy({ head_approvals: 0 });
+      ov.leftMove = await ovLeft(async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick(); },
+        () => bPick("tsk-0005", "card-move", "Move to Done"));
+      ov.leftMove.status = ovCard.status;
+      ov.leftPlace = await ovLeft(async () => { await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick(); },
+        async () => { bArrow("tsk-0007", "up").click(); await tick(); });
     } catch (err) { ovCrash = err; } finally {
       ovReset(false);
       ovFx["maity/project.json"].policy = ovWas.policy;
       ovMe.member.kind = ovWas.kind; ovMine.trust = ovWas.trust;
       win.Maity.api.patch = bPatch;
+      win.Maity.api.get = ovGetWas; win.Maity.api.getAll = ovGetAllWas; win.Maity.api.post = ovPostWas;
       bProto.focus = bFocus; document.activeElement = undefined;
     }
     expect(!ovCrash, "override: the cases ran to their end " + (ovCrash ? ovCrash.stack || String(ovCrash) : ""));
@@ -7295,6 +7427,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "override: under two signatures the closing signature is refused with nothing kept, and the form sends it again with the reason and `approve` " + JSON.stringify([ov.signRefused, ov.signed]));
     expect(JSON.stringify(ov.offered) === JSON.stringify([true, false, false, false, false, false]),
       "override: offered to a human who governs the project after the approved-head refusal alone, not to an agent, a member without it, or after another refusal " + JSON.stringify(ov.offered));
+    expect(JSON.stringify(ov.sending) === JSON.stringify([true, true, false, false, "The reason holds a character that cannot be stored. Remove it and try again.", true, "review", true, true]),
+      "override: while the reason is sent Cancel is disabled as Close anyway is; a refusal gives both back with what was typed, and Cancel then takes the form away " + JSON.stringify(ov.sending));
+    expect(JSON.stringify(ov.reopened) === JSON.stringify([true, true, "#/maintainer/maity/board", true, true, 0, "review", "done", true, true, true, true]),
+      "override: the panel closed and the card opened again while the reason is sent; once the move is made that panel reads its history again and the board says the card is done "
+      + JSON.stringify(ov.reopened));
+    const ovQuiet = (r) => !!r && r.held && !r.reads.length && !r.thrown.length && r.untouched;
+    expect(ovQuiet(ov.leftOverride) && ov.leftOverride.status === "done",
+      "override: a board left while the reason is sent reads neither its cards nor the card's history again once the move is made, and leaves the view that stands alone "
+      + JSON.stringify(ov.leftOverride));
+    expect(ovQuiet(ov.leftMove) && ov.leftMove.status === "done",
+      "board: a board left while a move is out reads its cards no more once the move is made, and leaves the view that stands alone " + JSON.stringify(ov.leftMove));
+    expect(ovQuiet(ov.leftPlace),
+      "board: a board left while a place is out reads its cards no more when the hub refuses it as stale, and leaves the view that stands alone " + JSON.stringify(ov.leftPlace));
     // The board as the cases below expect it: drawn again from the fixtures put back. Twice: the first drawing comes
     // back to the card whose panel was open (js/board.js `lastBoard`) and marks it, the second knows of none.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
@@ -32212,6 +32357,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(rtHeads.length === 1 && lgHeads.length === 1 && outHeads.length === 0 && outSignIn,
       "boot order: the root and the sign-in, signed in, ask one head (the page they lead to); a visitor's sign-in none "
       + JSON.stringify([rtHeads.length, lgHeads.length, outHeads.length, outSignIn]));
+    // The second factor's mail link returns before the context as well (review of #2036, nit): with the sign-in
+    // complete it says so and leads nowhere, and its drawing asks no head that would only be dropped.
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+    A.length = 0;
+    await go("#/sign-in/second-factor/email"); for (let k = 0; k < 10; k++) await tick();
+    const mlHeads = A.filter((x) => x === HEAD);
+    const mlPath = win.Maity.route.current().path;
+    expect(mlPath === "/sign-in/second-factor/email" && mlHeads.length === 0,
+      "boot order: the second factor's mail link, signed in, asks no notifications head " + JSON.stringify([mlPath, mlHeads.length, A]));
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
   }
 
