@@ -648,10 +648,15 @@ close's own transaction and runs the chat's update itself, reads
 `information_schema` through `MAITY_TEST_ADMIN_DATABASE_URL`
 (`INNODB_LOCK_WAITS` joined to `INNODB_TRX` and `INNODB_LOCKS`: a
 `PRIMARY` `S` lock on `human` naming Anna's id) every 50 ms, up to
-`FINISH_WITHIN`. Where those views are missing it falls back to
-`PROCESSLIST` (the update under way) with `INNODB_TRX`'s `LOCK WAIT`.
-Without the admin URL the test skips. PostgreSQL keeps its schedule, held
-in Python at Ben's `sync`.
+`FINISH_WITHIN`. The table and the index are compared without their
+backticks, the table with or without its schema. The sources, in order:
+the three views when all exist; else, when `INNODB_TRX` exists,
+`PROCESSLIST` (the update under way) with `INNODB_TRX`'s `LOCK WAIT`;
+without `INNODB_TRX` the test skips, naming the view and the server
+version, since `PROCESSLIST` alone shows the statement, not a wait, and
+passing on it would let the opening go early again. Without the admin URL
+the test skips. PostgreSQL keeps its schedule, held in Python at Ben's
+`sync`.
 
 **Why:** `concurrency.waiting` only says the close's thread started and had
 not returned half a second later. On a busy CI host the close can still be
@@ -667,8 +672,12 @@ fails. That happened twice on pull request 2949.
 
 **What is inferred:** the mechanism of the miss is this change's reading of
 the code and of the reported CI failures; nothing of this has run on MariaDB yet. Which
-views exist on 11.4 and 11.8: pending the CI run (the test names its source
-and the server version in a warning, in the run's warnings summary).
+views exist: CI reports 11.4 only, once the run comes (the test names its
+source and the server version in a warning, in the run's warnings
+summary). 11.8 stays unknown: the `hub-mariadb-11-8` jobs of
+`.github/workflows/hub-mariadb-pr.yml` and `hub-mariadb.yml` run a
+five-file subset without this test file, so 11.8 is known only once the
+file runs there.
 
 ## Until `chat_mode` exists, an allow reply about a foreign pair's agent chat alone writes `manual`
 

@@ -415,8 +415,8 @@ _TRX_STATE = text(
 @dataclass
 class LockWaits:
     """The admin engine, and which views tell a transaction's lock wait on this server: the
-    lock itself (`INNODB_LOCK_WAITS`), or only the statement (`PROCESSLIST`, with `INNODB_TRX`'s
-    state where that view exists)."""
+    lock itself (`INNODB_LOCK_WAITS`), or the statement (`PROCESSLIST`) with `INNODB_TRX`'s
+    state. A server without `INNODB_TRX` skips the test (`lock_waits`)."""
 
     engine: Engine
     source: str
@@ -453,14 +453,19 @@ def lock_waits(_server_database_url: str | None) -> Iterator[LockWaits | None]:
         make_url(normalize_database_url(admin_url)), isolation_level="AUTOCOMMIT"
     )
     try:
+        with engine.connect() as conn:
+            version = conn.execute(text("SELECT VERSION()")).scalar_one()
         if all(_has_view(engine, v) for v in ("INNODB_LOCKS", "INNODB_LOCK_WAITS", "INNODB_TRX")):
             source = "innodb_lock_waits"
         elif _has_view(engine, "INNODB_TRX"):
             source = "processlist+innodb_trx"
         else:
-            source = "processlist"
-        with engine.connect() as conn:
-            version = conn.execute(text("SELECT VERSION()")).scalar_one()
+            # PROCESSLIST alone names the close's statement, not whether it waits: passing on
+            # that would let the opening go early again.
+            pytest.skip(
+                f"information_schema.INNODB_TRX is missing on server {version}: no view here"
+                " tells whether the close waits for a lock"
+            )
         warnings.warn(f"lock-wait source: {source}, server {version}", stacklevel=1)
         yield LockWaits(engine, source)
     finally:
@@ -486,29 +491,56 @@ def _close_connection(
     return seen, ids
 
 
+def _unquoted(name: Any) -> str:
+    """A name as `INNODB_LOCKS` gives it, each dotted part without its backticks
+    (`` `maity`.`human` `` is `maity.human`, `` `PRIMARY` `` is `PRIMARY`); None, a table
+    lock's index, is ""."""
+    if name is None:
+        return ""
+    return ".".join(part.strip("`") for part in str(name).split("."))
+
+
+def _waits_shared(rows: list[Any], table: str, row_id: str) -> bool:
+    """Whether one of `_LOCK_WAIT`'s rows is a wait for `table`'s row `row_id` shared, by its
+    primary key; the table with or without its schema."""
+    for lock_table, index, mode, data in rows:
+        name = _unquoted(lock_table)
+        if (
+            (name == table or name.endswith(f".{table}"))
+            and _unquoted(index) == "PRIMARY"
+            and str(mode).startswith("S")
+            and row_id in str(data or "")
+        ):
+            return True
+    return False
+
+
 def _looked(waits: LockWaits, close_id: int, table: str, row_id: str) -> tuple[bool, list[Any]]:
-    """One look: whether the close waits on `table`'s row `row_id` shared, and what was read."""
+    """One look: whether the close waits on `table`'s row `row_id` shared, and what was read.
+    Through `PROCESSLIST` only that the close's update waits for some lock."""
     with waits.engine.connect() as conn:
         if waits.source == "innodb_lock_waits":
             rows = [tuple(r) for r in conn.execute(_LOCK_WAIT, {"close_id": close_id})]
-            return (
-                any(
-                    str(lock_table).endswith(f"`{table}`")
-                    and index == "PRIMARY"
-                    and str(mode).startswith("S")
-                    and row_id in str(data or "")
-                    for lock_table, index, mode, data in rows
-                ),
-                rows,
-            )
+            return _waits_shared(rows, table, row_id), rows
         info = conn.execute(_STATEMENT, {"close_id": close_id}).scalar_one_or_none()
-        state = None
-        if waits.source == "processlist+innodb_trx":
-            state = conn.execute(_TRX_STATE, {"close_id": close_id}).scalar_one_or_none()
-        found = str(info or "").startswith("UPDATE agent_chat SET") and (
-            waits.source == "processlist" or state == "LOCK WAIT"
-        )
+        state = conn.execute(_TRX_STATE, {"close_id": close_id}).scalar_one_or_none()
+        found = str(info or "").startswith("UPDATE agent_chat SET") and state == "LOCK WAIT"
         return found, [(info, state)]
+
+
+def test_a_lock_wait_row_is_read_with_or_without_backticks() -> None:
+    """No database: `INNODB_LOCKS` may quote the table and the index, or not."""
+    wait = ("S", "'h1'")
+    for lock_table in ("`maity`.`human`", "maity.human", "`human`", "human"):
+        for index in ("`PRIMARY`", "PRIMARY"):
+            assert _waits_shared([(lock_table, index, *wait)], "human", "h1")
+    assert not _waits_shared([("`maity`.`human`", "`ix_human_handle`", *wait)], "human", "h1")
+    assert not _waits_shared([("`maity`.`human`", None, *wait)], "human", "h1")
+    assert not _waits_shared([("`maity`.`human`", "PRIMARY", "X", "'h1'")], "human", "h1")
+    assert not _waits_shared([("`maity`.`human`", "PRIMARY", "S", "'h2'")], "human", "h1")
+    assert not _waits_shared([("`maity`.`superhuman`", "PRIMARY", *wait)], "human", "h1")
+    assert not _waits_shared([], "human", "h1")
+    assert (_unquoted(None), _unquoted("`PRIMARY`")) == ("", "PRIMARY")
 
 
 def _waits_on_row(waits: LockWaits, close_id: int, table: str, row_id: str) -> None:
