@@ -1311,7 +1311,8 @@ maintainer's choice on req-x0va57a71221; the API says `contacts`.
 32d7b186; the API still says `contacts`.)
 
 **The uses** (`docs/api.md` §6.29, "What a contact allows"; the links
-built on 2026-12-30, card tsk-me3yek6vh369, the rest contract only, not
+built on 2026-12-30, card tsk-me3yek6vh369, and the exemption from
+"once" and the ten, card tsk-jvsryc027mpz; the rest contract only, not
 built yet). On 2026-12-11 the maintainer asked for "folgen"
 to be built because three things need it. The relation he means is this
 one, under the name he chose on 2026-11-08, so no second relation is
@@ -1348,8 +1349,12 @@ a contact gives no chat right until that card says otherwise.
 **Revisit when:** reports pause inviters who are not spamming, or "once" stops people who want more invitations without adding a contact
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
-Contract only, not built yet. An inviter invites a person by handle to a
-project once, across every project, whatever became of that invitation.
+"Once", the exemption from it and from the ten, and the exemption of an
+organisation's invitation from the ten were built on 2026-12-30 (card
+tsk-jvsryc027mpz; how: the hub's entry f48b759d); the reports and the
+pause are contract only, not built yet. An inviter invites a person by
+handle to a project once, across every project, whatever became of that
+invitation.
 While that invitation is still open, unanswered, in the same project, a
 further one answers `invited`, since the handle checks come first (the
 inviter's side reads it in its own list anyway), and a person who
@@ -1425,7 +1430,8 @@ design's part 3), replaced by the maintainer's answer.
 **See:** members.md#a-contact-is-one-way-consent-to-be-contacted-private-to-the-two-with-no-way-to-remove-someone-who-added-you — 9012bf86-7111-40eb-93b1-4a01da266af1 — as of 2026-12-11
 
 Contract only, not built yet, except Q2: the links under `friends` were
-built on 2026-12-30 (card tsk-me3yek6vh369). Anna adding Ben to her
+built on 2026-12-30 (card tsk-me3yek6vh369), and Q4 but the pause, built
+the same day (card tsk-jvsryc027mpz). Anna adding Ben to her
 contacts is, in the words people see, Anna following Ben: the dashboard, a person's
 view, the mails and the mail pages say "Follow" / "Folgen",
 "Unfollow", "Following" for the people one follows (`/me/contacts`)
@@ -1491,7 +1497,9 @@ relation people keep for another purpose.
 **See:** members.md#an-invitation-by-handle-reaches-a-person-once-unless-they-have-the-inviter-as-a-contact-and-reports-pause-an-inviter — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-11
 
 Contract only, not built yet, except the hold on `friends` below, built
-on 2026-12-30 (card tsk-me3yek6vh369):
+on 2026-12-30 (card tsk-me3yek6vh369), and the place among the ten, the
+export of "once" and the order of the handle checks before it, built the
+same day (card tsk-jvsryc027mpz):
 - an invitation is reportable for 7 days after it closed, never once
   accepted;
 - every report of an invitation counts toward the pause, whatever its
