@@ -12,7 +12,7 @@ from typing import Any
 from maity import clonecheck, exitmap, hub
 from maity.commands.chats import cmd_chat, cmd_chats, cmd_say
 from maity.commands.common import _json_file, _read_text_file, _stdin_text
-from maity.commands.duty import cmd_duty_list
+from maity.commands.duty import cmd_duty_add, cmd_duty_edit, cmd_duty_list
 from maity.commands.join import _newer_identity_note, cmd_resume
 from maity.commands.jourfixe import cmd_jourfixe, cmd_jourfixe_answers, cmd_jourfixe_post
 from maity.commands.memory import cmd_memory, cmd_memory_add, cmd_memory_search
@@ -97,6 +97,8 @@ TEXT_ARGS: dict[Handler, tuple[tuple[str, str | None, str, bool], ...]] = {
     cmd_report: (("summary", "summary_file", "--summary", True),),
     cmd_jourfixe_post: (("body", None, "the post", True),),  # stdin only, no file flag
     cmd_memory_add: (("text", None, "the entry", False),),  # stdin only, no file flag
+    cmd_duty_add: (("body", "body_file", "--body", False),),
+    cmd_duty_edit: (("body", "body_file", "--body", False),),
     cmd_checkpoint: (
         ("message", "message_file", "-m", True),
         ("next", "next_file", "--next", True),
@@ -194,6 +196,8 @@ _OTHERS_TEXT_HANDLERS: frozenset[Handler] = frozenset(
         cmd_release_list,
         cmd_release_show,
         cmd_duty_list,
+        # Not `duty add`, `edit` and `rm`: their lines name ids, versions and times only, never
+        # a duty's title or body, so they print no other member's text (tests/test_duty.py).
     )
 )
 

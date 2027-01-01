@@ -609,6 +609,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
       "header: one ResizeObserver watches every header row with a fade, the tabs' row and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
   }
+  // A row that left the page is let go as soon as the observer reports it (review of #2115): with the fake
+  // DOM's `isConnected`, a row of an earlier header that the observer still watched is unobserved on its report,
+  // and one still in the page is kept.
+  {
+    Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+      get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+    const watcher = sizeWatchers[0];
+    const loose = document.createElement("nav");
+    const kept = vRow.childNodes[0];
+    let pruned = null;
+    try {
+      watcher.observe(loose);
+      watcher.fn([{ target: loose }, { target: kept }]);
+      pruned = [!watcher.watched.has(loose), watcher.watched.has(kept)];
+    } finally {
+      watcher.unobserve(loose);
+      delete Node_.prototype.isConnected;
+    }
+    expect(JSON.stringify(pruned) === JSON.stringify([true, true]),
+      "header: the size observer lets a row go once it reports it out of the page, and keeps the ones in it " + JSON.stringify(pruned));
+  }
   // The links share the tabs' line (tsk-epkwyqrryhx7): the block stands at the tabs' right, whole, while it
   // leaves room for the current tab clear of the 32 px fade on either side; once it would not, the tabs'
   // row is stacked and the block a line of its own right above the views (after the tabs menu either way,
@@ -5884,6 +5905,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts it, shows its status and log, and checks it " + JSON.stringify(rpLines));
   // The re-pair's start has the first pairing's status and log lines (review A3245), each with
   // its copy button and none inside a sentence.
+  // Its start and its check say what they do at a re-pair (review of #2123), not the first pairing's installs and logins.
+  expect(text(rpService).includes("Start the service again; it comes up with the new credential:")
+    && text(rpService).includes("Check it as its user; it says what is still missing:")
+    && !text(rpService).includes("installs the tools you picked") && !text(rpService).includes("Once the tools and the forge are logged in"),
+    "runners: a service's re-pair has its own words for the start and the check");
   expect(text(rpService).includes("See its status and its log:")
     && text(rpService).includes("If the log shows no entries, your user may not read the system journal. Then read it with sudo, without the pager:")
     && !rpService.querySelector("code")
@@ -5986,6 +6012,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the empty state, with the pairing form open at once (tsk-raghxwjf3e0e)");
   expect(!emptyFocused.includes("pair-name") && document.activeElement !== byId("pair-name"),
     "runners: the empty state's open form takes no focus, nothing was pressed " + JSON.stringify(emptyFocused));
+  {
+    // A pairing line that expires unused while no runner is paired at all (review of #2123): the next read says so
+    // in the line's place and stops waiting, as it does beside runners.
+    const exPost = win.Maity.api.post;
+    let exAsked = 0;
+    win.Maity.api.post = (p, b) => (p === "/runners/enrollments"
+      ? (exAsked++, exPost(p, b).then((e) => Object.assign({}, e, { expires_at: new Date(Date.now() - 1000).toISOString() }))) : exPost(p, b));
+    byId("pair-name").value = "lone-box";
+    main.querySelector("form.pair-form").dispatch("submit"); for (let k = 0; k < 8; k++) await tick();
+    win.Maity.api.post = exPost;
+    // The page reads its runners at once after the line is made, so the expired line may be gone already here.
+    const exShown = exAsked === 1 && !!main.querySelector(".pair-wait");
+    await fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+    const exSteps = main.querySelectorAll(".pair-line-step").map((s) => text(s));
+    const exWait = main.querySelector(".pair-wait") ? text(main.querySelector(".pair-wait")) : null;
+    expect(exShown && exSteps.length > 0 && exSteps.every((s) => s === "The line expired unused; create a new one.") && !main.querySelector(".pair-line-step pre")
+      && exWait === "" && text(main).includes("No runner yet."),
+      "runners: with no runner paired, a line that expired unused leaves the page and says so " + JSON.stringify([exShown, exSteps, exWait]));
+  }
   emptyProto.focus = emptyFocus; document.activeElement = undefined;
   win.Maity.api.getAll = realAll2;
   // Leaving a view: until the next one is drawn, the old one stays on screen but takes no
@@ -7137,6 +7182,50 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const ovNul = "a" + String.fromCharCode(0) + "b", ovFace = String.fromCodePoint(0x1F600);
     const ovId = "card-override-tsk-0005";
     const ov = {};
+    // What the races' cases (tsk-yf0shntwr59m, below) replace, as it stands here; put back in finally.
+    const ovGetWas = win.Maity.api.get, ovGetAllWas = win.Maity.api.getAll, ovPostWas = win.Maity.api.post;
+    const ovButton = (label) => ovForm().querySelectorAll("button").find((b) => text(b).trim() === label);
+    const ovLines = () => (ovPanel() ? ovPanel().querySelectorAll(".card-history-list li") : []);
+    const ovOverridden = "Closed past the approved-head rule; the pull request was merged on head 1a2b3c4.";
+    // The board drawn afresh, the move to Done refused, the card's panel open with the form.
+    const ovRefused = async () => {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      win.onhashchange(); for (let k = 0; k < 6; k++) await tick();
+    };
+    // A write of the board held open, the board left for the inbox, then the hub's answer: what is read of the
+    // board after it (its card lists, the card's history), what is thrown, and whether the inbox stands as it stood.
+    // prepare(): up to the write; send(): starts it. A PATCH of the card is held and then made; a POST of
+    // tsk-0007's place is held and then refused as a neighbour that moved (`invalid`, js/board.js `place`).
+    const ovLeft = async (prepare, send) => {
+      await prepare();
+      let release = null;
+      const held = new Promise((r) => { release = r; });
+      const calls = { out: 0, answered: 0 };
+      win.Maity.api.patch = (p, b) => { if (p !== ovPath) return ovSpy(p, b); calls.out++; return held.then(() => { calls.answered++; return ovSpy(p, b); }); };
+      win.Maity.api.post = (p, b) => {
+        if (p !== "/projects/maintainer/maity/tasks/tsk-0007/move") return ovPostWas(p, b);
+        calls.out++;
+        return held.then(() => { calls.answered++; return Promise.reject(new win.Maity.api.ApiError("gone", 400, p, "invalid", {})); });
+      };
+      await send();
+      const outBefore = calls.out, answeredBefore = calls.answered;
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+      const reads = [];
+      const boardRead = (p) => { if (/^\/projects\/maintainer\/maity\/tasks(\?|\/tsk-0005\/history$)/.test(p)) reads.push(p); };
+      win.Maity.api.get = (p, o) => { boardRead(p); return ovGetWas(p, o); };
+      win.Maity.api.getAll = (p, ...rest) => { boardRead(p); return ovGetAllWas(p, ...rest); };
+      const standing = main.childNodes.slice();
+      const standingText = text(main);
+      const thrown = [];
+      const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+      process.on("unhandledRejection", onThrown);
+      release(); for (let k = 0; k < 10; k++) await tick();
+      process.removeListener("unhandledRejection", onThrown);
+      win.Maity.api.get = ovGetWas; win.Maity.api.getAll = ovGetAllWas; win.Maity.api.patch = ovSpy; win.Maity.api.post = ovPostWas;
+      return { held: outBefore === 1 && answeredBefore === 0 && calls.answered === 1, reads, thrown,
+        untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+    };
     let ovCrash = null;
     try {
       ovReset(true);
@@ -7248,11 +7337,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       ov.offered = [OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" })), OV({ me: { kind: "agent" }, canAdmin: true }, ovErr({ reason: "head_approvals", needed: 2 })),
         OV({ me: { kind: "human" }, canAdmin: false }, ovErr({ reason: "head_approvals", needed: 2 })), OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "own_approvals" })),
         OV({ me: { kind: "human" }, canAdmin: true }, ovErr({ reason: "head_approvals" }, "invalid")), OV({ me: { kind: "human" }, canAdmin: true }, null)];
+
+      // The races (tsk-yf0shntwr59m). While the reason is sent Cancel is disabled as Close anyway is; a refusal
+      // gives both back, with what was typed, and Cancel takes the form away as before.
+      ovReset(true);
+      ovPolicy({ head_approvals: 2 });
+      await ovRefused();
+      let ovRelease = null;
+      let ovHeld = new Promise((r) => { ovRelease = r; });
+      win.Maity.api.patch = (p, b) => ovHeld.then(() => ovSpy(p, b));
+      ovText().value = ovNul; ovForm().dispatch("submit"); await tick();
+      ov.sending = [ovButton("Cancel").disabled, ovButton("Close anyway").disabled];
+      ovRelease(); for (let k = 0; k < 6; k++) await tick();
+      ov.sending.push(ovButton("Cancel").disabled, ovButton("Close anyway").disabled, ovError(), ovText().value === ovNul, ovCard.status);
+      win.Maity.api.patch = ovSpy;
+      ovButton("Cancel").click(); await tick();
+      ov.sending.push(!ovForm(), !!ovPanel());
+      // The panel closed (Escape) and the card opened again while the reason is sent: when the move is made, the
+      // panel that stands for the card reads its history again, and the board says the card is done.
+      await bPick("tsk-0005", "card-move", "Move to Done");
+      ov.reopened = [!!ovForm()];
+      ovHeld = new Promise((r) => { ovRelease = r; });
+      win.Maity.api.patch = (p, b) => ovHeld.then(() => ovSpy(p, b));
+      ovText().value = "Sent, then the panel closed."; ovForm().dispatch("submit"); await tick();
+      ovPanel().dispatch("keydown", { key: "Escape" }); for (let k = 0; k < 4; k++) await tick();
+      ov.reopened.push(!ovPanel(), win.location.hash);
+      await go("#/maintainer/maity/tasks/tsk-0005"); for (let k = 0; k < 6; k++) await tick();
+      ov.reopened.push(!!ovPanel(), !ovForm(), ovLines().length, ovCard.status);
+      ovRelease(); for (let k = 0; k < 10; k++) await tick();
+      win.Maity.api.patch = ovSpy;
+      ov.reopened.push(ovCard.status, !!ovPanel(), !ovForm(), ovLines().length === 1 && text(ovLines()[0]).includes(ovOverridden), text(main).includes("tsk-0005 is now done."));
+      // The board left while a write is out: nothing of it is read again when the hub answers. The override's
+      // send, then the shared write helper with a move that is made and a place that is refused as stale.
+      ovReset(true);
+      ov.leftOverride = await ovLeft(ovRefused, async () => { ovText().value = "Sent, then the board left."; ovForm().dispatch("submit"); await tick(); });
+      ov.leftOverride.status = ovCard.status;
+      ovReset(true);
+      ovPolicy({ head_approvals: 0 });
+      ov.leftMove = await ovLeft(async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick(); },
+        () => bPick("tsk-0005", "card-move", "Move to Done"));
+      ov.leftMove.status = ovCard.status;
+      ov.leftPlace = await ovLeft(async () => { await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick(); },
+        async () => { bArrow("tsk-0007", "up").click(); await tick(); });
     } catch (err) { ovCrash = err; } finally {
       ovReset(false);
       ovFx["maity/project.json"].policy = ovWas.policy;
       ovMe.member.kind = ovWas.kind; ovMine.trust = ovWas.trust;
       win.Maity.api.patch = bPatch;
+      win.Maity.api.get = ovGetWas; win.Maity.api.getAll = ovGetAllWas; win.Maity.api.post = ovPostWas;
       bProto.focus = bFocus; document.activeElement = undefined;
     }
     expect(!ovCrash, "override: the cases ran to their end " + (ovCrash ? ovCrash.stack || String(ovCrash) : ""));
@@ -7295,6 +7427,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "override: under two signatures the closing signature is refused with nothing kept, and the form sends it again with the reason and `approve` " + JSON.stringify([ov.signRefused, ov.signed]));
     expect(JSON.stringify(ov.offered) === JSON.stringify([true, false, false, false, false, false]),
       "override: offered to a human who governs the project after the approved-head refusal alone, not to an agent, a member without it, or after another refusal " + JSON.stringify(ov.offered));
+    expect(JSON.stringify(ov.sending) === JSON.stringify([true, true, false, false, "The reason holds a character that cannot be stored. Remove it and try again.", true, "review", true, true]),
+      "override: while the reason is sent Cancel is disabled as Close anyway is; a refusal gives both back with what was typed, and Cancel then takes the form away " + JSON.stringify(ov.sending));
+    expect(JSON.stringify(ov.reopened) === JSON.stringify([true, true, "#/maintainer/maity/board", true, true, 0, "review", "done", true, true, true, true]),
+      "override: the panel closed and the card opened again while the reason is sent; once the move is made that panel reads its history again and the board says the card is done "
+      + JSON.stringify(ov.reopened));
+    const ovQuiet = (r) => !!r && r.held && !r.reads.length && !r.thrown.length && r.untouched;
+    expect(ovQuiet(ov.leftOverride) && ov.leftOverride.status === "done",
+      "override: a board left while the reason is sent reads neither its cards nor the card's history again once the move is made, and leaves the view that stands alone "
+      + JSON.stringify(ov.leftOverride));
+    expect(ovQuiet(ov.leftMove) && ov.leftMove.status === "done",
+      "board: a board left while a move is out reads its cards no more once the move is made, and leaves the view that stands alone " + JSON.stringify(ov.leftMove));
+    expect(ovQuiet(ov.leftPlace),
+      "board: a board left while a place is out reads its cards no more when the hub refuses it as stale, and leaves the view that stands alone " + JSON.stringify(ov.leftPlace));
     // The board as the cases below expect it: drawn again from the fixtures put back. Twice: the first drawing comes
     // back to the card whose panel was open (js/board.js `lastBoard`) and marks it, the second knows of none.
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
@@ -15952,14 +16097,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   pb.click(); await tick();
   const pMenu = header.querySelector(".profile-menu").parentNode.querySelector("ul.menu");
   const pItems = pMenu.querySelectorAll(".menu-item").map((el) => text(el));
-  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Reports", "Sign out"])
+  expect(!pMenu.hidden && pb.attrs["aria-expanded"] === "true" && JSON.stringify(pItems) === JSON.stringify(["Profile", "Settings", "Notifications", "Security", "Organisations", "Following", "Reports", "Sign out"])
     && document.activeElement === pMenu.querySelectorAll(".menu-item")[0], "header: the profile menu opens with its items, the first focused");
   pMenu.dispatch("keydown", { key: "ArrowDown" });
   expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[1] && pMenu.querySelectorAll(".menu-item")[1].getAttribute("href") === "#/account/settings",
     "header: arrows move through the items; Settings goes to the account's Settings tab");
   // Linked accounts are on Security's Sign-in (req-jtr733a4gr5p): no greyed entry for them any more.
-  for (let k = 0; k < 4; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
-  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[5] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
+  for (let k = 0; k < 5; k++) pMenu.dispatch("keydown", { key: "ArrowDown" });
+  expect(document.activeElement === pMenu.querySelectorAll(".menu-item")[6] && !pMenu.querySelectorAll(".menu-item").some((el) => el.attrs["aria-disabled"] === "true"),
     "header: the arrows reach Reports, and no entry is disabled");
   pMenu.dispatch("keydown", { key: "End" });
   expect(text(document.activeElement) === "Sign out", "header: End goes to the last item");
@@ -15977,7 +16122,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(plainTitle() === "Your account · Maity" && text(main).includes("@maintainer") && !byId("password-current")
     && JSON.stringify(main.querySelector("nav.account-tabs").querySelectorAll("a").map((a) => [text(a), a.getAttribute("href"), a.getAttribute("aria-current")]))
       === JSON.stringify([["Profile", "#/account", "page"], ["Settings", "#/account/settings", null], ["Notifications", "#/account/notifications", null],
-        ["Security", "#/account/security", null], ["Organisations", "#/account/orgs", null], ["Reports", "#/account/reports", null]]),
+        ["Security", "#/account/security", null], ["Organisations", "#/account/orgs", null], ["Following", "#/account/following", null], ["Reports", "#/account/reports", null]]),
     "the account view: its tabs, Profile shown (tsk-3banvfzv3nvs)");
   // Renaming one's own handle (docs/api.md §6.24).
   const hdPatches = [];
@@ -31555,6 +31700,294 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       + JSON.stringify([osNone, osOwn, osList, osOwnMember, osListMember]));
   }
   win.Maity.api.get = pvGet;
+  // Follow / Unfollow on /<handle> and Your account → Following (/account/following, §6.29, tsk-1e08x3z7023g).
+  {
+    const fCalls = [];
+    const fPut = win.Maity.api.put, fDel = win.Maity.api.del;
+    win.Maity.api.put = (p, b) => { if (p.endsWith("/contact")) fCalls.push(["PUT", p]); return fPut(p, b); };
+    win.Maity.api.del = (p, b, h) => { if (p.endsWith("/contact")) fCalls.push(["DELETE", p]); return fDel(p, b, h); };
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    const followBtn = () => pvView().querySelector("button.person-follow-btn");
+    const unfollowBtn = () => pvView().querySelector("button.person-unfollow");
+    const followingBadge = () => pvView().querySelector(".person-following-badge");
+    expect(followBtn() && text(followBtn()) === "Follow" && !unfollowBtn() && !followingBadge(),
+      "follow: wolfgang starts unfollowed with Follow button");
+    followBtn().click(); for (let k = 0; k < 4; k++) await tick();
+    expect(followingBadge() && text(followingBadge()) === "Following" && unfollowBtn() && text(unfollowBtn()) === "Unfollow"
+      && JSON.stringify(fCalls) === JSON.stringify([["PUT", "/people/wolfgang/contact"]]),
+      "follow: clicking Follow calls PUT /people/wolfgang/contact and shows Following + Unfollow " + JSON.stringify(fCalls));
+    unfollowBtn().click(); for (let k = 0; k < 4; k++) await tick();
+    expect(followBtn() && !followingBadge()
+      && JSON.stringify(fCalls) === JSON.stringify([["PUT", "/people/wolfgang/contact"], ["DELETE", "/people/wolfgang/contact"]]),
+      "follow: clicking Unfollow calls DELETE /people/wolfgang/contact and returns to Follow");
+    await go("#/anna"); for (let k = 0; k < 4; k++) await tick();
+    expect(followingBadge() && text(followingBadge()) === "Following" && unfollowBtn(),
+      "follow: anna starts followed (contact: true)");
+    await go("#/maintainer"); for (let k = 0; k < 4; k++) await tick();
+    expect(!pvView().querySelector(".person-follow"), "follow: no Follow control on own profile");
+    await go("#/oz-team"); for (let k = 0; k < 4; k++) await tick();
+    expect(!pvView().querySelector(".person-follow"), "follow: no Follow control on an organisation");
+    await go("#/account/following"); for (let k = 0; k < 6; k++) await tick();
+    const fTab = main.querySelectorAll("nav.account-tabs a").find((a) => text(a) === "Following");
+    const fSec = main.querySelector("section.follow-following");
+    const rSec = main.querySelector("section.follow-followers");
+    const fRows = () => fSec.querySelectorAll("li.follow-item");
+    const rRows = () => rSec.querySelectorAll("li.follow-item");
+    expect(fTab && fTab.getAttribute("aria-current") === "page"
+      && fSec && rSec
+      && fRows().length === 1 && fRows()[0].getAttribute("data-handle") === "anna"
+      && fRows()[0].querySelector("a").getAttribute("href") === "#/anna"
+      && fRows()[0].querySelector("button.follow-unfollow")
+      && rRows().length === 1 && rRows()[0].getAttribute("data-handle") === "wolfgang"
+      && rRows()[0].querySelector("a").getAttribute("href") === "#/wolfgang"
+      && !rRows()[0].querySelector("button.follow-unfollow"),
+      "follow: /account/following lists Following (with Unfollow) and Followers (read-only)");
+    fRows()[0].querySelector("button.follow-unfollow").click(); for (let k = 0; k < 4; k++) await tick();
+    expect(fRows().length === 0 && text(fSec).includes("You are not following anyone yet."),
+      "follow: Unfollow removes the row and shows empty state when last");
+    const fGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => {
+      if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [{ handle: "anna", display_name: "Anna", avatar_url: null, since: "2026-12-18T12:00:00Z" }], next_cursor: "contacts:1" });
+      if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return Promise.resolve({ items: [{ handle: "wolfgang", display_name: "Wolfgang", avatar_url: null, since: "2026-12-17T12:00:00Z" }], next_cursor: null });
+      return fGet(p);
+    };
+    await go("#/account"); await go("#/account/following"); for (let k = 0; k < 6; k++) await tick();
+    const moreBtn = main.querySelector("section.follow-following .follow-more button");
+    expect(moreBtn && text(moreBtn) === "Load more" && main.querySelectorAll("section.follow-following li.follow-item").length === 1,
+      "follow: next_cursor renders Load more button");
+    moreBtn.click(); for (let k = 0; k < 4; k++) await tick();
+    expect(main.querySelectorAll("section.follow-following li.follow-item").length === 2
+      && !main.querySelector("section.follow-following .follow-more button"),
+      "follow: Load more appends next page and clears when next_cursor is null");
+    win.Maity.api.get = fGet;
+    await win.Maity.api.put("/people/anna/contact");
+    win.Maity.api.put = fPut;
+    win.Maity.api.del = fDel;
+    // Fix round (review 340224): Load more pressed twice while a page loads, the empty state after the last
+    // page, per-person labels and the focus, and a non-human on /account/following.
+    const fSettle = async () => { for (let k = 0; k < 6; k++) await tick(); };
+    const fItem = (handle, name) => ({ handle, display_name: name, avatar_url: null, since: "2026-12-18T12:00:00Z" });
+    const fFollowing = () => main.querySelector("section.follow-following");
+    const fMore = () => main.querySelector("section.follow-following .follow-more button");
+    const fHandles = () => fFollowing().querySelectorAll("li.follow-item").map((li) => li.getAttribute("data-handle")).join();
+    // Load more pressed twice before the page answers: one read, the page appended once; a failed read
+    // enables the button again, and the retry works.
+    {
+      let release = null, failNext = false;
+      const reads = [];
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") {
+          reads.push(p);
+          return new Promise((resolve) => { release = () => resolve({ items: [fItem("wolfgang", "Wolfgang")], next_cursor: "contacts:2" }); });
+        }
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A2") {
+          reads.push(p);
+          if (failNext) { failNext = false; return Promise.reject(new win.Maity.api.ApiError("try later", 503, p, "unavailable")); }
+          return Promise.resolve({ items: [fItem("ben", "Ben")], next_cursor: null });
+        }
+        return fGet(p);
+      };
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const first = fMore();
+      first.click(); first.click(); await fSettle();
+      const disabledWhile = !!fMore() && fMore().disabled;
+      if (release) release();
+      await fSettle();
+      const twice = { reads: reads.length, rows: fHandles(), more: !!fMore() };
+      failNext = true;
+      // Pressed from the keyboard: a browser drops the focus from the disabled button to the body, and the
+      // failed read gives it back (review 342441, P3).
+      focusFollows = true;
+      fMore().focus(); fMore().click(); document.activeElement = document.body; await fSettle();
+      const failed = { disabled: fMore() ? fMore().disabled : null, rows: fHandles(), said: text(fFollowing()), focused: document.activeElement === fMore() };
+      focusFollows = false; document.activeElement = undefined;
+      fMore().click(); await fSettle();
+      expect(disabledWhile && twice.reads === 1 && twice.rows === "anna,wolfgang" && twice.more
+        && failed.disabled === false && failed.rows === "anna,wolfgang" && failed.said.includes("try later") && failed.focused
+        && fHandles() === "anna,wolfgang,ben" && !fMore() && reads.length === 3,
+        "follow: Load more pressed twice while a page loads reads it once, a failed read enables it again for a retry and gives it the focus back "
+        + JSON.stringify([disabledWhile, twice, failed, fHandles(), reads.length]));
+      win.Maity.api.get = fGet;
+    }
+    // Every loaded row unfollowed while more pages are left, then a last page with no items: the empty state.
+    {
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return Promise.resolve({ items: [], next_cursor: null });
+        return fGet(p);
+      };
+      win.Maity.api.del = () => Promise.resolve({});
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      fFollowing().querySelector("button.follow-unfollow").click(); await fSettle();
+      const beforeMore = { rows: fHandles(), empty: !!fFollowing().querySelector("li.empty"), more: !!fMore() };
+      fMore().click(); await fSettle();
+      expect(beforeMore.rows === "" && !beforeMore.empty && beforeMore.more
+        && fHandles() === "" && fFollowing().querySelectorAll("li.empty").length === 1
+        && text(fFollowing()).includes("You are not following anyone yet.") && !fMore(),
+        "follow: the empty state shows when the list is empty after the last page " + JSON.stringify([beforeMore, fHandles(), text(fFollowing())]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    // Per-person labels, and the focus after a redraw or a removed row.
+    {
+      focusFollows = true; document.activeElement = undefined;
+      await go("#/wolfgang"); await fSettle();
+      const fb = pvView().querySelector("button.person-follow-btn");
+      const followLabel = fb && fb.getAttribute("aria-label");
+      fb.focus(); fb.click(); await fSettle();
+      const ub = pvView().querySelector("button.person-unfollow");
+      const afterFollow = { label: ub && ub.getAttribute("aria-label"), focused: document.activeElement === ub };
+      ub.focus(); ub.click(); await fSettle();
+      const fb2 = pvView().querySelector("button.person-follow-btn");
+      const afterUnfollow = document.activeElement === fb2;
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("wolfgang", "Wolfgang"), fItem("ben", "Ben")], next_cursor: null });
+        return fGet(p);
+      };
+      win.Maity.api.del = () => Promise.resolve({});
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowBtn = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"] button.follow-unfollow');
+      const labels = ["anna", "wolfgang", "ben"].map((x) => rowBtn(x) && rowBtn(x).getAttribute("aria-label"));
+      rowBtn("wolfgang").focus(); rowBtn("wolfgang").click(); await fSettle();
+      const afterMiddle = document.activeElement === rowBtn("ben");
+      rowBtn("ben").focus(); rowBtn("ben").click(); await fSettle();
+      const afterLast = document.activeElement === rowBtn("anna");
+      rowBtn("anna").focus(); rowBtn("anna").click(); await fSettle();
+      const afterOnly = document.activeElement === fFollowing().querySelector("h3");
+      focusFollows = false; document.activeElement = undefined;
+      expect(followLabel === "Follow Wolfgang" && afterFollow.label === "Unfollow Wolfgang" && afterFollow.focused && afterUnfollow
+        && JSON.stringify(labels) === JSON.stringify(["Unfollow Anna", "Unfollow Wolfgang", "Unfollow Ben"])
+        && afterMiddle && afterLast && afterOnly && fFollowing().querySelector("h3").getAttribute("tabindex") === "-1",
+        "follow: each Follow and Unfollow names its person, and the focus stays on the control or moves to the next row, the previous one or the heading "
+        + JSON.stringify([followLabel, afterFollow, afterUnfollow, labels, afterMiddle, afterLast, afterOnly]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    // A non-human on /account/following goes to /account and reads neither list.
+    {
+      const seen = [];
+      win.Maity.api.get = (p, o) => {
+        if (p.startsWith("/me/contacts") || p.startsWith("/me/contact-of")) seen.push(p);
+        return p === "/me" ? fGet(p, o).then((x) => ({ ...x, member: { ...x.member, kind: "agent" } })) : fGet(p, o);
+      };
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const hash = win.location.hash;
+      const tabs = main.querySelector("nav.account-tabs") ? main.querySelector("nav.account-tabs").querySelectorAll("a").map(text) : [];
+      win.Maity.api.get = fGet;
+      await go("#/account"); await fSettle();
+      expect(hash === "#/account" && !main.querySelector("section.follow-following") && !seen.length && !tabs.includes("Following"),
+        "follow: a non-human on /account/following is redirected to /account without calling /me/contacts or /me/contact-of "
+        + JSON.stringify([hash, seen, tabs]));
+    }
+    // Fix round (review 342441): each row keeps its own Unfollow failure, and a failed Follow, Unfollow or
+    // Load more gives the keyboard focus back to the button that started it.
+    {
+      const pendingDel = {};
+      let pageAnswer = null;
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("ben", "Ben")], next_cursor: "contacts:1" });
+        if (p === "/me/contacts?limit=50&cursor=contacts%3A1") return new Promise((resolve) => { pageAnswer = () => resolve({ items: [fItem("carla", "Carla")], next_cursor: null }); });
+        return fGet(p);
+      };
+      win.Maity.api.del = (p) => new Promise((resolve, reject) => { pendingDel[p] = { resolve, reject }; });
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowOf = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"]');
+      const rowBtn = (handle) => rowOf(handle) && rowOf(handle).querySelector("button.follow-unfollow");
+      const rowSaid = (handle) => (rowOf(handle) ? text(rowOf(handle)) : "");
+      const sectionSaid = () => text(fFollowing().querySelector("p.send-status"));
+      // The DOM shim does not measure layout: check that both of the row's layout rules match its
+      // status line in every state, as the shared status line rewrites its className (review 342465).
+      const rowCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      const rowRules = [];
+      for (const m of rowCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) rowRules.push({ sel: m[1].trim(), body: m[2] });
+      const matchesRow = (r, el) => r.split(",").some((part) => {
+        const m = /^\.([\w-]+)\s*>\s*\.([\w-]+)(:empty)?$/.exec(part.trim());
+        return !!m && el.parentNode === rowOf("anna") && rowOf("anna").classList.contains(m[1])
+          && el.classList.contains(m[2]) && (!m[3] || el.childNodes.length === 0);
+      });
+      const rowLayout = {};
+      const checkLayout = (state) => {
+        const li = rowOf("anna");
+        const el = li && Array.from(li.childNodes).find((n) => n.nodeType === 1 && n.getAttribute("role") === "status");
+        if (!el) { rowLayout[state] = { missing: true, ok: false }; return; }
+        const full = rowRules.some((r) => /flex-basis:\s*100%/.test(r.body) && matchesRow(r.sel, el));
+        const hidden = rowRules.some((r) => /display:\s*none/.test(r.body) && matchesRow(r.sel, el));
+        const section = fFollowing().querySelector("p.send-status");
+        const sectionUntouched = !!section && section.parentNode === fFollowing()
+          && !rowRules.some((r) => /flex-basis:\s*100%|display:\s*none/.test(r.body) && r.sel.includes(".follow-item") && matchesRow(r.sel, section));
+        rowLayout[state] = { cls: el.className, full, hidden, sectionUntouched,
+          ok: el.classList.contains("send-status") && (state === "empty" ? hidden : full && !hidden && text(el) !== "")
+            && sectionUntouched };
+      };
+      checkLayout("empty");
+      rowBtn("anna").click(); rowBtn("ben").click(); await fSettle();
+      checkLayout("busy");
+      pendingDel["/people/anna/contact"].reject(new win.Maity.api.ApiError("anna refused", 503, "/people/anna/contact", "unavailable"));
+      await fSettle();
+      const afterAnna = { anna: rowSaid("anna").includes("anna refused"), enabled: !rowBtn("anna").disabled };
+      checkLayout("failed");
+      pendingDel["/people/ben/contact"].resolve({});
+      await fSettle();
+      const afterBen = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
+      fMore().click(); await fSettle();
+      pageAnswer(); await fSettle();
+      const afterPage = { rows: fHandles(), anna: rowSaid("anna").includes("anna refused"), section: sectionSaid() };
+      // Anna tried again and it works: her row and its failure go together.
+      rowBtn("anna").click(); await fSettle();
+      pendingDel["/people/anna/contact"].resolve({});
+      await fSettle();
+      expect(afterAnna.anna && afterAnna.enabled && afterBen.rows === "anna" && afterBen.anna
+        && afterPage.rows === "anna,carla" && afterPage.anna && fHandles() === "carla",
+        "follow: a row's failed Unfollow stays said in that row when another row's Unfollow succeeds and when a page loads "
+        + JSON.stringify([afterAnna, afterBen, afterPage, fHandles()]));
+      expect(Object.keys(rowLayout).join() === "empty,busy,failed" && Object.values(rowLayout).every((v) => v.ok),
+        "follow: a row's status line is hidden while empty and takes a full line while busy and after a failure "
+        + JSON.stringify(rowLayout));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    {
+      focusFollows = true; document.activeElement = undefined;
+      const refused = (p) => Promise.reject(new win.Maity.api.ApiError("not now", 503, p, "unavailable"));
+      // Follow on /<handle>, refused after the press.
+      win.Maity.api.put = (p) => refused(p);
+      await go("#/wolfgang"); await fSettle();
+      const fb = pvView().querySelector("button.person-follow-btn");
+      fb.focus(); fb.click(); document.activeElement = document.body; await fSettle();
+      const followBack = document.activeElement === fb && !fb.disabled && text(pvView()).includes("not now");
+      // Moved elsewhere while it ran: the focus stays there.
+      const elsewhere = pvView().querySelector("a");
+      fb.focus(); fb.click(); elsewhere.focus(); await fSettle();
+      const followKept = document.activeElement === elsewhere;
+      win.Maity.api.put = fPut;
+      // Unfollow in the Following list, refused after the press.
+      win.Maity.api.get = (p) => {
+        if (p === "/me/contacts?limit=50") return Promise.resolve({ items: [fItem("anna", "Anna"), fItem("ben", "Ben")], next_cursor: "contacts:1" });
+        if (p.startsWith("/me/contacts?limit=50&cursor=")) return refused(p);
+        return fGet(p);
+      };
+      win.Maity.api.del = (p) => refused(p);
+      await go("#/account"); await go("#/account/following"); await fSettle();
+      const rowBtn = (handle) => fFollowing().querySelector('li.follow-item[data-handle="' + handle + '"] button.follow-unfollow');
+      rowBtn("anna").focus(); rowBtn("anna").click(); document.activeElement = document.body; await fSettle();
+      const rowBack = document.activeElement === rowBtn("anna") && !rowBtn("anna").disabled;
+      rowBtn("ben").focus(); rowBtn("ben").click(); rowBtn("anna").focus(); await fSettle();
+      const rowKept = document.activeElement === rowBtn("anna");
+      // Load more, refused after the press, and moved elsewhere meanwhile.
+      const more = fMore();
+      more.focus(); more.click(); rowBtn("ben").focus(); await fSettle();
+      const moreKept = document.activeElement === rowBtn("ben") && !fMore().disabled;
+      focusFollows = false; document.activeElement = undefined;
+      expect(followBack && followKept && rowBack && rowKept && moreKept,
+        "follow: a failed Follow, Unfollow or Load more gives the focus back to its button, unless the focus moved elsewhere meanwhile "
+        + JSON.stringify([followBack, followKept, rowBack, rowKept, moreKept]));
+      win.Maity.api.get = fGet;
+      win.Maity.api.del = fDel;
+    }
+    expect(win.Maity.t("public_profile.links.friends") === "People you follow",
+      "follow: links_visible friends text drops the not-there-yet note");
+  }
   // An agent's owner sets whom it reports to without members:admin (§2.3, tsk-0s3gztb6jba7): Manage on Members, and on Agents.
   const orGet = win.Maity.api.get, orPatch = win.Maity.api.patch;
   const orPatches = [];
@@ -32435,6 +32868,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(rtHeads.length === 1 && lgHeads.length === 1 && outHeads.length === 0 && outSignIn,
       "boot order: the root and the sign-in, signed in, ask one head (the page they lead to); a visitor's sign-in none "
       + JSON.stringify([rtHeads.length, lgHeads.length, outHeads.length, outSignIn]));
+    // The second factor's mail link returns before the context as well (review of #2036, nit): with the sign-in
+    // complete it says so and leads nowhere, and its drawing asks no head that would only be dropped.
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+    A.length = 0;
+    await go("#/sign-in/second-factor/email"); for (let k = 0; k < 10; k++) await tick();
+    const mlHeads = A.filter((x) => x === HEAD);
+    const mlPath = win.Maity.route.current().path;
+    expect(mlPath === "/sign-in/second-factor/email" && mlHeads.length === 0,
+      "boot order: the second factor's mail link, signed in, asks no notifications head " + JSON.stringify([mlPath, mlHeads.length, A]));
     await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
   }
 

@@ -2203,6 +2203,43 @@ window.Maity = window.Maity || {};
   const selfRenames = [];
   // The reports filed from this tab (§16.8, POST /reports), newest first, for GET /me/reports.
   const ownReports = [];
+  // Contacts (§6.29) kept for this tab: seeded lazily from people.json so Following, Followers and
+  // GET /people/{handle}'s contact flag stay in sync.
+  let ownContacts = null;
+  let ownFollowers = null;
+  function contactsList() {
+    if (!ownContacts) {
+      ownContacts = ((fixtures()["people.json"] || { items: [] }).items || [])
+        .filter((x) => x.kind === "human" && x.contact)
+        .map((x) => ({ handle: x.handle, display_name: x.display_name, avatar_url: x.avatar_url || null, since: "2026-12-18T12:00:00Z" }));
+    }
+    return ownContacts;
+  }
+  function followersList() {
+    if (!ownFollowers) {
+      const w = ((fixtures()["people.json"] || { items: [] }).items || []).find((x) => x.handle === "wolfgang");
+      ownFollowers = w ? [{ handle: w.handle, display_name: w.display_name, avatar_url: w.avatar_url || null, since: "2026-12-20T10:00:00Z" }] : [];
+    }
+    return ownFollowers;
+  }
+  function resolveContactTarget(name, self, path) {
+    if (name === self.handle) fail(400, "invalid", "cannot follow yourself", path, { reason: "self" });
+    const person = ((fixtures()["people.json"] || { items: [] }).items || []).find((x) => x.handle === name || (x.aliases || []).includes(name));
+    if (person) return person;
+    const org = orgsData().items.find((o) => o.handle === name || (o.aliases || []).includes(name));
+    if (org) fail(400, "invalid", "not a person", path, { reason: "not_a_person" });
+    fail(404, "not_found", "no such person", path);
+  }
+  function contactPage(items, path, bound) {
+    const q = new URLSearchParams((path.split("?")[1] || ""));
+    const rawLimit = q.get("limit") || "50";
+    if (!/^[0-9]+$/.test(rawLimit) || Number(rawLimit) < 1 || Number(rawLimit) > 200) fail(400, "invalid", "limit out of range", path, { fields: { limit: "out_of_range" } });
+    const limit = Number(rawLimit);
+    const cursor = q.get("cursor");
+    if (cursor !== null && !(cursor.startsWith(bound) && /^[0-9]+$/.test(cursor.slice(bound.length)))) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+    const start = cursor === null ? 0 : Number(cursor.slice(bound.length));
+    return { items: items.slice(start, start + limit), next_cursor: start + limit < items.length ? bound + (start + limit) : null };
+  }
   function renameSelf(mm, wanted, path) {
     if (typeof wanted !== "string" || !/^[a-z0-9][a-z0-9-]{1,30}$/.test(wanted)) fail(400, "invalid", "handle", path, { fields: { handle: "format" } });
     if (wanted === mm.handle) return;
@@ -3859,7 +3896,7 @@ window.Maity = window.Maity || {};
       if (self.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
       const listed = (list) => ({ projects: list.slice(0, 100), projects_total: list.length });
       const person = ((fixtures()["people.json"] || { items: [] }).items).find((x) => x.handle === name || (x.aliases || []).includes(name));
-      if (person) { const v = Object.assign({}, person); delete v.aliases; return v; }
+      if (person) { const v = Object.assign({}, person, { contact: contactsList().some((c) => c.handle === person.handle) }); delete v.aliases; return v; }
       if (self.handle === name) {
         const own = me().projects.map((x) => ({ full_name: x.full_name, name: x.name, shared: true }));
         return Object.assign({ kind: "human", handle: self.handle, display_name: self.display_name, avatar_url: self.avatar_url || null,
@@ -3888,6 +3925,34 @@ window.Maity = window.Maity || {};
       // Members read each other's names, not each other's pictures (§6.10).
       if (member) out.members = (orgsData().members[org.id] || []).map((x) => ({ handle: x.handle, display_name: x.display_name, avatar_url: null, role: x.role }));
       return out;
+    }],
+    // §6.29 Contacts (shown as Follow / Unfollow / Following / Followers): humans only, idempotent 204.
+    ["PUT", /^\/people\/([^/?]+)\/contact$/, (m, body, path) => {
+      const self = me().member;
+      if (self.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      const person = resolveContactTarget(decodeURIComponent(m[1]), self, path);
+      const list = contactsList();
+      if (!list.some((c) => c.handle === person.handle)) {
+        list.unshift({ handle: person.handle, display_name: person.display_name, avatar_url: person.avatar_url || null, since: new Date().toISOString() });
+      }
+      return null;
+    }],
+    ["DELETE", /^\/people\/([^/?]+)\/contact$/, (m, body, path) => {
+      const self = me().member;
+      if (self.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      const person = resolveContactTarget(decodeURIComponent(m[1]), self, path);
+      const list = contactsList();
+      const idx = list.findIndex((c) => c.handle === person.handle);
+      if (idx >= 0) list.splice(idx, 1);
+      return null;
+    }],
+    ["GET", /^\/me\/contacts(?:\?.*)?$/, (m, body, path) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      return contactPage(contactsList(), path, "contacts:");
+    }],
+    ["GET", /^\/me\/contact-of(?:\?.*)?$/, (m, body, path) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      return contactPage(followersList(), path, "contact-of:");
     }],
     // §2.6.1–2.6.3 in one tab: this tab makes the code, and a simulated
     // phone has entered it by the second read, so the approval can be seen.

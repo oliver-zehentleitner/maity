@@ -97,6 +97,10 @@ def _event_line(
             f"#{textsafe.inline(event.get('seq'))} chat_unread: {unread} unread in {where}: "
             f"maity chat {chat_id}"
         )
+    agent_chat = _agent_chat_lines(event)
+    if agent_chat:
+        # Several lines, one per agent chat, come back as one message: `_err` keeps its breaks.
+        return "\nmaity: ".join(agent_chat)
     if event.get("kind") == "chat_rules_changed":
         # §9.6: the payload names the entry only, never the texts; they are read here.
         return (
@@ -113,6 +117,45 @@ def _event_line(
     if title:
         line += f": {textsafe.inline(title)[:120]}"
     return line + _attachments_suffix(event) + onboarding.standing(event) + _chat_suffix(event)
+
+
+AGENT_CHAT_WORDS = {
+    "delivered": ("a message for you in agent chat", "/messages?unread=true"),
+    "returned": ("your owner returned your message in agent chat", "/messages?drafts=true"),
+}
+
+
+def _agent_chat_read(chat: str, path: str = "") -> str:
+    """`: GET /me/agent-chats/<id><path>`, or "" for an id the CLI does not put in a path."""
+    return f": GET /me/agent-chats/{chat}{path}" if FETCHABLE_ID.fullmatch(chat) else ""
+
+
+def _agent_chat_lines(event: dict[str, Any]) -> list[str]:
+    """The lines of §13 for an agent chat (§9.8): an `agent_chat_message` by its `reason`, a
+    `chat_rules_changed` with `agent_chats` one line per chat. Never a text: the events carry
+    none, and a body a payload might carry is not read. Empty for any other event, a redacted
+    one (its tombstone names no chat), an unknown reason and a `chat_rules_changed` without
+    `agent_chats`, which keep their lines."""
+    if event.get("redacted"):
+        return []
+    kind, payload = event.get("kind"), textsafe.obj(event.get("payload"))
+    head = f"#{textsafe.inline(event.get('seq'))} {kind}"
+    if kind == "agent_chat_message":
+        words = AGENT_CHAT_WORDS.get(str(payload.get("reason")))
+        chat = textsafe.get(payload, "conversation", "id")
+        if words is None or not isinstance(chat, str) or not chat:
+            return []
+        shown = textsafe.inline(chat)[:120]
+        return [f"{head}: {words[0]} {shown}{_agent_chat_read(chat, words[1])}"]
+    if kind == "chat_rules_changed":
+        chats = payload.get("agent_chats")
+        ids = [c for c in chats if isinstance(c, str) and c] if isinstance(chats, list) else []
+        return [
+            f"{head}: your owner's rules for agent chat {textsafe.inline(chat)[:120]} changed"
+            + _agent_chat_read(chat)
+            for chat in dict.fromkeys(ids)
+        ]
+    return []
 
 
 def _claim_request_words(event: dict[str, Any], names: dict[str, str | None]) -> str:

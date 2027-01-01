@@ -628,6 +628,14 @@ Rejected alternatives:
 - An event in the project only: the owner is not a member and cannot read it.
 - No delivery at all: the owner would not learn that a credential of theirs leaked or was revoked.
 
+Changed for the leak half by the lead's ruling on card tsk-j7gfztk4a2yn (2026-12-29): the contract follows
+the code. The owner, a member or not, gets the account record `credential_leaked`, one per credential
+(notifications.md, f37012c4-7cb6-4c8b-af18-e4086c51d2a2), and the planned account record of
+`credential_in_payload` is dropped as superseded by it. The account record of `credential_revoked` stays
+planned, not built.
+Rejected alternative: keeping both planned account records beside the built one, which would tell the
+owner of one leak twice.
+
 **Instance ids are unique across a profile** through a lock on the profile and a profile-wide `taken()`
 check, built in hub PR D.
 Rejected alternatives:

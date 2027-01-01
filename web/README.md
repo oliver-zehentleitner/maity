@@ -31,7 +31,13 @@ public site at maity.dev is `docs/index.html`, not this.
   the usual way. A view drawn at once after another one (Settings leading
   a member without project:admin on to `settings/mine`) takes the same
   head while it is fresh (in flight, or answered less than 2 s before, with
-  no write of the tab since). Settings → Mine's own
+  no write of the tab since), and only for the same session and member: a
+  drawing for another one takes nothing the last one started. A drawing
+  that returns before the context asks no head at its boot: the root and
+  the sign-in, which lead on, the second factor's own address and its
+  mail's link (`/sign-in/second-factor/email`), and a public page's
+  `?report` that leads a member to the Overview; the drawing they lead on
+  to asks its own. Settings → Mine's own
   `GET …/me/settings` starts beside the project's reads, not after them.
 
 ## Projects and routes

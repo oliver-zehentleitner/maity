@@ -2394,6 +2394,22 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .person-picture-none { display: inline-block; flex: none; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border); vertical-align: middle; }
 .person-picture-none.size-64 { width: 64px; height: 64px; }
 .person-picture-none.size-20 { width: 20px; height: 20px; }
+.person-picture-none.size-28 { width: 28px; height: 28px; }
+/* Follow / Unfollow on /<handle> and Your account → Following (§6.29, js/person.js). */
+.person-follow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); }
+.person-following-badge { display: inline-block; padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--r-pill); background: var(--surface-2); font-size: 0.9rem; font-weight: 600; }
+.follow-section { margin-top: var(--s4); }
+.follow-section:first-of-type { margin-top: 0; }
+.follow-list { list-style: none; margin: 0; padding: 0; }
+.follow-item { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; border-bottom: 1px solid var(--border); }
+.follow-item .avatar-img, .follow-item .person-picture-none { flex: none; width: 28px; height: 28px; border-radius: 50%; }
+.follow-who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.follow-who a { font-weight: 600; }
+.follow-more { margin-top: var(--s2); }
+/* A row's own Unfollow line, under the row and only while it says something. */
+.follow-item { flex-wrap: wrap; }
+.follow-item > .send-status { flex-basis: 100%; margin: 0; }
+.follow-item > .send-status:empty { display: none; }
 .person-bio { white-space: pre-wrap; overflow-wrap: anywhere; }
 .person-links, .person-projects, .person-members { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; overflow-wrap: anywhere; }
 /* A person's agents (§16.9, "A person's agents"), in the person view and on the visitor's page: each
