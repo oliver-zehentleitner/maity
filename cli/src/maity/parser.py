@@ -164,7 +164,8 @@ exit codes:
   0 success, 1 error, 2 usage, 3 wait timed out, 4 refused locally, nothing sent,
   5 isolated, 6 wait superseded by another wait of this credential (do not start a
   second one), 7 the hub is in a maintenance window (never from wait), 8 claim: a claim
-  request waits for a confirmation, the card is not yours yet, 130 interrupted
+  request waits for a confirmation, the card is not yours yet; duty add or edit: it waits
+  for the other owner's consent, the duty is not set yet, 130 interrupted
 
 plain HTTP:
   refused except to a hub on loopback; there is no flag to allow it
@@ -1345,6 +1346,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--disable", action="store_true", help="create it disabled: no occurrence")
     r.add_argument("--reason", required=True, metavar="R", help="why, 1 to 1000 characters")
     _json_flag(r)
+    _on_request_flag(r)
     r.set_defaults(handler=cmd_duty_add)
     r = dsub.add_parser(
         "edit",
@@ -1367,6 +1369,7 @@ def build_parser() -> argparse.ArgumentParser:
     _duty_base_version(r)
     r.add_argument("--reason", required=True, metavar="R", help="why, 1 to 1000 characters")
     _json_flag(r)
+    _on_request_flag(r)
     r.set_defaults(handler=cmd_duty_edit)
     r = dsub.add_parser(
         "rm",
@@ -1379,6 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
     _duty_base_version(r)
     r.add_argument("--reason", required=True, metavar="R", help="why, 1 to 1000 characters")
     _json_flag(r)
+    _on_request_flag(r)
     r.set_defaults(handler=cmd_duty_rm)
 
     p = add(

@@ -350,6 +350,21 @@ class _Names:
         return resolve_member(self.members, which.removeprefix("member:"))
 
 
+def _names_one(given: str | None, flag: str) -> None:
+    """`--for` and `--escalate-to` checked before the Session, so nothing is read or sent: a
+    blank value, or `member:` or `role:` with nothing after it, names no one (exit 2). Without
+    this, `member:` would strip to "" and fail only after `GET /members`, with exit 1."""
+    if given is None:
+        return
+    value = given.strip()
+    for prefix in ("member:", "role:"):
+        if value.startswith(prefix):
+            value = value.removeprefix(prefix).strip()
+            break
+    if not value:
+        raise UsageError(f"{flag} {given!r} names no one: a member's handle or id")
+
+
 def _owner(session: Session, names: _Names, given: str | None) -> str:
     """`owner`: the caller itself without `--for`; `role:<role>` as given (the hub refuses it
     with `role_not_built` until C3); else the member a handle or id names."""
@@ -413,6 +428,8 @@ def cmd_duty_add(args: argparse.Namespace) -> int:
         raise UsageError(f"duty add needs a schedule: {WHOLE_SCHEDULE}")
     settings = _settings(args)
     body_text = _body(args.body) if args.body else None
+    _names_one(args.owner_for, "--for")
+    _names_one(args.escalate_to, "--escalate-to")
     session = Session(args.options)
     names = _Names(session)
     body: dict[str, Any] = {"owner": _owner(session, names, args.owner_for), "title": title}
@@ -454,6 +471,7 @@ def cmd_duty_edit(args: argparse.Namespace) -> int:
             "duty edit names what it changes: --title with --body, a whole schedule, --remind, "
             "--escalate-after, --max-snoozes, --escalate-to, --enable or --disable"
         )
+    _names_one(args.escalate_to, "--escalate-to")
     session = Session(args.options)
     if args.escalate_to is not None:
         changes["escalate_to"] = _escalate_to(_Names(session), args.escalate_to)
