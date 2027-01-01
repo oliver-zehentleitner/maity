@@ -840,6 +840,71 @@ def test_a_202_waits_for_the_owner_and_exits_8_with_json_as_well(
     assert json.loads(capsys.readouterr().out) == answer
 
 
+def test_exit_8_is_named_for_duty_add_and_edit_in_the_help_and_the_readme() -> None:
+    # The lead's ruling of 2026-12-31: exit 8 on a `202` is a second row, beside `claim`.
+    epilog = " ".join((parser_module.build_parser().epilog or "").split())
+    assert "8 claim: a claim request waits" in epilog
+    assert "duty add or edit: it waits for the other owner's consent" in epilog
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    rows = [ln for ln in readme.splitlines() if ln.startswith("| 8 ")]
+    assert len(rows) == 2 and "claim" in rows[0] and "duty add" in rows[1]
+
+
+@pytest.mark.parametrize(
+    ("command", "flags"),
+    [
+        ("add", ["--for", "member:"]),
+        ("add", ["--for", " member:  "]),
+        ("add", ["--for", "role:"]),
+        ("add", ["--for", "  "]),
+        ("add", ["--escalate-to", ""]),
+        ("add", ["--escalate-to", "member:"]),
+        ("edit", ["--escalate-to", " "]),
+        ("edit", ["--escalate-to", "member:"]),
+    ],
+)
+def test_a_blank_for_or_escalate_to_exits_2_before_the_session(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+    command: str,
+    flags: list[str],
+) -> None:
+    # Before the Session, so not even `GET /members` is read (exit 2, not 1 from the lookup).
+    _route_writes(fake)
+
+    def no_session(*_: Any) -> None:
+        raise AssertionError("a Session was made")
+
+    monkeypatch.setattr(duty_module, "Session", no_session)
+    if command == "add":
+        argv = _add("--at", "1h", *flags)
+    else:
+        argv = ["duty", "edit", "dty-4m8q", *flags, "--reason", "R"]
+    assert cli.main(argv) == session_module.EXIT_USAGE
+    assert not fake.signed()
+
+
+def test_a_proxy_sends_the_owners_go_on_the_write_and_never_on_the_member_read(
+    joined: Path, fake: fakehub.FakeHub
+) -> None:
+    _route_writes(fake)
+    go = ["--on-request", "req-0091"]
+    assert cli.main(_add("--at", "1h", "--for", "agent-b", *go)) == 0
+    assert cli.main(["duty", "edit", "dty-4m8q", "--remind", "1h", "--reason", "R", *go]) == 0
+    assert cli.main(["duty", "rm", "dty-4m8q", "--reason", "R", *go]) == 0
+    writes = [s for s in fake.signed() if s.path in (DUTIES, DUTY)]
+    assert [(s.method, s.headers.get("maity-on-request")) for s in writes] == [
+        ("POST", "req-0091"),
+        ("PATCH", "req-0091"),
+        ("DELETE", "req-0091"),
+    ]
+    reads = [s for s in fake.signed() if s.method == "GET"]
+    assert reads and all("maity-on-request" not in s.headers for s in reads)
+    assert cli.main(["duty", "rm", "dty-4m8q", "--reason", "R"]) == 0
+    assert "maity-on-request" not in fake.signed()[-1].headers
+
+
 @pytest.mark.parametrize(
     ("status", "error", "hint"),
     [

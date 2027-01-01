@@ -1195,6 +1195,30 @@ def test_the_deletion_takes_the_pins_along(
         assert conn.execute(select(t.conversation_pin)).all() == []
 
 
+def test_the_deletion_takes_the_records_of_once_along_both_ways(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """§2.9, §3.4: the records that the account invited a person by handle once, or was
+    invited once, go with it; a record between two other people stays."""
+    admin_first(migrated, moment)
+    pat = person(make_client, migrated, moment)
+    ann, ben = factory.human(migrated, "ann"), factory.human(migrated, "ben")
+    with migrated.begin() as conn:
+        for inviter, invitee in ((pat.id, ann), (ben, pat.id), (ann, ben)):
+            conn.execute(
+                insert(t.invitation_once).values(
+                    inviter_id=inviter, invitee_id=invitee, at=clock.now()
+                )
+            )
+    token = requested(pat, migrated)
+    with migrated.connect() as conn:
+        assert len(conn.execute(select(t.invitation_once)).all()) == 3  # a request keeps them
+    assert press(pat, token).status_code == 200
+    with migrated.connect() as conn:
+        left = conn.execute(select(t.invitation_once)).all()
+    assert [(row.inviter_id, row.invitee_id) for row in left] == [(ann, ben)]
+
+
 def test_the_deletion_takes_the_meat_proxy_choices_along(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:

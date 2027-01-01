@@ -14,7 +14,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const { h, append } = M.dom;
+  const { h, append, clear } = M.dom;
   // The networks, the links' rel and the picture's mechanics, as the public page has them
   // (js/visitor.js, M.visitorParts): read when the view draws, so the order the scripts load in
   // does not matter.
@@ -89,6 +89,186 @@ window.Maity = window.Maity || {};
   }
   const agentList = (agents) => h("ul", { class: "person-agents" }, agents.map(agentItem));
 
+
+  // Follow / Unfollow on another human's view (§6.29): PUT / DELETE /people/{handle}/contact.
+  // One-way, humans only, private to the two, no count and no notification.
+  function followControl(handle, initial, name) {
+    let following = !!initial;
+    const row = h("div", { class: "person-follow" });
+    const status = M.statusLine();
+    const path = "/people/" + encodeURIComponent(handle) + "/contact";
+    // A redraw replaces the button that was pressed, so the focus goes on to the new one.
+    function draw(keepFocus) {
+      clear(row);
+      let btn;
+      if (following) {
+        btn = h("button", { type: "button", class: "small person-unfollow", "aria-label": M.t("person.unfollow.label", { name }),
+          onclick: () => toggle(false, btn) }, M.t("person.unfollow"));
+        append(row, h("span", { class: "person-following-badge" }, M.t("person.following")), btn);
+      } else {
+        btn = h("button", { type: "button", class: "person-follow-btn", "aria-label": M.t("person.follow.label", { name }),
+          onclick: () => toggle(true, btn) }, M.t("person.follow"));
+        append(row, btn);
+      }
+      if (keepFocus) btn.focus();
+    }
+    // A failed request re-enables the button it disabled; a browser drops the focus from a button
+    // while it is disabled, to the body. The focus goes back to the button, unless the user moved
+    // it elsewhere meanwhile.
+    const restoreFocus = (btn) => {
+      if (btn && (document.activeElement === btn || document.activeElement === document.body)) btn.focus();
+    };
+    async function toggle(next, btn) {
+      btn.disabled = true;
+      status.busy(next ? M.t("person.follow.saving") : M.t("person.unfollow.saving"));
+      try {
+        if (next) await M.api.put(path);
+        else await M.api.del(path);
+        following = next;
+        status.done();
+        draw(document.activeElement === btn || document.activeElement === document.body);
+      } catch (err) {
+        status.fail(next ? M.t("person.follow.failed") : M.t("person.unfollow.failed"), err);
+        btn.disabled = false;
+        restoreFocus(btn);
+      }
+    }
+    draw(false);
+    return { el: row, status: status.el };
+  }
+
+  // Your account → Following (/account/following, §6.29): both lists, newest first, no count.
+  // Following reads GET /me/contacts and offers Unfollow; Followers reads GET /me/contact-of.
+  function contactSection(opts) {
+    const list = h("ul", { class: "follow-list" });
+    const status = M.statusLine();
+    const more = h("div", { class: "follow-more" });
+    const heading = h("h3", { tabindex: "-1" }, opts.title);
+    const section = h("section", { class: "follow-section " + opts.cls },
+      heading,
+      h("p", { class: "hint" }, opts.hint),
+      status.el, list, more);
+    let cursor = null;
+    let loading = false;
+    // As followControl's: back to the button a failed request re-enabled, unless the focus moved on.
+    const restoreFocus = (btn) => {
+      if (btn && (document.activeElement === btn || document.activeElement === document.body)) btn.focus();
+    };
+    const items = () => list.querySelectorAll("li.follow-item");
+    // The empty state once nothing is left to show and no further page can bring a row.
+    const showEmpty = () => {
+      if (!items().length && !cursor && !list.querySelector("li.empty")) append(list, h("li", { class: "muted empty" }, opts.none));
+    };
+    // Where the focus goes when the element that held it is gone: the next row's Unfollow (or its
+    // link), else the previous row's, else Load more, else the section's heading.
+    const focusFrom = (next, prev) => {
+      const inRow = (li) => (li && li.classList.contains("follow-item") ? li.querySelector("button.follow-unfollow") || li.querySelector("a") : null);
+      const to = inRow(next) || inRow(prev) || more.querySelector("button") || heading;
+      to.focus();
+    };
+    const row = (item) => {
+      const li = h("li", { class: "follow-item", "data-handle": item.handle },
+        picture(item, 28),
+        h("div", { class: "follow-who" },
+          h("a", { href: "/" + encodeURIComponent(item.handle) }, item.display_name || item.handle),
+          h("span", { class: "muted" }, " ", M.t("person.handle", { handle: item.handle }),
+            item.since ? [" · ", M.dom.formatTime(item.since)] : null)));
+      if (opts.canUnfollow) {
+        // Each row's own line for its Unfollow: a later success on another row, or a page load,
+        // writes the section's line and must not take this row's failure away.
+        const rowStatus = M.statusLine();
+        const btn = h("button", {
+          type: "button",
+          class: "small follow-unfollow",
+          "aria-label": M.t("person.unfollow.label", { name: item.display_name || item.handle }),
+          onclick: async () => {
+            btn.disabled = true;
+            rowStatus.busy(M.t("person.unfollow.saving"));
+            try {
+              await M.api.del("/people/" + encodeURIComponent(item.handle) + "/contact");
+              const hadFocus = li.contains(document.activeElement);
+              // The neighbouring rows, read before the removal (the smoke's DOM has no previousSibling).
+              const rows = Array.from(list.childNodes).filter((n) => n.nodeType === 1);
+              const at = rows.indexOf(li);
+              const next = rows[at + 1] || null, prev = at > 0 ? rows[at - 1] : null;
+              li.remove();
+              showEmpty();
+              if (hadFocus || document.activeElement === document.body) focusFrom(next, prev);
+            } catch (err) {
+              rowStatus.fail(M.t("person.unfollow.failed"), err);
+              btn.disabled = false;
+              restoreFocus(btn);
+            }
+          },
+        }, M.t("person.unfollow"));
+        append(li, btn, rowStatus.el);
+      }
+      return li;
+    };
+    async function load() {
+      // One page at a time: a second press of Load more while it loads would read the same cursor
+      // again and append the page twice.
+      if (loading) return;
+      loading = true;
+      const pressed = more.querySelector("button");
+      if (pressed) pressed.disabled = true;
+      status.busy(opts.reading);
+      let page;
+      try {
+        page = await M.api.get(opts.endpoint + "?limit=50" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : ""));
+      } catch (err) {
+        status.fail(opts.failed, err);
+        if (pressed) pressed.disabled = false;
+        restoreFocus(pressed);
+        loading = false;
+        return;
+      }
+      status.done();
+      const hadFocus = !!pressed && (document.activeElement === pressed || document.activeElement === document.body);
+      const before = items();
+      const last = before.length ? before[before.length - 1] : null;
+      append(list, page.items.map(row));
+      cursor = page.next_cursor;
+      clear(more);
+      if (cursor) append(more, h("button", { type: "button", class: "small", onclick: () => load() }, opts.more));
+      showEmpty();
+      if (hadFocus) {
+        const again = more.querySelector("button");
+        if (again) again.focus();
+        else focusFrom(last ? last.nextSibling : list.firstChild, last);
+      }
+      loading = false;
+    }
+    return { el: section, load };
+  }
+
+  async function followingView(root) {
+    const following = contactSection({
+      cls: "follow-following",
+      endpoint: "/me/contacts",
+      title: M.t("following.title"),
+      hint: M.t("following.hint"),
+      reading: M.t("following.reading"),
+      failed: M.t("following.failed"),
+      none: M.t("following.none"),
+      more: M.t("following.more"),
+      canUnfollow: true,
+    });
+    const followers = contactSection({
+      cls: "follow-followers",
+      endpoint: "/me/contact-of",
+      title: M.t("followers.title"),
+      hint: M.t("followers.hint"),
+      reading: M.t("followers.reading"),
+      failed: M.t("followers.failed"),
+      none: M.t("followers.none"),
+      more: M.t("followers.more"),
+      canUnfollow: false,
+    });
+    append(root, following.el, followers.el);
+    await Promise.all([following.load(), followers.load()]);
+  }
+
   M.views.person = async function (ctx, root, handle, tab) {
     // /<handle>/agents names nothing (§16.9, "A person's agents"; §16.11): "not found", no
     // redirect to /<handle> (alpha, no old addresses kept), and nothing read for it.
@@ -119,9 +299,11 @@ window.Maity = window.Maity || {};
           h("h2", { class: "person-name" }, p.display_name || p.handle),
           h("p", { class: "muted" }, org ? M.t("person.handle.organisation", { handle: p.handle })
             : own ? M.t("person.handle.you", { handle: p.handle }) : M.t("person.handle", { handle: p.handle })))));
+    const follow = !org && !own && ctx.me && ctx.me.kind === "human" ? followControl(p.handle, p.contact, p.display_name || p.handle) : null;
     const publicAt = "/" + encodeURIComponent(p.handle);
     const viewPublic = p.page_served ? h("p", null, h("a", { class: "button-link", href: publicAt + "?as=public", target: "_blank", rel: "noopener" }, M.t("person.view_public"))) : null;
     append(root,
+      follow ? [follow.el, follow.status] : null,
       viewPublic,
       typeof p.public_bio === "string" && p.public_bio ? h("p", { class: "person-bio" }, p.public_bio) : null,
       org ? null : links(p.website, p.social),
@@ -147,4 +329,5 @@ window.Maity = window.Maity || {};
     }
     if (reporting && M.report.asked()) reporting.open();
   };
+  M.following = { view: followingView };
 })(window.Maity);

@@ -96,6 +96,7 @@ on:
       - "hub/tests/concurrency.py"
       - "hub/tests/test_account_deletion.py"
       - "hub/tests/test_address_lock.py"
+      - "hub/tests/test_agent_chat_races.py"
       - "hub/tests/test_bell_confirm.py"
       - "hub/tests/test_concurrency.py"
       - "hub/tests/test_ensure_row.py"

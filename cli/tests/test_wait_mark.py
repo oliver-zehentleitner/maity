@@ -619,3 +619,93 @@ def test_process_reads_the_start_past_a_name_with_spaces_and_brackets_and_calls_
     monkeypatch.setattr("builtins.open", fake_open)
     assert waitmark.process(4711) == (True, "987654")
     assert waitmark.process(4712) == (False, None)
+
+
+def test_wait_processes_end_the_first_with_6_and_say_nothing_after_a_stale_marker(
+    joined: Path, clone: Path, fake: fakehub.FakeHub
+) -> None:
+    """Separate processes against the fake hub (tsk-4cwexgtqwm40): every marker here is the one
+    a wait wrote itself. A wait that ended leaves a stale marker that warns nothing; a second
+    wait warns and starts, and the first ends with exit 6."""
+    lock = threading.Lock()
+    polls = 0
+    first_polling, second_polling, first_done = (threading.Event() for _ in range(3))
+    markers: list[dict[str, Any]] = []
+
+    def events(seen: fakehub.Seen) -> tuple[int, Any]:
+        nonlocal polls
+        with lock:
+            polls += 1
+            number = polls
+            markers.append(_read(joined))
+        if number == 2:
+            first_polling.set()
+            second_polling.wait(30)
+            return 200, {"items": [], "cursor": 0, "superseded": True}
+        if number == 3:
+            second_polling.set()
+            first_done.wait(30)
+        cursor = 5 + 5 * number
+        return 200, {"items": [{"seq": cursor, "kind": "task_claimed"}], "cursor": cursor}
+
+    fake.routes[("GET", EVENTS)] = events
+    src = Path(cli.__file__).resolve().parents[1]
+    runner = Path(__file__).resolve().parents[1] / "runner" / "src"
+    # Only the test's own state, which belongs to the fake hub.
+    env = {
+        **os.environ,
+        "MAITY_STATE_DIR": str(joined),
+        "PYTHONPATH": os.pathsep.join([str(src), str(runner)]),
+    }
+    procs: list[subprocess.Popen[str]] = []
+
+    def start() -> subprocess.Popen[str]:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "maity", "wait", "--timeout", "30"],
+            cwd=clone,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        procs.append(proc)
+        return proc
+
+    try:
+        previous = start()
+        _, previous_err = previous.communicate(timeout=20)
+        assert previous.returncode == 0, previous_err
+        assert _read(joined)["pid"] == previous.pid
+
+        first = start()
+        assert first_polling.wait(20)
+        second = start()
+        first_out, first_err = first.communicate(timeout=20)
+        first_done.set()
+        second_out, second_err = second.communicate(timeout=20)
+
+        assert first.returncode == 6, first_err
+        assert first_out == ""
+        assert "another `maity wait` of this credential took over; this one stops" in first_err
+        assert "already running" not in first_err  # the previous wait's marker was stale
+        assert second.returncode == 0, second_err
+        assert second_err.splitlines()[0] == _warning(first.pid)
+        assert second_err.count("already running") == 1
+        assert [e["seq"] for e in json.loads(second_out)] == [20]
+        assert _read(joined)["pid"] == second.pid
+
+        again = start()
+        again_out, again_err = again.communicate(timeout=20)
+        assert again.returncode == 0, again_err
+        assert "already running" not in again_err  # the second wait has ended: stale too
+        assert [e["seq"] for e in json.loads(again_out)] == [25]
+        assert [m["pid"] for m in markers] == [p.pid for p in procs]
+    finally:
+        second_polling.set()
+        first_done.set()
+        for proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=20)

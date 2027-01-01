@@ -79,8 +79,12 @@ window.Maity = window.Maity || {};
           f.bounded ? null : h("option", { value: "unlimited" }, M.t("limits.mode.unlimited")),
           h("option", { value: "default" }, M.t("limits.mode.default")));
         mode.value = v.source === "default" ? "default" : v.value === "unlimited" ? "unlimited" : "number";
-        const number = h("input", { id, type: "number", min: "1", max: String(f.max), step: "1", disabled: locked ? true : null,
-          "aria-describedby": id + "-hint " + id + "-error" });
+        const field = M.dom.field(id, f.label(), h("input", { type: "number", min: "1", max: String(f.max), step: "1", disabled: locked ? true : null }),
+          f.hint() + " " + M.settingsForm.sourceWords(v));
+        const number = field.input;
+        // The legend names the field already: its label is for a screen reader only.
+        const [numberLabel, , hint, error] = field.nodes;
+        numberLabel.className = "visually-hidden";
         // A stored value that is no whole GiB or MiB (set in bytes) is shown rounded and kept unless edited.
         const shown = typeof v.value === "number" ? String(f.unit === 1 ? v.value : Math.round((v.value / f.unit) * 100) / 100) : "";
         number.value = shown;
@@ -90,12 +94,10 @@ window.Maity = window.Maity || {};
         // Typed into: then the number counts even when it equals the rounded value shown.
         let touched = false;
         number.addEventListener("input", () => { touched = true; });
-        const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
-        return { f, v, mode, number, shown, touched: () => touched, error, locked, nodes: h("fieldset", { class: "limits-field field-stack" },
+        return { f, v, mode, number, field, shown, touched: () => touched, error, locked, nodes: h("fieldset", { class: "limits-field field-stack" },
           h("legend", null, f.label()),
           h("label", { for: id + "-mode" }, M.t("limits.mode")), mode,
-          h("label", { for: id, class: "visually-hidden" }, f.label()), number,
-          h("p", { class: "hint", id: id + "-hint" }, f.hint() + " " + M.settingsForm.sourceWords(v)),
+          numberLabel, number, hint,
           f.at ? h("p", { class: "muted limits-at" }, f.atWords(current[f.at] || 0)) : null,
           error) };
       });
@@ -111,8 +113,7 @@ window.Maity = window.Maity || {};
             const patch = {};
             let bad = null;
             parts.forEach((p) => {
-              p.error.textContent = "";
-              p.number.removeAttribute("aria-invalid");
+              p.field.clear();
               if (p.locked) return;
               let want;
               if (p.mode.value === "default") want = null;
@@ -121,8 +122,7 @@ window.Maity = window.Maity || {};
               else {
                 const n = Number(p.number.value);
                 if (!Number.isInteger(n) || n < 1 || n > p.f.max) {
-                  p.error.textContent = p.f.invalid();
-                  p.number.setAttribute("aria-invalid", "true");
+                  p.field.say(p.f.invalid());
                   bad = bad || p.number;
                   return;
                 }
