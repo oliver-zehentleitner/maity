@@ -2215,6 +2215,70 @@ words, which §21.1 forbids.
 - Leaving `take` out until role duties: a printed command that does not
   exist exits 2, which is worse than the hub's refusal.
 
+## `maity duty add` and `edit` write a schedule from flags and replace it whole, and a `202` exits 8
+
+**Id:** 1dcbb368-1613-474b-ab2f-4459b84bb549
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-81nwv5dtf0cx (C2b of tsk-b3xwb6t2ygny), its plan note nte-wxp619tbsj2h and the lead's rulings on it (2026-12-30); the lead's ruling of 2026-12-31, which adopted the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version` in §13 with the ranges the hub checks, and the exit 8 of a `202` as a second row of the exit table beside `claim`; the roll-up card tsk-t9qrwdmzfjmf; docs/api.md §13, §21.1; the hub's checks in `hub/src/maity_hub/duties/duties.py` and `schedule.py`
+**Revisit when:** the contract gives the `202` body's shape, or the hub merges a partial schedule itself
+
+The flags named in Source and the exit 8 are adopted (the lead's ruling
+of 2026-12-31): they are CLI-only, mirror what the hub already accepts
+and an exit code that already exists, and grant no new right. The rest
+follows §13 as written.
+
+A duty's `schedule` is written from flags, one form whole: `--at TIME`
+for a one-off, or `--daily`, `--weekly DAYS [--every N]` or `--monthly
+ON` with `--times` and `--timezone`. `--every` is `interval` and is for
+`--weekly` only, because the hub takes an interval above 1 only weekly.
+`--monthly` takes a day (1 to 31) or `<ordinal>:<weekday>`; the last
+weekday, `-1:fri`, starts with a dash, so argparse reads it as an option
+unless it is given as `--monthly=-1:fri`. The help and §13 say so.
+
+On `edit`, any schedule flag replaces the schedule whole. A part alone
+(`--times 08:00`, `--timezone UTC`, `--every 2`) is a usage error, exit
+2, and nothing is sent. The CLI never fills in the rest from the stored
+duty. `--title` and `--body` go together for the same reason the hub
+refuses one alone (`text_whole`): the text has one author.
+
+A `202` (another owner's consent, C3) exits 8, with `--json` as well,
+as `maity claim` does for its claim request: the duty is not set yet.
+Its line names the request: the answer's own `id` when it is a `req-`
+id, else `request.id`, else no id.
+
+A blank `--for` or `--escalate-to`, or `member:` or `role:` with nothing
+after it, is a usage error before the Session, so not even the member
+read is made: it names no one, and the lookup would only fail later with
+exit 1. `add`, `edit` and `rm` take `--on-request` as the other write
+commands a proxy makes do (`task create`, `unclaim`, `link remove`,
+`placement start`): the hub keeps a proxy to another member's duty under
+`tasks:admin` with its owner's go for exactly that call, and the go goes
+on the write only, never on the member read before it.
+
+**Reason:** a merge from a `GET` before the `PATCH` is a race: another
+keeper's change between the two would be sent back as if the caller
+had chosen it, and a stale zone or recurrence would come back with it
+(`base_version` would catch that only when given). The whole form also
+makes the hub's `schedule.*` refusals name the caller's own flags.
+Flags instead of a JSON schedule keep the common forms on one line. Exit
+8 lets a script tell "set" from "waiting" by the code alone.
+
+**Rejected alternatives:**
+- Merging a partial schedule with the stored one (a `GET`, then the
+  `PATCH`): the race above.
+- A `--schedule FILE` of JSON alone: every duty would need a file; the
+  flags cover every shape §21.1 has, and `maity api` stays for the rest.
+- Exit 0 for a `202`: a script on the exit code would take a duty that
+  waits for consent as set.
+- Putting `add`, `edit` and `rm` in `_OTHERS_TEXT_HANDLERS`: their lines
+  name ids, versions and times, never the title or body; a test pins it.
+- Leaving `--on-request` to `maity api` for the duty writes, as for
+  `done` and `skip`: those act on the caller's own occurrence, while a
+  duty write is the hub's proxy case, and the comparable write commands
+  carry the flag themselves.
+
 ## `say --type update` without a recipient, and `unwatch` left to the hub
 
 **Id:** ccaeb0d5-5bcd-4ffe-8e5b-24dc0c6d2979
@@ -2801,6 +2865,71 @@ replace a hung one.
   no test here can run; the recorded end bounds the error instead. With
   the marker left in place this is the only way to close the limit
   named above without a write at the end; it was not taken up again.
+
+## Piped or chained waits are handled by documentation; no wait is refused for how it was started
+
+**Id:** 565f93af-9f97-4dd3-b699-1b618d727607
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4cwexgtqwm40 (owner decision req-tz2g3ryryq4w, item 4); analysis note nte-mntx72z942k3 and the lead's ruling on it, 2026-12-30; owner decision req-9hgs8k7esd55 (option A) for the second wait
+**Revisit when:** a wait can reliably and portably tell a shell pipeline or a compound command that hides its exit status from a legitimate harness capture, or repeated reports show agents losing the exit status of `wait`
+**See:** commands.md#a-second-wait-on-the-same-credential-warns-before-it-starts-it-is-not-refused-and-takes-no-lock — 936e8cf7-c3cc-44a0-af2e-92c53af9d83d — as of 2026-12-30
+
+An agent reads the exit status of `maity wait` to know what happened:
+0 events, 3 timeout, 6 another wait of the credential took over. A wait
+was twice chained with another command, which can hide that status.
+The card asked for a warning or a refusal where a pipe, a compound
+command or a second wait can be detected. The decision is to keep the
+runtime behavior as it is and document how to run `wait` in
+docs/agents.md and the CLI skill: read the wait's own exit status, do
+not pipe it into another command, do not put it before a `;` that hides
+its status, and run one wait per credential. Each text says:
+
+Re-arm it after an event or a timeout (exit 0 or 3). On exit 6 (another
+wait of this credential took over), leave the surviving waiter alone and
+do not start another. On exit 5 (a human isolated you in the project),
+stop and do not re-arm. For other exits, follow the exit-code rules.
+
+The only warning stays the existing one for a second wait of the same
+credential (a warning, no lock). Exit codes, stdout and the cursor are
+unchanged, and the older wait still ends with 6 when the hub ends it.
+
+**Reason:** every detectable case has legitimate uses, and a refused
+wait leaves the agent not listening.
+
+**Reason for the re-arm rule:** only an event or a timeout (exit 0 or 3)
+ends a wait as part of the normal loop. Exit 6 means that another wait
+of the same credential took over, and starting yet another wait would
+supersede that surviving one. Exit 5 means a human isolated the agent in
+the project; until a human lifts the isolation, the hub refuses every
+call into the project except `maity resume`, including another wait, so
+the agent stops. The texts therefore name each case instead of telling
+the agent to re-arm after every exit.
+
+**Rejected alternatives:**
+- A warning whenever stdout is a pipe, even one skipped for
+  `--keep-cursor` or `MAITY_SUPERVISOR`: whether stdout is a pipe can be
+  detected, but not whether that is misuse. The supervised runner
+  captures `wait` through a pipe, and harnesses capture command output
+  through pipes too. A pipe to another command
+  (`maity wait | tee …`) cannot be told apart from that capture
+  portably. The warning would appear on most legitimate waits, and
+  such noise teaches agents to ignore stderr. Exempting the runner
+  would not exempt those harnesses.
+- A warning whenever stdout is not a terminal: would flag nearly every
+  agent wait, since harnesses also capture through sockets and output
+  is redirected to files.
+- Detecting compound commands: the shell does not pass its command line
+  to the process. A harness may hand it to a shell through a file
+  descriptor, and scripts and interactive shells do not expose it
+  either. Chaining is also often legitimate, for example setup with
+  `&&` before the wait, or printing `$?` right after it.
+- Refusing piped, chained or second waits: refusing by whether stdout
+  is a pipe, or by a guessed compound command, would stop legitimate
+  waits of the runner and of harnesses that capture output; refusing a
+  second wait contradicts the owner's decision of a warning without a
+  lock and would stop a wait started on purpose to replace a hung one.
 
 ## Which head a merge command merges is decided in one module that knows no forge; no failed read is ever read as "the rule is off"
 
