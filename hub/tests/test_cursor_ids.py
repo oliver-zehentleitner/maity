@@ -123,7 +123,7 @@ TIMES_REFUSED = {
     "year 9999 at -14:00": "9999-12-31T23:59:59-14:00",
 }
 
-# Every route that reads a time cursor, one name per route: `paging.uncursor` has 19 callers,
+# Every route that reads a time cursor, one name per route: `paging.uncursor` has 20 callers,
 # two of which serve two routes each (the claim requests, the contacts).
 TIME_ROUTES = (
     "tasks-updated",
@@ -135,6 +135,7 @@ TIME_ROUTES = (
     "conversations",
     "me-conversations",
     "cross-chats",
+    "agent-chats",
     "takeovers",
     "pending-attachments",
     "admin-reports",
@@ -175,6 +176,11 @@ def _time_routes(
             "{}",
         ),
         "cross-chats": ("/me/cross-chats", paging.scope(reader=human_id), "{}"),
+        "agent-chats": (
+            "/me/agent-chats",
+            paging.scope(reader=human_id, list="agent-chats"),
+            "{}",
+        ),
         "pending-attachments": (
             f"{PROJECT}/attachments?status=pending",
             paging.scope(uploaded_by=None),
@@ -215,7 +221,7 @@ def swept(
 
 def test_the_sweep_names_every_route() -> None:
     assert set(TIME_ROUTES) == set(_time_routes("hum-x", "prj-x", "tsk-x"))
-    assert len(TIME_ROUTES) == len(set(TIME_ROUTES)) == 21
+    assert len(TIME_ROUTES) == len(set(TIME_ROUTES)) == 22
 
 
 @pytest.mark.parametrize("route", TIME_ROUTES)

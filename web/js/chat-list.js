@@ -116,10 +116,11 @@ window.Maity = window.Maity || {};
   // A cross-project chat (§9.5, js/chats.js) is a room like a group, with one agent left too.
   function sublines(ctx, chat, current) {
     const one = chat.participants.length === 1 ? chat.participants[0] : null;
-    const room = chat.kind === "group" || chat.kind === "cross";
+    // An agent chat (§9.8, js/agent-chat.js) is a room of two agents too.
+    const room = chat.kind === "group" || chat.kind === "cross" || chat.kind === "agents";
     const who = chat.kind === "group"
       ? [chat.access === "observer" ? M.t("chat.who.observer") : null, chat.closed ? M.t("chat.who.closed") : null, M.t("chat.who.group", { names: M.fmt.list(chat.participants.map((m) => m.display_name)) })].filter(Boolean).join(" · ")
-      : chat.kind === "cross"
+      : chat.kind === "cross" || chat.kind === "agents"
       ? [chat.closed ? M.t("chat.who.closed") : null, M.fmt.list(chat.participants.map((m) => m.display_name))].filter(Boolean).join(" · ")
       : one
       ? [one.kind === "human" ? M.t("chat.who.human") : M.t("chat.who.agent"), one.handle ? "@" + M.dom.handleOf(ctx, one) : null, one.harness || null].filter(Boolean).join(" · ")

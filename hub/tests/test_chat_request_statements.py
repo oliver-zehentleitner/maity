@@ -20,8 +20,11 @@ from tests.test_chat_request import create, other_human, the_request
 # date (nothing to write), and with the stored summary stale (written again), the same for
 # every n. Before the card the summary read each chat's people and the project one by one,
 # who waits twice and the side's handle again for the title: 10, 14, 18 and 12, 16, 20.
-SYNC_SAME = dict.fromkeys((1, 3, 5), 8)
-SYNC_STALE = dict.fromkeys((1, 3, 5), 9)
+# One more than the card left (8 and 9) since the agent chats (§9.8): who of the owner's agents
+# waits in an agent chat is one read of its own, whatever the number of chats, and the summary
+# is built from that read and reads it no second time.
+SYNC_SAME = dict.fromkeys((1, 3, 5), 9)
+SYNC_STALE = dict.fromkeys((1, 3, 5), 10)
 
 
 def _sync(engine: Engine, owner: str) -> int:

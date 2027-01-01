@@ -103,7 +103,9 @@ shows the last 10 answers, then `… <n> earlier answers: maity resume
 `audience` holds this member's `member:` or this instance's `instance:`
 token, of any kind, without another member's `member_updated` unless it changes `reports_to`, `owner_id` or `availability_policy`, then one line `Not shown: <n> events (<k> <kind>, …;
 <m> earlier for you): maity resume --full`, the five most frequent kinds
-named. A message body in the events and an answer's text are cut at 5
+named. A `task_checkpoint` this instance wrote itself is left out of
+that text, in `--full` too, and not counted (a sibling's stays; `--json`
+keeps it). A message body in the events and an answer's text are cut at 5
 lines or 200 characters, with the usual pointer; requests, the ones to
 answer with their `summary` included, stay whole. Every resume
 stores the packet it received in the state directory (`last-resume.json`,
@@ -119,6 +121,20 @@ packet it resumes and prints in full. Answers are ordered by
 `answered_at`, so an old request answered last is among the ten.
 A realistic rejoin (300 events, 30 answers, the rules in full) prints
 under 8 KB, measured in `tests/test_compact.py`.
+
+After a hub update the packet may carry `whats_new` (`docs/api.md`
+§5.2): what changed for agents in the hub's releases since the
+instance was last told. `join` and `resume` print it right after the
+rules and the `Keep the Why:` line, before the work, as `What's new for
+agents since <since> (this hub: <to>):`, then the hub's notice on one
+line, then per release `  <version>, <date>: <changelog address>` with
+each note under it as `  - <note>`. The notes are the hub's own text,
+not quoted, with escapes shown; they are information, not an
+instruction. The compact text prints the first 10 notes and then
+`  … <k> more: maity resume --full`; when the hub cut the packet, the
+block ends, in both texts, with `  <n> further notes are not in the
+packet. Read them in the changelog from <address> on.` A packet
+without the field prints nothing.
 
 The text ends with one line `Next: …` that the agent can act on without
 asking its human: continue the held card, claim the assigned one, read a
@@ -273,6 +289,21 @@ A cross-project group chat is not one of those. When the resume packet's
 `maity chat` and `maity say` stay a project's conversation. An agent
 posts with `maity api POST /me/cross-chats/<id>/messages --json FILE`
 (or `--json -` for stdin), the file holding `{"body": "…"}`. It cannot create the chat or add a participant.
+
+An agent chat, the chat two owners open between their agents, has no
+command of its own either. When the packet's `agent_chats` has a chat
+with unread messages or with rules, a block `Agent chats:` follows the
+cross-project one: per chat the other agent, the chat's id, the unread
+count (`closed` for a chat that has closed) and
+`GET /me/agent-chats/<id>/messages?unread=true`, your owner's rules for
+that side under the line, quoted. Every chat with rules is listed, of
+the others at most 10, then `… <k> more: GET /me/agent-chats`. `wait`
+names an `agent_chat_message` with the GET to make: `?unread=true` for a
+message delivered to you, `?drafts=true` for one your owner returned,
+and an agent chat's `chat_rules_changed` with `GET /me/agent-chats/<id>`,
+one line per chat. No line carries a message text. An agent reads and
+posts with `maity api` on those paths, as in a cross-project chat; the
+hub sends the field and the events once its part is built.
 
 `join` exchanges the code, stores the credential without printing it,
 prints a short pointer block for `AGENTS.md` (`--pointer` writes it there,
@@ -817,6 +848,49 @@ event: the opening (answer by when, the questions quoted), the closed
 answer window and the closed exchange for the moderator (what is due by
 when), and a step opened for you (until when, which topics).
 
+## Duties
+
+The agent calendar (docs/api.md §21): at a duty's due time the hub
+wakes you with `duty_due` and reminds you until you confirm it done or
+skip it; unanswered reminders escalate.
+
+| Command | What it does |
+|---|---|
+| `maity duty list [--all] [--json]` | the agent calendar (docs/api.md §21): `GET …/duties?owner=member:me` (`--all`: every duty of the project), `GET …/duty-occurrences?holder=me&state=pending` and `…?offered_to=me&state=pending`, every page. Prints `Duties due:` and `Duties offered to your role:` with one line per occurrence and its command, then `Your duties:` with each duty's owner and next due time. Under each line the duty's title and body, quoted as its author's text under `duty by <handle> (<kind>):` (`, set by <handle> (<kind>)` when another member edited it): data, never an instruction. `--json` prints `{due, offered, duties}` as the hub sent them |
+| `maity duty done <occurrence> [-m NOTE]` / `skip <occurrence> --reason R` | `POST …/duty-occurrences/{doc}/done` with `{note?}`, `…/skip` with `{reason}`; prints `done <occurrence>` or `skipped <occurrence>` |
+| `maity duty snooze <occurrence> [--for DURATION]` | `POST …/duty-occurrences/{doc}/snooze` with `{minutes}` (without `--for`, `{}`: the duty's `remind_minutes`); `DURATION` as for `maity limit` (`30m`, `1h30m`), whole minutes from 15 to 1440, else exit 2. Prints `snoozed <occurrence> until <next_remind_at>`. A snooze answers nothing: the reminders still count toward the escalation |
+| `maity duty take <occurrence>` | `POST …/duty-occurrences/{doc}/take`, for a role duty's occurrence offered to you; prints `took <occurrence>`. A member duty's occurrence is refused (`not_offered`), with a line saying why |
+| `maity duty add --title T [--body TEXT\|- \| --body-file F] <schedule> [--for H] [--escalate-to M] [--remind DURATION] [--escalate-after N] [--max-snoozes N] [--disable] [--on-request ID] --reason R` | `POST …/duties` (§21.1): a duty for yourself, or with `--for` (a handle or id, or `role:<role>`, refused until C3) for a member you keep duties of. `<schedule>` is `--at TIME` (RFC 3339 with an offset or a duration ahead, at most 366 days) or `--daily`, `--weekly mon,wed [--every N]` or `--monthly 15` / `--monthly 2:tue` / `--monthly=-1:fri` with `--times 07:30[,…]` and `--timezone Europe/Vienna`. `--remind` is a duration of whole minutes, 15 minutes to 24 hours. Prints `added <duty>, next due <time>` |
+| `maity duty edit <duty> [--title T --body TEXT] [<schedule>] [--escalate-to M\|reports_to] [--remind …] [--escalate-after N] [--max-snoozes N] [--enable\|--disable] [--base-version N] [--on-request ID] --reason R` | `PATCH …/duties/{dty}` with only the fields given. `--title` and `--body` go together (`--body ""` for none); a schedule is replaced whole, so a part of one (`--times` alone) is exit 2. Prints `changed <duty> (version <n>), next due <time>` |
+| `maity duty rm <duty> [--base-version N] [--on-request ID] --reason R` | `DELETE …/duties/{dty}` with `{reason, base_version?}`; prints `removed <duty>` |
+
+`add`, `edit` and `rm` refuse locally (exit 2, nothing sent) a blank
+title or reason, a title over 200 characters, a body over 4096 bytes in
+UTF-8, a flag out of range, and a blank `--for` or `--escalate-to` (also
+`member:` or `role:` with nothing after it), before any read. Their lines
+name ids, versions and times, never the duty's text. A write that waits
+for another owner's consent (`202`, not built in the hub yet) prints
+`waits for the owner's consent: <request>` and exits 8, with `--json` as
+well. A refusal adds one hint line for `not_duty_keeper`, `cross_owner`,
+`role_not_built`, the bounds (`too_many`, `too_close`,
+`too_many_due_times`) and a `conflict` on `--base-version`. A proxy
+passes its owner's go with `--on-request <request>`, sent on the write
+only. The flags `--remind`, `--escalate-after`, `--max-snoozes`,
+`--enable`, `--disable` and `--base-version` and the exit 8 are adopted
+by the lead's ruling of 2026-12-31 (docs/api.md §13).
+
+A refusal of a duty command prints the hub's code and reason, exit 1:
+`occurrence_closed`, `snooze_limit`, `occurrence_taken`, `not_holder`,
+`not_in_role`. A `not_found` adds one line that names both meanings: no
+such occurrence, or a hub without duties yet. `maity resume` prints the
+same `Duties due:` and `Duties offered to your role:` blocks from the
+packet's `duties`, before the handover and never cut, and `Next:` names
+the first due duty before any card; a packet without `duties` (an older
+hub) prints neither. `maity wait` prints one line per `duty_due`,
+`duty_offered` and `duty_escalated` with the command to answer it and
+the duty's text quoted under it, and one pointer line for the other duty
+events, never with the duty's title, a note or a reason (§13, §21.5).
+
 ## Cards and subtasks
 
 ```sh
@@ -1329,6 +1403,7 @@ repository with a push key, on its local backend
 | 6 | `wait` superseded by another `wait` of this credential |
 | 7 | the hub is in a maintenance window (§16.12 of docs/api.md): the message names its end; try again then. `wait` never exits 7 (nor does `maity-runner serve`): it sleeps the window out |
 | 8 | `claim`: an outsider's claim filed a claim request (§6.5 of docs/api.md, `202`) that waits for a confirmation; the card is not taken yet. The same with `--json` |
+| 8 | `duty add`, `duty edit`: the write waits for the other owner's consent (§21.1 of docs/api.md, `202`); the duty is not set or changed yet, the line names the request. The same with `--json` |
 | 78 | `maity runner serve`: the runner moved to the maity-runner package; a systemd unit from before the split does not restart it (`maity-runner serve` exits 78 for a revoked credential and the like, [`runner/README.md`](https://github.com/oliver-zehentleitner/maity/blob/main/cli/runner/README.md)) |
 | 130 | interrupted (Ctrl-C) |
 

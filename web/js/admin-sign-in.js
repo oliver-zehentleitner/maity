@@ -146,10 +146,14 @@ window.Maity = window.Maity || {};
       // Mail for everyone only while the mail settings are complete and enabled and the key is
       // there (§2.8.7); a hub already on it keeps its word in the list, or the list would lie.
       const mailReady = !missing.includes("mail") && !missing.includes("signing_key");
-      const select = h("select", { id: "admin-sign-in-second_factor", disabled: locked ? true : null,
-        "aria-describedby": "admin-sign-in-second_factor-hint admin-sign-in-second_factor-note admin-sign-in-second_factor-error" },
-        POLICIES.filter(([value]) => value !== "email" || mailReady || policy.value === "email")
-          .map(([value, words]) => h("option", { value }, words())));
+      // Described by its hint, then the note on the choice, then its error.
+      const policyField = M.dom.field("admin-sign-in-second_factor", M.t("admin_sign_in.policy.label"),
+        h("select", { disabled: locked ? true : null },
+          POLICIES.filter(([value]) => value !== "email" || mailReady || policy.value === "email")
+            .map(([value, words]) => h("option", { value }, words()))),
+        M.settingsForm.sourceWords(policy), ["admin-sign-in-second_factor-note"]);
+      const select = policyField.input;
+      const [policyLabel, , policyHint, policyError] = policyField.nodes;
       select.value = policy.value;
       const note = h("p", { class: "hint", id: "admin-sign-in-second_factor-note" });
       const showNote = () => {
@@ -158,7 +162,6 @@ window.Maity = window.Maity || {};
       };
       select.addEventListener("change", showNote);
       showNote();
-      const policyError = h("p", { class: "field-error", id: "admin-sign-in-second_factor-error", role: "alert" });
       const save = h("button", { type: "submit" }, M.t("admin_sign_in.save"));
       append(body, h("form", {
         class: "inline-form admin-sign-in",
@@ -190,9 +193,7 @@ window.Maity = window.Maity || {};
       h("p", { class: "hint" }, M.t("admin_sign_in.password")),
       switches.map((s) => s.nodes),
       h("div", { class: "field-stack" },
-        h("label", { for: "admin-sign-in-second_factor" }, M.t("admin_sign_in.policy.label")), select,
-        h("p", { class: "hint", id: "admin-sign-in-second_factor-hint" }, M.settingsForm.sourceWords(policy)),
-        note, policyError),
+        policyLabel, select, policyHint, note, policyError),
       notes.length ? h("ul", { class: "hint admin-sign-in-missing" }, notes.map((n) => h("li", null, n))) : null,
       save, formStatus.el));
       if (said) append(body, h("p", { class: "ok", role: "status" }, said));
