@@ -24,7 +24,8 @@ check:
 release-check:
 	$(PYTHON) tools/check.py --release
 
-# Regenerate fixtures/fixtures.js from fixtures/**/*.json, the catalogs' scripts, and
+# Regenerate fixtures/fixtures.js from fixtures/**/*.json (without fixtures/datasets/),
+# fixtures/datasets/datasets.js from fixtures/datasets/*.json, the catalogs' scripts, and
 # js/whats-new.js from ../CHANGELOG.md and whats-new.json (tools/whats_new.py).
 fixtures:
 	$(PYTHON) tools/check.py --write

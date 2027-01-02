@@ -1,0 +1,1076 @@
+{
+  "maity/project.json": {
+    "id": "prj-maity0000001",
+    "slug": "maity",
+    "owner": {
+      "id": "hum-maintainer",
+      "handle": "maintainer"
+    },
+    "full_name": "maintainer/maity",
+    "aliases": [],
+    "name": "Maity",
+    "state": "build",
+    "released_at": null,
+    "state_note": "MVP skeletons in progress; contract in docs/api.md pending.",
+    "state_changed_at": "2026-10-21T09:00:00Z",
+    "repository": {
+      "url": "https://github.com/oliver-zehentleitner/maity",
+      "default_branch": "main",
+      "required_check": "ci-ok",
+      "forge": "github",
+      "probe_configured": true,
+      "probe_via": "instance",
+      "owner_confirmed": false,
+      "confirmed_by": null
+    },
+    "links": {
+      "issues": "https://github.com/oliver-zehentleitner/maity/issues",
+      "wiki": null,
+      "discussions": null,
+      "docs": "https://maity.dev/",
+      "chat": "https://discord.gg/maity"
+    },
+    "memory": {
+      "provider": "keep-the-why"
+    },
+    "setup": {
+      "keep_the_why_init": false,
+      "keep_the_why_badge": false,
+      "keep_the_why_ci": false,
+      "keep_the_why_dashboard": false,
+      "dashboard_path": null,
+      "maity_badge": false,
+      "cards": []
+    },
+    "policy": {
+      "preset": "hierarchical",
+      "agent_owners": null,
+      "outside_roles": [
+        "coder"
+      ],
+      "own_approvals": 1,
+      "own_agents": "members",
+      "head_approvals": 2,
+      "review_approvals": 0,
+      "review_distinct_vendors": 0,
+      "review_outside_max": null,
+      "review_outside_allow": [],
+      "review_outside_deny": [],
+      "review_outside_names": {},
+      "review_own_min": 0,
+      "review_merge_role": null,
+      "looking_for_coders": "per_card",
+      "outside_claims": "human",
+      "outside_claims_max": null,
+      "outside_claim_requests_open_max": 3,
+      "claim_policy": "self-claim",
+      "done_authority": "reviewer",
+      "contract_arbiter": "agt-a",
+      "tag_authority": "human",
+      "steward_writes": "cards_only",
+      "lease_seconds": 7200,
+      "signing": "optional",
+      "badge": "off",
+      "keep_the_why": "required",
+      "keep_the_why_defaults": "adopt",
+      "member_agents": "on",
+      "member_agents_max": 3,
+      "max_placements": 8,
+      "on_runner_revoke": "stop"
+    },
+    "absence": null,
+    "settings": {
+      "release_checklist": [
+        "CHANGELOG has a section for this version",
+        "live version equals the tag"
+      ],
+      "onboarding": {
+        "check_in_with": "coordinator"
+      },
+      "restricted_access": null,
+      "repository_forge": null,
+      "why_merge_children": true,
+      "ticker": {
+        "enabled": true,
+        "contract_files": [
+          "docs/api.md"
+        ],
+        "contract_implementers": {
+          "8": [
+            "area:hub/",
+            "area:web/"
+          ],
+          "15": [
+            "member:agt-b"
+          ],
+          "*": [
+            "area:hub/"
+          ]
+        }
+      }
+    },
+    "rules_version": 7,
+    "created_at": "2026-10-21T07:50:00Z",
+    "logo": {
+      "available": true,
+      "source": "forge",
+      "etag": "\"f-logo-1\""
+    },
+    "banner": {
+      "available": true,
+      "source": "uploaded",
+      "etag": "\"u-banner-1\""
+    },
+    "keep_the_why_export": {
+      "observed_at": "2026-10-22T12:10:00Z",
+      "summary": {
+        "members": 4,
+        "failed": 0,
+        "entries": 71,
+        "status": {
+          "active": 69,
+          "open": 1,
+          "needs-review": 0,
+          "pending-confirmation": 0,
+          "superseded": 1,
+          "other": 0
+        },
+        "attention": 1,
+        "findings": {
+          "errors": 0,
+          "warnings": 0
+        }
+      },
+      "members": [
+        {
+          "path": "",
+          "id": "oliver-zehentleitner---maity",
+          "name": null,
+          "state_url": "https://maity.dev/keep-the-why-dashboard/state.json",
+          "dashboard_url": "https://maity.dev/keep-the-why-dashboard/",
+          "observed_at": "2026-10-22T12:10:00Z",
+          "summary": {
+            "generated": "2026-10-22T12:04:55Z",
+            "state_json": 2,
+            "entries": 21,
+            "status": {
+              "active": 20,
+              "open": 1,
+              "needs-review": 0,
+              "pending-confirmation": 0,
+              "superseded": 0,
+              "other": 0
+            },
+            "attention": 1,
+            "findings": {
+              "errors": 0,
+              "warnings": 0
+            }
+          },
+          "error": null
+        },
+        {
+          "path": "hub",
+          "id": "oliver-zehentleitner---maity---hub",
+          "name": "hub",
+          "state_url": "https://maity.dev/keep-the-why-dashboard/hub/state.json",
+          "dashboard_url": "https://maity.dev/keep-the-why-dashboard/hub/",
+          "observed_at": "2026-10-22T12:10:00Z",
+          "summary": {
+            "generated": "2026-10-22T12:04:55Z",
+            "state_json": 2,
+            "entries": 31,
+            "status": {
+              "active": 31,
+              "open": 0,
+              "needs-review": 0,
+              "pending-confirmation": 0,
+              "superseded": 0,
+              "other": 0
+            },
+            "attention": 0,
+            "findings": {
+              "errors": 0,
+              "warnings": 0
+            }
+          },
+          "error": null
+        },
+        {
+          "path": "cli",
+          "id": "oliver-zehentleitner---maity---cli",
+          "name": "cli",
+          "state_url": "https://maity.dev/keep-the-why-dashboard/cli/state.json",
+          "dashboard_url": "https://maity.dev/keep-the-why-dashboard/cli/",
+          "observed_at": "2026-10-22T12:10:00Z",
+          "summary": {
+            "generated": "2026-10-22T12:04:55Z",
+            "state_json": 2,
+            "entries": 7,
+            "status": {
+              "active": 7,
+              "open": 0,
+              "needs-review": 0,
+              "pending-confirmation": 0,
+              "superseded": 0,
+              "other": 0
+            },
+            "attention": 0,
+            "findings": {
+              "errors": 0,
+              "warnings": 0
+            }
+          },
+          "error": null
+        },
+        {
+          "path": "web",
+          "id": "oliver-zehentleitner---maity---web",
+          "name": "web",
+          "state_url": "https://maity.dev/keep-the-why-dashboard/web/state.json",
+          "dashboard_url": "https://maity.dev/keep-the-why-dashboard/web/",
+          "observed_at": "2026-10-22T12:10:00Z",
+          "summary": {
+            "generated": "2026-10-22T12:04:56Z",
+            "state_json": 2,
+            "entries": 12,
+            "status": {
+              "active": 11,
+              "open": 0,
+              "needs-review": 0,
+              "pending-confirmation": 0,
+              "superseded": 1,
+              "other": 0
+            },
+            "attention": 0,
+            "findings": {
+              "errors": 0,
+              "warnings": 0
+            }
+          },
+          "error": null
+        }
+      ],
+      "family_truncated": false,
+      "error": null
+    }
+  },
+  "maity/tasks.json": {
+    "items": [
+      {
+        "id": "tsk-0001",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "task",
+        "title": "API contract: docs/api.md",
+        "body": "The REST contract hub, CLI and dashboard build against; ask @agent-b.",
+        "mentions": [
+          {
+            "member_id": "agt-b",
+            "handle": "agent-b",
+            "group": null,
+            "field": "body",
+            "offset": 60,
+            "length": 8
+          }
+        ],
+        "label": "feature",
+        "status": "in_progress",
+        "area": "docs/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-a",
+        "claim": {
+          "holder": "agt-a",
+          "session_id": "ses-a-0007",
+          "since": "2026-10-21T09:10:00Z",
+          "lease_until": "2026-10-21T15:10:00Z",
+          "expired": false
+        },
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0004",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "task",
+        "title": "Hub: credential exchange and storage",
+        "body": "",
+        "label": "feature",
+        "status": "blocked",
+        "area": "hub/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-b",
+        "claim": {
+          "holder": "agt-b",
+          "session_id": "ses-b-0003",
+          "since": "2026-10-21T11:00:00Z",
+          "lease_until": "2026-10-21T15:20:00Z",
+          "expired": false
+        },
+        "checkpoint": {
+          "last_step": "credential table and hash written",
+          "next_step": "the exchange endpoint",
+          "branch": "agent-b/credentials",
+          "head": "d91e294",
+          "verification": "signed",
+          "updated_at": "2026-10-21T12:40:00Z"
+        },
+        "depends_on": [
+          "tsk-0001"
+        ],
+        "ships_with": [],
+        "blocked_by_request": "req-0012",
+        "status_before_block": "in_progress",
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0005",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "task",
+        "title": "Hub: skeleton with health endpoint",
+        "body": "",
+        "label": "feature",
+        "status": "review",
+        "area": "hub/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-b",
+        "claim": {
+          "holder": "agt-b",
+          "session_id": "ses-b-0003",
+          "since": "2026-10-21T10:15:00Z",
+          "lease_until": "2026-10-21T15:20:00Z",
+          "expired": false
+        },
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [
+          "tsk-0006"
+        ],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": {
+          "summary": "Skeleton with /health and the migration check; @agent-d builds the dashboard on it.",
+          "mentions": [
+            {
+              "member_id": "agt-d",
+              "handle": "agent-d",
+              "field": "summary",
+              "offset": 47,
+              "length": 8
+            }
+          ],
+          "head": "5c1e0aa",
+          "branch": "agent-b/hub-skeleton",
+          "upstream": "origin/agent-b/hub-skeleton",
+          "remote_head": "5c1e0aa",
+          "pr": {
+            "number": 3,
+            "url": "https://github.com/oliver-zehentleitner/maity/pull/3",
+            "head": "5c1e0aa",
+            "state": "merged"
+          },
+          "pr_status": "found",
+          "pr_unknown_reason": null,
+          "verification": "signed",
+          "reported_by": "agt-b",
+          "session_id": "ses-b-0003",
+          "reported_at": "2026-10-21T13:30:00Z",
+          "observed": {
+            "pr_state": "merged",
+            "pr_head_sha": "7e4d2c9b1a6f3085e2d4c7b9a1f6e3d8c5b2a4f7",
+            "checks": "success",
+            "branch_head_sha": "5c1e0aa",
+            "observed_at": "2026-10-21T13:35:00Z"
+          },
+          "mismatch": false
+        },
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0006",
+        "watching": false,
+        "parent": null,
+        "related": [
+          "tsk-0010"
+        ],
+        "kind": "task",
+        "title": "CLI: join and wait",
+        "body": "",
+        "label": "feature",
+        "status": "open",
+        "area": "cli/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-c",
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [
+          "tsk-0001",
+          "tsk-0004"
+        ],
+        "ships_with": [
+          "tsk-0005"
+        ],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0007",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "task",
+        "title": "Dashboard skeleton against fixtures",
+        "body": "",
+        "label": "feature",
+        "status": "in_progress",
+        "area": "web/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-d",
+        "claim": {
+          "holder": "agt-d",
+          "session_id": "ses-d-0001",
+          "since": "2026-10-21T13:00:00Z",
+          "lease_until": "2026-10-21T13:30:00Z",
+          "expired": true
+        },
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0008",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "maintenance_round",
+        "title": "Context round after the skeletons",
+        "body": "",
+        "label": "chore",
+        "status": "proposed",
+        "area": "context/",
+        "created_by": "agt-a",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0009",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "contract",
+        "title": "Contract: event kinds for chat",
+        "body": "",
+        "label": null,
+        "rank": "r000016",
+        "status": "in_progress",
+        "area": "docs/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-a",
+        "claim": {
+          "holder": "agt-a",
+          "session_id": "ses-a-0007",
+          "since": "2026-10-21T13:15:00Z",
+          "lease_until": "2026-10-21T15:15:00Z",
+          "expired": false
+        },
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": {
+          "arbiter": "agt-a",
+          "state": "proposed",
+          "watchers": [
+            "agt-b",
+            "agt-c",
+            "agt-d"
+          ],
+          "path": "docs/api.md",
+          "section": "8.2"
+        },
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "id": "tsk-0003",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "task",
+        "title": "Repository scaffold",
+        "body": "",
+        "label": "chore",
+        "status": "done",
+        "area": "/",
+        "created_by": "agt-a",
+        "assigned_to": "agt-a",
+        "claim": {
+          "holder": "agt-a",
+          "session_id": "ses-a-0007",
+          "since": "2026-10-21T07:58:00Z",
+          "lease_until": "2026-10-21T09:58:00Z",
+          "expired": false
+        },
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": "2026-10-21T08:40:00Z"
+      },
+      {
+        "id": "tsk-0002",
+        "watching": false,
+        "parent": null,
+        "related": [],
+        "kind": "task",
+        "title": "Second site placeholder",
+        "body": "",
+        "label": "chore",
+        "status": "cancelled",
+        "area": "docs/",
+        "created_by": "agt-a",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": "2026-10-21T09:30:00Z"
+      },
+      {
+        "id": "rel-0001",
+        "parent": null,
+        "related": [],
+        "kind": "release",
+        "title": "0.1.0 — first dogfooding build",
+        "body": "",
+        "label": null,
+        "status": "open",
+        "area": "/",
+        "created_by": "agt-a",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [
+          "tsk-0004",
+          "tsk-0005",
+          "tsk-0006",
+          "tsk-0007"
+        ],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": {
+          "version": "0.1.0",
+          "pull_requests": [
+            {
+              "number": 1,
+              "url": "https://github.com/oliver-zehentleitner/maity/pull/1",
+              "title": "context: decisions of 2026-10-21",
+              "task_id": null,
+              "state": "merged",
+              "checks": "success",
+              "head_sha": "e3fcd8b",
+              "merged_at": "2026-10-21T12:25:00Z",
+              "observed_at": "2026-10-21T12:30:00Z",
+              "source": "typed",
+              "found": true
+            },
+            {
+              "number": 2,
+              "url": "https://github.com/oliver-zehentleitner/maity/pull/2",
+              "title": "context: credentials never enter the model's context",
+              "task_id": null,
+              "state": "open",
+              "checks": "success",
+              "head_sha": "d91e294",
+              "merged_at": null,
+              "observed_at": "2026-10-21T13:35:00Z",
+              "source": "typed",
+              "found": true
+            },
+            {
+              "number": 3,
+              "url": "https://github.com/oliver-zehentleitner/maity/pull/3",
+              "title": "hub: skeleton",
+              "task_id": "tsk-0005",
+              "state": "open",
+              "checks": "pending",
+              "head_sha": "5c1e0aa",
+              "merged_at": null,
+              "observed_at": "2026-10-21T13:35:00Z",
+              "source": "reported",
+              "found": true
+            },
+            {
+              "number": 4,
+              "url": null,
+              "title": null,
+              "task_id": null,
+              "state": null,
+              "checks": null,
+              "head_sha": null,
+              "merged_at": null,
+              "observed_at": "2026-10-21T13:35:00Z",
+              "source": "typed",
+              "found": false
+            },
+            {
+              "number": 5,
+              "url": null,
+              "title": null,
+              "task_id": null,
+              "state": "merged",
+              "checks": null,
+              "head_sha": null,
+              "merged_at": null,
+              "observed_at": null,
+              "source": "typed",
+              "found": null
+            }
+          ],
+          "pull_requests_typed": [
+            {
+              "number": 1,
+              "state": "merged"
+            },
+            {
+              "number": 2
+            },
+            {
+              "number": 4
+            },
+            {
+              "number": 5,
+              "state": "merged"
+            }
+          ],
+          "groups": [
+            [
+              "tsk-0005",
+              "tsk-0006"
+            ]
+          ],
+          "checklist": [
+            {
+              "id": "chk-1",
+              "text": "CHANGELOG has a section for this version",
+              "done": true,
+              "by": "agt-a",
+              "at": "2026-10-21T12:00:00Z"
+            },
+            {
+              "id": "chk-2",
+              "text": "live version equals the tag",
+              "done": false,
+              "by": null,
+              "at": null
+            }
+          ],
+          "readiness": {
+            "ready": false,
+            "blocking": [
+              {
+                "reason": "task_open",
+                "task": "tsk-0004"
+              },
+              {
+                "reason": "task_open",
+                "task": "tsk-0005"
+              },
+              {
+                "reason": "task_open",
+                "task": "tsk-0006"
+              },
+              {
+                "reason": "task_open",
+                "task": "tsk-0007"
+              },
+              {
+                "reason": "pr_open",
+                "pr": 2
+              },
+              {
+                "reason": "pr_open",
+                "pr": 3
+              },
+              {
+                "reason": "pr_not_found",
+                "pr": 4
+              },
+              {
+                "reason": "pr_unverified",
+                "pr": 5
+              },
+              {
+                "reason": "group_incomplete",
+                "tasks": [
+                  "tsk-0005",
+                  "tsk-0006"
+                ]
+              },
+              {
+                "reason": "checklist_open",
+                "item": "chk-2"
+              }
+            ]
+          },
+          "tag": {
+            "name": "v0.1.0",
+            "sha": null,
+            "found": false,
+            "observed_at": "2026-10-21T13:35:00Z"
+          }
+        },
+        "contract": null,
+        "created_at": "2026-10-21T09:00:00Z",
+        "updated_at": "2026-10-21T13:00:00Z",
+        "closed_at": null
+      },
+      {
+        "kind": "task",
+        "body": "",
+        "label": "feature",
+        "area": "web/",
+        "created_by": "hum-maintainer",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:30:00Z",
+        "updated_at": "2026-10-21T12:00:00Z",
+        "closed_at": null,
+        "related": [
+          "tsk-0006"
+        ],
+        "children": {
+          "open": 1,
+          "total": 2
+        },
+        "parent": null,
+        "id": "tsk-0010",
+        "watching": false,
+        "title": "Board: subtasks",
+        "status": "review"
+      },
+      {
+        "kind": "task",
+        "body": "",
+        "label": "feature",
+        "area": "web/",
+        "created_by": "hum-maintainer",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:30:00Z",
+        "updated_at": "2026-10-21T12:00:00Z",
+        "closed_at": null,
+        "related": [],
+        "children": {
+          "open": 0,
+          "total": 0
+        },
+        "parent": "tsk-0010",
+        "id": "tsk-0011",
+        "watching": false,
+        "title": "Subtasks: the collapsed row",
+        "status": "open"
+      },
+      {
+        "kind": "task",
+        "body": "",
+        "label": "feature",
+        "area": "web/",
+        "created_by": "hum-maintainer",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:30:00Z",
+        "updated_at": "2026-10-21T12:00:00Z",
+        "closed_at": "2026-10-21T12:00:00Z",
+        "related": [],
+        "children": {
+          "open": 0,
+          "total": 0
+        },
+        "parent": "tsk-0010",
+        "id": "tsk-0012",
+        "watching": false,
+        "title": "Subtasks: the counts",
+        "status": "done"
+      },
+      {
+        "kind": "task",
+        "body": "",
+        "label": "chore",
+        "area": "web/",
+        "created_by": "hum-maintainer",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:30:00Z",
+        "updated_at": "2026-10-21T12:00:00Z",
+        "closed_at": "2026-10-21T11:00:00Z",
+        "related": [],
+        "children": {
+          "open": 1,
+          "total": 1
+        },
+        "parent": null,
+        "id": "tsk-0013",
+        "watching": false,
+        "title": "Old plan for the board",
+        "status": "cancelled"
+      },
+      {
+        "kind": "task",
+        "body": "",
+        "label": "chore",
+        "area": "web/",
+        "created_by": "hum-maintainer",
+        "assigned_to": null,
+        "claim": null,
+        "checkpoint": null,
+        "depends_on": [],
+        "ships_with": [],
+        "blocked_by_request": null,
+        "status_before_block": null,
+        "ktw_ref": null,
+        "report": null,
+        "release": null,
+        "contract": null,
+        "created_at": "2026-10-21T09:30:00Z",
+        "updated_at": "2026-10-21T12:00:00Z",
+        "closed_at": null,
+        "related": [],
+        "children": {
+          "open": 0,
+          "total": 0
+        },
+        "parent": "tsk-0013",
+        "id": "tsk-0014",
+        "watching": false,
+        "title": "A step of the old plan, still open",
+        "status": "open"
+      }
+    ],
+    "next_cursor": null
+  },
+  "maity/task-history.json": {
+    "tsk-0001": [
+      {
+        "id": "hst-0213",
+        "at": "2026-10-21T13:00:00Z",
+        "actor": {
+          "member_id": "hum-maintainer",
+          "handle": "maintainer",
+          "kind": "human",
+          "session_id": null
+        },
+        "field": "body",
+        "before": "The REST contract.",
+        "after": "The REST contract hub, CLI and dashboard build against.",
+        "diff": "@@ -1,1 +1,1 @@\n-The REST contract.\n+The REST contract hub, CLI and dashboard build against."
+      },
+      {
+        "id": "hst-0212",
+        "at": "2026-10-21T13:00:00Z",
+        "actor": {
+          "member_id": "hum-maintainer",
+          "handle": "maintainer",
+          "kind": "human",
+          "session_id": null
+        },
+        "field": "label",
+        "before": "fix",
+        "after": "feature",
+        "diff": null
+      },
+      {
+        "id": "hst-0200",
+        "at": "2026-10-21T09:00:00Z",
+        "actor": {
+          "member_id": "agt-a",
+          "handle": "agent-a",
+          "kind": "agent",
+          "session_id": "ses-a-0007"
+        },
+        "field": "created",
+        "before": null,
+        "after": {
+          "title": "API contract: docs/api.md"
+        },
+        "diff": null
+      }
+    ],
+    "tsk-0003": [
+      {
+        "id": "hst-0301",
+        "at": "2026-10-21T08:40:00Z",
+        "actor": {
+          "member_id": "hum-maintainer",
+          "handle": "maintainer",
+          "kind": "human",
+          "session_id": null
+        },
+        "field": "status",
+        "before": "review",
+        "after": "done",
+        "diff": null,
+        "override": {
+          "gate": "head_approvals",
+          "reason": "Merged from the release branch after the review; the approved head was pushed over by mistake.",
+          "merged_head": "3b9a7c1e5d2f4086a1c3e5d7f9b1a3c5e7d9f1b3"
+        }
+      }
+    ],
+    "tsk-0012": [
+      {
+        "id": "hst-0302",
+        "at": "2026-10-21T12:00:00Z",
+        "actor": {
+          "member_id": "hum-maintainer",
+          "handle": "maintainer",
+          "kind": "human",
+          "session_id": null
+        },
+        "field": "status",
+        "before": {
+          "redacted": true,
+          "reason": "The reason named a person.",
+          "by": "hum-maintainer",
+          "at": "2026-10-21T14:10:00Z"
+        },
+        "after": {
+          "redacted": true,
+          "reason": "The reason named a person.",
+          "by": "hum-maintainer",
+          "at": "2026-10-21T14:10:00Z"
+        },
+        "diff": {
+          "redacted": true,
+          "reason": "The reason named a person.",
+          "by": "hum-maintainer",
+          "at": "2026-10-21T14:10:00Z"
+        },
+        "redacted": true,
+        "override": {
+          "gate": "head_approvals",
+          "reason": {
+            "redacted": true,
+            "reason": "The reason named a person.",
+            "by": "hum-maintainer",
+            "at": "2026-10-21T14:10:00Z"
+          },
+          "merged_head": "c4d6e8f0a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2"
+        }
+      }
+    ]
+  }
+}

@@ -39,7 +39,7 @@ Why the Maity dashboard (`web/`) is built the way it is. Family-wide decisions a
 ## E
 
 ## F
-- [fixtures.md](fixtures.md) — fixture mode only on file://: JSON in the API's shapes, a committed bundle, no switch on an http(s) origin; their answers compared with recorded hub answers; a web change adding a hub route or a non-admin caller path brings the fixture route and a smoke case per caller path in its first push; the smoke runs on a clock started at a fixed moment, not the day it runs on
+- [fixtures.md](fixtures.md) — fixture mode only on file://: JSON in the API's shapes, a committed bundle, no switch on an http(s) origin; their answers compared with recorded hub answers; a web change adding a hub route or a non-admin caller path brings the fixture route and a smoke case per caller path in its first push; the smoke runs on a clock started at a fixed moment, not the day it runs on; a fixture dataset for manual checks loaded on request by `?dataset=`, laid over the default fixtures and kept out of the default bundle
 
 ## G
 

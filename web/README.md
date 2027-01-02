@@ -1932,6 +1932,24 @@ file, the page reads `fixtures/fixtures.js`, a generated bundle of the
 JSON files. After editing a fixture, run `make fixtures`; `make check`
 fails while the bundle is stale.
 
+Separately loadable datasets are in `fixtures/datasets/`: one JSON file
+per dataset, `<name>.json`, whose keys are fixture files (`maity/tasks.json`,
+...) that replace those files of the default set. `make fixtures` bundles
+them into `fixtures/datasets/datasets.js`, which a page opened from
+`file://` loads only when its address asks for the dataset with
+`?dataset=<name>` (before the fragment:
+`index.html?dataset=approved-head#/maintainer/maity/board`); an unknown
+name leaves the default fixtures. The datasets are not part of
+`fixtures/fixtures.js`, so the default fixtures and the counts the smoke
+test asserts stay as they are. `approved-head` is for checking the
+approved-head views by hand on the board of `maintainer/maity`: the
+project's `head_approvals` is 2 and tsk-0005 is in review with its pull
+request observed merged on a head that is not approved, so **Move to
+Done** on tsk-0005 is refused and opens the override form; the history of
+tsk-0003 holds a move to done made with an override and its reason; the
+history of tsk-0012 holds such a move whose entry was removed, and says
+the reason was removed.
+
 `make check` also compares the fixture hub's answers to the requests in
 `tools/shape-requests.json` with the hub's, recorded in
 `tools/hub-shapes.json`: a key or type the hub does not send is a

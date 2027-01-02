@@ -148,20 +148,28 @@ window.Maity = window.Maity || {};
   // membership) as coming from that member, to show how the hub answers an
   // admin agent (§2.3 ᵃ); the page itself stays the signed-in human's.
   const fixtureAs = params.get("as");
+  // ?dataset=<name>: a separately loadable fixture dataset (fixtures/datasets/<name>.json, bundled
+  // into fixtures/datasets/datasets.js) laid over the default fixtures, for manual checks of views
+  // the default set does not reach. The name is letters, digits and hyphens; an unknown one is not loaded.
+  const fixtureDataset = /^[a-z0-9-]+$/.test(params.get("dataset") || "") ? params.get("dataset") : null;
 
   // The bundle is loaded on the first fixture request, never on an
   // http(s) origin (it is not referenced from index.html).
   let loading = null;
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.addEventListener("load", () => resolve());
+      script.addEventListener("error", () => reject(new ApiError(src + " could not be loaded", 0, "")));
+      document.head.appendChild(script);
+    });
+  }
   function loadFixtures() {
-    if (window.MAITY_FIXTURES) return Promise.resolve();
+    if (window.MAITY_FIXTURES && (!fixtureDataset || window.MAITY_FIXTURE_DATASETS)) return Promise.resolve();
     if (!loading) {
-      loading = new Promise((resolve, reject) => {
-        const script = document.createElement("script");
-        script.src = "fixtures/fixtures.js";
-        script.addEventListener("load", () => resolve());
-        script.addEventListener("error", () => reject(new ApiError("fixtures/fixtures.js could not be loaded", 0, "")));
-        document.head.appendChild(script);
-      });
+      loading = (window.MAITY_FIXTURES ? Promise.resolve() : loadScript("fixtures/fixtures.js"))
+        .then(() => (fixtureDataset && !window.MAITY_FIXTURE_DATASETS ? loadScript("fixtures/datasets/datasets.js") : undefined));
     }
     return loading;
   }
@@ -172,6 +180,8 @@ window.Maity = window.Maity || {};
       throw new ApiError("fixtures/fixtures.js is not loaded", 0, "");
     }
     store = JSON.parse(JSON.stringify(window.MAITY_FIXTURES));
+    const dataset = fixtureDataset && (window.MAITY_FIXTURE_DATASETS || {})[fixtureDataset];
+    if (dataset) Object.keys(dataset).forEach((key) => { store[key] = JSON.parse(JSON.stringify(dataset[key])); });
     if (fixtureNoProjects) store["me.json"].projects = [];
     return store;
   }
