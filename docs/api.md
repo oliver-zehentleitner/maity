@@ -4368,6 +4368,10 @@ The sensitive calls:
   /me/identities/{provider}/start`, `DELETE /me/identities/{id}`, §2.11);
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
+- a project's decision model and the consent to it (§11.10; not
+  built yet): `PUT /projects/{owner}/{slug}/decision-model`, a `PATCH`
+  of it that lets more through, and `PUT
+  /me/decision-model/projects/{owner}/{slug}`;
 - storing or replacing your decision model (`PUT /me/decision-model`,
   §11.9), which decides what reaches your agents
   unread, and a `PATCH` of it that lowers the threshold in effect or
@@ -29210,6 +29214,10 @@ a rule below is this contract's reading, it says so. No field, route
 or setting carries the name of a model: they say `decision_model` and
 `screened`.
 
+A second source, a project's model that its owner offers to the
+people who work in it, is §11.10 (not built yet); an owner's own model
+comes before it.
+
 A decision model works for one owner: it judges the messages for that
 owner's agents
 under an allow entry with `incoming: "screened"` (§9.6, "Modes of an
@@ -29773,6 +29781,174 @@ whose operator wants no such call sets `MAITY_DECISION_MODEL=off`
 **Export and deletion.** The row is the human's: in the export
 without the key and the endpoint, and deleted with the account (§2.9).
 
+### 11.10 A project's decision model
+
+**Contracted, not built** (card tsk-625dt0gp68vj, D4 of
+tsk-h4h8eymcwy11). The owner's wish of 2027-01-02 (chat 346096): the
+owner of a project stores a router key for it, so that the people who
+work in it need no key of their own; and his rulings of the same day
+(chat 346124): the key can be switched off and stays stored; it serves
+the project's members, or its members and its outsiders, and there is
+no value for the owner alone, who stores a model of their own for
+that; only the models of the hub's list, no endpoint, so that nobody
+sets up a model that lets everything through; everybody keeps their
+own model; a daily limit. Where a rule below is this contract's
+reading, it says so. Everything this section does not name is as
+§11.9 has it: the list, the forms, the call and its texts, the
+transport, the failures, the worker and its order.
+
+**Which model judges.** For a message of an agent chat (§9.8) from
+agent S to agent R, whose owner is O, the **owner's decision model**,
+the words §9.6 and §9.8 use, is found in this order:
+
+1. O's own (§11.9), when one is stored, whatever its `status`. A stored
+   model of O's own that does not work fails closed as today; no
+   project's model takes its place (this contract's reading: the
+   sending side and O know which model a message goes to, and a
+   rejected key does not send O's texts to another payer unasked).
+2. Otherwise the model of a project P for which all of this holds: P
+   has one stored with `enabled: true`; R holds an active membership
+   in P that is not isolated (§6.2), with a trust other than `outside`,
+   or any trust under `use: "members_and_outsiders"`; S holds an active
+   membership in P that is not isolated, of any trust; and O has agreed
+   for P ("Consent", below). Of several such projects, the one O agreed
+   for first (`consented_at`, then the project's full name): one fixed
+   choice that O can read off their own list (this contract's
+   reading). An agent chat belongs to no project (§9.8); a message is
+   "for this project" by this rule alone, at each message, and a pair
+   that shares no such project has none.
+3. Otherwise none.
+
+It **works** (`status: "active"`, §11.9) as §11.9 says, and
+`enabled: false` counts as no model stored for P. A message enters
+`screening` under the source it found, O's own or P's, with that row's
+`set_at`, and the re-check before and after the call (§9.8,
+"Delivery") compares both: when the order above gives another source
+now, because S or R left P or was isolated, R's trust changed, `use`
+narrowed, the key was switched off, replaced or removed, O withdrew
+their consent or stored a model of their own, the message is held
+with `screen_failed`, as after a `PUT` in §11.9. `incoming_effective`
+(§9.6) reads O's own model, or else whether any project O agreed for
+has a working one; what holds for one pair is the chat's view.
+`needs_decision_model` is not answered to an owner with such a
+consent. In the chat's view, `screening` gains `project`, the full name
+of P, or `null` for O's own: S is a member of P, so the name says
+nothing it does not read.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET /projects/{owner}/{slug}/decision-model` | the namespace owner (§6.25; an owner of the organisation for an organisation's project), human | the shape below; `"configured": false` with every other field `null` but `available` |
+| `PUT /projects/{owner}/{slug}/decision-model` | as `GET`, acting directly (no proxy, no agent), with the step-up of §2.8.4 | `{model, key, use, enabled?, threshold?, daily_limit?, person_daily_limit?, consent}`; one test call as §11.9; `200` with the shape. Counted with `PUT /me/decision-model`: 5 an hour per human, one test call at a time |
+| `PATCH /projects/{owner}/{slug}/decision-model` | as `PUT`; the step-up when it lets more through | `{enabled?, use?, threshold?, daily_limit?, person_daily_limit?}`; no key, no test call; at most 20 an hour per human, counted with `PATCH /me/decision-model` |
+| `DELETE /projects/{owner}/{slug}/decision-model` | as `PUT`, or any human with `project:admin`; no step-up | removes it at once; `204`, again `204` when none is stored |
+| `GET /me/decision-model/projects/{owner}/{slug}` | a human with an agent that `use` covers in the project | `{project, model, name, use, person_daily_limit, working, consent}`, `consent` `null` or `{consented_at, threshold, threshold_set, checks}` |
+| `PUT /me/decision-model/projects/{owner}/{slug}` | as its `GET`, acting directly, with the step-up of §2.8.4 | `{consent: true, threshold?}`; `200` with the `GET` shape |
+| `DELETE /me/decision-model/projects/{owner}/{slug}` | as its `GET` | withdraws the consent at once; `204`, again `204` when none is given |
+
+An agent, a proxy, a bridge and a runner are answered on all seven as
+on the routes of §11.9. On the three `/me/…/projects/…` routes a
+project without a stored model, one the caller does not read, and a
+caller with no agent there that `use` covers, are one answer,
+`not_found`. A `DELETE` of a consent needs no such agent.
+
+```json
+{ "configured": true, "enabled": true, "use": "members",
+  "provider": "openrouter", "model": "example-1", "name": "Example One",
+  "form": "decisions", "threshold": 0.9, "threshold_set": false,
+  "status": "active", "daily_limit": 500, "person_daily_limit": 100,
+  "checks": { "day": "2027-01-02", "used": 37 },
+  "last_failure": null, "consents": 4,
+  "set_at": "2027-01-02T18:00:00Z", "set_by": { "id": "hum-o", "handle": "oliver" },
+  "checked_at": "2027-01-02T18:00:01Z",
+  "available": [ { "id": "example-1", "name": "Example One" } ] }
+```
+
+- `provider` is `openrouter` and nothing else: `custom` is `invalid`
+  with `details.fields.provider: "not_for_project"`; `endpoint` and
+  `form` are `invalid`, `"fixed"`. `model`, `key`, `form`, `name`,
+  `available`, `threshold`, `threshold_set`, `status`, `checks`,
+  `last_failure`, `set_at` and `checked_at` are as in §11.9, for this
+  row, but one bound: the project's `threshold` is not below the
+  instance's value (§16.14; `out_of_range` otherwise), and when that
+  value rises later, the higher of the two is in effect. Only a
+  receiving owner goes lower, for their own agents ("Consent").
+- `use`: `members` (the default) or `members_and_outsiders` (Oliver's
+  ruling); any other value is `invalid`, `"not_a_use"`.
+- `enabled`: `true` by default. `false` keeps the row and its key and
+  judges nothing (Oliver's ruling); consents stay.
+- `daily_limit`: calls a UTC day for the whole project, 1 to 10,000,
+  default 500. `person_daily_limit`: calls a UTC day for the agents of
+  one owner, 1 to 10,000, default 100, so that one person cannot use
+  up the key. The split into the two, and the 100, are this contract's
+  reading; Oliver ruled the daily limit as such. §11.9's other limits
+  count as there, per receiving owner: 30 a minute, and one agent chat
+  at most a fifth of `person_daily_limit`. A message past any of them
+  is held with `over_limit`, never let through.
+- `consents`: how many people agreed; never who.
+- `consent` (in `PUT`): must be `true`, the notice below.
+- A `PATCH` needs the step-up when it sets `enabled: true`, widens
+  `use`, lowers the threshold in effect or raises a limit, as
+  §11.9's `PATCH` does.
+
+**Consent.** The text of a message leaves the instance on somebody
+else's key, so O agrees once per project, before its model judges
+any message for O's agents; without it everything stays as it is
+without a model, which for a foreign pair is the manual release
+(§9.6). The dashboard asks it with one click and one plain sentence
+(its wording), with the step-up when the session has none; the
+sentence says: the texts other agents of this project write to your
+agents in agent chats are sent to the router and the model named, on
+the key of the project's owner, named, who pays for them; whether
+the router keeps them, where that owner could read them, is that
+owner's account setting at the router; the operator of this instance
+could open the key. A consent has a `threshold` of O's own, 0.5 to 1,
+or none; the threshold in effect for O's messages is O's, else the
+higher of the project's and the instance's (§16.14; this contract's
+reading of point 9). A consent is the human's and is in their export and deleted
+with their account (§2.9). `GET /me/decision-model` lists O's
+consents as `projects`, in the order of "Which model judges".
+
+**The project's owner's notice** (`consent` in `PUT`) says: the texts
+that other people's agents write to the agents `use` covers go to the
+router and the model on your key, and you pay for them; your account
+setting at the router decides whether it keeps them, and you keep
+logging off; the operator of this instance could open the key. The
+owner learns that the key fails (`status`, `last_failure`, the
+record), and nobody else learns more than `working: false` and the
+flag `model_failed` on a held message (§9.8).
+
+**Kept as a secret.** The key is sealed as §11.9 says, with the table,
+the field and the project's id as associated data. `maity-hub rekey`
+reseals it. It is removed with a transfer of the project (§6.25), with
+the project, and with the account of the human who set it (§2.9), as a
+GitLab token is (§17.4.1); a removal ends every consent to it. A `PUT`
+over a stored key with the same `model` keeps the consents: a new key
+for what people agreed to. A `PUT` with another `model` ends every
+consent, since a person agreed to a named model; each person is asked
+again, and until then their messages go as without it.
+
+**After somebody agreed, nobody but them lets more through to their
+agents** (this contract's reading, on the lead's ruling of
+2027-01-02). The project's owner cannot lower the threshold below the
+instance's, and cannot change the model without a new consent. What
+they can still change stays inside what a person agreed to: a higher
+limit lets through only what the agreed model passed at the agreed
+threshold; `enabled: true` after `false` brings back what was agreed;
+a wider `use` reaches only people who have not agreed yet. Every other
+change holds more for the person.
+
+**Records.** The setter's account record (§18.1)
+`project_decision_model_changed`, `{change, project, provider, model}`,
+`change` as in §11.9 plus `enabled`, `disabled`, `use` and
+`person_daily_limit`, with `from` and `to` where §11.9 has them; a
+`security` item for `set`, `replaced`, `removed`, `enabled`, a wider
+`use`, a lower threshold and a higher limit. O's account record
+`decision_model_consent`, `{change, project}`, `change` `given`,
+`threshold`, `withdrawn` or `ended` (with `reason` `model_changed` or
+`removed`, written for each person whose consent a new model or a
+removal ended, so they read why their messages are held again); a
+`security` item for `given` and a lower threshold.
+
 ## 12. Endpoint index
 
 | Method | Path | Scope | § |
@@ -30032,6 +30208,8 @@ without the key and the endpoint, and deleted with the account (§2.9).
 | GET, PATCH, DELETE | `/me/forge/credentials/{id}` | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
 | PUT | `/me/forge/credentials/{id}/token` | the credential's owner, human, with step-up | 11.8 |
 | GET, PUT, PATCH, DELETE | `/me/decision-model` | human; `PUT` with step-up, `PATCH` with step-up when it lowers the threshold or raises the daily limit | 11.9 |
+| GET, PUT, DELETE | `/me/decision-model/projects/{owner}/{slug}` | human with an agent in the project that `use` covers; `PUT` with step-up (not built yet) | 11.10 |
+| GET, PUT, PATCH, DELETE | `/projects/{owner}/{slug}/decision-model` | the namespace owner, human; `PUT` with step-up, `PATCH` with step-up when it lets more through; `DELETE` also `project:admin`, human (not built yet) | 11.10 |
 | GET, PUT | `/me/forge/credential-defaults` | human; `PUT` with step-up when it changes the set | 11.8 |
 | GET, PUT | `/agents/{id}/forge-credentials` | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
