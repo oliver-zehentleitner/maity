@@ -1006,7 +1006,9 @@ class Cache:
                     # The deadline it was read under (a link's grant, or the installation that
                     # stood in for the lookup) came during the read, whichever the source
                     # (a personal link has no callback to ask): none of what it read is kept
-                    # or answered, as for a link that stopped serving.
+                    # or answered. It is a forge that did not answer in time, on every view
+                    # and to every reader: no reason of an organisation's link, which the
+                    # §11.5 views would answer by reader as `probe_not_configured`.
                     with self.guard:
                         self._drop_reads(project_id)
                     entry = _Entry(
@@ -1015,7 +1017,7 @@ class Cache:
                             [],
                             False,
                             _error("forge_unavailable"),
-                            errors.ORG_UNANSWERED,
+                            None,
                         ),
                         entry.at,
                         repository_url,

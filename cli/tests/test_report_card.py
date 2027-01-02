@@ -285,6 +285,19 @@ def test_without_gh_a_linked_pull_request_with_another_head_is_refused(
     assert not _sent(fake)
 
 
+def test_a_probed_head_with_a_trailing_newline_is_not_named_in_the_refusal(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked = _probe(fake, {12: "e" * 40 + "\n", 13: "f" * 40})
+    _card(fake, links=[_link(12), _link(13)])
+    assert _report() == session_module.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert len(asked) == 2
+    assert f"PR #13 (open) has head {'f' * 40}" in err
+    assert "e" * 40 not in err and "PR #12 (open)" not in err
+    assert not _sent(fake)
+
+
 def test_a_failing_gh_falls_back_to_the_probe_for_a_linked_pull_request(
     joined: Path, fake: fakehub.FakeHub, bin_dir: Path
 ) -> None:
