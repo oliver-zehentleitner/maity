@@ -31371,6 +31371,38 @@ as in the table above. The hub never deletes a workspace; the runner
 will remove it once the placement has stopped for its retention time
 (below; not built yet).
 
+**One workspaces root per runner.** Each runner has a workspaces root
+of its own. Runners do not share one, including through symbolic links
+to the same directory. The paths under the root,
+`<workspaces>/<project_id>/<clone>` and the scratches (below), name
+no owning runner; each runner keeps the records of its workspaces in
+its own `<state_dir>/workspaces.json`. `maity-runner gc`, on the
+local backend, reads with `GET /runner/placements` only the active
+placements of the runner it runs for (§15.8). Without `--yes` it only
+lists; with `--yes` it holds the lock of this runner's state
+directory, which does not stop another runner.
+
+- **`gc --scratch`.** Every scratch under the root, in
+  `<workspaces>/.scratch/<project_id>/<placement id>` and in the
+  former `<workspaces>/<project_id>/.scratch/<placement id>`, is
+  listed as removable and, with `--yes`, removed when its placement
+  is absent from that list: closed, or no placement of this runner at
+  all, which includes an active placement of another runner that
+  shares the root. A scratch stays when the sessions this runner
+  reads hold its placement (a dead pane included). A failed or
+  partly unreadable answer from the hub, or sessions that cannot be
+  read, keeps every scratch, and nothing in a scratch is kept as
+  unsaved work.
+- **`gc --revoked`.** It visits only the workspaces recorded in this
+  runner's `<state_dir>/workspaces.json`; an unrecorded clone is
+  left alone. It keeps a recorded workspace when an active placement
+  of this runner names its project and clone or its agent, lists the
+  others only when the hub refuses the clone's credential as revoked,
+  and lists their unsaved work. With `--yes` it removes those it
+  could inspect. Another runner's clone is among them only when this
+  runner has recorded it too, as `maity-runner workspace claim` can
+  record an existing clone.
+
 **The workspace after a stop** (the hub's side is built; the runner's
 clock, checks, removal and reports, and the dashboard's view, are not
 built yet, tsk-34gb7frfbsk7: today the runner keeps every clone until the
