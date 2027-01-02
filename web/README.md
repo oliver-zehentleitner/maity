@@ -269,7 +269,10 @@ signed in inside the app, without a session in the frame of the sign-in at
 an address that can never be a page (`neverAPage` in `js/app.js`, the
 hub's rule), a handle or a project's word that is no view, while an address
 under one of the dashboard's own first words keeps the sign-in, which leads
-on there. A click on a link to `/`, `/explore` or
+on there. Its link **Public projects** (`/explore`) stands there, signed
+out and signed in, only where `GET /site/chrome` answers `public_pages`
+`true` (`docs/api.md` §16.7.5, §16.11); it is left out when the field is
+`false`, missing, or the read fails. A click on a link to `/`, `/explore` or
 `/for/<slug>` is a page load (`js/route.js`), because the hub draws those
 pages itself where it serves them. There are no `#/` routes and no redirects from them.
 
@@ -1912,7 +1915,7 @@ does:
 | Endpoint (below `/api/v1`) | Fixture |
 |---|---|
 | `GET /auth/session`, `POST /auth/login`, `POST /auth/logout` | `auth-session.json` |
-| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/frame.py`), in its English words only: `language` is `en` whatever is asked |
+| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/frame.py`), in its English words only: `language` is `en` whatever is asked; `public_pages` is `true` |
 | `GET /me` | `me.json`; `open_requests` and `server_time` are derived |
 | `GET /agents` | `agents.json` |
 | `GET /requests` (cross-project) | derived: the open requests of every project, each with `project` `{slug, full_name, name, state}` |

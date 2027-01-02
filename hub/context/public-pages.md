@@ -2229,3 +2229,24 @@ the project's or the person's page does not already show.
 - The opt-out taking the agent off every public page (counted, not named, as under a hold): it would reverse
   3da2d551 ("an open project names its members"), and the maintainer confirmed the Agents pages only
   (req-fdm8k174bht8, 2026-12-22, 15:06Z).
+
+## Whether public pages are on is reported by GET /site/chrome, as public_pages
+
+**Id:** 6274dde5-81f5-47a8-a482-9071ab4e6055
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision req-3pydyh3rbzc7 on the web P3 roll-up (tsk-gsk31zvpfv02, 2026-11-20): the hub reports whether public pages are on, and the 404 page's link to the public projects shows only then; the contract sentence accepted on card tsk-qss8nj3bh5zz (2026-12-30), which left where the field sits to the implementers; docs/api.md §16.7.5 and §16.11
+
+The dashboard's "not found" page, signed out and signed in, shows its link "Public projects" to
+/explore only while the instance serves public pages. The hub says so in one more field,
+public_pages, on GET /site/chrome (§16.7.5): true while MAITY_PUBLIC_PAGES is on, false
+otherwise, the same for every caller and without a session. The link is left out when the field is
+false, missing, or the read fails. The owner decided the behaviour; where the field sits was open.
+
+**Reason:** a visitor's "not found" already reads GET /site/chrome for the frame, the answer needs
+no session, and a signed-in "not found" can read the same answer. So one read serves both, and no
+new route is needed.
+
+**Rejected alternative:** a field on GET /maintenance (§16.12), which every drawing reads. Rejected
+because that answer is about the maintenance window, not about which pages the instance serves.

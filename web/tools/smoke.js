@@ -1963,6 +1963,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     if (!text(main).includes("Page not found")) neverSigned.push(at);
   }
   expect(!neverSigned.length, "never a page: signed in, each shape is the dashboard's not found " + JSON.stringify(neverSigned));
+  // "Public projects" on "not found" only where GET /site/chrome says public_pages true (§16.7.5,
+  // §16.11, req-3pydyh3rbzc7); signed in here.
+  {
+    const ppGet = win.Maity.api.get;
+    const ppLinks = () => main.querySelectorAll("a").map((a) => (a.getAttribute("href") || "").replace(/^#/, "")).includes("/explore");
+    const ppSeen = [];
+    for (const [answer, want] of [[(m) => Object.assign({}, m, { public_pages: true }), true], [(m) => Object.assign({}, m, { public_pages: false }), false],
+      [(m) => { const c = Object.assign({}, m); delete c.public_pages; return c; }, false], [null, false]]) {
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/site/chrome")
+        ? (answer ? ppGet(p, ...rest).then(answer) : Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable")))
+        : ppGet(p, ...rest));
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/components"); for (let k = 0; k < 8; k++) await tick();
+      ppSeen.push([text(main).includes("Page not found"), ppLinks(), want]);
+    }
+    win.Maity.api.get = ppGet;
+    expect(ppSeen.every(([nf, has, want]) => nf && has === want),
+      "not found: signed in, \"Public projects\" only when public_pages is true; not when false, missing or the read fails " + JSON.stringify(ppSeen));
+  }
   expect(win.Maity.neverAPage(["maintainer", "maity", "why", "topic", "a", "b", "c", "d.md"]) === false
     && win.Maity.neverAPage(["observe", "maintainer", "maity", "cnv-0301"]) === false
     && win.Maity.neverAPage(["maintainer", "agents", "bot"]) === false
@@ -28834,7 +28853,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // its footer in the product line's place.
   // Signed out for this step, as a visitor is: the sign-in in the frame first.
   const viChromeGet = win.Maity.api.get;
-  win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.resolve(frModel({}))
+  win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.resolve(frModel({ public_pages: true }))
     : p === "/auth/session" && viSignedOut ? Promise.reject(new win.Maity.api.ApiError("signed out", 401, p, "unauthenticated")) : viChromeGet(p));
   let viSignedOut = true;
   win.Maity.api.endSession();
@@ -28856,6 +28875,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && nfHrefs().includes("/login?next=%2Fno-such-page-here") && nfHrefs().includes("/") && nfHrefs().includes("/explore")
     && plainTitle() === "Page not found · Maity",
     "not found: a handle without a public page shows a visitor \"not found\" in the frame, no sign-in form " + JSON.stringify(nfHrefs()));
+  // The same for a visitor: "Public projects" only when public_pages is true (req-3pydyh3rbzc7).
+  {
+    const ppGet = win.Maity.api.get;
+    const ppSeen = [];
+    for (const [answer, want] of [[(m) => Object.assign({}, m, { public_pages: true }), true], [(m) => Object.assign({}, m, { public_pages: false }), false],
+      [(m) => { const c = Object.assign({}, m); delete c.public_pages; return c; }, false], [null, false]]) {
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/site/chrome")
+        ? (answer ? ppGet(p, ...rest).then(answer) : Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable")))
+        : ppGet(p, ...rest));
+      await go("#/login"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/no-such-page-here"); for (let k = 0; k < 8; k++) await tick();
+      ppSeen.push([!!nfPage(), nfHrefs().includes("/explore"), want]);
+    }
+    win.Maity.api.get = ppGet;
+    await go("#/login"); for (let k = 0; k < 4; k++) await tick();
+    expect(ppSeen.every(([nf, has, want]) => nf && has === want),
+      "not found: a visitor sees \"Public projects\" only when public_pages is true; not when false, missing or the read fails " + JSON.stringify(ppSeen));
+  }
   await go("#/stranger/tool/no-such-view"); for (let k = 0; k < 6; k++) await tick();
   const nfView = !!nfPage() && !byId("login-email");
   expect(nfView, "not found: an unknown view of a project shows a visitor \"not found\"");

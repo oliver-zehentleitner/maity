@@ -2181,7 +2181,8 @@
     }
    },
    "landing": "boolean",
-   "language": "string"
+   "language": "string",
+   "public_pages": "boolean"
   }
  },
  "PATCH /projects/{foreign_project}/members/{foreign}": {
