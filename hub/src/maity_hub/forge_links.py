@@ -255,6 +255,7 @@ def link(
             # A relink asks the forge again: a mint refused before it is not answered from
             # what was kept (§11.4), here and on every replica.
             wakeups.forget_token_everywhere(conn, app, existing.installation_id)
+        forget_reads_of(conn, human_id)
         return existing.id
     link_id = new_id("forge_link")
     try:
@@ -334,11 +335,12 @@ def _drop(conn: Connection, existing: Link, login: str) -> None:
     does."""
     conn.execute(delete(t.forge_link).where(t.forge_link.c.id == existing.id))
     records.forge_access_changed(conn, existing.human_id, "app", "unlinked", login)
-    _forget_reads_of(conn, existing.human_id)
+    forget_reads_of(conn, existing.human_id)
 
 
-def _forget_reads_of(conn: Connection, human_id: str) -> None:
-    """A link on a forge organisation that goes: the Keep the Why reads of every project whose
+def forget_reads_of(conn: Connection, human_id: str, *, token_added: bool = False) -> None:
+    """A grant that goes (a link unlinked or no longer serving, the owner's token removed or
+    refused by the forge): the Keep the Why reads of every project whose
     grants may have been that human's, here and on every replica at commit
     (`wakeups.forget_repository_everywhere`). Without the link the source choice refuses with
     `no_grant`, which §11.3 does not ask about, so an export the link read must not stay in the
@@ -349,6 +351,15 @@ def _forget_reads_of(conn: Connection, human_id: str) -> None:
         select(p.id).where(or_(p.repository_confirmed_by == human_id, p.owner_id == human_id))
     ).scalars()
     for project_id in list(projects):
+        if token_added:
+            # The App comes before a personal token: adding a first one changes no App read
+            # while the App still serves. Anything else kept may be of a grant that went.
+            from maity_hub import forge_access
+
+            project = conn.execute(select(t.project).where(p.id == project_id)).first()
+            if project is not None and forge_access.grant_still_serves(conn, project, "app"):
+                wakeups.forget_repository_everywhere(conn, project_id, keep_app=True)
+                continue
         wakeups.forget_repository_everywhere(conn, project_id)
 
 
@@ -363,8 +374,7 @@ def unlink(conn: Connection, app: GitHubApp | None, human_id: str, link_id: str)
         return False
     conn.execute(delete(t.forge_link).where(t.forge_link.c.id == link_id))
     records.forge_access_changed(conn, human_id, "app", "unlinked", row.account_login)
-    if row.account_type == ORGANISATION:
-        _forget_reads_of(conn, human_id)
+    forget_reads_of(conn, human_id)  # a link on a user account may have read them too
     if app is not None:
         wakeups.forget_token_everywhere(conn, app, row.installation_id)
     return True
@@ -511,7 +521,7 @@ def apply_check(conn: Connection, link_id: str, check: Check, at: datetime) -> s
         if status != found.status:
             login = check.login or found.account_login
             records.forge_access_changed(conn, found.human_id, "app", status, login)
-            _forget_reads_of(conn, found.human_id)  # it serves nothing now (A2574 P2-3)
+            forget_reads_of(conn, found.human_id)  # it serves nothing now (A2574 P2-3)
     if values:
         conn.execute(update(t.forge_link).where(t.forge_link.c.id == link_id).values(values))
     return status
@@ -619,8 +629,7 @@ def set_status(conn: Connection, link_id: str, status: str) -> None:
         )
     if status != row.status and status in ("suspended", "removed"):
         records.forge_access_changed(conn, row.human_id, "app", status, row.account_login)
-        if row.account_type == ORGANISATION:
-            _forget_reads_of(conn, row.human_id)  # it serves nothing now (A2574 P2-3)
+        forget_reads_of(conn, row.human_id)  # it serves nothing now (A2574 P2-3)
 
 
 def view(row: Any, repositories: list[str], status: str) -> dict[str, Any]:

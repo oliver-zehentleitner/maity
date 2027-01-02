@@ -322,6 +322,9 @@ class ForgeUnavailableError(Exception):
         # cut short), the forge itself and not one grant or read. The probe's rounds read a
         # provider as down only on this or a 5xx.
         self.unanswered = unanswered
+        # Set by `Forge._call_granted`: the owner's grant was refused by the forge (401, or a
+        # 403 that is not a rate limit).
+        self.grant_refused = False
 
 
 class NotCoveredError(ForgeUnavailableError):
@@ -1237,6 +1240,9 @@ class Forge:
     # Which grant exactly: its owner and a digest of the sealed token, so a refusal marks
     # that token and no later one, nor another owner's after a transfer (§11.4).
     grant: tuple[str, str] | None = field(default=None, repr=False)
+    # The App installation an `app` reader minted its token from, so a 401/403 drops that
+    # installation's cached token here and on every replica.
+    installation_id: int | None = None
     access: Any = field(default=None, repr=False, compare=False)
     # A grant that rests on a link on a forge organisation serves only until 10 minutes after
     # its last successful owner check (§11.4): what it read is answered no longer than that.
@@ -1381,6 +1387,10 @@ class Forge:
             refused = error.status in (401, 403) and not error.rate_limited
             if refused or isinstance(error, NotCoveredError):
                 self._refused_grant(error)
+            if refused:
+                # The grant itself was refused (revoked on the forge): no source covers the
+                # repository through it, which is not a forge that failed.
+                error.grant_refused = True
             raise
         if query is not None and _graphql_refused(found):
             self._refused_grant(None)

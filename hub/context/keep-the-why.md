@@ -53,6 +53,80 @@ each member's last good export.
   forge token, and a public repository's families are readable without
   one.
 
+## A refused root read drops the kept family for every source
+
+**Id:** fc01cd71-7e6d-4256-ae21-0e4f653c39d8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** audit finding and the project lead's ruling on card tsk-104gqeqgakkf, 2026-11-20; the project lead's approval, 2026-12-31
+**See:** keep-the-why.md#the-export-lives-in-memory-read-on-request-and-refreshed-in-the-background-for-the-view — f5af1bd9-bb11-4310-b751-334de2668dfe — as of 2026-12-31
+
+When `ktw.Cache` finds that no source covers the repository, whatever
+the reason, it drops the kept family and each member's last good export.
+Previously it did so only for organisation links and expired grants.
+A transient forge failure still keeps the last good family.
+
+A grant that is revoked in the hub does not wait for the next read: deleting
+or replacing the owner's token, unlinking or relinking a link (on a user
+account as on an organisation) and a link or token that stops serving forget
+the Keep the Why reads of the projects that grant may have read, in the same
+transaction and on every replica at commit. A grant the forge itself refuses
+(401, or a 403 that is not a rate limit) counts as no source covering the
+repository, not as an outage — on child `.keep-the-why` reads in the same
+repository as well as on the root — and on an App reader drops the cached
+installation token and forgets the project's reads across replicas. Each kept
+answer records whether a grant read it; `GET /projects/{owner}/{slug}/keep-the-why`
+and `projects._export` (for `GET /projects/{owner}/{slug}`, `GET /projects`,
+and `GET /bootstrap`) drop a kept family read through a grant when no grant
+serves it any more (checking the database alone in `projects._export`), so a
+replica that has not yet received the forget does not serve it either.
+`Cache._read` guards the grant-to-ungranted drop (on both failure and
+success paths) with `not reader.choice_unanswered`, so a transient forge
+outage during source choice after `_chosen` expires still keeps
+`details.last` for an active personal token or user-account link. A root
+that reads as not configured drops the members' last good exports too.
+
+Adding a first personal token is not a revocation: the App is chosen before
+a personal token, so on every replica the hub keeps a live family that only
+the App read, while the App still serves, and drops the project's other kept
+reads. A family that carried over member exports from another source is not
+kept this way. Replacing a token, including a rejected one, still forgets all
+of the project's reads.
+
+**Reason:** keeping unrelated App reads preserves their fallback during a
+transient outage. Dropping the other reads when the first token is added
+prevents a lagging replica from serving data of an earlier grant again once
+the new token gives the project a grant. A revoked grant takes effect and must stop showing the kept
+family. Previously §11.3 kept serving that family until a restart, while
+§11.5 refused it. Dropping it in the shared cache covers the project
+view and later outages as well as the GET route. Forgetting at the
+revocation, token replacement, or installation relink closes the window until
+the next read; recording the grant on the kept answer lets a lagging replica
+refuse it from the database in project views and from its source choice on
+the Keep the Why route before any notice arrives; and escalating a
+same-repository child refusal to `RootUnavailable` prevents a mid-walk
+revocation from falling back to `last_good`.
+
+**Rejected alternatives:**
+- Forgetting every read on each personal token save: discarded App reads whose
+  source had not changed, losing their fallback during the next outage.
+- Forgetting nothing when a first personal token is added: a replica that had
+  missed an earlier revocation could keep that grant's data, and the new token
+  would make the project appear to hold a grant again.
+- Changing `Cache.get` to check the source on a cache hit: open pull
+  request #2923 changes `Cache.get`, and the check belongs to the route,
+  which already chooses the project's reader.
+- Calling `ForgeAccess.reader` or the forge from `projects._export`:
+  against §11.3, which forbids project views from waiting on outbound forge
+  reads; checking `t.forge_token` / `t.forge_link` in the request's
+  existing database transaction catches every local revocation without a
+  forge call.
+- Keeping the last family after every root failure other than an
+  organisation link ending until the hub restarts: the previous
+  behaviour, which the project lead ruled against because a revoked
+  grant must stop showing the kept family.
+
 ## The in-process caches per project keep the newest written, up to a bound
 
 **Id:** 07614661-8f1e-4f78-8cf6-d0906ed98461

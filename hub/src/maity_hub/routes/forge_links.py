@@ -208,15 +208,17 @@ def put_token(body: TokenIn, request: Request, caller: AnyCaller) -> JSONRespons
         login = forge_tokens.login_of(body.token)
     except forge.ForgeUnavailableError:
         raise ApiError(503, "forge_unavailable", "the forge did not answer") from None
-    with engine_of(request).begin() as conn:
-        forge_tokens.store(conn, key, human_id, body.token, login)
+    with events.transaction(engine_of(request)) as conn:  # forgets again after the commit
+        replaced = forge_tokens.store(conn, key, human_id, body.token, login)
+        forge_links.forget_reads_of(conn, human_id, token_added=not replaced)
     return JSONResponse({"configured": True, "login": login})
 
 
 @router.delete("/me/forge/github/token")
 def delete_token(request: Request, caller: AnyCaller) -> Response:
     human_id, _ = _human(caller)
-    with engine_of(request).begin() as conn:
+    with events.transaction(engine_of(request)) as conn:  # forgets again after the commit
         if not forge_tokens.remove(conn, human_id):
             raise not_found()
+        forge_links.forget_reads_of(conn, human_id)
     return Response(status_code=204)

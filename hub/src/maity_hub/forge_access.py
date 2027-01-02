@@ -209,9 +209,18 @@ class ForgeAccess:
             return
         with self._lock:
             self._chosen.pop(reader.project_id, None)
+            if reader.granted == "app" and reader.repository is not None:
+                self._installations.pop(reader.repository, None)
         refused_token = error is not None and error.status == 401
         if reader.granted == "owner_token" and refused_token and reader.grant is not None:
             self._token_rejected_owner(*reader.grant)
+        elif (
+            reader.granted == "app"
+            and error is not None
+            and error.status in (401, 403)
+            and not error.rate_limited
+        ):
+            self._app_refused(reader.project_id, reader.installation_id)
 
     # --- the choice ----------------------------------------------------------------------
 
@@ -305,13 +314,15 @@ class ForgeAccess:
             facts.token is not None and facts.token[0] == "active"
         )
         if facts.confirmed:
-            via_app, owner_reason, until, served = (
+            via_app, owner_reason, until, served, installation_id = (
                 self._by_app(facts, repository, spend=spend)
                 if spend is not None
                 else self._by_app(facts, repository)
             )
             if via_app is not None:
-                bound = self._bound(project_id, repository, "app", via_app)
+                bound = self._bound(
+                    project_id, repository, "app", via_app, installation_id=installation_id
+                )
                 # only a link on a forge organisation keeps its grant for a time (`_by_org_link`),
                 # and what it read is kept only while it serves still (review A2585 P2-1)
                 still = (
@@ -352,25 +363,25 @@ class ForgeAccess:
         repository: str,
         *,
         spend: Callable[[], None] | None = None,
-    ) -> tuple[str | None, str | None, datetime | None, forge_links.Link | None]:
+    ) -> tuple[str | None, str | None, datetime | None, forge_links.Link | None, int | None]:
         """An installation token when the owner's linked installation covers the
         repository; else None and the reason it no longer does, if it once did; until
-        when the answer may be kept, for a link whose state changes with time; and the link
-        on a forge organisation the token rests on, if it does."""
+        when the answer may be kept, for a link whose state changes with time; the link
+        on a forge organisation the token rests on, if it does; and the installation id."""
         if self.app is None or not facts.links:
-            return None, None, None, None
+            return None, None, None, None, None
         if spend is not None:
             spend()  # the App's first question to the forge
         installation_id, stand_in = self._installation_of(repository)
         mine = [link for link in facts.links if link.installation_id == installation_id]
         if installation_id is None or not mine:
-            return None, None, None, None  # any other installation of the App is never tried
+            return None, None, None, None, None  # any other installation of the App is never tried
         token, reason, until, served = self._by_link(mine[0])
         if stand_in is not None:
             # An installation that stands in for the lookup ends it: whatever rests on it is
             # kept, and what it read answered, no longer than that.
             until = stand_in if until is None else min(until, stand_in)
-        return token, reason, until, served
+        return token, reason, until, served, installation_id
 
     def _by_link(
         self, link: forge_links.Link
@@ -549,6 +560,8 @@ class ForgeAccess:
         granted: str,
         token: str,
         grant: tuple[str, str] | None = None,
+        *,
+        installation_id: int | None = None,
     ) -> forge.Forge:
         return forge.Forge(
             token,
@@ -556,6 +569,7 @@ class ForgeAccess:
             repository=repository,
             project_id=project_id,
             grant=grant,
+            installation_id=installation_id,
             access=self,
         )
 
@@ -592,7 +606,8 @@ class ForgeAccess:
         """The forge refused this owner's token: `rejected` until it is replaced, and the
         owner's account record once (§11.4). Only the very token that was refused: one
         replaced since, or the token of whoever owns the project now, stays as it is."""
-        with self.engine.begin() as conn:
+        with events.transaction(self.engine) as conn:  # its forgets run again after the commit
+            write_guard.exempt(conn)
             # The owner's account lock first, shared, before the token's row: the record locks
             # the owner's row, and a deletion of the account takes the lock exclusively before
             # anything else, so the two run one after the other (`write_guard.share`).
@@ -610,6 +625,17 @@ class ForgeAccess:
                 .values(status="rejected", checked_at=clock.now())
             )
             records.forge_access_changed(conn, owner_id, "owner_token", "token_rejected", row.login)
+            forge_links.forget_reads_of(conn, owner_id)
+
+    def _app_refused(self, project_id: str, installation_id: int | None) -> None:
+        """A 401/403 on an App installation token: drop the cached installation token and
+        forget the project's reads here and on every replica. Exempt from the calling
+        request's write guard, as `_gone` and `_token_rejected_owner` are."""
+        with events.transaction(self.engine) as conn:
+            write_guard.exempt(conn)
+            if self.app is not None and installation_id is not None:
+                wakeups.forget_token_everywhere(conn, self.app, installation_id)
+            wakeups.forget_repository_everywhere(conn, project_id)
 
 
 def _digest(sealed: bytes) -> str:
@@ -656,6 +682,27 @@ def grants_of(project: Any) -> str:
         project.owner_id if project.owner_org_id is None else ""
     )
     return grants
+
+
+def grant_still_serves(conn: Connection, project: Any, granted: str) -> bool:
+    """Whether the grant kind (`owner_token` or `app`) that read a cached Keep the Why family
+    still serves for `project` as stored in the database (never calls the forge). Used by
+    project views so a replica whose forget notice has not arrived never serves a revoked
+    family."""
+    if not project.repository_owner_confirmed:
+        return False
+    grants = grants_of(project)
+    if not grants:
+        return False
+    if granted == "owner_token":
+        row = conn.execute(
+            select(t.forge_token.c.status).where(t.forge_token.c.human_id == grants)
+        ).first()
+        return row is not None and row.status == "active"
+    if granted == "app":
+        now = clock.now()
+        return any(forge_links.serves(link, now) for link in forge_links.rows(conn, grants))
+    return False
 
 
 def org_link_serves_nothing(conn: Connection, project: Any) -> bool:

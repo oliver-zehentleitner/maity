@@ -967,7 +967,17 @@ def _export(conn: Connection, project: Any, request: Request) -> dict[str, Any] 
     """From the cache only: building a view never waits on a read (§11.3). None while the
     grants hold a link on a forge organisation that serves nothing as stored: an export it read
     is answered nowhere once it stops serving (§11.4), and the view asks no forge to find out
-    whether the export rests on it (review A2573 F1, A2574 P2-3)."""
+    whether the export rests on it (review A2573 F1, A2574 P2-3). Nor when the cached family
+    was read through a grant that no longer serves as stored (a replica whose forget notice has
+    not arrived)."""
+    kept = ktw.CACHE.cached(project.id)
+    if (
+        kept is not None
+        and kept.granted is not None
+        and not forge_access.grant_still_serves(conn, project, kept.granted)
+    ):
+        ktw.CACHE.forget(project.id)
+        return None
     export = ktw.export_for_view(reader_of(request), project.id, project.repository_url)
     if export is not None and forge_access.org_link_serves_nothing(conn, project):
         return None

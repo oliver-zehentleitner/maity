@@ -578,6 +578,8 @@ def walk(reader: forge.Forge, repository: str, deadline: float | None = None) ->
         except forge.NotCoveredError as error:
             raise MemberError("forge_unavailable", not_covered=error.reason) from None
         except forge.ForgeUnavailableError as error:
+            if error.grant_refused:  # the grant was refused: covered by no source now
+                raise MemberError("forge_unavailable", not_covered="no_grant") from None
             raise MemberError("forge_unavailable", retry_at=error.retry_at) from None
         except ValueError:
             raise MemberError("too_large") from None
@@ -633,6 +635,10 @@ def walk(reader: forge.Forge, repository: str, deadline: float | None = None) ->
             try:
                 child_source = read_config(target)
             except MemberError as failed:
+                if failed.details.get("not_covered") is not None:
+                    raise RootUnavailable(
+                        failed.details["not_covered"], failed.details.get("retry_at")
+                    ) from None
                 members.append(
                     Member(
                         path=target,
@@ -790,6 +796,12 @@ class _Entry:
     # False: answered to the request that read it, never stored for another nor counted as
     # the project's last read (a read whose source stopped serving during it: A2592)
     keep: bool = True
+    # The grant the family was read through ("app", "owner_token"), None without one: a
+    # reader that no longer holds a grant answers none of what a grant read (section 11.3).
+    granted: str | None = None
+    # Every part of the family kept, the members' last good reads included, was read through
+    # the GitHub App: adding a first personal token leaves it.
+    app_only: bool = False
 
     def live(self) -> bool:
         """Whether the entry may still be answered: not past the grant it was read with."""
@@ -817,6 +829,17 @@ class Refresh:
     # started before a `forget` stores nothing after it (review A2586). Kept only while the
     # project has users, so it stays as small as `users`.
     forgotten: dict[str, int] = field(default_factory=dict)
+    # First personal tokens added while a request used the project, and the projects whose
+    # read under way holds only what the GitHub App read.
+    first_tokens: dict[str, int] = field(default_factory=dict)
+    app_reading: set[str] = field(default_factory=set)
+
+
+class _Generation(tuple[int, int]):
+    """What Cache._generation gives a read, with the first personal tokens added before it
+    began. Equality is that of the two counts, as for any tuple."""
+
+    first_tokens: int = 0
 
 
 @dataclass
@@ -866,6 +889,8 @@ class Cache:
             self.refresh.users.clear()
             self.refresh.last_read.clear()
             self.refresh.forgotten.clear()
+            self.refresh.first_tokens.clear()
+            self.refresh.app_reading.clear()
 
     def forget_all(self) -> None:
         """`forget` for every project; the locks stay, as requests may hold them."""
@@ -890,11 +915,35 @@ class Cache:
                     forgotten = self.refresh.forgotten
                     forgotten[project_id] = forgotten.get(project_id, 0) + 1
 
+    def forget_except_app(self, project_id: str) -> None:
+        """A first personal token was added: keep a live family read through the App alone,
+        and a read under way that reads through the App alone; forget everything else of the
+        project, which may rest on a grant that went without this process hearing of it."""
+        with self.guard:
+            kept = self.entries.get(project_id)
+            if not (kept is not None and kept.granted == "app" and kept.app_only and kept.live()):
+                self.entries.pop(project_id, None)
+                self._drop_reads(project_id)
+            with self.refresh.guard:
+                if self.refresh.users.get(project_id, 0) == 0:
+                    if project_id not in self.entries:
+                        self.refresh.locks.pop(project_id, None)
+                else:
+                    first = self.refresh.first_tokens
+                    first[project_id] = first.get(project_id, 0) + 1
+                    if project_id not in self.refresh.app_reading:
+                        forgotten = self.refresh.forgotten
+                        forgotten[project_id] = forgotten.get(project_id, 0) + 1
+
     def _generation(self, project_id: str) -> tuple[int, int]:
         """What `forget` and `forget_all` changed so far for the project. The caller holds
         `guard`, as they do while they change it."""
         with self.refresh.guard:
-            return self.forgotten_all, self.refresh.forgotten.get(project_id, 0)
+            generation = _Generation(
+                (self.forgotten_all, self.refresh.forgotten.get(project_id, 0))
+            )
+            generation.first_tokens = self.refresh.first_tokens.get(project_id, 0)
+            return generation
 
     def _drop(self, project_id: str) -> None:
         """Dropped for room: the project's last good reads and its lock, unless a request
@@ -948,6 +997,8 @@ class Cache:
             else:
                 self.refresh.users.pop(project_id, None)
                 self.refresh.forgotten.pop(project_id, None)  # no read left to compare it
+                self.refresh.first_tokens.pop(project_id, None)
+                self.refresh.app_reading.discard(project_id)
                 if not kept:
                     self.refresh.locks.pop(project_id, None)
 
@@ -1055,6 +1106,8 @@ class Cache:
         project's `generation` is the one the read started with (`get`)."""
         read_at = now()
         observed = clock.rfc3339(clock.now())
+        with self.refresh.guard:
+            self.refresh.app_reading.discard(project_id)
         if forge.kind_of(repository_url) != "github" or repository_url is None:
             return _Entry(None, read_at, repository_url)
         repository = forge.repository_of(repository_url)
@@ -1064,16 +1117,49 @@ class Cache:
         if self.before_read is not None:
             self.before_read(reader, project_id, repository)  # raises: nothing read or stored
         until = reader.serves_until
+        granted = reader.granted if self.bind else None
+        with self.guard:
+            previous_data = (
+                last is not None and last.snapshot is not None and bool(last.snapshot.members)
+            )
+            other_data = (last is None or not last.app_only) and (
+                previous_data or any(key[0] == project_id for key in self.last_good)
+            )
+            app_only = granted == "app" and not other_data
+            with self.refresh.guard:
+                if self.refresh.users.get(project_id, 0):
+                    if app_only:
+                        self.refresh.app_reading.add(project_id)
+                    elif isinstance(
+                        generation, _Generation
+                    ) and generation.first_tokens != self.refresh.first_tokens.get(project_id, 0):
+                        # A first personal token was added before this read knew its source.
+                        forgotten = self.refresh.forgotten
+                        forgotten[project_id] = forgotten.get(project_id, 0) + 1
         try:
             family = walk(reader, repository, deadline)
         except NotConfigured:
+            with self.guard:  # nothing of an earlier family stands behind "not configured"
+                self._drop_reads(project_id)
             return _Entry(None, read_at, repository_url)
         except RootUnavailable as failed:
             previous = last.snapshot if last and last.repository_url == repository_url else None
-            if failed.not_covered in errors.ORG_REASONS or (last is not None and not last.live()):
-                # The source rested on a link on a forge organisation that serves nothing now,
-                # or the last read was made through one whose grant has ended: none of what it
-                # read is kept, the members' last good reads included (review A2574 P2-3).
+            if (
+                previous is not None
+                and last is not None
+                and last.granted is not None
+                and granted is None
+                and not reader.choice_unanswered
+            ):
+                # Read through a grant, and no grant reads the repository now (the grant was
+                # revoked, perhaps where this replica did not hear of it): none of it is kept.
+                previous = None
+                with self.guard:
+                    self._drop_reads(project_id)
+            if failed.not_covered is not None or (last is not None and not last.live()):
+                # No source covers the repository now, or the last read was made through a
+                # grant that has ended: none of it is kept, the members' last good reads
+                # included (review A2574 P2-3).
                 previous = None
                 with self.guard:
                     self._drop_reads(project_id)
@@ -1093,8 +1179,18 @@ class Cache:
                 failed.retry_at,
             )
             # what was kept is answered no longer than the grant it was read with
-            return _Entry(kept, read_at, repository_url, last.until if last else None)
-        if last is not None and not last.live():
+            return _Entry(
+                kept,
+                read_at,
+                repository_url,
+                last.until if last else None,
+                granted=last.granted if last else None,
+                app_only=bool(last and last.app_only),
+            )
+        if last is not None and (
+            not last.live()
+            or (last.granted is not None and granted is None and not reader.choice_unanswered)
+        ):
             with self.guard:  # read through a grant that has ended: no member falls back on it
                 self._drop_reads(project_id)
         _read_exports(family, deadline)
@@ -1119,7 +1215,7 @@ class Cache:
                 elif member.error is not None and key in self.last_good:
                     member.read, _at = self.last_good[key]
         snapshot = Snapshot(observed, family.members, family.truncated)
-        return _Entry(snapshot, read_at, repository_url, until)
+        return _Entry(snapshot, read_at, repository_url, until, granted=granted, app_only=app_only)
 
 
 CACHE = Cache()

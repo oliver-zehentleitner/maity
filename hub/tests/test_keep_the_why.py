@@ -462,6 +462,52 @@ def test_a_root_that_cannot_be_read_fails_the_call_with_the_last_answer(
     assert view["summary"]["entries"] == 7
 
 
+@pytest.mark.parametrize("reason", ["no_grant", "private_without_grant", "repository_moved"])
+def test_a_root_no_longer_covered_drops_the_kept_family(
+    owner: flow.Human, fake: Fake, monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(ktw, "now", lambda: now[0])
+    fake.family()
+    flow.project(owner, "widget", repository={"url": REPO})
+    path = "/projects/maintainer/widget/keep-the-why"
+    first = owner.get(path)
+    assert first.status_code == 200
+    assert first.json()["summary"]["entries"] == 7
+
+    def refresh() -> Any:
+        now[0] += ktw.FORCE_INTERVAL + 1
+        return owner.get(path, params={"max_age": 0})
+
+    fake.files[".keep-the-why"] = forge.NotCoveredError(reason)
+    refused = refresh()
+
+    # A later outage does not bring the family read before the refusal back.
+    fake.files[".keep-the-why"] = forge.ForgeUnavailableError("down")
+    unavailable = refresh()
+    assert unavailable.status_code == 503
+    error = unavailable.json()["error"]
+    assert error["code"] == "ktw_unavailable"
+    assert error["details"]["reason"] == "forge_unavailable"
+    assert "last" not in error["details"], "the family read before the refusal was served"
+    assert refused.status_code == 503
+    assert refused.json()["error"]["code"] == "ktw_unavailable"
+    assert "last" not in refused.json()["error"]["details"]
+    cached = owner.get(path)
+    assert cached.status_code == 503 and "last" not in cached.json()["error"]["details"]
+    view = owner.get("/projects/maintainer/widget").json()["keep_the_why_export"]
+    assert view["members"] == [] and view["summary"]["entries"] == 0
+
+    # Nor does a member fall back on its summary when the root becomes readable again.
+    fake.family()
+    fake.states[f"{BASE}/hub/state.json"] = outbound.Refused("timeout")
+    recovered = refresh()
+    assert recovered.status_code == 200
+    hub = recovered.json()["members"][1]
+    assert hub["path"] == "hub" and hub["error"]["reason"] == "timeout"
+    assert hub["summary"] is None
+
+
 def test_a_root_that_was_never_read_fails_without_a_last(owner: flow.Human, fake: Fake) -> None:
     fake.files[".keep-the-why"] = forge.ForgeUnavailableError("down")
     flow.project(owner, "widget", repository={"url": REPO})

@@ -140,6 +140,13 @@ def read_keep_the_why(
         reader, cache = _outside_reader(request, project, max_age), ktw_reads.OUTSIDE_CACHE
     else:
         reader = _org_link_serves(reader, project, mine, caller)
+        kept = cache.cached(project.id)
+        no_grant_now = reader.granted is None and not reader.choice_unanswered
+        if kept is not None and kept.granted is not None and no_grant_now:
+            # No source covers the repository through the grants any more (a token removed, a
+            # link unlinked): a family kept from before goes now, also on a replica whose
+            # forget notice has not arrived, so the read below answers without `details.last`.
+            cache.forget(project.id)
     try:
         entry, fresh = cache.get(reader, project.id, project.repository_url, max_age)
     except ktw.Busy:
