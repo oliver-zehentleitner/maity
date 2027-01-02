@@ -56,7 +56,7 @@ ESCALATE = timedelta(minutes=30)
 INTERVAL = 60.0  # seconds between the worker's checks
 ESCALATED = "member_not_listening_escalated"
 # Wakes that wait for nobody (§5.3): their own reminder and escalation report the silence.
-NEVER_WAITS = frozenset({"duty_due"})
+NEVER_WAITS = frozenset({"duty_due", "duty_offered"})
 
 
 def called(conn: Connection, session_id: str | None, stored: datetime | None) -> None:

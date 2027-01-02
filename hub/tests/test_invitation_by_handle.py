@@ -269,8 +269,9 @@ def test_no_and_the_persons_own_withdrawal_decline_it(
     assert f"member:{owner.id}" in declined.audience
     assert declined.payload["handle_bound"] is True
     assert owner.get(PATH).json()["items"][0]["declined_at"] is not None
-    # declined is an end: the person may be invited again
-    assert invite(owner, "anna").status_code == 201
+    # declined is an end, and the inviter has invited her once (§3.4, "Once")
+    again = invite(owner, "anna")
+    assert (again.status_code, reason(again)) == (403, "already_invited"), again.text
 
 
 def test_every_handle_but_an_active_persons_is_refused_and_nothing_is_stored(
@@ -495,15 +496,19 @@ def test_retry_after_is_at_most_a_day_when_the_first_expiry_is_further(
 def test_another_projects_revoked_invitations_leave_the_person_reachable(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """§3.4: a project that issues and revokes up to its own hourly limit holds no
-    place in the person's count; this project and an organisation still reach the person."""
+    """§3.4: a project that issues, revokes and tries again up to its own hourly limit holds
+    no place in the person's count; this project and an organisation still reach the person.
+    Its inviter invites her by handle once: the tries after the first are `already_invited`,
+    and each counts against the project's rate all the same."""
     make_org(owner)
     anna = flow.human(make_client, migrated, "anna")
     [other] = issuers(make_client, migrated, 1, "other")
-    for _ in range(invitations.PER_PROJECT.limit):
-        made = other.invite("anna")
-        assert made.status_code == 201, made.text
-        assert other.human.delete(f"{other.path}/{made.json()['id']}").status_code == 200
+    made = other.invite("anna")
+    assert made.status_code == 201, made.text
+    assert other.human.delete(f"{other.path}/{made.json()['id']}").status_code == 200
+    for _ in range(invitations.PER_PROJECT.limit - 1):
+        again = other.invite("anna")
+        assert (again.status_code, reason(again)) == (403, "already_invited"), again.text
     assert other.invite("anna").status_code == 429  # its own hourly limit, not the person's
     mine = invite(owner, "anna")
     assert mine.status_code == 201, mine.text
@@ -582,7 +587,8 @@ def test_one_count_with_the_organisations_invitations_to_the_person(
     # the organisation's open invitation without a request holds no place of bob's
     assert by[0].human.delete(f"{by[0].path}/{made[0]['id']}").status_code == 200
     assert invite(owner, "bob").status_code == 201
-    retry_after(by[0].invite("bob"))
+    [extra] = issuers(make_client, migrated, 1, "extra")  # by[0] invited bob once already
+    retry_after(extra.invite("bob"))
 
 
 def test_throwaway_issuers_hold_the_count_until_the_person_declines_or_the_first_expires(
@@ -836,6 +842,233 @@ def test_two_issuers_racing_for_the_last_place_leave_ten_open(
     with migrated.connect() as conn:
         rows = conn.execute(select(t.invitation).where(t.invitation.c.invitee_id == anna.id)).all()
     assert sum(1 for row in rows if invitations.state(row) == "open") == LIMIT
+
+
+SECOND = "/projects/maintainer/second/invitations"
+
+
+def follow(who: flow.Human, handle: str) -> None:
+    from tests.test_contacts import put
+
+    assert put(who, handle).status_code == 204
+
+
+def counts(engine: Engine) -> tuple[int, int, int]:
+    """The invitations, the requests and the records of "once"."""
+    with engine.connect() as conn:
+        return tuple(  # type: ignore[return-value]
+            conn.execute(select(func.count()).select_from(table)).scalar_one()
+            for table in (t.invitation, t.request, t.invitation_once)
+        )
+
+
+def once_of(engine: Engine) -> set[tuple[str, str]]:
+    with engine.connect() as conn:
+        rows = conn.execute(select(t.invitation_once)).all()
+    return {(row.inviter_id, row.invitee_id) for row in rows}
+
+
+def _end_first(
+    how: str, engine: Engine, owner: flow.Human, anna: flow.Human, made: dict[str, Any]
+) -> None:
+    """End `made` the way `how` names; `open` and `accepted` leave it open or the person a
+    member."""
+    request_id = row_of(engine, made["id"]).request_id
+    if how in ("declined", "accepted", "left"):
+        reply = "no" if how == "declined" else "go"
+        assert answer(anna, request_id, reply).status_code == 200
+    if how == "left":
+        gone = owner.delete(f"/projects/maintainer/maity/members/{anna.id}")
+        assert gone.status_code == 200, gone.text
+    elif how == "revoked":
+        assert owner.delete(f"{PATH}/{made['id']}").status_code == 200
+    elif how == "voided":
+        row = row_of(engine, made["id"])
+        with events.transaction(engine) as conn:
+            invitations.void(conn, row, None, "issuer")
+    elif how == "expired":
+        start = clock.now()
+        clock.set_source(lambda: start + timedelta(seconds=61))
+
+
+@pytest.mark.parametrize(
+    ("how", "here"),
+    [
+        ("open", "invited"),  # the handle's checks come first in the same project
+        ("accepted", "member"),
+        ("declined", "already_invited"),
+        ("revoked", "already_invited"),
+        ("voided", "already_invited"),
+        ("expired", "already_invited"),
+        ("left", "already_invited"),
+    ],
+)
+def test_once_refuses_a_second_invitation_by_handle_whatever_became_of_the_first(
+    how: str, here: str, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4, "Once": an inviter invites a person by handle once, across every project. A
+    further one is `forbidden`, `already_invited`, the same answer however the first ended;
+    within its own project an open one still answers `invited` and a member `member`. Nothing
+    is created, and another inviter still reaches the person."""
+    anna = flow.human(make_client, migrated, "anna")
+    flow.project(owner, "second")
+    made = invite(owner, "anna", ttl_seconds=60).json()
+    assert once_of(migrated) == {(owner.id, anna.id)}
+    _end_first(how, migrated, owner, anna, made)
+    before = counts(migrated)
+    same = invite(owner, "anna")
+    if here == "already_invited":
+        assert (same.status_code, reason(same)) == (403, "already_invited"), same.text
+        assert same.json()["error"]["code"] == "forbidden"
+        assert "follow" in same.json()["error"]["message"]
+    else:
+        assert same.status_code == 400, same.text
+        assert same.json()["error"]["details"]["fields"] == {"handle": here}
+    elsewhere = owner.post(SECOND, {"handle": "anna"})
+    assert (elsewhere.status_code, reason(elsewhere)) == (403, "already_invited"), elsewhere.text
+    assert counts(migrated) == before
+    [bea] = issuers(make_client, migrated, 1, "bea")
+    assert bea.invite("anna").status_code == 201
+
+
+def test_once_holds_for_an_invitation_from_before_it_through_the_backfill(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The lead's ruling Q3: an invitation by handle issued before "once" counts for it. The
+    migration records the pair from the stored invitation, so the next one is refused."""
+    import importlib.util
+    from importlib.resources import files
+
+    anna = flow.human(make_client, migrated, "anna")
+    made = invite(owner, "anna").json()
+    assert owner.delete(f"{PATH}/{made['id']}").status_code == 200
+    with migrated.begin() as conn:  # as it stood before the revision
+        conn.execute(t.invitation_once.delete())
+    assert once_of(migrated) == set()
+    path = files("maity_hub") / "migrations" / "versions" / "20261230120000_invitation_once.py"
+    spec = importlib.util.spec_from_file_location("m_once", str(path))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with migrated.begin() as conn:
+        module.backfill(conn)
+    assert once_of(migrated) == {(owner.id, anna.id)}
+    refused = invite(owner, "anna")
+    assert (refused.status_code, reason(refused)) == (403, "already_invited"), refused.text
+
+
+def test_a_person_who_follows_the_inviter_is_invited_past_once_and_the_ten(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4, §6.29: when the person follows the inviter at the issue, the invitation is past
+    "once" and the ten, is stored `exempt`, and still counts for "once": after the person
+    unfollows, the inviter's next invitation by handle is `already_invited`."""
+    anna = flow.human(make_client, migrated, "anna")
+    fill(issuers(make_client, migrated, LIMIT), "anna")
+    retry_after(invite(owner, "anna"))  # a stranger to her: over the ten
+    follow(anna, "maintainer")
+    first = invite(owner, "anna")
+    assert first.status_code == 201, first.text
+    assert row_of(migrated, first.json()["id"]).exempt is True
+    assert "exempt" not in first.json()  # the flag is the hub's, not the answer's
+    request_id = row_of(migrated, first.json()["id"]).request_id
+    assert answer(anna, request_id, "no").status_code == 200
+    again = invite(owner, "anna")  # past "once" too
+    assert again.status_code == 201, again.text
+    assert row_of(migrated, again.json()["id"]).exempt is True
+    assert once_of(migrated) >= {(owner.id, anna.id)}
+    assert owner.delete(f"{PATH}/{again.json()['id']}").status_code == 200
+    from tests.test_contacts import remove
+
+    assert remove(anna, "maintainer").status_code == 204
+    refused = invite(owner, "anna")
+    assert (refused.status_code, reason(refused)) == (403, "already_invited"), refused.text
+
+
+def test_an_exempt_invitation_takes_no_place_among_the_ten(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: an invitation to a person who follows its inviter takes no place among the ten,
+    a project's and an organisation's alike; a stranger's still does."""
+    make_org(owner)
+    anna = flow.human(make_client, migrated, "anna")
+    follow(anna, "maintainer")
+    mine = invite(owner, "anna")
+    assert mine.status_code == 201, mine.text
+    by_org = org_invite(owner, "anna")
+    assert org_row(migrated, by_org["id"]).exempt is True
+    by = issuers(make_client, migrated, LIMIT + 1)
+    made = fill(by[:LIMIT], "anna")  # ten strangers' invitations fit beside the two
+    for found in made:
+        assert row_of(migrated, found["id"]).exempt is False
+    assert len(requests_of(anna)) == LIMIT + 2
+    retry_after(by[LIMIT].invite("anna"))
+    with migrated.connect() as conn:
+        assert invitations.invitee_wait(conn, anna.id) is not None
+
+
+def test_an_organisations_invitation_reaches_a_follower_past_the_ten(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.26: an organisation's invitation from a human the invited human follows is past the
+    ten: its request is filed although ten open invitations hold the person's count, with the
+    same `202`. "Once" is a project's rule alone: the organisation invites again after a
+    revocation, and the project's invitation from the same inviter is unaffected by it."""
+    make_org(owner)
+    anna = flow.human(make_client, migrated, "anna")
+    fill(issuers(make_client, migrated, LIMIT), "anna")
+    quiet = org_invite(owner, "anna")  # a stranger: no request over the ten
+    assert org_row(migrated, quiet["id"]).request_id is None
+    assert org_row(migrated, quiet["id"]).exempt is False
+    assert owner.delete(f"{ORG_INVITATIONS}/{quiet['id']}").status_code == 204
+    follow(anna, "maintainer")
+    made = org_invite(owner, "anna")
+    assert set(made) == set(quiet)
+    row = org_row(migrated, made["id"])
+    assert row.exempt is True and request_status(migrated, row.request_id) == "open"
+    assert owner.delete(f"{ORG_INVITATIONS}/{made['id']}").status_code == 204
+    again = org_invite(owner, "anna")
+    assert org_row(migrated, again["id"]).request_id is not None
+    assert (owner.id, anna.id) not in once_of(migrated)  # an organisation's records nothing
+    assert invite(owner, "anna").status_code == 201
+
+
+def test_an_invitation_by_address_meets_neither_once_nor_the_exemption(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: "An invitation by address neither counts nor is refused here": the same address
+    gets a second link, nothing is recorded for "once", the row is never exempt, and a later
+    invitation by handle to the person behind the address still gets through."""
+    anna = flow.human(make_client, migrated, "anna")
+    follow(anna, "maintainer")  # following changes nothing for a link
+    links = [issue(owner, address="anna@example.org") for _ in range(2)]
+    for link in links:
+        assert link["address"] == "anna@example.org"
+        assert row_of(migrated, link["id"]).exempt is False
+    assert once_of(migrated) == set()
+    by_handle = invite(owner, "anna")
+    assert by_handle.status_code == 201, by_handle.text
+    assert once_of(migrated) == {(owner.id, anna.id)}
+
+
+def test_two_issues_from_one_inviter_to_one_person_go_in_turn(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: "once" is read under the person's row lock: a second issue from the same inviter,
+    for another project, waits for the first and then reads its record."""
+    from tests.concurrency import finished, race, waiting
+
+    anna = flow.human(make_client, migrated, "anna")
+    flow.project(owner, "second")
+    with race(migrated) as r:
+        first = r.first
+        assert invitations.person_limits(first, owner.id, anna.id) is False
+        invitations.remember_once(first, owner.id, anna.id, clock.now())
+        step = r.run(r.second, lambda: owner.post(SECOND, {"handle": "anna"}))
+        assert waiting(step)  # on anna's row lock
+        first.commit()
+        refused = finished(step)
+    assert (refused.status_code, reason(refused)) == (403, "already_invited"), refused.text
 
 
 def test_a_revocation_withdraws_the_request(

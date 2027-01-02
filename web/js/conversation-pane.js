@@ -12,7 +12,9 @@ window.Maity = window.Maity || {};
   const { h, append, clear } = M.dom;
 
   // ctx: the chat's context. o:
-  //   path: the conversation's messages; kind: "direct", "group" or "cross"; id: the conversation's id in events;
+  //   path: the conversation's messages; kind: "direct", "group", "cross" or "agents"; id: the conversation's id in events;
+  //   stateOf(msg): a state of the kind's own drawn on each message and kept up by the resync (an agent chat's
+  //     delivery, §9.8), in place of a direct chat's delivery line;
   //   list: the conversation list (refresh); newest: the seq after the list's last message, or null;
   //   listByCaller: true where the caller reads the list after each pull (Chats, for a cross chat), so
   //     that what the pull reads of what is new reads it not a second time;
@@ -60,6 +62,8 @@ window.Maity = window.Maity || {};
     // seq -> draw a message's verdicts again; seq -> its verdict form's state, which outlives a redraw (§9.7).
     const verdictDraws = new Map();
     const verdictForms = new Map();
+    // seq -> draw a message's own state again (o.stateOf, an agent chat's delivery, §9.8).
+    const stateDraws = new Map();
 
     // ---- the composer ----------------------------------------------------
     const c = o.compose || null;
@@ -133,7 +137,8 @@ window.Maity = window.Maity || {};
 
     // ---- the messages ----------------------------------------------------
     const opts = { group: o.kind !== "direct", onRedact: o.mayRedact ? redact : null, canDeleteFile: o.canDeleteFile,
-      target: M.route.seqTarget(), verdictPath: o.verdictPath || null, verdictDraws, verdictForms };
+      target: M.route.seqTarget(), verdictPath: o.verdictPath || null, verdictDraws, verdictForms,
+      stateOf: o.stateOf || null, stateDraws };
     // tabindex -1: the focus goes to the list once Show earlier messages has read the last page, and a
     // scroll container is not focusable in every browser; without it the focus fell to the page.
     const messages = h("ol", { class: "messages", "aria-live": "polite", tabindex: "-1" });
@@ -296,6 +301,12 @@ window.Maity = window.Maity || {};
         page.items.filter((m) => shown.has(m.seq)).forEach((m) => {
           if (P.isRemoved(m)) markRemoved(m.seq, m.redaction && m.redaction.by, m.redaction && m.redaction.reason);
           P.takeVerdicts(loaded.find((x) => x.seq === m.seq), m, verdictDraws);
+          // A state of the kind's own (a held message released, §9.8) is taken over and drawn in place.
+          if (o.stateOf && stateDraws.has(m.seq)) {
+            const kept = loaded.find((x) => x.seq === m.seq);
+            if (kept) Object.assign(kept, m);
+            stateDraws.get(m.seq)(kept || m);
+          }
           (m.attachments || []).filter((a) => a.deleted_at).forEach((a) => M.attachments && M.attachments.markDeleted(messages, a.id));
         });
       } catch (err) {

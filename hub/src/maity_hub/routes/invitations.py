@@ -165,8 +165,13 @@ def create_invitation(
         person = (
             invitations.invitee(conn, person_id, mine.project.id) if person_id is not None else None
         )
-        if person is not None:
-            invitations.check_invitee_rate(conn, person.id)
+        # "Once" and the ten, past both for a person who follows the inviter (§3.4); an
+        # invitation by address meets neither.
+        exempt = (
+            invitations.person_limits(conn, caller.principal_id, person.id)
+            if person is not None
+            else False
+        )
         token = new_token()  # an invitation by handle keeps one too, which nobody is given
         now = clock.now()
         invitation_id = new_id("invitation")
@@ -196,8 +201,11 @@ def create_invitation(
                 handle=person.handle if person is not None else None,
                 invitee_id=person.id if person is not None else None,
                 request_id=request_id,
+                exempt=exempt,
             )
         )
+        if person is not None:  # an exempt one counts for "once" too (§3.4)
+            invitations.remember_once(conn, caller.principal_id, person.id, now)
         row = conn.execute(select(t.invitation).where(t.invitation.c.id == invitation_id)).one()
         invitations.announce(conn, "invitation_created", row, caller.actor(mine.id))
         if person is not None:  # answered in the person's inbox, never by link (§3.4)

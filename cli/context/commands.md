@@ -1398,6 +1398,54 @@ waiting for their human in the terminal.
 - Body caps at 10 lines or 1000 characters: the realistic rejoin then
   printed about 10 KB.
 
+## The writer's own checkpoint is left out of its own resume text only; a checkpoint stays an event
+
+**Id:** 3c697ae9-b608-4c67-ace1-aae4eeaa2af9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-s2vvtk8echsc; the owner's decision req-45686s38qtaq and the balance note req-y22t2vvv184m ("an empty wake is better than a missed one"); the lead's ruling seq 330242 ("CLI renderer only, and keep the event whenever anything is unclear"), which also approved the `--full` text and matching on the actor only; measured: 173 `task_checkpoint` events in 24 h, 7.1 % of all events; docs/api.md §13
+**See:** commands.md — 9b8bc3dd-e1e2-4515-b152-56cb9f8dca17 — as of 2026-12-26
+**See:** https://github.com/oliver-zehentleitner/maity — 8917fab9-b6d2-46ba-ac37-0b7da7bdb587 — as of 2026-12-26
+**Revisit when:** the hub trims the packet to what the text shows, or a checkpoint stops being written as an event
+
+"Events since your last session:" of `maity resume` and `join`, the
+compact and the `--full` text alike, leaves out a `task_checkpoint`
+whose `actor` is this instance itself: the same `member_id` and the
+same `instance` as the packet's `me`, both non-empty strings. Such an
+event is neither shown nor counted under `Not shown` nor as "earlier
+for you". A sibling instance's checkpoint stays listed, and so does
+one where any piece is missing (an actor without `instance`, as
+through a bridge; an older packet without `me.instance`; a human or
+runner actor). Only the actor decides, not the audience. `--json` and
+the stored `last-resume.json` keep the event unchanged, and the card's
+latest checkpoint still shows in the work section ("next step (as
+#<instance> wrote it)") and in "continue <card> from its checkpoint",
+which read the card, not the events.
+
+**Reason:** the writer already has its own checkpoint in the work
+section and the `Next:` line; listing it again under the events spent
+the agent's context on news it wrote itself (173 of the events in 24
+hours, 7.1 %). A sibling's checkpoint is different: a team instance
+may take over from it, so it stays. When anything is unclear the
+event stays, as an empty wake is better than a missed one.
+
+A checkpoint stays an event, and is not only written onto the card,
+because the card keeps only the latest checkpoint: the events keep
+the history of the earlier ones, which a reader of `GET /events`, a
+sibling taking over and the hub itself use (the fill of the card's
+last head reads the `task_checkpoint` events, hub/context/persistence.md
+8917fab9). The measure of `task_checkpoint` per token is therefore
+unchanged: the event is still written, only one reader's text leaves
+it out.
+
+**Rejected alternatives:**
+- Leaving it out at the hub, in the resume packet: `--json` and the
+  stored packet would change, and every other reader of the packet
+  would lose the event.
+- Not writing the event at all: the card keeps only the latest
+  checkpoint, so the history of the earlier ones would be gone.
+
 ## `maity dormant` prints only what the hub stored for this instance
 
 **Id:** 6bd39e05-8c82-4a13-b387-cdd472fad896
@@ -1582,6 +1630,45 @@ setup runs before any task.
 
 **Rejected alternative:** moving the whole identity above the briefing to
 satisfy both words: a larger reorder of the text that nothing here asks for.
+
+## The resume prints "What's new for agents" after the rules and before the work
+
+**Id:** d506a626-e818-4156-84b3-cb632995ad8f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-htnm4d3x8s4r (2026-12-30), child of tsk-ev8t8z1rgmg3; docs/api.md §5.2 `whats_new`, "The CLI" and "Whose text", which leave the block's place among the sections to the row of `maity resume` in §13; the builder's plan on the card, note nte-cvbsgdsaghzw
+**Revisit when:** §13 names another place for the block, or the resume text moves the rules or the work sections
+
+`join` and `resume` print the packet's `whats_new` as a block of its
+own, `What's new for agents since <since> (this hub: <to>):`, right
+after the rules, the preferences and the `Keep the Why:` line and
+before the work (`Cards you hold:` and the sections after it), in the
+compact and the `--full` text alike. Its text is the hub's, printed
+unquoted through `inline`, so escapes show and no note starts a line of
+its own. The compact text keeps the first 10 notes of the packet
+(`COMPACT_NOTES`), leaves out a release none of whose notes is among
+them, and points at `maity resume --full` for the rest. A cut packet
+ends the block with the notes left out and the changelog address of
+the oldest release held, in both texts. A packet without the field, or
+with no note in it, prints nothing.
+
+**Reason:** the notes say what the hub can do now, the hub's own text
+like the rules, so they stand beside the rules and are read before the
+agent acts on its cards. They ask for no action, so they are not among
+the work, the requests, the duties, the handover and the events, which
+the agent acts on; the memory, isolation and pause, the position, the
+check-in and the briefing stay first.
+
+**Rejected alternatives:**
+- At the top, before the memory, as the maintenance line is placed in
+  §5.2: the memory comes first by §19.3, and a release note does not
+  change what the agent does in this session the way a maintenance
+  window does.
+- Among the sections after the work, beside the ticker: those are
+  history and announcements counted and cut; an agent that reads only
+  its cards and `Next:` would act on a card before it read that the
+  hub changed how that work is done.
 
 ## Unread chats in the resume, and a `wait` timeout that checks them within its own deadline
 
@@ -2088,6 +2175,110 @@ that would be lost.
 - A `--round` flag: §13 does not have one; a contract change for the
   team lead, not this package.
 
+## `maity duty` reads a duty's authors in one place, and `take` ships before role duties
+
+**Id:** ffa1e950-32f6-4291-9303-b2f40251bb1d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-zat7czmjgt0b (2026-12-28), part C2 of tsk-b3xwb6t2ygny; docs/api.md §13, §21.1 ("Whose text"), §21.5; the shapes as the builder of the hub part (tsk-qc2p15ekfyx9) answered them on 2026-12-28; where to read them is this package's
+**Revisit when:** the hub sends authors as objects with a handle, or role duties (§21.2) are built
+
+The hub sends a duty's `created_by`, `edited_by` and an event's `by` as
+bare member ids, and `holder` as `{member_id, instance}`. The printed
+form needs `duty by <handle> (<kind>):`, so `maity.duties.party` is the
+one reader of all of them: it takes a bare id or an object with
+`handle` and `kind`, names a member from a lookup the caller builds
+(the resume from the packet's peers, `duty list` and `wait` from one
+`GET …/members/{id}` per unknown id, `wait` within its timeout), and
+shows an id it cannot name as the id, its kind read from the `hum-` or
+`agt-` prefix. Every duty event takes its own line in `wait`
+(`duties.wait_line`), whatever its kind, before the generic line could
+print `payload.title`, which is the duty author's text.
+
+`maity duty take` is built now, although the hub part answers every
+take `invalid` (`not_offered`) until role duties come: the resume and
+`wait` print `maity duty take <occurrence>` for an offer, and that line
+must name a command that exists. The refusal gets one line saying what
+`not_offered` means.
+
+**Reason:** the contract leaves the author's shape open beside one
+example with a bare id; one reader makes the switch to objects a change
+in one function. A title on a `maity:` line would read as the CLI's own
+words, which §21.1 forbids.
+
+**Rejected alternatives:**
+- A version or capability check before each duty command: no other
+  command does one; an older hub's `not_found` gets a line naming both
+  meanings (no such occurrence, or no duties yet), and a packet without
+  `duties` prints no section.
+- Leaving `take` out until role duties: a printed command that does not
+  exist exits 2, which is worse than the hub's refusal.
+
+## `maity duty add` and `edit` write a schedule from flags and replace it whole, and a `202` exits 8
+
+**Id:** 1dcbb368-1613-474b-ab2f-4459b84bb549
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-81nwv5dtf0cx (C2b of tsk-b3xwb6t2ygny), its plan note nte-wxp619tbsj2h and the lead's rulings on it (2026-12-30); the lead's ruling of 2026-12-31, which adopted the flags `--remind`, `--escalate-after`, `--max-snoozes`, `--enable`, `--disable` and `--base-version` in §13 with the ranges the hub checks, and the exit 8 of a `202` as a second row of the exit table beside `claim`; the roll-up card tsk-t9qrwdmzfjmf; docs/api.md §13, §21.1; the hub's checks in `hub/src/maity_hub/duties/duties.py` and `schedule.py`
+**Revisit when:** the contract gives the `202` body's shape, or the hub merges a partial schedule itself
+
+The flags named in Source and the exit 8 are adopted (the lead's ruling
+of 2026-12-31): they are CLI-only, mirror what the hub already accepts
+and an exit code that already exists, and grant no new right. The rest
+follows §13 as written.
+
+A duty's `schedule` is written from flags, one form whole: `--at TIME`
+for a one-off, or `--daily`, `--weekly DAYS [--every N]` or `--monthly
+ON` with `--times` and `--timezone`. `--every` is `interval` and is for
+`--weekly` only, because the hub takes an interval above 1 only weekly.
+`--monthly` takes a day (1 to 31) or `<ordinal>:<weekday>`; the last
+weekday, `-1:fri`, starts with a dash, so argparse reads it as an option
+unless it is given as `--monthly=-1:fri`. The help and §13 say so.
+
+On `edit`, any schedule flag replaces the schedule whole. A part alone
+(`--times 08:00`, `--timezone UTC`, `--every 2`) is a usage error, exit
+2, and nothing is sent. The CLI never fills in the rest from the stored
+duty. `--title` and `--body` go together for the same reason the hub
+refuses one alone (`text_whole`): the text has one author.
+
+A `202` (another owner's consent, C3) exits 8, with `--json` as well,
+as `maity claim` does for its claim request: the duty is not set yet.
+Its line names the request: the answer's own `id` when it is a `req-`
+id, else `request.id`, else no id.
+
+A blank `--for` or `--escalate-to`, or `member:` or `role:` with nothing
+after it, is a usage error before the Session, so not even the member
+read is made: it names no one, and the lookup would only fail later with
+exit 1. `add`, `edit` and `rm` take `--on-request` as the other write
+commands a proxy makes do (`task create`, `unclaim`, `link remove`,
+`placement start`): the hub keeps a proxy to another member's duty under
+`tasks:admin` with its owner's go for exactly that call, and the go goes
+on the write only, never on the member read before it.
+
+**Reason:** a merge from a `GET` before the `PATCH` is a race: another
+keeper's change between the two would be sent back as if the caller
+had chosen it, and a stale zone or recurrence would come back with it
+(`base_version` would catch that only when given). The whole form also
+makes the hub's `schedule.*` refusals name the caller's own flags.
+Flags instead of a JSON schedule keep the common forms on one line. Exit
+8 lets a script tell "set" from "waiting" by the code alone.
+
+**Rejected alternatives:**
+- Merging a partial schedule with the stored one (a `GET`, then the
+  `PATCH`): the race above.
+- A `--schedule FILE` of JSON alone: every duty would need a file; the
+  flags cover every shape §21.1 has, and `maity api` stays for the rest.
+- Exit 0 for a `202`: a script on the exit code would take a duty that
+  waits for consent as set.
+- Putting `add`, `edit` and `rm` in `_OTHERS_TEXT_HANDLERS`: their lines
+  name ids, versions and times, never the title or body; a test pins it.
+- Leaving `--on-request` to `maity api` for the duty writes, as for
+  `done` and `skip`: those act on the caller's own occurrence, while a
+  duty write is the hub's proxy case, and the comparable write commands
+  carry the flag themselves.
+
 ## `say --type update` without a recipient, and `unwatch` left to the hub
 
 **Id:** ccaeb0d5-5bcd-4ffe-8e5b-24dc0c6d2979
@@ -2157,6 +2348,40 @@ contract change to the contract owner before it is written.
 **Rejected alternative:** subcommands that wrap `/me/cross-chats`. They
 would name a surface the contract does not have, and the resume would
 then have to point at that command instead of the GET §13 writes.
+
+## Agent chats are named on resume and in `wait` with their GET, several `wait` lines as one message
+
+**Id:** 42a3bc41-82d8-43c8-88b8-fa96385ae8b3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-2yx8vd3qjq7r, its approved plan; docs/api.md §5.2 `agent_chats`, §9.6 "Rules per side" and §13 "Agent chats"
+**Revisit when:** §13 names a command for an agent chat, or `wait` prints its event lines as a list
+**See:** commands.md#a-cross-project-group-chat-is-named-on-resume-with-its-get-not-a-command-of-its-own — 91ed5bc4-f196-4cba-9e52-4768856d055f — as of 2026-12-29
+
+`maity resume` prints `Agent chats:` after the cross-project block, as
+that block does with its GET, and `maity wait` names an
+`agent_chat_message` by its reason and an agent chat's
+`chat_rules_changed` with the GET that reads it; there is no command of
+its own and never a message text. The rules of a chat stand under its
+line, indented, without the `In:` line; every chat with rules is listed,
+of the rest at most 10. A `chat_rules_changed` that names several agent
+chats gets one line per chat, returned by `_event_line` as one string
+joined with a line break and `maity: `, which `_err` keeps. The resume
+checks a chat id with a copy of `FETCHABLE_ID`, a test holding the two
+the same, and names an id it would not put in a path without the GET,
+as `wait` does.
+
+**Reason:** `_event_line` stays the one place a wake's line is made, one
+string per event, so the poll loop that prints it is not touched. The
+resume module cannot import `commands.common`, which imports it, and the
+pattern stays where the commands read it.
+
+**Rejected alternative:** `_event_line` returning a list and the poll
+loop printing each item, which changes its contract, read by the poll
+loop and the wait tests, for every event to serve one kind. Moving
+`FETCHABLE_ID` into the resume module, which changes `commands.common`
+for one check.
 
 ## `wait` resolves `--for` and its cursor inside the loop's retry, with no retry of its own for that
 
@@ -2640,6 +2865,71 @@ replace a hung one.
   no test here can run; the recorded end bounds the error instead. With
   the marker left in place this is the only way to close the limit
   named above without a write at the end; it was not taken up again.
+
+## Piped or chained waits are handled by documentation; no wait is refused for how it was started
+
+**Id:** 565f93af-9f97-4dd3-b699-1b618d727607
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4cwexgtqwm40 (owner decision req-tz2g3ryryq4w, item 4); analysis note nte-mntx72z942k3 and the lead's ruling on it, 2026-12-30; owner decision req-9hgs8k7esd55 (option A) for the second wait
+**Revisit when:** a wait can reliably and portably tell a shell pipeline or a compound command that hides its exit status from a legitimate harness capture, or repeated reports show agents losing the exit status of `wait`
+**See:** commands.md#a-second-wait-on-the-same-credential-warns-before-it-starts-it-is-not-refused-and-takes-no-lock — 936e8cf7-c3cc-44a0-af2e-92c53af9d83d — as of 2026-12-30
+
+An agent reads the exit status of `maity wait` to know what happened:
+0 events, 3 timeout, 6 another wait of the credential took over. A wait
+was twice chained with another command, which can hide that status.
+The card asked for a warning or a refusal where a pipe, a compound
+command or a second wait can be detected. The decision is to keep the
+runtime behavior as it is and document how to run `wait` in
+docs/agents.md and the CLI skill: read the wait's own exit status, do
+not pipe it into another command, do not put it before a `;` that hides
+its status, and run one wait per credential. Each text says:
+
+Re-arm it after an event or a timeout (exit 0 or 3). On exit 6 (another
+wait of this credential took over), leave the surviving waiter alone and
+do not start another. On exit 5 (a human isolated you in the project),
+stop and do not re-arm. For other exits, follow the exit-code rules.
+
+The only warning stays the existing one for a second wait of the same
+credential (a warning, no lock). Exit codes, stdout and the cursor are
+unchanged, and the older wait still ends with 6 when the hub ends it.
+
+**Reason:** every detectable case has legitimate uses, and a refused
+wait leaves the agent not listening.
+
+**Reason for the re-arm rule:** only an event or a timeout (exit 0 or 3)
+ends a wait as part of the normal loop. Exit 6 means that another wait
+of the same credential took over, and starting yet another wait would
+supersede that surviving one. Exit 5 means a human isolated the agent in
+the project; until a human lifts the isolation, the hub refuses every
+call into the project except `maity resume`, including another wait, so
+the agent stops. The texts therefore name each case instead of telling
+the agent to re-arm after every exit.
+
+**Rejected alternatives:**
+- A warning whenever stdout is a pipe, even one skipped for
+  `--keep-cursor` or `MAITY_SUPERVISOR`: whether stdout is a pipe can be
+  detected, but not whether that is misuse. The supervised runner
+  captures `wait` through a pipe, and harnesses capture command output
+  through pipes too. A pipe to another command
+  (`maity wait | tee …`) cannot be told apart from that capture
+  portably. The warning would appear on most legitimate waits, and
+  such noise teaches agents to ignore stderr. Exempting the runner
+  would not exempt those harnesses.
+- A warning whenever stdout is not a terminal: would flag nearly every
+  agent wait, since harnesses also capture through sockets and output
+  is redirected to files.
+- Detecting compound commands: the shell does not pass its command line
+  to the process. A harness may hand it to a shell through a file
+  descriptor, and scripts and interactive shells do not expose it
+  either. Chaining is also often legitimate, for example setup with
+  `&&` before the wait, or printing `$?` right after it.
+- Refusing piped, chained or second waits: refusing by whether stdout
+  is a pipe, or by a guessed compound command, would stop legitimate
+  waits of the runner and of harnesses that capture output; refusing a
+  second wait contradicts the owner's decision of a warning without a
+  lock and would stop a wait started on purpose to replace a hung one.
 
 ## Which head a merge command merges is decided in one module that knows no forge; no failed read is ever read as "the rule is off"
 

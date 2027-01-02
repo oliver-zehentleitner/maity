@@ -70,27 +70,25 @@ window.Maity = window.Maity || {};
 
   function notListeningForm(settings, saved) {
     const nl = settings.not_listening;
-    const mode = h("select", { id: "not-listening-mode", "aria-describedby": "not-listening-mode-error" },
-      MODES.map((v) => h("option", { value: v }, MODE_LABELS[v])));
-    mode.value = nl.mode;
-    const minutes = h("input", { id: "not-listening-minutes", type: "number", min: String(MINUTES.min), max: String(MINUTES.max), step: "1",
-      required: true, "aria-describedby": "not-listening-minutes-hint not-listening-minutes-error" });
-    minutes.value = String(nl.minutes);
-    const errors = {
-      mode: h("p", { class: "field-error", id: "not-listening-mode-error", role: "alert" }),
-      minutes: h("p", { class: "field-error", id: "not-listening-minutes-error", role: "alert" }),
+    const fields = {
+      mode: M.dom.field("not-listening-mode", M.t("notify.nl.mode"), h("select", null, MODES.map((v) => h("option", { value: v }, MODE_LABELS[v])))),
+      minutes: M.dom.field("not-listening-minutes", M.t("notify.nl.minutes"),
+        h("input", { type: "number", min: String(MINUTES.min), max: String(MINUTES.max), step: "1", required: true }),
+        M.t("notify.nl.minutes_hint", { min: String(MINUTES.min), max: String(MINUTES.max) })),
     };
+    const mode = fields.mode.input, minutes = fields.minutes.input;
+    mode.value = nl.mode;
+    minutes.value = String(nl.minutes);
     const status = M.statusLine();
     const button = h("button", { type: "submit" }, M.t("notify.save"));
-    const fail = (field, text) => { errors[field].textContent = text; (field === "mode" ? mode : minutes).setAttribute("aria-invalid", "true"); };
+    const fail = (field, text) => fields[field].say(text);
     return h("form", {
       class: "not-listening-settings",
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
         if (button.disabled) return;
-        Object.values(errors).forEach((x) => { x.textContent = ""; });
-        mode.removeAttribute("aria-invalid"); minutes.removeAttribute("aria-invalid");
+        Object.values(fields).forEach((f) => f.clear());
         const n = Number(minutes.value);
         if (!minutesOk(n)) { fail("minutes", range()); minutes.focus(); return; }
         const patch = {};
@@ -106,9 +104,9 @@ window.Maity = window.Maity || {};
           mode.value = nl.mode; minutes.value = String(nl.minutes);
           status.ok(M.t("notify.saved"));
         } catch (err) {
-          const fields = M.dom.invalidFields(err);
-          if (fields && fields["not_listening.minutes"]) fail("minutes", range());
-          if (fields && fields["not_listening.mode"]) fail("mode", M.t("notify.mode.unknown"));
+          const refused = M.dom.invalidFields(err);
+          if (refused && refused["not_listening.minutes"]) fail("minutes", range());
+          if (refused && refused["not_listening.mode"]) fail("mode", M.t("notify.mode.unknown"));
           status.fail(M.t("notify.not_saved"), err);
         }
         button.disabled = false;
@@ -116,10 +114,7 @@ window.Maity = window.Maity || {};
     },
     h("h3", null, M.t("notify.nl.title")),
     h("p", { class: "hint" }, M.t("notify.nl.hint")),
-    h("label", { for: "not-listening-mode" }, M.t("notify.nl.mode")), mode, errors.mode,
-    h("label", { for: "not-listening-minutes" }, M.t("notify.nl.minutes")), minutes,
-    h("p", { class: "hint", id: "not-listening-minutes-hint" }, M.t("notify.nl.minutes_hint", { min: String(MINUTES.min), max: String(MINUTES.max) })),
-    errors.minutes,
+    fields.mode.nodes, fields.minutes.nodes,
     button, status.el);
   }
   M.notListening = { MINUTES, minutesOk, range };
@@ -136,26 +131,21 @@ window.Maity = window.Maity || {};
     function draw() {
       const email = settings.email;
       const confirmed = !!(email.address && email.verified_at);
-      const input = h("input", { id: "mail-address", type: "email", autocomplete: "email", spellcheck: "false",
-        "aria-describedby": "mail-address-error" });
+      const fields = {
+        address: M.dom.field("mail-address", M.t("mail.address.label"),
+          h("input", { type: "email", autocomplete: "email", spellcheck: "false" })),
+        password: M.dom.field("mail-address-password", M.t("mail.address.password"),
+          h("input", { type: "password", autocomplete: "current-password" }), M.t("mail.address.password_hint")),
+      };
+      const input = fields.address.input, password = fields.password.input;
       input.value = email.pending_address || email.address || "";
-      const password = h("input", { id: "mail-address-password", type: "password", autocomplete: "current-password",
-        "aria-describedby": "mail-address-password-hint mail-address-password-error" });
-      const errors = {
-        address: h("p", { class: "field-error", id: "mail-address-error", role: "alert" }),
-        password: h("p", { class: "field-error", id: "mail-address-password-error", role: "alert" }),
-      };
-      const fail = (field, text) => {
-        errors[field].textContent = text;
-        (field === "address" ? input : password).setAttribute("aria-invalid", "true");
-      };
+      const fail = (field, text) => fields[field].say(text);
       const buttons = [];
       // Changing or removing the verified address is a sensitive call (§2.8.4): the second factor is asked for here.
       const stepSlot = h("div", { class: "step-up-slot", hidden: true });
       // One PATCH of the address; the page follows the hub's answer, a held change included.
       async function send(address, busy) {
-        Object.values(errors).forEach((x) => { x.textContent = ""; });
-        input.removeAttribute("aria-invalid"); password.removeAttribute("aria-invalid");
+        Object.values(fields).forEach((f) => f.clear());
         const body = { email: { address } };
         if (confirmed && password.value) body.current_password = password.value;
         buttons.forEach((b) => { b.disabled = true; });
@@ -171,10 +161,10 @@ window.Maity = window.Maity || {};
           else say(M.t("mail.address.sent", { address }));
         } catch (err) {
           if (err.code === "cancelled") { status.done(); buttons.forEach((b) => { b.disabled = false; }); return; }
-          const fields = M.dom.invalidFields(err);
-          if (fields && fields["email.address"]) fail("address", M.t("mail.address.invalid"));
-          if (fields && fields.current_password === "required") fail("password", M.t("mail.address.password_required"));
-          if (fields && fields.current_password === "mismatch") fail("password", M.t("mail.address.password_wrong"));
+          const refused = M.dom.invalidFields(err);
+          if (refused && refused["email.address"]) fail("address", M.t("mail.address.invalid"));
+          if (refused && refused.current_password === "required") fail("password", M.t("mail.address.password_required"));
+          if (refused && refused.current_password === "mismatch") fail("password", M.t("mail.address.password_wrong"));
           // A session not in good standing may not replace a held change (§2.6.3): said with the
           // way to the sessions, which decide it. A session too young gets no refusal from a PATCH,
           // the hub holds its change instead, so that reason never comes here.
@@ -230,11 +220,8 @@ window.Maity = window.Maity || {};
             send(address, M.t("mail.address.sending"));
           },
         },
-        h("label", { for: "mail-address" }, M.t("mail.address.label")), input, errors.address,
-        confirmed ? [
-          h("label", { for: "mail-address-password" }, M.t("mail.address.password")), password,
-          h("p", { class: "hint", id: "mail-address-password-hint" }, M.t("mail.address.password_hint")), errors.password,
-        ] : null,
+        fields.address.nodes,
+        confirmed ? fields.password.nodes : null,
         stepSlot, h("div", { class: "actions" }, save, again, remove)),
         status.el);
     }
@@ -269,7 +256,8 @@ window.Maity = window.Maity || {};
           content ? h("label", { class: "check", for: content.id }, content, " " + M.t("mail.content")) : null,
           h("p", { class: "field-error", id: "mail-mode-" + k + "-error", role: "alert" }));
       });
-      const dailyAt = h("input", { id: "mail-daily-at", type: "time", required: true, "aria-describedby": "mail-daily-at-error" });
+      const daily = M.dom.field("mail-daily-at", M.t("mail.daily_at"), h("input", { type: "time", required: true }));
+      const dailyAt = daily.input;
       dailyAt.value = email.daily_at || "";
       const weeklyOn = h("select", { id: "mail-weekly-on" }, WEEKDAYS.map((d) => h("option", { value: d }, WEEKDAY_LABELS[d])));
       weeklyOn.value = email.weekly_on || "mon";
@@ -298,11 +286,10 @@ window.Maity = window.Maity || {};
       // field shows while one is being turned on without a factor, and after the hub asked for it.
       const turningOn = () => (signIn.checked && email.sign_in_link === false) || (reset.checked && email.password_reset === false);
       let factor = false, asked = false;
-      const password = h("input", { id: "mail-paths-password", type: "password", autocomplete: "current-password",
-        "aria-describedby": "mail-paths-password-hint mail-paths-password-error" });
-      const passwordBox = h("div", { class: "mail-paths-password" },
-        h("label", { for: "mail-paths-password" }, M.t("mail.address.password")), password,
-        h("p", { class: "hint", id: "mail-paths-password-hint" }, M.t("mail.paths.password_hint")));
+      const passwordField = M.dom.field("mail-paths-password", M.t("mail.address.password"),
+        h("input", { type: "password", autocomplete: "current-password" }), M.t("mail.paths.password_hint"));
+      const password = passwordField.input;
+      const passwordBox = h("div", { class: "mail-paths-password" }, passwordField.nodes);
       const showPassword = () => {
         passwordBox.hidden = !turningOn() || (factor && !asked);
         if (passwordBox.hidden) password.value = "";
@@ -316,14 +303,14 @@ window.Maity = window.Maity || {};
         factor = Boolean(sf && sf.via);
         showPassword();
       }, () => { /* the stricter sentence stays */ });
-      const errors = {
-        daily_at: h("p", { class: "field-error", id: "mail-daily-at-error", role: "alert" }),
-        quiet_hours: h("p", { class: "field-error", id: "mail-quiet-error", role: "alert" }),
-        password: h("p", { class: "field-error", id: "mail-paths-password-error", role: "alert" }),
+      // Quiet hours' one error stands for both of its times (and marks the first), so it is built here.
+      const quietError = h("p", { class: "field-error", id: "mail-quiet-error", role: "alert" });
+      const quietHours = {
+        say: (text) => { quietError.textContent = text; quietFrom.setAttribute("aria-invalid", "true"); },
+        clear: () => { quietError.textContent = ""; quietFrom.removeAttribute("aria-invalid"); },
       };
-      const fieldOf = { daily_at: dailyAt, quiet_hours: quietFrom, password };
-      append(passwordBox, errors.password);
-      const fail = (field, text) => { errors[field].textContent = text; fieldOf[field].setAttribute("aria-invalid", "true"); };
+      const fieldOf = { daily_at: daily, quiet_hours: quietHours, password: passwordField };
+      const fail = (field, text) => fieldOf[field].say(text);
       const button = h("button", { type: "submit" }, M.t("notify.save"));
       const stepSlot = h("div", { class: "step-up-slot", hidden: true });
       const form = h("form", {
@@ -332,8 +319,7 @@ window.Maity = window.Maity || {};
         onsubmit: async (e) => {
           e.preventDefault();
           if (button.disabled) return;
-          Object.values(errors).forEach((x) => { x.textContent = ""; });
-          Object.values(fieldOf).forEach((x) => x.removeAttribute("aria-invalid"));
+          Object.values(fieldOf).forEach((f) => f.clear());
           box.querySelectorAll(".mail-kind .field-error").forEach((x) => { x.textContent = ""; });
           if (!HHMM.test(dailyAt.value)) { fail("daily_at", M.t("mail.time.invalid")); dailyAt.focus(); return; }
           if (quiet.checked && !(HHMM.test(quietFrom.value) && HHMM.test(quietTo.value))) { fail("quiet_hours", M.t("mail.time.invalid")); quietFrom.focus(); return; }
@@ -408,7 +394,7 @@ window.Maity = window.Maity || {};
       },
       h("fieldset", { class: "mail-kinds" }, h("legend", null, M.t("mail.kinds.legend")), rows),
       h("p", { class: "hint" }, M.t("mail.kinds.hint")),
-      h("label", { for: "mail-daily-at" }, M.t("mail.daily_at")), dailyAt, errors.daily_at,
+      daily.nodes,
       h("label", { for: "mail-weekly-on" }, M.t("mail.weekly_on")), weeklyOn,
       // The time zone is the account's, set under Settings (docs/api.md §18.4).
       h("p", { class: "hint mail-timezone-link" }, email.timezone
@@ -417,7 +403,7 @@ window.Maity = window.Maity || {};
       h("fieldset", { class: "mail-quiet" }, h("legend", null, M.t("mail.quiet.legend")),
         h("label", { class: "check", for: "mail-quiet" }, quiet, " " + M.t("mail.quiet.on")),
         h("label", { for: "mail-quiet-from" }, M.t("mail.quiet.from")), quietFrom,
-        h("label", { for: "mail-quiet-to" }, M.t("mail.quiet.to")), quietTo, errors.quiet_hours),
+        h("label", { for: "mail-quiet-to" }, M.t("mail.quiet.to")), quietTo, quietError),
       h("label", { class: "check", for: "mail-hold-while-online" }, hold, " " + M.t("mail.hold_while_online")),
       h("p", { class: "hint" }, M.t("mail.hold_while_online.hint")),
       h("label", { class: "check", for: "mail-sign-in-link" }, signIn, " " + M.t("mail.sign_in_link")),
