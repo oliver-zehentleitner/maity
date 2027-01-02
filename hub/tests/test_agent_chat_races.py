@@ -411,9 +411,11 @@ _NO_INNODB = {1286, 1289}  # ER_UNKNOWN_STORAGE_ENGINE, ER_FEATURE_DISABLED
 _EXCERPT_LINES = 40
 _SECTION_RULE = re.compile(r"^-{3,}$")
 _SECTION_NAME = re.compile(r"^[A-Z][A-Z0-9 /_-]*$")
+_FOOTER_RULE = re.compile(r"^={3,}$")  # the rule under END OF INNODB MONITOR OUTPUT
 _RECORD_LOCK = re.compile(r"\bRECORD LOCKS\b.*?\bindex (\S+) of table (\S+)")
 _SHARED = re.compile(r"\block mode S\b")
 _END_OF_STATUS = "END OF INNODB MONITOR OUTPUT"
+_TRUNCATED = "... truncated..."  # the server's mark where it cut the list of transactions
 
 
 @dataclass
@@ -501,31 +503,41 @@ def _unquoted(name: Any) -> str:
 
 def _transactions(status: str) -> list[str] | None:
     """The lines of the status output's TRANSACTIONS section, between its heading (a rule,
-    `TRANSACTIONS`, a rule) and the next heading. None when the output was truncated (the
-    server's "...truncated..." mark) or cut short (no end mark), or has no such section."""
-    if "truncated" in status.lower() or _END_OF_STATUS not in status:
-        return None
+    `TRANSACTIONS`, a rule) and the next heading or the footer. The footer is structure: a
+    rule of `-`, `END OF INNODB MONITOR OUTPUT` on a line of its own, a rule of `=`, as the
+    server prints it last; the last such footer counts. Statement text (arbitrary SQL, which
+    may quote the footer's words) is never a boundary. None when the output was cut short
+    (no footer), has no such section, or was truncated: the server then cuts the list of
+    transactions and writes its mark `... truncated...` on a line of its own there, inside
+    the section, and keeps the footer. The mark is only that line: a statement's
+    `paths_truncated` is no cut."""
     lines = [line.rstrip() for line in status.splitlines()]
 
-    def heading(i: int, name: re.Pattern[str] | str) -> bool:
+    def heading(
+        i: int, name: re.Pattern[str] | str, below: re.Pattern[str] = _SECTION_RULE
+    ) -> bool:
         if not 0 < i < len(lines) - 1:
             return False
         middle = lines[i].strip()
         named = middle == name if isinstance(name, str) else name.match(middle) is not None
-        return named and all(_SECTION_RULE.match(lines[j].strip()) for j in (i - 1, i + 1))
+        return (
+            named
+            and _SECTION_RULE.match(lines[i - 1].strip()) is not None
+            and below.match(lines[i + 1].strip()) is not None
+        )
 
-    start = next((i + 2 for i in range(len(lines)) if heading(i, "TRANSACTIONS")), None)
+    footers = [i - 1 for i in range(len(lines)) if heading(i, _END_OF_STATUS, _FOOTER_RULE)]
+    if not footers:
+        return None
+    footer = footers[-1]
+    start = next((i + 2 for i in range(footer) if heading(i, "TRANSACTIONS")), None)
     if start is None:
         return None
-    end = next(
-        (
-            i
-            for i in range(start, len(lines))
-            if _END_OF_STATUS in lines[i] or heading(i + 1, _SECTION_NAME)
-        ),
-        len(lines),
-    )
-    return lines[start:end]
+    end = next((i for i in range(start, footer) if heading(i + 1, _SECTION_NAME)), footer)
+    section = lines[start:end]
+    if any(line.strip() == _TRUNCATED for line in section):
+        return None
+    return section
 
 
 def _close_block(status: str, thread_id: int) -> tuple[list[str] | None, str]:
@@ -744,11 +756,87 @@ def test_the_innodb_status_shows_no_wait_of_the_close_on_the_row(capture: Captur
     assert not _status_waits_on_row(other_index, found, "human", opener)
     for row in (opener[:-1], opener[:-1] + "x", "hum-wrb2pxk8cxsp"):
         assert not _status_waits_on_row(status, found, "human", row)
-    truncated = status.replace("LIST OF TRANSACTIONS", "...truncated...\nLIST OF TRANSACTIONS")
+    truncated = status.replace("LIST OF TRANSACTIONS", "... truncated...\nLIST OF TRANSACTIONS")
+    assert truncated != status
     assert not _status_waits_on_row(truncated, found, "human", opener)
+    assert _status_excerpt(truncated, found).startswith("the status output is truncated")
     assert not _status_waits_on_row(_status(block, tail=""), found, "human", opener)  # cut short
     assert _status_excerpt(status, 8) == "no block for thread 8"
     assert _status_excerpt(status, found).startswith(block.splitlines()[0])
+
+
+@CAPTURES
+def test_the_word_truncated_in_a_statement_is_no_truncation_of_the_status(
+    capture: Capture,
+) -> None:
+    """No database: only the server's mark line `... truncated...` in TRANSACTIONS is a cut.
+    Another thread's statement naming `paths_truncated`, and the word in another section,
+    leave the close's wait found."""
+    thread_980 = (
+        "MariaDB thread id 980, OS thread handle 140546973435585, query id 2388 127.0.0.1 root\n"
+    )
+    file_io = "I/O thread 0 state: waiting for completed aio requests (insert buffer thread)\n"
+    status = _status(capture.block)
+    assert thread_980 in status and file_io in status
+    worded = status.replace(
+        thread_980, f"{thread_980}UPDATE card SET paths_truncated = 1 WHERE card.id = 'crd-1'\n"
+    ).replace(file_io, f"{file_io}Pending normal aio reads: 0, truncated: 0\n")
+    assert worded.count("truncated") == 2
+    assert _status_waits_on_row(worded, capture.thread, "human", capture.opener)
+
+
+_FOOTER = (
+    "----------------------------\nEND OF INNODB MONITOR OUTPUT\n============================\n"
+)
+# Another transaction after the close's, in TRANSACTIONS, whose statement quotes the footer's
+# text: on the statement's line, and on a line of its own (a statement may span lines).
+_QUOTING_THE_FOOTER = [
+    "SELECT 'END OF INNODB MONITOR OUTPUT'\n",
+    "SELECT 'x', '\nEND OF INNODB MONITOR OUTPUT\n'\n",
+]
+
+
+def _quoting(status: str, statement: str, then: str = "") -> str:
+    """`status` with thread 12's transaction, running `statement`, last in TRANSACTIONS, then
+    the lines `then`."""
+    anchor = "------------------\n--------\nFILE I/O\n"
+    assert status.count(anchor) == 1
+    other = (
+        "---TRANSACTION 334017, ACTIVE 0 sec\n"
+        "MariaDB thread id 12, OS thread handle 140546973435587, query id 2391 127.0.0.1 root\n"
+        f"{statement}"
+    )
+    return status.replace(anchor, f"------------------\n{other}{then}--------\nFILE I/O\n")
+
+
+@CAPTURES
+@pytest.mark.parametrize("statement", _QUOTING_THE_FOOTER, ids=["inline", "own-line"])
+def test_a_statement_quoting_the_footer_hides_no_truncation(
+    capture: Capture, statement: str
+) -> None:
+    """No database: the footer's text in another transaction's statement ends nothing, so the
+    server's mark `... truncated...` after it, inside TRANSACTIONS, is a cut."""
+    status = _status(capture.block)
+    assert status.endswith(_FOOTER)
+    quoted = _quoting(status, statement)
+    assert _status_waits_on_row(quoted, capture.thread, "human", capture.opener)
+    truncated = _quoting(status, statement, "... truncated...\n")
+    assert not _status_waits_on_row(truncated, capture.thread, "human", capture.opener)
+    assert _status_excerpt(truncated, capture.thread).startswith("the status output is truncated")
+
+
+@CAPTURES
+@pytest.mark.parametrize("statement", _QUOTING_THE_FOOTER, ids=["inline", "own-line"])
+def test_a_statement_quoting_the_footer_is_no_end_of_the_status(
+    capture: Capture, statement: str
+) -> None:
+    """No database: an output cut before its footer is cut short, even with the footer's text
+    in a statement."""
+    status = _quoting(_status(capture.block), statement)
+    cut = status.removesuffix(_FOOTER)
+    assert cut != status and _END_OF_STATUS in cut
+    assert not _status_waits_on_row(cut, capture.thread, "human", capture.opener)
+    assert _status_excerpt(cut, capture.thread).startswith("the status output is truncated")
 
 
 def _nothing_held(engine: Engine, humans: list[str], chats: list[str]) -> None:
