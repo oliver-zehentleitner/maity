@@ -119,6 +119,10 @@ window.Maity = window.Maity || {};
     "PATCH /me/forge/credentials/{credential_id}": (b) => "repositories" in b,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",
+    // The decision model's handlers ask themselves, where the hub does: a PUT after its count,
+    // its body and the instance key; a PATCH only when it loosens, after its body (§11.9).
+    "PUT /me/decision-model": () => false,
+    "PATCH /me/decision-model": () => false,
   };
   const STEP_UP_MATCH = STEP_UP_ROUTES.map((r) => {
     const [verb, template] = r.split(" ");
@@ -3653,6 +3657,8 @@ window.Maity = window.Maity || {};
     if (method === "DELETE" && /^\/me\/agent-chats\/[^/]+$/.test(path)) return true;
     if (method === "POST" && /^\/projects\/[^/]+\/[^/]+\/(invitations|members)$/.test(path)) return true;
     if (method !== "GET" && /^\/me\/identities(\/|$)/.test(path)) return true;
+    // Storing a decision model waits, before its route (unconfirmed.py); its PATCH asks in its handler.
+    if (method === "PUT" && path === "/me/decision-model") return true;
     const b = body || {};
     return method === "PATCH" && path === "/me" && (b.handle !== undefined || b.public_profile === true || b.public_presence === true);
   }
@@ -4783,7 +4789,6 @@ window.Maity = window.Maity || {};
     }],
     ["PUT", /^\/me\/decision-model$/, (m, body, path) => {
       dmHuman(path);
-      dmStepUp(path);
       const s = dmState();
       dmCount(s.puts, 5, path);
       const b = body || {};
@@ -4810,6 +4815,7 @@ window.Maity = window.Maity || {};
       if (b.consent !== true) fields.consent = "required";
       if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
       if (!s.secret_key) fail(409, "secret_key_missing", "the instance has no secret key", path);
+      dmStepUp(path);
       // The test call: what `s.test` names fails it, as the hub's would, and nothing is stored.
       if (s.test) fail(400, "invalid", "the model could not be used", path, { reason: "model_unreachable", why: s.test });
       const at = nowIso();
