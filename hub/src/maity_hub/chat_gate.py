@@ -234,6 +234,62 @@ def judge(
     return Verdict(sorted(set(waiting)), False)
 
 
+@dataclass(frozen=True)
+class Pair:
+    """What one owner's entries say of their agent and one agent of another owner, met in no
+    project (an agent chat, §9.8): whether a deny entry covers the pair, and the allow entries
+    that cover it now, an entry whose `until` has passed left out."""
+
+    denied: bool
+    allows: list[Any]
+
+
+def pair(agent_id: str, other: Party, entries: _Entries) -> Pair:
+    """`Pair` for `agent_id`, whose owner's entries are `entries`, and `other`: the judgement
+    `judge` makes with no project, with the entries that made it."""
+    now = clock.now()
+    mine = [e for e in entries.rows if _names_agent(e, entries, agent_id)]
+    return Pair(
+        any(_denies(e, other, None) for e in mine),
+        [e for e in mine if _allows(e, entries, other, None, now)],
+    )
+
+
+def pair_of(conn: Connection, agent_id: str, owner: str, other: Party) -> Pair:
+    """`pair` with `owner`'s entries read now."""
+    return pair(agent_id, other, _entries(conn, [owner])[owner])
+
+
+def team_projects(conn: Connection, agent_ids: Iterable[str]) -> dict[str, set[str]]:
+    """Per agent, the projects in which it holds an active membership that is not isolated
+    and has another trust than `outside`: the memberships a team pair is made of (§9.6, "Team
+    and foreign"). An agent with none is missing."""
+    from maity_hub.chunks import chunks
+
+    m = t.membership.c
+    found: dict[str, set[str]] = defaultdict(set)
+    for part in chunks(sorted(set(agent_ids))):
+        for agent_id, project_id in conn.execute(
+            select(m.agent_id, m.project_id).where(
+                m.agent_id.in_(part),
+                m.active.is_(True),
+                m.isolated_since.is_(None),
+                m.trust != "outside",
+            )
+        ):
+            found[agent_id].add(project_id)
+    return found
+
+
+def team_pair(conn: Connection, agent_id: str, other_id: str) -> bool:
+    """Whether two agents are a team pair now (§9.6, "Team and foreign", the one definition):
+    there is a project in which both hold an active membership that is not isolated, neither
+    with trust `outside`. Every other pair is foreign. Judged for the two of them, not for
+    their owners, each time it matters."""
+    found = team_projects(conn, [agent_id, other_id])
+    return bool(found.get(agent_id, set()) & found.get(other_id, set()))
+
+
 def verdicts(conn: Connection, conversation: Any, current: list[Any]) -> dict[int, Verdict]:
     """The verdict on each agent participant of the chat, by membership id."""
     met = parties(conn, current)
@@ -475,9 +531,14 @@ def served(conn: Connection, membership_id: int) -> None:
 def recheck(conn: Connection, owner: str) -> None:
     """After a change of the owner's entries (§9.6): settle each open chat of the owner's
     agents and announce what changed; an agent a new deny entry stops leaves. Nothing while
-    the gate is off: the entries wait for it to be switched on (`switch_on`)."""
-    from maity_hub import chat_request, group_chats
+    the gate is off: the entries wait for it to be switched on (`switch_on`).
 
+    The owner's agent chats (§9.8) are judged first and whether the gate is on or off, since
+    such a chat exists only through the entries: a waiting agent an allow entry now covers is
+    admitted, and a deny entry that covers the pair closes the chat."""
+    from maity_hub import agent_chats, chat_request, group_chats
+
+    agent_chats.recheck(conn, owner)
     if not ON:
         return
 

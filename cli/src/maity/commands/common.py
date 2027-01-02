@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from maity import __version__, clonecheck, hub, inclone, onboarding, textsafe, versioninfo
+from maity import __version__, clonecheck, duties, hub, inclone, onboarding, textsafe, versioninfo
 from maity.session import (
     EXIT_OK,
     CommandError,
@@ -72,6 +72,29 @@ def _chat_rules(session: Session, chat: str, budget: float | None = None) -> lis
 FETCHABLE_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,127}", re.ASCII)
 
 OUTAGE_FILE = "outage.json"  # beside state.json, never in it: see `_Outage`
+
+
+def member_names(session: Session, members: list[str], end: float | None = None) -> duties.Lookup:
+    """member id -> (name, kind), one `GET …/members/{id}` each, for the authors and holders a
+    duty line names (the hub sends bare ids, §21.1); `duty` and `wait` both read them. `end`
+    (time.monotonic) bounds the reads, as `wait` bounds its own; a member the hub does not
+    answer for keeps its id."""
+    found: duties.Lookup = {}
+    for member in members:
+        if member in found or not FETCHABLE_ID.fullmatch(member):
+            continue
+        budget = None if end is None else end - time.monotonic()
+        if budget is not None and budget < 0.5:
+            break
+        try:
+            path = session.project_path("members", member)
+            view = session.client.call("GET", path, timeout=budget)
+        except hub.HubError:
+            continue
+        if textsafe.get(view, "id") == member:
+            kind = textsafe.get(view, "kind")
+            found[member] = (onboarding.label(view), kind if isinstance(kind, str) else None)
+    return found
 
 
 def _utc_now() -> datetime:
@@ -236,7 +259,12 @@ QUIET_REFUSAL = (
 
 
 def _placed_read(
-    given: str, flag: str, limit: int = PLACED_READ_MAX, *, quiet: bool = False
+    given: str,
+    flag: str,
+    limit: int = PLACED_READ_MAX,
+    *,
+    quiet: bool = False,
+    file_option: str | None = None,
 ) -> bytes | None:
     """Under a placement: the bytes of the file `given` names, read only inside the clone,
     outside its `.git`, or in the placement's scratch when it has one, never through a link
@@ -253,13 +281,25 @@ def _placed_read(
     except (clonecheck.Refused, inclone.Refused) as exc:
         if quiet:  # nothing of the path, not even one of its names
             raise UsageError(f"{flag}: {QUIET_REFUSAL}") from None
+        if isinstance(exc, clonecheck.PinRefused):
+            problem = "is not set" if exc.missing else "is invalid (expected ASCII digits)"
+            raise UsageError(
+                f"{file_option or flag}: {exc.name} {problem} in this command's environment,"
+                " so the file was not read. Unlike input that reads no file, reading a file"
+                f" needs {clonecheck.GIT_DEVICE_ENV} and {clonecheck.GIT_INODE_ENV} to identify"
+                " the clone's .git and refuse files inside it. Run the command with the"
+                " environment the runner gave the session, or ask the runner's operator to"
+                " upgrade the runner and restart the placement."
+            ) from None
         raise UsageError(str(exc)) from None
 
 
-def _placed_text(given: str, flag: str, *, quiet: bool = False) -> str | None:
+def _placed_text(
+    given: str, flag: str, *, quiet: bool = False, file_option: str | None = None
+) -> str | None:
     """`_placed_read` as text, as `Path.read_text` gives it (UTF-8, universal newlines);
     UnicodeDecodeError when it is not UTF-8. None outside a placement."""
-    data = _placed_read(given, flag, quiet=quiet)
+    data = _placed_read(given, flag, quiet=quiet, file_option=file_option)
     if data is None:
         return None
     return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
@@ -320,6 +360,15 @@ _RFC3339 = re.compile(
 _NO_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?", re.ASCII)
 
 
+def _span(seconds: int) -> str:
+    """A limit of `cli_time` in words: whole days as days (`7 days`, `366 days`), else
+    seconds."""
+    if seconds % 86400 == 0:
+        days = seconds // 86400
+        return f"{days} day" if days == 1 else f"{days} days"
+    return f"{seconds} seconds"
+
+
 def cli_time(flag: str, value: str, direction: int, now: float | None = None,
              limit: int | None = None) -> str:  # fmt: skip
     """A time option as RFC 3339 in UTC with `Z`: a timestamp with an offset (converted), or
@@ -333,7 +382,7 @@ def cli_time(flag: str, value: str, direction: int, now: float | None = None,
         d, h, m, s = (int(g or 0) for g in match.groups())
         seconds = ((d * 24 + h) * 60 + m) * 60 + s
         if limit is not None and seconds > limit:
-            raise UsageError(f"{flag} {value!r}: at most 7 days ahead")
+            raise UsageError(f"{flag} {value!r}: at most {_span(limit)} ahead")
         base = time.time() if now is None else now
         try:
             moment = datetime.fromtimestamp(base + direction * seconds, tz=UTC)
@@ -397,11 +446,11 @@ def _reason_last(stop: dict[str, Any]) -> str:
 _BOM = "\ufeff"
 
 
-def _read_text_file(path: str, flag: str) -> str:
+def _read_text_file(path: str, flag: str, *, file_option: str | None = None) -> str:
     """The file's text, less a leading byte order mark. Under a placement only a file in the
     clone or the placement's scratch (_placed_read)."""
     try:
-        placed = _placed_text(path, flag)
+        placed = _placed_text(path, flag, file_option=file_option)
         if placed is not None:
             return placed.removeprefix(_BOM)
         return Path(path).read_text(encoding="utf-8").removeprefix(_BOM)

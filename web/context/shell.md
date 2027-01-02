@@ -1252,8 +1252,8 @@ does not redraw the setup, and a running maintenance window's 503 (the window le
 through and refuses the head) tells `M.onMaintenance` nothing. Where the drawing returns early (a
 visitor's page, the second factor's step, the setup, a pending account, a window's full page, a
 project's earlier address) the answer is dropped. A drawing that is known at its boot to lead on
-before the context asks no head at all: the root and the sign-in, the second factor's own address,
-and a public page's `?report` that leads a member to the Overview; the page it leads to asks its
+before the context asks no head at all: the root and the sign-in, the second factor's own address
+and its mail's link (`/sign-in/second-factor/email`), and a public page's `?report` that leads a member to the Overview; the page it leads to asks its
 own. Where the drawing reaches the context, the session is known and no running window held the
 page, and a quiet head that met a 401, a 403, an ended session or a window's 503 is asked once more
 through the usual handling, but only by the drawing that stands (or the switch that took that head).
