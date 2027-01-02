@@ -13155,6 +13155,18 @@
     "en": "b0ec8d5d63b1f34b",
     "text": "f556b4ac49804c12"
   },
+  "memory.soul.conflict": {
+    "en": "2f7039dae0ac7dda",
+    "text": "2a1cd57c32d243a0"
+  },
+  "memory.soul.conflict_unread": {
+    "en": "99fd81d0b59db3a4",
+    "text": "9972a585ad90122f"
+  },
+  "memory.soul.current": {
+    "en": "2fe96605691a6cba",
+    "text": "ea21702bf1cd129c"
+  },
   "memory.soul.none": {
     "en": "ab49ec12f563a99d",
     "text": "06da75c7c0ac099b"

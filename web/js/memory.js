@@ -210,28 +210,60 @@ window.Maity = window.Maity || {};
     const text = h("textarea", { id, rows: "8" });
     const facts = h("p", { class: "hint" });
     const versions = h("ul", { class: "soul-versions" });
-    const show = (soul) => {
-      text.value = soul.markdown;
+    // The version the owner's text is written on (§19.1 base_version): the one read, then the one
+    // saved, or after a conflict the one now current. Save waits until there is one: a write before
+    // the read would replace a soul nobody here has seen.
+    let base = null;
+    // After a conflict: the soul as it is now, beside the owner's own text, which stays in the field.
+    const current = h("div", { class: "soul-current", hidden: true });
+    const seen = (soul) => {
+      base = soul.version;
       append(clear(facts), soul.version
         ? M.tn("memory.soul.version", { version: soul.version, who: authorOf(ctx, soul.by), when: formatTime(soul.updated_at) })
         : M.t("memory.soul.none"));
     };
+    const show = (soul) => {
+      text.value = soul.markdown;
+      seen(soul);
+      clear(current).hidden = true;
+    };
     const save = h("button", { type: "submit", class: "primary" }, M.t("memory.soul.save"));
+    save.disabled = true;
+    // Another write came first (another tab, or the agent itself): nothing was saved. The soul is
+    // read again and shown below the field; the next Save writes the owner's text on that version.
+    async function conflict(err) {
+      const d = err.details || {};
+      let now;
+      try {
+        now = await M.api.get(path);
+      } catch (readErr) {
+        // Nothing was saved and `base` stays on the version read, so the next Save is refused again.
+        status.fail(M.t("memory.soul.conflict_unread"), readErr);
+        return;
+      }
+      seen(now);
+      append(clear(current), h("p", { class: "hint" }, M.t("memory.soul.current", { version: now.version })),
+        h("pre", { class: "memory-text" }, now.markdown));
+      current.hidden = false;
+      status.fail(M.t("memory.not_done"), { message: M.t("memory.soul.conflict", { base: d.base_version, current: now.version }) });
+    }
     const form = h("form", { class: "soul-form", onsubmit: async (e) => {
       e.preventDefault();
+      if (base === null) return;
       save.disabled = true;
       status.busy(M.t("memory.soul.saving"));
       try {
-        show(await M.api.put(path, { markdown: text.value }));
+        show(await M.api.put(path, { markdown: text.value, base_version: base }));
         status.ok(M.t("memory.soul.saved"));
       } catch (err) {
-        status.fail(M.t("memory.not_done"), said(err));
+        if (err.status === 409 && err.code === "conflict") await conflict(err);
+        else status.fail(M.t("memory.not_done"), said(err));
       } finally {
-        save.disabled = false;
+        save.disabled = base === null;
       }
     } },
     h("div", { class: "field" }, h("label", { for: id }, M.t("memory.soul.text", { name: member.display_name })), text),
-    facts, h("div", { class: "actions" }, save), status.el);
+    facts, current, h("div", { class: "actions" }, save), status.el);
     const earlier = h("details", { class: "soul-earlier" }, h("summary", null, M.t("memory.soul.versions")), versions);
     earlier.addEventListener("toggle", async () => {
       if (!earlier.open) return;
@@ -253,6 +285,7 @@ window.Maity = window.Maity || {};
       status.busy(M.t("memory.loading"));
       try {
         show(await M.api.get(path));
+        save.disabled = false;
         status.done();
       } catch (err) {
         read = false;

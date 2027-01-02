@@ -153,6 +153,42 @@ The tab row's room on a phone, the argument of f9ef2098, was outweighed by one p
 
 **Rejected alternatives:** keeping the role section on Mine beside the view: two places for one store. Three separate views: the reader asks what was written, not in which store.
 
+## The owner's soul editor keeps their text on a conflict, shows the current soul below it, and the next Save writes over it
+
+**Id:** 5b53efa0-d727-43a8-815c-629ee093c5d8
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** card tsk-aathrwaz3qdn ("re-read the soul, then save on the current version"); PR #2933 and its review; contract in docs/api.md §19.1
+**See:** https://github.com/oliver-zehentleitner/maity — 23035cb0-307b-41bf-ba40-f9bfce3cc78a — as of 2026-12-31
+**See:** board.md#a-note-is-edited-in-place-in-the-card-panel-remove-asks-its-reason-as-a-chat-removal-does — 5260ca07-539c-40fb-bdcb-5cd21d3c181e — as of 2026-12-31
+**Revisit when:** the soul editor gets a diff or a choice between the two texts, or the hub drops a write without `base_version`
+
+The owner's soul editor (`js/memory.js`) writes on the version it read (`base_version`). When the
+hub refuses a stale save as `conflict`, nothing is saved: the owner's text stays in the field, the
+soul is read again and shown in full below it, the message names both versions, and the next
+ordinary Save writes the owner's text over the version just read. There is no button to take the
+current text, no merge and no diff. Save waits until the soul is read once, because the hub still
+takes an owner's write without `base_version` (§19.1, a transition) and a write before the read
+would replace a soul nobody here has seen.
+
+**Reason:** the card asked for exactly this sequence: re-read, then save on the current version.
+Keeping the owner's text follows from it being their draft; showing the current soul below it is
+what the board's note editor does on a conflict (5260ca07), the other editor of one free text the
+dashboard had. That the next Save may overwrite the other write is acceptable because every
+earlier version of the soul stays and the owner can roll back to it (23035cb0), so nothing the
+overwrite replaces is lost. These reasons are inferred from the card and the two entries; why
+the two other patterns below were not taken is unknown.
+
+**Rejected alternatives:**
+- The preferences editor's way, a line diff with buttons to take the newer text or keep one's own:
+  not weighed when the editor was built, so a reason against it is unknown; the soul's version
+  history above only makes an overwrite recoverable, it does not say the diff is worse.
+- The roles page's way (33a23fd5 in settings.md), keeping the draft and showing the current list
+  only after Reload: not weighed when the editor was built either; the card asked for the
+  re-read in the same step.
+- Loading the current soul into the field: it would throw away the owner's draft.
+
 ## Role memory is a part of Mine, not a view
 
 **Id:** f9ef2098-cadd-452c-ac4e-5945baa145d4
