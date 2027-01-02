@@ -946,12 +946,15 @@ class _Unreadable(ValueError):
     not known."""
 
 
-def _words(line: str) -> list[tuple[str, bool, str]]:
+def _words(line: str, *, literal_quote: str | None = None) -> list[tuple[str, bool, str]]:
     """The line's words, whether each expands and each as written, as `_split` reads them."""
-    return [(text, expands, written) for text, expands, _, written in _split(line)]
+    return [
+        (text, expands, written)
+        for text, expands, _, written in _split(line, literal_quote=literal_quote)
+    ]
 
 
-def _split(line: str) -> list[tuple[str, bool, int, str]]:
+def _split(line: str, *, literal_quote: str | None = None) -> list[tuple[str, bool, int, str]]:
     """The line's words, split and unquoted by the rules below, each with whether it holds
     something the shell would still expand (`$`, a backtick, a glob, a brace), so that its
     final text is not known here; a word that starts with an unquoted `~` and holds no `/`
@@ -1015,11 +1018,11 @@ def _split(line: str) -> list[tuple[str, bool, int, str]]:
             expands = True
             quoted(line[i + 2 : end_at])
             i = end_at
-        elif c == "'":
+        elif c == "'" and literal_quote != "'":
             end_at = closing(i + 1, escapes=False)
             quoted(line[i + 1 : end_at])
             i = end_at
-        elif c == '"':
+        elif c == '"' and literal_quote != '"':
             started = True
             i += 1
             while i < n and line[i] != '"':
@@ -1085,16 +1088,100 @@ def names_maity(command: str) -> bool:
     return "maity" in re.sub(r"[\\'\"]", "", command).lower()
 
 
-def read_whole(command: str) -> bool:
+def read_whole(command: str, *, allow_quoted: bool = False) -> bool:
     """Whether the hook reads the line to the end as one line: it holds no newline (once
     spaces, tabs and newlines at either end are taken off), no `<<` and no `#` that may start
     a comment, that is, a `#` at the line's start or after anything but printable ASCII other
-    than the shell's operators. Quoting is not looked at: a `#` or `<<` inside quotes counts
-    the same."""
+    than the shell's operators. By default quoting is not looked at: a `#` or `<<` inside
+    quotes counts the same. When `allow_quoted` is true (only for a held, plain `maity` line),
+    `#` and `<<` strictly inside closed single or double quotes are skipped; unclosed quotes,
+    `$'...'`, `$"..."`, and a `#` after an escaped space (as in `see\\ #12`) stay refused.
+    Outside quotes, a backslash directly before `#` (as in `\\#12`, `\\#` or `a\\#b`) passes:
+    the shell reads that `#` as literal text."""
     text = command.strip(" \t\n")
-    if "\n" in text or "<<" in text:
+    if "\n" in text:
         return False
-    return all(c != "#" or (i > 0 and text[i - 1] in _IN_WORD) for i, c in enumerate(text))
+    if not allow_quoted:
+        if "<<" in text:
+            return False
+        return all(c != "#" or (i > 0 and text[i - 1] in _IN_WORD) for i, c in enumerate(text))
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "'":
+            end = text.find("'", i + 1)
+            if end < 0:
+                return False
+            i = end + 1
+        elif c == '"':
+            i += 1
+            while True:
+                if i >= n or text[i] in NOT_IN_DOUBLE_QUOTES:
+                    return False
+                if text[i] == '"':
+                    i += 1
+                    break
+                if text[i] == "\\":
+                    if i + 1 >= n:
+                        return False
+                    i += 1
+                i += 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return False
+            # Skip escaped character so \' or \" cannot open a quote; an escaped space before
+            # # still lands on # preceded by space and is refused.
+            i += 2
+        elif c == "$" and i + 1 < n and text[i + 1] in ("'", '"'):
+            return False
+        elif c == "<" and i + 1 < n and text[i + 1] == "<":
+            return False
+        elif c == "#" and not (i > 0 and text[i - 1] in _IN_WORD):
+            return False
+        else:
+            i += 1
+    return True
+
+
+def _literal_quote(written: str) -> str | None:
+    """For a word on a held, plain line, the quote character that stands as literal text inside
+    its quotes: `'` for a double-quoted word with no single-quoted spans, `"` for a
+    single-quoted word with no double-quoted spans, and None otherwise."""
+    saw_single = saw_double = False
+    i, n = 0, len(written)
+    while i < n:
+        c = written[i]
+        if c == "'":
+            end = written.find("'", i + 1)
+            if end < 0:
+                return None
+            saw_single = True
+            i = end + 1
+        elif c == '"':
+            i += 1
+            while True:
+                if i >= n or written[i] in NOT_IN_DOUBLE_QUOTES:
+                    return None
+                if written[i] == '"':
+                    saw_double = True
+                    i += 1
+                    break
+                if written[i] == "\\":
+                    if i + 1 >= n:
+                        return None
+                    i += 1
+                i += 1
+        elif c == "\\":
+            if i + 1 >= n:
+                return None
+            i += 2
+        else:
+            i += 1
+    if saw_double and not saw_single:
+        return "'"
+    if saw_single and not saw_double:
+        return '"'
+    return None
 
 
 class _Seen:
@@ -1112,13 +1199,13 @@ _SHELLS = frozenset(("sh", "bash", "dash", "ksh", "mksh", "zsh", "busybox", "su"
 _LITERAL = re.compile(r"[A-Za-z0-9_./:=@%+,-]*")
 
 
-def _readers(line: str) -> list[int]:
+def _readers(line: str, *, literal_quote: str | None = None) -> list[int]:
     """The indexes of the words of the line (`_split`) that make the shell read the words
     after them again: `eval` and `trap` anywhere, `source` and `.` as a command (at the
     line's start, after an operator or after a word such as `command`), and an option with a
     `c` after a shell (`bash -c`, `sh -ec`)."""
     found, before = [], ""
-    for k, (text, _, at, _) in enumerate(_split(line)):
+    for k, (text, _, at, _) in enumerate(_split(line, literal_quote=literal_quote)):
         name = text.rsplit("/", 1)[-1]
         head = line[:at].rstrip(" \t")
         command = not head or head[-1] in ";&|()\n!" or before in _BEFORE_COMMAND
@@ -1193,7 +1280,7 @@ def _touching(line: str) -> list[str]:
     return joined
 
 
-def _unmodelled(command: str, nested: bool = False) -> bool:
+def _unmodelled(command: str, nested: bool = False, *, literal_quote: str | None = None) -> bool:
     """Whether the line holds a construct the hook does not read exactly, so that it does
     not try (cli/context/runner.md): a word read again after `eval`, `source`, `.`, `trap`
     or `bash -c` that is not a plain literal; `$'...'`; a backslash-newline; a word with a
@@ -1204,10 +1291,16 @@ def _unmodelled(command: str, nested: bool = False) -> bool:
     and a line whose quotes the split cannot read. In quoted text read again (`nested`),
     which may be text and no command at all, only the first of these counts, and only when
     the text holds a `{`."""
-    stripped = _without_heredocs(command)
-    if stripped is None:
-        return True
-    line, bodies = stripped
+    if nested and literal_quote is not None:
+        if "\n" in command:
+            return True
+        line = command
+        bodies: list[tuple[str, bool]] = []
+    else:
+        stripped = _without_heredocs(command)
+        if stripped is None:
+            return True
+        line, bodies = stripped
     if nested and "{" not in line:
         return False
     if not nested and any(not quoted and ("$(" in b or "`" in b) for b, quoted in bodies):
@@ -1217,10 +1310,10 @@ def _unmodelled(command: str, nested: bool = False) -> bool:
     if not nested and "{" in line and not read_whole(line.replace("\n", " ")):
         return True  # a comment: its quotes are not the line's
     try:
-        words = _words(line)
+        words = _words(line, literal_quote=literal_quote)
     except _Unreadable:
         return True
-    readers = _readers(line)
+    readers = _readers(line, literal_quote=literal_quote)
     if readers and any(not _LITERAL.fullmatch(w) for _, _, w in words[readers[0] + 1 :]):
         return True
     return not nested and any(
@@ -1229,7 +1322,14 @@ def _unmodelled(command: str, nested: bool = False) -> bool:
     )
 
 
-def calls_runner(command: str, depth: int = 0, seen: _Seen | None = None) -> bool:
+def calls_runner(
+    command: str,
+    depth: int = 0,
+    seen: _Seen | None = None,
+    *,
+    plain_held: bool = False,
+    literal_quote: str | None = None,
+) -> bool:
     """Whether the line may run `maity runner` or `maity-runner`: a word `maity-runner` or
     `maity_runner…` (`_is_maity_runner`) anywhere, or a word `maity` (`_is_maity`) followed
     later on the line by a word `runner` (`_is_runner`), as `_words` splits them. Neither has
@@ -1241,12 +1341,17 @@ def calls_runner(command: str, depth: int = 0, seen: _Seen | None = None) -> boo
     stands, so a `maity` word in it counts before a `runner` word after it and the other way
     round. Such text below that depth counts whatever it holds. A line whose quotes never
     close counts whatever it holds, and so does one with a construct the hook does not read
-    exactly (`_unmodelled`), on the line or in quoted text read again."""
-    if _unmodelled(command, nested=depth > 0):
+    exactly (`_unmodelled`), on the line or in quoted text read again. Only when the outer
+    line is a held, plain `maity` call (`plain_held`), the quote character that is literal
+    inside a quoted word's own quotes (`_literal_quote`) is taken as text when reading that
+    word again; words are still checked for `maity`, `runner` and `maity-runner` and the depth
+    limit stays."""
+    if _unmodelled(command, nested=depth > 0, literal_quote=literal_quote):
         return True  # a construct the hook does not read exactly: refused
-    command = _without_heredocs(command)[0]  # type: ignore[index]
+    if literal_quote is None:
+        command = _without_heredocs(command)[0]  # type: ignore[index]
     try:
-        words = _words(command)
+        words = _words(command, literal_quote=literal_quote)
     except _Unreadable:
         return True  # not read to the end: refused, whatever it holds
     seen = _Seen() if seen is None else seen
@@ -1263,7 +1368,13 @@ def calls_runner(command: str, depth: int = 0, seen: _Seen | None = None) -> boo
         if _is_maity(text, written) and _is_runner(text, written):
             return True  # both words as alternatives of one brace, or a word not read
         if any(c in " \t" or c in _SEPARATORS for c in text) and (
-            depth >= _NESTING or calls_runner(text, depth + 1, seen)
+            depth >= _NESTING
+            or calls_runner(
+                text,
+                depth + 1,
+                seen,
+                literal_quote=_literal_quote(written) if plain_held and depth == 0 else None,
+            )
         ):
             return True  # past the depth limit, text that could be a command is refused
         maity_here = maity_here or _is_maity(text, written)
@@ -1668,7 +1779,10 @@ def _decide(command: str) -> str | None:
     placement = _placement(command)
     if placement == "held" and not plain(command):
         return REFUSED  # refused either way; this reason names the way out
-    if calls_runner(command) or (names_maity(command) and not read_whole(command)):
+    plain_held = placement == "held"
+    if calls_runner(command, plain_held=plain_held) or (
+        names_maity(command) and not read_whole(command, allow_quoted=plain_held)
+    ):
         return RUNNER_REFUSED
     if placement == "prefixed":
         return WAIT_TIMEOUT_REFUSED if _assigns_wait_timeout(command) else PREFIX_REFUSED
