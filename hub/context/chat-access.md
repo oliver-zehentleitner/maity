@@ -780,7 +780,7 @@ then refused; that is the later slice's, by the contract's row for
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §9.6 ("The request", "Modes of an allow", "Team and foreign", "History") and §9.8 ("The answer"); the lead's order for slice H3 of tsk-h4h8eymcwy11 (card tsk-vqrqfrcb741m) in the project's messages; `chat_request._mode`, `_foreign`, `_foreign_alone`, `_chat_mode`, `_options`, `takes` and `check_answer`, and `hub/tests/test_chat_request_modes.py`; readings of this slice's own, written while building it, 2026-12-30; the lead's agreement to those readings in the hub, seq 339928 (2026-12-30) and seq 340984 (2026-12-31); the lead's adoption of the two refusals in the hub, seq 341773 (2026-12-31), which withdrew the contract question on them
+**Source:** docs/api.md §9.6 ("The request", "Modes of an allow", "Team and foreign", "History"), §9.8 ("The answer") and §11.9 (what is built of the decision model); the lead's order for slice H3 of tsk-h4h8eymcwy11 (card tsk-vqrqfrcb741m) in the project's messages; `chat_request._mode`, `_foreign`, `_foreign_alone`, `_chat_mode`, `_options`, `takes` and `check_answer`, and `hub/tests/test_chat_request_modes.py`; readings of this slice's own, written while building it, 2026-12-30; the lead's agreement to those readings in the hub, seq 339928 (2026-12-30) and seq 340984 (2026-12-31); the lead's adoption of the two refusals in the hub, seq 341773 (2026-12-31), which withdrew the contract question on them
 **See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-30
 **Revisit when:** the owner answers the readings below, or objects to the two adopted refusals (`their_human: true` beside `chat_mode`, and the one key of the four refusals of the mode); or a stored decision model can work, so that `chat_access.decision_model_works` answers yes for somebody (slice D3 of tsk-h4h8eymcwy11; storing one alone does not) and the `screened` branch of `_mode` can occur
 
@@ -793,10 +793,12 @@ asks about in a project. One request takes less: one that is about
 agent chats alone and all of whose agents are in foreign pairs with the
 asking side (`_foreign_alone`). Without a working decision model of the
 answering owner it takes no allow reply; with one, an allow reply
-writes `screened` and `direct` is refused. No owner has a working
-decision model yet, so that second half is built behind the one
-predicate and cannot occur; a test holds the predicate at no and names
-the slice that changes it.
+writes `screened` and `direct` is refused. A decision model can be
+stored since slice D2 (§11.9), but none works until the hub puts
+messages to it (§9.6, "Modes of an allow"; §11.9, "Not built"), so
+`chat_access.decision_model_works` answers no for everyone. That second
+half is built behind the one predicate and cannot occur; a test holds
+the predicate at no and names the slice that changes it.
 
 This replaces the stop-gap of slice H2 (superseded entry above), which
 wrote `manual` under an allow reply for such an agent. H2 was not
