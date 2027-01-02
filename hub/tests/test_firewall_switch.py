@@ -414,3 +414,169 @@ def test_off_an_answer_to_a_request_still_open_writes_its_entries(
         [deny] = other.get("/me/chat-access").json()["deny"]
         assert deny["agents"] == [theirs.id]
     assert view(theirs, chat["id"]).status_code == 200  # still in it, the switch is off
+
+
+# --- off, and an agent chat (§9.8) -----------------------------------------------------
+#
+# An agent chat does not depend on the switch: its request is filed, brought up to date and
+# withdrawn while it is off. What the switch freezes stays frozen beside it: a request from a
+# time it was on keeps what it says of the project chats, and a stored mark is no subject of a
+# request filed while it is off.
+
+
+def open_agent_chat(engine: Engine, who: flow.Human, agent_id: str, with_id: str) -> str:
+    """`who` opens an agent chat between their `agent_id` and the agent `with_id`; its id."""
+    a, h = t.agent_profile.c, t.human.c
+    with engine.connect() as conn:
+        name = conn.execute(
+            select(h.handle, a.handle)
+            .join(t.agent_profile, a.owner_id == h.id)
+            .where(a.id == with_id)
+        ).one()
+    opened = who.post("/me/agent-chats", {"agent": agent_id, "with": f"{name[0]}/{name[1]}"})
+    assert opened.status_code == 201, opened.text
+    found: str = opened.json()["id"]
+    return found
+
+
+def test_off_a_request_from_before_names_an_agent_chat_only_while_the_chat_is_open(
+    owner: flow.Human,
+    sides: dict[str, Any],
+    make_client: ClientFactory,
+    migrated: Engine,
+    settings: Settings,
+) -> None:
+    """A request open from a time the switch was on, for a mark in a group chat. Off, an agent
+    chat comes to wait for the same side: the one request names it too. When that chat closes,
+    the request stays, since the mark still supports it, and says what it said before: the
+    closed chat is named no more, and nothing else of it has moved."""
+    theirs, other = sides["theirs"], sides["other"]
+    mine = flow.agent(make_client, owner)
+    group = create(owner, theirs.id).json()
+    start(migrated, settings, on=True)
+    [before] = requests_to(migrated, other.id)
+    start(migrated, settings, on=False)
+    chat_id = open_agent_chat(migrated, owner, mine.id, theirs.id)
+    [joined] = requests_to(migrated, other.id)
+    assert (joined.id, joined.status) == (before.id, "open")
+    assert chat_id in joined.summary and group["id"] in joined.summary
+    assert joined.proposal == {**before.proposal, "off": "joined"}
+    assert owner.delete(f"/me/agent-chats/{chat_id}").status_code == 200
+    [after] = requests_to(migrated, other.id)
+    assert (after.id, after.status) == (before.id, "open")
+    assert chat_id not in after.summary
+    assert (after.summary, after.title, after.proposal) == (
+        before.summary,
+        before.title,
+        before.proposal,
+    )
+    # From here on it is frozen again: a sync changes nothing of it.
+    with migrated.begin() as conn:
+        conn.execute(update(t.request).where(t.request.c.id == before.id).values(summary="x"))
+        chat_request.sync(conn, other.id)
+    assert requests_to(migrated, other.id)[0].summary == "x"
+
+
+@pytest.mark.parametrize("collides", [False, True], ids=["filed-at-once", "filed-again"])
+def test_off_a_request_filed_for_an_agent_chat_is_about_the_agent_chat_alone(
+    owner: flow.Human,
+    sides: dict[str, Any],
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    collides: bool,
+) -> None:
+    """A mark stored without a request (what 0.1.0a6 left, or a no given while off) is read as
+    no one waiting. An agent chat's request filed beside it names the agent chat and its agent,
+    not the marked one or its group chat: in the summary, among the agents the inbox ticks, and
+    after a later sync; the same when the filing collides and is made again. When the agent
+    chat closes nothing supports the request, mark or not, and it is withdrawn."""
+    theirs, trusted, other = sides["theirs"], sides["trusted"], sides["other"]
+    mine = flow.agent(make_client, owner)
+    group = create(owner, trusted.id).json()
+    mark(migrated, group["id"], trusted.id, [owner.id])
+    original, calls = chat_request._file, []
+
+    def collide_once(conn: Any, *args: Any) -> Any:
+        calls.append(True)
+        return None if len(calls) == 1 else original(conn, *args)
+
+    if collides:
+        monkeypatch.setattr(chat_request, "_file", collide_once)
+    chat_id = open_agent_chat(migrated, owner, mine.id, theirs.id)
+    assert len(calls) == (2 if collides else 0)
+    [request] = requests_to(migrated, other.id)
+    assert request.proposal == {
+        "kind": chat_request.KIND,
+        "side": owner.id,
+        "held": [],
+        "off": "filed",
+    }
+    for _ in range(2):
+        [found] = requests_to(migrated, other.id)
+        assert found.status == "open" and chat_id in found.summary
+        assert group["id"] not in found.summary and trusted.id not in found.summary
+        shown = other.get(f"/requests/{request.id}").json()["chat_access_request"]
+        assert [a["id"] for a in shown["agents"]] == [theirs.id]
+        assert shown["their_human_in_chat"] is False
+        with migrated.begin() as conn:
+            chat_request.sync(conn, other.id)
+    assert found.summary == request.summary
+    assert owner.delete(f"/me/agent-chats/{chat_id}").status_code == 200
+    assert [(r.id, r.status) for r in requests_to(migrated, other.id)] == [
+        (request.id, "withdrawn")
+    ]
+    assert marks(migrated, group["id"]) == {trusted.id: ([owner.id], True)}  # kept, and inert
+
+
+@pytest.mark.parametrize("reply", ["allow_always", "block"])
+def test_off_an_answer_to_a_request_filed_for_an_agent_chat_writes_nothing_for_a_stored_mark(
+    owner: flow.Human,
+    sides: dict[str, Any],
+    make_client: ClientFactory,
+    migrated: Engine,
+    reply: str,
+) -> None:
+    theirs, trusted, other = sides["theirs"], sides["trusted"], sides["other"]
+    mine = flow.agent(make_client, owner)
+    group = create(owner, trusted.id).json()
+    mark(migrated, group["id"], trusted.id, [owner.id])
+    open_agent_chat(migrated, owner, mine.id, theirs.id)
+    [request] = requests_to(migrated, other.id)
+    answered = other.post(f"/requests/{request.id}/answer", {"reply_id": reply})
+    assert answered.status_code == 200, answered.text
+    [entry] = entries_of(migrated, other.id)
+    lists = other.get("/me/chat-access").json()
+    if reply == "block":
+        assert entry.kind == "deny" and [d["agents"] for d in lists["deny"]] == [[theirs.id]]
+    else:
+        assert [(e["agents"], e["their_agents"]) for e in lists["allow"]] == [
+            ([theirs.id], [mine.id])
+        ]
+    assert [r.status for r in requests_to(migrated, other.id)] == ["answered"]
+
+
+def test_switching_on_makes_a_request_filed_while_off_about_all_that_waits(
+    owner: flow.Human,
+    sides: dict[str, Any],
+    make_client: ClientFactory,
+    migrated: Engine,
+    settings: Settings,
+) -> None:
+    """The start with the switch on judges the marks again, and the request filed while it was
+    off for an agent chat is the pair's one request: it comes to name the group chat too, and
+    no longer says it is about the agent chats alone."""
+    theirs, trusted, other = sides["theirs"], sides["trusted"], sides["other"]
+    mine = flow.agent(make_client, owner)
+    group = create(owner, trusted.id).json()
+    mark(migrated, group["id"], trusted.id, [owner.id])
+    chat_id = open_agent_chat(migrated, owner, mine.id, theirs.id)
+    [filed] = requests_to(migrated, other.id)
+    assert filed.proposal["off"] == "filed" and group["id"] not in filed.summary
+    start(migrated, settings, on=True)
+    [request] = requests_to(migrated, other.id)
+    assert (request.id, request.status) == (filed.id, "open")
+    assert "off" not in request.proposal
+    assert chat_id in request.summary and group["id"] in request.summary
+    shown = other.get(f"/requests/{request.id}").json()["chat_access_request"]
+    assert sorted(a["id"] for a in shown["agents"]) == sorted([theirs.id, trusted.id])

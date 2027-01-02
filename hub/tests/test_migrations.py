@@ -4238,3 +4238,359 @@ def test_agent_duties_adds_three_empty_tables_and_its_downgrade_drops_them(
             )
         downgrade(engine, _before(engine, rev))
         assert not names & set(inspect(engine).get_table_names())
+
+
+def test_invitation_once_records_each_pair_of_the_invitations_by_handle_once(
+    engine: Engine,
+) -> None:
+    """20261230120000 (§3.4, follow H2; the lead's ruling Q3): every (inviter, person) that an
+    existing invitation by handle names gets one `invitation_once` row at the pair's first
+    invitation, however that invitation ended. An invitation by address records nothing, nor
+    does a pair with a deleted account. Run again, the backfill adds nothing and keeps a time
+    recorded already. Every stored invitation reads `exempt` false, and the downgrade drops
+    the table and both columns."""
+    import importlib.util
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete, insert, inspect, select, update
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261230120000_invitation_once"
+    path = files("maity_hub") / "migrations" / "versions" / f"{rev}.py"
+    spec = importlib.util.spec_from_file_location("m_invitation_once", str(path))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    migrate(engine)
+    ids = {h: factory.human(engine, h) for h in ("ann", "ben", "cat", "dan", "eve")}
+    project_id = factory.project(engine, "p", owner_id=ids["ann"])
+    downgrade(engine, _before(engine, rev))
+    assert "invitation_once" not in inspect(engine).get_table_names()
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(update(t.human).where(t.human.c.id == ids["dan"]).values(deleted_at=start))
+        common = {
+            "project_id": project_id, "trust": "member", "role": "coder",
+            "expires_at": start + timedelta(days=1),
+        }  # fmt: skip
+
+        def invitation(n: int, by: str, to: str | None, **more: Any) -> None:
+            bound = {"handle": to, "invitee_id": ids[to]} if to is not None else {}
+            conn.execute(
+                insert(t.invitation).values(
+                    id=f"inv-{n}", token_hash=str(n), created_by=ids[by],
+                    created_at=start + timedelta(hours=n), **common, **bound, **more,
+                )
+            )  # fmt: skip
+
+        invitation(2, "ann", "ben", declined_at=start + timedelta(hours=3))  # the second first
+        invitation(1, "ann", "ben", used_at=start, used_by=ids["ben"])
+        invitation(3, "ann", "cat", revoked_at=start + timedelta(hours=4))
+        invitation(4, "ben", "cat")  # open
+        invitation(5, "ann", None, address="x@example.org")  # by address: names nobody
+        invitation(6, "ann", "dan")  # the person's account is deleted
+        invitation(7, "dan", "eve")  # the inviter's account is deleted
+
+    def recorded() -> dict[tuple[str, str], str]:
+        with engine.connect() as conn:
+            rows = conn.execute(select(t.invitation_once)).all()
+        names = {v: k for k, v in ids.items()}
+        return {(names[r.inviter_id], names[r.invitee_id]): str(r.at)[:16] for r in rows}
+
+    def at(hours: int) -> str:
+        return (start + timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M")
+
+    expected = {("ann", "ben"): at(1), ("ann", "cat"): at(3), ("ben", "cat"): at(4)}
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert recorded() == expected
+        with engine.connect() as conn:
+            exempt = conn.execute(select(t.invitation.c.exempt)).scalars().all()
+        assert exempt == [False] * 7
+        columns = {c["name"] for c in inspect(engine).get_columns("org_invitation")}
+        assert "exempt" in columns
+        # Run again, it adds nothing, and a recorded pair keeps its time.
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.invitation_once)
+                .where(t.invitation_once.c.inviter_id == ids["ben"])
+                .values(at=start + timedelta(days=5))
+            )
+            module.backfill(conn)
+        assert recorded() == {**expected, ("ben", "cat"): at(5 * 24)}
+        with engine.begin() as conn:  # a pair lost since is recorded again
+            once = t.invitation_once.c
+            conn.execute(delete(t.invitation_once).where(once.inviter_id == ids["ben"]))
+            module.backfill(conn)
+        assert recorded() == expected
+        downgrade(engine, _before(engine, rev))
+        assert "invitation_once" not in inspect(engine).get_table_names()
+        for table in ("invitation", "org_invitation"):
+            assert "exempt" not in {c["name"] for c in inspect(engine).get_columns(table)}
+
+
+def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
+    engine: Engine,
+) -> None:
+    """20261229120000 (§9.8): a profile stored before the revision reads `agent_chat_outgoing:
+    direct`, keeps its other columns, and takes `direct` and `review` only; a pair has one
+    open chat and any number of closed ones, in either order of the two ids; a chat is open
+    or closed, never both; a message has a `seq` once it has left its author's side and none
+    before; the downgrade drops the four tables with their rows and the column, and the
+    upgrade brings them back empty."""
+    from sqlalchemy import insert, inspect, select, update
+    from sqlalchemy.exc import IntegrityError
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+    from tests.test_schema import CHECK_FAILED  # MariaDB: OperationalError 4025
+
+    rev = "20261229120000_agent_chats"
+    tables = {"agent_chat", "agent_chat_participant", "agent_chat_message", "agent_chat_read"}
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def there() -> set[str]:
+        return tables & set(inspect(engine).get_table_names())
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("agent_profile")}
+
+    assert there() == set() and "agent_chat_outgoing" not in columns()
+    a, b = factory.human(engine, "a"), factory.human(engine, "b")
+    project_id = factory.project(engine, "p", owner_id=a)
+    one = factory.agent(engine, project_id, a, with_session=False).agent_id
+    two = factory.agent(engine, project_id, b, with_session=False).agent_id
+    # A third profile, for a row that must not meet the open chat of the pair above: each
+    # refused row below breaks the one rule it is named for and no other, since a database
+    # that finds two broken rules names whichever it checks first.
+    spare = factory.agent(engine, project_id, b, with_session=False).agent_id
+    low, high = sorted([one, two])
+    other_pair = dict(zip(("low_agent_id", "high_agent_id"), sorted([one, spare]), strict=True))
+    before_columns = [c for c in t.agent_profile.c if c.name != "agent_chat_outgoing"]
+    with engine.connect() as conn:
+        kept = conn.execute(select(*before_columns).order_by(t.agent_profile.c.id)).all()
+    now = clock.now()
+
+    def chat(chat_id: str, **values: Any) -> dict[str, Any]:
+        return {"id": chat_id, "created_by": a, "created_at": now, "low_agent_id": low,
+                "high_agent_id": high, "is_open": True, "next_seq": 1, **values}  # fmt: skip
+
+    def message(message_id: str, state: str, seq: int | None) -> dict[str, Any]:
+        return {"id": message_id, "conversation_id": "ach-open", "seq": seq, "author_id": one,
+                "recipient_id": two, "body": "text", "sent_at": now, "state": state,
+                "delivery_at": now}  # fmt: skip
+
+    def refused(name: str, statement: Any) -> None:
+        with pytest.raises(CHECK_FAILED, match=name), engine.begin() as conn:
+            conn.execute(statement)
+
+    closed = {"is_open": None, "closed_at": now, "closed_reason": "closed_by_owner"}
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        assert there() == tables
+        with engine.connect() as conn:
+            modes = set(conn.execute(select(t.agent_profile.c.agent_chat_outgoing)).scalars())
+            again = conn.execute(select(*before_columns).order_by(t.agent_profile.c.id)).all()
+            chats = conn.execute(select(t.agent_chat.c.id)).all()
+        assert modes == {"direct"} and chats == []
+        assert [tuple(r) for r in again] == [tuple(r) for r in kept]  # nothing else changed
+        refused(
+            "ck_agent_profile_agent_chat_outgoing",
+            update(t.agent_profile).values(agent_chat_outgoing="open"),
+        )
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.agent_profile)
+                .where(t.agent_profile.c.id == one)
+                .values(agent_chat_outgoing="review")
+            )
+            conn.execute(insert(t.agent_chat).values(chat("ach-open")))
+            for chat_id in ("ach-closed-1", "ach-closed-2"):  # any number of closed ones
+                conn.execute(insert(t.agent_chat).values(chat(chat_id, **closed)))
+        # One open chat per pair: a second one is refused by the database.
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(insert(t.agent_chat).values(chat("ach-second")))
+        # The pair is stored in one order, so the other order names no second pair.
+        refused(
+            "ck_agent_chat_pair_order",
+            insert(t.agent_chat).values(chat("ach-turned", low_agent_id=high, high_agent_id=low)),
+        )
+        refused(
+            "ck_agent_chat_is_open_true_or_null",
+            insert(t.agent_chat).values(chat("ach-false", is_open=False)),
+        )
+        for values in (
+            chat("ach-both", closed_at=now, **other_pair),
+            chat("ach-timeless", is_open=None),
+        ):
+            refused("ck_agent_chat_open_or_closed", insert(t.agent_chat).values(values))
+        with engine.begin() as conn:
+            for agent_id, owner, slot in ((one, a, 0), (two, b, 1)):
+                conn.execute(
+                    insert(t.agent_chat_participant).values(
+                        conversation_id="ach-open", agent_id=agent_id, owner_id=owner, slot=slot
+                    )
+                )
+            conn.execute(
+                insert(t.agent_chat_message),
+                [
+                    message("amsg-review", "review", None),
+                    message("amsg-returned", "returned", None),
+                    message("amsg-screening", "screening", 1),
+                    message("amsg-held", "held", 2),
+                    message("amsg-delivered", "delivered", 3),
+                    message("amsg-dropped", "dropped", 4),
+                    message("amsg-dropped-draft", "dropped", None),
+                ],
+            )
+            conn.execute(
+                insert(t.agent_chat_read).values(
+                    agent_id=two, conversation_id="ach-open", last_seq=3
+                )
+            )
+            window = conn.execute(select(t.agent_chat_participant.c.window_after)).scalars().all()
+        assert window == [0, 0]
+        refused(
+            "ck_agent_chat_participant_slot",
+            update(t.agent_chat_participant)
+            .where(t.agent_chat_participant.c.agent_id == two)
+            .values(slot=2),
+        )
+        shapes = {
+            # A state that is none of the six fits no branch of the seq's rule either, with a
+            # seq or without, so this row breaks two rules whatever it holds, and the engines
+            # differ in which they name (PostgreSQL the seq's): either name is the refusal.
+            "ck_agent_chat_message_(state|seq_shape)": message("amsg-x", "sent", 9),
+            "ck_agent_chat_message_two_agents": {
+                **message("amsg-x", "delivered", 9),
+                "recipient_id": one,
+            },
+        }
+        for name, values in shapes.items():
+            refused(name, insert(t.agent_chat_message).values(values))
+        # No seq before the message has left its author's side, always one after.
+        for values in (message("amsg-x", "review", 9), message("amsg-x", "held", None)):
+            refused("ck_agent_chat_message_seq_shape", insert(t.agent_chat_message).values(values))
+        with pytest.raises(IntegrityError), engine.begin() as conn:  # a seq once per chat
+            conn.execute(insert(t.agent_chat_message).values(message("amsg-x", "delivered", 3)))
+        # The decision model's flag: null on every row written without it, one of two values
+        # else, in any state, since it stays after a release or a drop.
+        with engine.begin() as conn:
+            flags = set(conn.execute(select(t.agent_chat_message.c.flag)).scalars())
+            assert flags == {None}
+            for message_id, flag in (
+                ("amsg-held", "model_hold"),
+                ("amsg-delivered", "model_failed"),
+                ("amsg-dropped", "model_hold"),
+                ("amsg-screening", None),
+            ):
+                conn.execute(
+                    update(t.agent_chat_message)
+                    .where(t.agent_chat_message.c.id == message_id)
+                    .values(flag=flag)
+                )
+        with engine.connect() as conn:
+            m = t.agent_chat_message.c
+            kept_flags = dict(conn.execute(select(m.id, m.flag).where(m.flag.is_not(None))).all())
+        assert kept_flags == {
+            "amsg-held": "model_hold",
+            "amsg-delivered": "model_failed",
+            "amsg-dropped": "model_hold",
+        }
+        # A row that is whole but for its flag (a state of the six, the seq that state has,
+        # two agents, a seq not taken), so the flag's rule is the only one it breaks.
+        for unknown in ("hold", "screen_failed", ""):
+            refused(
+                "ck_agent_chat_message_flag",
+                insert(t.agent_chat_message).values(
+                    {**message("amsg-x", "held", 9), "flag": unknown}
+                ),
+            )
+        downgrade(engine, _before(engine, rev))
+        assert there() == set() and "agent_chat_outgoing" not in columns()
+        with engine.connect() as conn:  # the profiles outlive the column
+            ids = conn.exec_driver_sql("SELECT id FROM agent_profile ORDER BY id").scalars().all()
+        assert ids == sorted([one, two, spare])
+    migrate(engine)
+
+
+def test_calendar_c3_roles_adds_role_owner_and_nullable_holder_and_downgrades_cleanly(
+    engine: Engine,
+) -> None:
+    """20261231003000 (§21, C3a): `duty.owner_role`, nullable `duty_occurrence.holder_member_id`,
+    `escalated_targets` and `request_ids`; downgrade removes untaken/role rows and restores C1."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261231003000_calendar_c3_roles"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    duty_cols = {c["name"] for c in inspect(engine).get_columns("duty")}
+    assert "owner_role" not in duty_cols
+    owner = factory.human(engine, "owner")
+    project_id = factory.project(engine, "cal-c3a")
+    factory.membership(engine, project_id, "owner", human_id=owner)
+
+    for _ in range(2):
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        duty_cols = {c["name"] for c in inspect(engine).get_columns("duty")}
+        occ_cols = {c["name"]: c for c in inspect(engine).get_columns("duty_occurrence")}
+        assert "owner_role" in duty_cols
+        assert occ_cols["holder_member_id"]["nullable"] is True
+        assert {"escalated_targets", "request_ids"} <= set(occ_cols)
+        now = clock.now()
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.duty).values(
+                    id="dty-role1",
+                    project_id=project_id,
+                    owner_member_id=None,
+                    owner_role="coder",
+                    title="Role check",
+                    schedule={"at": clock.rfc3339(now)},
+                    anchor=now,
+                    remind_minutes=30,
+                    escalate_after=3,
+                    max_snoozes=3,
+                    enabled=True,
+                    self_set=False,
+                    created_by=owner,
+                    created_at=now,
+                    updated_at=now,
+                    version=1,
+                )
+            )
+            conn.execute(
+                insert(t.duty_occurrence).values(
+                    id="doc-role1",
+                    project_id=project_id,
+                    duty_id="dty-role1",
+                    due_at=now,
+                    holder_member_id=None,
+                    offered_to=[],
+                    state="pending",
+                    reminders=0,
+                    unanswered=0,
+                    snoozes=0,
+                    missed_slots=0,
+                    due_done=False,
+                    escalated_targets=[owner],
+                    request_ids=["req-1"],
+                    created_at=now,
+                )
+            )
+        downgrade(engine, _before(engine, rev))
+        assert "owner_role" not in {c["name"] for c in inspect(engine).get_columns("duty")}
+        with engine.connect() as conn:
+            assert conn.execute(select(t.duty.c.id)).first() is None
+    migrate(engine)

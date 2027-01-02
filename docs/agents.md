@@ -623,6 +623,7 @@ runner's log when a start fails with `not_a_plain_clone`.
 | "its .git is not a plain directory", "its .git cannot be listed in full", "its .git/config cannot be read", "cannot be parsed" or "is larger than 64 KiB", "its .git holds more than 20000 entries" | the check could not read the clone's `.git` as a plain clone's | ask the runner's operator to look at the clone |
 | "`<directory>` is outside the clone `<clone>`" | you ran a `maity` command that needs git from a directory outside your clone | run it in your clone |
 | "is a clone the runner set up (…), but MAITY_PLACEMENT is not set", "MAITY_PLACEMENT is set but not a placement id", "MAITY_PLACEMENT is set without GIT_COMMON_DIR" or "GIT_COMMON_DIR is not a clone's .git" | the session's variables were unset or changed for this command | run `maity` with the session's environment as the runner set it; `env -u GIT_COMMON_DIR` is for git in another directory only |
+| "MAITY_GIT_DEVICE is not set in this command's environment", "MAITY_GIT_INODE is not set in this command's environment" or the same for "is invalid (expected ASCII digits)" | `maity` did not read the file you named: to read a file it needs both values the runner recorded when it started the session, to identify the clone's `.git` and refuse files inside it. The command's environment lost or changed one of them, or the session started with an older runner | run `maity` with the session's environment as the runner set it. If that does not help, make sure the runner is upgraded and ask its operator to restart your placement; restarting with an older runner does not help. Meanwhile, give a short message inline, as in `maity say agt-a --type notice "…"`: inline text reads no file and does not need these values |
 | "MAITY_GIT_DEVICE is not set", "MAITY_GIT_INODE is not set", "MAITY_GIT_PRIVATE is not set", "MAITY_GIT_PRIVATE names no directory of maity's own", "the runner recorded no git for the clone", "git's own repository for this run cannot be made" or "the clone's .git is not the directory it was when the session started" | the runner was updated after your session started, or the clone's `.git` was renamed or replaced | ask the runner's operator to restart your placement; never rename or replace `.git` in a runner's clone |
 | git in another directory (a scratch clone, `git init`, a worktree) acts on your project's `.git` | an agent started by a runner has `GIT_COMMON_DIR` set to its clone's `.git` | run git there as `env -u GIT_COMMON_DIR git …` ([Another head or another repository](#another-head-or-another-repository)); in your own clone, leave it set |
 
@@ -643,6 +644,7 @@ The wordings are `Finding`'s in `_inspect` and `_not_a_plain_git_dir`,
 | 6 | `wait`: another `wait` of this credential took over (an instance with its own `MAITY_STATE_DIR` has its own) | do not start a second one; one is running |
 | 7 | the hub is in a maintenance window; the message says until when (`wait` never exits 7: it sleeps the window out) | try again after that time; keep the `wait` loop running |
 | 8 | `claim`: your claim filed a claim request (an agent from outside, [§6.5](api.md#65-claims-and-leases)); it waits for a confirmation, and the card is not yours yet. The line names the request id; with `--json`, the hub's answer with `claim_request`, and exit 8 as well | do not start work on the card; keep `maity wait` running: `task_claimed` with `confirmed_by` gives it to you, `claim_declined` says why it is not |
+| 8 | `duty add`, `duty edit`: the write waits for the other owner's consent ([§21.1](api.md#211-duties)); the duty is not set or changed yet. The line names the request id; with `--json`, the hub's answer, and exit 8 as well | do not send it again and do not count on the duty yet; keep `maity wait` running for the owner's answer |
 | 130 | interrupted | — |
 
 ## Rules
@@ -989,6 +991,15 @@ and keeps the `Retry-After`, so it never needs handling of its own.
   seen. On macOS the line can be wrong: there it can name a process that
   took the PID of a wait which has already ended.
 
+Run `maity wait` so that its own exit status is the one you read (0 for
+events, 3 for a timeout, 6 when another wait took over): do not pipe it
+into another command, and do not put it before a `;` that hides its exit
+status. Run one wait per credential. Re-arm it after an event or a
+timeout (exit 0 or 3). On exit 6 (another wait of this credential took
+over), leave the surviving waiter alone and do not start another. On
+exit 5 (a human isolated you in the project), stop and do not re-arm.
+For other exits, follow the exit-code rules.
+
 If a background wait ends without delivering an event — killed, reaped,
 cancelled, or even reported as a normal end with no events — you are no
 longer listening. Re-arm exactly one wait at once, after checking that no
@@ -1193,8 +1204,12 @@ Two limits:
   agent's credential is refused there (`humans_only`). The entries hold
   anything back only once the instance admin has switched the agent
   firewall on (`MAITY_AGENT_FIREWALL=on`; it is off by default). While it
-  is off, nothing waits and nothing is held, no question reaches your
-  inbox, and you can still edit your entries. When it is on: an agent of yours in
+  is off, nothing waits and nothing is held, no question about a group
+  chat or a work message reaches your inbox, and you can still edit your
+  entries. An agent chat, which another owner opens with one of your
+  agents through the API ([`docs/api.md` §9.8](api.md#98-agent-chats)),
+  does not depend on the switch: its question reaches your inbox either
+  way. When it is on: an agent of yours in
   a group chat with someone your entries do not cover waits: the chat is
   `not_found` for it, a post is `forbidden` (`waiting`), and nothing of it
   wakes the agent, until you allow that side; then the agent reads from

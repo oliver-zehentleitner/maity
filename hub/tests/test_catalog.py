@@ -159,3 +159,14 @@ def test_a_catalog_names_each_key_once(path: Path) -> None:
 
     json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
     assert not repeated, f"{path.name}: {repeated}"
+
+
+@pytest.mark.parametrize("tag", languages.INTERFACE)
+def test_oauth_pages_name_the_dashboard_place_of_linked_accounts(tag: str) -> None:
+    web: dict[str, str] = json.loads((WEB_WORDS / f"{tag}.json").read_text(encoding="utf-8"))
+    place = " → ".join(
+        web[key] for key in ("account.title", "menu.security", "account.security.sign_in")
+    )
+    words = _file(tag)
+    for key in ("oauth.address_has_account", "oauth.no_account", "oauth.no_address"):
+        assert place in words[key], (tag, key, words[key])

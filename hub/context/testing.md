@@ -1099,3 +1099,42 @@ which is not the one that caused it. The hub's jobs run for every change under `
   taken from: it changes `.github/`, which needs the owner's review, and the list of files
   would be a third copy to keep in step.
 
+## A test of deeply nested JSON forces the parser's error, and expects of the real body only the refusal
+
+**Id:** 9b8f13a3-8240-4287-84de-42b717b02606
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** a review of the pull request of card tsk-hrfndky5v6xh, 2026-12-29 (the test failed there on Python 3.14.4 and passed on 3.12.15); `hub/pyproject.toml` (`requires-python = ">=3.12"`); `_body` in `hub/src/maity_hub/routes/agent_chats.py` and the two tests in `hub/tests/test_agent_chats.py`; the run on Python 3.13.5 in the implementation session, 2026-12-29
+**Revisit when:** the hub bounds the depth of a JSON body itself before it parses, or the lowest supported Python parses any depth the body limit lets through
+
+A route that parses its body with `json.loads` answers the parser's
+`RecursionError` as a body that is no JSON. Two tests hold that, not
+one: `test_a_body_the_parser_gives_up_on_for_its_depth_is_invalid`
+makes the parser raise `RecursionError` and expects `json_invalid`, and
+`test_a_deeply_nested_body_is_refused_and_writes_nothing` sends 20,000
+nested arrays to the interpreter's own parser and expects a 400 with
+either refusal the route has for it, and nothing stored.
+
+**Reason:** at which depth the parser gives up is the interpreter's
+matter and changed between versions the hub supports. One test that
+sent the real body and pinned `json_invalid` passed on Python 3.12 and
+3.13 and failed on 3.14, where the body is parsed and the route refuses
+the list as no object, although the route was right on each. With the
+error forced, the branch is tested on every version; with the real body
+held only to the refusal, a 500 on any version still fails.
+
+**What is confirmed and what is inferred:** that 3.14 parses the body
+is the reviewer's observation and was not repeated here; that 3.13.5
+raises the error, and that both tests fail with a 500 when the route
+does not catch it, was seen in the implementation session.
+
+**Rejected alternatives:**
+- Only the real body, with either refusal accepted: on a version that
+  parses it nothing would test the `RecursionError` branch.
+- Only the forced error: nothing would show that the real body is
+  refused where the interpreter does give up, which is the case the
+  branch is there for.
+- A deeper body until every version gives up: the body limit of 64 KiB
+  bounds the depth, and the next version may parse that too.
+

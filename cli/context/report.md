@@ -637,3 +637,36 @@ outsider works from a fork, and gh already answers for the remote's host.
   member's state without one keeps gh's own pick, as 9bf7b445 left it.
 - Trying the push to tell whether it would be refused: `report` never
   writes to a remote.
+
+## A probed pull request head is taken only as a whole commit id
+
+**Id:** 0a6002c1-5531-4f4c-95f2-924d34261255
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-3ffjq6sgzgrd and the lead's ruling on it, 2026-12-30
+**See:** report.md#without-a-working-gh-the-cards-linked-pull-request-is-read-through-the-hubs-probe — a8ce93bb-51ca-49cb-9782-46f15eaa49e2 — as of 2026-12-30
+**Revisit when:** a trailing newline starts reaching a path, command line, URL, header, stored id or output through one of the checks left on `match`
+
+`_probed_pr` checks the hub probe's `head_sha` with `_SHA.fullmatch` and skips a
+value that is not exactly 40 lowercase hexadecimal characters. Python's `$` also
+matches before one final newline, so `match` accepted such a value. That value
+never equaled the local or remote head, but the report refusal printed it
+unchanged, and the line break reached stderr.
+
+**Reason:** only a malformed hub answer changes, and the line break no longer
+reaches stderr. If that answer was the only other linked pull request and the
+remote could not be read, the report raises the remote read error, as it does
+for any other malformed head.
+
+The other remaining `match` checks stay: the maintenance timestamp prints only
+its captured date and time; the report's reason reference, credentials and the
+upstream merge ref are stripped of surrounding whitespace before they are
+checked.
+
+**Rejected alternatives:**
+- Leaving `_SHA` on `match` to keep accepting every hub answer accepted before:
+  the only answer lost is a malformed one, and keeping it leaves the injected
+  line break.
+- Converting every remaining `match` check regardless of what happens to the
+  value: where the newline cannot go further, the check stays as it is.

@@ -213,7 +213,7 @@ def member_of(reader: Any, handle: str = "maintainer") -> dict[str, Any]:
     ("value", "self_sees", "colleague_sees", "agent_sees"),
     [
         ("private", True, False, False),
-        ("friends", True, False, False),  # follow does not exist: nobody
+        ("friends", True, False, False),  # the person follows nobody here
         ("colleagues", True, True, False),  # agents never
         ("friends_and_colleagues", True, True, False),
         ("everyone", True, True, True),
@@ -247,6 +247,86 @@ def test_each_value_admits_its_readers_in_the_member_views(
             assert {"website": view["website"], "social": view["social"]} == expected
     single = colleague.get(f"/projects/maintainer/maity/members/{owner.id}").json()
     assert ("website" in single) == colleague_sees
+
+
+def test_friends_admits_whom_the_person_follows_in_the_member_views(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§16.9: `friends` is the people the person follows (has as contacts, §6.29), one way;
+    `friends_and_colleagues` adds the colleagues; unfollowing takes the links away again."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    anna = flow.human(make_client, migrated, "anna")
+    ben = flow.human(make_client, migrated, "ben")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    for human in (anna, ben):
+        factory.membership(migrated, project_id, "member", human_id=human.id)
+    patch(anna, website="https://example.org", links_visible="friends")
+    assert "website" not in member_of(ben, "anna")
+    assert follow(ben, "anna").status_code == 204  # ben follows anna: not the direction
+    assert "website" not in member_of(ben, "anna")
+    assert follow(anna, "ben").status_code == 204  # anna follows ben: ben reads them
+    assert member_of(ben, "anna")["website"] == "https://example.org"
+    assert "website" not in member_of(owner, "anna")  # a colleague she does not follow
+    patch(anna, links_visible="friends_and_colleagues")
+    assert "website" in member_of(ben, "anna") and "website" in member_of(owner, "anna")
+    patch(anna, links_visible="colleagues")
+    assert "website" in member_of(ben, "anna")  # as a colleague now
+    patch(anna, links_visible="friends")
+    assert unfollow(anna, "ben").status_code == 204
+    assert "website" not in member_of(ben, "anna")
+
+
+def follow(who: flow.Human, handle: str) -> Any:
+    return who.client.put(f"/api/v1/people/{handle}/contact", headers={"X-CSRF-Token": who.csrf})
+
+
+def unfollow(who: flow.Human, handle: str) -> Any:
+    return who.delete(f"/people/{handle}/contact")
+
+
+def _admitted(
+    engine: Engine, people: dict[str, str], reader: str, held: set[str] | None = None
+) -> set[str]:
+    with engine.connect() as conn:
+        return person_links.admitted(conn, people, person_links.Reader(reader), held=held)
+
+
+def test_admitted_reads_the_contact_one_way_and_a_hold_never_widens_friends(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`admitted` for each value, with the reader a contact of the person or not, a colleague
+    or not, and with a hold on the profile (§6.27): under a hold `friends` admits only a
+    contact who is a colleague too, and `friends_and_colleagues` acts as `colleagues`."""
+    owner = flow.human(make_client, migrated)
+    project = flow.project(owner)
+    anna = flow.human(make_client, migrated, "anna")  # the person
+    near = flow.human(make_client, migrated, "near")  # contact and colleague
+    far = flow.human(make_client, migrated, "far")  # contact, no shared project
+    fan = flow.human(make_client, migrated, "fan")  # follows anna, colleague
+    for human in (anna, near, fan):
+        factory.membership(migrated, project["id"], "member", human_id=human.id)
+    for handle in ("near", "far"):
+        assert follow(anna, handle).status_code == 204
+    assert follow(fan, "anna").status_code == 204
+    readers = {"near": near.id, "far": far.id, "fan": fan.id, "owner": owner.id}
+    expected = {
+        # value: (readers unheld, readers under a hold)
+        "private": (set(), set()),
+        "friends": ({"near", "far"}, {"near"}),
+        "colleagues": ({"near", "fan", "owner"}, {"near", "fan", "owner"}),
+        "friends_and_colleagues": ({"near", "far", "fan", "owner"}, {"near", "fan", "owner"}),
+        "everyone": ({"near", "far", "fan", "owner"}, {"near", "fan", "owner"}),
+    }
+    for value, (unheld, under_hold) in expected.items():
+        for name, reader in readers.items():
+            seen = _admitted(migrated, {anna.id: value}, reader)
+            held = _admitted(migrated, {anna.id: value}, reader, {anna.id})
+            assert (anna.id in seen) == (name in unheld), (value, name)
+            assert (anna.id in held) == (name in under_hold), (value, name, "held")
+        # The person reads their own always.
+        assert anna.id in _admitted(migrated, {anna.id: value}, anna.id, {anna.id})
 
 
 def test_the_links_are_built_from_the_names(make_client: ClientFactory, migrated: Engine) -> None:

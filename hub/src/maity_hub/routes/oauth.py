@@ -92,7 +92,7 @@ SIGNUP_PAGE = "/register/provider"
 NO_REFERRER = {"Referrer-Policy": "no-referrer"}
 # Where a sign-in that owes a step goes (§2.8.2); the enrolment session finds its page from `/`.
 SECOND_FACTOR_PAGE = "/sign-in/second-factor"
-# Where a completed link flow goes (§2.11.5): Account → Sign-in.
+# Where a completed link flow goes (§2.11.5): Your account → Security → Sign-in.
 ACCOUNT_SIGN_IN_PAGE = "/account/security"
 
 
