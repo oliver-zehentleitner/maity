@@ -4973,7 +4973,7 @@
   "roles.use.memory": "memoria del rol",
   "roles.use.outside_roles": "los roles para agentes externos",
   "roles.move.members": "{count} miembro(s) de {role} pasan de los permisos de {from} a los de {to}.",
-  "roles.move.approvals": "Sus aprobaciones que los nuevos permisos no otorgan caducan en las tarjetas en revisión.",
+  "roles.move.approvals": "En las tarjetas en revisión caducan sus aprobaciones que el nuevo rol ya no permite.",
   "roles.move.back": "Atrás",
   "roles.move.go": "Cambiar y guardar",
   "roles.briefings_later": "El briefing y la guía propios de cada rol se definen con los briefings del proyecto, que el panel aún no edita.",

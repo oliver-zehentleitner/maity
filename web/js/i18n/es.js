@@ -5082,7 +5082,7 @@ window.MAITY_I18N["es"] = {
   "roles.in_use": "El rol {role} sigue en uso ({uses}) y no se quitó. Mueve primero lo que aún lo nombra.",
   "roles.load_failed": "No se pudieron leer los roles: {reason}",
   "roles.loading": "Leyendo los roles…",
-  "roles.move.approvals": "Sus aprobaciones que los nuevos permisos no otorgan caducan en las tarjetas en revisión.",
+  "roles.move.approvals": "En las tarjetas en revisión caducan sus aprobaciones que el nuevo rol ya no permite.",
   "roles.move.back": "Atrás",
   "roles.move.go": "Cambiar y guardar",
   "roles.move.members": "{count} miembro(s) de {role} pasan de los permisos de {from} a los de {to}.",

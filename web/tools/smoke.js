@@ -8420,6 +8420,66 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   win.Maity.api.post = byoPost; win.Maity.api.get = byoGet;
   win.Maity.api.get = mGet;
+  // The mock hub itself plays a member's start of their own agent as the hub does (P3 roll-up,
+  // nte-7p7yfjzfwcdt): routes/placements.py create_placement and _admitted under the member rule,
+  // joins._check_member_limits and _require_slot; the project's runner list without capabilities
+  // for a member (routes/runners.py:900-901).
+  {
+    const pmFx = win.Maity.api.fixturesLive();
+    const pmMine = pmFx["me.json"].projects.find((x) => x.slug === "maity");
+    const pmPolicy = pmFx["maity/project.json"].policy;
+    const pmWas = { trust: pmMine.trust, max: pmPolicy.member_agents_max, on: pmPolicy.member_agents };
+    const pmPlacements = (pmFx["maity/placements.json"] || (pmFx["maity/placements.json"] = { items: [], next_cursor: null })).items, pmPlaced = pmPlacements.length;
+    // home-laptop (rnr-0002) is removed by the runners cases above, so the case attaches a runner of the
+    // caller's own here and takes it away again, as the scope probes below do.
+    const pmRunners = pmFx["runners.json"], pmProject = pmFx["maity/project.json"], pmRepoWas = pmProject.repository;
+    if (!pmProject.repository) pmProject.repository = { url: "https://github.com/oliver-zehentleitner/maity", default_branch: "main" };
+    const pmBox = { id: "rnr-pm", name: "pm-box", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+      capabilities: { harnesses: [{ id: "claude-code", available: true, modes: ["interactive"], default_mode: "interactive", models: [], targets: [] }],
+        targets: [], repositories: ["*"] } };
+    pmRunners.items.push(pmBox);
+    pmRunners.attachments.push({ id: "ratt-pm", runner_id: "rnr-pm", project: "maintainer/maity", attached_by: "hum-maintainer", attached_at: "2026-10-22T13:31:05Z", detached_at: null });
+    const pmSend = (b) => win.Maity.api.post("/projects/maintainer/maity/placements",
+      Object.assign({ agent: { id: "agt-s1" }, runner: "rnr-pm", harness: "claude-code" }, b)).catch((e) => e);
+    const pmWhy = (e) => [e.status, e.code, (e.details || {}).reason || (e.details || {}).scope || JSON.stringify((e.details || {}).fields || {}), (e.details || {}).field || (e.details || {}).max];
+    const pmCaps = async () => (await win.Maity.api.getAll("/projects/maintainer/maity/runners")).items.map((a) => "capabilities" in a.runner);
+    const pmAdminCaps = await pmCaps();
+    pmMine.trust = "member"; pmPolicy.member_agents_max = 10; pmPolicy.member_agents = "on";
+    const pmMemberCaps = await pmCaps();
+    const pmLimits = [];
+    for (const b of [{ reports_to: "agt-a" }, { areas: ["src/"] }, { capabilities: ["tag"] }, { trust: "admin" }, { role: "ops" }]) pmLimits.push(pmWhy(await pmSend(b)));
+    // One of the member's agents in the project is no profile a member's start admits: the scope's refusal.
+    const pmMemberAgent = pmWhy(await pmSend({ agent: { id: "agt-a" } }));
+    pmFx["agents.json"].items.push({ id: "agt-pm-other", handle: "theirs", name: "other/theirs", display_name: "Theirs", owner_id: "hum-other", memberships: [], created_at: "2026-11-20T10:00:00Z" });
+    const pmNotYours = pmWhy(await pmSend({ agent: { id: "agt-pm-other" } }));
+    pmFx["agents.json"].items.pop();
+    pmBox.owner_id = "hum-other";
+    const pmTheirBox = pmWhy(await pmSend({}));
+    pmBox.owner_id = "hum-maintainer";
+    pmPolicy.member_agents_max = 1;
+    const pmFull = pmWhy(await pmSend({}));
+    pmPolicy.member_agents_max = 10; pmPolicy.member_agents = "off";
+    const pmOff = pmWhy(await pmSend({}));
+    pmPolicy.member_agents = "on";
+    const pmMade = await pmSend({ trust: "guest", role: "tester", reports_to: "hum-maintainer" });
+    pmPlacements.splice(pmPlaced);
+    pmRunners.items.splice(pmRunners.items.indexOf(pmBox), 1);
+    pmRunners.attachments.splice(pmRunners.attachments.findIndex((a) => a.id === "ratt-pm"), 1);
+    pmProject.repository = pmRepoWas;
+    pmMine.trust = pmWas.trust; pmPolicy.member_agents_max = pmWas.max; pmPolicy.member_agents = pmWas.on;
+    expect(pmAdminCaps.length && pmAdminCaps.every(Boolean) && pmMemberCaps.length === pmAdminCaps.length && !pmMemberCaps.some(Boolean),
+      "mock hub: the project's runners carry capabilities for an admin, none for a member " + JSON.stringify([pmAdminCaps, pmMemberCaps]));
+    expect(JSON.stringify(pmLimits) === JSON.stringify([403, 403, 403, 403, 403].map((s, i) => [s, "forbidden", "member_join_limit", ["reports_to", "areas", "capabilities", "trust", "role"][i]]))
+      && JSON.stringify(pmMemberAgent) === JSON.stringify([403, "forbidden", "members:admin", undefined])
+      && JSON.stringify(pmNotYours) === JSON.stringify([400, "invalid", JSON.stringify({ "agent.id": "not_yours" }), undefined])
+      && JSON.stringify(pmTheirBox) === JSON.stringify([403, "forbidden", "runner_owner_only", undefined])
+      && JSON.stringify(pmFull) === JSON.stringify([403, "forbidden", "member_agents_max", 1])
+      && JSON.stringify(pmOff) === JSON.stringify([403, "forbidden", "members:admin", undefined]),
+    "mock hub: a member's start of their own agent is refused as the hub refuses it " + JSON.stringify([pmLimits, pmMemberAgent, pmNotYours, pmTheirBox, pmFull, pmOff]));
+    expect(pmMade && !(pmMade instanceof Error) && pmMade.agent.id === "agt-s1" && pmMade.agent.display_name === "Shop Dev" && pmMade.approval.status === "approved"
+      && pmMade.created_by === "hum-maintainer" && pmPlacements.length === pmPlaced,
+    "mock hub: within the limits a member starts a profile of their own that is no member here on their own runner " + JSON.stringify(pmMade && (pmMade.agent || pmWhy(pmMade))));
+  }
   // Agents whose profiles cannot be read say so, never "none of your agents".
   const aeAll = win.Maity.api.getAll;
   win.Maity.api.getAll = (p) => (p === "/agents" ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal")) : aeAll(p));
@@ -8544,7 +8604,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("project-role-base-0").value = "coder"; byId("project-role-base-0").dispatch("change");
   await roSubmit();
   expect(roPuts.length === 1 && !roConfirm().hidden && text(roConfirm()).includes("1 member(s) of translator move from the permissions of Writer to those of Coder.")
-    && text(roConfirm()).includes("approvals that the new permissions do not give expire"),
+    && text(roConfirm()).includes("On the cards in review, their approvals that the new role no longer allows expire."),
     "roles: a base change of a role in use asks first, with how many move, nothing sent");
   expect(byId("project-role-description-0").disabled && byId("project-role-base-0").disabled
     && roSection().querySelector("button.project-roles-add").disabled && roSection().querySelector("button.project-roles-remove").disabled,
