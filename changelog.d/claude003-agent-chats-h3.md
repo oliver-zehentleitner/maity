@@ -25,3 +25,14 @@
   `chat_mode` existed.
 - hub: the answer item of the firewall history carries `incoming`, the mode
   the answer's entries were written with, and records the reply `chat_mode`.
+
+### Changed
+
+- hub: in a request that also has an agent in a team pair with the asking
+  side, or a project part (an agent waiting in a project's chat, or a held
+  work message), an allow reply writes `direct` for every ticked agent, a
+  foreign pair's agent of an agent chat included, unless the answer names
+  another `chat_access.incoming`. Since the agent chat room came (#2909,
+  not released) such an agent got `incoming: "manual"` under an allow reply;
+  the stricter rule now holds only for a whole request about foreign pairs'
+  agent chats alone. That slice's entry for the old behaviour is taken out.
