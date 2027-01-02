@@ -8003,6 +8003,42 @@ placement ends without asking what in it matters.
 - Its size in `workspace_outcome`: a new field for something the
   operator alone acts on; the lead kept the hub out of it.
 
+## Each runner has its own workspaces root; documenting it without a check warning
+
+**Id:** 961f74b8-508b-45b4-b5cd-accec27ecd83
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** 2026-12-31 — card tsk-vrzxhddz55vm, raised in the review of #1917; the proposal to document only and the lead's approval of it, 2026-12-31
+**See:** runner.md — e4efe327-6cb4-4ec7-bb95-354d6253b18e — as of 2026-12-31
+**See:** runner.md — 03fee927-492a-4983-a4cc-738d192e26f0 — as of 2026-12-31
+**Revisit when:** the runner records ownership under the workspaces root, or gc changes which scratches or clones it collects
+
+The operator and API documentation say that each runner needs its own
+workspaces root, never shared between runners
+(`docs/runners.md`, `docs/api.md` §15.5). They describe both cleanup
+commands as they are: `gc --scratch` collects every scratch under the
+root whose placement this runner's hub answer does not list as active
+and for which this runner sees no session, including a scratch it has
+no record of; `gc --revoked` visits only the workspaces in this
+runner's `<state_dir>/workspaces.json`. `maity-runner check` gives no
+warning about a shared root.
+
+**Reason:** gc reads only this runner's active placements from the hub, and gc's lock covers only this runner's state directory. A
+shared root therefore lets one runner's `gc --scratch --yes` remove
+another runner's active scratch. Keeping each root to one runner
+avoids that without changing what gc collects, which also reaches
+scratches this runner has no record of.
+
+**Rejected alternatives:**
+- A warning from `maity-runner check` when the root holds another
+  runner's workspace, proposed by the card if it could be told
+  cheaply: the root holds no record naming the runner that owns a
+  clone or a scratch. Workspace records live in each runner's own
+  state directory, and a clone without a record here can also be left
+  over from a lost state directory or made by hand. Such a warning
+  would raise false alarms or need new ownership records.
+
 ## A placement's test slots and test cluster live in its own scratch, so its slots bound only its own runs
 
 **Id:** 2ce039de-925e-4244-9a90-8336e9375d68

@@ -25,6 +25,7 @@ from maity_hub import (
     chat_access_history,
     contacts,
     cross_chats,
+    decision_model_store,
     export,
     forge_credentials,
     forge_identity,
@@ -208,6 +209,8 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The decision model without its key and endpoint (§11.9): `exported`.
+    "decision_model": decision_model_store,
     # The forge write credentials with their assignments and defaults (§11.8): `views`, which
     # reads `forge_identity.uses_of` for the two.
     "forge_credential": forge_credentials,

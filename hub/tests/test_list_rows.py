@@ -75,6 +75,7 @@ NOT_LISTS = {
     "/me/briefings": "the account's texts, one per key of a fixed set (§6.28)",
     "/me/agent-chats/{}": "one chat",
     "/me/cross-chats/{}": "one chat",
+    "/me/decision-model": "the caller's one model; `available`: the shipped list, from the code",
     "/me/forge": "`links`: one per forge account the caller linked, at most a few",
     "/me/forge/credentials/{}": (
         "one credential; `scopes`, `repositories` (at most 50), `warnings`: its own; "
@@ -141,6 +142,7 @@ LIST_KEYS: dict[str, set[str]] = {
     "/agents/{}": {"aliases", "memberships"},
     "/auth/methods": {"providers"},
     "/avatars/motifs": {"motifs"},
+    "/me/decision-model": {"available"},
     "/me/forge": {"links"},
     "/me/forge/credentials/{}": {"assignments", "defaults", "repositories", "scopes", "warnings"},
     "/me/notification-settings": {"kinds"},
