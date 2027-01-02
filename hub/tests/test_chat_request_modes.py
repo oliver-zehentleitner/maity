@@ -836,6 +836,93 @@ def test_a_held_message_beside_the_agent_chat_decides_whether_an_allow_reply_is_
     assert (seen["waiting"], seen["incoming"]) == (False, "manual")
 
 
+def test_a_team_pair_that_turns_foreign_before_the_answer_is_judged_at_the_answer(
+    anna: flow.Human, ben: flow.Human, mine: Bot, mate: Bot, web: str, migrated: Engine
+) -> None:
+    """§9.6 judges a pair "each time it matters": a request filed while the two agents were a
+    team pair is read and answered by what holds at the answer. Here the other side's agent
+    turns to trust `outside` in the one project they share after the request was filed, so the
+    request is about a foreign pair's agent chat alone when the owner answers."""
+    view = opened(anna, mine, mate)
+    assert view["foreign"] is False
+    row, car, _ = asked(migrated, ben)
+    assert car["foreign"] is False
+    m = t.membership.c
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(m.agent_id == mate.id, m.project_id == web)
+            .values(trust="outside")
+        )
+    now, car, _ = asked(migrated, ben)
+    assert now.id == row.id  # the same request, read again
+    assert (car["foreign"], car["project_chats"], car["agent_chats"]) == (True, False, [view["id"]])
+    before = state(migrated, ben)
+    for reply in ALLOWS:
+        assert refused(answer(ben, row.id, reply_id=reply)) == NEEDS_MODEL, reply
+    assert state(migrated, ben) == before
+    assert answer(ben, row.id, reply_id="chat_mode").status_code == 200
+    [entry] = ben.get("/me/chat-access").json()["allow"]
+    assert (entry["agents"], entry["their_agents"]) == ([mate.id], [mine.id])
+    assert (entry["incoming"], entry["until"]) == ("manual", None)
+
+
+# A replay of an answer (§1.5) ----------------------------------------------------------------
+
+
+def keyed(who: flow.Human, request_id: str, key: str, **body: Any) -> Any:
+    """An answer sent with the given `Idempotency-Key`."""
+    headers = {"X-CSRF-Token": who.csrf, "Idempotency-Key": key}
+    return who.client.post(f"/api/v1/requests/{request_id}/answer", json=body, headers=headers)
+
+
+@pytest.mark.parametrize("kind", ["chat-mode", "allow-with-incoming"])
+def test_a_replayed_answer_writes_nothing_twice_and_a_refused_one_keeps_no_key(
+    kind: str,
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    theirs: Bot,
+    mate: Bot,
+    migrated: Engine,
+) -> None:
+    """§1.5 on the answers with the modes: a replay of the same `Idempotency-Key` answers as
+    the first call did and writes no second entry and no second history item. A refused call
+    stores no key, so the same key then carries another, valid answer."""
+    if kind == "chat-mode":
+        view = opened(anna, mine, theirs)  # a foreign pair's agent chat alone
+        wrong: dict[str, Any] = {"reply_id": "allow_day"}
+        why = NEEDS_MODEL
+        right: dict[str, Any] = {"reply_id": "chat_mode"}
+        mode = "manual"
+    else:
+        view = opened(anna, mine, mate)  # a team pair's
+        wrong = {"reply_id": "allow_day", "chat_access": {"incoming": "manual"}}
+        why = {"chat_access.incoming": "use_chat_mode"}
+        right = {"reply_id": "allow_day", "chat_access": {"incoming": "direct"}}
+        mode = "direct"
+    row, _, _ = asked(migrated, ben)
+    key = f"modes-replay-{kind}"
+    before = state(migrated, ben)
+    assert refused(keyed(ben, row.id, key, **wrong)) == why
+    assert state(migrated, ben) == before
+    first = keyed(ben, row.id, key, **right)
+    assert first.status_code == 200, first.text
+    assert "idempotent-replayed" not in first.headers
+    after = state(migrated, ben)
+    again = keyed(ben, row.id, key, **right)
+    assert again.status_code == 200, again.text
+    assert again.headers["idempotent-replayed"] == "true"
+    assert again.json() == first.json()
+    assert state(migrated, ben) == after
+    [entry] = ben.get("/me/chat-access").json()["allow"]
+    assert entry["incoming"] == mode
+    said = [i for i in history(ben) if i["kind"] == "answer"]
+    assert [(i["reply_id"], i["incoming"]) for i in said] == [(right["reply_id"], mode)]
+    assert [i["entry_id"] for i in history(ben) if i["kind"] == "entry"] == [entry["id"]]
+    assert shown(ben, view["id"])["participants"][1]["waiting"] is False
+
+
 # The history ---------------------------------------------------------------------------------
 
 

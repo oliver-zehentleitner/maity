@@ -3664,7 +3664,7 @@ window.Maity = window.Maity || {};
     : { handle: id === "hum-anna" ? "anna" : (fixtures()["agents.json"].items.find((a) => a.id === id) || { handle: id }).handle, deleted: false }]));
   const chatAccessHistory = () => chatAccessLog || (chatAccessLog = [
     { id: "chh-0003", seq: 3, at: "2026-11-11T16:00:00Z", kind: "answer", by: me().member.id, request_id: "req-0chatanna1", side: "hum-anna",
-      reply_id: "allow_always", withdrawn: false, agents: ["agt-a"], their_human: false, their_agents: null,
+      reply_id: "allow_always", incoming: "direct", withdrawn: false, agents: ["agt-a"], their_human: false, their_agents: null,
       allowed: "the shop's frontend, may work on it", denied: "nothing about releases", entries: ["cha-0001"],
       names: historyNames(["agt-a", "hum-anna"]) },
     { id: "chh-0002", seq: 2, at: "2026-11-11T16:00:00Z", kind: "entry", change: "created", list: "allow", entry_id: "cha-0001", entry_exists: true,

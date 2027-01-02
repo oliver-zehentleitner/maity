@@ -25822,7 +25822,8 @@ owner's last answer for that side. An unticked
 agent goes on waiting, and so does a ticked agent in a chat where that
 side's human sits while the human is not ticked. The answer may set the reach and the rules beside the `reply_id`, on
 this request only: `chat_access: {agents?, their_agents?, their_human?,
-allowed?, denied?}` in `POST /requests/{id}/answer` (§7). When an agent
+allowed?, denied?, incoming?}` in `POST /requests/{id}/answer` (§7),
+`incoming` with an allow reply only (above). When an agent
 still waits for that side after the answer, because it was unticked or
 the reach left a participant out (the side's human included), the hub
 files a new request at once. When
@@ -26171,7 +26172,7 @@ An answer to the request to chat with the owner's agents (`kind:
 ```json
 { "id": "chh-0003", "seq": 3, "at": "2026-11-18T10:05:00Z", "kind": "answer",
   "by": "hum-maintainer", "request_id": "req-0001", "side": "hum-guest",
-  "reply_id": "allow_day", "withdrawn": false,
+  "reply_id": "allow_day", "incoming": "direct", "withdrawn": false,
   "agents": ["agt-a", "agt-b"], "their_human": false,
   "their_agents": null, "allowed": "web and frontend, may work on it", "denied": null,
   "entries": ["cha-0002"],
