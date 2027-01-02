@@ -255,17 +255,29 @@ window.Maity = window.Maity || {};
     const current = ctx.project.settings.onboarding || { check_in_with: "coordinator" };
     const status = statusLine();
     const briefing = h("textarea", { id: "onboarding-briefing", rows: "6", "aria-describedby": "onboarding-hint" }, current.briefing || "");
-    const choices = [{ value: "", label: M.t("settings.onboarding.no_check_in") }, { value: "coordinator", label: M.t("settings.onboarding.coordinator") }]
-      // §6.1: trust:owner, trust:admin or a role; never a guest (§2.3).
-      .concat([{ value: "trust:owner", label: M.t("settings.onboarding.trust_owner") }, { value: "trust:admin", label: M.t("settings.onboarding.trust_admin") }])
-      .concat(M.trust.ROLES.map((role) => ({ value: "role:" + role, label: Object.hasOwn(ONBOARDING_ROLES, role) ? ONBOARDING_ROLES[role]() : M.t("settings.onboarding.role", { role: M.trust.roleLabel(role) }) })))
-      .concat(ctx.members.filter((m) => !m.removed_at && !M.trust.guest(m)).map((m) => ({ value: m.id, label: m.kind === "human" ? M.t("settings.onboarding.member_human", { handle: M.dom.handleOf(ctx, m) }) : M.t("settings.onboarding.member_agent", { handle: M.dom.handleOf(ctx, m) }) })));
-    if (current.check_in_with && !choices.some((c) => c.value === current.check_in_with)) {
-      choices.push({ value: current.check_in_with, label: M.t("settings.onboarding.unavailable", { id: current.check_in_with }) });
-    }
-    const target = h("select", { id: "onboarding-target" }, choices.map((c) => h("option", {
-      value: c.value, selected: c.value === (current.check_in_with || ""),
-    }, c.label)));
+    // §6.1: trust:owner, trust:admin or a role, the project's own ones after the built-in ones
+    // with their base (§2.3 "Project roles"); never a guest (§2.3). The choices are drawn again
+    // when the own roles arrive, keeping what is chosen: a stored own role reads as unavailable
+    // only until then, and still does where the project no longer has it.
+    const choicesOf = (own) => {
+      const choices = [{ value: "", label: M.t("settings.onboarding.no_check_in") }, { value: "coordinator", label: M.t("settings.onboarding.coordinator") }]
+        .concat([{ value: "trust:owner", label: M.t("settings.onboarding.trust_owner") }, { value: "trust:admin", label: M.t("settings.onboarding.trust_admin") }])
+        .concat(M.trust.ROLES.map((role) => ({ value: "role:" + role, label: Object.hasOwn(ONBOARDING_ROLES, role) ? ONBOARDING_ROLES[role]() : M.t("settings.onboarding.role", { role: M.trust.roleLabel(role) }) })))
+        .concat(own.map((x) => ({ value: "role:" + x.name, label: M.t("settings.onboarding.role", { role: M.trust.roleLabel(x.name, own) }), help: M.trust.roleHelp(x.name, own) })))
+        .concat(ctx.members.filter((m) => !m.removed_at && !M.trust.guest(m)).map((m) => ({ value: m.id, label: m.kind === "human" ? M.t("settings.onboarding.member_human", { handle: M.dom.handleOf(ctx, m) }) : M.t("settings.onboarding.member_agent", { handle: M.dom.handleOf(ctx, m) }) })));
+      if (current.check_in_with && !choices.some((c) => c.value === current.check_in_with)) {
+        choices.push({ value: current.check_in_with, label: M.t("settings.onboarding.unavailable", { id: current.check_in_with }) });
+      }
+      return choices;
+    };
+    const target = h("select", { id: "onboarding-target" });
+    const fillTarget = (own, wanted) => {
+      const choices = choicesOf(own);
+      const chosen = choices.some((c) => c.value === wanted) ? wanted : current.check_in_with || "";
+      append(clear(target), choices.map((c) => h("option", { value: c.value, selected: c.value === chosen, title: c.help || null }, c.label)));
+      target.value = chosen;
+    };
+    fillTarget(M.trust.projectRoles(ctx, (own) => fillTarget(own, target.value)), current.check_in_with || "");
     const button = h("button", { type: "submit" }, M.t("settings.onboarding.save"));
     const facts = (value) => [value && value.version != null ? M.t("settings.onboarding.version", { version: String(value.version) }) : M.t("settings.onboarding.default"),
       value && value.by ? [" · ", M.tn("settings.onboarding.set_by", { who: M.dom.memberRef(ctx, value.by, { text: "handle" }) })] : null,
