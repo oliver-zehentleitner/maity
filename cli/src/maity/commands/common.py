@@ -259,7 +259,12 @@ QUIET_REFUSAL = (
 
 
 def _placed_read(
-    given: str, flag: str, limit: int = PLACED_READ_MAX, *, quiet: bool = False
+    given: str,
+    flag: str,
+    limit: int = PLACED_READ_MAX,
+    *,
+    quiet: bool = False,
+    file_option: str | None = None,
 ) -> bytes | None:
     """Under a placement: the bytes of the file `given` names, read only inside the clone,
     outside its `.git`, or in the placement's scratch when it has one, never through a link
@@ -276,13 +281,25 @@ def _placed_read(
     except (clonecheck.Refused, inclone.Refused) as exc:
         if quiet:  # nothing of the path, not even one of its names
             raise UsageError(f"{flag}: {QUIET_REFUSAL}") from None
+        if isinstance(exc, clonecheck.PinRefused):
+            problem = "is not set" if exc.missing else "is invalid (expected ASCII digits)"
+            raise UsageError(
+                f"{file_option or flag}: {exc.name} {problem} in this command's environment,"
+                " so the file was not read. Unlike input that reads no file, reading a file"
+                f" needs {clonecheck.GIT_DEVICE_ENV} and {clonecheck.GIT_INODE_ENV} to identify"
+                " the clone's .git and refuse files inside it. Run the command with the"
+                " environment the runner gave the session, or ask the runner's operator to"
+                " upgrade the runner and restart the placement."
+            ) from None
         raise UsageError(str(exc)) from None
 
 
-def _placed_text(given: str, flag: str, *, quiet: bool = False) -> str | None:
+def _placed_text(
+    given: str, flag: str, *, quiet: bool = False, file_option: str | None = None
+) -> str | None:
     """`_placed_read` as text, as `Path.read_text` gives it (UTF-8, universal newlines);
     UnicodeDecodeError when it is not UTF-8. None outside a placement."""
-    data = _placed_read(given, flag, quiet=quiet)
+    data = _placed_read(given, flag, quiet=quiet, file_option=file_option)
     if data is None:
         return None
     return io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
@@ -429,11 +446,11 @@ def _reason_last(stop: dict[str, Any]) -> str:
 _BOM = "\ufeff"
 
 
-def _read_text_file(path: str, flag: str) -> str:
+def _read_text_file(path: str, flag: str, *, file_option: str | None = None) -> str:
     """The file's text, less a leading byte order mark. Under a placement only a file in the
     clone or the placement's scratch (_placed_read)."""
     try:
-        placed = _placed_text(path, flag)
+        placed = _placed_text(path, flag, file_option=file_option)
         if placed is not None:
             return placed.removeprefix(_BOM)
         return Path(path).read_text(encoding="utf-8").removeprefix(_BOM)
