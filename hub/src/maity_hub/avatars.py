@@ -412,9 +412,14 @@ def state(conn: Connection, owner_id: str) -> dict[str, str | None]:
     return _state(owner_id, _rows(conn, [owner_id]).get(owner_id))
 
 
-def stored(conn: Connection, owner_id: str) -> tuple[bytes, str, str] | None:
-    """The stored image that applies, its `ETag` and its source."""
-    row = _rows(conn, [owner_id]).get(owner_id)
+def stored(
+    conn: Connection, owner_id: str, picture: Picture | None = None
+) -> tuple[bytes, str, str] | None:
+    """The stored image that applies, its `ETag` and its source. `picture`: the one
+    `_rows` already read for this owner. Other transactions may change the picture
+    between the two reads (READ COMMITTED), so the bytes are read only while the picture
+    still has that `ETag`; otherwise the answer is `None`."""
+    row = picture if picture is not None else _rows(conn, [owner_id]).get(owner_id)
     if row is None:
         return None
     if row.source == "motif":
@@ -424,9 +429,13 @@ def stored(conn: Connection, owner_id: str) -> tuple[bytes, str, str] | None:
         return motif.data, motif.etag, "motif"
     data = conn.execute(
         select(t.avatar_image.c.data).where(
-            t.avatar_image.c.owner_id == owner_id, t.avatar_image.c.source == row.source
+            t.avatar_image.c.owner_id == owner_id,
+            t.avatar_image.c.source == row.source,
+            t.avatar_image.c.etag == row.etag,
         )
-    ).scalar_one()
+    ).scalar_one_or_none()
+    if data is None:
+        return None
     return bytes(data), row.etag, row.source
 
 
@@ -517,16 +526,14 @@ def is_public(conn: Connection, hub: Settings, owner_id: str) -> bool:
         )
     if owner_id.startswith("agt-"):
         agent = conn.execute(
-            select(t.agent_profile.c.owner_id).where(
-                t.agent_profile.c.id == owner_id, t.agent_profile.c.deleted_at.is_(None)
-            )
+            select(
+                t.agent_profile.c.id, t.agent_profile.c.owner_id, t.agent_profile.c.deleted_at
+            ).where(t.agent_profile.c.id == owner_id, t.agent_profile.c.deleted_at.is_(None))
         ).first()
         if agent is None:
             return False
         owner = conn.execute(select(t.human).where(t.human.c.id == agent.owner_id)).first()
-        return owner is not None and any(
-            listed.agent.id == owner_id for listed in public_people.listed_agents(conn, owner)
-        )
+        return owner is not None and public_people.lists_agent(conn, owner, agent)
     return False
 
 
@@ -550,7 +557,7 @@ def public(conn: Connection, hub: Settings, digest: str) -> tuple[bytes, str, st
     for owner_id in sorted(owners):
         row = _rows(conn, [owner_id]).get(owner_id)
         if row is not None and row.etag == tag and is_public(conn, hub, owner_id):
-            found = stored(conn, owner_id)
+            found = stored(conn, owner_id, row)
             if found is not None:
                 return found[0], found[1], owner_id, found[2]
     return None
@@ -901,8 +908,8 @@ def _agent_reads(conn: Connection, caller: Any, ids: set[str]) -> set[str]:
 
 def public_ids(conn: Connection, hub: Settings, owner_ids: Iterable[str]) -> set[str]:
     """`is_public` for several owners: the people in one read of their rows and one of their
-    holds for every `chunks.CHUNK` ids; an agent one at a time, by its owner's listed agents;
-    an organisation never."""
+    holds for every `chunks.CHUNK` ids; an agent one at a time, by whether its owner's page
+    lists it; an organisation never."""
     from maity_hub import public_people
 
     wanted = {i for i in owner_ids if i}
