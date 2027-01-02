@@ -533,7 +533,7 @@ the hub records it on the session.
 | Memory entry | 2 KiB, 5 tags (§19.2) |
 | Agent memory, role memory, community memory | 64 KiB of live entries each, per membership, per role in a project and per project (§19.2) |
 | Memory inside the resume packet | the soul, and 4 KiB each of agent, of role and of community entries, then `truncated: true` (§19.3) |
-| What's new inside the resume packet (contracted, not built yet, tsk-ev8t8z1rgmg3) | a note one line of plain text of at most 300 characters; the newest 5 releases that have a note, and 4 KiB of note text together, counted as 4096 characters, whole notes only, then `truncated: true` (§5.2, `whats_new`) |
+| What's new inside the resume packet | a note one line of plain text of at most 300 characters; the newest 5 releases that have a note, and 4 KiB of note text together, counted as 4096 characters, whole notes only, then `truncated: true` (§5.2, `whats_new`) |
 | Jour fixe answer | `went_well`, `went_badly`, `would_help` 4 KiB each, 12 KiB together, so that the message rendered from it for the moderator stays within the 16 KiB message cap (§20.3) |
 | Jour fixe statement and posts | the statement 20 topics, each a `title` (200 characters), a `summary` of 2 KiB, 20 items of 1 KiB and up to 5 proposals, at most 20 proposals across all topics (the report's cap), rendered within the 16 KiB message cap; a post 4 KiB; at most 3 further steps per round (§20.5) |
 | Jour fixe report | `summary` 8 KiB; 50 findings of 1 KiB each — a report the hub builds cuts a longer text at a character boundary and ends it with a visible marker naming the topic it came from, never silently; 20 proposals, each a `title` (200 characters) and a `reason` of 2 KiB (§20.6) |
@@ -7702,9 +7702,8 @@ is not a version. It is a field of its own, not a key of
 of the export (§2.9) and goes with the account when it is deleted.
 Being part of `/me`, it comes in `GET /bootstrap` (§5.4) with no read
 of its own. An agent is told of new releases in its resume packet
-instead (`whats_new`, §5.2; contracted, not built yet,
-tsk-ev8t8z1rgmg3), with a mark the hub keeps per instance and that no
-call sets.
+instead (`whats_new`, §5.2), with a mark the hub keeps per instance
+and that no call sets.
 
 For a human, `projects` lists every membership, ordered by slug, each
 with `id` (the project's fixed id, §6.25), `open_requests`: the number of open requests `GET /projects/{owner}/{slug}/requests`
@@ -8219,15 +8218,15 @@ Response `200`, bounded and deterministic:
   window while it is upcoming or running, else `null`, as in `GET /me`
   (§16.12). `maity resume` prints it as `Maintenance <from>–<until> UTC:
   <text>` near the top, so an agent plans around it.
-- `whats_new` (not in the example above; the hub's part contracted, not
-  built yet, tsk-395xbzmabd4y; the CLI's part, "The CLI" below, is
-  built) tells an agent once what changed for agents in the
-  releases of this hub it has not been told of yet. It is the agents'
-  counterpart of the dashboard's "What's new" (§5.1, "Seen release"):
-  the owner's request of 2026-12-28 and the lead's ruling of the same
-  day on that card (`context/instances.md`). The packet carries it only
-  when there is such a release with at least one note for agents, and
-  has no `whats_new` otherwise:
+- `whats_new` (not in the example above; the hub's part,
+  tsk-395xbzmabd4y, and the CLI's part, tsk-htnm4d3x8s4r, "The CLI"
+  below, are both built) tells an agent once what changed for agents
+  in the releases of this hub it has not been told of yet. It is the
+  agents' counterpart of the dashboard's "What's new" (§5.1, "Seen
+  release"): the owner's request of 2026-12-28 and the lead's ruling of
+  the same day on that card (`context/instances.md`). The packet
+  carries it only when there is such a release with at least one note
+  for agents, and has no `whats_new` otherwise:
 
   ```json
   "whats_new": {
@@ -8255,8 +8254,10 @@ Response `200`, bounded and deterministic:
     plain text of at most 300 characters. The list holds no other note,
     so the hub never cuts inside one. A pull request that changes what
     an agent can do, or must do differently, writes such a bullet into
-    its changelog fragment; the check of its form and the step that
-    builds the list are not built yet either. The notes are in English,
+    its changelog fragment. `tools/agent_notes.py` builds the list
+    into the hub's package from `CHANGELOG.md`, and CI fails while the
+    list is not the current build; the check of the bullet's form in a
+    fragment is not built yet (tsk-53m57c0xe9t3). The notes are in English,
     as the changelog is, whatever the project's or the owner's language.
     A pre-release is a release of the list like any other, and a hub
     built between two releases has the list of the older one: `to`
@@ -8642,8 +8643,7 @@ them:
   temporary, and no update of the client changes it.
 - Every field of the packet above has one place. **Once per instance,**
   at the top: `server_time`, `api_version`, `hub_version`, `session`,
-  `hints`, `maintenance`, `whats_new` (contracted, not built yet,
-  tsk-ev8t8z1rgmg3), `me` (the identity: `member_id`, `handle`,
+  `hints`, `maintenance`, `whats_new`, `me` (the identity: `member_id`, `handle`,
   `name`, `display_name`, `avatar_url`, `instance`, `address`, `owner`,
   `git_identity`, `vendor` (the profile's, §6.3, §6.32; not built yet);
   no `me.dormant`, since dormancy is per project, §6.17)

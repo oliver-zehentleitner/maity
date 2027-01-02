@@ -150,6 +150,9 @@ jobs:
         with:
           python-version: "3.11"
       - run: python tools/changelog.py check
+      # The hub's release list with its notes for agents (hub/src/maity_hub/agent_notes.json,
+      # docs/api.md §5.2 `whats_new`) is the current build of CHANGELOG.md.
+      - run: python tools/agent_notes.py check
       # Every README.<lang>.md has every heading of README.md: a section added in English fails
       # here instead of going stale in the translations (context/process.md, the README's translations).
       - run: python tools/readme_sync.py

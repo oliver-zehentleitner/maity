@@ -60,6 +60,7 @@ from maity_hub import (
     told,
     unconfirmed,
     vendors,
+    whats_new,
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
@@ -720,6 +721,13 @@ def _packet(
                 "wait_timeout": wait_timeout(session["harness"]),
                 "cli_version": CLI_VERSION,
             }
+        ),
+        # Once per instance, for every trust (§5.2, `whats_new`): only this full packet tells
+        # it and moves the mark, in this transaction; absent when nothing is due.
+        **(
+            {"whats_new": news}
+            if (news := whats_new.block(conn, caller.credential_id or "", agent.id))
+            else {}
         ),
         "me": {
             **told.me_block(agent, owner),  # §6.3

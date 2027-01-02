@@ -636,6 +636,10 @@ under the same version. Per deploy:
    job runs on a change of `CHANGELOG.md` and fails while that file is not
    rebuilt; a release without highlights shows its version, date and "All
    changes" only.
+   After the fold, `make -C tools agent-notes` rebuilds
+   `src/maity_hub/agent_notes.json`, the release list with the `- agents: `
+   notes that the resume packet's `whats_new` tells agents of (docs/api.md
+   §5.2); the changelog job fails while it is not rebuilt.
    The lead writes the text of the release's GitHub release in the same pull
    request, `docs/upgrade/<version>.release.md`: a title line, What's new,
    what to read before upgrading with the link to the upgrade page, where to

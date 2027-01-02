@@ -4520,6 +4520,49 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
     migrate(engine)
 
 
+def test_told_release_is_null_for_every_instance_from_before_it_and_its_downgrade_drops_it(
+    engine: Engine,
+) -> None:
+    """20261230194453 (§5.2, `whats_new`): an instance stored before the revision reads no
+    mark, so its first resume tells it nothing; a mark set since goes with the downgrade, and the
+    instance itself stays."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261230194453_told_release"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def columns() -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns("credential")}
+
+    assert "told_release" not in columns()
+    owner = factory.human(engine, "a")
+    project_id = factory.project(engine, "p", owner_id=owner)
+    agent = factory.agent(engine, project_id, owner, with_session=False)
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            stored = conn.execute(
+                select(t.credential.c.told_release).where(t.credential.c.id == agent.credential_id)
+            ).scalar_one()
+        assert stored is None
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.credential)
+                .where(t.credential.c.id == agent.credential_id)
+                .values(told_release="0.1.6")
+            )
+        downgrade(engine, _before(engine, rev))
+        assert "told_release" not in columns()
+        with engine.connect() as conn:
+            kept = conn.exec_driver_sql("SELECT id FROM credential").scalars().all()
+        assert kept == [agent.credential_id]
+
+
 def test_calendar_c3_roles_adds_role_owner_and_nullable_holder_and_downgrades_cleanly(
     engine: Engine,
 ) -> None:
