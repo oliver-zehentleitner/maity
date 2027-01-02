@@ -80,6 +80,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "second_factor",
         "forge_links",
         "forge_credentials",  # §11.8: every field but the token
+        "decision_model",  # §11.9: null, or every field but the key and the endpoint
         "organisations",
         "abuse_reports",
         "campaign_origin",
@@ -112,6 +113,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "join_links",
         "memory_entries",
     }
+    assert body["decision_model"] is None  # none stored
     account = body["account"]
     assert (account["handle"], account["id"]) == ("maintainer", owner.id)
     assert {"display_name", "avatar_url", "addresses", "terms", "preferences"} <= set(account)
@@ -124,6 +126,22 @@ def test_one_document_to_save(owner: flow.Human) -> None:
     [session] = body["sessions"]
     assert session["method"] and session["created_at"] and session["last_seen_at"]
     assert set(session["device"]) == {"browser", "os"}
+
+
+def test_the_record_of_once_is_left_out_of_the_inviters_export(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.9, §3.4: the record that the account invited a person by handle once names the
+    invitee, as `invitations` names none, so it is left out; the invitation is there."""
+    anna = flow.human(make_client, migrated, "anna")
+    made = created(owner.post(f"{PROJECT}/invitations", {"handle": "anna"}))
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.invitation_once)).all() != []
+    response = export(owner)
+    [item] = response.json()["invitations"]
+    assert item["id"] == made["id"] and "exempt" not in item
+    assert anna.id not in str(item) and "anna" not in str(item)
+    assert not [key for key in response.json() if "once" in key]
 
 
 def test_an_agent_is_refused(owner: flow.Human, make_client: ClientFactory) -> None:

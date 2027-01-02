@@ -617,7 +617,9 @@ WAIT_UNKNOWN = 60  # seconds to hold off when a spent budget names no reset
 @dataclass
 class _Budget:
     limit: int | None = None
-    remaining: int | None = None  # as the forge last said, never raised within a window
+    # as the forge last said, never raised within a window; none without one (a count no
+    # window bounds holds once, as `until`, and then says nothing)
+    remaining: int | None = None
     reset: float | None = None  # epoch seconds the forge names for the window's end
     in_flight: int = 0  # reads sent and not answered yet, each counted against `remaining`
     until: float = 0.0  # epoch seconds before which this source is not read
@@ -635,13 +637,14 @@ BUDGETS_KEPT = 256
 
 def _says_nothing(budget: _Budget, now: float) -> bool:
     """A budget that a new `_Budget()` would answer exactly as: nothing in flight, no
-    hold, and no `remaining` that still counts (none, or its window over); nor while it
-    remembers the hold a poisoned shared row became (`healed`)."""
+    hold, and no `remaining` that still counts (none, none in a window, or its window
+    over: `_take` drops each); nor while it remembers the hold a poisoned shared row
+    became (`healed`)."""
     return (
         budget.in_flight == 0
         and budget.healed is None
         and budget.until <= now
-        and (budget.remaining is None or (budget.reset is not None and budget.reset <= now))
+        and (budget.remaining is None or budget.reset is None or budget.reset <= now)
     )
 
 
@@ -773,10 +776,8 @@ def _merge(budget: _Budget, shared: Any, now: float | None = None) -> None:
     now = time.time() if now is None else now
     budget.until = max(_sane_until(budget.until, now), _sane_until(shared.until, now))
     shared_reset = _sane_reset(shared.reset, now)
-    # what a window that is no window left says nothing
-    shared_remaining = (
-        None if shared.reset is not None and shared_reset is None else shared.remaining
-    )
+    # a shared count without a window (none was stored, or it was no window) says nothing
+    shared_remaining = None if shared_reset is None else shared.remaining
     if shared_reset is not None and budget.reset is not None and shared_reset < budget.reset:
         return
     if shared.limit is not None:
@@ -808,8 +809,12 @@ def _take(source: str) -> datetime | None:
         budget.reset = _sane_reset(budget.reset, now)
         if shared is not None:
             _merge(budget, shared, now)
-        if budget.reset is not None and budget.reset <= now:
-            # The window is over: what was left in it says nothing about the new one.
+        if budget.reset is None or budget.reset <= now:
+            # The window is over, or there is none (none was named, or a poisoned one was
+            # dropped, as `_shared` and `_merge` drop it with its count): what was left says
+            # nothing. A spent count without a window held once, and that hold is `until`;
+            # counted again here, it would renew it on every read, and no read would be
+            # sent to learn anything new.
             budget.remaining, budget.reset = None, None
         if budget.until <= now and budget.remaining is not None and budget.limit:
             left = budget.remaining - budget.in_flight
@@ -847,7 +852,8 @@ def _note_here(source: str, headers: Any, spent: bool) -> _Budget:
     with _budgets_lock:
         budget = _budgets.setdefault(source, _Budget())
         budget.until = _sane_until(budget.until, now)
-        budget.reset = _sane_reset(budget.reset, now)
+        if budget.reset is not None and _sane_reset(budget.reset, now) is None:
+            budget.remaining, budget.reset = None, None  # its count goes with the window
         budget.in_flight = max(0, budget.in_flight - 1)
         if spent and after is not None:
             budget.until = max(budget.until, now + after)
@@ -858,7 +864,9 @@ def _note_here(source: str, headers: Any, spent: bool) -> _Budget:
         if limit is not None:
             budget.limit = int(limit)
         if new_window:
-            budget.reset = reset
+            # a new window: what the old one left says nothing, whether or not this
+            # answer names a count of its own (as `_merge` and the shared row take it)
+            budget.reset, budget.remaining = reset, None
         if remaining is not None:
             budget.remaining = (
                 int(remaining)
@@ -870,6 +878,10 @@ def _note_here(source: str, headers: Any, spent: bool) -> _Budget:
         )
         if (spent and after is None) or low:
             budget.until = max(budget.until, _hold_until(budget, now))
+        if budget.reset is None:
+            # No window bounds the count: its hold, if it is low, is the one WAIT_UNKNOWN
+            # just set, and nothing of it is kept (nor shared) to hold again after that.
+            budget.remaining = None
         return replace(budget)
 
 

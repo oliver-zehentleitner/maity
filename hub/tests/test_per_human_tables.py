@@ -19,11 +19,13 @@ from sqlalchemy import Table
 
 from maity_hub import (
     account_deletion,
+    agent_chats,
     avatars,
     chat_access,
     chat_access_history,
     contacts,
     cross_chats,
+    decision_model_store,
     export,
     forge_credentials,
     forge_identity,
@@ -135,6 +137,11 @@ NAMES_A_HUMAN: dict[tuple[str, str], bool] = {
 # Tables the deletion hands to the module that removes such a row anywhere (§2.9: "as a
 # removal does", "as §6.3 deletes a profile", "as DELETE /runners/{id} removes it").
 DELETION_THROUGH: dict[str, ModuleType] = {
+    # account_deleted, which account_deletion calls: closed with `account_deleted` and kept
+    # without the person, removed once the second owner is deleted too (§2.9, §9.8).
+    "agent_chat": agent_chats,
+    "agent_chat_message": agent_chats,
+    "agent_chat_participant": agent_chats,
     "agent_profile": agents,  # delete_profile
     "avatar_image": avatars,  # remove_all
     "avatar_size": avatars,  # remove_all, through drop_sizes
@@ -202,6 +209,8 @@ EXPORT_THROUGH: dict[str, ModuleType] = {
     "contact": contacts,  # exported: `contacts` and `contact_of`
     "cross_chat": cross_chats,  # export_of, which export.py calls
     "cross_chat_participant": cross_chats,
+    # The decision model without its key and endpoint (§11.9): `exported`.
+    "decision_model": decision_model_store,
     # The forge write credentials with their assignments and defaults (§11.8): `views`, which
     # reads `forge_identity.uses_of` for the two.
     "forge_credential": forge_credentials,
@@ -224,8 +233,16 @@ _WORKING_STATE = (
     "the agents' and runners' working state beyond what the agent profiles and runners "
     "already give, not the person's data (§2.9)"
 )
+_AGENT_CHAT = (
+    "the export of an agent chat (§2.9) is contracted and not built yet (tsk-h4h8eymcwy11)"
+)
 EXPORT_LEAVES_OUT = {
     "account_deletion": _UNLISTED,
+    # §2.9 puts an agent chat into the export of each owner; that part of the contract is
+    # not built yet, and until it is the export holds none of the three.
+    "agent_chat": _AGENT_CHAT,
+    "agent_chat_message": _AGENT_CHAT,
+    "agent_chat_participant": _AGENT_CHAT,
     "account_lock": _BOOKKEEPING,
     "account_registration": "the record of a registration once completed; its address is in "
     "the account's addresses (§2.9, §2.7.5)",
@@ -254,6 +271,9 @@ EXPORT_LEAVES_OUT = {
     "known_source": "not part of the export, by the maintainer's decision (§2.1)",
     "idempotency_key": _BOOKKEEPING,
     "instance_attachment": f"an agent instance's projects: {_WORKING_STATE}",
+    # The record that the account invited a person by handle once, or was invited once (§2.9,
+    # §3.4): it names the invitee, as `invitations` names none.
+    "invitation_once": "names another person; left out by name (§2.9)",
     "not_listening_seen": f"what the digest's `seen` silences (§5.3): {_BOOKKEEPING}",
     "instance_landing": _INSTANCE,
     "instance_legal": _INSTANCE,

@@ -132,9 +132,15 @@ def test_an_agent_keeps_its_own_duties_but_not_one_set_by_others(
 
 @pytest.mark.parametrize(
     ("owner_value", "reason"),
-    [("role:developer", "role_not_built"), ("member:nobody", "not_a_member")],
+    [
+        ("role:nosuchrole", "unknown_role"),
+        ("role:proxy", "proxy"),
+        ("role:expert", "expert"),
+        ("role:steward", "steward"),
+        ("member:nobody", "not_a_member"),
+    ],
 )
-def test_an_owner_c1_does_not_hold_is_invalid(
+def test_an_invalid_owner_is_refused(
     owner: flow.Human, agent: flow.Agent, now: list[datetime], owner_value: str, reason: str
 ) -> None:
     refused = create(owner, body(agent.id, now, owner=owner_value))
@@ -462,7 +468,7 @@ def test_a_delete_answers_the_duty_as_it_was_and_skips_its_pending_occurrence(
     assert [e.payload["change"] for e in kinds(migrated, "duty_changed")] == ["created", "deleted"]
 
 
-def test_another_owners_admin_is_refused_until_c3_but_may_delete(
+def test_another_owners_admin_gets_202_consent_and_may_disable_or_delete(
     owner: flow.Human,
     agent: flow.Agent,
     make_client: ClientFactory,
@@ -473,15 +479,25 @@ def test_another_owners_admin_is_refused_until_c3_but_may_delete(
     with migrated.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
     factory.membership(migrated, project_id, "admin", human_id=admin.id, last_seen_at=clock.now())
-    refused = create(admin, body(agent.id, now))
-    assert refused.status_code == 403
-    assert reason_of(refused) == "cross_owner"
+    pending_create = create(admin, body(agent.id, now))
+    assert pending_create.status_code == 202, pending_create.text
+    req = pending_create.json()
+    assert req["class"] == "consent"
+    assert req["while_open"] == "wait"
+    assert req["task_id"] is None
+    assert req["title"].startswith("Set a duty for ")
+    # Nothing created yet until the owner says go.
+    assert owner.get(f"{BASE}/duties").json()["items"] == []
     duty = create(owner, body(agent.id, now)).json()
-    edit = admin.patch(f"{BASE}/duties/{duty['id']}", {"remind_minutes": 60, "reason": "slower"})
-    assert edit.status_code == 403
-    assert reason_of(edit) == "cross_owner"
+    pending_edit = admin.patch(
+        f"{BASE}/duties/{duty['id']}", {"remind_minutes": 60, "reason": "slower"}
+    )
+    assert pending_edit.status_code == 202, pending_edit.text
+    assert pending_edit.json()["title"].startswith("Change a duty of ")
+    # Disable-only PATCH and DELETE take effect on the call (§21.1).
     off = admin.patch(f"{BASE}/duties/{duty['id']}", {"enabled": False, "reason": "stop it"})
     assert off.status_code == 200, off.text
+    assert off.json()["enabled"] is False
     assert delete(admin, duty["id"], {"reason": "gone"}).status_code == 200
 
 
@@ -837,3 +853,159 @@ def test_the_duty_lists_cost_the_same_for_3_rows_as_for_30(
         lambda: owner.get(f"{BASE}/duty-occurrences", params={"limit": 200}),
         more_occurrences,
     )
+
+
+# --- C3a: role duties and 202 consent ---------------------------------------------------------
+
+
+def test_role_duty_crud_keepers_escalation_targets_and_role_removal(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # A human with members:admin and an admin agent keep role duties; a regular agent does not.
+    refused = create(agent, body(agent.id, now, owner="role:coder"))
+    assert refused.status_code == 403
+    assert reason_of(refused) == "not_duty_keeper"
+
+    # A custom project role on a valid base is accepted.
+    put1 = owner.client.put(
+        f"/api/v1{BASE}/roles",
+        headers={"X-CSRF-Token": owner.csrf},
+        json={
+            "custom": [{"name": "triage", "base": "coder", "description": "Triage"}],
+            "base_version": 0,
+        },
+    )
+    assert put1.status_code == 200, put1.text
+
+    # Escalation target on a role duty: only a human owner or admin passes (§21.1).
+    bad_esc = create(owner, body(agent.id, now, owner="role:triage", escalate_to=agent.id))
+    assert bad_esc.status_code == 403
+    assert reason_of(bad_esc) == "escalate_not_admitted"
+
+    made = create(owner, body(agent.id, now, owner="role:triage", escalate_to=owner.id))
+    assert made.status_code == 201, made.text
+    duty = made.json()
+    assert duty["owner"] == "role:triage"
+    assert duty["escalate_to"] == owner.id
+
+    # duty_changed audience for a role duty is role:<role> + member:<created_by>.
+    [changed] = kinds(migrated, "duty_changed")
+    assert set(changed.audience) == {"role:triage", f"member:{owner.id}"}
+
+    # List filter by owner=role:triage works.
+    listed = owner.get(f"{BASE}/duties", params={"owner": "role:triage"}).json()["items"]
+    assert [d["id"] for d in listed] == [duty["id"]]
+    assert owner.get(f"{BASE}/duties", params={"owner": "role:reviewer"}).json()["items"] == []
+
+    # An admin agent may edit the role duty.
+    admin_agent = flow.agent(
+        make_client,
+        owner,
+        agent={"handle": "lead", "display_name": "lead"},
+        trust="admin",
+        role="coder",
+    )
+    edited = admin_agent.patch(
+        f"{BASE}/duties/{duty['id']}",
+        {"remind_minutes": 45, "reason": "less noise"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["remind_minutes"] == 45
+
+    # Removing the custom role is refused while a duty owns it (project_roles.uses).
+    drop = owner.client.put(
+        f"/api/v1{BASE}/roles",
+        headers={"X-CSRF-Token": owner.csrf},
+        json={"custom": [], "base_version": 1},
+    )
+    assert drop.status_code == 409
+
+    # Deleting the duty lets the role be removed.
+    assert delete(owner, duty["id"], {"reason": "done with triage"}).status_code == 200
+    assert (
+        owner.client.put(
+            f"/api/v1{BASE}/roles",
+            headers={"X-CSRF-Token": owner.csrf},
+            json={"custom": [], "base_version": 1},
+        ).status_code
+        == 200
+    )
+
+
+def test_202_consent_applies_create_and_patch_with_caller_as_actor(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    admin = flow.human(make_client, migrated, "colleague")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    factory.membership(migrated, project_id, "admin", human_id=admin.id, last_seen_at=clock.now())
+
+    # 1. POST -> 202 consent; answering `no` creates nothing.
+    r_no = create(admin, body(agent.id, now, title="Check logs", body="Look for 500s."))
+    assert r_no.status_code == 202, r_no.text
+    req_no = r_no.json()
+    assert req_no["class"] == "consent"
+    assert req_no["to"] == f"human:{owner.id}"
+    assert "duty by colleague:" in req_no["summary"]
+    assert "> Check logs" in req_no["summary"]
+    assert "> Look for 500s." in req_no["summary"]
+    ans_no = owner.post(f"/requests/{req_no['id']}/answer", {"reply_id": "no"})
+    assert ans_no.status_code == 200, ans_no.text
+    assert owner.get(f"{BASE}/duties").json()["items"] == []
+
+    # 2. POST -> 202 consent; answering `go` creates the duty with caller as created_by & actor.
+    r_go = create(admin, body(agent.id, now, title="Check CI", body="Open cards."))
+    assert r_go.status_code == 202, r_go.text
+    req_go = r_go.json()
+    ans_go = owner.post(f"/requests/{req_go['id']}/answer", {"reply_id": "go"})
+    assert ans_go.status_code == 200, ans_go.text
+    [duty] = owner.get(f"{BASE}/duties").json()["items"]
+    assert duty["title"] == "Check CI"
+    assert duty["created_by"] == admin.id
+    assert duty["edited_by"] is None
+    [created_ev] = kinds(migrated, "duty_changed")
+    assert created_ev.payload["by"] == admin.id
+
+    # 3. PATCH without text change quotes existing author and leaves edited_by null on go.
+    p1 = admin.patch(
+        f"{BASE}/duties/{duty['id']}",
+        {"remind_minutes": 45, "reason": "slower", "base_version": duty["version"]},
+    )
+    assert p1.status_code == 202, p1.text
+    assert "duty by colleague:" in p1.json()["summary"]
+    assert owner.post(f"/requests/{p1.json()['id']}/answer", {"reply_id": "go"}).status_code == 200
+    after_p1 = owner.get(f"{BASE}/duties/{duty['id']}").json()
+    assert after_p1["remind_minutes"] == 45
+    assert after_p1["edited_by"] is None
+
+    # 4. PATCH changing title+body by another admin agent sets edited_by to that caller, not owner.
+    other_human = flow.human(make_client, migrated, "otherlead")
+    factory.membership(
+        migrated, project_id, "owner", human_id=other_human.id, last_seen_at=clock.now()
+    )
+    admin_agent = flow.agent(
+        make_client,
+        other_human,
+        agent={"handle": "bossbot", "display_name": "bossbot"},
+        trust="admin",
+        role="coder",
+    )
+    p2 = admin_agent.patch(
+        f"{BASE}/duties/{duty['id']}",
+        {"title": "Check nightly CI", "body": "File issues.", "reason": "clarify"},
+    )
+    assert p2.status_code == 202, p2.text
+    assert "duty by bossbot:" in p2.json()["summary"]
+    assert "> Check nightly CI" in p2.json()["summary"]
+    assert owner.post(f"/requests/{p2.json()['id']}/answer", {"reply_id": "go"}).status_code == 200
+    after_p2 = owner.get(f"{BASE}/duties/{duty['id']}").json()
+    assert after_p2["title"] == "Check nightly CI"
+    assert after_p2["edited_by"] == admin_agent.id
