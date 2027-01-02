@@ -10488,6 +10488,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     fsBtn().click(); await tick();
     fsBtn().click(); await tick();
     expect(!fsHtml.classList.contains("chat-full") && fsLog.join() === "push,back,push,push,back", "chat full screen: the button again ends it " + JSON.stringify(fsLog));
+    // Every exit returns focus to the toggle (req-dz0kccw4c68x): Escape, the browser's Back, the toggle.
+    {
+      const fsFocusWas = focusFollows;
+      focusFollows = true;
+      const fsOnToggle = () => document.activeElement === fsBtn();
+      const fsField = main.querySelector("section.chat-pane #chat-text") || main.querySelector("section.chat-pane textarea");
+      const fsExits = [];
+      try {
+        fsBtn().click(); await tick();
+        if (fsField) fsField.focus();
+        docListeners.keydown({ key: "Escape", defaultPrevented: false, preventDefault() {} }); await tick();
+        fsExits.push(["Escape", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
+        fsBtn().click(); await tick();
+        if (fsField) fsField.focus();
+        win.onpopstate({ type: "popstate" }); await tick();
+        fsExits.push(["Back", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
+        fsBtn().click(); await tick();
+        // From the composer, as for Escape and Back: a click need not focus the button (Safari),
+        // and a button focused beforehand would pass even without the handler's focus.
+        if (fsField) fsField.focus();
+        fsBtn().click(); await tick();
+        fsExits.push(["toggle", !fsHtml.classList.contains("chat-full"), fsOnToggle()]);
+      } finally {
+        focusFollows = fsFocusWas;
+        document.activeElement = undefined;
+      }
+      expect(fsExits.every((e) => e[1] && e[2]), "chat full screen: Escape, the browser's Back and the toggle each end it and return focus to the toggle " + JSON.stringify(fsExits));
+    }
     // While full, the pane is what the visual viewport shows (tsk-ftrkm6wda8yq): a phone's keyboard shrinks
     // it and moves it; on leaving, the sizes and the listeners go.
     {
@@ -10544,6 +10572,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.route.go("/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
     expect(JSON.stringify(fsRepl) === JSON.stringify(["#/maintainer/maity/chat", "#/maintainer/maity/inbox"]) && fsLog.length === fsBefore2
       && !fsHtml.classList.contains("chat-full"), "chat full screen: go() while full replaces the layer's entry " + JSON.stringify([fsRepl, fsLog.slice(fsBefore2)]));
+    // A route change out of full screen is no exit by Back: the layer tells its close that a route
+    // took its entry, and focus is not moved to the toggle, which still stands when the layer closes.
+    // Here, after the checks above that hold the pane drawn before (fsPane).
+    {
+      const fsFocusWas = focusFollows;
+      focusFollows = true;
+      let fsField = null;
+      let fsRoute = null;
+      try {
+        await go("#/maintainer/maity/chat/agt-d"); for (let k = 0; k < 4; k++) await tick();
+        fsField = main.querySelector("section.chat-pane #chat-text") || main.querySelector("section.chat-pane textarea");
+        const fsPaneNow = main.querySelector("section.chat-pane");
+        fsBtn().click(); await tick();
+        if (fsField) fsField.focus();
+        const fsWasOn = fsHtml.classList.contains("chat-full");
+        const fsFieldWas = !!fsField && document.activeElement === fsField;
+        const fsWent = win.Maity.route.go("/maintainer/maity/board");
+        // Right after the layer closed, before the new view is drawn.
+        fsRoute = [fsWasOn, fsFieldWas, fsWent, !fsHtml.classList.contains("chat-full"), fsPaneNow.parentNode !== null && !!fsBtn(), document.activeElement === fsBtn(), document.activeElement === fsField];
+        for (let k = 0; k < 4; k++) await tick();
+      } finally {
+        focusFollows = fsFocusWas;
+        document.activeElement = undefined;
+      }
+      expect(fsRoute[0] && fsRoute[1] && fsRoute[2] && fsRoute[3] && fsRoute[4] && !fsRoute[5],
+        "chat full screen: M.route.go out of full screen ends it and leaves focus alone, not on the toggle " + JSON.stringify(fsRoute));
+      await go("#/maintainer/maity/chat/agt-d"); for (let k = 0; k < 4; k++) await tick();
+    }
     win.location.replace = fsLoc;
     // Panes drawn are not held by the view's disposers: one hook, taken only on entering, whatever the panes (fmzu at #1525).
     const fsHooks = [];
@@ -28825,11 +28881,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");
-  // §16.13, "Where it is": a public address the dashboard draws ends with the product line; a
-  // stored public page the hub put into <main> stands without it, the next view has it again.
+  // A public address the dashboard draws ends without the product line, signed in as well
+  // (req-3safqb9endvh), as a stored public page the hub put into <main> does; the next view has it again.
   // Signed in, an agent's public page is such an address (a project's is its member views).
   await go("#/stranger/agents/overview"); for (let k = 0; k < 4; k++) await tick();
-  expect(productLine.querySelectorAll("a").length === 5, "product line: under a public address the dashboard draws");
+  expect(productLine.querySelectorAll("a").length === 0, "product line: not under a public address the dashboard draws, signed in as well (req-3safqb9endvh)");
   // From the framed sign-in to a public address: the frame stays (the visitor's page stands in it too, tsk-tp97v64vpy5z),
   // its footer in the product line's place.
   // Signed out for this step, as a visitor is: the sign-in in the frame first.
@@ -28911,6 +28967,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "visitor: a click to the sign-in during the first drawing of a public page asks for no page of /login, and the sign-in stands " + JSON.stringify([fdWaited, fdAsked, !!byId("login-email")]));
   }
   await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+  // Signed out, a public page whose GET /site/chrome fails stands without the frame, under the app's
+  // bar; it still ends without the product line, also after an in-app move to its Board tab, and
+  // the sign-in after it has the product line again (req-3safqb9endvh, web/context/public-pages.md).
+  {
+    const cfGet = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.reject(new win.Maity.api.ApiError("down", 503, p, "unavailable")) : cfGet(p));
+    await go("#/login"); for (let k = 0; k < 6; k++) await tick();
+    await go("#/stranger/tool"); for (let k = 0; k < 6; k++) await tick();
+    const cfPage = [!!viView(), !!frFoot(), !!frHead(), productLine.querySelectorAll("a").length];
+    await go("#/stranger/tool/board"); for (let k = 0; k < 6; k++) await tick();
+    const cfBoard = [!!viView() && viView().getAttribute("data-kind"), !!frFoot(), productLine.querySelectorAll("a").length];
+    await go("#/login"); for (let k = 0; k < 6; k++) await tick();
+    const cfLogin = [!!byId("login-email"), !!frFoot(), productLine.querySelectorAll("a").length];
+    win.Maity.api.get = cfGet;
+    expect(cfPage[0] && !cfPage[1] && !cfPage[2] && cfPage[3] === 0 && cfBoard[0] === "board" && !cfBoard[1] && cfBoard[2] === 0
+      && cfLogin[0] && !cfLogin[1] && cfLogin[2] === 5,
+      "product line: signed out, a public page drawn without the frame (GET /site/chrome failed) stays without it across its Board tab, and /login has it again "
+      + JSON.stringify([cfPage, cfBoard, cfLogin]));
+    await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+  }
   viSignedOut = false;
   win.Maity.api.get = viChromeGet;
   await win.Maity.api.get("/auth/session");
@@ -33642,7 +33718,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("lp-footer-operator").value === "Maintainer, Austria" && byId("lp-pages-en-title").value === "V3" && text(main).includes("checked by the hub"),
       "landing JSON: a body without a footer keeps the editor's footer and is checked as accepted");
     // An enabled that is neither true nor false (tsk-6yr82sew83fg) refuses the file before the question and before any call;
-    // the draft, off here, stays as it was.
+    // the draft, on here since the whole import before switched it on (req-0wr1n5yvh201), stays as it was.
     {
       const ekPosts = pvPosts.length, ekPatches = lePatches.length;
       const ekFile = (enabled) => JSON.stringify({ enabled, default_language: "en", pages: { en: { title: "From the file", description: "No footer here", sections: [] } } });
@@ -33652,18 +33728,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         byId("lp-json").value = ekFile(enabled);
         await jsLoad();
         expect(text(js()).includes("Not loaded: enabled must be true or false") && jsAsked === null && pvPosts.length === ekPosts && lePatches.length === ekPatches
-          && byId("lp-pages-en-title").value === "V3" && !byId("lp-enabled").checked,
+          && byId("lp-pages-en-title").value === "V3" && byId("lp-enabled").checked,
           "landing JSON: an enabled that is not true or false refuses the file, nothing asked, checked or loaded " + JSON.stringify(enabled));
       }
-      // true and false load as they are, and a body without the key keeps the editor's value, on or off.
+      // A whole import switches the landing page on, whatever enabled the file has or leaves out, and the
+      // question before it says so (req-0wr1n5yvh201).
       const ekKeep = JSON.stringify({ default_language: "en", pages: jsNoFooter.pages });
-      for (const [file, on, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), true, "true switches the page on"], [ekKeep, true, "no enabled keeps it on"],
-        [JSON.stringify(jsNoFooter), false, "false switches the page off"], [ekKeep, false, "no enabled keeps it off"]]) {
+      for (const [file, start, what] of [[JSON.stringify(Object.assign({}, jsNoFooter, { enabled: true })), false, "enabled true"], [ekKeep, false, "no enabled, the page off before"],
+        [JSON.stringify(jsNoFooter), false, "enabled false, the page off before"], [JSON.stringify(jsNoFooter), true, "enabled false, the page on before"],
+        [ekKeep, true, "no enabled, the page on before"]]) {
+        if (byId("lp-enabled").checked !== start) { byId("lp-enabled").checked = start; byId("lp-enabled").dispatch("change"); }
         jsAsked = null;
         byId("lp-json").value = file;
         await jsLoad();
-        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && byId("lp-enabled").checked === on && byId("lp-pages-en-title").value === "V3"
-          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: " + what + ", nothing saved");
+        expect(jsAsked && jsAsked.startsWith("Replace the whole draft in the editor") && jsAsked.includes("also switches the landing page on")
+          && byId("lp-enabled").checked === true && byId("lp-pages-en-title").value === "V3"
+          && text(main).includes("checked by the hub") && lePatches.length === ekPatches, "landing JSON: a whole import with " + what + " switches the landing page on, the question says so, nothing saved "
+          + JSON.stringify([jsAsked, byId("lp-enabled").checked]));
       }
       win.confirm = () => true;
     }

@@ -4950,13 +4950,24 @@ def chat_phone_views(run: Run, browser) -> None:
                     run.shot(page, f"chat-full-{scheme}")
                     run.a11y(page, f"chat full screen, {scheme} system theme")
                     page.set_viewport_size({"width": width, "height": height})  # this pass's size (a11y keeps it too)
+                on_toggle = "() => !!document.activeElement && document.activeElement.classList.contains('chat-full-toggle')"
+                page.locator("#chat-text").focus()
                 page.keyboard.press("Escape")
                 expect(pane.get_by_role("button", name="Read in full screen", exact=True)).to_have_attribute("aria-pressed", "false")
                 expect(page.locator("html.chat-full")).to_have_count(0)
+                # Every exit returns focus to the full-screen toggle (req-dz0kccw4c68x): Escape, Back, the toggle.
+                assert page.evaluate(on_toggle), f"{where}: after Escape, focus is not on the full-screen toggle"
                 toggle.click()
                 expect(page.locator("html.chat-full")).to_have_count(1)
+                page.locator("#chat-text").focus()
                 page.go_back()
                 expect(page.locator("html.chat-full")).to_have_count(0)
+                assert page.evaluate(on_toggle), f"{where}: after the browser's Back, focus is not on the full-screen toggle"
+                toggle.click()
+                expect(page.locator("html.chat-full")).to_have_count(1)
+                pane.get_by_role("button", name="Leave full screen", exact=True).click()
+                expect(page.locator("html.chat-full")).to_have_count(0)
+                assert page.evaluate(on_toggle), f"{where}: after the toggle, focus is not on the full-screen toggle"
                 same = page.evaluate("() => window.__drawn === document.querySelector('.chat-pane.group-chat') && window.__drawn.isConnected")
                 assert same, f"{where}: back drew the chat again"
                 # While full, Tab never reaches the covered page (fmzu at #1525): the rest is inert.

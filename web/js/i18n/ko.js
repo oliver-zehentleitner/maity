@@ -2717,7 +2717,7 @@ window.MAITY_I18N["ko"] = {
   "landing.item.terminal_line.add": "터미널 줄 추가",
   "landing.item.tile": "타일 {n}",
   "landing.item.tile.add": "타일 추가",
-  "landing.json.confirm_all": "편집기의 초안 전체를 가져온 초안으로 바꿀까요? 저장을 누르기 전에는 아무것도 저장되지 않아요.",
+  "landing.json.confirm_all": "편집기의 초안 전체를 가져온 초안으로 바꿀까요? 전체 가져오기는 랜딩 페이지도 켜요. 저장을 누르기 전에는 아무것도 저장되지 않아요.",
   "landing.json.confirm_page": "편집기의 {lang} 페이지를 가져온 페이지로 바꿀까요? 저장을 누르기 전에는 아무것도 저장되지 않아요.",
   "landing.json.enabled_kind": "enabled는 true 또는 false여야 함",
   "landing.json.export": "초안 내보내기",

@@ -2769,7 +2769,7 @@ window.MAITY_I18N["en"] = {
   "landing.item.terminal_line.add": "Add terminal line",
   "landing.item.tile": "Tile {n}",
   "landing.item.tile.add": "Add tile",
-  "landing.json.confirm_all": "Replace the whole draft in the editor with the imported one? Nothing is saved until you press Save.",
+  "landing.json.confirm_all": "Replace the whole draft in the editor with the imported one? A full import also switches the landing page on. Nothing is saved until you press Save.",
   "landing.json.confirm_page": "Replace the {lang} page in the editor with the imported one? Nothing is saved until you press Save.",
   "landing.json.enabled_kind": "enabled must be true or false",
   "landing.json.export": "Export the draft",

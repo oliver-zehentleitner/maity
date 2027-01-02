@@ -575,8 +575,11 @@ window.Maity = window.Maity || {};
           || ("default_language" in data && (typeof data.default_language !== "string" || !data.default_language)));
         let next;
         if (whole) {
-          // A field the body leaves out keeps what the editor has, as a PATCH keeps the stored one (§16.7).
-          next = { enabled: "enabled" in data ? !!data.enabled : !!draft.enabled,
+          // A whole import switches the landing page on, whatever enabled the file has or leaves out
+          // (the owner's decision req-0wr1n5yvh201, 2026-11-20); the confirm text says so. The switch
+          // in the editor can turn it off again before Save.
+          // Another field the body leaves out keeps what the editor has, as a PATCH keeps the stored one (§16.7).
+          next = { enabled: true,
             // A missing default_language keeps the draft's; only where the draft has none is the file's first page taken, or en.
             default_language: "default_language" in data ? data.default_language : draft.default_language || Object.keys(data.pages)[0] || "en",
             pages: data.pages, footer: isObject(data.footer) ? data.footer : draft.footer,

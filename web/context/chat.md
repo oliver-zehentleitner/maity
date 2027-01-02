@@ -609,6 +609,16 @@ The full screen ends:
 
 Back works through `M.route.layer` (js/route.js). Entering pushes one history entry at the same address. Back from it only closes the layer: the router does not draw the view again, so the history, its scroll position and a draft stay as they were. The button and Escape leave that entry with a `history.back()` of their own, so no extra entry is left behind. A route change while it is full (a link in the chat, Back to the list, `go()`) closes the layer and takes its entry for the new address (`replaceState`, in fixture mode `location.replace`). Back from there returns to the chat once, not twice.
 
+Leaving full screen with the button, with Escape or with the browser's Back puts focus on the
+full-screen button (the owner's decision req-dz0kccw4c68x, 2026-11-20). Before, only Escape did.
+When the chat leaves the page while full, or Chats puts another pane in its place, focus is not
+moved to the button: the view that comes is drawn again or gone, and its own focus applies.
+A route change while full (a link in the chat, Back to the list, `go()`) is such a leaving too,
+not the browser's Back out of the layer: the layer's `close` is told which of the two ended it
+(`true` for Back, `false` for a route change taking its entry, js/route.js), and only Back moves
+focus to the button. The pane still stands when the layer closes for a route change, so whether
+it is connected cannot tell them apart.
+
 While full, everything outside the chat is `inert`: no focus reaches the covered page, and a reader does not read it. Only what the full screen marked is set back when it ends. The full chat's end is kept once in `js/chat.js`, not per pane: Chats swaps panes without disposing the view, and a closure per drawn pane would hold every pane visited until Chats is left.
 
 **Reason:** on a phone the room above and below the messages is what makes a chat readable. The three things the owner named take that room and carry nothing the reader needs there: the product line's other parts, the participants (also under Manage) and the composer's hint. The full screen is for reading; on a phone it is the only way to see more than a few messages. Back is how a phone leaves anything that covers the page, so it must end the full screen and nothing more.

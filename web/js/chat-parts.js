@@ -472,9 +472,13 @@ window.Maity = window.Maity || {};
       label();
     }
     button.addEventListener("click", () => {
-      if (isFull()) { end(true); return; }
+      if (isFull()) { end(true); button.focus(); return; }
       if (fullEnd) fullEnd(false);
-      held = M.route.layer(() => end(false));
+      // The browser's Back ends full screen here, as Escape and the toggle do, and focus goes
+      // back to the toggle (req-dz0kccw4c68x). A route change that takes the layer's entry ends
+      // it too (back false); then the pane is left or about to be drawn again, and focus is the
+      // new view's, so it is not moved to the toggle, even while the pane still stands.
+      held = M.route.layer((back) => { end(false); if (back && pane.isConnected !== false && button.isConnected !== false) button.focus(); });
       fullEnd = end;
       if (!fullHooked && ctx.onDispose) { fullHooked = true; ctx.onDispose(endFull); }
       root.classList.toggle("chat-full", true);
