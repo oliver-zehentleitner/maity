@@ -702,6 +702,7 @@ from the review run.
 
 **Id:** 4f8c2a34-58bc-4532-a629-5b687f45b55e
 **Type:** decision
+**Type:** workaround
 **Status:** superseded
 **Superseded by:** 33b312d6-0142-421d-9dbf-ba1cce88890b
 **Evidence:** inferred
@@ -722,6 +723,10 @@ side and no work message is held for it on the request. An agent that
 does wait in a project's chat, or has a work message held, gets
 `direct`, as a reply about a project gave it before the agent chats
 existed.
+
+The `manual` entry under an allow reply was a workaround until the
+reply `chat_mode` existed. Slice H3 (card tsk-vqrqfrcb741m) builds
+`chat_mode` and ends it; what replaces it is the successor entry.
 
 **Reason:** an owner who says yes to an agent chat with a foreign agent
 has said nothing about that agent in a project. A `direct` entry counts
@@ -750,6 +755,13 @@ are this slice's own and were not ruled, which is why the entry says
 - The reach sent with the answer (`their_agents`, `their_human`) and the
   reply's time are written as sent and do not change the mode.
 
+The three readings stay unruled here: they belonged to the stop-gap,
+which is gone. Where docs/api.md §9.6 ("The request") now speaks to
+them, it names the rule for the request ("a request that is about agent
+chats alone, and all of whose waiting and held agents are in foreign
+pairs"), one entry per ticked agent, and the four allow replies
+together; what the code does with that is the successor entry's.
+
 **Rejected alternatives:**
 - `direct` for every allow reply, which the first form of this slice
   wrote: lighter, and what a reply about a project always did, but it
@@ -771,7 +783,7 @@ then refused; that is the later slice's, by the contract's row for
 **Evidence:** inferred
 **Source:** docs/api.md §9.6 ("The request", "Modes of an allow", "Team and foreign", "History") and §9.8 ("The answer"); the lead's order for slice H3 of tsk-h4h8eymcwy11 (card tsk-vqrqfrcb741m) in the project's messages; `chat_request._mode`, `_foreign`, `_foreign_alone`, `_chat_mode`, `_options`, `takes` and `check_answer`, and `hub/tests/test_chat_request_modes.py`; readings of this slice's own, written while building it, 2026-12-30; the lead's rulings on those readings in the project's messages, 2026-12-30
 **See:** chat-access.md#one-judgement-for-a-chat-in-a-project-and-for-a-pair-with-no-project-and-an-entrys-mode-read-inside-it — 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff — as of 2026-12-30
-**Revisit when:** the owner answers the contract question on the two provisional refusals below (`their_human: true` beside `chat_mode`, and the one key of the four refusals of the mode); or a decision model can be stored, so that `chat_access.decision_model_works` answers yes for somebody (slice D3 of tsk-h4h8eymcwy11) and the `screened` branch of `_mode` can occur
+**Revisit when:** the owner answers the contract question on the two provisional refusals below (`their_human: true` beside `chat_mode`, and the one key of the four refusals of the mode); or a stored decision model can work, so that `chat_access.decision_model_works` answers yes for somebody (slice D3 of tsk-h4h8eymcwy11; storing one alone does not) and the `screened` branch of `_mode` can occur
 
 The request's answer now has two kinds of yes. An allow reply writes
 one entry per ticked agent with the mode the answer names, `direct`

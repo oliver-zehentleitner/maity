@@ -1105,7 +1105,7 @@ which is not the one that caused it. The hub's jobs run for every change under `
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** two review runs of the pull request of card tsk-hrfndky5v6xh, 2026-12-29 (the test failed there on Python 3.14.4 and passed on 3.12.15); `hub/pyproject.toml` (`requires-python = ">=3.12"`); `_body` in `hub/src/maity_hub/routes/agent_chats.py` and the two tests in `hub/tests/test_agent_chats.py`; the run on Python 3.13.5 in the implementation session, 2026-12-29
+**Source:** two review runs of the pull request of card tsk-hrfndky5v6xh, 2026-12-29 (hub seq 338112 and 338995; the test failed there on Python 3.14.4 and passed on 3.12.15); `hub/pyproject.toml` (`requires-python = ">=3.12"`); `_body` in `hub/src/maity_hub/routes/agent_chats.py` and the two tests in `hub/tests/test_agent_chats.py`; the run on Python 3.13.5 in the implementation session, 2026-12-29
 **Revisit when:** the hub bounds the depth of a JSON body itself before it parses, or the lowest supported Python parses any depth the body limit lets through
 
 A route that parses its body with `json.loads` answers the parser's
