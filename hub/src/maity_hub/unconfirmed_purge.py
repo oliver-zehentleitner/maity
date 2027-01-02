@@ -202,10 +202,11 @@ def account_limiters() -> tuple[Limiter, ...]:
     `tests/test_unconfirmed_end.py` checks every limiter of the hub is sorted one way or the
     other."""
     # Here: these modules import much of the hub, this module among it.
-    from maity_hub import avatars, contacts, contract_text, cross_chats
+    from maity_hub import agent_chats, avatars, contacts, contract_text, cross_chats
     from maity_hub.auth import mail_factor, password_limits, second_factor, second_factor_reset
     from maity_hub.routes import (
         agents,
+        decision_model,
         device_codes,
         forge_links,
         identities,
@@ -235,10 +236,14 @@ def account_limiters() -> tuple[Limiter, ...]:
         contacts.ADDED,
         contract_text.BY_CALLER,
         cross_chats.OWNER_PINGS,
+        agent_chats.OPENINGS,
         agents.PROFILE_DELETIONS_DAY,
         joins.OUTSIDER_JOINS_HOUR,
         joins.OUTSIDER_JOINS_DAY,
         mail_settings.test_limiter,
+        decision_model.PUTS,
+        decision_model.TEST_CALLS,  # a place held during the test call, by the same id
+        decision_model.PATCHES,
     )
 
 

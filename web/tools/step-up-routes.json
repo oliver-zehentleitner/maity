@@ -62,6 +62,13 @@
       "route": "DELETE /me/forge/credentials/{credential_id}"
     },
     {
+      "route": "PUT /me/decision-model"
+    },
+    {
+      "route": "PATCH /me/decision-model",
+      "when": "a lower threshold in effect or a higher daily_limit"
+    },
+    {
       "route": "PUT /agents/{agent_id}/forge-credentials",
       "when": "a change of the set"
     },

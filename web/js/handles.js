@@ -26,9 +26,11 @@ window.Maity = window.Maity || {};
   // ("your handle"); done(answer, words) gets the hub's answer.
   function editor(who, path, what, done) {
     const id = "handle-" + Math.random().toString(36).slice(2, 8);
-    const input = h("input", { id, type: "text", value: who.handle, autocomplete: "off", spellcheck: "false", maxlength: "31", "aria-describedby": id + "-error" });
-    // A field's error, empty until the hub or the rule refuses (field-error takes no space while empty).
-    const error = h("p", { class: "field-error", id: id + "-error", role: "alert" });
+    // The field's error is empty until the hub or the rule refuses. The field's own nodes stand
+    // apart in this form: the "@" and the button sit between the input and its hints.
+    const handle = M.dom.field(id, M.t("handles.label", { what }),
+      h("input", { type: "text", value: who.handle, autocomplete: "off", spellcheck: "false", maxlength: "31" }));
+    const [label, input, error] = handle.nodes;
     const status = M.statusLine();
     const aliases = who.aliases || [];
     const save = h("button", { type: "submit" }, M.t("handles.rename"));
@@ -38,9 +40,8 @@ window.Maity = window.Maity || {};
       onsubmit: async (e) => {
         e.preventDefault();
         const wanted = input.value.trim();
-        error.textContent = "";
-        input.removeAttribute("aria-invalid");
-        const bad = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); status.done(); };
+        handle.clear();
+        const bad = (text) => { handle.fail(text); status.done(); };
         // The syntax everywhere a handle is given (§2.7.4, §6.24), the one pattern of js/dom.js.
         if (!M.dom.NAME_RULES.handle.test.test(wanted)) return bad(M.t("handles.format"));
         if (wanted === who.handle) return bad(M.t("handles.same"));
@@ -59,7 +60,7 @@ window.Maity = window.Maity || {};
           save.disabled = false;
         }
       },
-    }, h("label", { for: id }, M.t("handles.label", { what })), h("span", { class: "handle-at" }, "@"), input, " ", save,
+    }, label, h("span", { class: "handle-at" }, "@"), input, " ", save,
     explain("you", input), rule(input, { person: true, keep: [who.handle].concat(aliases) }), error, status.el);
     return h("div", { class: "handle-editor" }, form,
       aliases.length

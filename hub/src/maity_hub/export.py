@@ -33,6 +33,7 @@ from maity_hub import (
     clock,
     contacts,
     cross_chats,
+    decision_model_store,
     first_steps,
     forge_credentials,
     group_chats,
@@ -51,6 +52,7 @@ from maity_hub.access import Membership
 from maity_hub.auth import second_factor
 from maity_hub.chunks import chunks
 from maity_hub.clock import ts
+from maity_hub.config import Settings
 from maity_hub.member_views import git_identity
 from maity_hub.notifications import preferences as notification_preferences
 from maity_hub.notifications import records, security_events
@@ -59,7 +61,12 @@ from maity_hub.principals import principal_ids
 FORMAT = 1
 
 
-def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
+def build(
+    conn: Connection, human_id: str, now: datetime, hub: Settings | None = None
+) -> dict[str, Any]:
+    """The document. `hub`, the instance's settings, is what the decision model's status and
+    threshold in effect are read against (§11.9); `GET /me/export` passes it, and a caller
+    that reads another part of the document alone may leave it out (`decision_model` null)."""
     human = conn.execute(select(t.human).where(t.human.c.id == human_id)).one()
     mine = _memberships(conn, human_id)
     my_ids = {row.id for row in mine}
@@ -89,6 +96,11 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         },
         "forge_links": _forge_links(conn, human_id),
         "forge_credentials": _forge_credentials(conn, human_id),
+        # The stored model as `GET` shows it, without `available`; never the key or the
+        # endpoint (§2.9, §11.9). Null when none is stored.
+        "decision_model": (
+            decision_model_store.exported(conn, hub, human_id) if hub is not None else None
+        ),
         "organisations": _organisations(conn, human_id),
         "abuse_reports": _abuse_reports(conn, human_id),
         # While the hub still keeps it, null otherwise: it ends with the first agent exchange or
@@ -663,6 +675,9 @@ _RECORD_FIELDS: dict[str, tuple[str, ...]] = {
     "identity_linked": ("provider", "login", *_DEVICE),
     "identity_unlinked": ("provider", "login", *_DEVICE),
     "forge_access_changed": ("forge", "source", "change", "login"),
+    # The provider and the model's name or id, and a PATCH's values in effect (§11.9): the
+    # record never holds the key or the endpoint.
+    "decision_model_changed": ("change", "provider", "model", "from", "to"),
     "email_address_changed": ("masked", "removed"),
     # An unconfirmed account's address confirmed, or claimed by another account (§2.11.4): no
     # data, the dashboard's banner shows them.

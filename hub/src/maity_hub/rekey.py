@@ -8,8 +8,9 @@ the rollout and this run need no downtime. What each kind of value gets:
 - Sealed with the instance key, resealed with the new one: the verifiers of agent and
   runner credentials (`s1:` rows; plain ones are left as they are), second-factor secrets
   and pending ones, human forge tokens, GitLab project tokens, forge write credentials, forge
-  webhook secrets, the SMTP password stored in the database. A value the new key opens
-  already is skipped, so a second run reseals nothing.
+  webhook secrets, the keys and endpoints of decision models (their row's `key_id` set to
+  the new key's id as each is resealed), the SMTP password stored in the database. A value
+  the new key opens already is skipped, so a second run reseals nothing.
 - Keyed with it, not recomputable because the input is not stored:
   - known sources' fingerprints: deleted where not under the new key (`key_id`); a sign-in
     during the rotation rewrites a known one under the new key, the rest count as new
@@ -53,6 +54,7 @@ from typing import Any
 from sqlalchemy import Connection, Engine, and_, delete, func, or_, select, update
 
 from maity_hub import (
+    decision_model_store,
     forge_credentials,
     forge_project_tokens,
     forge_tokens,
@@ -85,6 +87,9 @@ class _Sealed:
     where: Any = None  # the rows of the kind, when not every row of the table
     decode: Callable[[Any], bytes | None] = lambda value: value  # None: not sealed, skipped
     encode: Callable[[bytes], Any] = lambda sealed: sealed
+    # A column of the row naming the key its sealed values are under (`secretbox.key_id`),
+    # set to the new key's id in the update that reseals: a decision model's row.
+    key_id: str | None = None
 
 
 def _verifier_decode(value: str) -> bytes | None:
@@ -169,6 +174,24 @@ SEALED_KINDS: tuple[_Sealed, ...] = (
         "secret_sealed",
         ("project_id",),
         lambda row: forge_webhook.field(row.project_id),
+    ),
+    _Sealed(
+        "decision model keys",
+        t.decision_model,
+        decision_model_store.KEY,
+        ("human_id",),
+        lambda row: decision_model_store.field(decision_model_store.KEY, row.human_id),
+        where=t.decision_model.c.key_sealed.is_not(None),
+        key_id="key_id",
+    ),
+    _Sealed(
+        "decision model endpoints",
+        t.decision_model,
+        decision_model_store.ENDPOINT,
+        ("human_id",),
+        lambda row: decision_model_store.field(decision_model_store.ENDPOINT, row.human_id),
+        where=t.decision_model.c.endpoint_sealed.is_not(None),
+        key_id="key_id",
     ),
     _Sealed(
         "stored SMTP password",
@@ -347,6 +370,7 @@ def _reseal(engine: Engine, kind: _Sealed, new: bytes, rows: list[Any]) -> int:
     """Reseal the rows under the old key, each only while it still holds the value read."""
     column = kind.table.c[kind.column]
     todo = [(row, value, plain) for row, value, state, plain in rows if state == OLD]
+    labelled = {kind.key_id: secretbox.key_id(new)} if kind.key_id is not None else {}
     done = 0
     for start in range(0, len(todo), BATCH):
         with engine.begin() as conn:
@@ -354,7 +378,9 @@ def _reseal(engine: Engine, kind: _Sealed, new: bytes, rows: list[Any]) -> int:
                 match = and_(*(kind.table.c[k] == row._mapping[k] for k in kind.keys))
                 sealed = kind.encode(secretbox.seal(new, kind.field(row), plain))
                 result = conn.execute(
-                    update(kind.table).where(match, column == value).values({kind.column: sealed})
+                    update(kind.table)
+                    .where(match, column == value)
+                    .values({kind.column: sealed, **labelled})
                 )
                 done += result.rowcount
     return done

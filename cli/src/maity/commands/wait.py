@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from maity import (
+    duties,
     hub,
     onboarding,
     state,
@@ -35,6 +36,7 @@ from maity.commands.common import (
     _wait_cursor,
     _warn_old_cli,
     file_name,
+    member_names,
 )
 from maity.session import (
     EXIT_OK,
@@ -65,9 +67,20 @@ def _harness_model(side: Any) -> str:
     return "/".join(parts) or "?"
 
 
-def _event_line(event: dict[str, Any], names: dict[str, str | None] | None = None) -> str:
+def _event_line(
+    event: dict[str, Any],
+    names: dict[str, str | None] | None = None,
+    me: str | None = None,
+    duty_names: duties.Lookup | None = None,
+    slug: str = "<owner>/<slug>",
+) -> str:
     """`#seq kind subject: title`, cleaned: what woke the wait, before its JSON. `names` is
-    what `_claim_names` read of the members a claim request's outcome names."""
+    what `_claim_names` read of the members a claim request's outcome names. A duty event
+    (§21.5) has its own line, which never carries the duty's title (`duties.wait_line`):
+    `duty_names` names its authors and holder, `me` tells the holder's copy of an escalation."""
+    kind = event.get("kind")
+    if isinstance(kind, str) and kind.startswith("duty_"):
+        return duties.wait_line(event, me, duty_names or {}, slug)
     subject = textsafe.get(event, "subject", "id")
     title = textsafe.get(event, "payload", "title") or textsafe.get(event, "payload", "type")
     line = f"#{textsafe.inline(event.get('seq'))} {textsafe.inline(event.get('kind'))}"
@@ -84,6 +97,10 @@ def _event_line(event: dict[str, Any], names: dict[str, str | None] | None = Non
             f"#{textsafe.inline(event.get('seq'))} chat_unread: {unread} unread in {where}: "
             f"maity chat {chat_id}"
         )
+    agent_chat = _agent_chat_lines(event)
+    if agent_chat:
+        # Several lines, one per agent chat, come back as one message: `_err` keeps its breaks.
+        return "\nmaity: ".join(agent_chat)
     if event.get("kind") == "chat_rules_changed":
         # §9.6: the payload names the entry only, never the texts; they are read here.
         return (
@@ -100,6 +117,45 @@ def _event_line(event: dict[str, Any], names: dict[str, str | None] | None = Non
     if title:
         line += f": {textsafe.inline(title)[:120]}"
     return line + _attachments_suffix(event) + onboarding.standing(event) + _chat_suffix(event)
+
+
+AGENT_CHAT_WORDS = {
+    "delivered": ("a message for you in agent chat", "/messages?unread=true"),
+    "returned": ("your owner returned your message in agent chat", "/messages?drafts=true"),
+}
+
+
+def _agent_chat_read(chat: str, path: str = "") -> str:
+    """`: GET /me/agent-chats/<id><path>`, or "" for an id the CLI does not put in a path."""
+    return f": GET /me/agent-chats/{chat}{path}" if FETCHABLE_ID.fullmatch(chat) else ""
+
+
+def _agent_chat_lines(event: dict[str, Any]) -> list[str]:
+    """The lines of §13 for an agent chat (§9.8): an `agent_chat_message` by its `reason`, a
+    `chat_rules_changed` with `agent_chats` one line per chat. Never a text: the events carry
+    none, and a body a payload might carry is not read. Empty for any other event, a redacted
+    one (its tombstone names no chat), an unknown reason and a `chat_rules_changed` without
+    `agent_chats`, which keep their lines."""
+    if event.get("redacted"):
+        return []
+    kind, payload = event.get("kind"), textsafe.obj(event.get("payload"))
+    head = f"#{textsafe.inline(event.get('seq'))} {kind}"
+    if kind == "agent_chat_message":
+        words = AGENT_CHAT_WORDS.get(str(payload.get("reason")))
+        chat = textsafe.get(payload, "conversation", "id")
+        if words is None or not isinstance(chat, str) or not chat:
+            return []
+        shown = textsafe.inline(chat)[:120]
+        return [f"{head}: {words[0]} {shown}{_agent_chat_read(chat, words[1])}"]
+    if kind == "chat_rules_changed":
+        chats = payload.get("agent_chats")
+        ids = [c for c in chats if isinstance(c, str) and c] if isinstance(chats, list) else []
+        return [
+            f"{head}: your owner's rules for agent chat {textsafe.inline(chat)[:120]} changed"
+            + _agent_chat_read(chat)
+            for chat in dict.fromkeys(ids)
+        ]
+    return []
 
 
 def _claim_request_words(event: dict[str, Any], names: dict[str, str | None]) -> str:
@@ -820,8 +876,16 @@ def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
             ruled: dict[str, list[str]] = {}  # one read of a chat's view per wake
             # Who confirmed or declined a claim request, by name (one read per member).
             names = _claim_names(session, taken, end)
+            # Who wrote a duty's text and who holds it, by name (one read per member, §21.5).
+            parties = duties.event_parties(taken)
+            duty_names = member_names(
+                session, duties.unknown_ids(parties, duties.PARTY_KEYS, {}), end
+            )
+            slug = _slug(session) if _any_duty(taken) else "<owner>/<slug>"
             for event in taken:  # one line a person reads; stdout stays the JSON scripts parse
-                _err(_event_line(event, names))
+                _err(_event_line(event, names, session.me, duty_names, slug))
+                for line in duties.wait_text(event, duty_names, slug):
+                    print(line, file=sys.stderr)  # quoted, no `maity:` prefix: the author's text
                 # Its text, when the message is meant for this agent: a direct chat, a mention.
                 carried = session.for_member is not None
                 for line in _chat_body_lines(event, session.me, session.my_instance, carried):
@@ -838,6 +902,8 @@ def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
                         print(f"  {line}", file=sys.stderr)
             if any(event.get("kind") == "message" for event in taken):
                 _err(DATA_NOTE)
+            if any(event.get("kind") in duties.TEXT_KINDS for event in taken):
+                _err(duties.DATA_NOTE)
             _print_json(taken[0] if args.one else taken)
             # Printed and flushed before the cursor moves: a wait stopped in between (a
             # signal, a closed pipe) has acknowledged nothing it did not hand over.
@@ -853,6 +919,20 @@ def _poll(args: argparse.Namespace, session: Session, timeout: int) -> int:
                 _save_wait_cursor(session, cursor)
         if time.monotonic() - started < 1:  # an empty answer that did not hold: do not spin
             time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
+
+
+def _any_duty(events: list[dict[str, Any]]) -> bool:
+    """Whether a duty event (§21.5) is among `events`: only then is the project's name read."""
+    return any(str(e.get("kind")).startswith("duty_") for e in events)
+
+
+def _slug(session: Session) -> str:
+    """`<owner>/<slug>` for the read pointers of the duty lines; the placeholder when the
+    state does not name the project yet."""
+    try:
+        return textsafe.inline(session.project)
+    except state.StateError:
+        return "<owner>/<slug>"
 
 
 def _pause_note(event: dict[str, Any], member_id: Any) -> str | None:

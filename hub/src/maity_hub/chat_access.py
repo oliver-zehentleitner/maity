@@ -47,8 +47,9 @@ def decision_model_works(conn: Connection, owner: str) -> bool:
     "active"`), the one question §9.6 and §9.8 ask of it: for `incoming: "screened"` on a
     write, and for what an entry gives (`effective`).
 
-    No decision model can be stored yet, so nobody has one and the answer is no for everyone:
-    `screened` is refused on every write and no entry gives it. The slice that lets the hub
+    A decision model can be stored (`decision_model_store`), but nothing puts a message to one
+    yet, so none works and the answer is no for everyone: `screened` is refused on every write
+    and no entry gives it, whatever `GET /me/decision-model` reads. The slice that lets the hub
     put a message to a stored model replaces this body with the read of the owner's model
     (tsk-h4h8eymcwy11); every caller already asks here and nowhere else."""
     del conn, owner
@@ -239,6 +240,23 @@ def _lock(conn: Connection, me: str) -> None:
     run again (`db.TRANSIENT`)."""
     conn.execute(
         select(t.human.c.id).where(t.human.c.id == me).with_for_update(key_share=True)
+    ).first()
+
+
+def hold_entries(conn: Connection, owner: str) -> None:
+    """Another owner's human row, held shared to the end of the transaction, before their
+    entries are read for a judgement that must stay true until it commits (an agent chat's
+    opening, `agent_chats.open_chat`). Every write of an owner's entries takes `_lock(owner)`
+    first, so a write of theirs has committed before the read after this, and is seen, or waits
+    for this transaction, and its `recheck` then sees what this one wrote.
+
+    Shared, not exclusive: it writes none of the owner's entries, so two readers of the same
+    owner do not wait for each other, and it is not the caller's own lock taken in a second
+    place. `FOR SHARE` on PostgreSQL waits for the writer's `FOR NO KEY UPDATE` (a foreign key's
+    `FOR KEY SHARE` does not); on MariaDB `LOCK IN SHARE MODE`, the lock its foreign key check
+    takes anyway. SQLite's `BEGIN IMMEDIATE` already serialises the writers, as for `_lock`."""
+    conn.execute(
+        select(t.human.c.id).where(t.human.c.id == owner).with_for_update(read=True)
     ).first()
 
 

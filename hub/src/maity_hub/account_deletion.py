@@ -506,6 +506,12 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
             invitations.void(conn, invitation, HUB)
     # A held decision goes back to the admins while its membership still names it.
     _return_held(conn, human_id)
+    # Its agents' agent chats close with `account_deleted` (§2.9, §9.8), before the profiles
+    # go, whose deletion would close them with another reason; one whose other owner is
+    # deleted already is removed.
+    from maity_hub import agent_chats
+
+    agent_chats.account_deleted(conn, human_id)
     # Its agent profiles, as §6.3 deletes one with `cascade` (§19.1).
     owned = _ids(
         conn,
@@ -745,6 +751,8 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     # (§11.8), no record: the account goes. The assignments and defaults first, which name them.
     forge_identity.forget_human(conn, human_id)
     conn.execute(delete(t.forge_credential).where(t.forge_credential.c.human_id == human_id))
+    # The decision model with its sealed key and endpoint (§11.9), no record: the account goes.
+    conn.execute(delete(t.decision_model).where(t.decision_model.c.human_id == human_id))
     conn.execute(delete(t.forge_link).where(t.forge_link.c.human_id == human_id))
     if hub.github_app is not None:  # an installation's cached token, as an unlink drops it
         for installation_id in installations:
@@ -784,6 +792,13 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     conn.execute(delete(t.campaign_origin).where(t.campaign_origin.c.human_id == human_id))
     conn.execute(delete(t.conversation_pin).where(t.conversation_pin.c.human_id == human_id))
     contacts.forget(conn, human_id)  # both ways (§6.29)
+    # That the account invited a person by handle once, or was invited once (§3.4).
+    once = t.invitation_once.c
+    conn.execute(
+        delete(t.invitation_once).where(
+            (once.inviter_id == human_id) | (once.invitee_id == human_id)
+        )
+    )
     chat_access.forget_human(conn, human_id)  # the lists, and every entry naming them (§9.6)
     conn.execute(
         delete(t.conversation_meat_proxy).where(t.conversation_meat_proxy.c.human_id == human_id)

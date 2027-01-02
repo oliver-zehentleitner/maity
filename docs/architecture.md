@@ -475,8 +475,8 @@ Linking a provider to an existing account, the list of the linked
 identities and unlinking one (`docs/api.md` §2.11.5) are on the
 account's **Security** page, under **Sign-in**, **Linked accounts**
 ([the dashboard guide](humans.md#security)). The hub's pages that tell
-a person to link a provider call this place "Account → Sign-in". The
-hub holds a link and an unlinking to these rules:
+a person to link a provider call this place "Your account → Security →
+Sign-in". The hub holds a link and an unlinking to these rules:
 
 - starting a link needs a provider that is switched on, a session in
   good standing, the password given again shortly before (an account
