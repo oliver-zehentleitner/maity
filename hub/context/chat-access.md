@@ -603,14 +603,10 @@ PostgreSQL's locks: in CI on MariaDB 11.4 and in review on 11.8. An entry
 write beside an opening is the first cycle above, new on PostgreSQL only
 (MariaDB had it through the foreign key's shared lock), and is the
 accepted rerun. A close beside an entry write is untouched. The sweep's
-own close beside an opening of the same pair (card tsk-np4ct2srh2zj)
-ends with the chat closed with `membership_removed` or left open, never
-a second close, since the sweep checks each chat again inside its own
-transaction; the opening of a pair whose chat is open answers that chat
-and locks no chat, so no cycle forms with the sweep's lock of it
-(`test_the_sweeps_close_beside_an_opening_of_the_same_pair_closes_once_or_leaves_the_chat`,
-written when the sweep merged after this entry and not yet run on a
-server database where it was written). The rerun
+own close beside an opening (card tsk-np4ct2srh2zj) is left for
+whichever branch merges second; its expected ends are the chat closed
+with `membership_removed` or left open, never a second close, since the
+sweep checks each chat again inside its own transaction. The rerun
 after a deadlock has been seen once outside the tests: in review on
 PostgreSQL 17.12, two openings towards the same owner, neither
 admitted, met as above, one was run again, and both answered `201`.
@@ -618,6 +614,8 @@ The forced cycles' reruns are asserted by the tests, which passed in
 the review runs (26 on PostgreSQL 17.12, 26 on MariaDB 11.8.10). The
 CI run on MariaDB 11.4 found the two schedules that assumed
 PostgreSQL's locks, and those were reworked into a schedule per engine.
+
+**The sweep's case, written since:** in c002db6f-778a-48ff-8d4c-72a959340031 (chat-access.md#a-sweep-closes-an-agent-chat-whose-agent-holds-no-membership), with `test_the_sweeps_close_beside_an_opening_of_the_same_pair_closes_once_or_leaves_the_chat`.
 
 **Rejected alternatives:**
 - A plain second read without the lock: it closes the gap on MariaDB
@@ -849,6 +847,19 @@ write's or an opening's `recheck` (an owner's row, then that owner's open
 chats) exactly as an owner's close does: the database ends one of the
 two and it is run again, the sweep's through `db.retrying`. This is read
 from the code, not forced by a test of the sweep.
+
+**Beside an opening of the same pair:** the sweep's own close ends with
+the chat closed with `membership_removed` or left open, never a second
+close, since the sweep checks each chat again inside its own
+transaction; the opening of a pair whose chat is open answers that chat
+and locks no chat, so no cycle forms with the sweep's lock of it
+(`test_the_sweeps_close_beside_an_opening_of_the_same_pair_closes_once_or_leaves_the_chat`
+in `hub/tests/test_agent_chat_races.py`). The entry on the second
+judgement of an opening left this case to whichever branch merged
+second. The test needs two writers and is skipped on the local test
+database, the only one it was run on while this was written: until it
+has run on PostgreSQL or MariaDB these ends are read from the code and
+not shown.
 
 **The query and its index:** one statement finds the open chats: open rows
 of `agent_chat` joined to their participants, with no active membership
