@@ -23,6 +23,7 @@ import datetime
 import email.utils
 import functools
 import hashlib
+import heapq
 import logging
 import os
 import secrets
@@ -65,6 +66,10 @@ class BlobStore(Protocol):
     def age(self, key: str, now: float) -> float | None: ...
 
     def keys(self, project: str) -> list[str]: ...
+
+    def keys_page(
+        self, project: str, *, after: str | None = None, limit: int
+    ) -> tuple[list[str], str | None, int]: ...
 
 
 def split_key(key: str) -> tuple[str, str]:
@@ -139,11 +144,37 @@ class LocalStore:
             return None
 
     def keys(self, project: str) -> list[str]:
-        """The blobs of one project, for the sweep."""
+        """The blobs of one project, for the sweep and `copy-to-s3`."""
         folder = self.root / project
         if not folder.is_dir():
             return []
         return [f"{project}/{p.name}" for p in folder.iterdir() if not p.name.startswith(".")]
+
+    def keys_page(
+        self, project: str, *, after: str | None = None, limit: int
+    ) -> tuple[list[str], str | None, int]:
+        """At most `limit` blob keys of `project` strictly after `after`, in ascending order,
+        the cursor for the next page (or None when the folder is exhausted), and the number of
+        keys charged to the sweep budget."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        folder = self.root / project
+        if not folder.is_dir():
+            return [], None, 0
+        after_name = after.partition("/")[2] if after is not None else None
+        with os.scandir(folder) as entries:
+            names = heapq.nsmallest(
+                limit + 1,
+                (
+                    entry.name
+                    for entry in entries
+                    if not entry.name.startswith(".")
+                    and (after_name is None or entry.name > after_name)
+                ),
+            )
+        more = len(names) > limit
+        page = [f"{project}/{name}" for name in names[:limit]]
+        return page, (page[-1] if more else None), len(page)
 
 
 # The object metadata the hub writes with every blob (`x-amz-meta-sha256`): a copy compares it
@@ -287,9 +318,8 @@ class S3Store:
         return age
 
     def keys(self, project: str) -> list[str]:
-        """The blobs of one project, for the sweep; an object under the prefix that is
-        not a blob key (a folder marker, another tool's file) is not the hub's and is
-        left alone."""
+        """The blobs of one project; an object under the prefix that is not a blob key
+        (a folder marker, another tool's file) is not the hub's and is left alone."""
         found = []
         for page in self._list(f"{self.base}{project}/"):
             for item in page.get("Contents", []):
@@ -300,6 +330,39 @@ class S3Store:
                     continue
                 found.append(key)
         return found
+
+    def keys_page(
+        self, project: str, *, after: str | None = None, limit: int
+    ) -> tuple[list[str], str | None, int]:
+        """One page of at most `limit` objects of `project` strictly after `after`: its blob
+        keys, the cursor for the next page (or None when the listing is exhausted), and the
+        number of raw objects read. Non-blob objects under the prefix are skipped while still
+        advancing the cursor past them and counting against the sweep budget."""
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        params: dict[str, Any] = {
+            "Bucket": self.bucket,
+            "Prefix": f"{self.base}{project}/",
+            "MaxKeys": min(limit, 1000),
+        }
+        if after is not None:
+            params["StartAfter"] = after
+        try:
+            page = self.client.list_objects_v2(**params)
+        except Exception as error:
+            raise self._fail("list blobs", error) from None
+        contents = page.get("Contents", [])
+        found = []
+        for item in contents:
+            key = item["Key"][len(self.base) :]
+            try:
+                split_key(key)
+            except ValueError:
+                continue
+            found.append(key)
+        if page.get("IsTruncated") and contents:
+            return found, str(contents[-1]["Key"]), len(contents)
+        return found, None, len(contents)
 
 
 def _date(answer: dict[str, Any]) -> float | None:

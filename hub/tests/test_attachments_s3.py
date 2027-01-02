@@ -15,7 +15,7 @@ from typing import Any
 import boto3
 import pytest
 from moto.server import ThreadedMotoServer
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 
 from maity_hub import attachment_store, attachments, clock
 from maity_hub import tables as t
@@ -793,3 +793,208 @@ def test_the_sweep_reads_nothing_in_a_folder_no_project_has(
     assert not [k for k in heads if "prj-unknown/" in k], heads
     assert raw(config).head_object(Bucket=config.bucket, Key="prj-unknown/att-foreign")
     raw(config).delete_object(Bucket=config.bucket, Key="prj-unknown/att-foreign")
+
+
+@pytest.mark.parametrize("non_blob", ["nested/not-a-blob", "000/nested"])
+def test_s3_keys_page_and_budgeted_sweep_across_passes(
+    make_client: ClientFactory,
+    migrated: Engine,
+    config: AttachmentS3,
+    monkeypatch: pytest.MonkeyPatch,
+    non_blob: str,
+) -> None:
+    """S3Store.keys_page pages with MaxKeys and StartAfter (skipping non-blob objects without
+    stalling), and attachments.sweep stays within its key budget per pass without materializing
+    the full bucket listing on the first pass."""
+    monkeypatch.setattr(attachments, "ROWS_PER_LOOK", 2)
+    monkeypatch.setattr(attachments, "KEYS_PER_PASS", 4)
+    monkeypatch.setattr(attachments, "BLOB_GRACE", -60)  # every stray treated as old
+    owner = flow.human(lambda **kw: make_client(attachment_s3=config, **kw), migrated)
+    flow.project(owner, "maity")
+    kept = put(owner, "kept.txt", b"live").json()["id"]
+    tomb = put(owner, "tomb.txt", b"gone").json()["id"]
+    with migrated.begin() as conn:
+        project = conn.execute(select(t.project.c.id)).scalar_one()
+        conn.execute(
+            update(t.attachment).where(t.attachment.c.id == tomb).values(deleted_at=clock.now())
+        )
+
+    store = attachment_store.S3Store(config)
+    # Seed a non-blob object under the project prefix + 9 old strays (> KEYS_PER_PASS = 4).
+    raw(config).put_object(Bucket=config.bucket, Key=f"{project}/{non_blob}", Body=b"x")
+    stray_ids = [f"att-s3-{i:02d}" for i in range(9)]
+    for aid in stray_ids:
+        store.put(attachment_store.key_of(project, aid), b"stray")
+
+    list_calls: list[dict[str, Any]] = []
+    listed: list[str] = []
+    real_list = store.client.list_objects_v2
+
+    def counted_list(**kwargs: Any) -> Any:
+        list_calls.append(kwargs)
+        page = real_list(**kwargs)
+        if kwargs.get("Prefix") == f"{project}/":
+            listed.extend(item["Key"] for item in page.get("Contents", []))
+        return page
+
+    store.client.list_objects_v2 = counted_list
+    try:
+        state = attachments.SweepState()
+        initial = sorted(
+            o["Key"]
+            for o in raw(config).list_objects_v2(Bucket=config.bucket, Prefix=f"{project}/")[
+                "Contents"
+            ]
+        )
+        # Pass 1: budget is 4 keys (page size 2 -> 2 key-listing calls, not the whole bucket).
+        pass1 = attachments.sweep(migrated, store, expiring=False, state=state)
+        assert pass1["tombstoned"] + pass1["orphans"] <= 4
+        key_list_calls_p1 = [c for c in list_calls if c.get("Prefix") == f"{project}/"]
+        assert len(key_list_calls_p1) == 2
+        assert all(c.get("MaxKeys") == 2 for c in key_list_calls_p1)
+        assert project in state.cursors
+        assert len(listed) == 4
+        assert state.cursors[project] == listed[-1]
+        if non_blob == "000/nested":
+            # The first page is mixed: the non-blob object sorts before every blob.
+            assert listed[0] == f"{project}/000/nested"
+            # Attachment ids are random, so the first four keys vary between runs.
+            assert listed == initial[:4]
+        previous_cursor = state.cursors[project]
+        resumed = len(list_calls)
+        listed.clear()
+
+        # Continue until the tombstone and all 9 strays are cleaned; StartAfter works even
+        # though the cursor's own object was deleted in the previous pass.
+        tombstoned = pass1["tombstoned"]
+        orphans = pass1["orphans"]
+        for _ in range(6):
+            done = attachments.sweep(migrated, store, expiring=False, state=state)
+            assert len(listed) <= 4
+            listed.clear()
+            tombstoned += done["tombstoned"]
+            orphans += done["orphans"]
+            if not state.cursors and state.after_project is None:
+                break
+        resumed_calls = [c for c in list_calls[resumed:] if c.get("Prefix") == f"{project}/"]
+        assert resumed_calls[0].get("StartAfter") == previous_cursor
+        assert tombstoned == 1
+        assert orphans == len(stray_ids)
+        assert state.cursors == {}
+        # Live attachment and non-blob object were left alone.
+        assert store.get(attachment_store.key_of(project, kept)) == b"live"
+        assert raw(config).head_object(Bucket=config.bucket, Key=f"{project}/{non_blob}")
+    finally:
+        store.client.list_objects_v2 = real_list
+        raw(config).delete_object(Bucket=config.bucket, Key=f"{project}/{non_blob}")
+
+
+@pytest.mark.parametrize(
+    ("first_keys", "second_removed"),
+    [
+        # Final mixed page: one non-blob and one blob consume both units of the budget.
+        (["000/nested", "att-first"], False),
+        # Final page of non-blobs only.
+        (["000/nested", "001/nested"], False),
+        # A short final page leaves one unit for the next project.
+        (["000/nested"], True),
+    ],
+)
+def test_s3_sweep_charges_raw_keys_of_a_final_page(
+    make_client: ClientFactory,
+    migrated: Engine,
+    config: AttachmentS3,
+    monkeypatch: pytest.MonkeyPatch,
+    first_keys: list[str],
+    second_removed: bool,
+) -> None:
+    """A final S3 page charges every raw key it returned, skipped non-blob objects included."""
+    monkeypatch.setattr(attachments, "BLOB_GRACE", -60)
+    owner = flow.human(lambda **kw: make_client(attachment_s3=config, **kw), migrated)
+    flow.project(owner, "maity")
+    with migrated.begin() as conn:
+        row = conn.execute(select(t.project)).one()._asdict()
+        first = row["id"]
+        second = f"{first}-z"
+        conn.execute(
+            t.project.insert().values(
+                **{**row, "id": second, "slug": "second-proj", "name": "Second Project"}
+            )
+        )
+
+    prefixed = replace(config, prefix="maity/attachments")
+    store = S3Store(prefixed)
+    client = raw(prefixed)
+
+    def keys() -> set[str]:
+        found = client.list_objects_v2(Bucket=prefixed.bucket).get("Contents", [])
+        return {o["Key"] for o in found}
+
+    base = "maity/attachments/"
+    try:
+        for name in first_keys:
+            client.put_object(Bucket=prefixed.bucket, Key=f"{base}{first}/{name}", Body=b"old")
+        store.put(attachment_store.key_of(second, "att-second"), b"old")
+        state = attachments.SweepState()
+        attachments.sweep(migrated, store, expiring=False, state=state, keys_budget=2)
+        assert f"{base}{first}/att-first" not in keys()
+        assert state.cursors == {}
+        assert (f"{base}{second}/att-second" not in keys()) is second_removed
+        if second_removed:
+            assert state.after_project == second
+        else:
+            assert state.after_project == first
+            attachments.sweep(migrated, store, expiring=False, state=state, keys_budget=2)
+            assert f"{base}{second}/att-second" not in keys()
+        for name in first_keys:
+            if "/" in name:
+                assert f"{base}{first}/{name}" in keys()
+    finally:
+        for name in first_keys:
+            client.delete_object(Bucket=prefixed.bucket, Key=f"{base}{first}/{name}")
+
+
+def test_s3_keys_page_with_prefix_non_blob_pages_and_copy_to_s3_unbounded(
+    make_client: ClientFactory,
+    migrated: Engine,
+    config: AttachmentS3,
+    tmp_path: Path,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3Store.keys_page works with a non-empty bucket prefix, skips a page made solely of
+    non-blob objects without looping forever, and copy-to-s3 cleans the whole bucket even when
+    it holds more keys than KEYS_PER_PASS."""
+    from maity_hub import cli
+
+    prefixed = replace(config, prefix="maity/attachments")
+    store = S3Store(prefixed)
+    # Two non-blob keys sorting before the real blobs, with limit=2 so page 1 has zero blobs.
+    for extra in ("prj-p/a/not-a-blob-1", "prj-p/a/not-a-blob-2"):
+        raw(prefixed).put_object(
+            Bucket=prefixed.bucket, Key=f"maity/attachments/{extra}", Body=b"x"
+        )
+    for aid in ("att-b1", "att-b2", "att-b3"):
+        store.put(attachment_store.key_of("prj-p", aid), b"blob")
+
+    p1, c1, n1 = store.keys_page("prj-p", limit=2)
+    assert p1 == [] and c1 is not None and n1 == 2
+    p2, c2, n2 = store.keys_page("prj-p", after=c1, limit=2)
+    assert p2 == ["prj-p/att-b1", "prj-p/att-b2"] and c2 is not None and n2 == 2
+    p3, c3, n3 = store.keys_page("prj-p", after=c2, limit=2)
+    assert p3 == ["prj-p/att-b3"] and c3 is None and n3 == 1
+
+    # copy-to-s3 cleans unbounded (keys_budget=None) even when KEYS_PER_PASS is tiny.
+    monkeypatch.setattr(attachments, "KEYS_PER_PASS", 1)
+    monkeypatch.setattr(attachments, "BLOB_GRACE", -60)
+    volume = tmp_path / "vol"
+    volume.mkdir()
+    owner = flow.human(lambda **kw: make_client(attachment_dir=volume, **kw), migrated)
+    flow.project(owner, "maity")
+    with migrated.connect() as conn:
+        project = conn.execute(select(t.project.c.id)).scalar_one()
+    target = S3Store(config)
+    for i in range(4):
+        target.put(attachment_store.key_of(project, f"att-cli-stray-{i}"), b"old")
+    cleaned = cli._clean_bucket(migrated, target, apply=True)
+    assert cleaned == {"tombstoned": 0, "orphans": 4, "failed": 0}
