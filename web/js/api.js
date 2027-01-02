@@ -119,14 +119,20 @@ window.Maity = window.Maity || {};
     "PATCH /me/forge/credentials/{credential_id}": (b) => "repositories" in b,
     "POST /projects/{owner}/{slug}/requests/{request_id}/answer": (b) => b.reply_id === "go",
     "POST /requests/{request_id}/answer": (b) => b.reply_id === "go",
+    // The decision model's handlers ask themselves, where the hub does: a PUT after its count,
+    // its body and the instance key; a PATCH only when it loosens, after its body (§11.9).
+    "PUT /me/decision-model": () => false,
+    "PATCH /me/decision-model": () => false,
   };
   const STEP_UP_MATCH = STEP_UP_ROUTES.map((r) => {
     const [verb, template] = r.split(" ");
     return [verb, new RegExp("^" + template.replace(/\{[^}]+\}/g, "[^/]+") + "$"), STEP_UP_WHEN[r]];
   });
   let mockSteppedAt = 0;
-  const stepUpOwed = (method, path, body) => !!window.MAITY_FIXTURE_STEP_UP
-    && mockSteppedAt < Math.max(Number(window.MAITY_FIXTURE_STEP_UP) || 0, Date.now() - 600000)
+  // Whether a call that asks for the factor is refused now; a route outside STEP_UP_ROUTES may ask itself.
+  const stepUpDue = () => !!window.MAITY_FIXTURE_STEP_UP
+    && mockSteppedAt < Math.max(Number(window.MAITY_FIXTURE_STEP_UP) || 0, Date.now() - 600000);
+  const stepUpOwed = (method, path, body) => stepUpDue()
     && STEP_UP_MATCH.some(([verb, pattern, when]) => verb === method && pattern.test(path) && (!when || when(body || {})));
   let mailNext = "/";
   function deviceOf(id, path) {
@@ -3372,6 +3378,75 @@ window.Maity = window.Maity || {};
     return host.length <= 253 && labels.length >= 2 && host !== "localhost" && !host.endsWith(".localhost")
       && labels.every((l) => /^(?:[a-z0-9]|[a-z0-9][a-z0-9-]{0,61}[a-z0-9])$/.test(l)) && !/^[0-9]+$/.test(labels[labels.length - 1]);
   };
+  // §11.9 the decision model: the state the fixture hub keeps, in fixtures() so a test can set the
+  // instance's mode (MAITY_DECISION_MODEL: off, openrouter, any), its threshold, whether it has a
+  // secret key, and what the next test call answers (`test`: null for a verdict, else the
+  // details.why of model_unreachable). Its list holds placeholder entries only (the card's ruling).
+  function dmState() {
+    const data = fixtures();
+    if (!data["decision-model.json"]) {
+      data["decision-model.json"] = { mode: "any", threshold: 0.9, secret_key: true, test: null, row: null, puts: [], patches: [],
+        list: [{ id: "example-1", name: "Example One", form: "decisions" }, { id: "example-2", name: "Example Two", form: "chat" }] };
+    }
+    return data["decision-model.json"];
+  }
+  // GET's shape: `configured: false` with every other field null when none is stored, `available` always.
+  function dmView() {
+    const s = dmState();
+    const row = s.row;
+    const available = s.mode === "off" ? [] : s.list.map((e) => ({ id: e.id, name: e.name }));
+    if (!row) {
+      return { configured: false, provider: null, model: null, name: null, form: null, threshold: null, threshold_set: null, status: null,
+        daily_limit: null, checks: null, last_failure: null, set_at: null, checked_at: null, available };
+    }
+    const entry = row.provider === "openrouter" ? s.list.find((e) => e.id === row.model) || null : null;
+    const form = row.provider === "custom" ? row.form : entry ? entry.form : null;
+    const taken = s.mode === "any" || (s.mode === "openrouter" && row.provider === "openrouter");
+    const status = !s.secret_key ? "unreadable" : !taken || (row.provider === "openrouter" && !entry) ? "disabled" : row.status;
+    const day = nowIso().slice(0, 10);
+    return { configured: true, provider: row.provider, model: row.model, name: entry ? entry.name : null, form,
+      threshold: form === "decisions" ? (row.threshold === null ? s.threshold : row.threshold) : null,
+      threshold_set: form === "decisions" && row.threshold !== null, status, daily_limit: row.daily_limit,
+      checks: { day, used: row.checks && row.checks.day === day ? row.checks.used : 0 },
+      last_failure: row.last_failure ? Object.assign({}, row.last_failure) : null, set_at: row.set_at, checked_at: row.checked_at, available };
+  }
+  function dmHuman(path) {
+    if (me().member.kind !== "human") fail(403, "forbidden", "a human's own decision model", path, { reason: "humans_only" });
+  }
+  // An unconfirmed address first, as for every call of the step-up list (§2.11.4), then the factor.
+  function dmStepUp(path) {
+    const waiting = fixtureSignedIn ? unconfirmedState() : null;
+    if (waiting && !waiting.sf) fail(403, "forbidden", "this waits until the account's address is confirmed", path, { reason: "address_unconfirmed" });
+    if (stepUpDue()) fail(403, "forbidden", "this call needs your second factor first", path, { reason: "step_up_required" });
+  }
+  // At most `max` calls an hour, counted before the body is read, whatever their outcome.
+  function dmCount(times, max, path) {
+    const now = Date.now();
+    const recent = times.filter((x) => now - x < 3600000);
+    times.length = 0;
+    times.push(...recent);
+    if (recent.length >= max) fail(429, "rate_limited", "at most " + max + " an hour", path, { retry_after: Math.ceil((recent[0] + 3600000 - now) / 1000) });
+    times.push(now);
+  }
+  // decision_model.check_endpoint: the endpoint as stored, or null for not_an_endpoint.
+  function dmEndpoint(text) {
+    if (typeof text !== "string" || !text || text.length > 300 || /[^\x21-\x7e]|%/.test(text)) return null;
+    const parts = /^([^:/]+):\/\/([^/]*)(\/.*)?$/.exec(text);
+    if (!parts || parts[1].toLowerCase() !== "https") return null;
+    const host = parts[2].toLowerCase();
+    let rest = parts[3] || "";
+    if (/[@:[\]?#]/.test(host) || /[?#]/.test(rest) || !dnsHost(host)) return null;
+    if (rest.endsWith("/") && !rest.endsWith("//")) rest = rest.slice(0, -1);
+    if (rest && rest.slice(1).split("/").some((seg) => !/^[A-Za-z0-9._-]+$/.test(seg) || seg === "." || seg === "..")) return null;
+    return "https://" + host + rest;
+  }
+  // decision_model.check_threshold: null when taken, else details.fields.threshold.
+  function dmThreshold(value, form) {
+    if (value === null || value === undefined) return null;
+    if (form !== "decisions") return "not_for_form";
+    if (typeof value !== "number" || !Number.isFinite(value)) return "format";
+    return value < 0.5 || value > 1 ? "out_of_range" : null;
+  }
   const REPOSITORY_HINTS = {
     ssh_address: "this is an SSH address; send the repository's https address",
     page_address: "this is a page under a repository; send the repository's own address",
@@ -3582,6 +3657,8 @@ window.Maity = window.Maity || {};
     if (method === "DELETE" && /^\/me\/agent-chats\/[^/]+$/.test(path)) return true;
     if (method === "POST" && /^\/projects\/[^/]+\/[^/]+\/(invitations|members)$/.test(path)) return true;
     if (method !== "GET" && /^\/me\/identities(\/|$)/.test(path)) return true;
+    // Storing a decision model waits, before its route (unconfirmed.py); its PATCH asks in its handler.
+    if (method === "PUT" && path === "/me/decision-model") return true;
     const b = body || {};
     return method === "PATCH" && path === "/me" && (b.handle !== undefined || b.public_profile === true || b.public_presence === true);
   }
@@ -4703,6 +4780,79 @@ window.Maity = window.Maity || {};
     }],
     ["DELETE", /^\/me\/forge\/github\/token$/, () => {
       forgeAccess.token = { configured: false, login: null, status: null, checked_at: null };
+      return null;
+    }],
+    // §11.9 the human's own decision model; its key and endpoint are never shown.
+    ["GET", /^\/me\/decision-model$/, (m, body, path) => {
+      dmHuman(path);
+      return dmView();
+    }],
+    ["PUT", /^\/me\/decision-model$/, (m, body, path) => {
+      dmHuman(path);
+      const s = dmState();
+      dmCount(s.puts, 5, path);
+      const b = body || {};
+      const fields = {};
+      const custom = b.provider === "custom";
+      if (b.provider !== "openrouter" && !custom) fields.provider = b.provider == null ? "required" : "literal_error";
+      else if (s.mode === "off" || (s.mode === "openrouter" && custom)) fields.provider = "disabled";
+      const entry = !custom ? s.list.find((e) => e.id === b.model) || null : null;
+      let endpoint = null;
+      if (custom && b.endpoint == null) fields.endpoint = "required";
+      else if (custom) endpoint = dmEndpoint(b.endpoint) || (fields.endpoint = "not_an_endpoint", null);
+      else if (b.endpoint != null) fields.endpoint = "fixed";
+      const form = custom ? (b.form == null ? "decisions" : ["decisions", "chat"].includes(b.form) ? b.form : (fields.form = "not_a_form", null))
+        : (b.form != null ? (fields.form = "fixed", null) : entry && entry.form);
+      if (b.key == null || b.key === "") { if (!custom) fields.key = "required"; } else if (typeof b.key !== "string" || !/^[\x21-\x7e]{1,500}$/.test(b.key)) fields.key = "format";
+      if (!custom && !entry) fields.model = "not_listed";
+      else if (custom && b.model == null) fields.model = "required";
+      // One line of plain text (§0, "Text the hub refuses"): a control character is its own code.
+      else if (custom && typeof b.model === "string" && /[\x00-\x1f\x7f]/.test(b.model)) fields.model = "control_character";
+      else if (custom && (typeof b.model !== "string" || !b.model.trim() || b.model.length > 200)) fields.model = "format";
+      const t = !custom && !entry ? null : dmThreshold(b.threshold, form);
+      if (t) fields.threshold = t;
+      if (b.daily_limit != null && !(Number.isInteger(b.daily_limit) && b.daily_limit >= 1 && b.daily_limit <= 10000)) fields.daily_limit = "out_of_range";
+      if (b.consent !== true) fields.consent = "required";
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      if (!s.secret_key) fail(409, "secret_key_missing", "the instance has no secret key", path);
+      dmStepUp(path);
+      // The test call: what `s.test` names fails it, as the hub's would, and nothing is stored.
+      if (s.test) fail(400, "invalid", "the model could not be used", path, { reason: "model_unreachable", why: s.test });
+      const at = nowIso();
+      const day = at.slice(0, 10);
+      const was = s.row;
+      s.row = { provider: b.provider, model: custom ? b.model.trim() : b.model, form: custom ? form : null, endpoint,
+        threshold: b.threshold == null ? null : b.threshold, daily_limit: b.daily_limit == null ? 500 : b.daily_limit, status: "active",
+        checks: was && was.checks && was.checks.day === day ? was.checks : { day, used: 0 }, last_failure: null, set_at: at, checked_at: at };
+      return dmView();
+    }],
+    ["PATCH", /^\/me\/decision-model$/, (m, body, path) => {
+      dmHuman(path);
+      const s = dmState();
+      dmCount(s.patches, 20, path);
+      const b = body || {};
+      const keys = Object.keys(b);
+      if (!keys.length) fail(400, "invalid", "name threshold or daily_limit", path, { reason: "empty" });
+      const odd = keys.filter((k) => k !== "threshold" && k !== "daily_limit");
+      const PUT_ONLY = ["provider", "endpoint", "key", "model", "form", "consent"];
+      if (odd.length) fail(400, "invalid", "the request does not validate", path, { fields: Object.fromEntries(odd.map((k) => [k, PUT_ONLY.includes(k) ? "put_only" : "unknown"])) });
+      if (!s.row) fail(404, "not_found", "no decision model is stored", path);
+      const before = dmView();
+      const fields = {};
+      if ("threshold" in b) { const t = dmThreshold(b.threshold, before.form); if (t) fields.threshold = t; }
+      if ("daily_limit" in b && !(Number.isInteger(b.daily_limit) && b.daily_limit >= 1 && b.daily_limit <= 10000)) fields.daily_limit = "out_of_range";
+      if (Object.keys(fields).length) fail(400, "invalid", "the request does not validate", path, { fields });
+      // The step-up when more gets through unread: a lower threshold in effect, a higher daily limit.
+      const lower = "threshold" in b && before.threshold !== null && (b.threshold === null ? s.threshold : b.threshold) < before.threshold;
+      const raised = "daily_limit" in b && b.daily_limit > s.row.daily_limit;
+      if (lower || raised) dmStepUp(path);
+      if ("threshold" in b) s.row.threshold = b.threshold;
+      if ("daily_limit" in b) s.row.daily_limit = b.daily_limit;
+      return dmView();
+    }],
+    ["DELETE", /^\/me\/decision-model$/, (m, body, path) => {
+      dmHuman(path);
+      dmState().row = null;
       return null;
     }],
     // §2.9 Your data: the export, and a deletion request withdrawn or asked again.

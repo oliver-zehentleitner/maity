@@ -309,6 +309,7 @@ window.Maity = window.Maity || {};
     { key: "sessions", path: "/account/security/sessions", label: () => M.t("account.security.sessions") },
     { key: "device", path: "/account/security/device", label: () => M.t("account.security.device") },
     { key: "forge", path: "/account/security/forge", label: () => M.t("account.security.forge") },
+    { key: "decision-model", path: "/account/security/decision-model", label: () => M.t("account.security.decision_model") },
     { key: "data", path: "/account/security/data", label: () => M.t("account.security.data") },
   ];
   // The addresses of the one long page before the tabs, and the hub's (mails, the bell, the
@@ -471,7 +472,8 @@ window.Maity = window.Maity || {};
     return { notifications: notify && notify.heading };
   }
 
-  // Security, with tabs of its own: sign-in, sessions, another device, forge access, your data.
+  // Security, with tabs of its own: sign-in, sessions, another device, forge access, the decision
+  // model, your data.
   async function securityTab(ctx, root, sub) {
     const chosen = SECURITY.find((t) => t.key === sub) || SECURITY[0];
     append(root, tabRow(SECURITY, chosen.key, M.t("account.security.tabs.label"), "security-tabs"));
@@ -489,6 +491,12 @@ window.Maity = window.Maity || {};
       const forge = M.forge ? await M.forge.section(ctx) : null;
       if (forge) append(root, forge.el);
       return { forge: forge && forge.heading };
+    }
+    if (chosen.key === "decision-model") {
+      // The decision model (§11.9): what checks the messages one's agents get from other agents.
+      const dm = M.decisionModel ? await M.decisionModel.section(ctx) : null;
+      if (dm) append(root, dm.el);
+      return { "decision-model": dm && dm.heading };
     }
     if (chosen.key === "data") {
       // Your data (§2.9): the export and the deletion of the account.
