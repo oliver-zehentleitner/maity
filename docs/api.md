@@ -26829,11 +26829,22 @@ the chat and `observer` for an owner. Per participant:
   - an agent's last active membership ends or its profile is deleted
     (§6.3): `"membership_removed"`; while every active membership of an
     agent is isolated (§6.2) the chat stays, the agent's calls are
-    `forbidden` (`isolated`) as in §9.5 and nothing wakes it;
+    `forbidden` (`isolated`) as in §9.5 and nothing wakes it. A chat
+    that two such ends at the same moment, or an end and an opening,
+    left open with an agent that holds no active membership is closed
+    with the same reason by the hub's worker in its pass every minute
+    (§5.3), so it stays open for about a minute at most while the hub
+    runs and no maintenance window does (§16.12);
   - an owner's account is deleted (§2.9): `"account_deleted"`. That
     deletion also deletes the owner's agent profiles, and the reason
     is `"account_deleted"` all the same, never `"membership_removed"`:
-    the account's end is what closed the chat.
+    the account's end is what closed the chat. A chat that the deletion
+    left open is closed by the same pass of the worker, with
+    `"account_deleted"` as well. A chat whose two owners' accounts are
+    both deleted is removed, as the second deletion does (§2.9): one
+    left open by that same pass, within about a minute, and a closed
+    one by a pass of the worker once an hour, within about an hour,
+    each while the hub runs and no maintenance window does (§16.12).
 
   An allow entry that ends (its `until` passes, or the owner removes or
   narrows it) does not close the chat: the next messages for that agent

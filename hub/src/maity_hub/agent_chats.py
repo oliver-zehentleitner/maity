@@ -12,7 +12,12 @@ There is one open chat per pair of agents, whichever owner opened it, and the da
 that (`uq_agent_chat_one_open`); a closed chat is never opened again, and its `closed_reason`
 is never written over (`_close`, one conditional `UPDATE`). A chat closes when an owner closes
 it, when an owner says no or a deny entry comes to cover the pair, when an agent's last active
-membership ends or its profile is deleted, and when an owner's account is deleted.
+membership ends or its profile is deleted, and when an owner's account is deleted. A chat that
+two ends at the same moment left open with an agent that holds no membership is closed by the
+worker's next pass (`sweep`), and so is one an account's deletion left open, with that reason;
+an open chat both of whose owners' accounts are deleted is removed by that pass, as the second
+deletion removes it, and a closed one by a pass of its own once an hour
+(`remove_of_two_deleted`).
 
 The messages, the review, the redaction, the rules per side, the resume packet and the export
 are later parts of §9.8; their tables are here already (`tables.agent_chat_message`,
@@ -21,16 +26,27 @@ are later parts of §9.8; their tables are here already (`tables.agent_chat_mess
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime
+from functools import partial
 from typing import Any
 
-from sqlalchemy import Connection, and_, delete, func, insert, or_, select, update
+from sqlalchemy import Connection, Engine, and_, delete, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_access, chat_access_history, chat_gate, clock, paging, write_guard
+from maity_hub import (
+    chat_access,
+    chat_access_history,
+    chat_gate,
+    clock,
+    listening,
+    paging,
+    worker_runs,
+    write_guard,
+)
 from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.clock import ts
@@ -39,7 +55,12 @@ from maity_hub.ids import new_id
 from maity_hub.mentions import global_name
 from maity_hub.ratelimit import Limiter
 
+log = logging.getLogger(__name__)
+
 OPEN_PER_OWNER = 200  # open chats per owner that the owner opened (§1.7)
+SWEEP_BATCH = 100  # chats one read of the sweep finds; a pass reads until it finds no more
+REMOVAL_INTERVAL = 3600.0  # seconds; the pass over the chats of two deleted accounts (§2.9)
+REMOVAL_FIRST = 300.0  # seconds after the start until that pass runs the first time
 # `POST /me/agent-chats`: 20 calls an hour per human, whatever their outcome (§1.7), counted
 # for the instance.
 OPENINGS = Limiter(20, 3600, name="agent_chats.OPENINGS")
@@ -149,12 +170,16 @@ def _shape(body: Any) -> tuple[str, str, str, dict[str, Any]]:
     return agent, owner_handle, agent_handle, sent
 
 
-def _has_membership(conn: Connection, agent_id: str) -> bool:
+def _memberships_of(agent: Any) -> Any:
+    """The active memberships of an agent, an id or a column: isolated ones count (§9.8,
+    "Closing"). The one reading of "holds a membership", for an opening, for the close at a
+    membership's end and for the sweep."""
     m = t.membership.c
-    found = conn.execute(
-        select(m.id).where(m.agent_id == agent_id, m.active.is_(True)).limit(1)
-    ).first()
-    return found is not None
+    return select(m.id).where(m.agent_id == agent, m.active.is_(True))
+
+
+def _has_membership(conn: Connection, agent_id: str) -> bool:
+    return conn.execute(_memberships_of(agent_id).limit(1)).first() is not None
 
 
 def _own_side(
@@ -579,11 +604,189 @@ def account_deleted(conn: Connection, human_id: str) -> None:
     _close_all(
         conn, [r.conversation_id for r in rows if r.deleted_at is None], ACCOUNT_DELETED, None
     )
-    gone = [r.conversation_id for r in rows if r.deleted_at is not None]
-    for part in chunks(gone):
+    _remove(conn, [r.conversation_id for r in rows if r.deleted_at is not None])
+
+
+def _remove(conn: Connection, ids: list[str]) -> None:
+    """Remove the chats, each with its messages, its read marks and its two participants
+    (§2.9): what is left of a chat once both owners' accounts are deleted. The rows that
+    name the chat first, then the chat's own."""
+    for part in chunks(ids):
         for table in (t.agent_chat_message, t.agent_chat_read, t.agent_chat_participant):
             conn.execute(delete(table).where(table.c.conversation_id.in_(part)))
         conn.execute(delete(t.agent_chat).where(t.agent_chat.c.id.in_(part)))
+
+
+# The sweep -------------------------------------------------------------------------------------
+
+
+def _owner_gone(chat: Any) -> Any:
+    """The chat's participants whose owner's account is deleted, a row each: none, one or
+    both. The participant keeps its owner's id and the deleted account keeps its row, so the
+    owner is found after the deletion as before it. `chat` an id or a column."""
+    p = t.agent_chat_participant.c
+    return (
+        select(p.conversation_id)
+        .join(t.human, t.human.c.id == p.owner_id)
+        .where(p.conversation_id == chat, t.human.c.deleted_at.is_not(None))
+    )
+
+
+def _left_open(conn: Connection, after: str, limit: int) -> list[str]:
+    """The next `limit` open chats after `after`, by id, one of whose agents holds no active
+    membership: one statement, whatever the number of open chats. A chat of a deleted account
+    is among them by this condition alone: the deletion deletes the account's profiles, which
+    ends their every membership, and a profile never changes its owner."""
+    c = t.agent_chat.c
+    p = t.agent_chat_participant.alias("part")
+    return list(
+        conn.execute(
+            select(c.id)
+            .join(p, p.c.conversation_id == c.id)
+            .where(c.is_open.is_(True), c.id > after, ~_memberships_of(p.c.agent_id).exists())
+            .distinct()
+            .order_by(c.id)
+            .limit(limit)
+        ).scalars()
+    )
+
+
+def _of_two_deleted(conn: Connection, after: str, limit: int) -> list[str]:
+    """The next `limit` chats after `after`, by id, both of whose owners' accounts are
+    deleted, open or closed: one statement, and no other chat is in it. It starts from the
+    participants, one row a chat, and reads each one's owner by the account's id; nothing
+    indexes a deleted account, so it reads through the participants' rows."""
+    p = t.agent_chat_participant.alias("part")
+    o = t.agent_chat_participant.alias("other")
+    mine, theirs = t.human.alias("owner"), t.human.alias("other_owner")
+    return list(
+        conn.execute(
+            select(p.c.conversation_id)
+            .select_from(
+                p.join(mine, mine.c.id == p.c.owner_id)
+                .join(o, and_(o.c.conversation_id == p.c.conversation_id, o.c.slot == 1))
+                .join(theirs, theirs.c.id == o.c.owner_id)
+            )
+            .where(
+                p.c.slot == 0,
+                p.c.conversation_id > after,
+                mine.c.deleted_at.is_not(None),
+                theirs.c.deleted_at.is_not(None),
+            )
+            .order_by(p.c.conversation_id)
+            .limit(limit)
+        ).scalars()
+    )
+
+
+def _settle(conn: Connection, chat_id: str) -> bool:
+    """Close or remove the chat the sweep found, when it is still what the sweep closes or
+    removes: read again in this transaction, under the chat's row lock, since an owner may
+    have closed it, the agent may hold a membership again, or the chat may be gone, which is
+    left without an error. True when this call closed or removed it. The chat's row first,
+    then the owners' rows where a request is withdrawn (`_close_all`), as at every close; the
+    memberships are read without a lock on the profile, as `membership_ended` reads them.
+
+    What is done is decided here, from what this transaction reads. Both owners' accounts
+    deleted: the chat is removed, open or closed, as the second deletion removes it
+    (`_remove`); no account's row is locked for it, and no request is left to bring up to
+    date. One deleted: an open chat closes with `account_deleted`, whatever the memberships,
+    and a closed one stays. None: an open chat closes with `membership_removed` when an agent
+    holds no membership. The memberships are read before the accounts: a deletion that commits
+    between the two reads is then seen by the second, and never as a membership's end alone."""
+    chat = lock_chat(conn, chat_id)
+    if chat is None:
+        return False
+    is_open = chat.is_open is not None
+    held = not is_open or all(
+        _has_membership(conn, part.agent_id) for part in participants(conn, [chat_id])[chat_id]
+    )
+    gone = len(conn.execute(_owner_gone(chat_id)).all())
+    if gone == 2:
+        _remove(conn, [chat_id])
+        return True
+    if not is_open:
+        return False
+    if gone:
+        reason = ACCOUNT_DELETED
+    elif not held:
+        reason = MEMBERSHIP_REMOVED
+    else:
+        return False
+    _close_all(conn, [chat_id], reason, None)
+    return True
+
+
+def _settle_each(
+    engine: Engine, find: Any, what: str, stop: worker_runs.Stopping | None = None
+) -> int:
+    """Settle every chat `find` finds, `SWEEP_BATCH` chats a read, until a read finds no more
+    or `stop` is set, asked before each read: one statement when there is nothing to do.
+    Each chat is settled in a transaction of its own, run again after a transient deadlock
+    with a write of an owner's entries (`db.retrying`); a chat whose close or removal fails
+    is logged and the others still go on. Returns how many it closed or removed."""
+    from maity_hub import events
+    from maity_hub.db import read_transaction, retrying
+
+    def one(chat_id: str) -> bool:
+        with events.transaction(engine) as conn:
+            return _settle(conn, chat_id)
+
+    done = 0
+    after = ""
+    while stop is None or not stop.is_set():
+        with read_transaction(engine) as conn:
+            ids = find(conn, after, SWEEP_BATCH)
+        for chat_id in ids:
+            try:
+                done += retrying(partial(one, chat_id))
+            except Exception:  # one chat's failure must not stop the others
+                log.exception("the agent chat sweep could not %s %s", what, chat_id)
+        if len(ids) < SWEEP_BATCH:
+            break
+        after = ids[-1]
+    return done
+
+
+def sweep(engine: Engine) -> int:
+    """Close each open chat one of whose agents holds no active membership (§9.8, "Closing"):
+    with `membership_removed`, what the close at a membership's end leaves when two ends meet
+    (`membership_ended`), and with `account_deleted` when an owner's account is deleted, what
+    that deletion left open (`account_deleted`). An open chat both of whose owners' accounts
+    are deleted is among them, since neither agent holds a membership, and is removed as the
+    second deletion removes it (`_settle`). Returns how many it closed or removed.
+
+    One pass of the worker (`not_listening.Worker`), every minute: it reads the open chats
+    until it finds no more, one statement when there is nothing to do (`_settle_each`;
+    hub/context/chat-access.md, "A sweep closes an agent chat whose agent holds no
+    membership"). The closed chats of two deleted accounts are not this pass's
+    (`remove_of_two_deleted`)."""
+    return _settle_each(engine, _left_open, "close")
+
+
+def remove_of_two_deleted(
+    engine: Engine,
+    interval: float = REMOVAL_INTERVAL,
+    pod: str = listening.POD,
+    stop: worker_runs.Stopping | None = None,
+) -> int | None:
+    """The hourly pass: remove each chat both of whose owners' accounts are deleted, open or
+    closed, as the second deletion does (§2.9): what two deletions at the same moment leave,
+    each of which closed the chat and read the other account as it was before. Under a claim
+    of its own, so one pod runs it per interval; every database but PostgreSQL claims
+    nothing, and there the worker's own clock keeps the hour (`not_listening.Worker.tick`).
+    Returns how many it removed, None when another pod has the pass or ran it within
+    `interval`. The pass asks the claim before each read, which renews its lease, and ends
+    where another pod has it or `stop` (the worker's) is set.
+
+    Not every minute, by decision: its read goes through every chat's participants, and
+    nobody reads a chat of two deleted accounts, so an hour costs nothing
+    (hub/context/chat-access.md, "A sweep closes an agent chat whose agent holds no
+    membership")."""
+    with worker_runs.claim(engine, "agent-chats-removal", interval, stop, pod=pod) as held:
+        if held is None:
+            return None
+        return _settle_each(engine, _of_two_deleted, "remove", held)
 
 
 # The view and the list -------------------------------------------------------------------------
