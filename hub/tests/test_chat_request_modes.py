@@ -165,15 +165,15 @@ def hold_for(writer: Bot, agent: Bot) -> None:
 # The predicate that keeps one branch dark ------------------------------------------------------
 
 
-def test_nobody_has_a_working_decision_model_until_one_can_be_stored(
+def test_nobody_has_a_working_decision_model_until_a_stored_one_can_work(
     anna: flow.Human, ben: flow.Human, mine: Bot, theirs: Bot, migrated: Engine
 ) -> None:
     """`chat_access.decision_model_works` is the one question §9.6 asks of a decision model,
-    and its answer is no for everyone: no decision model can be stored (§11.9). So a request
-    says `decision_model: false`, and what an answer does with a working one
-    (`test_with_a_working_decision_model_…`) cannot occur. The slice that stores a model and
-    puts a message to it replaces the predicate's body (D3 of tsk-h4h8eymcwy11), and this
-    test with it."""
+    and its answer is no for everyone: nothing puts a message to a decision model yet (§11.9),
+    whether one can be stored or not. So a request says `decision_model: false`, and what an
+    answer does with a working one (`test_with_a_working_decision_model_…`) cannot occur. The
+    slice that puts a message to a stored model replaces the predicate's body (D3 of
+    tsk-h4h8eymcwy11), and this test with it."""
     opened(anna, mine, theirs)
     with migrated.connect() as conn:
         assert chat_access.decision_model_works(conn, anna.id) is False
@@ -299,7 +299,7 @@ def test_with_a_working_decision_model_an_allow_reply_is_screened_and_direct_is_
 ) -> None:
     """§9.6: with a working decision model the four allow replies "write `incoming:
     "screened"`, also when the answer sends no `incoming`, and `direct` is `invalid`". No owner
-    has one before a model can be stored (the test above), so the predicate is given a yes
+    has one before a stored model can work (the test above), so the predicate is given a yes
     here: the branch is built and cannot occur yet."""
     monkeypatch.setattr(chat_access, "decision_model_works", lambda conn, owner: owner == ben.id)
     view = opened(anna, mine, theirs)
@@ -758,6 +758,48 @@ def test_an_allow_reply_to_a_request_with_a_project_part_is_taken_as_before(
         seen = shown(agent, chat)["participants"][1]
         assert (seen["waiting"], seen["incoming"]) == (False, "manual")  # never direct there
     assert history(ben)[0]["incoming"] == "direct"
+
+
+@pytest.mark.parametrize("reply", ["no", "block"])
+def test_no_and_block_on_a_request_about_both_act_as_before_and_record_no_mode(
+    reply: str,
+    anna: flow.Human,
+    ben: flow.Human,
+    mine: Bot,
+    settings: Settings,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """§9.6: `no` and `block` act on an agent chat as the two rows say for a group chat, and
+    nothing else about them changes: on a request about an agent chat and a project's chat,
+    the agent chat closes with `declined`, the waiting agents leave the project's chat, and
+    `block` writes its one deny entry for every waiting and held agent. No mode is recorded."""
+    switched_on(settings)
+    made = both_kinds(make_client, migrated, anna, ben, mine)
+    outside, solo, room = made["outside"], made["solo"], made["room"]
+    row, car, replies = asked(migrated, ben)
+    assert replies == [*SIX, "chat_mode"]
+    assert (car["project_chats"], car["agent_chats"]) == (True, [made["both"]])
+    assert answer(ben, row.id, reply_id=reply).status_code == 200
+    assert shown(anna, made["both"])["closed_reason"] == "declined"
+    why = "declined" if reply == "no" else "denied_participant"
+    gone = left(migrated, room)
+    assert sorted((g["member_id"], g["reason"]) for g in gone) == sorted(
+        (agent.id, why) for agent in (outside, solo)
+    )
+    lists = ben.get("/me/chat-access").json()
+    assert lists["allow"] == []
+    if reply == "block":
+        [deny] = lists["deny"]
+        assert (sorted(deny["agents"]), deny["owner_id"]) == (
+            sorted([outside.id, solo.id]),
+            anna.id,
+        )
+    else:
+        assert lists["deny"] == []
+    said = history(ben)[0]
+    assert (said["reply_id"], said["incoming"]) == (reply, None)
+    assert sorted(said["agents"]) == sorted([outside.id, solo.id])
 
 
 @pytest.mark.parametrize("held", [True, False], ids=["a-message-held", "none-held"])
