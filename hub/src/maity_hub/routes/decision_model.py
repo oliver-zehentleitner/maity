@@ -148,8 +148,8 @@ def _put(hub: Settings, data: dict[str, Any]) -> _Put:
     if provider == OPENROUTER:
         endpoint = decision_model.ROUTER_ENDPOINT
         for name in ("endpoint", "form"):
-            if data.get(name) is not None:
-                errors[name] = "fixed"  # the list's, never the owner's
+            if name in data:  # sent, `null` included: the list's, never the owner's
+                errors[name] = "fixed"
         entry = decision_model.listed(model) if isinstance(model, str) else None
         if entry is None:
             errors["model"] = "not_listed"
@@ -179,10 +179,9 @@ def _put(hub: Settings, data: dict[str, Any]) -> _Put:
         problem = decision_model.check_threshold(threshold, form)
         if problem is not None:
             errors["threshold"] = problem
-    daily_limit = data.get("daily_limit")
-    if daily_limit is None:
-        daily_limit = decision_model_store.DAILY_LIMIT
-    elif (problem := _daily_limit(daily_limit)) is not None:
+    # Left out, the default; sent, `null` included, checked as a `PATCH` checks it.
+    daily_limit = data.get("daily_limit", decision_model_store.DAILY_LIMIT)
+    if (problem := _daily_limit(daily_limit)) is not None:
         errors["daily_limit"] = problem
     if errors:
         raise invalid(errors, "the decision model does not validate")

@@ -596,10 +596,15 @@ def pinned(conn: Connection, where: Scope, limit: int) -> list[Item]:
 
 
 def _number(value: Any) -> str:
-    """A threshold or a daily limit in a title: `0.85`, `500`, never `500.0`."""
+    """A threshold or a daily limit in a title: `0.85`, `500`, never `500.0`. A fraction is
+    the shortest text that reads back as the same float (`repr`), so two stored values never
+    read alike: `0.9000002 to 0.9000001`, where six digits (`:g`) gave `0.9 to 0.9`. §11.9
+    takes any number from 0.5 to 1, so no count of decimals is enough."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return ""
-    return f"{value:g}"
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return repr(value)
 
 
 def records_without_item() -> Any:

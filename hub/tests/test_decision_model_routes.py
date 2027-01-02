@@ -275,7 +275,11 @@ def test_a_stored_model_changes_no_delivery_yet(
         (router(consent="yes"), {"consent": "required"}),
         ({**router(), "consent": None}, {"consent": "required"}),
         (router(endpoint=ENDPOINT), {"endpoint": "fixed"}),
+        (router(endpoint=None), {"endpoint": "fixed"}),  # sent, though null
         (router(form="chat"), {"form": "fixed"}),
+        (router(form=None), {"form": "fixed"}),
+        (router(daily_limit=None), {"daily_limit": "format"}),
+        (own(daily_limit=None), {"daily_limit": "format"}),
         (router(model="gpt-unlisted"), {"model": "not_listed"}),
         (router(model=None), {"model": "not_listed"}),
         (router(key=None), {"key": "required"}),
@@ -319,6 +323,20 @@ def test_every_refused_field_is_named_by_its_reason_alone_and_nothing_is_called_
     assert error(answer, 400)["details"] == {"fields": fields}
     assert model.calls == [] and rows(migrated) == [] and records(migrated, human.id) == []
     no_secret_in(answer.text)
+
+
+def test_a_field_left_out_is_taken_where_null_is_refused(
+    human: flow.Human, migrated: Engine, model: FakeModel
+) -> None:
+    """Guard: the presence checks in `routes.decision_model._put` (`name in data` for the fixed
+    `endpoint` and `form`, the default `daily_limit` only when it is left out): what the list
+    fixes and the daily limit are left out, and `form` and `threshold` of an own endpoint may
+    be `null` as well (§11.9)."""
+    assert put(human, router()).json()["daily_limit"] == 500
+    shown = put(human, own(form=None, threshold=None)).json()
+    taken = (shown["form"], shown["threshold_set"], shown["daily_limit"])
+    assert taken == ("decisions", False, 500)
+    assert len(model.calls) == 2
 
 
 @pytest.mark.parametrize("raw", [b"{", b"[]", b'"text"', b""])
@@ -801,6 +819,24 @@ def test_what_lets_more_through_is_a_security_item_and_what_holds_more_is_not(
         ]
     everything = json.dumps(records(migrated, human.id)) + json.dumps(titles(human))
     no_secret_in(everything)
+
+
+def test_a_lowered_threshold_reads_each_value_apart(
+    human: flow.Human, migrated: Engine, model: FakeModel
+) -> None:
+    """Guard: `repr` in `items._number` (with six digits, `:g`, the title read `0.9 to 0.9`)."""
+    put(human, own(threshold=0.9000002))
+    assert human.patch(PATH, {"threshold": 0.9000001}).status_code == 200
+    assert "Decision model threshold lowered: 0.9000002 to 0.9000001" in titles(human)
+
+
+def test_a_number_in_a_title_is_as_short_as_reads_back() -> None:
+    from maity_hub.notifications import items
+
+    assert [items._number(v) for v in (0.9, 0.85, 1.0, 1, 500, 0.9000001)] == [
+        "0.9", "0.85", "1", "1", "500", "0.9000001"
+    ]  # fmt: skip
+    assert [items._number(v) for v in (None, True, "0.9")] == ["", "", ""]
 
 
 def test_a_refused_put_or_patch_and_a_delete_of_nothing_write_no_record(
