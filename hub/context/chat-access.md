@@ -653,11 +653,16 @@ the close's thread (`MariaDB thread id N,` or `MySQL thread id N,`) must
 say `LOCK WAIT`, and its `TRX HAS BEEN WAITING` section must name a
 `RECORD LOCKS` on index `PRIMARY` of table `human` (with or without the
 schema, quoted or not) in `lock mode S`, on a record whose field 0 is
-Anna's id (its `asc` text or its hex). An output truncated or without its
-end mark counts as not found; truncated means the server's mark line
-`... truncated...` inside the TRANSACTIONS section, where the server cuts
-the list of transactions (keeping the end mark), not the bare word, which
-another statement's `paths_truncated` carries. When the server refuses the statement (no
+Anna's id (its `asc` text or its hex). Boundaries are structure only: the
+output counts as whole only with its footer (`END OF INNODB MONITOR OUTPUT`
+on a line of its own between a rule of `-` and one of `=`, the last such
+footer counting), and the TRANSACTIONS section ends at the next heading or
+that footer; statement text, which may quote these words, is never a
+boundary. An output truncated or without its footer counts as not found;
+truncated means the server's mark line `... truncated...` inside that
+section, where the server cuts the list of transactions (keeping the
+footer), not the bare word, which another statement's `paths_truncated`
+carries. When the server refuses the statement (no
 PROCESS) or has no InnoDB status, the test skips naming the server
 version; without the admin URL it skips too. A warning names the source
 and the server version. DB-free tests check the parse on two blocks
