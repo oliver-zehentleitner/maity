@@ -93,14 +93,14 @@ CHAT_MODE_OPTION: dict[str, Any] = {
     "detail": "in the agent chats each message waits for your release",
 }
 # The key of `details.fields` under which an answer's `needs_decision_model` is refused, the one
-# `allow_only` and `use_chat_mode` of the mode have (`check_answer`). Provisional, pending the
-# owner's answer (hub/context/chat-access.md): the lists and the opening of an agent chat say
-# `incoming` for the same code, and so did this answer.
+# `allow_only` and `use_chat_mode` of the mode have (`check_answer`). Adopted by the lead (hub seq
+# 341773; the owner can still object, hub/context/chat-access.md): the lists and the opening of
+# an agent chat say `incoming` for the same code, and so did this answer.
 NEEDS_MODEL_FIELD = "chat_access.incoming"
 # The key under which an answer's `format` is refused, for a value of `incoming` that is none of
 # the three, `null` included: the same key, so all four refusals of an answer's mode have one.
-# Provisional as the key above is, and for the same question to the owner: the lists and the
-# opening of an agent chat say `incoming`, and so did this answer (`chat_access._incoming`).
+# Adopted with the key above, on the same terms: the lists and the opening of an agent chat say
+# `incoming`, and so did this answer (`chat_access._incoming`).
 FORMAT_FIELD = "chat_access.incoming"
 _DEFERRED = "chat_request.deferred"
 # A proposal's key while the gate is off and an agent chat (§9.8) moved the request; taken out
@@ -780,7 +780,7 @@ def check_answer(row: Any, reply_id: str | None, body: dict[str, Any] | None) ->
             {"chat_access.incoming": "allow_only"},
             "chat_mode is a mode already: incoming goes with an allow reply",
         )
-    # Provisional, pending the owner's answer (hub/context/chat-access.md): the entry of
+    # Adopted by the lead, the owner can still object (hub/context/chat-access.md): the entry of
     # `chat_mode` never covers the side's human, so a tick of the human is refused, not dropped.
     if reply_id == CHAT_MODE and body.get("their_human") is True:
         raise invalid(
@@ -830,7 +830,7 @@ def _mode(
                 " and an allow reply only as screened by a working decision model of yours",
             )
         wanted = body.get("incoming", chat_access.SCREENED)
-    # Provisional (`FORMAT_FIELD`): without this block `chat_access._incoming` below refuses the
+    # Adopted key (`FORMAT_FIELD`): without this block `chat_access._incoming` below refuses the
     # same values as `incoming: format`.
     if not isinstance(wanted, str) or wanted not in chat_access.INCOMING:
         raise invalid({FORMAT_FIELD: "format"}, "incoming is direct or screened")
