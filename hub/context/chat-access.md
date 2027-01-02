@@ -114,10 +114,10 @@ fixing it is not part of this card.
 
 **Id:** 7451d0c3-93bd-4cc8-bc7b-92d36202d2ff
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
-**Source:** card tsk-k97k03nmyxvy (slice H1 of tsk-h4h8eymcwy11), docs/api.md §9.6 "Modes of an allow", and the build plan's note of 2026-12-22 on a judgement without a project; written while building the slice, 2026-12-29
-**Revisit when:** an agent chat (§9.8) judges a pair by something the entries of a project chat do not carry, a mode other than `manual` comes to act in a project, or the decision model gets a module of its own that the lists may import
+**Source:** card tsk-k97k03nmyxvy (slice H1 of tsk-h4h8eymcwy11), docs/api.md §9.6 "Modes of an allow", and the build plan's note of 2026-12-22 on a judgement without a project; written while building the slice, 2026-12-29; for the predicate as it is since slice D2 (#2956): docs/api.md §11.9, `chat_access.decision_model_works` and `decision_model_store` on the main branch, 2027-01-02
+**Revisit when:** an agent chat (§9.8) judges a pair by something the entries of a project chat do not carry, a mode other than `manual` comes to act in a project, or `chat_access.decision_model_works` comes to answer yes for somebody (slice D3 of tsk-h4h8eymcwy11)
 
 `chat_gate.judge`, `_allows` and `_denies` take `project_id` as a string
 or as None. None is a judgement with no project, which the agent chats
@@ -159,11 +159,16 @@ the paths a removal already takes, with no second code path for the
   project.
 
 **The predicate:** `chat_access.decision_model_works` is the one place
-that answers whether an owner has a working decision model (§11.9), and
-it answers no for everyone until a model can be stored. It lives with
-the lists and not in a module of the decision model because that module
-does not exist yet and is built in another chain of slices; a file made
-here under its name would collide with theirs. The write's refusal of
+that answers whether an owner has a working decision model (§11.9). A
+model can be stored since slice D2, but it answers no for everyone
+until the hub puts messages to a stored model (slice D3). It was put
+with the lists and not in a module of the decision model because that
+module did not exist yet and was built in another chain of slices; a
+file made here under its name would have collided with theirs. D2 made
+those modules (`decision_model`, `decision_model_store`) and left the
+predicate here, which fired the earlier "Revisit when" (the decision
+model gets a module the lists may import): whether it stays here is
+not re-checked yet. The write's refusal of
 `screened` and `incoming_effective` both ask there, so the slice that
 makes it real replaces one body.
 
