@@ -74,31 +74,28 @@ window.Maity = window.Maity || {};
 
   function form(n, target, label, hooks) {
     const id = (x) => "report-" + n + "-" + x;
-    const reason = h("select", { id: id("reason"), required: true },
+    const reasonField = M.dom.field(id("reason"), M.t("report.reason"), h("select", { required: true },
       h("option", { value: "" }, M.t("report.reason.choose")),
-      REASONS.map((r) => h("option", { value: r }, REASON_WORDS[r]())));
-    const text = h("textarea", { id: id("text"), rows: "4", "aria-describedby": id("text-hint") + " " + id("text-error") });
-    const textError = h("p", { class: "field-error", id: id("text-error"), role: "alert" });
-    const reasonError = h("p", { class: "field-error", id: id("reason-error"), role: "alert" });
-    reason.setAttribute("aria-describedby", id("reason-error"));
+      REASONS.map((r) => h("option", { value: r }, REASON_WORDS[r]()))));
+    const textField = M.dom.field(id("text"), M.t("report.text"), h("textarea", { rows: "4" }), M.t("report.text.hint"));
+    const reason = reasonField.input, text = textField.input;
     const status = M.statusLine();
     const send = h("button", { type: "submit", class: "primary" }, M.t("report.send"));
     const cancel = h("button", { type: "button", onclick: () => hooks.cancel() }, M.t("report.cancel"));
     const el = h("form", { class: "report-form inline-form", id: id("form"), "aria-labelledby": id("title"), novalidate: true },
       h("h3", { id: id("title") }, label),
       h("p", { class: "hint" }, M.t("report.hint")),
-      h("label", { for: id("reason") }, M.t("report.reason")), reason, reasonError,
-      h("label", { for: id("text") }, M.t("report.text")), text,
-      h("p", { class: "hint", id: id("text-hint") }, M.t("report.text.hint")), textError,
+      reasonField.nodes, textField.nodes,
       h("div", { class: "actions" }, send, " ", cancel), status.el);
     let busy = false;
     el.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (busy) return;
-      reasonError.textContent = ""; textError.textContent = "";
+      reasonField.clear(); textField.clear();
       const said = text.value.trim();
-      if (!reason.value) { reasonError.textContent = M.t("report.reason.needed"); reason.focus(); return; }
-      if (bytes(said) > TEXT_MAX) { textError.textContent = M.t("report.text.too_long"); text.focus(); return; }
+      // say() and the focus, as fail() does: make check reads fail(M.t(…)) as a status line's.
+      if (!reason.value) { reasonField.say(M.t("report.reason.needed")); reason.focus(); return; }
+      if (bytes(said) > TEXT_MAX) { textField.say(M.t("report.text.too_long")); text.focus(); return; }
       busy = true;
       send.disabled = true;
       status.busy(M.t("report.sending"));

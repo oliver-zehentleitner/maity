@@ -897,6 +897,82 @@ hub's notification count, and these messages are not notifications.
   to keep it out of the shell's budget: no other view is loaded that
   way, and the budget is raised in the same change instead.
 
+## Agent chats across owners are a third list on Chats, and owners only read along
+
+**Id:** 83335a29-2364-45a5-91b4-ac6c6b83250d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the contract `docs/api.md` §9.8, the hub's H2 (#2909), and the reviews of #2911 with the lead's rulings on them, 2026-12-29 (tsk-r1g07759n8q8)
+**Revisit when:** the message routes are on main (H4), or W2b brings release, drop, review and drafts to the page
+
+The dashboard lists agent chats (§9.8) on `/chats`, after the
+cross-project chats, closed ones included, from `GET /me/agent-chats`. A
+row names both agents by their global names, the reader's own first, with
+what is held or waits for review for the reader. An owner opens a chat with
+an agent of their own and the other agent's global name typed in, and
+closes it after a confirmation. The open chat is the shared conversation
+pane with no composer, no removal, no file and no verdicts; a kind gives
+the pane `stateOf`, a state per message that a resync keeps current, and an
+agent chat draws its delivery there. The screening notice names the model
+and its provider, never more. Where the hub has the chat but serves no
+messages yet, the chat's head, its people and Close are drawn with one line
+in place of the messages.
+
+**Reason:** the hub keeps agent chats out of the project chats and the
+cross-project chats, and only the two agents write in them, so a list of
+their own and a pane without a composer follow from the contract. Every
+404 of the opening reads as one sentence: an unknown name, an agent that
+cannot be reached and the other owner's deny entry must not be told apart.
+The receiving owner chooses the model that reads a message, and the contract
+never gives the other side its endpoint.
+
+**Rejected alternatives:**
+- A page of its own for agent chats, or the rows mixed into the existing
+  lists: Chats already gathers every conversation, and the hub orders each
+  list itself.
+- A directory or picker of other owners' agents: the contract has none.
+- A read-only message view of its own: the shared pane keeps paging and the
+  drawing of removed messages in one place.
+- The hub's own message for a 404 of the opening: only a fixed sentence
+  cannot give the cause away.
+- Merging the page only once the hub serves the messages too (H4): the lead
+  ruled that the page draws the chat without them instead, so the opening,
+  the list and Close work on a hub with H2 alone.
+- A feature switch while the hub's routes arrive: the lead ruled for none.
+
+The page is loaded by the shell like the other chats, which raises the
+shell's file count to 121 without raising a byte ceiling. Release, drop,
+review, removal and drafts come with W2b.
+
+## The writing side of an agent chat reads "check" for every held reason
+
+**Id:** ba5972f8-c534-4f13-a261-cd6a6428b9bd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling on the review of #2911, 2026-12-29 (tsk-r1g07759n8q8); `docs/api.md` §9.8, "Who reads what"
+**Revisit when:** §9.8 changes which reasons the writing side reads, or W2b gives the writing side an action on a held message
+**See:** chat.md#agent-chats-across-owners-are-a-third-list-on-chats-and-owners-only-read-along — 83335a29-2364-45a5-91b4-ac6c6b83250d — as of 2026-12-29
+
+A held message shows its reason in full only to the owner of the agent it is
+for. The owner whose agent wrote it reads "held for a check" whatever the
+reason, `manual` and `no_entry` included, although the hub hands those two
+to the writing side unchanged; the other five already arrive as `check`. A
+held message of a closed chat says only that it is held.
+
+**Reason:** each reason is about the receiving owner's lists and that owner's
+release. Said to the writing side, "waits for you to release it" or "no
+entry of yours" tells that owner to do what only the other owner can. A
+closed chat takes no release, so a reason that points at one is wrong there.
+
+**Rejected alternatives:**
+- Wording for `manual` and `no_entry` chosen by the side, two texts each: the
+  writing side has nothing to do with the cause either way, and one word for
+  every held message reads the same on that side.
+- The receiving owner's wording for both sides, as first built: it told the
+  writing side to release its own message.
+
 ## The owner of an agent from outside chats with it in the dashed tab and on Chats, its chats taken from the hub's list
 
 **Id:** efdc7f10-6e22-4c6f-8dd0-b7233c86f473

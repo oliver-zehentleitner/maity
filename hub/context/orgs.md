@@ -208,7 +208,7 @@ open: a stale `go` withdraws the request, so the suspension would close the path
 
 **Id:** 440a01b9-9d47-4dbe-a3e9-a746c7191b0d
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** `docs/api.md` §3.4 "Limits and secrecy", §6.26 "Adding a member"; the plan the lead agreed on the card tsk-7zwnra89t5a3 (seq 206930); the card tsk-1vxx9p9gmjjp (the lead's go with the 24-hour cap on `Retry-After`); `invitations.invitee_wait`, `invitations.check_invitee_rate`, `org_invitations.create`
 **See:** joins.md#an-invitation-by-handle-tells-an-active-person-from-every-other-name-as-adding-a-contact-does — 810c8189-95d8-4b6c-be3b-4ef7f425490c — as of 2026-11-24
@@ -245,6 +245,45 @@ is told to ask again a day later at most.
 **Known limit:** the count holds whatever is open to the person now, whoever issued it, so open invitations hold their
 places until they close. Every invitation expires, and the invited person sees each open one in their inbox and can
 decline it. A cooldown on inviting the same person again after a decline is the follow-up card tsk-0tw1qe1nhmg3.
+
+## "Once" is a table of its own, and an invitation's exemption from the ten is a flag set at its issue
+
+**Id:** f48b759d-5366-49ae-8fb5-b3f58f3b739f
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the plan of tsk-sgtnf846er2s (card H2, `invitation_once` and `exempt` as written there), the lead's ruling Q3 (backfill from the existing invitations by handle), card tsk-jvsryc027mpz; `docs/api.md` §3.4 "Contacts, once and the pause", §6.26, §2.9; migration `20261230120000_invitation_once`, `invitations.person_limits`, `invitations.remember_once`, `invitations.invitee_wait`, `org_invitations.create`
+**See:** orgs.md#one-count-of-open-invitations-per-person-across-projects-and-organisations-an-organisations-inviter-over-it-gets-the-same-202 — 440a01b9-9d47-4dbe-a3e9-a746c7191b0d — as of 2026-12-30
+**See:** https://github.com/oliver-zehentleitner/maity — efce7c6d-c866-4e21-9917-9c0de5edf5cd — as of 2026-12-30
+**Revisit when:** "once" has to answer from the invitations themselves (for example a report that must name which invitation), or the exemption has to follow a later follow or unfollow of an open invitation
+
+`invitation_once (inviter_id, invitee_id, at)` records that an inviter invited a person by handle to a project, one row
+per pair, `at` the first such invitation; an exempt invitation writes it too. A project's issue reads it under the
+person's row lock, after the handle's checks: a person who follows the inviter passes, otherwise a row is
+`already_invited` and then the ten apply. The account deletion deletes the rows of either side; the export leaves them
+out. `exempt` on `invitation` and `org_invitation` is set at the issue from whether the person follows the inviter at
+that moment, and `invitee_wait` skips exempt rows. An organisation's invitation reads the same contact for its flag and
+writes no row of "once". The migration fills the table from every stored invitation with an `invitee_id` whose two
+accounts are not deleted, however it ended, at the pair's first `created_at`, in one `INSERT … SELECT` that leaves out a
+pair recorded already.
+
+**Reason:** "once" must outlive what happens to the invitation rows: they are not the person's (their invitee is voided
+and kept on a deletion), while the record goes with either account (§2.9), and a deleted project's or a pruned row must
+not reopen it. One row per pair, under a primary key, is the fact the rule asks for, a single key lookup. The exemption
+holds "at the moment of the issue" (§3.4): reading the contact again when counting would make an open invitation start
+holding a place when the person unfollows, or free one when they follow, which the contract does not say.
+
+**Rejected alternatives:**
+- Deriving "once" from the `invitation` rows by inviter and `invitee_id`: no index on the inviter, a deletion of the
+  invitee would have to rewrite invitation rows the projects keep, and the record could not be deleted on its own.
+- Reading the contact when counting instead of a flag: the place of an open invitation would change with a later
+  follow or unfollow.
+- A row of "once" for an organisation's invitation too: §6.26 says "once" applies to a project's invitations alone.
+- Backfilling only open invitations, or one row per invitation: the ruling counts every earlier invitation by handle,
+  and the rule is per pair.
+
+The plan names the table and the flag; the reasons and alternatives are the builder's reading of the contract,
+not stated by the lead (Evidence inferred).
 
 ## A project's owner is a human or an organisation: `owner_id` for readers, two foreign keys for the database
 

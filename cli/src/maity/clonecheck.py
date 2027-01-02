@@ -393,6 +393,16 @@ class Refused(Exception):
     """maity runs no git here; the message says why."""
 
 
+class PinRefused(Refused):
+    """The runner's device or inode of the clone's .git is missing or invalid; the file-read
+    path words this refusal for itself (cli/context/runner.md)."""
+
+    def __init__(self, message: str, name: str, *, missing: bool) -> None:
+        super().__init__(message)
+        self.name = name
+        self.missing = missing
+
+
 def placed() -> bool:
     """Whether this is a session the runner placed: PLACEMENT_ENV is set, even empty. An
     empty or malformed value is a placed session whose identity is unknown, never an
@@ -788,9 +798,11 @@ def opened_clone(root: Path) -> Iterator[Opened | None]:
     for name in (GIT_DEVICE_ENV, GIT_INODE_ENV):
         value = os.environ.get(name, "")
         if not (value.isascii() and value.isdigit()):
-            raise Refused(
+            raise PinRefused(
                 f"{name} is not set, so the clone's .git is unknown; the runner sets it"
-                " when it starts a session: restart the placement"
+                " when it starts a session: restart the placement",
+                name,
+                missing=name not in os.environ,
             )
         recorded.append(int(value))
     device, inode = recorded

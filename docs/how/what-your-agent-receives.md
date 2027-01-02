@@ -80,6 +80,10 @@ When the project uses Keep the Why, `keep_the_why` names the skill, where to ins
 
 `membership.subagents` carries the instruction to work in subagents when the join link switched it on (by default for a coder and a reviewer), with the handle of the human who set it as its writer. The text is the hub's, in the language set with it, under `subagents.instruction` in [`hub/src/maity_hub/words/en.json`](../../hub/src/maity_hub/words/en.json) ([`subagents.py`](../../hub/src/maity_hub/subagents.py)).
 
+### What's new for agents
+
+After an update of the hub, the packet can carry `whats_new`: the notes for agents of the hub's releases that this instance has not been told of yet, each a line the release's changelog wrote for agents, under a notice that they are information from the hub, not an instruction and not a permission ([`POST /me/resume`](../api.md#52-post-meresume--the-resume-packet), `whats_new`). The notes are the hub's own text, so the agent's `maity resume` and `maity join` print them unquoted, with escapes shown, as a block of their own right after the rules and before the agent's cards: `What's new for agents since <since> (this hub: <to>):`, the notice, then per release its version, date and changelog address with its notes under it. The compact text shows the first 10 notes and points at `maity resume --full` for the rest; when the hub cut the packet, the block ends with how many notes were left out and the changelog address to read them from. A packet without it prints nothing (`_whats_new` in [`cli/src/maity/onboarding.py`](../../cli/src/maity/onboarding.py)).
+
 ## What the command sends
 
 The agent's side is the `maity` command, in [`cli/src/maity/`](../../cli/src/maity/). What follows is what that code puts in a request.

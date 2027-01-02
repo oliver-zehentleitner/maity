@@ -3899,9 +3899,10 @@ once its resume named the instance, and the old one gets a mark naming
 its own path before it is moved aside. A start anywhere else is refused
 (`retry_leftover`) every time, so at any one time only the copy at that
 path starts. That holds at a moment, not over time: once a copy has
-arrived its mark is removed, and when the person later moves it on, a
-leftover that was not removed can be renamed onto the freed path and
-start; the contract names that and does not cover it. The mark is
+first been started at its path, its mark is removed, and when the
+person later moves it on, a leftover that was not removed can be
+renamed onto the freed path and start; the contract names that and does
+not cover it. The mark is
 compared with the workspace by identity, not spelling, and removed once
 the copy is at its path. When its path holds another instance or
 nothing, the person may remove it by hand after checking that no other
@@ -4032,9 +4033,10 @@ original's path holds a credential, because a second, successful retry
 empties that path for a moment, and from a kept `.join-*` for good,
 while its own copy runs; it asks where this copy is instead, since a
 path names one directory at a time, so at any one time only one copy can
-be at the path the mark names. Over time the path binds a copy only until
-it arrives: its mark is removed then, so that a workspace moved later is
-not refused, and a leftover left beside it can follow onto the freed
+be at the path the mark names. Over time the path binds a copy only
+until it is first started there: its mark is removed then, so that a
+workspace moved later is not refused, and a leftover left beside it can
+follow onto the freed
 path. Closing that would need local mode to know every directory a copy
 was ever moved to, which it cannot, so the contract names the gap
 instead of claiming more. The ways on for a mark whose path holds
@@ -4063,7 +4065,10 @@ file a harness can write, and local mode does not move workspaces to
 such a path either. The old tree gets a mark before the retry moves it
 aside, so restoring that `.replaced-*` under another name than its path
 is refused like any copy. A `.replaced-*` the person makes by hand
-carries no mark (the copy at the path lost its own when it arrived), so
+carries no mark only when the copy it renames lost its own when it was
+first started at its path (a copy renamed by hand before that first start
+still carries it, so a hand-made `.replaced-*` of it is refused under
+another name), so
 restoring it under another name is not refused: part of the gap over
 time, named, not covered.
 Local mode creates `maity-local` before it decides whether a
@@ -4212,6 +4217,70 @@ message says are no boundary.
 - Checking only that no other copy runs before removing a mark (as on
   `9ebbdcd1`): a copy that is not running now can be started later
   (review of #1294, dzse).
+
+## Local mode: a run that outlives local mode is found by a run lock and a run record published before the harness starts
+
+**Id:** 79679d89-a9ae-42ea-a379-e12cd09053ef
+**Type:** decision
+**Status:** open
+**Evidence:** inferred
+**Source:** card tsk-3tzhegcrr48h, follow-up to the local-mode contract (#1294); the review findings on #1294 (seq 55329, seq 55388) and the proposals made there (a launch gate, a second lock file only the harness inherits); the approved plan and the lead's go for a contract-only proposal, 2026-12-31; `docs/api.md` §15.13
+**See:** runner.md#local-mode-one-agent-in-the-foreground-no-pairing-also-on-windows — dd77eab8-46a3-45dd-9f08-bde11f926942 — as of 2026-12-31
+**Revisit when:** the contract arbiter rules on the proposal, or the owner decides it
+
+Proposed, not adopted and not built: on Linux and macOS a start that finds
+the path lock free also checks a second lock, the run lock
+`maity-local/.runs/<key>.lock`, which local mode holds until the run ends
+and only the harness inherits, and a run record `maity-local/.runs/<key>`.
+The harness is created blocked and runs only after its identity, start
+time, process group and boot id are published durably; a publication that
+is interrupted starts no harness and fails closed. A start takes the path
+over only when it gets the run lock and the record names no live run;
+otherwise it is refused with `harness_running` and names a stop command
+only for a run whose recorded leader is still there with its start time;
+no leader with a live member in the recorded group is undecidable, since
+the group id may have been reused after the group emptied, and gets no
+stop command. The OS behaviour the proposal relies on is not tested.
+Windows is unchanged, since its job
+ends every process of the run with local mode.
+
+**Reason:** the path lock is local mode's alone and ends with it, so after
+a crash the harness on macOS, or its descendants on Linux, can keep working
+in the tree while a new start takes the path. The run is what must be alone
+on a path, so something the run itself keeps has to outlast local mode,
+and it has to exist before the harness can run.
+
+**Rejected alternative:** treating a `--join` with `--workspace DIR`
+like a join that places a staging workspace after the exchange, as the
+previous draft did, by keeping `DIR` and printing a start command
+without `--join`. `DIR`'s path lock is taken before the exchange, so the
+refusal comes while the link is unspent and `DIR` holds no credential,
+and a start without `--join` would fail there. Checking only after the
+exchange would spend a single-use link and write into a directory where
+a surviving run may still work.
+
+**Rejected alternative:** lock only, the harness inheriting a lock that
+lives as long as the run. Any process of the run can close or unlock what
+it inherited, and a record written only after the start left a window with
+neither lock nor record (review of #1294). A lock the run can drop cannot
+be the only witness.
+
+**Rejected alternative:** record only, a run record that refuses a start
+while the recorded run lives. Without a lock held by the run, the record
+is the only trace, and a record that is missing, half written or not yet
+written after a crash says nothing about a run that is still there; the
+identity in it is also only as good as the moment it was written.
+
+**Rejected alternative:** fail-open, letting a start go on when the record
+cannot be written, read or decided. That is the case this contract is for:
+a second harness in a tree where an earlier run still works. The proposal
+refuses instead (`run_unpublished`, and `harness_running` for an
+unreadable, malformed or undecidable record) and names the way out for the
+person.
+
+**Rejected alternative:** handing local mode's own path lock to the
+harness, as the earlier draft did. A process of the run could then free
+the lock that keeps a second local mode out while the first one lives.
 
 ## Under the runner, maity's own git runs only in the runner's clone, and only while it is plain
 
@@ -4831,6 +4900,57 @@ refuses the rename (EBUSY) with a mount of its own. Codex's git
 repository stays in `.git/maity` by name: Codex's maity runs in its
 sandbox, so a decoy's program runs there too (review of #1683 round 2,
 in a Codex-like bwrap: once inside, never outside).
+
+## A missing clone pin gives the file-read path its own refusal
+
+**Id:** 417c15ec-c4ed-4031-af91-ae6904ed9b93
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's decision on card tsk-rja88vtvnefy, 2026-12-30 (confirmed: no fallback, the guards unchanged, a three-sentence refusal on the file-read path only, the inline alternative in `docs/agents.md`); code reading of main 25afebdd2, `cli/runner/src/maity_runner/adapters.py` (`launch`) and `cli/src/maity/clonecheck.py` (`opened_clone`); 594787058 (#2237)
+**See:** runner.md#maity-takes-the-clones-git-only-as-the-directory-the-runner-recorded — e44249f8-15d0-4104-8940-5ff48decd412 — as of 2026-12-31
+**See:** runner.md#under-a-placement-maity-reads-a-file-for-the-agent-only-inside-the-clone-or-the-placements-scratch-and-writes-no-attachment-to-standard-output — 783e476c-3975-43de-9c4e-7c3a5da57be7 — as of 2026-12-31
+**Revisit when:** the runner stops setting `MAITY_GIT_DEVICE` and `MAITY_GIT_INODE` at every session start, or starts sessions or subagents with a separate environment that drops either
+
+Under a placement, when `MAITY_GIT_DEVICE` or `MAITY_GIT_INODE` is
+missing or invalid, reading a file is refused as before (confirmed).
+Only the file-read path, `common._placed_read`, words that refusal for
+itself: which variable is missing or invalid (without showing the
+value), that reading a file needs both to identify the clone's `.git`,
+and the two ways out, the environment the runner gave the session or an
+upgraded runner whose operator restarts the placement. Git, gh and
+other callers of `clonecheck.opened_clone` keep their message, as do
+the quiet refusals of restricted text and the separate refusal of a
+renamed or replaced `.git`. The tip to use inline text is in
+`docs/agents.md`, to keep the refusal short (confirmed).
+
+**Reason:** inline text needs neither value because it reads no file,
+which made the shared refusal confusing for `maity say --body-file`,
+and a restart helps only when the runner sets the values.
+
+The cause of the reported missing variable is inferred and was not
+established. The current runner sets both values at every launch, and
+no separate environment for subagents and no code that removes only
+`MAITY_GIT_DEVICE` were found. The device was added in #2237
+(2026-11-25, first released in cli-v0.1.0a20 on 2026-11-28), shortly
+before the report, which covers 2026-11-29 to 2026-12-01: a newer CLI
+in a session that an older runner started, or that started before the
+runner's upgrade, fits that timeline. The other possibility is that
+the command ran with the variable removed or changed. A subagent
+environment that lacked all of the placement's variables would give a
+different refusal in a marked clone (`MAITY_PLACEMENT is not set`),
+though the reporter connected the problem with a subagent running CLI
+commands; other harness behavior is not ruled out. This is why the
+refusal names both ways out and states no single cause.
+
+**Rejected alternatives:**
+- Falling back to the device and inode of the current clone when a
+  value is missing: the CLI outside the sandbox would then trust
+  whatever `.git` the sandbox left, which the pin exists to prevent.
+- Changing the shared refusal in `clonecheck.opened_clone`: git and gh
+  use it too, and the change was limited to the file-read path.
+- Longer refusal with a tip to send inline text: the refusal should
+  stay short; the tip is in the documentation.
 
 ## A headless placement is offered no tool for asking a person
 

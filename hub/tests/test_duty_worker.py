@@ -520,3 +520,241 @@ def test_an_escalation_to_a_human_wakes_nobody_its_request_tells_them() -> None:
 def test_a_duty_end_or_change_wakes_nobody(kind: str) -> None:
     row = _event(kind, ["member:agt-holder"], {})
     assert wakes(row, _reader("agt-holder"), "agt-holder") is False
+
+
+# --- C3a: role offer, atomic take, escalation and cover ---------------------------------------
+
+
+def test_role_duty_offer_atomic_take_and_non_waking_duty_taken(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    peer = flow.agent(
+        make_client, owner, agent={"handle": "peer", "display_name": "peer"}, role="coder"
+    )
+    offline_dev = flow.agent(
+        make_client, owner, agent={"handle": "sleepy", "display_name": "sleepy"}, role="coder"
+    )
+    reviewer = flow.agent(
+        make_client, owner, agent={"handle": "rev", "display_name": "rev"}, role="reviewer"
+    )
+    agent.resume()
+    peer.resume()
+    reviewer.resume()
+    # offline_dev does not resume -> offline, so left out of offered_to, yet may still take.
+
+    made = create(owner, body(agent.id, now, owner="role:coder", title="Check queue"))
+    assert made.status_code == 201, made.text
+    at(now, DUE, migrated)
+
+    [offered_ev] = kinds(migrated, "duty_offered")
+    assert set(offered_ev.audience) == {f"member:{agent.id}", f"member:{peer.id}"}
+    assert all(tok.startswith("member:") for tok in offered_ev.audience)
+    assert offered_ev.payload["role"] == "coder"
+    assert offered_ev.payload["attempt"] == 0
+
+    # offered_to=me lists it for agent and peer, not for offline_dev or reviewer.
+    items_a = agent.get(f"{BASE}/duty-occurrences", params={"offered_to": "me"}).json()["items"]
+    assert len(items_a) == 1
+    occ = items_a[0]
+    assert occ["holder"] is None
+    assert set(occ["offered_to"]) == {agent.id, peer.id}
+    assert (
+        offline_dev.get(f"{BASE}/duty-occurrences", params={"offered_to": "me"}).json()["items"]
+        == []
+    )
+
+    # Outside role is forbidden (not_in_role).
+    bad = reviewer.post(f"{BASE}/duty-occurrences/{occ['id']}/take")
+    assert bad.status_code == 403
+    assert bad.json()["error"]["details"]["reason"] == "not_in_role"
+
+    # Unlisted active developer (offline_dev) may take it; second caller gets 409 occurrence_taken.
+    win = offline_dev.post(f"{BASE}/duty-occurrences/{occ['id']}/take")
+    assert win.status_code == 200, win.text
+    assert win.json()["holder"] == {"member_id": offline_dev.id, "instance": offline_dev.instance}
+    lose = agent.post(f"{BASE}/duty-occurrences/{occ['id']}/take")
+    assert lose.status_code == 409
+    assert lose.json()["error"]["details"]["reason"] == "occurrence_taken"
+    assert lose.json()["error"]["details"]["holder"]["member_id"] == offline_dev.id
+
+    # duty_taken reaches offered members + holder and wakes nobody.
+    [taken_ev] = kinds(migrated, "duty_taken")
+    assert set(taken_ev.audience) == {
+        f"member:{agent.id}",
+        f"member:{peer.id}",
+        f"member:{offline_dev.id}",
+    }
+    assert wakes(taken_ev, _reader(agent.id), agent.id) is False
+    assert agent.get(f"{BASE}/duty-occurrences", params={"offered_to": "me"}).json()["items"] == []
+
+
+def test_concurrent_take_lets_exactly_one_member_win(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    """Concurrent POST .../take across 4 role members: exactly one 200, three 409
+    occurrence_taken naming the winner, and one duty_taken event (§21.2)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    contenders = [agent] + [
+        flow.agent(
+            make_client, owner, agent={"handle": f"dev{i}", "display_name": f"dev{i}"}, role="coder"
+        )
+        for i in range(3)
+    ]
+    for c in contenders:
+        c.resume()
+    made = create(owner, body(agent.id, now, owner="role:coder", title="Race duty"))
+    assert made.status_code == 201, made.text
+    at(now, DUE, migrated)
+    [occ] = owner.get(f"{BASE}/duty-occurrences").json()["items"]
+
+    barrier = Barrier(len(contenders))
+
+    def race(member: flow.Agent) -> tuple[str, int, dict[str, Any]]:
+        barrier.wait(timeout=10)
+        resp = member.post(f"{BASE}/duty-occurrences/{occ['id']}/take")
+        return member.id, resp.status_code, resp.json()
+
+    with ThreadPoolExecutor(max_workers=len(contenders)) as pool:
+        results = list(pool.map(race, contenders))
+
+    winners = [(mid, data) for mid, code, data in results if code == 200]
+    losers = [(mid, code, data) for mid, code, data in results if code != 200]
+    assert len(winners) == 1, results
+    winner_id = winners[0][0]
+    assert len(losers) == len(contenders) - 1
+    for _mid, code, data in losers:
+        assert code == 409, data
+        assert data["error"]["details"]["reason"] == "occurrence_taken"
+        assert data["error"]["details"]["holder"]["member_id"] == winner_id
+    assert len(kinds(migrated, "duty_taken")) == 1
+
+
+def test_untaken_role_duty_nobody_available_escalates_and_end_audience(
+    owner: flow.Human,
+    agent: flow.Agent,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    # No developer has resumed -> nobody available -> escalates at once (nobody_available).
+    made = create(owner, body(agent.id, now, owner="role:coder", title="Lonely duty"))
+    assert made.status_code == 201, made.text
+    at(now, DUE, migrated)
+
+    assert kinds(migrated, "duty_offered") == []
+    [esc] = kinds(migrated, "duty_escalated")
+    assert esc.payload["reason"] == "nobody_available"
+    assert esc.payload["holder"] is None
+    assert esc.audience == [f"member:{owner.id}"]
+    # Owner received a personal info inbox request.
+    reqs = owner.get("/requests").json()["items"]
+    assert any(r["class"] == "info" and "role:coder" in r["title"] for r in reqs)
+
+    # Keeper closes the untaken occurrence -> withdraws inbox request and emits duty_done.
+    [occ] = owner.get(f"{BASE}/duty-occurrences").json()["items"]
+    closed = owner.post(f"{BASE}/duty-occurrences/{occ['id']}/done", {"note": "handled"})
+    assert closed.status_code == 200, closed.text
+    [done_ev] = kinds(migrated, "duty_done")
+    assert done_ev.audience == [f"member:{owner.id}"]
+    open_reqs = [r for r in owner.get("/requests").json()["items"] if r["status"] == "open"]
+    assert not any("role:coder" in r["title"] for r in open_reqs)
+
+
+def test_cover_moves_pending_and_new_duty_occurrences_and_keeps_member_escalation(
+    owner: flow.Human,
+    agent: flow.Agent,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+) -> None:
+    boss = flow.agent(
+        make_client, owner, agent={"handle": "boss", "display_name": "boss"}, role="coder"
+    )
+    sub = flow.agent(
+        make_client, owner, agent={"handle": "sub", "display_name": "sub"}, role="coder"
+    )
+    agent.resume()
+    boss.resume()
+    sub.resume()
+    with migrated.begin() as conn:
+        boss_mid = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.agent_id == boss.id)
+        ).scalar_one()
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == agent.id)
+            .values(reports_to=boss_mid)
+        )
+    assert (
+        owner.patch(
+            f"{BASE}/members/{agent.id}",
+            {
+                "availability_policy": {
+                    "on_unavailable": "substitute",
+                    "substitutes": [sub.id],
+                    "grace_minutes": 0,
+                }
+            },
+        ).status_code
+        == 200
+    )
+
+    # Open a pending occurrence for agent.
+    made = create(
+        owner,
+        body(agent.id, now, title="Daily check", remind_minutes=15, escalate_after=1),
+    )
+    assert made.status_code == 201, made.text
+    at(now, DUE, migrated)
+    [occ] = owner.get(f"{BASE}/duty-occurrences").json()["items"]
+    assert occ["holder"]["member_id"] == agent.id
+
+    # Pause agent -> cover starts and moves the pending occurrence to sub (cover wins over pause).
+    assert (
+        owner.patch(f"{BASE}/members/{agent.id}", {"paused": {"reason": "away"}}).status_code == 200
+    )
+    [started] = kinds(migrated, "cover_started")
+    assert started.payload["duties"] == [occ["id"]]
+    assert started.payload["left"] == []
+    moved = owner.get(f"{BASE}/duty-occurrences").json()["items"][0]
+    assert moved["holder"]["member_id"] == sub.id
+    assert moved["cover"]["for"] == agent.id and moved["cover"]["by"] == sub.id
+    assert owner.get(f"{BASE}/members/{sub.id}").json()["covering"][0]["member_id"] == agent.id
+    assert kinds(migrated, "duty_escalated") == []  # cover won over pause escalation
+
+    # A second duty opening while agent is covered goes directly to sub.
+    second = create(
+        owner,
+        body(
+            agent.id,
+            now,
+            title="Second check",
+            schedule={"at": clock.rfc3339(now[0] + timedelta(minutes=20))},
+        ),
+    ).json()
+    at(now, timedelta(minutes=20), migrated)
+    second_occ = owner.get(f"{BASE}/duties/{second['id']}/occurrences").json()["items"][0]
+    assert second_occ["holder"]["member_id"] == sub.id
+    assert second_occ["cover"]["for"] == agent.id
+
+    # Escalation of the first occurrence goes to agent's boss (not sub's).
+    [esc] = kinds(migrated, "duty_escalated")
+    assert f"member:{boss.id}" in esc.audience
+
+    # Agent returns -> cover_ended names still-pending occurrences in kept; they stay with sub.
+    assert owner.patch(f"{BASE}/members/{agent.id}", {"paused": None}).status_code == 200
+    agent.resume()
+    [ended] = kinds(migrated, "cover_ended")
+    assert set(ended.payload["kept"]) == {occ["id"], second_occ["id"]}
+    for item in owner.get(f"{BASE}/duty-occurrences").json()["items"]:
+        assert item["holder"]["member_id"] == sub.id
+        assert item["cover"] is None

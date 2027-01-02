@@ -689,6 +689,13 @@ def _covers(
                 t.request.c.status == "open",
             )
         ).all()
+        held += conn.execute(
+            select(t.duty_occurrence).where(
+                t.duty_occurrence.c.project_id.in_(projects),
+                t.duty_occurrence.c.cover.is_not(None),
+                t.duty_occurrence.c.state == "pending",
+            )
+        ).all()
         for item in held:
             row_id = by_principal.get((item.project_id, item.cover["by"]))
             if row_id is not None:

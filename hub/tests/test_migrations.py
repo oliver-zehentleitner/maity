@@ -4240,6 +4240,98 @@ def test_agent_duties_adds_three_empty_tables_and_its_downgrade_drops_them(
         assert not names & set(inspect(engine).get_table_names())
 
 
+def test_invitation_once_records_each_pair_of_the_invitations_by_handle_once(
+    engine: Engine,
+) -> None:
+    """20261230120000 (§3.4, follow H2; the lead's ruling Q3): every (inviter, person) that an
+    existing invitation by handle names gets one `invitation_once` row at the pair's first
+    invitation, however that invitation ended. An invitation by address records nothing, nor
+    does a pair with a deleted account. Run again, the backfill adds nothing and keeps a time
+    recorded already. Every stored invitation reads `exempt` false, and the downgrade drops
+    the table and both columns."""
+    import importlib.util
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete, insert, inspect, select, update
+
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261230120000_invitation_once"
+    path = files("maity_hub") / "migrations" / "versions" / f"{rev}.py"
+    spec = importlib.util.spec_from_file_location("m_invitation_once", str(path))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    migrate(engine)
+    ids = {h: factory.human(engine, h) for h in ("ann", "ben", "cat", "dan", "eve")}
+    project_id = factory.project(engine, "p", owner_id=ids["ann"])
+    downgrade(engine, _before(engine, rev))
+    assert "invitation_once" not in inspect(engine).get_table_names()
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    with engine.begin() as conn:
+        conn.execute(update(t.human).where(t.human.c.id == ids["dan"]).values(deleted_at=start))
+        common = {
+            "project_id": project_id, "trust": "member", "role": "coder",
+            "expires_at": start + timedelta(days=1),
+        }  # fmt: skip
+
+        def invitation(n: int, by: str, to: str | None, **more: Any) -> None:
+            bound = {"handle": to, "invitee_id": ids[to]} if to is not None else {}
+            conn.execute(
+                insert(t.invitation).values(
+                    id=f"inv-{n}", token_hash=str(n), created_by=ids[by],
+                    created_at=start + timedelta(hours=n), **common, **bound, **more,
+                )
+            )  # fmt: skip
+
+        invitation(2, "ann", "ben", declined_at=start + timedelta(hours=3))  # the second first
+        invitation(1, "ann", "ben", used_at=start, used_by=ids["ben"])
+        invitation(3, "ann", "cat", revoked_at=start + timedelta(hours=4))
+        invitation(4, "ben", "cat")  # open
+        invitation(5, "ann", None, address="x@example.org")  # by address: names nobody
+        invitation(6, "ann", "dan")  # the person's account is deleted
+        invitation(7, "dan", "eve")  # the inviter's account is deleted
+
+    def recorded() -> dict[tuple[str, str], str]:
+        with engine.connect() as conn:
+            rows = conn.execute(select(t.invitation_once)).all()
+        names = {v: k for k, v in ids.items()}
+        return {(names[r.inviter_id], names[r.invitee_id]): str(r.at)[:16] for r in rows}
+
+    def at(hours: int) -> str:
+        return (start + timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M")
+
+    expected = {("ann", "ben"): at(1), ("ann", "cat"): at(3), ("ben", "cat"): at(4)}
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert recorded() == expected
+        with engine.connect() as conn:
+            exempt = conn.execute(select(t.invitation.c.exempt)).scalars().all()
+        assert exempt == [False] * 7
+        columns = {c["name"] for c in inspect(engine).get_columns("org_invitation")}
+        assert "exempt" in columns
+        # Run again, it adds nothing, and a recorded pair keeps its time.
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.invitation_once)
+                .where(t.invitation_once.c.inviter_id == ids["ben"])
+                .values(at=start + timedelta(days=5))
+            )
+            module.backfill(conn)
+        assert recorded() == {**expected, ("ben", "cat"): at(5 * 24)}
+        with engine.begin() as conn:  # a pair lost since is recorded again
+            once = t.invitation_once.c
+            conn.execute(delete(t.invitation_once).where(once.inviter_id == ids["ben"]))
+            module.backfill(conn)
+        assert recorded() == expected
+        downgrade(engine, _before(engine, rev))
+        assert "invitation_once" not in inspect(engine).get_table_names()
+        for table in ("invitation", "org_invitation"):
+            assert "exempt" not in {c["name"] for c in inspect(engine).get_columns(table)}
+
+
 def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
     engine: Engine,
 ) -> None:
@@ -4425,4 +4517,80 @@ def test_agent_chats_adds_the_room_and_a_profile_from_before_it_reads_direct(
         with engine.connect() as conn:  # the profiles outlive the column
             ids = conn.exec_driver_sql("SELECT id FROM agent_profile ORDER BY id").scalars().all()
         assert ids == sorted([one, two, spare])
+    migrate(engine)
+
+
+def test_calendar_c3_roles_adds_role_owner_and_nullable_holder_and_downgrades_cleanly(
+    engine: Engine,
+) -> None:
+    """20261231003000 (§21, C3a): `duty.owner_role`, nullable `duty_occurrence.holder_member_id`,
+    `escalated_targets` and `request_ids`; downgrade removes untaken/role rows and restores C1."""
+    from sqlalchemy import insert, inspect, select
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261231003000_calendar_c3_roles"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    duty_cols = {c["name"] for c in inspect(engine).get_columns("duty")}
+    assert "owner_role" not in duty_cols
+    owner = factory.human(engine, "owner")
+    project_id = factory.project(engine, "cal-c3a")
+    factory.membership(engine, project_id, "owner", human_id=owner)
+
+    for _ in range(2):
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        duty_cols = {c["name"] for c in inspect(engine).get_columns("duty")}
+        occ_cols = {c["name"]: c for c in inspect(engine).get_columns("duty_occurrence")}
+        assert "owner_role" in duty_cols
+        assert occ_cols["holder_member_id"]["nullable"] is True
+        assert {"escalated_targets", "request_ids"} <= set(occ_cols)
+        now = clock.now()
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.duty).values(
+                    id="dty-role1",
+                    project_id=project_id,
+                    owner_member_id=None,
+                    owner_role="coder",
+                    title="Role check",
+                    schedule={"at": clock.rfc3339(now)},
+                    anchor=now,
+                    remind_minutes=30,
+                    escalate_after=3,
+                    max_snoozes=3,
+                    enabled=True,
+                    self_set=False,
+                    created_by=owner,
+                    created_at=now,
+                    updated_at=now,
+                    version=1,
+                )
+            )
+            conn.execute(
+                insert(t.duty_occurrence).values(
+                    id="doc-role1",
+                    project_id=project_id,
+                    duty_id="dty-role1",
+                    due_at=now,
+                    holder_member_id=None,
+                    offered_to=[],
+                    state="pending",
+                    reminders=0,
+                    unanswered=0,
+                    snoozes=0,
+                    missed_slots=0,
+                    due_done=False,
+                    escalated_targets=[owner],
+                    request_ids=["req-1"],
+                    created_at=now,
+                )
+            )
+        downgrade(engine, _before(engine, rev))
+        assert "owner_role" not in {c["name"] for c in inspect(engine).get_columns("duty")}
+        with engine.connect() as conn:
+            assert conn.execute(select(t.duty.c.id)).first() is None
     migrate(engine)

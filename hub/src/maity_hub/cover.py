@@ -192,10 +192,16 @@ def may_take_request(conn: Connection, project: Any, request: Any, covered: Any,
     return inbox.may_answer(conn, handed, Membership(project, sub, _kind(sub)))
 
 
+def may_take_duty(sub: Any) -> bool:
+    """Whether a substitute may hold a duty occurrence (§21.4): an eligible agent in the cover
+    order, never a human, guest, proxy, expert, steward, outside agent or isolated member."""
+    return sub.agent_id is not None and may_substitute(sub)
+
+
 # --- the cover set ---------------------------------------------------------------------------
 
 
-def _cover_set(conn: Connection, project: Any, row: Any) -> tuple[list[Any], list[Any]]:
+def _cover_set(conn: Connection, project: Any, row: Any) -> tuple[list[Any], list[Any], list[Any]]:
     from maity_hub import inbox
 
     cards = conn.execute(
@@ -239,9 +245,21 @@ def _cover_set(conn: Connection, project: Any, row: Any) -> tuple[list[Any], lis
     # One the gate held for the covered agent (§9.6) is not its work to hand on: the
     # substitute would read and answer what the agent may not, and a later yes releases
     # nothing. It is neither moved nor named in `left`, as it is in no inbox of the agent's.
-    return list(cards), [
-        r for r in requests if r.id not in alone and not inbox.held_back(r, _principal(row))
-    ]
+    duty_occs = conn.execute(
+        select(t.duty_occurrence)
+        .where(
+            t.duty_occurrence.c.project_id == project.id,
+            t.duty_occurrence.c.holder_member_id == row.id,
+            t.duty_occurrence.c.state == "pending",
+            t.duty_occurrence.c.cover.is_(None),
+        )
+        .order_by(t.duty_occurrence.c.due_at, t.duty_occurrence.c.id)
+    ).all()
+    return (
+        list(cards),
+        [r for r in requests if r.id not in alone and not inbox.held_back(r, _principal(row))],
+        list(duty_occs),
+    )
 
 
 def _instance(conn: Connection, sub: Any) -> str | None:
@@ -272,7 +290,7 @@ def start(conn: Connection, row: Any, actor: Actor | None) -> str:
     since = clock.rfc3339(now)
     moved: dict[int, dict[str, list[str]]] = {}
     left: list[str] = []
-    cards, requests = _cover_set(conn, project, row)
+    cards, requests, duty_occs = _cover_set(conn, project, row)
     for card in cards:
         holds = card.claim_holder == row.id
         for sub in ready:
@@ -283,7 +301,9 @@ def start(conn: Connection, row: Any, actor: Actor | None) -> str:
             except _NoInstance:
                 continue
             _move_card(conn, project, card, row, sub, holds, instance, since, actor)
-            moved.setdefault(sub.id, {"tasks": [], "requests": []})["tasks"].append(card.id)
+            moved.setdefault(sub.id, {"tasks": [], "requests": [], "duties": []})["tasks"].append(
+                card.id
+            )
             break
         else:
             left.append(card.id)
@@ -294,17 +314,32 @@ def start(conn: Connection, row: Any, actor: Actor | None) -> str:
                 conn.execute(
                     update(t.request).where(t.request.c.id == request.id).values(cover=cover)
                 )
-                moved.setdefault(sub.id, {"tasks": [], "requests": []})["requests"].append(
-                    request.id
-                )
+                moved.setdefault(sub.id, {"tasks": [], "requests": [], "duties": []})[
+                    "requests"
+                ].append(request.id)
                 break
         else:
             left.append(request.id)
+    for occ in duty_occs:
+        for sub in ready:
+            if may_take_duty(sub):
+                occ_cover = {"for": for_id, "by": _principal(sub), "since": since}
+                conn.execute(
+                    update(t.duty_occurrence)
+                    .where(t.duty_occurrence.c.id == occ.id)
+                    .values(holder_member_id=sub.id, holder_instance=None, cover=occ_cover)
+                )
+                moved.setdefault(sub.id, {"tasks": [], "requests": [], "duties": []})[
+                    "duties"
+                ].append(occ.id)
+                break
+        else:
+            left.append(occ.id)
     first = next((s for s in ready if s.id in moved), ready[0])
     _set_state(conn, row, "covered", first.id, now)
     subs = {s.id: s for s in ready}
-    for sub_id in moved or {first.id: {"tasks": [], "requests": []}}:
-        items = moved.get(sub_id, {"tasks": [], "requests": []})
+    for sub_id in moved or {first.id: {"tasks": [], "requests": [], "duties": []}}:
+        items = moved.get(sub_id, {"tasks": [], "requests": [], "duties": []})
         emit(
             conn,
             project.id,
@@ -315,6 +350,7 @@ def start(conn: Connection, row: Any, actor: Actor | None) -> str:
                 "substitute_id": _principal(subs[sub_id]),
                 "tasks": items["tasks"],
                 "requests": items["requests"],
+                "duties": items["duties"],
                 "left": left if sub_id == first.id else [],
             },
             actor=actor,
@@ -520,14 +556,30 @@ def end(conn: Connection, row: Any, actor: Actor | None) -> None:
         # An answered request was touched; an open one simply loses `cover`.
         (kept if request.status != "open" else returned).append(request.id)
         conn.execute(update(t.request).where(t.request.c.id == request.id).values(cover=None))
+    duties_of: dict[str, list[str]] = {}
+    for occ in conn.execute(
+        select(t.duty_occurrence)
+        .where(t.duty_occurrence.c.project_id == project.id, t.duty_occurrence.c.cover.isnot(None))
+        .order_by(t.duty_occurrence.c.id)
+    ).all():
+        cover = occ.cover
+        if cover.get("for") != for_id or cover.get("since") != this_cover:
+            continue
+        kept_duties = duties_of.setdefault(cover["by"], [])
+        if occ.state == "pending" and occ.holder_member_id == member_id(cover["by"]):
+            kept_duties.append(occ.id)
+        conn.execute(
+            update(t.duty_occurrence).where(t.duty_occurrence.c.id == occ.id).values(cover=None)
+        )
     covering = conn.execute(select(t.membership).where(t.membership.c.id == row.id)).one()
-    substitutes = sorted(set(cards_of) | set(requests_of))
+    substitutes = sorted(set(cards_of) | set(requests_of) | set(duties_of))
     if not substitutes and first is not None:  # nothing moved: the one told it started
         first_row = conn.execute(select(t.membership).where(t.membership.c.id == first)).one()
         substitutes = [_principal(first_row)]
     for by in substitutes:
         card_kept, card_back = cards_of.get(by, ([], []))
         request_kept, request_back = requests_of.get(by, ([], []))
+        duty_kept = duties_of.get(by, [])
         emit(
             conn,
             project.id,
@@ -538,7 +590,7 @@ def end(conn: Connection, row: Any, actor: Actor | None) -> None:
                 "substitute_id": by,
                 "tasks": card_kept + card_back,
                 "requests": request_kept + request_back,
-                "kept": card_kept + request_kept,
+                "kept": card_kept + request_kept + duty_kept,
                 "returned": card_back + request_back,
             },
             actor=actor,
@@ -623,3 +675,15 @@ def view(cover: dict[str, Any] | None) -> dict[str, Any] | None:
     if cover is None:
         return None
     return {"for": cover["for"], "by": cover["by"], "since": cover["since"]}
+
+
+def duty_substitute(conn: Connection, project: Any, row: Any, now: datetime) -> Any | None:
+    """The substitute that holds a new occurrence of `row`'s duty while `row` is covered
+    (§21.4): the first available eligible agent in the cover order; None when none fits."""
+    if row.cover_state != "covered" or row.cover_by is None or row.cover_since is None:
+        return None
+    order = cover_order(conn, project, row)
+    for sub in available(conn, project, order, now):
+        if may_take_duty(sub):
+            return sub
+    return None
