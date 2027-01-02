@@ -3993,7 +3993,7 @@
   },
   "chat_access.allowed": {
     "en": "5a70fb79b5856f8a",
-    "text": "e4c4746cb8793f2c"
+    "text": "58a7164753cc699e"
   },
   "chat_access.allowed_said": {
     "en": "8093ac805fda9f05",
@@ -4021,7 +4021,7 @@
   },
   "chat_access.denied_said": {
     "en": "14b48bd44259e4c2",
-    "text": "3764004c1b659b12"
+    "text": "7a1391ab58673782"
   },
   "chat_access.deny.agent": {
     "en": "fd624c968d7774b6",
@@ -4441,7 +4441,7 @@
   },
   "chat_access.remove_failed": {
     "en": "5d15ffc78d58b477",
-    "text": "72146e9c702aa499"
+    "text": "abe8e0de8324ca11"
   },
   "chat_access.removed": {
     "en": "74ba4894fdbfae20",
@@ -7469,7 +7469,7 @@
   },
   "inbox.chat_access.allowed": {
     "en": "d6e7a7703ef619b6",
-    "text": "172277ef751d61b3"
+    "text": "cceb5f69171d2e85"
   },
   "inbox.chat_access.allowed_placeholder": {
     "en": "f501fe7226f42dec",
@@ -7917,7 +7917,7 @@
   },
   "instance.column.admin": {
     "en": "0a4033d45cabaa7e",
-    "text": "4815c8e8a67e68d2"
+    "text": "0bef4ba40897f1f4"
   },
   "instance.column.name": {
     "en": "54f30857c965d846",
@@ -11733,7 +11733,7 @@
   },
   "mail.timezone.elsewhere": {
     "en": "60803fb990286a75",
-    "text": "fe9016111559d197"
+    "text": "9a1b80b5ca344e80"
   },
   "mail.timezone.none": {
     "en": "90b2d862dc6a7d01",
@@ -18860,8 +18860,8 @@
     "text": "e6aa958692f8beb7"
   },
   "roles.move.approvals": {
-    "en": "62c6b1c01db81b0c",
-    "text": "7b3a9310cdbd8f47"
+    "en": "d3dd043eaf366f86",
+    "text": "53339266a1d9b3c5"
   },
   "roles.move.back": {
     "en": "7ceade8f25b58fe9",

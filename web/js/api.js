@@ -1241,6 +1241,47 @@ window.Maity = window.Maity || {};
     const base = x.role_base || (HUB_ROLES.includes(x.role) ? x.role : own ? own.base : null);
     return grantedScopes(x.trust, base).includes(scope) && (x.kind === "human" || !HUMAN_ONLY.includes(scope));
   }
+  // §3.1 "Bringing your own agent", for a member's join and for a placement that admits a profile of
+  // their own (§15.6). joins.require_member_rule (:781-786): a human with trust member, while
+  // policy.member_agents is on; otherwise the scope's refusal.
+  function requireMemberRule(slug, path) {
+    const pol = project(slug, path).policy || {};
+    if (trustIn(slug) !== "member" || pol.member_agents === "off") fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
+  }
+  const memberLimit = (field, path) => fail(403, "forbidden", "not within the limits of bringing your own agent", path, { reason: "member_join_limit", field });
+  // joins._check_member_limits (:825-842), the first one broken named. A project role counts by its
+  // base; a name the project does not have is `invalid` after it.
+  function memberLimits(slug, body, path) {
+    if (body.trust && !["member", "guest"].includes(body.trust)) memberLimit("trust", path);
+    const base = body.role ? roleBaseIn(slug, body.role, path) : null;
+    if (base !== null && !MEMBER_ROLES.includes(base)) memberLimit("role", path);
+    // _reports_within_limits (:813-822): nobody named, the caller, or the caller's own agent that is an
+    // active member here with the role manager (_own_manager, :796-810), so a member brings a manager
+    // and the team below it.
+    const ownManager = (id) => (fixtures()[slug + "/members.json"] || { items: [] }).items.some((x) => x.id === id && x.kind === "agent"
+      && x.owner_id === me().member.id && x.role === "manager" && !x.removed_at);
+    if (body.reports_to && body.reports_to !== me().member.id && !ownManager(body.reports_to)) memberLimit("reports_to", path);
+    if ((body.areas || []).length) memberLimit("areas", path);
+    if ((body.capabilities || []).length) memberLimit("capabilities", path);
+  }
+  // joins._require_slot (:854-870) over agents_held (:587): the caller's agents here, the profiles of
+  // their open first joins and the profiles of their own their active placements admit. A profile
+  // already held (`agentId`) takes no new slot.
+  function requireSlot(slug, agentId, path) {
+    const who = me().member.id;
+    const members = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+    const held = new Set(members.filter((x) => x.kind === "agent" && x.owner_id === who && !x.removed_at).map((x) => x.id));
+    (fixtures()[slug + "/joins.json"] || { items: [] }).items.filter((j) => j.created_by === who && !j.used_at && !j.revoked_at && !j.burned
+      && Date.parse(j.expires_at) > Date.now() && !j.new_instance && !j.replaces).forEach((j) => held.add(j.agent_id));
+    const ownProfile = (id) => fixtures()["agents.json"].items.some((a) => a.id === id && a.owner_id === who);
+    placementsOf(slug).filter((p) => p.active && p.agent.id && ownProfile(p.agent.id) && !members.some((x) => x.id === p.agent.id && !x.removed_at))
+      .forEach((p) => held.add(p.agent.id));
+    const pol = project(slug, path).policy || {};
+    const max = pol.member_agents_max === undefined ? 3 : pol.member_agents_max;
+    if (!(agentId && held.has(agentId)) && held.size >= max) {
+      fail(403, "forbidden", "you hold as many agents here as the project allows", path, { reason: "member_agents_max", max });
+    }
+  }
   const tasksAdmin = (slug) => scopeIn(slug, "tasks:admin");
   // A route that takes HumanCaller (deps.human_caller): any other caller is refused with the generic
   // reply, no scope and no reason, before the route checks anything.
@@ -5475,9 +5516,20 @@ window.Maity = window.Maity || {};
       const prj = project(m[1], path);
       const caller = me().member;
       const human = caller.kind === "human";
-      // mine.require (:452). The member rule for a human's own profile that is no member yet (:448-450) is not played.
-      const scope = human ? "members:admin" : "agents:propose";
-      if (!scopeIn(m[1], scope)) fail(403, "forbidden", "the role lacks the scope", path, { scope });
+      const members = (fixtures()[m[1] + "/members.json"] || { items: [] }).items;
+      // _named_profile (:716-736): the profile `{"id"}` alone names, and whether a placement would
+      // admit it (_Named.admits, :709-713): not deleted, no active member here. Whose it is comes after.
+      const named = body.agent && body.agent.id && body.agent.handle == null
+        ? fixtures()["agents.json"].items.find((x) => x.id === body.agent.id) || null : null;
+      const admits = !!named && !named.deleted_at && !members.some((x) => x.id === named.id && !x.removed_at);
+      // create_placement (:426-433): without members:admin, a human places only a profile of their own
+      // that is no member yet, under the member rule; anything else is the scope's refusal.
+      const memberRule = human && !scopeIn(m[1], "members:admin");
+      if (memberRule && admits) requireMemberRule(m[1], path);
+      else {
+        const scope = human ? "members:admin" : "agents:propose";
+        if (!scopeIn(m[1], scope)) fail(403, "forbidden", "the role lacks the scope", path, { scope });
+      }
       const r = runnersFile().items.find((x) => x.id === body.runner && !x.removed_at);
       if (!r || !activeAttachments(m[1]).some((a) => a.runner_id === r.id)) fail(409, "runner_not_attached", "the runner is not attached here", path);
       const right = human && r.owner_id === caller.id;  // _has_right, members:admin passed above
@@ -5491,12 +5543,27 @@ window.Maity = window.Maity || {};
       const live = placementsOf(m[1]).filter((x) => x.active);
       const quota = (prj.policy || {}).max_placements === undefined ? 8 : prj.policy.max_placements;
       if (live.length >= quota) fail(409, "placement_quota", "the project's placements are at its limit", path, { max: quota });
-      const members = (fixtures()[m[1] + "/members.json"] || { items: [] }).items;
       let agent;
       let room = null;
-      if (body.agent && body.agent.id) {
+      if (body.agent && body.agent.id && human && admits) {
+        // _agent_values (:760-766), then _admitted (:829-851): a profile of one's own only. It takes the
+        // fields of a first join under that join's rules (joins.first_join_fields, :690-719; under the
+        // member rule its limits and the slot it holds, :707-708), kept until the pickup's first join.
+        if (body.agent.display_name != null) fail(400, "invalid", "name an agent by id, or create one", path, { fields: { agent: "id_or_handle" } });
+        if (named.owner_id !== caller.id) fail(400, "invalid", "a placement names one of your own agents", path, { fields: { "agent.id": "not_yours" } });
+        // joins.assignment (:649-656), then _require_owner_for (:630-639), then the slot (:707-708).
+        if (body.trust === "outside") fail(400, "invalid", "trust outside comes only from an outsider's join", path, { fields: { trust: "outside" } });
+        if (memberRule) memberLimits(m[1], body, path);
+        if (body.role != null && roleBaseIn(m[1], body.role, path) === null) fail(400, "invalid", "the request does not validate", path, { fields: { role: "unknown" } });
+        if ((body.trust === "admin" || body.role === "proxy") && trustIn(m[1]) !== "owner") {
+          fail(403, "forbidden", "only an owner grants trust admin or the role proxy", path, { reason: "owner_only" });
+        }
+        if (memberRule) requireSlot(m[1], named.id, path);
+        agent = { id: named.id, handle: named.handle, display_name: named.display_name, avatar_url: null };
+      } else if (body.agent && body.agent.id) {
         // _agent (:785-803): an id with a handle or a name, then join fields beside an id, then the member.
         if (body.agent.handle != null || body.agent.display_name != null) fail(400, "invalid", "name an agent by id, or create one", path, { fields: { agent: "id_or_handle" } });
+        if (named && named.deleted_at) fail(404, "not_found", "no such agent", path);  // never placed again (:763-764)
         const joinGiven = ["trust", "role", "reports_to", "areas", "capabilities", "briefing", "subagents", "subagents_language"].filter((k) => body[k] != null).sort();
         if (joinGiven.length) fail(400, "invalid", "a placement never changes a membership", path, { fields: Object.fromEntries(joinGiven.map((k) => [k, "not_with_agent_id"])) });
         const a = members.find((x) => x.id === body.agent.id && !x.removed_at);
@@ -5753,7 +5820,20 @@ window.Maity = window.Maity || {};
     // Attachments (docs/api.md §15.4). The runner's `projects` follow them.
     ["GET", /^\/projects\/([^/]+)\/runners$/, (m, body, path) => {
       project(m[1], path);
-      return { items: activeAttachments(m[1]).map(attachmentView), next_cursor: null };
+      // routes/runners.py:900-901: the runners' capabilities for a caller with members:admin or
+      // agents:propose only; and, whoever asks, never those of a runner whose owner is no member
+      // here, but to that owner (runners.attachment_view, :494-495; runner_view, :422-423).
+      const admin = scopeIn(m[1], "members:admin") || scopeIn(m[1], "agents:propose");
+      const members = (fixtures()[m[1] + "/members.json"] || { items: [] }).items;
+      const viewer = me().member.id;
+      return { items: activeAttachments(m[1]).map((a) => {
+        const view = attachmentView(a);
+        const owner = view.runner.owner_id;
+        if (admin && (viewer === owner || members.some((x) => x.id === owner && !x.removed_at))) return view;
+        const runner = Object.assign({}, view.runner);
+        delete runner.capabilities;
+        return Object.assign({}, view, { runner });
+      }), next_cursor: null };
     }],
     ["POST", /^\/projects\/([^/]+)\/runners$/, (m, body, path) => {
       project(m[1], path);
@@ -6994,6 +7074,10 @@ window.Maity = window.Maity || {};
       const to = body.to || "";
       if (!(to === "all" || ["trust:owner", "trust:admin"].includes(to) || (to.startsWith("role:") && HUB_ROLES.includes(to.slice(5)))
         || members.some((x) => x.id === to))) errors.to = "not_a_member";
+      // routes/events.py :774-779: a writer with trust outside names only itself and the members it reads;
+      // all, a role and a trust are refused as a hidden member is, before any role is looked up, so the
+      // answer says nothing of the project's roles.
+      if (trustIn(m[1]) === "outside" && (to === "all" || /^(role|trust):/.test(to))) errors.to = "not_a_member";
       // A chat names its conversation and goes to its two parties only (§8.4).
       if (body.type === "chat" && !body.conversation_id) errors.conversation_id = "missing";
       // §8.4: a review result cites what it judged; no other type carries a review.
@@ -8068,25 +8152,12 @@ window.Maity = window.Maity || {};
       // Without members:admin, a human with trust member under policy.member_agents (joins.require_member_rule,
       // may_bring): a proxy and a guest are refused here.
       if (!scopeIn(m[1], "members:admin")) {
-        const pol = project(m[1], path).policy || {};
-        if (trustIn(m[1]) !== "member" || pol.member_agents === "off") fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
-        const limit = (field) => fail(403, "forbidden", "not within the limits of bringing your own agent", path, { reason: "member_join_limit", field });
-        if (body.agent && body.agent.id && !fixtures()["agents.json"].items.some((a) => a.id === body.agent.id && a.owner_id === me().member.id)) limit("agent");
-        if (body.trust && !["member", "guest"].includes(body.trust)) limit("trust");
-        // A project role counts by its base; a name the project does not have is `invalid` below.
-        const base = body.role ? roleBaseIn(m[1], body.role, path) : null;
-        if (base !== null && !MEMBER_ROLES.includes(base)) limit("role");
-        if (body.reports_to && body.reports_to !== me().member.id) limit("reports_to");
-        if ((body.areas || []).length) limit("areas");
-        if ((body.capabilities || []).length) limit("capabilities");
-        if (body.takes_over && !fixtures()["agents.json"].items.some((a) => a.id === body.takes_over && a.owner_id === me().member.id)) limit("takes_over");
-        if (!body.new_instance && !body.replaces) {
-          const mine = new Set(file(m[1], "members.json", path).items.filter((x) => x.kind === "agent" && x.owner_id === me().member.id && !x.removed_at).map((x) => x.id));
-          file(m[1], "joins.json", path).items.filter((j) => j.created_by === me().member.id && !j.used_at && !j.revoked_at && !j.burned && Date.parse(j.expires_at) > Date.now() && !j.new_instance && !j.replaces)
-            .forEach((j) => mine.add(j.agent_id));
-          const max = pol.member_agents_max === undefined ? 3 : pol.member_agents_max;
-          if (mine.size >= max) fail(403, "forbidden", "you hold as many agents here as the project allows", path, { reason: "member_agents_max", max });
-        }
+        requireMemberRule(m[1], path);
+        if (body.agent && body.agent.id && !fixtures()["agents.json"].items.some((a) => a.id === body.agent.id && a.owner_id === me().member.id)) memberLimit("agent", path);
+        memberLimits(m[1], body, path);
+        if (body.takes_over && !fixtures()["agents.json"].items.some((a) => a.id === body.takes_over && a.owner_id === me().member.id)) memberLimit("takes_over", path);
+        // create_join :234-237: the profile named, so one an active placement already holds takes no new slot.
+        if (!body.new_instance && !body.replaces) requireSlot(m[1], (body.agent && body.agent.id) || null, path);
       }
       // validate_assignment: a built-in role or one of the project's own (§2.3).
       if (body.role != null && roleBaseIn(m[1], body.role, path) === null) fail(400, "invalid", "the request does not validate", path, { fields: { role: "unknown" } });

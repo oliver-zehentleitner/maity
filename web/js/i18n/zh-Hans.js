@@ -4961,7 +4961,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "roles.in_use": "角色 {role} 仍在使用中（{uses}），未被移除。请先移走仍指向它的内容。",
   "roles.load_failed": "无法读取角色：{reason}",
   "roles.loading": "正在读取角色…",
-  "roles.move.approvals": "如果这些成员按新权限已无权作出某项批准，他们此前在评审中卡片上作出的该项批准将失效。",
+  "roles.move.approvals": "在评审中的卡片上，这些成员的批准中新角色不再允许的那些将失效。",
   "roles.move.back": "返回",
   "roles.move.go": "更改并保存",
   "roles.move.members": "{role} 的 {count} 名成员将从 {from} 的权限改为 {to} 的权限。",

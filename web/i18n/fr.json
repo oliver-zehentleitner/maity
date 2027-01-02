@@ -4973,7 +4973,7 @@
   "roles.use.memory": "mémoire de rôle",
   "roles.use.outside_roles": "les rôles pour les agents extérieurs",
   "roles.move.members": "{count} membre(s) de {role} passent des permissions de {from} à celles de {to}.",
-  "roles.move.approvals": "Leurs approbations que les nouvelles permissions ne donnent pas expirent sur les cartes en revue.",
+  "roles.move.approvals": "Sur les cartes en revue, leurs approbations que le nouveau rôle ne permet plus expirent.",
   "roles.move.back": "Retour",
   "roles.move.go": "Modifier et enregistrer",
   "roles.briefings_later": "Le briefing et le guide propres à chaque rôle se définissent avec les briefings du projet, que le tableau de bord ne modifie pas encore.",
