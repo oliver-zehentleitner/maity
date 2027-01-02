@@ -206,6 +206,7 @@ def account_limiters() -> tuple[Limiter, ...]:
     from maity_hub.auth import mail_factor, password_limits, second_factor, second_factor_reset
     from maity_hub.routes import (
         agents,
+        decision_model,
         device_codes,
         forge_links,
         identities,
@@ -240,6 +241,9 @@ def account_limiters() -> tuple[Limiter, ...]:
         joins.OUTSIDER_JOINS_HOUR,
         joins.OUTSIDER_JOINS_DAY,
         mail_settings.test_limiter,
+        decision_model.PUTS,
+        decision_model.TEST_CALLS,  # a place held during the test call, by the same id
+        decision_model.PATCHES,
     )
 
 

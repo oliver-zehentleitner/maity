@@ -17,6 +17,7 @@ from sqlalchemy import Engine, insert, select, update
 
 from maity_hub import (
     clock,
+    decision_model_store,
     forge_credentials,
     forge_project_tokens,
     forge_tokens,
@@ -50,6 +51,8 @@ HOOK = b"the-webhook-secret"
 PROJECT_TOKEN = b"glpat-the-project-token"
 WRITE_TOKEN = b"github_pat_the-write-credential"
 PASSWORD = b"the smtp password"
+MODEL_KEY = b"sk-the-decision-model-key"
+DECISION_ENDPOINT = b"https://models.example.org/v1"
 SOURCE = "198.51.100.7"
 
 # What rekey touches, for "nothing written": every table it reads or writes.
@@ -61,6 +64,7 @@ TOUCHED = (
     t.forge_webhook,
     t.forge_project_token,
     t.forge_credential,
+    t.decision_model,
     t.instance_secret,
     t.recovery_code,
     t.known_source,
@@ -185,6 +189,25 @@ def _seed(
                 created_at=now,
             )
         )
+        conn.execute(  # an owner's own endpoint with its key, both sealed, labelled with `key`
+            insert(t.decision_model).values(
+                human_id=owner.id,
+                provider="custom",
+                model="their-model",
+                form="decisions",
+                endpoint_sealed=secretbox.seal(
+                    key,
+                    decision_model_store.field(decision_model_store.ENDPOINT, owner.id),
+                    DECISION_ENDPOINT,
+                ),
+                key_sealed=secretbox.seal(
+                    key, decision_model_store.field(decision_model_store.KEY, owner.id), MODEL_KEY
+                ),
+                key_id=secretbox.key_id(key),
+                daily_limit=500,
+                set_at=now,
+            )
+        )
         store.put_sealed(
             conn,
             mail_settings.PASSWORD_SECRET,
@@ -261,12 +284,18 @@ def test_a_rotation_reseals_every_kind_and_deletes_what_it_cannot_rekey(
         "GitLab project tokens": 1,
         "forge write credentials": 1,
         "forge webhook secrets": 1,
+        "decision model keys": 1,
+        "decision model endpoints": 1,
         "stored SMTP password": 1,
     }
     assert report.left == 0
     # Every value now opens with the new key alone, to what it was.
     assert all(all(opened) for opened in _opens_with(migrated, NEW).values())
     assert _plaintexts(migrated, NEW) == before
+    # The decision model's row names the key it is sealed with now (§11.9, "Kept as a secret").
+    with migrated.connect() as conn:
+        labels = conn.execute(select(t.decision_model.c.key_id)).scalars().all()
+    assert labels == [secretbox.key_id(NEW)] != [secretbox.key_id(OLD)]
     # Locks: only the new key's rows of stored addresses may be left; the old ones and the
     # orphan went. Known sources not under the new key went.
     assert report.deleted["address locks"].done == 2

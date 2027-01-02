@@ -95,6 +95,10 @@ MAY = Calls(
     ("DELETE", "/me/chat-access/allow/{entry_id}"),
     ("POST", "/me/chat-access/deny"),
     ("DELETE", "/me/chat-access/deny/{entry_id}"),
+    # Its decision model (§11.9): removing it lets nothing more through, and a `PATCH` refuses
+    # inside what waits, when it would need the step-up (`routes.decision_model`). `PUT` waits.
+    ("PATCH", "/me/decision-model"),
+    ("DELETE", "/me/decision-model"),
     # Its own agents, and an agent's calls about itself.
     ("POST", "/agents"),
     ("PATCH", "/agents/{agent_id}"),

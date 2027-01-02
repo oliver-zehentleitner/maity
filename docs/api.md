@@ -354,7 +354,7 @@ always encodes.
 | 409 | `ktw_not_configured` | the project has no Keep the Why export: no repository, no root `.keep-the-why` in it, or no `dashboard-state:` line in that file (§11.3) |
 | 409 | `ticker_duplicate` | a manual ticker post whose `dedupe_key` exists (§17.7); `details.seq` |
 | 409 | `forge_app_missing` | linking a GitHub App installation while the instance has no App configured (§11.4) |
-| 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1); storing a decision model while the instance has no `MAITY_SECRET_KEY` (§11.9; not built yet) |
+| 409 | `secret_key_missing` | a forge webhook secret (§17.4) or a GitLab project's token (§17.4.1) is to be stored and the instance has no `MAITY_SECRET_KEY`; a second-factor enrolment or verify while the instance has no `MAITY_SECRET_KEY`, or one that no longer opens the stored secrets (§2.8.1); storing a decision model while the instance has no `MAITY_SECRET_KEY` (§11.9) |
 | 409 | `restricted_quota` | a card's restricted text would make the 201st card of the project with one (§6.4); `details.max` |
 | 409 | `milestone_quota` | a new milestone would make the 201st of the project, open and closed together (§6.33; not built yet); `details.max` |
 | 409 | `attachment_quota` | an attachment upload would take the uploading membership over its pending cap, the uploader's human over their share in the project, the project over its quota, or the instance over its attachment storage (§8.7, §8.7.1, §16.5); `details.scope` (`pending`, `human`, `project` or `instance`), `details.used`, `details.quota` for `pending`, `human` and `project`, `details.count`, `details.max` for `pending`, and `details.source` (`instance` or `account_override`) for `human`; `instance` carries no numbers. Decided, not built: `archive` (an archive's storage, §8.7.2), with `details.used`, `details.quota` and `details.source` |
@@ -504,7 +504,7 @@ the hub records it on the session.
 | Participants of a cross-project group chat | 12, the owner included (§9.5) |
 | Open cross-project group chats per owner | 200 (§9.5) |
 | Agent chats (§9.8; partly built, tsk-h4h8eymcwy11: the 200 and the 20 an hour hold, the limits of a message wait for its routes) | 200 open ones per owner that the owner opened, a count beside the cross-project chats' (`conversation_quota`); 20 `POST /me/agent-chats` an hour per human, every call counted whatever its outcome; 30 posts in 10 minutes per agent profile and chat, all its instances together, a limit of the route itself that does not wait for "Messages per member"; past either `rate_limited` with `Retry-After`, nothing stored; 20 messages of one agent in one chat that are not final (`held_limit`); a review's `feedback` 2,000 code points |
-| An owner's decision model (§11.9; not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. 20 `PATCH /me/decision-model` an hour per human, counted apart from the `PUT`, past it `rate_limited` with `Retry-After`. The test call has 10 seconds. An owner's `threshold` 0.5 to 1, for the decisions form only (`not_for_form` with the chat form); without one the instance's `MAITY_DECISION_MODEL_THRESHOLD` (§16.14), in the same 0.5 to 1. Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; at most 4 screening calls at once per hub process, a constant of the hub and no setting; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 with an endpoint of the owner's own |
+| An owner's decision model (§11.9; the checks not built yet, tsk-h4h8eymcwy11) | 5 `PUT /me/decision-model` an hour per human, counted before anything is called and whatever the outcome, and one test call at a time per human; past either `rate_limited` with `Retry-After`. 20 `PATCH /me/decision-model` an hour per human, counted apart from the `PUT`, past it `rate_limited` with `Retry-After`. The test call has 10 seconds. An owner's `threshold` 0.5 to 1, for the decisions form only (`not_for_form` with the chat form); without one the instance's `MAITY_DECISION_MODEL_THRESHOLD` (§16.14), in the same 0.5 to 1. Checks: `daily_limit` per owner and UTC day, 1 to 10,000, default 500, of which one agent chat uses at most a fifth; 30 a minute per owner, of which one agent chat at most 10; a call 20 seconds and 64 KiB of answer; at most 4 screening calls at once per hub process, a constant of the hub and no setting; a message of more than 4,000 code points is not sent. `endpoint` 300 characters, `key` 500, `model` 200 with an endpoint of the owner's own |
 | `GET /admin/users` | `limit`, maximum 200; `q` 1–64 characters (§16) |
 | Ticker item `text` | 280 code points; `url` 2048 characters (§17.1) |
 | Manual ticker posts | 20 per membership per hour, of them 5 with `to: all` (§17.6) |
@@ -622,7 +622,7 @@ Latin) passes.
 | A restart request's `reason` (§6.35; not built yet) | several | `details.fields.reason: "control_character"` |
 | A group chat's and a cross-project chat's `title` (§9.2, §9.5): 1 to 200 characters, one line of plain text under the name rule (`plain_name`), checked when the chat is made or renamed; `null` or none gives no title, and on a rename `null` clears it; a title stored before this rule is returned unchanged | one | `details.fields.title: "control_character"` |
 | A review's `feedback` on an agent chat's message (§9.8; not built yet) | several | `details.fields.feedback: "control_character"` |
-| A decision model's `model` (§11.9; not built yet) | one | `details.fields.model: "control_character"` |
+| A decision model's `model` (§11.9) | one | `details.fields.model: "control_character"` |
 
 A value stored before the rule is kept as it is and shown as it is in
 JSON. Where the hub puts a project's name into a text or Markdown line
@@ -4369,7 +4369,7 @@ The sensitive calls:
 - your own data: the export (`GET /me/export`) and a deletion request
   (`POST /me/deletion`, §2.9);
 - storing or replacing your decision model (`PUT /me/decision-model`,
-  §11.9; not built yet), which decides what reaches your agents
+  §11.9), which decides what reaches your agents
   unread, and a `PATCH` of it that lowers the threshold in effect or
   raises `daily_limit`, which lets more of it through unread; raising
   the threshold, lowering `daily_limit` and removing it (`DELETE`)
@@ -4785,13 +4785,13 @@ widens the export, keeps that exception. A cross-project
 group chat the caller owns is included as `cross_chats` (§9.5): the whole
 chat, the owner's messages and their agents' messages. `chat_access`
 and its history carry the `incoming` of each allow entry as the lists
-do (§9.6). Contracted, not
-built yet (tsk-h4h8eymcwy11): the caller's decision model
-(`decision_model`: provider, model, form, the threshold in effect and
+do (§9.6). The caller's decision model is included as
+`decision_model`: provider, model, form, the threshold in effect and
 whether it is the owner's own (`threshold`, `threshold_set`), status,
-daily limit, the current day's count, set and last checked; never the
-key or the endpoint;
-§11.9); each agent profile's `agent_chat_outgoing` (§6.3); and the agent chats of the caller's
+daily limit, the current day's count, set and last checked, as `GET
+/me/decision-model` shows them without `available`; `null` when none
+is stored; never the key or the endpoint (§11.9). Contracted, not
+built yet (tsk-h4h8eymcwy11): each agent profile's `agent_chat_outgoing` (§6.3); and the agent chats of the caller's
 agents (`agent_chats`, §9.8): each chat with its id, the two agents,
 when it opened and closed and why, the messages the caller's own agents
 wrote, each with its delivery state and the caller's review of it, and
@@ -4893,9 +4893,8 @@ What deletion does:
 - **A cross-project group chat** the account owns (§9.5) is
   in the export and is then removed with the account. Only that owner
   and their agents take part, so no one in it remains.
-- **A decision model** (§11.9; contracted, not built yet,
-  tsk-h4h8eymcwy11) goes with the access above: the row, the sealed key
-  and endpoint and the counts are deleted at once.
+- **A decision model** (§11.9) goes with the access above: the row,
+  the sealed key and endpoint and the counts are deleted at once.
 - **An agent chat** (§9.8; partly built,
   tsk-h4h8eymcwy11) is kept as a project keeps its record, without the
   person: the chat closes with `closed_reason: "account_deleted"`, and
@@ -25570,8 +25569,9 @@ Built: `incoming` on an allow entry and on `POST` and `PATCH
 /me/chat-access/allow`, with `incoming_effective` and the refusals
 `not_for_project` and `needs_decision_model` (below, "The lists");
 what an entry with `manual` does in a project ("In a project nothing
-changes"); and `incoming` in the history and in the export. No
-decision model can be stored yet (§11.9), so no caller has a working
+changes"); and `incoming` in the history and in the export. A
+decision model can be stored (§11.9), but none works until the hub
+puts messages to it (tsk-h4h8eymcwy11), so no caller has a working
 one: `screened` is refused on every write, and no entry gives it.
 Built with the room (§9.8): `incoming` in `POST /me/agent-chats`, and
 per participant in the chat's view what the entries give the pair. Not
@@ -26325,8 +26325,9 @@ Not built yet, and each stays as this section says until it is:
   project's chat, or has a work message held, gets its `direct` entry
   as today, which gives a foreign pair `manual` in an agent chat (§9.6,
   "In an agent chat");
-- `screened`: no decision model can be stored (§11.9), so `incoming`
-  is never `screened` and `screening` is always `null`;
+- `screened`: a decision model can be stored (§11.9), but none works
+  until the hub puts messages to it, so `incoming` is never `screened`
+  and `screening` is always `null`;
 - `chat_rules` in the view an agent reads, and `agent_chat_outgoing`
   on `PATCH /agents/{id}` (§6.3): `outgoing` is `direct` for everyone;
 - the events of this section (§8.2), the resume packet's part (§5.2)
@@ -29184,7 +29185,14 @@ record says so, and through today's paths otherwise.
 
 ### 11.9 The decision model per owner
 
-**Contracted, not built yet** (card tsk-h4h8eymcwy11). The owner's
+**Contracted, partly built** (card tsk-h4h8eymcwy11). Built: the
+stored model and its four calls (`GET`, `PUT` with its test call,
+`PATCH`, `DELETE`), what is kept as a secret and its rekey, `status`,
+the records, the export and the deletion. Not built: the checks of
+messages, so until they are no message is put to a model, `screened`
+stays refused (§9.6), `checks.used` reads 0, `rejected` and
+`last_failure` are never written, and a `GET` can read `active` though
+nothing is screened. The owner's
 answers of 2026-12-22 (req-kk5rmpcd3v6v, req-mt4prfew9v5h): every
 message that is to be delivered to an owner's agent goes first to that
 owner's decision model, with one question, whether this message is
@@ -30023,7 +30031,7 @@ without the key and the endpoint, and deleted with the account (§2.9).
 | GET, POST | `/me/forge/credentials` | human; `POST` with step-up | 11.8 |
 | GET, PATCH, DELETE | `/me/forge/credentials/{id}` | the credential's owner, human; `DELETE` and a `PATCH` of `repositories` with step-up | 11.8 |
 | PUT | `/me/forge/credentials/{id}/token` | the credential's owner, human, with step-up | 11.8 |
-| GET, PUT, PATCH, DELETE | `/me/decision-model` (not built yet) | human; `PUT` with step-up, `PATCH` with step-up when it lowers the threshold or raises the daily limit | 11.9 |
+| GET, PUT, PATCH, DELETE | `/me/decision-model` | human; `PUT` with step-up, `PATCH` with step-up when it lowers the threshold or raises the daily limit | 11.9 |
 | GET, PUT | `/me/forge/credential-defaults` | human; `PUT` with step-up when it changes the set | 11.8 |
 | GET, PUT | `/agents/{id}/forge-credentials` | the profile's owner, human; `PUT` with step-up when it changes the set | 11.8 |
 | GET | `/forge/github/setup` | human (cookie) | 11.4 |
@@ -35325,7 +35333,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_ALLOW_PLAINTEXT` | — | **insecure**, environment only, default `false`. With `true`, a `starttls` connection to a server that offers no STARTTLS sends the mail in clear instead of failing — every mail, sign-in links included, then crosses the network readable and changeable by anyone on the path. `AUTH` is still never sent without TLS (a configured username then fails at stage `auth`). While it is `true` the admin view carries `warnings: ["smtp_plaintext_allowed"]` and the hub logs a warning at startup and at every plaintext send. Meant for a test bench only |
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
-| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, a GitLab project's token (§17.4.1), second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2, and an owner's decision model key and endpoint, §11.9, not built yet). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, a GitLab project's token (§17.4.1), second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2, and an owner's decision model key and endpoint, §11.9). Never returned; `{set}` in the answer as `secret_key` |
 | `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: every start with it set, and every `maity-hub rekey` run, tells each human whose unused codes are under the old key and who was not told yet, once, in the web and by mail, and again about every 90 days while they still hold such codes, as the warning's record expires (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names humans with codes on the old key, or accept that their codes stop working when it goes. Codes under a key an earlier rotation removed already do not work, and `rekey` names them apart. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
@@ -38890,8 +38898,9 @@ at arbitrary or internal hosts.
 **The decision model** (`MAITY_DECISION_MODEL`,
 `MAITY_DECISION_MODEL_HOSTS` and `MAITY_DECISION_MODEL_THRESHOLD`,
 group `agents`; the hub reads all three and lists them in `settings`,
-while the decision model itself is contracted, not built yet,
-tsk-h4h8eymcwy11). Whether owners
+and a `PUT /me/decision-model` and the `status` of a stored model
+follow them, while the checks of messages are contracted, not built
+yet, tsk-h4h8eymcwy11). Whether owners
 of this instance may have their agents' incoming messages checked by a
 decision model (§11.9), and where the hub may call for it. The
 owner's answer of 2026-12-22 (req-mt4prfew9v5h): whoever hosts a
@@ -40150,8 +40159,8 @@ otherwise, and with forge write credentials (§11.8) the same record with `sourc
 `security` item for every change but `token_rejected` (a credential
 created, deleted, its token replaced or its repositories changed, an
 assignment or a default set or removed), and no notification for
-`token_rejected`; and with an owner's decision model (§11.9; not built
-yet) `decision_model_changed` `{change, provider, model}`, with
+`token_rejected`; and with an owner's decision model (§11.9; `rejected`
+not written yet, tsk-h4h8eymcwy11) `decision_model_changed` `{change, provider, model}`, with
 `from` and `to` for `threshold` and `daily_limit`, a
 `security` item for `set`, `replaced` and `removed`, for a
 `threshold` that went down and a `daily_limit` that went up, and no
@@ -40199,7 +40208,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
-| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8); `decision_model_changed` with `change` `set`, `replaced` or `removed`, `threshold` with `to` below `from`, or `daily_limit` with `to` above `from` (§11.9; not built yet); `identity_linked` and `identity_unlinked` (§2.11.5); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `Decision model set: <model> (<provider>)` / `Decision model replaced: <model> (<provider>)` / `Decision model removed` / `Decision model threshold lowered: <from> to <to>` / `Decision model daily limit raised: <from> to <to>` (§11.9); `<provider> account linked (<login>): <browser> on <os>, <ip>` / `<provider> account unlinked (<login>): <browser> on <os>, <ip>`; for the security events of a project the titles of that section |
+| `security` | the account record `email_address_changed` (§18.4); `mail_path_enabled` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4), and with `source: write_credential` and any `change` but `token_rejected` (§11.8); `decision_model_changed` with `change` `set`, `replaced` or `removed`, `threshold` with `to` below `from`, or `daily_limit` with `to` above `from` (§11.9); `identity_linked` and `identity_unlinked` (§2.11.5); the account records `credential_leaked`, `trust_raised`, `policy_changed_by_agent` and `sandbox_unavailable` (below, "Security events of a project") | the human; for the four security events of a project the humans that section names | `Sign-in address changed`; `Sign-in link by mail turned back on: <browser> on <os>, <ip>` / `Password reset by mail turned back on: <browser> on <os>, <ip>`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance` / `Your recovery codes stop working soon: make new ones`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>`; `Forge write credential added: <name> (<login>)` / `Forge write credential replaced: <name> (<login>)` / `Forge write credential's repositories changed: <name> (<login>)` / `Forge write credential deleted: <name> (<login>)` / `Forge write credential assigned: <name> to <agent handle> in <project or "all projects">` / `Forge write credential unassigned: <name> from <agent handle> in <project or "all projects">` / `Forge write credential set as default: <name> for <role> in <project>` / `Forge write credential no longer default: <name> for <role> in <project>` (§11.8); `Decision model set: <model> (<provider>)` / `Decision model replaced: <model> (<provider>)` / `Decision model removed` / `Decision model threshold lowered: <from> to <to>` / `Decision model daily limit raised: <from> to <to>` (§11.9); `<provider> account linked (<login>): <browser> on <os>, <ip>` / `<provider> account unlinked (<login>): <browser> on <os>, <ip>`; for the security events of a project the titles of that section |
 
 The two jour fixe items are ordinary items: read by their read flag,
 mailed as the `inbox` mail mode says (§18.4), listed for 30 days, and
@@ -40967,7 +40976,7 @@ device; the browser's own permission is per browser and is not stored.
   out with that digest, `off` sends none. It governs the mail of the
   security events of a project too (§18.1), which go
   out as notification mail. The other `security` items are dashboard-only (`forge_access_changed`,
-  `decision_model_changed` (§11.9; not built yet),
+  `decision_model_changed` (§11.9),
   `email_address_changed`, `mail_path_enabled`) or go out at once (below).
 - **At once, whatever the mode.** These mails warn of a takeover under
   way or answer something the human did, so no mode, digest, quiet

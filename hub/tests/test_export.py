@@ -80,6 +80,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "second_factor",
         "forge_links",
         "forge_credentials",  # §11.8: every field but the token
+        "decision_model",  # §11.9: null, or every field but the key and the endpoint
         "organisations",
         "abuse_reports",
         "campaign_origin",
@@ -112,6 +113,7 @@ def test_one_document_to_save(owner: flow.Human) -> None:
         "join_links",
         "memory_entries",
     }
+    assert body["decision_model"] is None  # none stored
     account = body["account"]
     assert (account["handle"], account["id"]) == ("maintainer", owner.id)
     assert {"display_name", "avatar_url", "addresses", "terms", "preferences"} <= set(account)

@@ -57,6 +57,14 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
     "/me/chat-access": ("| `GET /me/chat-access` | human |", {"allow", "deny"}),
     "/me/chat-access/history": PAGE,  # §9.6 "History": newest first, paged (§1.4)
     "/me/contact-of": PAGE,
+    "/me/decision-model": (
+        "| `GET /me/decision-model` | human |",
+        {
+            "configured", "provider", "model", "name", "form", "threshold", "threshold_set",
+            "status", "daily_limit", "checks", "last_failure", "set_at", "checked_at",
+            "available",
+        },
+    ),  # fmt: skip
     "/me/contacts": PAGE,
     "/me/identities": ("| `GET /me/identities` | human |", {"items"}),  # §2.11.5
     "/projects/{}/{}": (

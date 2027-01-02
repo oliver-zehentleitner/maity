@@ -1700,8 +1700,8 @@ def test_forge_links_and_sign_in_links_go_with_the_account(
     make_client: ClientFactory, migrated: Engine, moment: Clock
 ) -> None:
     """§2.9 "Ends access at once": the forge links with their pending state and token
-    (§11.4), the pending sign-in links (§2.6.3), with the day's wrong-code count, and the
-    open reset links (§2.10) with their wrong codes, go."""
+    (§11.4), the pending sign-in links (§2.6.3), with the day's wrong-code count, the open
+    reset links (§2.10) with their wrong codes, and the decision model (§11.9) go."""
     admin_first(migrated, moment)
     pat = person(make_client, migrated, moment)
     now = clock.now()
@@ -1750,6 +1750,13 @@ def test_forge_links_and_sign_in_links_go_with_the_account(
                 set_at=now, created_at=now,
             )
         )  # fmt: skip
+        conn.execute(  # §11.9: the decision model with its sealed key and endpoint
+            insert(t.decision_model).values(
+                human_id=pat.id, provider="custom", model="m", form="decisions",
+                endpoint_sealed=b"sealed", key_sealed=b"sealed", key_id="0" * 12,
+                daily_limit=500, set_at=now,
+            )
+        )  # fmt: skip
     token = requested(pat, migrated)
     assert press(pat, token).status_code == 200
     with migrated.connect() as conn:
@@ -1762,6 +1769,7 @@ def test_forge_links_and_sign_in_links_go_with_the_account(
             t.forge_link_state,
             t.forge_token,
             t.forge_credential,
+            t.decision_model,
         ):
             left = conn.execute(select(table).where(table.c.human_id == pat.id)).first()
             assert left is None, table.name

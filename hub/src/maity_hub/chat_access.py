@@ -47,8 +47,9 @@ def decision_model_works(conn: Connection, owner: str) -> bool:
     "active"`), the one question §9.6 and §9.8 ask of it: for `incoming: "screened"` on a
     write, and for what an entry gives (`effective`).
 
-    No decision model can be stored yet, so nobody has one and the answer is no for everyone:
-    `screened` is refused on every write and no entry gives it. The slice that lets the hub
+    A decision model can be stored (`decision_model_store`), but nothing puts a message to one
+    yet, so none works and the answer is no for everyone: `screened` is refused on every write
+    and no entry gives it, whatever `GET /me/decision-model` reads. The slice that lets the hub
     put a message to a stored model replaces this body with the read of the owner's model
     (tsk-h4h8eymcwy11); every caller already asks here and nowhere else."""
     del conn, owner
