@@ -34,7 +34,7 @@ from maity_hub.config import Settings, normalize_database_url
 from maity_hub.errors import driver_number
 from maity_hub.notifications import records
 from maity_hub.routes import agent_chats as agent_chat_routes
-from tests import flow
+from tests import factory, flow
 from tests.concurrency import FINISH_WITHIN, finished, meet, race, waiting
 from tests.conftest import ClientFactory
 from tests.test_agent_chats import (  # noqa: F401  (the fixtures)
@@ -953,6 +953,73 @@ def test_an_opening_of_the_closing_chats_own_agents_answers_that_chat(
     assert (chat.is_open, chat.closed_reason, chat.closed_by) == (None, "closed_by_owner", ben.id)
     assert count(migrated, t.agent_chat) == 1
     assert requests(migrated, ben.id) == []
+    assert _retries(caplog) == []
+    _nothing_held(migrated, [anna.id, ben.id], [chat_id])
+
+
+@pytest.mark.parametrize("held_at", ["before-its-re-check", "after-its-re-check"])
+def test_the_sweeps_close_beside_an_opening_of_the_same_pair_closes_once_or_leaves_the_chat(
+    held_at: str,
+    anna: flow.Human,  # noqa: F811
+    ben: flow.Human,  # noqa: F811
+    mine: Bot,  # noqa: F811
+    theirs: Bot,  # noqa: F811
+    migrated: Engine,
+    settings: Settings,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The pair's chat is left open with Anna's agent holding no membership, and the sweep has
+    found it (tsk-np4ct2srh2zj). It stands either before its re-check under the chat's row lock
+    (`_settle`) or after it, the close decided (`_close_all`). Meanwhile the agent holds a
+    membership again and Anna opens the same pair: the opening reads the chat as open, as
+    committed, and answers it (`200`, step 7) without waiting for the sweep. Let go, the sweep
+    leaves the chat when its re-check sees the membership, and closes it with
+    `membership_removed` when it had read the memberships before; a second run closes nothing
+    again. No cycle on either engine: the opening of an open pair locks no chat."""
+    from tests.test_agent_chats_sweep import stranded
+
+    caplog.set_level(logging.WARNING, logger="maity_hub.db")
+    chat_id = opened(anna, mine, theirs)["id"]
+    stranded(migrated, anna, mine)
+    if held_at == "before-its-re-check":
+        reached, go = _held(monkeypatch, agent_chats, "_settle", lambda conn, chat: True)
+    else:
+        reached, go = _held(
+            monkeypatch,
+            agent_chats,
+            "_close_all",
+            lambda conn, ids, reason, by: reason == agent_chats.MEMBERSHIP_REMOVED,
+        )
+    with race(migrated) as r:
+        sweeping = r.run(r.first, lambda: agent_chats.sweep(migrated))
+        try:
+            assert reached.wait(FINISH_WITHIN)  # found; after the re-check the chat's row held
+            factory.membership(migrated, theirs.project, "member", agent_id=mine.id)
+            opening_step = r.run(r.second, lambda: opening(anna, mine, theirs))
+            again = finished(opening_step)  # while the sweep is held: it waited for nothing
+            assert not sweeping.future.done()
+        finally:
+            go.set()
+        swept = finished(sweeping)
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == chat_id
+    chat = stored(migrated, chat_id)
+    if held_at == "before-its-re-check":
+        assert swept == 0
+        assert chat.is_open is True
+        assert len(requests(migrated, ben.id)) == 1  # Ben's agent still waits
+    else:
+        assert swept == 1
+        assert (chat.is_open, chat.closed_reason, chat.closed_by) == (
+            None,
+            "membership_removed",
+            None,
+        )
+        assert requests(migrated, ben.id) == []
+    assert agent_chats.sweep(migrated) == 0  # never a second close
+    assert tuple(stored(migrated, chat_id)) == tuple(chat)
+    assert count(migrated, t.agent_chat) == 1
     assert _retries(caplog) == []
     _nothing_held(migrated, [anna.id, ben.id], [chat_id])
 

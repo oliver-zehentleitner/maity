@@ -603,10 +603,14 @@ PostgreSQL's locks: in CI on MariaDB 11.4 and in review on 11.8. An entry
 write beside an opening is the first cycle above, new on PostgreSQL only
 (MariaDB had it through the foreign key's shared lock), and is the
 accepted rerun. A close beside an entry write is untouched. The sweep's
-own close beside an opening (card tsk-np4ct2srh2zj) is left for
-whichever branch merges second; its expected ends are the chat closed
-with `membership_removed` or left open, never a second close, since the
-sweep checks each chat again inside its own transaction. The rerun
+own close beside an opening of the same pair (card tsk-np4ct2srh2zj)
+ends with the chat closed with `membership_removed` or left open, never
+a second close, since the sweep checks each chat again inside its own
+transaction; the opening of a pair whose chat is open answers that chat
+and locks no chat, so no cycle forms with the sweep's lock of it
+(`test_the_sweeps_close_beside_an_opening_of_the_same_pair_closes_once_or_leaves_the_chat`,
+written when the sweep merged after this entry and not yet run on a
+server database where it was written). The rerun
 after a deadlock has been seen once outside the tests: in review on
 PostgreSQL 17.12, two openings towards the same owner, neither
 admitted, met as above, one was run again, and both answered `201`.
@@ -838,6 +842,13 @@ order of every other close without the project's lock in front. The
 memberships are read without a lock on the profile, as the close at a
 membership's end reads them (See), so the same two ends can still meet
 the sweep's own read; the next pass then closes what this one left.
+The second judgement of an opening under the other owner's row held
+shared (chat-access.md#an-opening-judges-the-other-side-again-under-a-shared-lock-on-that-owners-row)
+changed only the opening's order, so the sweep's close crosses an entry
+write's or an opening's `recheck` (an owner's row, then that owner's open
+chats) exactly as an owner's close does: the database ends one of the
+two and it is run again, the sweep's through `db.retrying`. This is read
+from the code, not forced by a test of the sweep.
 
 **The query and its index:** one statement finds the open chats: open rows
 of `agent_chat` joined to their participants, with no active membership
