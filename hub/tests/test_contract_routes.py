@@ -17,7 +17,6 @@ METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # and path, its reason on the same line: a pull request adding or removing an entry touches only
 # its own line, so parallel ones conflict here only when they change neighbouring lines.
 NOT_ROUTED = {
-    ("DELETE", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("DELETE", "/projects/{}/{}/members/{}/instances/{}"),  # no route yet: tsk-jrwpngsn584f, detach
     ("DELETE", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("DELETE", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
@@ -25,7 +24,6 @@ NOT_ROUTED = {
     ("DELETE", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
     ("GET", "/agents/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/me/agent-chats/{}/messages"),  # no route yet: tsk-h4h8eymcwy11, agent chats
-    ("GET", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("GET", "/me/events"),  # no route yet: tsk-jrwpngsn584f, one stream over every project
     ("GET", "/openapi.json"),  # the machine form describes the routes, not itself
     ("GET", "/projects/{}/{}/members/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
@@ -34,7 +32,6 @@ NOT_ROUTED = {
     ("GET", "/projects/{}/{}/pulls/watches"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("GET", "/projects/{}/{}/tasks/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
     ("GET", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
-    ("PATCH", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("PATCH", "/projects/{}/{}/conversations/{}/participants/{}"),  # no route yet: tsk-r97n4e6v4kaz
     ("PATCH", "/projects/{}/{}/milestones/{}"),  # no route yet: tsk-k6a4bnnc4wct, milestones
     ("PATCH", "/projects/{}/{}/outsiders/{}"),  # no route yet: the outsider's own quota (§3.1)
@@ -56,7 +53,6 @@ NOT_ROUTED = {
     ("POST", "/runner/placements/{}/forge/merge-authorization"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/forge/operations"),  # no route yet: tsk-jba3579ve828
     ("POST", "/runner/placements/{}/usage"),  # no route yet: tsk-m6sq1g0xwwn5, usage
-    ("PUT", "/me/decision-model"),  # no route yet: tsk-h4h8eymcwy11, the decision model
     ("PUT", "/projects/{}/{}/pulls/{}/watch"),  # no route yet: tsk-rhgzcjqcfb9s, PR watches
     ("PUT", "/runner/placements/{}/handover"),  # no route yet: tsk-j9e0yapj21wj
 }

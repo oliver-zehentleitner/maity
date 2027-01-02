@@ -488,7 +488,7 @@ def export_own_data(request: Request, caller: AnyCaller) -> JSONResponse:
         # records it decides on are read from the same snapshot (§2.9). It only reads, so on
         # SQLite it holds up no writer while it reads (`db.read_snapshot`).
         with db.read_snapshot(engine_of(request)) as conn:
-            body = export.build(conn, caller.human_id, now)
+            body = export.build(conn, caller.human_id, now, settings_of(request))
     except BaseException:
         EXPORTS.release(caller.human_id, mark)  # no document, no attempt spent
         raise

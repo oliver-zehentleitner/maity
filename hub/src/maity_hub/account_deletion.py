@@ -751,6 +751,8 @@ def _end_access(conn: Connection, hub: Settings, human_id: str) -> None:
     # (§11.8), no record: the account goes. The assignments and defaults first, which name them.
     forge_identity.forget_human(conn, human_id)
     conn.execute(delete(t.forge_credential).where(t.forge_credential.c.human_id == human_id))
+    # The decision model with its sealed key and endpoint (§11.9), no record: the account goes.
+    conn.execute(delete(t.decision_model).where(t.decision_model.c.human_id == human_id))
     conn.execute(delete(t.forge_link).where(t.forge_link.c.human_id == human_id))
     if hub.github_app is not None:  # an installation's cached token, as an unlink drops it
         for installation_id in installations:

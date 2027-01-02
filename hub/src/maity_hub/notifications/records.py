@@ -43,6 +43,7 @@ SECURITY = (
     "second_factor_changed",
     "second_factor_failed",
     "forge_access_changed",
+    "decision_model_changed",  # set, replaced, removed, or loosened by a PATCH (§11.9)
     "password_reset",  # a forgotten password reset by mail (§2.10)
     "password_changed",  # the password changed in the account (§2.1)
     "identity_linked",  # a GitHub or GitLab identity linked (§2.11.5)
@@ -69,6 +70,39 @@ DEFAULT_TITLES = {
     "unassigned": "forge_credential_default_removed",
 }
 FORGE_SECURITY = (*FORGE_ADDED, "not_admin", *WRITE_CREDENTIAL_TITLES)
+# The changes of `decision_model_changed` (§11.9) that carry `from` and `to`: a `PATCH`'s.
+DECISION_MODEL_CHANGES_WITH_VALUES = ("threshold", "daily_limit")
+# The changes of `decision_model_changed` that are a `security` item, with their title's word:
+# what decides what reaches the owner's agents unread. A `threshold` only when it went down and
+# a `daily_limit` only when it went up (`decision_model_alarm`); `rejected` never.
+DECISION_MODEL_TITLES = {
+    "set": "decision_model_set",
+    "replaced": "decision_model_replaced",
+    "removed": "decision_model_removed",
+    "threshold": "decision_model_threshold_lowered",
+    "daily_limit": "decision_model_daily_limit_raised",
+}
+
+
+def decision_model_alarm(data: dict[str, Any]) -> str | None:
+    """The title's word of a `decision_model_changed` record that is a `security` item, None
+    for one that holds more for the owner, for `rejected`, and for what is no record of ours.
+    Kept in step with `items.records_without_item`."""
+    change = data.get("change")
+    if change in ("set", "replaced", "removed"):
+        return DECISION_MODEL_TITLES[change]
+    before, after = data.get("from"), data.get("to")
+    if not isinstance(before, (int, float)) or not isinstance(after, (int, float)):
+        return None
+    if isinstance(before, bool) or isinstance(after, bool):
+        return None
+    if change == "threshold" and after < before:
+        return DECISION_MODEL_TITLES[change]
+    if change == "daily_limit" and after > before:
+        return DECISION_MODEL_TITLES[change]
+    return None
+
+
 # Records that are `inbox` items, open until their matter is closed (§18.1).
 INBOX = ("registration_pending", "mail_disabled", "agents_not_listening")
 # Records that are `inbox` items read by a read mark, as any notice (§18.1).
@@ -213,6 +247,25 @@ def forge_access_changed(
         "forge_access_changed",
         {"forge": "github", "source": source, "change": change, "login": login},
     )
+
+
+def decision_model_changed(
+    conn: Connection,
+    human_id: str,
+    change: str,
+    provider: str,
+    model: str,
+    *,
+    before: Any = None,
+    after: Any = None,
+) -> None:
+    """A change of the human's decision model (§11.9): `set`, `replaced`, `removed`, and from a
+    `PATCH` `threshold` or `daily_limit` with the values in effect before and after (`from`,
+    `to`). The provider and the model's name or `id` only: never the key or the endpoint."""
+    data: dict[str, Any] = {"change": change, "provider": provider, "model": model}
+    if change in DECISION_MODEL_CHANGES_WITH_VALUES:
+        data |= {"from": before, "to": after}
+    write(conn, human_id, "decision_model_changed", data)
 
 
 def session_created(conn: Connection, human_id: str, data: dict[str, Any]) -> int:
